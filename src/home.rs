@@ -25,22 +25,25 @@ use crate::SYSTEMS;
 use crate::draw::{Canvas, Face, Image, Rect, Rgba, Text};
 use crate::groups::{self, Group};
 use crate::library::{Entry, Library};
+use crate::theme::THEME;
 
-const BACKGROUND: Rgba = Rgba::hex(0x0f1216);
-const PANEL: Rgba = Rgba::hex(0x171c23);
-const RAISED: Rgba = Rgba::hex(0x232a34);
-const HIGH: Rgba = Rgba::hex(0x33404f);
-const TEXT: Rgba = Rgba::hex(0xe9edf2);
-const DIM: Rgba = Rgba::hex(0x8d97a5);
-const ACCENT: Rgba = Rgba::hex(0x3f86ff);
+// The theme's colours (`crate::theme`). The home screen's sizes and places move there as it is
+// drawn again.
+const BACKGROUND: Rgba = THEME.colours.background;
+const PANEL: Rgba = THEME.colours.panel;
+const RAISED: Rgba = THEME.colours.raised;
+const HIGH: Rgba = THEME.colours.high;
+const TEXT: Rgba = THEME.colours.text;
+const DIM: Rgba = THEME.colours.dim;
+const ACCENT: Rgba = THEME.colours.accent;
 
 /// Each system's colour, in the order of [`SYSTEMS`].
 const COLOURS: [Rgba; 5] = [
-    Rgba::hex(0xd8473f),
-    Rgba::hex(0x8a6ee0),
-    Rgba::hex(0x3584e4),
-    Rgba::hex(0x2fae66),
-    Rgba::hex(0x7cc33a),
+    THEME.colours.systems[0],
+    THEME.colours.systems[1],
+    THEME.colours.systems[2],
+    THEME.colours.systems[3],
+    THEME.colours.systems[4],
 ];
 
 /// How long the bottom bar says something.
@@ -467,7 +470,7 @@ impl Home {
                 + if image.is_some() { icon + 6.0 * u } else { 0.0 };
             let pill = Rect::new(x, bar.y + 13.0 * u, width, bar.h - 26.0 * u);
             if at == self.tab {
-                let colour = system.map_or(Rgba::hex(0x55606e), |s| COLOURS[s]);
+                let colour = system.map_or(THEME.colours.all, |s| COLOURS[s]);
                 canvas.rounded(pill, pill.h / 2.0, colour);
             }
             let mut tx = x + 14.0 * u;

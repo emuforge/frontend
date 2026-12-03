@@ -1,0 +1,196 @@
+//! **How the front end looks**, as data that its screens read: the colours, the sizes of things
+//! and of text, the faces of text, and where things go. A screen draws what it shows with a
+//! [`Theme`], and keeps what it shows (games, settings, folders) apart from how it is drawn, so
+//! that another layout can draw the same things, and a theme can be chosen later.
+//!
+//! Sizes are in the pixels of a window 960 by 720 ([`Sizes::design`]): a screen multiplies them by
+//! [`Theme::unit`] for the window that it has.
+
+use crate::draw::{Face, Rgba};
+
+/// The colours.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Colours {
+    /// Behind everything.
+    pub background: Rgba,
+    /// A panel or a bar on the background.
+    pub panel: Rgba,
+    /// Something raised on a panel: a button, a key, the chosen row.
+    pub raised: Rgba,
+    /// What is chosen on a raised thing, and lines around panels.
+    pub high: Rgba,
+    /// Text.
+    pub text: Rgba,
+    /// Text that says less: hints, labels, counts.
+    pub dim: Rgba,
+    /// What is active: the chosen key, a switch that is on, a cursor.
+    pub accent: Rgba,
+    /// Text on the accent, and on a system's colour.
+    pub on_accent: Rgba,
+    /// What would remove something, such as a folder from the library.
+    pub danger: Rgba,
+    /// Over what is behind a dialog.
+    pub shade: Rgba,
+    /// The "All" tab, which is no system's.
+    pub all: Rgba,
+    /// Each system's colour, in the order of the systems; more systems than colours take them
+    /// again from the start.
+    pub systems: &'static [Rgba],
+}
+
+impl Colours {
+    /// A system's colour, by its place in the systems.
+    pub fn system(&self, at: usize) -> Rgba {
+        if self.systems.is_empty() { self.accent } else { self.systems[at % self.systems.len()] }
+    }
+}
+
+/// The size and face of a kind of text.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Type {
+    /// Its size, in the design's pixels.
+    pub size: f32,
+    /// Its face.
+    pub face: Face,
+}
+
+/// The kinds of text.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Types {
+    /// A screen's title.
+    pub title: Type,
+    /// The heading of a part of a screen, or of a dialog.
+    pub heading: Type,
+    /// A row's text.
+    pub row: Type,
+    /// The line under a row's text, and a row's value.
+    pub detail: Type,
+    /// A button's or a tab's label.
+    pub button: Type,
+    /// The bottom bar's hints.
+    pub hint: Type,
+}
+
+/// The sizes of things, in the design's pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sizes {
+    /// The window that the sizes are for: on a larger one, things are larger.
+    pub design: (f32, f32),
+    /// The smallest that things get, as a share of their size.
+    pub smallest: f32,
+    /// The bar at the top, with the tabs and buttons.
+    pub top_bar: f32,
+    /// The bar at the bottom, with the hints.
+    pub bottom_bar: f32,
+    /// A row of a list.
+    pub row: f32,
+    /// Space between things, and at the edges.
+    pub gap: f32,
+    /// The corners of a panel.
+    pub panel_radius: f32,
+    /// The corners of a row or a button.
+    pub radius: f32,
+    /// The width of a line around something, such as the chosen field.
+    pub line: f32,
+}
+
+/// Where things go: shares of the space that a screen has.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Places {
+    /// How much of the width a list takes, with what is known of the chosen thing beside it.
+    pub list: f32,
+    /// How wide a dialog is, as a share of the window, and at least how wide, in the design's
+    /// pixels.
+    pub dialog: (f32, f32),
+    /// The widest that a screen's column of rows gets, in the design's pixels: on a wide window,
+    /// rows are not stretched over all of it.
+    pub column: f32,
+}
+
+/// **A theme**: everything that says how the front end looks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Theme {
+    /// Its name, as a setting would have it.
+    pub name: &'static str,
+    /// Its colours.
+    pub colours: Colours,
+    /// Its kinds of text.
+    pub types: Types,
+    /// Its sizes.
+    pub sizes: Sizes,
+    /// Where things go.
+    pub places: Places,
+}
+
+impl Theme {
+    /// The size of things on a window of this size: 1 for the design's size, never less than
+    /// [`Sizes::smallest`].
+    pub fn unit(&self, (width, height): (f32, f32)) -> f32 {
+        let (w, h) = self.sizes.design;
+        (height / h).min(width / w).max(self.sizes.smallest)
+    }
+}
+
+/// The systems' colours of [`DARK`].
+const SYSTEM_COLOURS: [Rgba; 5] = [
+    Rgba::hex(0xd8473f),
+    Rgba::hex(0x8a6ee0),
+    Rgba::hex(0x3584e4),
+    Rgba::hex(0x2fae66),
+    Rgba::hex(0x7cc33a),
+];
+
+/// **The first theme**: dark, for a room with a television as for a desk.
+pub const DARK: Theme = Theme {
+    name: "dark",
+    colours: Colours {
+        background: Rgba::hex(0x0f1216),
+        panel: Rgba::hex(0x171c23),
+        raised: Rgba::hex(0x232a34),
+        high: Rgba::hex(0x33404f),
+        text: Rgba::hex(0xe9edf2),
+        dim: Rgba::hex(0x8d97a5),
+        accent: Rgba::hex(0x3f86ff),
+        on_accent: Rgba::hex(0xffffff),
+        danger: Rgba::hex(0xd8473f),
+        shade: Rgba(0, 0, 0, 150),
+        all: Rgba::hex(0x55606e),
+        systems: &SYSTEM_COLOURS,
+    },
+    types: Types {
+        title: Type { size: 28.0, face: Face::Bold },
+        heading: Type { size: 22.0, face: Face::Bold },
+        row: Type { size: 20.0, face: Face::Regular },
+        detail: Type { size: 15.0, face: Face::Regular },
+        button: Type { size: 16.0, face: Face::Bold },
+        hint: Type { size: 15.0, face: Face::Regular },
+    },
+    sizes: Sizes {
+        design: (960.0, 720.0),
+        smallest: 0.6,
+        top_bar: 64.0,
+        bottom_bar: 44.0,
+        row: 58.0,
+        gap: 16.0,
+        panel_radius: 14.0,
+        radius: 10.0,
+        line: 2.0,
+    },
+    places: Places { list: 0.42, dialog: (0.6, 480.0), column: 900.0 },
+};
+
+/// The theme that is used.
+pub const THEME: &Theme = &DARK;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn things_are_their_size_at_the_design_and_never_too_small() {
+        assert_eq!(DARK.unit((960.0, 720.0)), 1.0);
+        assert_eq!(DARK.unit((1920.0, 1080.0)), 1.5);
+        assert_eq!(DARK.unit((100.0, 100.0)), DARK.sizes.smallest);
+        assert_eq!(DARK.colours.system(5), DARK.colours.system(0));
+    }
+}

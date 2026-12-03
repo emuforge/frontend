@@ -15,6 +15,7 @@ pub mod groups;
 pub mod home;
 pub mod identify;
 pub mod library;
+pub mod theme;
 pub mod titles;
 
 use std::path::{Path, PathBuf};
