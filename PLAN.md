@@ -40,25 +40,45 @@ The rest of the front end does not know which side runs a game.
 Identity and metadata are two different things, and each has its own providers. **A game's
 identity never depends on the network.**
 
-### The hashes
+### Cartridges: their hashes
 
-The front end reads each file once, and works out every hash that a provider may ask for:
+The front end reads each cartridge once, and works out every hash that a provider may ask for:
 
 | Hash | Of what | For |
 |---|---|---|
 | SHA-1 | the ROM's data without a header that a dumper added | **our own id**, as each lab's `games.tsv` has it |
 | MD5, CRC32, SHA-1, SHA-256 | the whole file | other catalogs, which key whole files |
 | MD5, CRC32 | the data without its header | other catalogs, which key that |
-| MD5 | a disc's first track | catalogs that key a disc by it |
-| the title id and version | an Xbox disc's XBE header | our own id for the Xbox |
+
+### Discs: what is on them
+
+**A hash of a disc image is not a good way to know it.** The same disc is a CUE with its BIN
+files, a CHD, an ISO or a ZIP, dumped with other offsets or with its tracks split another way, and
+each gives another hash. It is also slow: a whole image has to be read. So **a disc is known by
+what is written on it,** which the core reads as it would to play it:
+
+- **The Xbox:** the boot executable's certificate (xbemu's `disc_info`): the title's name, id,
+  version and regions, and when it was built. The id is our own id, as xbemu's database has it.
+- **The Mega CD:** its header in the first sectors: the titles, the product code, and the
+  regions. Our own id is the SHA-1 of where its tracks are and of its first 16 sectors (mdemu's
+  lab), which is the same for every kind of image.
+- Each new disc console says what it has: a boot file's name, a serial, a title.
+
+Only the start of a disc is read, so a large collection is listed in seconds. Outside catalogs
+mostly key a disc by its hashes, so **a disc is matched to them by its serial where they have
+one, and otherwise by its name**: the name on the disc and the file's name, made plain (no
+region, revision or disc number, no punctuation, and "The" in its place), within its system.
+Such a match is less sure, and is kept with how it was made.
+
+### What the core says
 
 **The core says how its files are read,** by the same `identify` that its lab has
-(`forge-sweep`), so the front end and the lab cannot disagree. A CHD has its SHA-1 in its
-header, and is not read again. An Xbox disc is known by its title id at once; the hash of a whole
-image, which some catalogs need, is worked out later, in the background, and only once.
+(`forge-sweep`), so the front end and the lab cannot disagree. It also gives what it read of the
+game: a name, a serial or product code, regions, a version and a disc's number, where the game
+has them. That is a call of the core interface, made without starting the game.
 
 **What was worked out is kept,** by path, size and time of change, so looking at a folder again
-takes no reading. A new file is listed, and can be played, before its hashes are done.
+takes no reading. A new file is listed, and can be played, before it is known.
 
 ### Identity providers
 
@@ -93,10 +113,10 @@ The catalogs do not match one to one: each picks its own dumps, and the same has
 names in two of them. So the front end keeps **its own table of matches**, and for each match
 how it was made, in this order:
 
-1. one of the game's hashes is the provider's key;
+1. one of the game's hashes is the provider's key (cartridges);
 2. another release of the same game is, by the provider's own list of variants;
-3. an id that both sides have (such as IGDB's), where they have one;
-4. the name, the system and the region, which is the least sure.
+3. an id or serial that both sides have (such as IGDB's, or a disc's product code);
+4. the name, the system and the region, which is the least sure, and the usual way for discs.
 
 What the player chose wins, and is never overwritten. Where two sources disagree, the surer one
 is shown, and both are kept.
@@ -155,7 +175,7 @@ Which view is the default is still open.
 
 ## The order
 
-1. **The library:** finding games, hashes, the identity of each from `games.tsv`, the SQLite file,
+1. **The library:** finding games, hashes, what discs say, the identity of each from `games.tsv`, the SQLite file,
    and the list view, on Linux and Android from one code base.
 2. **Providers:** the provider trait, the hub, regvault and Hasheous, the table of matches, and
    pictures made small; tiles.
