@@ -1,0 +1,61 @@
+[package]
+name = "frontend"
+description = "emuforge's combined front end: every emuforge core in one app, and a list of the games it finds."
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+# The cores linked in decide it: mdemu is GPL-3.0-only, and the others (GPL-3.0-or-later and
+# MPL-2.0) combine with it. It is this build's licence only (README.md).
+license = "GPL-3.0-only"
+repository = "https://github.com/emuforge/frontend"
+homepage = "https://emuforge.org"
+publish = false
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+undocumented_unsafe_blocks = "deny"
+
+[dependencies]
+# The cores, each at the emulator's commit that `cores` pins, checked out beside this repository
+# (tools/checkout.sh). Their apps are libraries; without their `activity` feature they have no
+# `android_main`, so that five of them link into one app.
+nesemu = { path = "../nesemu/apps/nesemu", default-features = false }
+snesemu = { path = "../snesemu/apps/snesemu", default-features = false }
+mdemu = { path = "../mdemu/apps/mdemu", default-features = false }
+n64emu = { path = "../n64emu/apps/n64emu", default-features = false }
+xbemu = { path = "../xbemu/apps/xbemu", default-features = false }
+log = "0.4.29"
+# MPL-2.0. The app, and its list. Every core is built against this one forge (the [patch] below).
+forge-app = { git = "https://github.com/emuforge/forge", rev = "37b5f872a78da4f2f21d5372d1b53b46cd9b310f" }
+forge-menu = { git = "https://github.com/emuforge/forge", rev = "37b5f872a78da4f2f21d5372d1b53b46cd9b310f" }
+
+[dev-dependencies]
+tempfile = "3"
+
+# **One forge for every core.** A core's Console written against one forge-app is another trait
+# than another's, so all of them are built against the front end's forge: a core survives a small
+# drift when it still builds against a forge a little newer than its own pin. It is forge's
+# checkout beside this repository, at the commit that `cores` pins.
+[patch."https://github.com/emuforge/forge"]
+forge-app = { path = "../forge/crates/forge-app" }
+forge-disc = { path = "../forge/crates/forge-disc" }
+forge-jit-memory = { path = "../forge/crates/forge-jit-memory" }
+forge-menu = { path = "../forge/crates/forge-menu" }
+forge-pulse = { path = "../forge/crates/forge-pulse" }
+forge-state = { path = "../forge/crates/forge-state" }
+
+# snesemu's NEC coprocessors (snes-nec-gpl) build on its core, as snesemu's own workspace says.
+[patch."https://github.com/emuforge/snesemu"]
+snesemu-core = { path = "../snesemu/crates/snesemu-core" }
+
+[profile.dev]
+opt-level = 1
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+debug = "line-tables-only"
