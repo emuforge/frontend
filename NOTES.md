@@ -105,3 +105,68 @@ one pre-release updates another. A build anywhere else gets a key of its own.
 - Each core played on the phone from the list, by the owner.
 - The keyboard and mouse on Android, and unplugged pads (forge-app, as before).
 - Taps cannot page through a list longer than one page yet; a gamepad can (left and right).
+
+# Notes: the library (step 1 of `PLAN.md`)
+
+What the first step of the real front end found (2026-12-03). forge's part is in its commit
+`0d6df77`.
+
+## forge-app's shell
+
+A front end's own screen is a `forge_app::shell::View`: it draws itself into pixels of the
+window's own size, and is told what the player does. forge-app has the window, the gamepads, the
+keys, the mouse and touch, the same as in a game. `shell::run` shows one on the desktop, and
+`Activity::show` on Android, where a game can then be played in the same window. Buttons are by
+position (`Button`), and a touch that moves is a drag (`View::scroll`) rather than a tap.
+
+**On the desktop, a game is played by the same program, started again** (`--play SYSTEM GAME`,
+forge-app's `standalone::main_core`). winit lets a process make one event loop, and each core's
+app makes its own; a second process also keeps a crash in a core out of the front end. The
+price is a second window: the home screen's stays behind the game's. One window for both needs
+forge-app to run a game in the shell's event loop, as Android does in its activity.
+
+## Identifying games
+
+Each system's `identify` calls the same functions of the core's crates that its lab calls
+(`src/identify.rs`), so the two cannot know a game differently. The core interface does not have
+such a call yet; it comes with the C API, and then the front end asks the core.
+
+- **No-Intro's and Redump's folders have the consoles' own files** (`[BIOS] ...`). Our cores need
+  none, so the front end does not list them.
+- **A set has many releases of one title** (three of one test program, in one folder). They are
+  each a row for now. Grouping them under their title is to come: our ids group what is in the
+  labs' lists, and a provider's groups (regvault's `game_group`) the rest.
+- A file whose name starts with brackets (`[b] Name (Japan)`) has its name after them.
+- NES and SNES games have no name of their own here: an NES file has none, and the SNES header
+  is not read yet.
+
+On the owner's machine, with SNES, 32X and Mega CD folders on a USB disk (5,576 files, most of
+them ZIPs), the list was there at once, and about 1,400 games were identified in the first ten
+seconds. That run was cut short, so the whole was not timed. Opened again, the library read no
+game that it knew.
+
+## What it costs
+
+Measured on a hidden X screen (Xvfb), where OpenGL is software (llvmpipe): over ten seconds of
+the home screen with nothing changing and a gamepad plugged in, the front end used 0.02 s of CPU,
+with about 145 context switches a second over its 68 threads, and 154 MB of memory. Most of the
+threads and memory are llvmpipe's, so these numbers do not say what it costs on a real GPU; that
+is measured next, on the desktop and on a phone. **With a gamepad, the app looks at it 60 times a
+second**, as gilrs and Android's sticks can only be read; without one, it sleeps until an event.
+
+## Testing it
+
+`tools/drive.py` in forge drives it on a hidden screen. Its `focus` step gives the keyboard to
+the game's window, which a front end opens after the start:
+
+```sh
+../forge/tools/drive.py OUT wait:3 shot:home Return wait:6 focus F1 shot:menu -- \
+    target/release/emuforge --data-dir /tmp/fe --folder "md=FOLDER"
+```
+
+## Open
+
+- **The Android app was built but not run on a phone yet.**
+- The SNES header's name, and grouping a title's releases.
+- One window for the home screen and the game on the desktop.
+- What it costs on a real GPU and on a phone.

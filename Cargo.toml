@@ -1,6 +1,6 @@
 [package]
 name = "frontend"
-description = "emuforge's combined front end: every emuforge core in one app, and a list of the games it finds."
+description = "emuforge's front end: every emuforge core in one app, and the player's games, each known by what is in it."
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.90"
@@ -19,6 +19,10 @@ missing_docs = "warn"
 all = { level = "deny", priority = -1 }
 undocumented_unsafe_blocks = "deny"
 
+[[bin]]
+name = "emuforge"
+path = "src/main.rs"
+
 [dependencies]
 # The cores, each at the emulator's commit that `cores` pins, checked out beside this repository
 # (tools/checkout.sh). Their apps are libraries; without their `activity` feature they have no
@@ -28,10 +32,25 @@ snesemu = { path = "../snesemu/apps/snesemu", default-features = false }
 mdemu = { path = "../mdemu/apps/mdemu", default-features = false }
 n64emu = { path = "../n64emu/apps/n64emu", default-features = false }
 xbemu = { path = "../xbemu/apps/xbemu", default-features = false }
+# What each core identifies a game by, as its lab does (src/identify.rs).
+snesemu-core = { path = "../snesemu/crates/snesemu-core" }
+mdemu-core = { path = "../mdemu/crates/mdemu-core" }
+mdemu-disc = { path = "../mdemu/crates/mdemu-disc" }
+n64-cart = { path = "../n64emu/crates/n64-cart" }
+xb-core = { path = "../xbemu/crates/xb-core" }
 log = "0.4.29"
+# MIT OR Apache-2.0: text (Noto Sans is built in), hashes, and the library's file (SQLite is in
+# the public domain, built in by `bundled`).
+ab_glyph = "0.2.32"
+crc32fast = "1.5"
+md-5 = "0.10"
+sha1 = "0.10"
+sha2 = "0.10"
+rusqlite = { version = "0.37", features = ["bundled"] }
 # MPL-2.0. The app, and its list. Every core is built against this one forge (the [patch] below).
-forge-app = { git = "https://github.com/emuforge/forge", rev = "37b5f872a78da4f2f21d5372d1b53b46cd9b310f" }
-forge-menu = { git = "https://github.com/emuforge/forge", rev = "37b5f872a78da4f2f21d5372d1b53b46cd9b310f" }
+forge-app = { git = "https://github.com/emuforge/forge", rev = "0d6df772f3ec083d7f425002320fef2c4ec12a87" }
+forge-menu = { git = "https://github.com/emuforge/forge", rev = "0d6df772f3ec083d7f425002320fef2c4ec12a87" }
+forge-disc = { git = "https://github.com/emuforge/forge", rev = "0d6df772f3ec083d7f425002320fef2c4ec12a87" }
 
 [dev-dependencies]
 tempfile = "3"

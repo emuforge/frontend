@@ -1,0 +1,399 @@
+//! **Drawing**, into the pixels of the window, by the CPU: filled shapes with soft edges, and text
+//! in Noto Sans (`assets/fonts`, under the SIL Open Font License). The front end draws only when
+//! something changed, so this costs nothing while the player looks.
+
+use std::collections::HashMap;
+
+use ab_glyph::{Font, FontRef, GlyphId, PxScale, ScaleFont};
+
+/// A colour, with how opaque it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rgba(pub u8, pub u8, pub u8, pub u8);
+
+impl Rgba {
+    /// An opaque colour from `0xRRGGBB`.
+    pub const fn hex(rgb: u32) -> Self {
+        Self((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 255)
+    }
+
+    /// The same colour, this opaque (0 to 255).
+    pub const fn alpha(self, a: u8) -> Self {
+        Self(self.0, self.1, self.2, a)
+    }
+}
+
+/// A rectangle, in pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Rect {
+    /// Its left.
+    pub x: f32,
+    /// Its top.
+    pub y: f32,
+    /// Its width.
+    pub w: f32,
+    /// Its height.
+    pub h: f32,
+}
+
+impl Rect {
+    /// A rectangle.
+    pub const fn new(x: f32, y: f32, w: f32, h: f32) -> Self {
+        Self { x, y, w, h }
+    }
+
+    /// Whether a point is in it.
+    pub fn contains(&self, (x, y): (f32, f32)) -> bool {
+        x >= self.x && y >= self.y && x < self.x + self.w && y < self.y + self.h
+    }
+
+    /// It, smaller by `by` on each side.
+    pub fn inset(&self, by: f32) -> Self {
+        Self::new(
+            self.x + by,
+            self.y + by,
+            (self.w - 2.0 * by).max(0.0),
+            (self.h - 2.0 * by).max(0.0),
+        )
+    }
+}
+
+/// The window's pixels, four bytes each, and what is drawn in them.
+pub struct Canvas<'a> {
+    pixels: &'a mut [u8],
+    width: i32,
+    height: i32,
+    /// Nothing is drawn outside of it.
+    clip: (i32, i32, i32, i32),
+}
+
+impl<'a> Canvas<'a> {
+    /// A canvas of these pixels, `size` big.
+    pub fn new(pixels: &'a mut [u8], (width, height): (u32, u32)) -> Self {
+        let (width, height) = (width as i32, height as i32);
+        assert!(pixels.len() >= (width * height * 4) as usize);
+        Self { pixels, width, height, clip: (0, 0, width, height) }
+    }
+
+    /// Its size.
+    pub fn size(&self) -> (f32, f32) {
+        (self.width as f32, self.height as f32)
+    }
+
+    /// Draws only in `rect` from now on, until [`Canvas::unclip`].
+    pub fn clip(&mut self, rect: Rect) {
+        let x0 = (rect.x.floor() as i32).clamp(0, self.width);
+        let y0 = (rect.y.floor() as i32).clamp(0, self.height);
+        let x1 = ((rect.x + rect.w).ceil() as i32).clamp(0, self.width);
+        let y1 = ((rect.y + rect.h).ceil() as i32).clamp(0, self.height);
+        self.clip = (x0, y0, x1, y1);
+    }
+
+    /// Draws in all of it again.
+    pub fn unclip(&mut self) {
+        self.clip = (0, 0, self.width, self.height);
+    }
+
+    /// Fills all of it.
+    pub fn clear(&mut self, color: Rgba) {
+        for pixel in self.pixels.as_chunks_mut::<4>().0 {
+            *pixel = [color.0, color.1, color.2, 255];
+        }
+    }
+
+    /// Puts `color` on a pixel, as much as `cover` (0 to 1) says.
+    #[inline]
+    fn blend(&mut self, x: i32, y: i32, color: Rgba, cover: f32) {
+        let (x0, y0, x1, y1) = self.clip;
+        if x < x0 || y < y0 || x >= x1 || y >= y1 {
+            return;
+        }
+        let a = (f32::from(color.3) * cover.clamp(0.0, 1.0)) as u32;
+        if a == 0 {
+            return;
+        }
+        let at = ((y * self.width + x) * 4) as usize;
+        let pixel = &mut self.pixels[at..at + 4];
+        if a >= 255 {
+            pixel[..3].copy_from_slice(&[color.0, color.1, color.2]);
+            return;
+        }
+        for (old, new) in pixel.iter_mut().zip([color.0, color.1, color.2]) {
+            *old = ((u32::from(*old) * (255 - a) + u32::from(new) * a) / 255) as u8;
+        }
+    }
+
+    /// Fills a rectangle, with soft edges where it is not on whole pixels.
+    pub fn fill(&mut self, rect: Rect, color: Rgba) {
+        self.rounded(rect, 0.0, color);
+    }
+
+    /// Fills a rectangle with corners rounded by `radius`.
+    pub fn rounded(&mut self, rect: Rect, radius: f32, color: Rgba) {
+        let radius = radius.min(rect.w / 2.0).min(rect.h / 2.0).max(0.0);
+        let (x0, y0) = (rect.x.floor() as i32, rect.y.floor() as i32);
+        let (x1, y1) = ((rect.x + rect.w).ceil() as i32, (rect.y + rect.h).ceil() as i32);
+        let (cx0, cy0, cx1, cy1) = self.clip;
+        for y in y0.max(cy0)..y1.min(cy1) {
+            let py = y as f32 + 0.5;
+            let cover_y = (py + 0.5 - rect.y).min(rect.y + rect.h - (py - 0.5)).clamp(0.0, 1.0);
+            for x in x0.max(cx0)..x1.min(cx1) {
+                let px = x as f32 + 0.5;
+                let cover_x = (px + 0.5 - rect.x).min(rect.x + rect.w - (px - 0.5)).clamp(0.0, 1.0);
+                let mut cover = cover_x * cover_y;
+                if radius > 0.0 {
+                    // How far into a corner's square the pixel is, from the corner's centre.
+                    let dx = (rect.x + radius - px).max(px - (rect.x + rect.w - radius)).max(0.0);
+                    let dy = (rect.y + radius - py).max(py - (rect.y + rect.h - radius)).max(0.0);
+                    if dx > 0.0 && dy > 0.0 {
+                        cover *= (radius + 0.5 - dx.hypot(dy)).clamp(0.0, 1.0);
+                    }
+                }
+                self.blend(x, y, color, cover);
+            }
+        }
+    }
+
+    /// A line around a rectangle with rounded corners, `width` thick, inside it.
+    pub fn outline(&mut self, rect: Rect, radius: f32, width: f32, color: Rgba) {
+        let radius = radius.min(rect.w / 2.0).min(rect.h / 2.0).max(0.0);
+        let inner = rect.inset(width);
+        let inner_radius = (radius - width).max(0.0);
+        let (x0, y0) = (rect.x.floor() as i32, rect.y.floor() as i32);
+        let (x1, y1) = ((rect.x + rect.w).ceil() as i32, (rect.y + rect.h).ceil() as i32);
+        let inside = |r: &Rect, radius: f32, px: f32, py: f32| -> f32 {
+            let cx = (px + 0.5 - r.x).min(r.x + r.w - (px - 0.5)).clamp(0.0, 1.0);
+            let cy = (py + 0.5 - r.y).min(r.y + r.h - (py - 0.5)).clamp(0.0, 1.0);
+            let mut cover = cx * cy;
+            let dx = (r.x + radius - px).max(px - (r.x + r.w - radius)).max(0.0);
+            let dy = (r.y + radius - py).max(py - (r.y + r.h - radius)).max(0.0);
+            if radius > 0.0 && dx > 0.0 && dy > 0.0 {
+                cover *= (radius + 0.5 - dx.hypot(dy)).clamp(0.0, 1.0);
+            }
+            cover
+        };
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                let cover = inside(&rect, radius, px, py) - inside(&inner, inner_radius, px, py);
+                self.blend(x, y, color, cover);
+            }
+        }
+    }
+}
+
+/// A glyph, made once for its size.
+struct Glyph {
+    left: i32,
+    top: i32,
+    width: u32,
+    cover: Vec<u8>,
+}
+
+/// The two faces of the font.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Face {
+    /// Regular.
+    Regular,
+    /// Bold.
+    Bold,
+}
+
+/// Text: its fonts, and the glyphs made so far.
+pub struct Text {
+    regular: FontRef<'static>,
+    bold: FontRef<'static>,
+    glyphs: HashMap<(Face, GlyphId, u32), Option<Glyph>>,
+}
+
+impl Default for Text {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Text {
+    /// Noto Sans, as it is built in.
+    pub fn new() -> Self {
+        let font = |bytes| FontRef::try_from_slice(bytes).expect("the built-in font is a font");
+        Self {
+            regular: font(include_bytes!("../assets/fonts/NotoSans-Regular.ttf")),
+            bold: font(include_bytes!("../assets/fonts/NotoSans-Bold.ttf")),
+            glyphs: HashMap::new(),
+        }
+    }
+
+    fn font(&self, face: Face) -> &FontRef<'static> {
+        match face {
+            Face::Regular => &self.regular,
+            Face::Bold => &self.bold,
+        }
+    }
+
+    /// How wide `text` is at `size` pixels.
+    pub fn width(&self, text: &str, size: f32, face: Face) -> f32 {
+        let font = self.font(face).as_scaled(PxScale::from(size));
+        let mut width = 0.0;
+        let mut before = None;
+        for c in text.chars() {
+            let id = font.glyph_id(c);
+            if let Some(before) = before {
+                width += font.kern(before, id);
+            }
+            width += font.h_advance(id);
+            before = Some(id);
+        }
+        width
+    }
+
+    /// How far the font goes above its baseline, and below it, at `size` pixels.
+    pub fn metrics(&self, size: f32, face: Face) -> (f32, f32) {
+        let font = self.font(face).as_scaled(PxScale::from(size));
+        (font.ascent(), -font.descent())
+    }
+
+    /// `text`, cut to `width` pixels with "…" when it is wider.
+    pub fn fit(&self, text: &str, size: f32, face: Face, width: f32) -> String {
+        if self.width(text, size, face) <= width {
+            return text.to_owned();
+        }
+        let mut cut: String = text.to_owned();
+        while !cut.is_empty() {
+            cut.pop();
+            let tried = format!("{}…", cut.trim_end());
+            if self.width(&tried, size, face) <= width {
+                return tried;
+            }
+        }
+        String::new()
+    }
+
+    /// `text` broken into lines no wider than `width`, at most `lines` of them; the last one is
+    /// cut when there is more.
+    pub fn wrap(&self, text: &str, size: f32, face: Face, width: f32, lines: usize) -> Vec<String> {
+        let mut all: Vec<String> = Vec::new();
+        let mut line = String::new();
+        for word in text.split_whitespace() {
+            let tried = if line.is_empty() { word.to_owned() } else { format!("{line} {word}") };
+            if line.is_empty() || self.width(&tried, size, face) <= width {
+                line = tried;
+                continue;
+            }
+            all.push(std::mem::take(&mut line));
+            line = word.to_owned();
+        }
+        if !line.is_empty() {
+            all.push(line);
+        }
+        if all.len() > lines {
+            let rest = all[lines - 1..].join(" ");
+            all.truncate(lines - 1);
+            all.push(rest);
+        }
+        if let Some(last) = all.last_mut() {
+            *last = self.fit(last, size, face, width);
+        }
+        all
+    }
+
+    /// Draws `text` with its baseline at `y`, from `x`, and says how wide it was.
+    pub fn draw(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        (x, y): (f32, f32),
+        text: &str,
+        size: f32,
+        face: Face,
+        color: Rgba,
+    ) -> f32 {
+        let scale = PxScale::from(size);
+        let mut pen = x;
+        let mut before = None;
+        let key = (size * 4.0).round() as u32;
+        for c in text.chars() {
+            let (id, advance, kern) = {
+                let font = self.font(face).as_scaled(scale);
+                let id = font.glyph_id(c);
+                (id, font.h_advance(id), before.map_or(0.0, |b| font.kern(b, id)))
+            };
+            pen += kern;
+            let font = self.font(face).clone();
+            let glyph = self.glyphs.entry((face, id, key)).or_insert_with(|| {
+                let outline = font.outline_glyph(id.with_scale(scale))?;
+                let bounds = outline.px_bounds();
+                let width = bounds.width() as u32;
+                let mut cover = vec![0u8; (width * bounds.height() as u32) as usize];
+                outline.draw(|gx, gy, c| {
+                    if let Some(cell) = cover.get_mut((gy * width + gx) as usize) {
+                        *cell = (c * 255.0) as u8;
+                    }
+                });
+                Some(Glyph { left: bounds.min.x as i32, top: bounds.min.y as i32, width, cover })
+            });
+            if let Some(glyph) = glyph {
+                let (ox, oy) = (pen.round() as i32 + glyph.left, y.round() as i32 + glyph.top);
+                for (at, &c) in glyph.cover.iter().enumerate() {
+                    if c > 0 {
+                        let (gx, gy) = (at as u32 % glyph.width, at as u32 / glyph.width);
+                        canvas.blend(ox + gx as i32, oy + gy as i32, color, f32::from(c) / 255.0);
+                    }
+                }
+            }
+            pen += advance;
+            before = Some(id);
+        }
+        pen - x
+    }
+
+    /// Draws `text` centred on `x`.
+    pub fn draw_centred(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        (x, y): (f32, f32),
+        text: &str,
+        size: f32,
+        face: Face,
+        color: Rgba,
+    ) {
+        let width = self.width(text, size, face);
+        self.draw(canvas, (x - width / 2.0, y), text, size, face, color);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rounded_rectangle_fills_its_middle_and_leaves_its_corners() {
+        let mut pixels = vec![0u8; 20 * 20 * 4];
+        let mut canvas = Canvas::new(&mut pixels, (20, 20));
+        canvas.rounded(Rect::new(0.0, 0.0, 20.0, 20.0), 8.0, Rgba(255, 255, 255, 255));
+        let at = |x: usize, y: usize| pixels[(y * 20 + x) * 4];
+        assert_eq!(at(10, 10), 255);
+        assert_eq!(at(0, 0), 0);
+        assert_eq!(at(10, 0), 255);
+    }
+
+    #[test]
+    fn text_is_cut_to_fit_and_wrapped() {
+        let text = Text::new();
+        let long = "A very long name of a game that goes on";
+        let cut = text.fit(long, 20.0, Face::Regular, 120.0);
+        assert!(cut.ends_with('…'));
+        assert!(text.width(&cut, 20.0, Face::Regular) <= 120.0);
+        let lines = text.wrap(long, 20.0, Face::Regular, 120.0, 2);
+        assert_eq!(lines.len(), 2);
+        assert!(lines[1].ends_with('…'));
+    }
+
+    #[test]
+    fn text_is_drawn() {
+        let mut pixels = vec![0u8; 100 * 40 * 4];
+        let mut canvas = Canvas::new(&mut pixels, (100, 40));
+        let mut text = Text::new();
+        let width =
+            text.draw(&mut canvas, (2.0, 30.0), "Hi", 24.0, Face::Bold, Rgba::hex(0xffffff));
+        assert!(width > 10.0);
+        assert!(pixels.chunks(4).any(|p| p[0] > 200));
+    }
+}

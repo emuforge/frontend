@@ -1,32 +1,29 @@
-//! **The games it finds**: one folder per system under the data folder (`games/nes` and so
-//! on), so that no file's name ends ambiguously, and in the folders in them, one level down,
-//! for a disc with its tracks. A track that a `.cue` names is not a game of its own.
+//! **The games it finds**: each system has its own folders, so that no file's name ends
+//! ambiguously (a `.bin` is a Mega Drive game in one and a track in another). Games are looked
+//! for in the folders in them too, a few levels down, for a disc with its tracks. A track that a
+//! `.cue` names is not a game of its own.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use forge_app::standalone::{Core, Opens};
 
-/// A system: its folder under `games`, what the list calls it, and its core.
+use crate::identify::Kind;
+
+/// A system: its folder under `games` on Android, what the list calls it, its core, and how its
+/// games are known.
 pub struct System {
-    /// The folder of its games, under `games`.
+    /// The folder of its games, under `games`, and its name in settings.
     pub folder: &'static str,
-    /// What the list says on a game's right.
+    /// Its short name, on a game's row and its tab.
     pub label: &'static str,
+    /// Its whole name.
+    pub name: &'static str,
     /// The core that runs its games. A core can make itself when the app starts (n64emu lists
     /// the GPUs for its settings), so it is asked for.
     pub core: fn() -> Core,
-}
-
-/// A game that was found.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Game {
-    /// Its system, by its place in the systems.
-    pub system: usize,
-    /// Its file.
-    pub path: PathBuf,
-    /// Its name: the file's, without how it ends.
-    pub name: String,
+    /// How its games are known.
+    pub kind: Kind,
 }
 
 /// The ends of the names of the files that a core opens.
@@ -40,35 +37,37 @@ pub fn kinds(core: Core) -> Vec<&'static str> {
     kinds
 }
 
-/// Every game in `games`, by system and then by name.
-pub fn find(games: &Path, systems: &[System]) -> Vec<Game> {
-    let mut all = Vec::new();
-    for (at, system) in systems.iter().enumerate() {
-        let kinds = kinds((system.core)());
-        let mut found = Vec::new();
-        let folder = games.join(system.folder);
-        for path in files(&folder) {
-            found.push(path);
-        }
-        // A disc in a folder of its own.
-        for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
-            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-                found.extend(files(&entry.path()));
-            }
-        }
-        let tracks: HashSet<PathBuf> = found.iter().flat_map(|path| tracks(path)).collect();
-        let mut games: Vec<Game> = found
-            .into_iter()
-            .filter(|path| is_kind(path, &kinds) && !tracks.contains(path))
-            .map(|path| {
-                let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-                Game { system: at, path, name }
-            })
-            .collect();
-        games.sort_by_key(|game| game.name.to_lowercase());
-        all.extend(games);
+/// How deep in a folder games are looked for: a disc's own folder, in a folder of a series or a
+/// region.
+const DEPTH: usize = 3;
+
+/// **The games in a folder** and the folders in it, sorted: the files whose names end as `kinds`
+/// says, without the tracks that a `.cue` names, hidden ones, or a console's own files. emuforge's
+/// cores need no BIOS or boot ROM, so those are no games (No-Intro and Redump name them
+/// `[BIOS] ...`).
+pub fn find(folder: &Path, kinds: &[&str]) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    walk(folder, 0, &mut found);
+    let tracks: HashSet<PathBuf> = found.iter().flat_map(|path| tracks(path)).collect();
+    let mut games: Vec<PathBuf> = found
+        .into_iter()
+        .filter(|path| is_kind(path, kinds) && !tracks.contains(path) && !is_bios(path))
+        .collect();
+    games.sort();
+    games
+}
+
+fn walk(folder: &Path, depth: usize, found: &mut Vec<PathBuf>) {
+    found.extend(files(folder));
+    if depth >= DEPTH {
+        return;
     }
-    all
+    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let hidden = entry.file_name().to_string_lossy().starts_with('.');
+        if !hidden && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            walk(&entry.path(), depth + 1, found);
+        }
+    }
 }
 
 /// The files in a folder, without the hidden ones.
@@ -80,6 +79,11 @@ fn files(folder: &Path) -> Vec<PathBuf> {
         .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
         .map(|entry| entry.path())
         .collect()
+}
+
+fn is_bios(path: &Path) -> bool {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    name.get(..6).is_some_and(|start| start.eq_ignore_ascii_case("[BIOS]"))
 }
 
 fn is_kind(path: &Path, kinds: &[&str]) -> bool {
@@ -112,24 +116,9 @@ fn tracks(path: &Path) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use forge_app::standalone::Emulator;
-
-    static FILES: Emulator = Emulator {
-        name: "cart",
-        version: "0",
-        commit: None,
-        files: &["nes"],
-        buttons: &[],
-        settings: &[],
-        help: "",
-        load: |_, _| Err("no".into()),
-    };
-    static DISCS: Emulator = Emulator { name: "disc", files: &["md", "bin"], ..FILES };
-    static CART: Core = Core { emulator: &FILES, opens: Opens::Files };
-    static DISC: Core = Core { emulator: &DISCS, opens: Opens::Discs(|_, _| Err("no".into())) };
 
     #[test]
-    fn games_are_found_by_system_and_name_and_a_cue_hides_its_tracks() {
+    fn games_are_found_in_folders_and_a_cue_hides_its_tracks() {
         let home = tempfile::tempdir().expect("a folder");
         let games = home.path();
         let put = |path: &str, text: &str| {
@@ -137,33 +126,29 @@ mod tests {
             std::fs::create_dir_all(path.parent().expect("a folder")).expect("folders");
             std::fs::write(path, text).expect("a file");
         };
-        put("nes/b game.nes", "");
-        put("nes/A game.zip", "");
-        put("nes/notes.txt", "");
-        put("nes/.hidden.nes", "");
-        put("md/Cart.bin", "");
+        put("b game.bin", "");
+        put("A game.zip", "");
+        put("notes.txt", "");
+        put(".hidden.bin", "");
+        put("USA/Sonic/Sonic.md", "");
         put(
-            "md/Disc/Disc.cue",
+            "Disc/Disc.cue",
             "FILE \"Disc (Track 1).bin\" BINARY\nFILE \"Disc (Track 2).bin\" BINARY\n",
         );
-        put("md/Disc/Disc (Track 1).bin", "");
-        put("md/Disc/Disc (Track 2).bin", "");
-        let systems = [
-            System { folder: "nes", label: "NES", core: || CART },
-            System { folder: "md", label: "MD", core: || DISC },
-        ];
-        let found: Vec<_> =
-            find(games, &systems).into_iter().map(|game| (game.system, game.name)).collect();
-        let names = |list: &[(usize, &str)]| {
-            list.iter().map(|&(s, n)| (s, n.to_owned())).collect::<Vec<_>>()
-        };
-        assert_eq!(found, names(&[(0, "A game"), (0, "b game"), (1, "Cart"), (1, "Disc")]));
+        put("Disc/Disc (Track 1).bin", "");
+        put("Disc/Disc (Track 2).bin", "");
+        put("a/b/c/d/too deep.md", "");
+        put("[BIOS] 32X M68000 (USA).zip", "");
+        let found: Vec<String> = find(games, &["md", "bin", "cue", "zip"])
+            .iter()
+            .map(|path| path.strip_prefix(games).expect("in it").to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(found, ["A game.zip", "Disc/Disc.cue", "USA/Sonic/Sonic.md", "b game.bin"]);
     }
 
     #[test]
     fn a_missing_folder_has_no_games() {
         let home = tempfile::tempdir().expect("a folder");
-        let systems = [System { folder: "nes", label: "NES", core: || CART }];
-        assert!(find(&home.path().join("nothing"), &systems).is_empty());
+        assert!(find(&home.path().join("nothing"), &["nes"]).is_empty());
     }
 }

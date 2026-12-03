@@ -175,6 +175,8 @@ Which view is the default is still open.
 
 ## The order
 
+Where it is: step 1 is built, on Linux and Android, except what `NOTES.md` lists as open.
+
 1. **The library:** finding games, hashes, what discs say, the identity of each from `games.tsv`, the SQLite file,
    and the list view, on Linux and Android from one code base.
 2. **Providers:** the provider trait, the hub, regvault and Hasheous, the table of matches, and

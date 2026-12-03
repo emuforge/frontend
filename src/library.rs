@@ -1,0 +1,481 @@
+//! **The library**: every game in the player's folders, what each one is, and what the player did
+//! with it, kept in one SQLite file (`library.sqlite` in the front end's data folder).
+//!
+//! - **A file is read once.** What was found is kept by its path, size and time of change, so
+//!   that opening the library again reads no game. A new or changed file is listed at once, and
+//!   can be played, while a thread of its own works out what it is ([`crate::identify`]).
+//! - Nothing that was found is ever deleted: a file that is gone is not listed, and what is known
+//!   of it comes back with it.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use forge_app::standalone::Waker;
+use rusqlite::{Connection, OptionalExtension, params};
+
+use crate::identify::{Hashes, Identity};
+use crate::titles::{self, Title};
+use crate::{SYSTEMS, games};
+
+/// The version of the file's tables.
+const SCHEMA: i64 = 1;
+
+/// A game in the library.
+#[derive(Clone, Debug)]
+pub struct Entry {
+    /// Its system, by its place in [`SYSTEMS`].
+    pub system: usize,
+    /// Its file.
+    pub path: PathBuf,
+    /// Its size, in bytes.
+    pub size: u64,
+    /// When it last changed, in seconds since 1970.
+    pub modified: i64,
+    /// What it is, once that is known.
+    pub identity: Option<Identity>,
+    /// Why it could not be known.
+    pub failed: Option<String>,
+    /// Its title in emuforge's lists, if it is there.
+    pub title: Option<Title>,
+    /// How many times it was played.
+    pub plays: u32,
+    /// When it was last played, in seconds since 1970.
+    pub played: Option<i64>,
+}
+
+impl Entry {
+    /// Its name: the title's in emuforge's list, or else its file's, without what is in brackets.
+    pub fn name(&self) -> String {
+        if let Some(title) = self.title {
+            return title.name.to_owned();
+        }
+        let (name, _) = file_name_parts(&self.path);
+        if !name.is_empty() {
+            return name;
+        }
+        self.identity.as_ref().and_then(|i| i.label.clone()).unwrap_or_default()
+    }
+
+    /// What its file's name has in brackets, such as its regions and revision.
+    pub fn tags(&self) -> String {
+        file_name_parts(&self.path).1
+    }
+}
+
+/// A file's name without its end, as the name before the first bracket and what is in brackets.
+pub fn file_name_parts(path: &Path) -> (String, String) {
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    // A name that starts with what is in brackets ("[b] Name (USA)") has its name after them.
+    let mut at = stem.find(['(', '[']).unwrap_or(stem.len());
+    if at == 0 {
+        let after = stem.find([')', ']']).map_or(stem.len(), |end| end + 1);
+        let rest = &stem[after..];
+        let end = rest.find(['(', '[']).unwrap_or(rest.len());
+        if !rest[..end].trim().is_empty() {
+            let tags: Vec<&str> = stem[..after]
+                .split(['(', ')', '[', ']'])
+                .chain(rest[end..].split(['(', ')', '[', ']']))
+                .map(str::trim)
+                .filter(|tag| !tag.is_empty())
+                .collect();
+            return (rest[..end].trim().to_owned(), tags.join(", "));
+        }
+        at = stem.len();
+    }
+    let (name, tags) = stem.split_at(at);
+    let tags: Vec<&str> =
+        tags.split(['(', ')', '[', ']']).map(str::trim).filter(|tag| !tag.is_empty()).collect();
+    (name.trim().to_owned(), tags.join(", "))
+}
+
+/// What the thread that identifies games found out about one.
+struct Found {
+    path: PathBuf,
+    size: u64,
+    modified: i64,
+    result: Result<Identity, String>,
+}
+
+/// The library.
+pub struct Library {
+    db: Connection,
+    /// Every game that is there, in the order of [`Library::sort`].
+    pub games: Vec<Entry>,
+    /// The games that are still to be identified.
+    queue: Vec<(usize, PathBuf, u64, i64)>,
+    results: Option<Receiver<Found>>,
+    /// How many games are being identified, and how many of them are done.
+    pub working: (usize, usize),
+    /// What wakes the app when a game was identified: it can change, as each screen has its own.
+    waker: Arc<Mutex<Waker>>,
+    /// Whether the thread waits, while a game is played.
+    paused: Arc<AtomicBool>,
+}
+
+fn now() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+}
+
+fn modified(meta: &std::fs::Metadata) -> i64 {
+    meta.modified()
+        .ok()
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+impl Library {
+    /// **Opens the library** in `file`, and lists the games in each system's folders (by the
+    /// systems' places in [`SYSTEMS`]). What is known already comes from the file.
+    ///
+    /// # Errors
+    /// The file cannot be opened or made.
+    pub fn open(file: &Path, folders: &[(usize, PathBuf)]) -> Result<Self, String> {
+        if let Some(parent) = file.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
+        let db = Connection::open(file).map_err(|e| format!("{}: {e}", file.display()))?;
+        Self::with(db, folders)
+    }
+
+    /// The same, with a library that is only in memory: for tests.
+    ///
+    /// # Errors
+    /// SQLite cannot make it.
+    pub fn in_memory(folders: &[(usize, PathBuf)]) -> Result<Self, String> {
+        Self::with(Connection::open_in_memory().map_err(|e| e.to_string())?, folders)
+    }
+
+    fn with(db: Connection, folders: &[(usize, PathBuf)]) -> Result<Self, String> {
+        db.execute_batch(
+            "PRAGMA journal_mode = WAL;
+             PRAGMA synchronous = NORMAL;
+             CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value);
+             CREATE TABLE IF NOT EXISTS files (
+                 path TEXT PRIMARY KEY,
+                 system TEXT NOT NULL,
+                 size INTEGER NOT NULL,
+                 modified INTEGER NOT NULL,
+                 id TEXT,
+                 failed TEXT,
+                 crc32 TEXT, md5 TEXT, sha1 TEXT, sha256 TEXT,
+                 data_crc32 TEXT, data_md5 TEXT, data_sha1 TEXT, data_sha256 TEXT,
+                 label TEXT, serial TEXT, region TEXT, version TEXT,
+                 found INTEGER NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS played (
+                 path TEXT PRIMARY KEY,
+                 plays INTEGER NOT NULL,
+                 last INTEGER NOT NULL
+             );",
+        )
+        .map_err(|e| e.to_string())?;
+        db.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('schema', ?1)", [SCHEMA])
+            .map_err(|e| e.to_string())?;
+        let mut library = Self {
+            db,
+            games: Vec::new(),
+            queue: Vec::new(),
+            results: None,
+            working: (0, 0),
+            waker: Arc::new(Mutex::new(Waker::none())),
+            paused: Arc::new(AtomicBool::new(false)),
+        };
+        library.scan(folders)?;
+        Ok(library)
+    }
+
+    /// Lists the games in the folders again.
+    fn scan(&mut self, folders: &[(usize, PathBuf)]) -> Result<(), String> {
+        let mut games = Vec::new();
+        for (system, folder) in folders {
+            let kinds = games::kinds((SYSTEMS[*system].core)());
+            for path in games::find(folder, &kinds) {
+                let Ok(meta) = std::fs::metadata(&path) else { continue };
+                let (size, modified) = (meta.len(), modified(&meta));
+                let mut entry = Entry {
+                    system: *system,
+                    path,
+                    size,
+                    modified,
+                    identity: None,
+                    failed: None,
+                    title: None,
+                    plays: 0,
+                    played: None,
+                };
+                self.read(&mut entry).map_err(|e| e.to_string())?;
+                if entry.identity.is_none() && entry.failed.is_none() {
+                    self.queue.push((*system, entry.path.clone(), size, modified));
+                }
+                games.push(entry);
+            }
+        }
+        self.games = games;
+        self.sort();
+        Ok(())
+    }
+
+    /// Fills in what the file knows of an entry, if its size and time of change are the same.
+    fn read(&self, entry: &mut Entry) -> rusqlite::Result<()> {
+        let path = entry.path.to_string_lossy();
+        let row = self
+            .db
+            .query_row(
+                "SELECT size, modified, id, failed, crc32, md5, sha1, sha256,
+                        data_crc32, data_md5, data_sha1, data_sha256,
+                        label, serial, region, version
+                 FROM files WHERE path = ?1",
+                [&path],
+                |row| {
+                    let hashes = |at: usize| -> rusqlite::Result<Option<Hashes>> {
+                        let crc32: Option<String> = row.get(at)?;
+                        Ok(match crc32 {
+                            Some(crc32) => Some(Hashes {
+                                crc32,
+                                md5: row.get(at + 1)?,
+                                sha1: row.get(at + 2)?,
+                                sha256: row.get(at + 3)?,
+                            }),
+                            None => None,
+                        })
+                    };
+                    let id: Option<String> = row.get(2)?;
+                    let identity = match id {
+                        Some(id) => Some(Identity {
+                            id,
+                            file: hashes(4)?,
+                            data: hashes(8)?,
+                            label: row.get(12)?,
+                            serial: row.get(13)?,
+                            region: row.get(14)?,
+                            version: row.get(15)?,
+                        }),
+                        None => None,
+                    };
+                    let failed: Option<String> = row.get(3)?;
+                    Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, identity, failed))
+                },
+            )
+            .optional()?;
+        if let Some((size, modified, identity, failed)) = row
+            && size as u64 == entry.size
+            && modified == entry.modified
+        {
+            entry.title =
+                identity.as_ref().and_then(|i| titles::find(SYSTEMS[entry.system].folder, &i.id));
+            entry.identity = identity;
+            entry.failed = failed;
+        }
+        let played = self
+            .db
+            .query_row("SELECT plays, last FROM played WHERE path = ?1", [&path], |row| {
+                Ok((row.get::<_, u32>(0)?, row.get::<_, i64>(1)?))
+            })
+            .optional()?;
+        if let Some((plays, last)) = played {
+            entry.plays = plays;
+            entry.played = Some(last);
+        }
+        Ok(())
+    }
+
+    /// Sorts the games by name, and then by system and file.
+    pub fn sort(&mut self) {
+        self.games.sort_by_cached_key(|game| {
+            (game.name().to_lowercase(), game.system, game.path.clone())
+        });
+    }
+
+    /// What wakes the app from now on when a game was identified.
+    pub fn set_waker(&mut self, waker: Waker) {
+        *self.waker.lock().unwrap_or_else(PoisonError::into_inner) = waker;
+    }
+
+    /// Makes the thread wait after the game that it is on, while a game is played, or go on.
+    pub fn pause(&self, paused: bool) {
+        self.paused.store(paused, Ordering::Release);
+    }
+
+    /// **Starts the thread that identifies the games that are not known yet**, if there are any.
+    /// The waker ([`Library::set_waker`]) is called when it found out about one.
+    pub fn start(&mut self) {
+        if self.queue.is_empty() {
+            return;
+        }
+        let (waker, paused) = (self.waker.clone(), self.paused.clone());
+        let queue = std::mem::take(&mut self.queue);
+        self.working = (queue.len(), 0);
+        let (send, results): (Sender<Found>, _) = channel();
+        self.results = Some(results);
+        let spawned = std::thread::Builder::new().name("identify".into()).spawn(move || {
+            for (system, path, size, modified) in queue {
+                while paused.load(Ordering::Acquire) {
+                    std::thread::sleep(std::time::Duration::from_millis(200));
+                }
+                let result = crate::identify::identify(SYSTEMS[system].kind, &path);
+                if send.send(Found { path, size, modified, result }).is_err() {
+                    return;
+                }
+                waker.lock().unwrap_or_else(PoisonError::into_inner).wake();
+            }
+        });
+        if let Err(e) = spawned {
+            log::error!(target: "library", "cannot start identifying games: {e}");
+        }
+    }
+
+    /// **Takes what the thread found out**, keeps it, and says whether anything changed.
+    pub fn take_found(&mut self) -> bool {
+        let Some(results) = &self.results else { return false };
+        let found: Vec<Found> = results.try_iter().collect();
+        if found.is_empty() {
+            return false;
+        }
+        self.working.1 += found.len();
+        if self.working.1 >= self.working.0 {
+            self.results = None;
+        }
+        if let Err(e) = self.keep(&found) {
+            log::error!(target: "library", "cannot keep what was found: {e}");
+        }
+        for found in found {
+            let Some(entry) = self.games.iter_mut().find(|g| g.path == found.path) else {
+                continue;
+            };
+            match found.result {
+                Ok(identity) => {
+                    entry.title = titles::find(SYSTEMS[entry.system].folder, &identity.id);
+                    entry.identity = Some(identity);
+                }
+                Err(why) => entry.failed = Some(why),
+            }
+        }
+        self.sort();
+        true
+    }
+
+    fn keep(&mut self, found: &[Found]) -> rusqlite::Result<()> {
+        let transaction = self.db.transaction()?;
+        {
+            let mut insert = transaction.prepare(
+                "INSERT OR REPLACE INTO files (path, system, size, modified, id, failed,
+                     crc32, md5, sha1, sha256, data_crc32, data_md5, data_sha1, data_sha256,
+                     label, serial, region, version, found)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
+                     ?15, ?16, ?17, ?18, ?19)",
+            )?;
+            for found in found {
+                let system = self
+                    .games
+                    .iter()
+                    .find(|g| g.path == found.path)
+                    .map_or("", |g| SYSTEMS[g.system].folder);
+                let (identity, failed) = match &found.result {
+                    Ok(identity) => (Some(identity), None),
+                    Err(why) => (None, Some(why.as_str())),
+                };
+                let file = identity.and_then(|i| i.file.as_ref());
+                let data = identity.and_then(|i| i.data.as_ref());
+                let hash = |hashes: Option<&Hashes>, part: fn(&Hashes) -> &str| {
+                    hashes.map(|h| part(h).to_owned())
+                };
+                insert.execute(params![
+                    found.path.to_string_lossy(),
+                    system,
+                    found.size as i64,
+                    found.modified,
+                    identity.map(|i| i.id.clone()),
+                    failed,
+                    hash(file, |h| &h.crc32),
+                    hash(file, |h| &h.md5),
+                    hash(file, |h| &h.sha1),
+                    hash(file, |h| &h.sha256),
+                    hash(data, |h| &h.crc32),
+                    hash(data, |h| &h.md5),
+                    hash(data, |h| &h.sha1),
+                    hash(data, |h| &h.sha256),
+                    identity.and_then(|i| i.label.clone()),
+                    identity.and_then(|i| i.serial.clone()),
+                    identity.and_then(|i| i.region.clone()),
+                    identity.and_then(|i| i.version.clone()),
+                    now(),
+                ])?;
+            }
+        }
+        transaction.commit()
+    }
+
+    /// Notes that a game was played now.
+    pub fn played(&mut self, path: &Path) {
+        let now = now();
+        let kept = self.db.execute(
+            "INSERT INTO played (path, plays, last) VALUES (?1, 1, ?2)
+             ON CONFLICT(path) DO UPDATE SET plays = plays + 1, last = ?2",
+            params![path.to_string_lossy(), now],
+        );
+        if let Err(e) = kept {
+            log::warn!(target: "library", "cannot keep that a game was played: {e}");
+        }
+        if let Some(entry) = self.games.iter_mut().find(|g| g.path == path) {
+            entry.plays += 1;
+            entry.played = Some(now);
+        }
+    }
+
+    /// Whether games are still being identified.
+    pub fn is_working(&self) -> bool {
+        self.results.is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_name_is_split_into_its_name_and_its_tags() {
+        let (name, tags) =
+            file_name_parts(Path::new("/x/Sonic the Hedgehog 3 (USA) (Rev 1) [!].md"));
+        assert_eq!(name, "Sonic the Hedgehog 3");
+        assert_eq!(tags, "USA, Rev 1, !");
+        let (name, tags) = file_name_parts(Path::new("[b] Some Game (Japan).sfc"));
+        assert_eq!((name.as_str(), tags.as_str()), ("Some Game", "b, Japan"));
+    }
+
+    #[test]
+    fn games_are_listed_at_once_then_identified_and_known_the_next_time() {
+        let home = tempfile::tempdir().expect("a folder");
+        let folder = home.path().join("nes");
+        std::fs::create_dir_all(&folder).expect("a folder");
+        let mut file = b"NES\x1a".to_vec();
+        file.resize(16 + 64, 3);
+        std::fs::write(folder.join("Some Game (Japan).nes"), &file).expect("a game");
+        std::fs::write(folder.join("broken.nes"), b"NES").expect("a file");
+        let db = home.path().join("library.sqlite");
+        let folders = [(0, folder.clone())];
+        let mut library = Library::open(&db, &folders).expect("a library");
+        assert_eq!(library.games.len(), 2);
+        assert!(library.games.iter().all(|g| g.identity.is_none()));
+        library.start();
+        let started = std::time::Instant::now();
+        while library.is_working() && started.elapsed().as_secs() < 10 {
+            library.take_found();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let game = library.games.iter().find(|g| g.name() == "Some Game").expect("the game");
+        assert_eq!(game.tags(), "Japan");
+        let id = game.identity.clone().expect("known").id;
+        assert_eq!(id.len(), 40);
+        assert!(library.games.iter().any(|g| g.failed.is_some()));
+        library.played(&folder.join("Some Game (Japan).nes"));
+        drop(library);
+        let again = Library::open(&db, &folders).expect("the library again");
+        let game = again.games.iter().find(|g| g.name() == "Some Game").expect("the game");
+        assert_eq!(game.identity.as_ref().map(|i| i.id.clone()), Some(id));
+        assert_eq!(game.plays, 1);
+        assert!(again.queue.is_empty(), "nothing is read again");
+    }
+}

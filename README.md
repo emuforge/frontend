@@ -1,49 +1,82 @@
 # emuforge front end
 
-**Every emuforge core in one app.** This is the first version, for Android: a list of the
-games it finds, and each game runs in its core. The menu's Quit comes back to the list. It has
-no artwork, store or settings screen of its own: everything in a game is its core's own app
-([forge-app](https://github.com/emuforge/forge)), with the same menu, settings, controls, saves
-and savestates as that emulator's standalone app.
+**Every emuforge core in one app, with the player's games.** It finds the games in the folders
+it is given, knows each one by what is in it, and runs it in its core. The core's own menu (F1,
+Back or the gamepad's home button) has its settings, controls, saves and savestates, and its
+Quit comes back to the games. It runs on Linux and Android from one code base. `PLAN.md` says
+where it is going, and `NOTES.md` what each step found.
 
 | System | Folder | Core | Files |
 |---|---|---|---|
-| NES | `games/nes` | [nesemu](https://github.com/emuforge/nesemu) | `.nes`, `.zip` |
-| SNES | `games/snes` | [snesemu](https://github.com/emuforge/snesemu) | `.sfc`, `.smc`, `.zip` |
-| Mega Drive, Mega CD, 32X | `games/md` | [mdemu](https://github.com/emuforge/mdemu) | `.md`, `.gen`, `.smd`, `.bin`, `.32x`, `.cue`, `.chd`, `.zip` |
-| Nintendo 64 | `games/n64` | [n64emu](https://github.com/emuforge/n64emu) | `.z64`, `.n64`, `.v64`, `.zip` |
-| Xbox | `games/xbox` | [xbemu](https://github.com/emuforge/xbemu) | `.cci`, `.iso`, `.xiso` |
+| NES | `nes` | [nesemu](https://github.com/emuforge/nesemu) | `.nes`, `.zip` |
+| SNES | `snes` | [snesemu](https://github.com/emuforge/snesemu) | `.sfc`, `.smc`, `.zip` |
+| Mega Drive, Mega CD, 32X | `md` | [mdemu](https://github.com/emuforge/mdemu) | `.md`, `.gen`, `.smd`, `.bin`, `.32x`, `.cue`, `.chd`, `.zip` |
+| Nintendo 64 | `n64` | [n64emu](https://github.com/emuforge/n64emu) | `.z64`, `.n64`, `.v64`, `.zip` |
+| Xbox | `xbox` | [xbemu](https://github.com/emuforge/xbemu) | `.cci`, `.iso`, `.xiso` |
 
-The list on the phone says each folder's kinds, from the cores themselves. No core needs a BIOS
-or any other file of a console's maker.
+No core needs a BIOS or any other file of a console's maker, so such files are not listed as
+games.
+
+## What it does
+
+- **The games** of each system's folders are listed at once, and the folders in them are looked
+  in too, three levels down. A disc with its tracks can be in a folder of its own: the tracks
+  that a `.cue` names are not games.
+- **Each game is known by what is in it**, by a thread of its own while the list is already
+  there: a cartridge by the hashes of its data, as its emulator's lab knows it, and a disc by
+  what is written at its start (the Mega CD's header, the Xbox's certificate). A game that is in
+  the lab's list has the list's name and publisher. What was found is kept in `library.sqlite`,
+  so a game is read once.
+- **Two views:** a list, with what is known of the chosen game beside it, and tiles. Each
+  system with games has a tab.
+- **Nothing runs while nothing changes:** the screen is drawn only after a change.
+
+| | Gamepad | Keyboard | Mouse and touch |
+|---|---|---|---|
+| Move | D-pad, left stick | arrows, W A S D | the wheel, a drag |
+| Play | `south` (A), Start | Enter, Z, Space | a tap, a double click |
+| Systems | L1, R1 | 1, 2 | a tap on a tab |
+| A page up or down | L2, R2 | Page Up, Page Down, Q, E | |
+| List or tiles | `north` (Y), Select | V, Tab | |
+| Fullscreen | | F11, Alt+Enter | |
 
 ## Playing
 
-- **Games** go in the app's folder on the phone's shared storage, one folder per system:
-  `Android/data/org.emuforge.frontend/files/games/<folder>`. A disc with its tracks can be in a
-  folder of its own there; the tracks that a `.cue` names are not listed as games.
-- **Pick a game** with a gamepad's D-pad or left stick and A, or tap it.
-- **In a game,** Back, a tap on the screen or the gamepad's home button opens the core's menu.
-  Its Quit goes back to the list.
-- **Each core's data** (settings, controls, saves, savestates) is in its own folder beside
-  `games`, named as the core is (`nesemu`, `snesemu`, `mdemu`, `n64emu`, `xbemu`), and the log of
-  the last run is `log.txt`.
+**On Linux,** give it each system's folders once; they are kept in `folders.txt` in its data
+folder (`~/.local/share/emuforge`):
+
+```sh
+emuforge --folder "md=/games/Mega Drive" --folder snes=/games/snes
+emuforge                      # from then on
+emuforge --help               # the rest
+```
+
+A game runs in the same program, started again (`emuforge --play SYSTEM GAME`), with the core's
+data in its standalone app's folder (`~/.local/share/mdemu` and so on), so the two share saves.
+
+**On Android,** games go in the app's folder on the phone's shared storage, one folder per
+system: `Android/data/org.emuforge.frontend/files/games/<folder>`. Each core's data (settings,
+controls, saves, savestates) is in its own folder beside `games`, named as the core is
+(`nesemu`, ...), and the log of the last run is `log.txt`. Back on the games closes the app; in a
+game, Back opens the core's menu.
 
 ## Building
 
-**It is an alpha.** Every commit to `main` has a pre-release with the APK
+**It is an alpha.** Every commit to `main` has a pre-release with the Android APK
 (`emuforge-<commit>-arm64-android.apk`), signed with emuforge's key for apps installed by hand.
 Install it with `adb install -r`, or open it on the phone. Update it the same way, never by
 uninstalling it first: Android deletes the app's folder, games and saves included, with the app.
 
 To build it yourself, it needs forge and the five emulators beside it, at the commits that
-`cores` pins (`tools/checkout.sh` checks them out; `./harness sync` lays them out the same way),
-the Android NDK, `cargo-ndk` and the `aarch64-linux-android` target of the toolchain in
+`cores` pins (`tools/checkout.sh` checks them out; `./harness sync` lays them out the same way).
+On Linux, ALSA's and udev's headers (`libasound2-dev`, `libudev-dev`); for Android, the Android
+NDK, `cargo-ndk` and the `aarch64-linux-android` target of the toolchain in
 `rust-toolchain.toml`:
 
 ```sh
 tools/checkout.sh
 ../xbemu/tools/fetch-deps.sh   # once: xbemu's third-party C sources
+cargo build --release          # Linux: target/release/emuforge
 ../forge/tools/android-apk.sh frontend org.emuforge.frontend emuforge target/android/emuforge.apk
 adb install -r target/android/emuforge.apk
 ```
@@ -81,8 +114,10 @@ each core are:
   **Near, Giovanni Bajo, invertego** and others: [n64emu's credits](https://github.com/emuforge/n64emu/blob/main/ATTRIBUTION.md).
 - **xbemu** is written from **xbased**, which comes from **hakuX** and **xemu** (with **QEMU** and
   **Hatari**'s DSP56300): [xbemu's credits](https://github.com/emuforge/xbemu/blob/main/ATTRIBUTION.md).
-- **forge** (MPL-2.0) is the app, the menu and this list. Its font is from `font8x8` by **Daniel
-  Hepper**, in the public domain.
+- **forge** (MPL-2.0) is the app, the cores' menu and the front end's window. The menu's font is
+  from `font8x8` by **Daniel Hepper**, in the public domain.
+- **The front end's text** is in **Noto Sans**, by **Google**, under the SIL Open Font License
+  1.1 (`assets/fonts/OFL.txt`). Its library file is **SQLite**'s, in the public domain.
 
 They have no part in emuforge: please report problems here, and not to them.
 

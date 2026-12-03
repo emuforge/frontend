@@ -1,8 +1,8 @@
 # forge and each core, at the commit that the front end is built with (tools/checkout.sh).
 # Change them together, and build: each core has to build against this forge.
-forge 37b5f872a78da4f2f21d5372d1b53b46cd9b310f
+forge 0d6df772f3ec083d7f425002320fef2c4ec12a87
 nesemu 7c4c458cb830dfb500b1a1b36093eeabf7fdd210
 snesemu 050a16ed52ba7f130e8a360bbb3813c3d137f7b0
-mdemu f03985d126b4a797e4c48676baf0bb58324d53ac
+mdemu dab95e237304794816c09874dffb7e60ec3e1639
 n64emu d6de22ab02ccf13d9366c60310f9c3bebf558765
-xbemu e9c512b43ace1f6513bca4fb683e6da6d036fd54
+xbemu 24d9aa5b35f992451f54b08bdee34af738200062

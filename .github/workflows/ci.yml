@@ -1,8 +1,8 @@
 name: CI
 
-# The front end's Android app, with every core at the commit that `cores` pins, built with forge's
-# script as each emulator's is, and, for a push to main, published as a pre-release named by the
-# commit. It is an alpha: the build is the check.
+# The front end, with every core at the commit that `cores` pins: its tests and lints on Linux, and
+# its Android app, built with forge's script as each emulator's is, and, for a push to main,
+# published as a pre-release named by the commit.
 
 on:
   workflow_dispatch:
@@ -29,6 +29,30 @@ jobs:
     steps:
       - id: name
         run: echo "label=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+  linux:
+    name: Linux / tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: frontend
+          persist-credentials: false
+      - name: Format
+        working-directory: frontend
+        run: cargo fmt --check
+      - name: Install the system's libraries
+        run: sudo apt-get -o Acquire::Retries=5 update -qq && sudo apt-get -o Acquire::Retries=5 install -y -qq libasound2-dev libudev-dev
+      - name: Check out forge and the cores at their pins
+        run: frontend/tools/checkout.sh
+      - name: Fetch xbemu's third-party sources
+        run: xbemu/tools/fetch-deps.sh
+      - name: Lints
+        working-directory: frontend
+        run: cargo clippy --all-targets --locked
+      - name: Tests
+        working-directory: frontend
+        run: cargo test --locked
 
   android:
     name: Android / arm64
@@ -63,7 +87,7 @@ jobs:
 
   publish:
     name: Publish the pre-release
-    needs: [label, android]
+    needs: [label, linux, android]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
