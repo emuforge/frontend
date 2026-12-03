@@ -14,11 +14,11 @@
 //! Only what is known is shown. A system without games has no tab, and nothing says what is
 //! missing or not there yet.
 
+use std::ffi::OsString;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use forge_app::shell::{Button, Flow, Point, View};
+use forge_app::shell::{Button, Ended, Flow, Game, Point, View};
 use forge_app::standalone::Waker;
 
 use crate::SYSTEMS;
@@ -86,18 +86,6 @@ pub struct Play {
     pub name: String,
 }
 
-/// How a game is played.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Launch {
-    /// The home screen leaves, with [`Home::play`], and comes back after (Android).
-    Leave,
-    /// This program is started again for the game (`--play`), and the home screen waits.
-    Spawn(PathBuf),
-}
-
-/// A game that was played by another process, once it ended.
-type Ended = Arc<Mutex<Option<(Play, Option<String>)>>>;
-
 /// What can be pointed at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Hit {
@@ -155,20 +143,24 @@ pub struct Home {
     pub said: Option<(String, Instant)>,
     /// A game that is being played: nothing else is done in the meantime.
     pub playing: Option<String>,
-    /// The game that the player chose to play, until it is taken.
-    pub play: Option<Play>,
+    /// The game that the player chose, until the shell takes it to play it in the window.
+    game: Option<Game>,
+    /// The game that is played, until it ends.
+    play: Option<Play>,
+    /// Where each core keeps its data, in a folder of its name: Android's app folder. Without
+    /// it, each core keeps it where its own app does.
+    data: Option<PathBuf>,
     /// What to say where there are no games.
     empty: Vec<String>,
     /// Whether touch was used last: hints then say less about buttons.
     touch: bool,
-    launch: Launch,
-    waker: Waker,
-    ended: Ended,
 }
 
 impl Home {
     /// The home screen of a library. `empty` says where games go, when there are none.
-    pub fn new(library: Library, empty: Vec<String>, touch: bool, launch: Launch) -> Self {
+    /// `data` is where each core keeps its data, in a folder of its name; without it, each keeps
+    /// it where its own app does.
+    pub fn new(library: Library, empty: Vec<String>, touch: bool, data: Option<PathBuf>) -> Self {
         let logos = Logos {
             name: Image::png(crate::NAME_LOGO),
             systems: SYSTEMS.iter().map(|s| s.desktop.icon.and_then(Image::png)).collect(),
@@ -190,12 +182,11 @@ impl Home {
             versions: None,
             said: None,
             playing: None,
+            game: None,
             play: None,
+            data,
             empty,
             touch,
-            launch,
-            waker: Waker::none(),
-            ended: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -252,11 +243,12 @@ impl Home {
     }
 
     /// Goes back to the library after a game.
-    pub fn back_from(&mut self, play: &Play, failed: Option<String>) {
+    fn back_from(&mut self, failed: Option<String>) {
         self.playing = None;
         self.library.pause(false);
-        if let Some(why) = failed {
-            self.say(format!("{} did not start: {why}", play.name));
+        if let (Some(play), Some(why)) = (self.play.take(), failed) {
+            log::warn!(target: "app", "{}: {why}", play.path.display());
+            self.say(format!("{}: {why}", play.name));
         }
         self.regroup();
     }
@@ -309,40 +301,15 @@ impl Home {
         self.library.pause(true);
         self.playing = Some(play.name.clone());
         self.changed = true;
-        match &self.launch {
-            Launch::Leave => {
-                self.play = Some(play);
-                Flow::Leave
-            }
-            Launch::Spawn(program) => {
-                self.spawn(program.clone(), play);
-                Flow::Stay
-            }
+        let core = (SYSTEMS[play.system].core)();
+        let mut args: Vec<OsString> = vec![play.path.clone().into()];
+        if let Some(data) = &self.data {
+            args.extend(["--data-dir".into(), data.join(core.emulator.name).into()]);
         }
-    }
-
-    /// Plays a game in another process of this program, and wakes the home screen when it ends.
-    fn spawn(&mut self, program: PathBuf, play: Play) {
-        let mut command = std::process::Command::new(program);
-        command.arg("--play").arg(SYSTEMS[play.system].folder).arg(&play.path);
-        let mut child = match command.spawn() {
-            Ok(child) => child,
-            Err(e) => return self.back_from(&play, Some(e.to_string())),
-        };
-        let (ended, waker) = (self.ended.clone(), self.waker.clone());
-        std::thread::spawn(move || {
-            let failed = match child.wait() {
-                Ok(status) if status.success() => None,
-                Ok(status) => Some(match status.code() {
-                    Some(1) => "the game did not start".to_owned(),
-                    Some(3) => "the game stopped with an error".to_owned(),
-                    _ => format!("it ended with {status}"),
-                }),
-                Err(e) => Some(e.to_string()),
-            };
-            *ended.lock().unwrap_or_else(PoisonError::into_inner) = Some((play, failed));
-            waker.wake();
-        });
+        log::info!(target: "app", "{}: {}", core.emulator.name, play.path.display());
+        self.game = Some(Game { core, args });
+        self.play = Some(play);
+        Flow::Stay
     }
 
     fn open_versions(&mut self) {
@@ -909,7 +876,6 @@ fn bytes(size: u64) -> String {
 
 impl View for Home {
     fn shown(&mut self, waker: Waker) {
-        self.waker = waker.clone();
         self.library.set_waker(waker);
         self.library.start();
         self.changed = true;
@@ -1023,10 +989,6 @@ impl View for Home {
     }
 
     fn woken(&mut self) -> Flow {
-        let ended = self.ended.lock().unwrap_or_else(PoisonError::into_inner).take();
-        if let Some((play, failed)) = ended {
-            self.back_from(&play, failed);
-        }
         if self.library.take_found() {
             self.regroup();
         }
@@ -1054,5 +1016,16 @@ impl View for Home {
             self.open_search(false);
         }
         Flow::Stay
+    }
+
+    fn game(&mut self) -> Option<Game> {
+        self.game.take()
+    }
+
+    fn ended(&mut self, ended: Ended) {
+        self.back_from(match ended {
+            Ended::Quit => None,
+            Ended::Failed(why) => Some(why),
+        });
     }
 }

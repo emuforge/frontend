@@ -1,5 +1,5 @@
 //! **emuforge**, the front end on the desktop: the home screen in a window, and each game in its
-//! core, which this same program runs when it is started again with `--play`.
+//! core, in the same window. `--play` runs one game alone, as the core's own program does.
 
 use std::process::ExitCode;
 
@@ -34,7 +34,7 @@ fn main() -> ExitCode {
 fn main() -> ExitCode {
     use std::path::PathBuf;
 
-    use frontend::home::{Home, Launch};
+    use frontend::home::Home;
     use frontend::library::Library;
     use frontend::{SYSTEMS, system};
 
@@ -125,19 +125,12 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let program = match std::env::current_exe() {
-        Ok(program) => program,
-        Err(e) => {
-            eprintln!("emuforge: cannot find this program: {e}");
-            return ExitCode::FAILURE;
-        }
-    };
     let empty = vec![
         "Start emuforge with a folder of a system's games:".to_owned(),
         "emuforge --folder nes=FOLDER   (nes, snes, md, n64, xbox)".to_owned(),
         format!("or put them in {}", data.join("games").join("<system>").display()),
     ];
-    let mut home = Home::new(library, empty, false, Launch::Spawn(program));
+    let mut home = Home::new(library, empty, false, None);
     match forge_app::shell::run("emuforge", fullscreen, &mut home) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

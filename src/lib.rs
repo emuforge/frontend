@@ -130,12 +130,10 @@ pub fn add_folder(data: &Path, system: usize, folder: &Path) -> std::io::Result<
 
 #[cfg(target_os = "android")]
 mod android {
-    use std::ffi::OsString;
-
-    use forge_app::standalone::{Activity, AndroidApp, Ended};
+    use forge_app::standalone::{Activity, AndroidApp};
 
     use crate::SYSTEMS;
-    use crate::home::{Home, Launch};
+    use crate::home::Home;
     use crate::library::Library;
 
     /// Where Android starts the app.
@@ -162,28 +160,10 @@ mod android {
             "in a folder for each system: {}",
             SYSTEMS.iter().map(|s| s.folder).collect::<Vec<_>>().join(", ")
         ));
-        let mut view = Home::new(library, empty, true, Launch::Leave);
-        loop {
-            if !activity.show(&mut view) {
-                break;
-            }
-            let Some(play) = view.play.take() else {
-                // Back on the home screen closes the app.
-                activity.finish();
-                break;
-            };
-            let core = (SYSTEMS[play.system].core)();
-            let data = home.join(core.emulator.name);
-            let args: [OsString; 3] = [play.path.clone().into(), "--data-dir".into(), data.into()];
-            log::info!(target: "app", "{}: {}", core.emulator.name, play.path.display());
-            match activity.play(core, args) {
-                Ended::Quit => view.back_from(&play, None),
-                Ended::Failed(why) => {
-                    log::error!(target: "app", "{}: {why}", play.name);
-                    view.back_from(&play, Some(why));
-                }
-                Ended::Destroyed => break,
-            }
+        let mut view = Home::new(library, empty, true, Some(home));
+        // Back on the home screen closes the app; a game is played in the same window.
+        if activity.show(&mut view) {
+            activity.finish();
         }
         log::info!(target: "app", "the activity ends");
     }

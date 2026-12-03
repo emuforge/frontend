@@ -59,8 +59,9 @@ emuforge                      # from then on
 emuforge --help               # the rest
 ```
 
-A game runs in the same program, started again (`emuforge --play SYSTEM GAME`), with the core's
-data in its standalone app's folder (`~/.local/share/mdemu` and so on), so the two share saves.
+A game runs in the same window, with the core's data in its standalone app's folder
+(`~/.local/share/mdemu` and so on), so the two share saves. `emuforge --play SYSTEM GAME` plays
+one game alone.
 
 **Its icon on the window** comes from the desktop's menu: Wayland shows a window's icon only from
 an entry of the same app id. `emuforge --install-desktop` adds one, with its icon, for the

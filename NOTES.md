@@ -119,11 +119,16 @@ keys, the mouse and touch, the same as in a game. `shell::run` shows one on the 
 `Activity::show` on Android, where a game can then be played in the same window. Buttons are by
 position (`Button`), and a touch that moves is a drag (`View::scroll`) rather than a tap.
 
-**On the desktop, a game is played by the same program, started again** (`--play SYSTEM GAME`,
-forge-app's `standalone::main_core`). winit lets a process make one event loop, and each core's
-app makes its own; a second process also keeps a crash in a core out of the front end. The
-price is a second window: the home screen's stays behind the game's. One window for both needs
-forge-app to run a game in the shell's event loop, as Android does in its activity.
+**A game is played in the same window** (`View::game`), on the desktop as on Android. At first
+the desktop started the same program again for each game (`--play`), as winit lets a process
+make one event loop; the owner found the second window odd. Now the standalone app's handling
+of its window is methods that say when the game ends (`App::on_window`, `App::turn`), so the
+shell's event loop drives the game, which takes the window and gives it back. A crash in a core
+now ends the front end too. `--play SYSTEM GAME` still runs one game alone.
+
+**A test on a hidden screen read the owner's gamepad:** a held button started a game by itself
+and closed the core's menu as soon as F1 opened it. forge-app now reads no gamepad when
+`FORGE_NO_GAMEPADS` is set, and `drive.py` sets it.
 
 ## Identifying games
 
@@ -168,7 +173,7 @@ the game's window, which a front end opens after the start:
 
 - **The Android app was built but not run on a phone yet.**
 - The SNES header's name, and grouping a title's releases.
-- One window for the home screen and the game on the desktop.
+- Keeping the screen awake while a game is played, on the desktop as Android does.
 - What it costs on a real GPU and on a phone.
 
 # Notes: versions, search and logos
