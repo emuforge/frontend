@@ -164,8 +164,17 @@ Which view is the default is still open.
 4. **More:** the wheel, themes, video, a second network provider, loaded cores on the desktop,
    Windows and macOS.
 
+### Hasheous's terms
+
+It is free and open (its code is AGPL-3.0), and other projects that manage games use it. Its
+terms ask that its limits are kept and never got around, and that metadata it passes on from
+others (IGDB, ScreenScraper) is credited to its source with a link. So the front end asks it
+once for each new file, keeps the answer, and backs off when it is told to, as with regvault.
+
+Its metadata proxy gives IGDB's and ScreenScraper's data through one key for the app, instead of
+an account of each player's own. That would make either of them the second network provider
+with little work. An app's key is had from its team.
+
 ## Open questions
 
-- Hasheous's terms for its data, and its limits, were not found. They are read before it is
-  turned on.
 - Each step's measurements, with their limits, go in `NOTES.md` as it is done.
