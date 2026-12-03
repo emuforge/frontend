@@ -1,0 +1,14 @@
+[package]
+name = "logos"
+description = "Draws the front end's logos from their SVG files to PNG files, for its window and its home screen."
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+# Not a part of the app: it is run by hand, when a logo changes (tools/logos.sh).
+[workspace]
+
+[dependencies]
+# MPL-2.0 (resvg) and BSD-3-Clause (tiny-skia).
+resvg = "0.50"

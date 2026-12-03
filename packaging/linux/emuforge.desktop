@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=emuforge
+Comment=Every emuforge emulator, with your games
+Exec=emuforge
+Icon=emuforge
+Terminal=false
+Categories=Game;Emulator;

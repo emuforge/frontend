@@ -1,12 +1,18 @@
-//! **The front end's home**: the player's games, by system, as a list with what is known of the
-//! chosen one, or as tiles. It is a [`View`] of forge-app's shell, so it is the same on the
-//! desktop and on Android, with a gamepad, the keyboard, the mouse or touch.
+//! **The front end's home**: the player's games, by system, one entry for each game with its
+//! versions in it, as a list with what is known of the chosen one, or as tiles. It is a [`View`]
+//! of forge-app's shell, so it is the same on the desktop and on Android, made for a gamepad
+//! first, with the keyboard, the mouse and touch as quicker ways where they are.
 //!
-//! - L1 and R1 (1 and 2) go through the systems, and `north` (V) changes the view.
-//! - `south` (Enter) plays the chosen game. A tap plays the game that was tapped; a click chooses
-//!   one, and a double click plays it.
-//! - Only what is known is shown. A system without games has no tab, and nothing says what is
-//!   missing or not there yet.
+//! | | Gamepad | Keyboard | Mouse, touch |
+//! |---|---|---|---|
+//! | Play the usual version | A, Start | Enter | a tap, a double click |
+//! | Choose a version | X | C | the "Versions" line |
+//! | Search | Y: a keyboard on the screen | Ctrl+F or `/`, and type | the search button |
+//! | List or tiles | Select | Tab | |
+//! | Systems | L1, R1 | 1, 2 | the tabs |
+//!
+//! Only what is known is shown. A system without games has no tab, and nothing says what is
+//! missing or not there yet.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -16,14 +22,17 @@ use forge_app::shell::{Button, Flow, Point, View};
 use forge_app::standalone::Waker;
 
 use crate::SYSTEMS;
-use crate::draw::{Canvas, Face, Rect, Rgba, Text};
+use crate::draw::{Canvas, Face, Image, Rect, Rgba, Text};
+use crate::groups::{self, Group};
 use crate::library::{Entry, Library};
 
 const BACKGROUND: Rgba = Rgba::hex(0x0f1216);
 const PANEL: Rgba = Rgba::hex(0x171c23);
 const RAISED: Rgba = Rgba::hex(0x232a34);
+const HIGH: Rgba = Rgba::hex(0x33404f);
 const TEXT: Rgba = Rgba::hex(0xe9edf2);
 const DIM: Rgba = Rgba::hex(0x8d97a5);
+const ACCENT: Rgba = Rgba::hex(0x3f86ff);
 
 /// Each system's colour, in the order of [`SYSTEMS`].
 const COLOURS: [Rgba; 5] = [
@@ -34,7 +43,30 @@ const COLOURS: [Rgba; 5] = [
     Rgba::hex(0x7cc33a),
 ];
 
-/// How the games are shown.
+/// How long the bottom bar says something.
+const SAID: Duration = Duration::from_secs(6);
+
+/// A key of the keyboard on the screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Key {
+    Char(char),
+    Space,
+    Delete,
+    Done,
+}
+
+/// The keyboard on the screen: rows of keys, each with how many units wide it is (13 a row).
+fn keyboard() -> Vec<Vec<(Key, u32)>> {
+    let row = |text: &str| text.chars().map(|c| (Key::Char(c), 1)).collect::<Vec<_>>();
+    vec![
+        row("ABCDEFGHIJKLM"),
+        row("NOPQRSTUVWXYZ"),
+        row("0123456789-'&"),
+        vec![(Key::Space, 5), (Key::Delete, 4), (Key::Done, 4)],
+    ]
+}
+
+/// How games are shown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Layout {
     /// A list, with what is known of the chosen game beside it.
@@ -43,7 +75,7 @@ pub enum Layout {
     Tiles,
 }
 
-/// What a game that was chosen to be played is.
+/// A game that was chosen to be played.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Play {
     /// Its system, by its place in [`SYSTEMS`].
@@ -63,9 +95,6 @@ pub enum Launch {
     Spawn(PathBuf),
 }
 
-/// How long the bottom bar says something.
-const SAID: Duration = Duration::from_secs(6);
-
 /// A game that was played by another process, once it ended.
 type Ended = Arc<Mutex<Option<(Play, Option<String>)>>>;
 
@@ -74,13 +103,39 @@ type Ended = Arc<Mutex<Option<(Play, Option<String>)>>>;
 enum Hit {
     Tab(usize),
     Game(usize),
+    Versions,
+    Version(usize),
+    Key(usize, u32),
+    Search,
+    Outside,
+}
+
+/// A search, while it is open, and what it found after.
+#[derive(Default)]
+struct Search {
+    /// What is looked for. Only games that have it are shown, until it is cleared.
+    query: String,
+    /// Whether text is being typed.
+    open: bool,
+    /// Whether the keyboard on the screen is shown, and its chosen key: its row and the unit of
+    /// the row that it is over.
+    keys: Option<(usize, u32)>,
+}
+
+/// The pictures that the home screen shows.
+struct Logos {
+    name: Option<Image>,
+    systems: Vec<Option<Image>>,
 }
 
 /// The home screen.
 pub struct Home {
     /// The library.
     pub library: Library,
+    /// Its games, each with its versions.
+    groups: Vec<Group>,
     text: Text,
+    logos: Logos,
     /// The chosen tab: 0 is every system, and then each system that has games.
     tab: usize,
     layout: Layout,
@@ -93,15 +148,18 @@ pub struct Home {
     hits: Vec<(Rect, Hit)>,
     /// How many rows and columns were seen when it was last drawn.
     seen: (usize, usize),
-    /// What the bar at the bottom says for a while, such as why a game did not start.
+    search: Search,
+    /// The chosen version, while the versions of the chosen game are shown.
+    versions: Option<usize>,
+    /// What the bottom bar says for a while, such as why a game did not start.
     pub said: Option<(String, Instant)>,
-    /// A game that is being played, which nothing else is done in the meantime.
+    /// A game that is being played: nothing else is done in the meantime.
     pub playing: Option<String>,
     /// The game that the player chose to play, until it is taken.
     pub play: Option<Play>,
     /// What to say where there are no games.
     empty: Vec<String>,
-    /// Whether a touch screen is used: hints then say less about keys.
+    /// Whether touch was used last: hints then say less about buttons.
     touch: bool,
     launch: Launch,
     waker: Waker,
@@ -111,9 +169,16 @@ pub struct Home {
 impl Home {
     /// The home screen of a library. `empty` says where games go, when there are none.
     pub fn new(library: Library, empty: Vec<String>, touch: bool, launch: Launch) -> Self {
+        let logos = Logos {
+            name: Image::png(crate::NAME_LOGO),
+            systems: SYSTEMS.iter().map(|s| s.desktop.icon.and_then(Image::png)).collect(),
+        };
+        let groups = groups::group(&library.games);
         Self {
             library,
+            groups,
             text: Text::new(),
+            logos,
             tab: 0,
             layout: Layout::List,
             chosen: 0,
@@ -121,6 +186,8 @@ impl Home {
             changed: true,
             hits: Vec::new(),
             seen: (1, 1),
+            search: Search::default(),
+            versions: None,
             said: None,
             playing: None,
             play: None,
@@ -134,23 +201,48 @@ impl Home {
 
     /// The systems that have games, by their places in [`SYSTEMS`].
     fn systems(&self) -> Vec<usize> {
-        let mut all: Vec<usize> = self.library.games.iter().map(|g| g.system).collect();
+        let mut all: Vec<usize> = self.groups.iter().map(|g| g.system).collect();
         all.sort_unstable();
         all.dedup();
         all
     }
 
-    /// The games that are shown, by their places in the library.
+    /// The games that are shown, by their places in the groups: the tab's that have what is
+    /// searched for.
     fn visible(&self) -> Vec<usize> {
         let systems = self.systems();
         let only = self.tab.checked_sub(1).and_then(|at| systems.get(at).copied());
-        (0..self.library.games.len())
-            .filter(|&at| only.is_none_or(|s| self.library.games[at].system == s))
-            .collect()
+        let mut shown: Vec<usize> = (0..self.groups.len())
+            .filter(|&at| only.is_none_or(|s| self.groups[at].system == s))
+            .filter(|&at| groups::matches(&self.groups[at].plain, &self.search.query))
+            .collect();
+        if !self.search.query.is_empty() {
+            // The closest come first, and the rest keep their order.
+            shown.sort_by_key(|&at| groups::closeness(&self.groups[at].plain, &self.search.query));
+        }
+        shown
     }
 
-    fn chosen_game(&self) -> Option<&Entry> {
-        self.visible().get(self.chosen).map(|&at| &self.library.games[at])
+    fn chosen_group(&self) -> Option<&Group> {
+        self.visible().get(self.chosen).map(|&at| &self.groups[at])
+    }
+
+    fn entry(&self, at: usize) -> &Entry {
+        &self.library.games[at]
+    }
+
+    /// Makes the groups again, and keeps the chosen game chosen.
+    fn regroup(&mut self) {
+        let path = self.chosen_group().map(|g| self.entry(g.chosen()).path.clone());
+        self.groups = groups::group(&self.library.games);
+        if let Some(path) = path
+            && let Some(at) = self.visible().iter().position(|&g| {
+                self.groups[g].versions.iter().any(|&v| self.library.games[v].path == path)
+            })
+        {
+            self.chosen = at;
+        }
+        self.changed = true;
     }
 
     /// Says something in the bottom bar for a few seconds.
@@ -159,23 +251,24 @@ impl Home {
         self.changed = true;
     }
 
-    /// Goes back to the library after a game, and keeps that it was played.
+    /// Goes back to the library after a game.
     pub fn back_from(&mut self, play: &Play, failed: Option<String>) {
         self.playing = None;
         self.library.pause(false);
         if let Some(why) = failed {
             self.say(format!("{} did not start: {why}", play.name));
         }
-        self.changed = true;
+        self.regroup();
     }
 
     fn select(&mut self, at: usize) {
+        self.changed = true;
         let count = self.visible().len();
         if count == 0 {
+            self.chosen = 0;
             return;
         }
         self.chosen = at.min(count - 1);
-        // The chosen one is seen.
         let (rows, columns) = self.seen;
         let row = (self.chosen / columns.max(1)) as f32;
         if row < self.top {
@@ -183,34 +276,35 @@ impl Home {
         } else if row >= self.top + rows as f32 {
             self.top = row + 1.0 - rows as f32;
         }
-        self.changed = true;
     }
 
     fn move_by(&mut self, by: isize) {
         let count = self.visible().len() as isize;
-        if count == 0 {
-            return;
+        if count > 0 {
+            self.select((self.chosen as isize + by).clamp(0, count - 1) as usize);
         }
-        let at = (self.chosen as isize + by).clamp(0, count - 1);
-        self.select(at as usize);
     }
 
-    fn change_tab(&mut self, forward: bool) {
-        let tabs = self.systems().len() + 1;
-        // The game that was chosen stays chosen when it is in the new tab.
-        let path = self.chosen_game().map(|g| g.path.clone());
-        self.tab = if forward { (self.tab + 1) % tabs } else { (self.tab + tabs - 1) % tabs };
+    fn change_tab(&mut self, tab: usize) {
+        let path = self.chosen_group().map(|g| self.entry(g.chosen()).path.clone());
+        self.tab = tab;
         self.top = 0.0;
         let at = path.and_then(|path| {
-            self.visible().iter().position(|&at| self.library.games[at].path == path)
+            self.visible().iter().position(|&g| self.entry(self.groups[g].chosen()).path == path)
         });
         self.chosen = 0;
         self.select(at.unwrap_or(0));
     }
 
-    fn play_chosen(&mut self) -> Flow {
-        let Some(game) = self.chosen_game() else { return Flow::Stay };
+    /// Plays a version of the chosen game: the usual one, or one by its place in its versions.
+    fn play_version(&mut self, version: Option<usize>) -> Flow {
+        let Some(group) = self.chosen_group() else { return Flow::Stay };
+        let at = version.and_then(|v| group.versions.get(v).copied()).unwrap_or(group.chosen());
+        let game = self.entry(at);
         let play = Play { system: game.system, path: game.path.clone(), name: game.name() };
+        self.versions = None;
+        self.search.open = false;
+        self.search.keys = None;
         self.library.played(&play.path);
         self.library.pause(true);
         self.playing = Some(play.name.clone());
@@ -231,15 +325,11 @@ impl Home {
     fn spawn(&mut self, program: PathBuf, play: Play) {
         let mut command = std::process::Command::new(program);
         command.arg("--play").arg(SYSTEMS[play.system].folder).arg(&play.path);
-        let (ended, waker) = (self.ended.clone(), self.waker.clone());
-        let spawned = command.spawn();
-        let mut child = match spawned {
+        let mut child = match command.spawn() {
             Ok(child) => child,
-            Err(e) => {
-                self.back_from(&play, Some(e.to_string()));
-                return;
-            }
+            Err(e) => return self.back_from(&play, Some(e.to_string())),
         };
+        let (ended, waker) = (self.ended.clone(), self.waker.clone());
         std::thread::spawn(move || {
             let failed = match child.wait() {
                 Ok(status) if status.success() => None,
@@ -252,6 +342,91 @@ impl Home {
             };
             *ended.lock().unwrap_or_else(PoisonError::into_inner) = Some((play, failed));
             waker.wake();
+        });
+    }
+
+    fn open_versions(&mut self) {
+        if self.chosen_group().is_some_and(|g| g.versions.len() > 1) {
+            self.versions = Some(0);
+        }
+    }
+
+    fn open_search(&mut self, on_screen: bool) {
+        self.versions = None;
+        self.search.open = true;
+        self.search.keys = on_screen.then_some((0, 0));
+        self.changed = true;
+    }
+
+    fn close_search(&mut self, clear: bool) {
+        self.search.open = false;
+        self.search.keys = None;
+        if clear {
+            self.search.query.clear();
+        }
+        self.top = 0.0;
+        self.select(0);
+    }
+
+    fn type_text(&mut self, text: &str) {
+        if self.search.query.chars().count() < 40 {
+            self.search.query.push_str(text);
+        }
+        self.top = 0.0;
+        self.select(0);
+    }
+
+    fn delete(&mut self) {
+        if self.search.query.pop().is_none() {
+            self.close_search(true);
+        } else {
+            self.select(0);
+        }
+    }
+
+    /// The key under the keyboard's cursor: its place in its row, and the key.
+    fn key_at(row: usize, unit: u32) -> (usize, Key) {
+        let keys = keyboard();
+        let mut start = 0;
+        for (at, &(key, width)) in keys[row].iter().enumerate() {
+            if unit < start + width {
+                return (at, key);
+            }
+            start += width;
+        }
+        let last = keys[row].len() - 1;
+        (last, keys[row][last].0)
+    }
+
+    fn press_key(&mut self, key: Key) {
+        match key {
+            Key::Char(c) => self.type_text(&c.to_lowercase().to_string()),
+            Key::Space => {
+                if !self.search.query.is_empty() && !self.search.query.ends_with(' ') {
+                    self.type_text(" ");
+                }
+            }
+            Key::Delete => self.delete(),
+            Key::Done => self.close_search(false),
+        }
+    }
+
+    /// Moves the keyboard's cursor.
+    fn move_key(&mut self, button: Button) {
+        let Some((row, unit)) = self.search.keys else { return };
+        let keys = keyboard();
+        let (at, _) = Self::key_at(row, unit);
+        let starts: Vec<u32> = keys[row]
+            .iter()
+            .scan(0, |start, &(_, width)| Some(std::mem::replace(start, *start + width)))
+            .collect();
+        let middle = starts[at] + keys[row][at].1 / 2;
+        self.search.keys = Some(match button {
+            Button::Left => (row, starts[(at + starts.len() - 1) % starts.len()]),
+            Button::Right => (row, starts[(at + 1) % starts.len()]),
+            Button::Up => ((row + keys.len() - 1) % keys.len(), middle),
+            Button::Down => ((row + 1) % keys.len(), middle),
+            _ => (row, unit),
         });
     }
 
@@ -268,48 +443,134 @@ impl Home {
         let top_bar = 64.0 * u;
         let bottom_bar = 44.0 * u;
         self.draw_tabs(canvas, Rect::new(0.0, 0.0, size.0, top_bar), u);
-        let content = Rect::new(0.0, top_bar, size.0, size.1 - top_bar - bottom_bar);
+        let mut content = Rect::new(0.0, top_bar, size.0, size.1 - top_bar - bottom_bar);
+        if self.search.open || !self.search.query.is_empty() {
+            let bar = Rect::new(16.0 * u, content.y + 4.0 * u, size.0 - 32.0 * u, 48.0 * u);
+            self.draw_search_bar(canvas, bar, u);
+            content.y += 56.0 * u;
+            content.h -= 56.0 * u;
+        }
+        if self.search.keys.is_some() {
+            let height = 4.0 * 50.0 * u + 24.0 * u;
+            content.h -= height;
+            let keys = Rect::new(0.0, content.y + content.h, size.0, height);
+            self.draw_keyboard(canvas, keys, u);
+        }
         if self.library.games.is_empty() {
             self.draw_empty(canvas, content, u);
+        } else if self.visible().is_empty() {
+            let x = content.x + content.w / 2.0;
+            let words = format!("No game has \"{}\"", self.search.query);
+            let y = content.y + 80.0 * u;
+            self.text.draw_centred(canvas, (x, y), &words, 20.0 * u, Face::Regular, DIM);
         } else {
             match self.layout {
                 Layout::List => self.draw_list(canvas, content, u),
                 Layout::Tiles => self.draw_tiles(canvas, content, u),
             }
         }
+        if self.versions.is_some() {
+            let area = Rect::new(0.0, top_bar, size.0, size.1 - top_bar - bottom_bar);
+            self.draw_versions(canvas, area, u);
+        }
         self.draw_bottom(canvas, Rect::new(0.0, size.1 - bottom_bar, size.0, bottom_bar), u);
     }
 
     fn draw_tabs(&mut self, canvas: &mut Canvas<'_>, bar: Rect, u: f32) {
-        let baseline = bar.y + bar.h / 2.0 + 9.0 * u;
-        let mut x = 24.0 * u;
-        x += self.text.draw(canvas, (x, baseline), "emuforge", 26.0 * u, Face::Bold, TEXT);
-        x += 28.0 * u;
-        let systems = self.systems();
-        let total = self.library.games.len();
-        let mut tabs = vec![(format!("All  {total}"), None)];
-        for &system in &systems {
-            let count = self.library.games.iter().filter(|g| g.system == system).count();
+        let baseline = bar.y + bar.h / 2.0 + 6.0 * u;
+        let mut x = 22.0 * u;
+        if let Some(name) = &self.logos.name {
+            let h = 30.0 * u;
+            canvas.image(Rect::new(x, bar.y + (bar.h - h) / 2.0, h * name.shape(), h), name, 1.0);
+            x += h * name.shape() + 26.0 * u;
+        } else {
+            let at = (x, baseline + 3.0 * u);
+            x += self.text.draw(canvas, at, "emuforge", 26.0 * u, Face::Bold, TEXT) + 26.0 * u;
+        }
+        let mut tabs = vec![(format!("All  {}", self.groups.len()), None)];
+        for system in self.systems() {
+            let count = self.groups.iter().filter(|g| g.system == system).count();
             tabs.push((format!("{}  {count}", SYSTEMS[system].label), Some(system)));
         }
+        let icon = 24.0 * u;
         for (at, (label, system)) in tabs.into_iter().enumerate() {
-            let width = self.text.width(&label, 17.0 * u, Face::Bold) + 28.0 * u;
-            let pill = Rect::new(x, bar.y + 14.0 * u, width, bar.h - 28.0 * u);
-            let colour = system.map_or(Rgba::hex(0x55606e), |s| COLOURS[s]);
+            let image = system.and_then(|s| self.logos.systems[s].as_ref());
+            let width = self.text.width(&label, 16.0 * u, Face::Bold)
+                + 28.0 * u
+                + if image.is_some() { icon + 6.0 * u } else { 0.0 };
+            let pill = Rect::new(x, bar.y + 13.0 * u, width, bar.h - 26.0 * u);
             if at == self.tab {
+                let colour = system.map_or(Rgba::hex(0x55606e), |s| COLOURS[s]);
                 canvas.rounded(pill, pill.h / 2.0, colour);
             }
+            let mut tx = x + 14.0 * u;
+            if let Some(image) = image {
+                let place = Rect::new(tx - 4.0 * u, pill.y + (pill.h - icon) / 2.0, icon, icon);
+                canvas.image(place, image, 1.0);
+                tx += icon + 2.0 * u;
+            }
             let ink = if at == self.tab { Rgba::hex(0xffffff) } else { DIM };
-            self.text.draw(
-                canvas,
-                (x + 14.0 * u, baseline - 2.0 * u),
-                &label,
-                17.0 * u,
-                Face::Bold,
-                ink,
-            );
+            self.text.draw(canvas, (tx, baseline), &label, 16.0 * u, Face::Bold, ink);
             self.hits.push((pill, Hit::Tab(at)));
-            x += width + 8.0 * u;
+            x += width + 6.0 * u;
+        }
+        // The search button, at the right, for a mouse or a finger.
+        let label = "Search";
+        let width = self.text.width(label, 16.0 * u, Face::Bold) + 32.0 * u;
+        let pill = Rect::new(bar.w - width - 20.0 * u, bar.y + 13.0 * u, width, bar.h - 26.0 * u);
+        canvas.rounded(pill, pill.h / 2.0, if self.search.open { ACCENT } else { RAISED });
+        self.text.draw(canvas, (pill.x + 16.0 * u, baseline), label, 16.0 * u, Face::Bold, TEXT);
+        self.hits.push((pill, Hit::Search));
+    }
+
+    fn draw_search_bar(&mut self, canvas: &mut Canvas<'_>, bar: Rect, u: f32) {
+        canvas.rounded(bar, 12.0 * u, if self.search.open { RAISED } else { PANEL });
+        if self.search.open {
+            canvas.outline(bar, 12.0 * u, 2.0 * u, ACCENT);
+        }
+        let baseline = bar.y + bar.h / 2.0 + 7.0 * u;
+        let mut x = bar.x + 18.0 * u;
+        x += self.text.draw(canvas, (x, baseline), "Search  ", 18.0 * u, Face::Bold, DIM);
+        let query = self.search.query.clone();
+        x += self.text.draw(canvas, (x, baseline), &query, 20.0 * u, Face::Regular, TEXT);
+        if self.search.open {
+            canvas
+                .fill(Rect::new(x + 2.0 * u, bar.y + 12.0 * u, 2.0 * u, bar.h - 24.0 * u), ACCENT);
+        }
+        let found = self.visible().len();
+        let count = if found == 1 { "1 game".to_owned() } else { format!("{found} games") };
+        let width = self.text.width(&count, 16.0 * u, Face::Regular);
+        let at = (bar.x + bar.w - width - 18.0 * u, baseline);
+        self.text.draw(canvas, at, &count, 16.0 * u, Face::Regular, DIM);
+        self.hits.push((bar, Hit::Search));
+    }
+
+    fn draw_keyboard(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
+        canvas.fill(area, PANEL);
+        let width = (area.w - 48.0 * u).min(900.0 * u);
+        let unit = width / 13.0;
+        let left = area.x + (area.w - width) / 2.0;
+        let (chosen_row, chosen_unit) = self.search.keys.unwrap_or((0, 0));
+        let (chosen_at, _) = Self::key_at(chosen_row, chosen_unit);
+        for (row, keys) in keyboard().iter().enumerate() {
+            let y = area.y + 12.0 * u + row as f32 * 50.0 * u;
+            let mut start = 0;
+            for (at, &(key, span)) in keys.iter().enumerate() {
+                let x = left + start as f32 * unit + 3.0 * u;
+                let place = Rect::new(x, y, span as f32 * unit - 6.0 * u, 44.0 * u);
+                let chosen = row == chosen_row && at == chosen_at;
+                canvas.rounded(place, 8.0 * u, if chosen { ACCENT } else { RAISED });
+                let label = match key {
+                    Key::Char(c) => c.to_string(),
+                    Key::Space => "Space".into(),
+                    Key::Delete => "Delete".into(),
+                    Key::Done => "Done".into(),
+                };
+                let centre = (place.x + place.w / 2.0, place.y + place.h / 2.0 + 7.0 * u);
+                self.text.draw_centred(canvas, centre, &label, 19.0 * u, Face::Bold, TEXT);
+                self.hits.push((place, Hit::Key(row, start)));
+                start += span;
+            }
         }
     }
 
@@ -320,31 +581,33 @@ impl Home {
         if self.said.as_ref().is_some_and(|(_, at)| at.elapsed() >= SAID) {
             self.said = None;
         }
-        let said = self.said.as_ref().map(|(said, _)| said.clone());
         let left = if let Some(playing) = &self.playing {
             format!("Playing {playing}")
-        } else if let Some(said) = said {
-            said
+        } else if let Some((said, _)) = &self.said {
+            said.clone()
+        } else if self.versions.is_some() {
+            "A  Play this version      B  Back".to_owned()
+        } else if self.search.keys.is_some() {
+            "A  Type      X  Space      B  Delete      Start  Done      Y  Close".to_owned()
+        } else if self.search.open {
+            "Type to search      Enter  Play      Arrows  Choose      Backspace  Delete".to_owned()
         } else if self.touch {
-            "Tap a game to play it    Drag to scroll".to_owned()
+            "Tap a game to play it      Drag to scroll".to_owned()
         } else {
             let view = if self.layout == Layout::List { "Tiles" } else { "List" };
-            format!("A  Play      Y  {view}      L1  R1  Systems")
+            let clear = if self.search.query.is_empty() { "" } else { "      B  Clear search" };
+            format!(
+                "A  Play      X  Versions      Y  Search      Select  {view}      L1 R1  Systems{clear}"
+            )
         };
-        let fitted = self.text.fit(&left, size, Face::Regular, bar.w * 0.7);
+        let fitted = self.text.fit(&left, size, Face::Regular, bar.w * 0.72);
         self.text.draw(canvas, (24.0 * u, baseline), &fitted, size, Face::Regular, DIM);
         if self.library.is_working() {
             let (all, done) = self.library.working;
             let status = format!("Identifying {done} of {all}");
             let width = self.text.width(&status, size, Face::Regular);
-            self.text.draw(
-                canvas,
-                (bar.w - width - 24.0 * u, baseline),
-                &status,
-                size,
-                Face::Regular,
-                DIM,
-            );
+            let at = (bar.w - width - 24.0 * u, baseline);
+            self.text.draw(canvas, at, &status, size, Face::Regular, DIM);
         }
     }
 
@@ -357,6 +620,16 @@ impl Home {
             self.text.draw_centred(canvas, (x, y), &line, 17.0 * u, Face::Regular, DIM);
             y += 26.0 * u;
         }
+    }
+
+    /// What the line under a game's name says: its system, and its versions or its release.
+    fn under(&self, group: &Group) -> String {
+        let label = SYSTEMS[group.system].label;
+        if group.versions.len() > 1 {
+            return format!("{label}  ·  {} versions", group.versions.len());
+        }
+        let tags = self.entry(group.chosen()).tags();
+        if tags.is_empty() { label.to_owned() } else { format!("{label}  ·  {tags}") }
     }
 
     fn draw_list(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
@@ -372,39 +645,20 @@ impl Home {
         for (line, &at) in shown.iter().enumerate().skip(first).take(rows + 1) {
             let y = list.y + (line - first) as f32 * row_h - offset;
             let row = Rect::new(list.x, y, list.w, row_h - 4.0 * u);
-            let game = &self.library.games[at];
-            let colour = COLOURS[game.system];
+            let group = self.groups[at].clone();
             if line == self.chosen {
                 canvas.rounded(row, 10.0 * u, RAISED);
-                canvas.rounded(
-                    Rect::new(row.x, row.y + 10.0 * u, 4.0 * u, row.h - 20.0 * u),
-                    2.0 * u,
-                    colour,
-                );
+                let bar = Rect::new(row.x, row.y + 10.0 * u, 4.0 * u, row.h - 20.0 * u);
+                canvas.rounded(bar, 2.0 * u, COLOURS[group.system]);
             }
-            let name = self.text.fit(&game.name(), 20.0 * u, Face::Regular, row.w - 36.0 * u);
-            self.text.draw(
-                canvas,
-                (row.x + 18.0 * u, row.y + 25.0 * u),
-                &name,
-                20.0 * u,
-                Face::Regular,
-                TEXT,
-            );
-            let mut under = SYSTEMS[game.system].label.to_owned();
-            let tags = game.tags();
-            if !tags.is_empty() {
-                under = format!("{under}  ·  {tags}");
-            }
+            let name = self.entry(group.chosen()).name();
+            let name = self.text.fit(&name, 20.0 * u, Face::Regular, row.w - 36.0 * u);
+            let at = (row.x + 18.0 * u, row.y + 25.0 * u);
+            self.text.draw(canvas, at, &name, 20.0 * u, Face::Regular, TEXT);
+            let under = self.under(&group);
             let under = self.text.fit(&under, 14.0 * u, Face::Regular, row.w - 36.0 * u);
-            self.text.draw(
-                canvas,
-                (row.x + 18.0 * u, row.y + 45.0 * u),
-                &under,
-                14.0 * u,
-                Face::Regular,
-                DIM,
-            );
+            let at = (row.x + 18.0 * u, row.y + 45.0 * u);
+            self.text.draw(canvas, at, &under, 14.0 * u, Face::Regular, DIM);
             self.hits.push((row, Hit::Game(line)));
         }
         canvas.unclip();
@@ -413,47 +667,38 @@ impl Home {
         self.draw_details(canvas, panel, u);
     }
 
-    /// A card for a game that has no picture: its name on its system's colour.
+    /// A card for a game that has no picture: its name on its system's colour, and its
+    /// emulator's icon.
     fn draw_card(&mut self, canvas: &mut Canvas<'_>, card: Rect, game: &Entry, u: f32, big: bool) {
         let colour = COLOURS[game.system];
         canvas.rounded(card, 12.0 * u, colour.alpha(48));
         canvas.rounded(Rect::new(card.x, card.y, card.w, 6.0 * u), 3.0 * u, colour);
         let size = if big { 34.0 * u } else { 17.0 * u };
-        let lines = self.text.wrap(
-            &game.name(),
-            size,
-            Face::Bold,
-            card.w - 24.0 * u,
-            if big { 3 } else { 4 },
-        );
+        let most = if big { 3 } else { 4 };
+        let lines = self.text.wrap(&game.name(), size, Face::Bold, card.w - 24.0 * u, most);
         let line_h = size * 1.25;
         let mut y = card.y + card.h / 2.0 - line_h * lines.len() as f32 / 2.0 + size * 0.9;
         for line in lines {
-            self.text.draw_centred(
-                canvas,
-                (card.x + card.w / 2.0, y),
-                &line,
-                size,
-                Face::Bold,
-                TEXT,
-            );
+            let at = (card.x + card.w / 2.0, y);
+            self.text.draw_centred(canvas, at, &line, size, Face::Bold, TEXT);
             y += line_h;
         }
-        let label = SYSTEMS[game.system].label;
-        let small = if big { 16.0 * u } else { 12.0 * u };
-        self.text.draw_centred(
-            canvas,
-            (card.x + card.w / 2.0, card.y + card.h - small),
-            label,
-            small,
-            Face::Bold,
-            colour,
+        let icon = if big { 40.0 * u } else { 26.0 * u };
+        let place = Rect::new(
+            card.x + card.w / 2.0 - icon / 2.0,
+            card.y + card.h - icon - 8.0 * u,
+            icon,
+            icon,
         );
+        if let Some(image) = &self.logos.systems[game.system] {
+            canvas.image(place, image, 1.0);
+        }
     }
 
     fn draw_details(&mut self, canvas: &mut Canvas<'_>, panel: Rect, u: f32) {
         canvas.rounded(panel, 14.0 * u, PANEL);
-        let Some(game) = self.chosen_game().cloned() else { return };
+        let Some(group) = self.chosen_group().cloned() else { return };
+        let game = self.entry(group.chosen()).clone();
         let inner = panel.inset(20.0 * u);
         let card = Rect::new(inner.x, inner.y, inner.w, (inner.h * 0.42).min(inner.w * 0.56));
         self.draw_card(canvas, card, &game, u, true);
@@ -463,9 +708,14 @@ impl Home {
             y += 34.0 * u;
         }
         y += 6.0 * u;
-        let mut facts: Vec<(&str, String)> = vec![("System", SYSTEMS[game.system].name.to_owned())];
+        let system = &SYSTEMS[game.system];
+        let mut facts: Vec<(&str, String)> =
+            vec![("System", format!("{}, in {}", system.name, system.desktop.id))];
         if let Some(title) = game.title.filter(|t| !t.publisher.is_empty()) {
             facts.push(("Publisher", title.publisher.to_owned()));
+        }
+        if group.versions.len() > 1 {
+            facts.push(("Versions", format!("{}: X or a click chooses one", group.versions.len())));
         }
         let tags = game.tags();
         if !tags.is_empty() {
@@ -479,9 +729,6 @@ impl Home {
             }
             if let Some(serial) = &identity.serial {
                 facts.push(("Serial", serial.clone()));
-            }
-            if let Some(region) = identity.region.as_ref().filter(|_| game.tags().is_empty()) {
-                facts.push(("Regions", region.clone()));
             }
         }
         if game.plays > 0 {
@@ -503,7 +750,12 @@ impl Home {
             }
             self.text.draw(canvas, (inner.x, y), label, size, Face::Regular, DIM);
             let value = self.text.fit(&value, size, Face::Regular, inner.w - label_w);
-            self.text.draw(canvas, (inner.x + label_w, y), &value, size, Face::Regular, TEXT);
+            let at = (inner.x + label_w, y);
+            let width = self.text.draw(canvas, at, &value, size, Face::Regular, TEXT);
+            if label == "Versions" {
+                let place = Rect::new(inner.x, y - 20.0 * u, label_w + width, 28.0 * u);
+                self.hits.push((place, Hit::Versions));
+            }
             y += 26.0 * u;
         }
     }
@@ -517,14 +769,12 @@ impl Home {
         let tile_h = tile_w * 1.3;
         let rows = (((inner.h + gap) / (tile_h + gap)).floor() as usize).max(1);
         self.seen = (rows, columns);
-        let all_rows = shown.len().div_ceil(columns);
-        self.top = self.top.clamp(0.0, all_rows.saturating_sub(rows) as f32);
+        self.top = self.top.clamp(0.0, shown.len().div_ceil(columns).saturating_sub(rows) as f32);
         canvas.clip(inner);
         let first = self.top.floor() as usize;
         let offset = (self.top - first as f32) * (tile_h + gap);
-        for (at, &game_at) in
-            shown.iter().enumerate().skip(first * columns).take((rows + 1) * columns)
-        {
+        let seen = shown.iter().enumerate().skip(first * columns).take((rows + 1) * columns);
+        for (at, &group_at) in seen {
             let (row, column) = (at / columns - first, at % columns);
             let tile = Rect::new(
                 inner.x + column as f32 * (tile_w + gap),
@@ -532,15 +782,104 @@ impl Home {
                 tile_w,
                 tile_h,
             );
-            let game = self.library.games[game_at].clone();
+            let group = self.groups[group_at].clone();
+            let game = self.entry(group.chosen()).clone();
             canvas.rounded(tile, 12.0 * u, PANEL);
             self.draw_card(canvas, tile.inset(6.0 * u), &game, u, false);
+            if group.versions.len() > 1 {
+                let badge = format!("{}", group.versions.len());
+                let w = self.text.width(&badge, 13.0 * u, Face::Bold) + 14.0 * u;
+                let place =
+                    Rect::new(tile.x + tile.w - w - 12.0 * u, tile.y + 16.0 * u, w, 22.0 * u);
+                canvas.rounded(place, 11.0 * u, HIGH);
+                let at = (place.x + 7.0 * u, place.y + 16.0 * u);
+                self.text.draw(canvas, at, &badge, 13.0 * u, Face::Bold, TEXT);
+            }
             if at == self.chosen {
                 canvas.outline(tile, 12.0 * u, 3.0 * u, COLOURS[game.system]);
             }
             self.hits.push((tile, Hit::Game(at)));
         }
         canvas.unclip();
+    }
+
+    /// The versions of the chosen game, over everything, to choose one.
+    fn draw_versions(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
+        let Some(group) = self.chosen_group().cloned() else { return };
+        let chosen = self.versions.unwrap_or(0);
+        canvas.fill(area, Rgba(0, 0, 0, 150));
+        self.hits.push((area, Hit::Outside));
+        let row_h = 58.0 * u;
+        let room = ((area.h - 140.0 * u) / row_h).floor().max(1.0) as usize;
+        let shown = group.versions.len().min(room);
+        let first = chosen.saturating_sub(shown - 1);
+        let w = (area.w * 0.6).max(480.0 * u).min(area.w - 32.0 * u);
+        let h = 84.0 * u + shown as f32 * row_h;
+        let panel = Rect::new(area.x + (area.w - w) / 2.0, area.y + (area.h - h) / 2.0, w, h);
+        canvas.rounded(panel, 16.0 * u, PANEL);
+        canvas.outline(panel, 16.0 * u, 1.5 * u, HIGH);
+        let name = self.entry(group.chosen()).name();
+        let title = format!("Versions of {name}");
+        let title = self.text.fit(&title, 22.0 * u, Face::Bold, w - 40.0 * u);
+        let at = (panel.x + 20.0 * u, panel.y + 42.0 * u);
+        self.text.draw(canvas, at, &title, 22.0 * u, Face::Bold, TEXT);
+        for (line, &at) in group.versions.iter().enumerate().skip(first).take(shown) {
+            let y = panel.y + 64.0 * u + (line - first) as f32 * row_h;
+            let row = Rect::new(panel.x + 12.0 * u, y, w - 24.0 * u, row_h - 4.0 * u);
+            if line == chosen {
+                canvas.rounded(row, 10.0 * u, HIGH);
+            }
+            let game = self.entry(at).clone();
+            let tags = game.tags();
+            let mut label = if tags.is_empty() { game.name() } else { tags };
+            if line == 0 {
+                label = format!("{label}   (usual)");
+            }
+            let label = self.text.fit(&label, 19.0 * u, Face::Regular, row.w - 32.0 * u);
+            let at = (row.x + 16.0 * u, row.y + 24.0 * u);
+            self.text.draw(canvas, at, &label, 19.0 * u, Face::Regular, TEXT);
+            let file = game.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            let mut under = format!("{file}  ({})", bytes(game.size));
+            if let Some(played) = game.played {
+                under = format!("{under}  ·  played {}", ago(played));
+            }
+            let under = self.text.fit(&under, 13.0 * u, Face::Regular, row.w - 32.0 * u);
+            let at = (row.x + 16.0 * u, row.y + 44.0 * u);
+            self.text.draw(canvas, at, &under, 13.0 * u, Face::Regular, DIM);
+            self.hits.push((row, Hit::Version(line)));
+        }
+    }
+
+    fn press_versions(&mut self, button: Button, chosen: usize) -> Flow {
+        let count = self.chosen_group().map_or(0, |g| g.versions.len());
+        match button {
+            Button::Up | Button::L1 | Button::L2 => self.versions = Some(chosen.saturating_sub(1)),
+            Button::Down | Button::R1 | Button::R2 => {
+                self.versions = Some((chosen + 1).min(count.saturating_sub(1)));
+            }
+            Button::South | Button::Start => return self.play_version(Some(chosen)),
+            _ => self.versions = None,
+        }
+        self.changed = true;
+        Flow::Stay
+    }
+
+    fn press_keyboard(&mut self, button: Button) -> Flow {
+        match button {
+            Button::Up | Button::Down | Button::Left | Button::Right => self.move_key(button),
+            Button::South => {
+                let (row, unit) = self.search.keys.unwrap_or((0, 0));
+                self.press_key(Self::key_at(row, unit).1);
+            }
+            Button::East => self.delete(),
+            Button::West => self.press_key(Key::Space),
+            Button::Start => self.close_search(false),
+            Button::North | Button::Select => self.close_search(true),
+            Button::L1 | Button::L2 => self.move_by(-1),
+            Button::R1 | Button::R2 => self.move_by(1),
+        }
+        self.changed = true;
+        Flow::Stay
     }
 }
 
@@ -549,8 +888,7 @@ fn ago(then: i64) -> String {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
-    let days = (now - then).max(0) / 86_400;
-    match days {
+    match (now - then).max(0) / 86_400 {
         0 => "today".into(),
         1 => "yesterday".into(),
         days => format!("{days} days ago"),
@@ -592,11 +930,18 @@ impl View for Home {
             return Flow::Stay;
         }
         self.touch = false;
+        if let Some(chosen) = self.versions {
+            return self.press_versions(button, chosen);
+        }
+        if self.search.keys.is_some() {
+            return self.press_keyboard(button);
+        }
         let (rows, columns) = self.seen;
         let (across, down) = match self.layout {
             Layout::List => (0, 1),
             Layout::Tiles => (1, columns as isize),
         };
+        let tabs = self.systems().len() + 1;
         match button {
             Button::Up => self.move_by(-down),
             Button::Down => self.move_by(down),
@@ -604,22 +949,26 @@ impl View for Home {
             Button::Right if across > 0 => self.move_by(across),
             Button::Left | Button::L2 => self.move_by(-(rows as isize * down)),
             Button::Right | Button::R2 => self.move_by(rows as isize * down),
-            Button::L1 => self.change_tab(false),
-            Button::R1 => self.change_tab(true),
-            Button::North | Button::Select => {
+            Button::L1 => self.change_tab((self.tab + tabs - 1) % tabs),
+            Button::R1 => self.change_tab((self.tab + 1) % tabs),
+            Button::Select => {
                 self.layout =
                     if self.layout == Layout::List { Layout::Tiles } else { Layout::List };
                 let chosen = self.chosen;
                 self.top = 0.0;
-                self.changed = true;
                 // The rows and columns of the new view are known once it is drawn.
                 self.seen = (1, 1);
                 self.select(chosen);
             }
-            Button::South | Button::Start => return self.play_chosen(),
+            Button::North => self.open_search(true),
+            Button::West => self.open_versions(),
+            Button::South | Button::Start => return self.play_version(None),
+            Button::East if self.search.open => self.delete(),
+            Button::East if !self.search.query.is_empty() => self.close_search(true),
             // Nothing closes the app by a button that is pressed so often in games.
-            Button::East | Button::West => {}
+            Button::East => {}
         }
+        self.changed = true;
         Flow::Stay
     }
 
@@ -629,25 +978,37 @@ impl View for Home {
         }
         self.touch = how == Point::Touch;
         let at = (at.0 as f32, at.1 as f32);
-        let Some(&(_, hit)) = self.hits.iter().find(|(rect, _)| rect.contains(at)) else {
+        // What was drawn last is over the rest.
+        let Some(&(_, hit)) = self.hits.iter().rev().find(|(rect, _)| rect.contains(at)) else {
             return Flow::Stay;
         };
+        let play = how != Point::Click;
+        self.changed = true;
         match hit {
-            Hit::Tab(tab) => {
-                self.tab = tab;
-                self.top = 0.0;
-                self.chosen = 0;
-                self.select(0);
+            Hit::Outside => self.versions = None,
+            Hit::Version(line) => {
+                if play || self.versions == Some(line) {
+                    return self.play_version(Some(line));
+                }
+                self.versions = Some(line);
             }
+            _ if self.versions.is_some() => {}
+            Hit::Tab(tab) => self.change_tab(tab),
+            // A finger gets the keyboard on the screen; a mouse has a keyboard beside it.
+            Hit::Search => self.open_search(how == Point::Touch),
+            Hit::Key(row, unit) => {
+                self.search.keys = Some((row, unit));
+                self.press_key(Self::key_at(row, unit).1);
+            }
+            Hit::Versions => self.open_versions(),
             Hit::Game(line) => {
                 let again = line == self.chosen;
                 self.select(line);
-                if how != Point::Click || again {
-                    return self.play_chosen();
+                if play || again {
+                    return self.play_version(None);
                 }
             }
         }
-        self.changed = true;
         Flow::Stay
     }
 
@@ -666,16 +1027,8 @@ impl View for Home {
         if let Some((play, failed)) = ended {
             self.back_from(&play, failed);
         }
-        // A game that moved in the list stays chosen.
-        let path = self.chosen_game().map(|g| g.path.clone());
         if self.library.take_found() {
-            if let Some(path) = path
-                && let Some(at) =
-                    self.visible().iter().position(|&at| self.library.games[at].path == path)
-            {
-                self.chosen = at;
-            }
-            self.changed = true;
+            self.regroup();
         }
         Flow::Stay
     }
@@ -683,5 +1036,23 @@ impl View for Home {
     fn next(&self) -> Option<Instant> {
         // The bottom bar's message goes away.
         self.said.as_ref().map(|(_, at)| *at + SAID).filter(|at| *at > Instant::now())
+    }
+
+    fn typing(&self) -> bool {
+        self.search.open && self.versions.is_none() && self.playing.is_none()
+    }
+
+    fn text(&mut self, text: &str) -> Flow {
+        // A keyboard of the player's own is quicker: the one on the screen goes.
+        self.search.keys = None;
+        self.type_text(&text.to_lowercase());
+        Flow::Stay
+    }
+
+    fn find(&mut self) -> Flow {
+        if self.playing.is_none() {
+            self.open_search(false);
+        }
+        Flow::Stay
     }
 }

@@ -181,8 +181,9 @@ Where it is: step 1 is built, on Linux and Android, except what `NOTES.md` lists
    and the list view, on Linux and Android from one code base.
 2. **Providers:** the provider trait, the hub, regvault and Hasheous, the table of matches, and
    pictures made small; tiles.
-3. **Playing:** favourites, recently played, collections, search and filters, picking up where
-   a game was left, and the docs in the app.
+3. **Playing:** favourites, recently played, collections, filters, picking up where a game was
+   left, and the docs in the app. (One entry for each game with its versions, and search, came
+   early, with step 1.)
 4. **More:** the wheel, themes, video, a second network provider, loaded cores on the desktop,
    Windows and macOS.
 

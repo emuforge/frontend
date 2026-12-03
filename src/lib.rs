@@ -11,6 +11,7 @@
 
 pub mod draw;
 pub mod games;
+pub mod groups;
 pub mod home;
 pub mod identify;
 pub mod library;
@@ -24,13 +25,21 @@ use identify::Kind;
 /// The systems, in the order of the tabs, each with its folder, its core and how its games are
 /// known.
 pub static SYSTEMS: [System; 5] = [
-    System { folder: "nes", label: "NES", name: "NES", core: || nesemu::CORE, kind: Kind::Nes },
+    System {
+        folder: "nes",
+        label: "NES",
+        name: "NES",
+        core: || nesemu::CORE,
+        kind: Kind::Nes,
+        desktop: nesemu::DESKTOP,
+    },
     System {
         folder: "snes",
         label: "SNES",
         name: "Super NES",
         core: || snesemu::CORE,
         kind: Kind::Snes,
+        desktop: snesemu::DESKTOP,
     },
     System {
         folder: "md",
@@ -38,6 +47,7 @@ pub static SYSTEMS: [System; 5] = [
         name: "Mega Drive, Mega CD and 32X",
         core: || mdemu::CORE,
         kind: Kind::MegaDrive,
+        desktop: mdemu::DESKTOP,
     },
     System {
         folder: "n64",
@@ -45,9 +55,27 @@ pub static SYSTEMS: [System; 5] = [
         name: "Nintendo 64",
         core: n64emu::core,
         kind: Kind::N64,
+        desktop: n64emu::DESKTOP,
     },
-    System { folder: "xbox", label: "Xbox", name: "Xbox", core: || xbemu::CORE, kind: Kind::Xbox },
+    System {
+        folder: "xbox",
+        label: "Xbox",
+        name: "Xbox",
+        core: || xbemu::CORE,
+        kind: Kind::Xbox,
+        desktop: xbemu::DESKTOP,
+    },
 ];
+
+/// What the desktop knows the front end by: its id, its icon and its desktop entry.
+pub const DESKTOP: forge_app::desktop::App = forge_app::desktop::App {
+    id: "emuforge",
+    icon: Some(include_bytes!("../packaging/linux/emuforge.png")),
+    entry: Some(include_str!("../packaging/linux/emuforge.desktop")),
+};
+
+/// emuforge's name, drawn (`tools/logos.sh`), for the top of the home screen.
+pub const NAME_LOGO: &[u8] = include_bytes!("../assets/logo/emuforge-text.png");
 
 /// A system's place in [`SYSTEMS`], by its folder's name.
 pub fn system(folder: &str) -> Option<usize> {

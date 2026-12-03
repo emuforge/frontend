@@ -170,3 +170,39 @@ the game's window, which a front end opens after the start:
 - The SNES header's name, and grouping a title's releases.
 - One window for the home screen and the game on the desktop.
 - What it costs on a real GPU and on a phone.
+
+# Notes: versions, search and logos
+
+What adding them found (2026-12-03). forge's part is in its commits `613a05f` and `c355125`.
+
+## One entry for each game
+
+A game's versions are one entry (`src/groups.rs`). Two versions are one game when they have the
+same title in emuforge's lists, or the same name, from the list or from their files. **Both are
+needed:** a version that is in the lists has the list's name and id, and another of the same game
+that is not in them has only its file's name, so grouping by one key alone made two entries of
+one game.
+
+**Names that differ by region are not joined yet.** Our lists have the Japanese release of a game
+as its own title when its name is another one, and record no other names for it (SNES: 17 titles
+of thousands have any). Joining them needs a provider that groups a game's regions (regvault's
+`game_group` and variants), which is step 2.
+
+## Search
+
+It is for a gamepad first: a keyboard on the screen, with A to type, B to delete, X for a space
+and Start when done. forge-app's shell gives a view that takes text what is typed on a keyboard
+(`View::typing`, `View::text`), and the keyboard's find key (`View::find`); the keyboard on the
+screen goes as soon as a real one is used. Matching each word to the start of a word of the name
+put "Marvel Super Heroes" before "Super Mario World" for "super mar", so names that start with
+what was typed come first, then those that have it as it was typed.
+
+## The icon on the window
+
+Wayland has no icon of a window's own (winit 0.30 does not speak `xdg-toplevel-icon`, and KDE
+shows the Wayland logo for an app it does not know): the desktop finds it by the window's app id,
+in a desktop entry of that name. forge-app's `desktop` module gives every window its app's id, and
+the icon on X11 and Windows; `--install-desktop` writes the entry and icon for the program that
+runs (an AppImage's own file). Every emulator says what it is (`DESKTOP`), and the front end shows
+the same icons on its tabs and cards. Not tested yet: the icon on the owner's KDE desktop, and on
+X11.

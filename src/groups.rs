@@ -1,0 +1,219 @@
+//! **One entry for each game**, with its versions in it: the releases for each region, its
+//! revisions and the other dumps of it. A game in emuforge's lists is grouped by its title's id;
+//! another by its system and its name, made plain.
+//!
+//! The version that is played unless the player chooses is the one they played last, or else
+//! the first of these: one for the whole world, the USA, Europe, Japan, any other; and among
+//! those, a sold game before a prototype, a demo or a hack.
+
+use std::collections::HashMap;
+
+use crate::library::Entry;
+
+/// A game, with its versions.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Group {
+    /// Its system, by its place in `SYSTEMS`.
+    pub system: usize,
+    /// Its versions, by their places in the library, the one to play first.
+    pub versions: Vec<usize>,
+    /// Its name, made plain, for a search.
+    pub plain: String,
+}
+
+impl Group {
+    /// The version that is played unless the player chooses.
+    pub fn chosen(&self) -> usize {
+        self.versions[0]
+    }
+}
+
+/// A name, made plain: lower case, ASCII letters and digits, and single spaces.
+pub fn plain(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for c in name.chars().map(fold) {
+        if c.is_ascii_alphanumeric() {
+            out.push(c.to_ascii_lowercase());
+        } else if !out.ends_with(' ') && !out.is_empty() && c != '\'' {
+            out.push(' ');
+        }
+    }
+    out.trim_end().to_owned()
+}
+
+/// A letter without its accent, where it has one.
+fn fold(c: char) -> char {
+    match c {
+        'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => 'a',
+        'ç' => 'c',
+        'è' | 'é' | 'ê' | 'ë' => 'e',
+        'ì' | 'í' | 'î' | 'ï' => 'i',
+        'ñ' => 'n',
+        'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' => 'o',
+        'ù' | 'ú' | 'û' | 'ü' => 'u',
+        'ý' | 'ÿ' => 'y',
+        c => c,
+    }
+}
+
+/// Whether a plain name has every word of a search, each at the start of one of its words.
+pub fn matches(plain_name: &str, search: &str) -> bool {
+    let words: Vec<&str> = plain_name.split(' ').collect();
+    plain(search).split(' ').filter(|w| !w.is_empty()).all(|wanted| {
+        words.iter().any(|word| word.starts_with(wanted))
+            // "mario 3" finds "super mario bros 3", and "smb" does not need to.
+            || (wanted.len() > 3 && plain_name.contains(wanted))
+    })
+}
+
+/// How much a version is wanted first: less is more.
+fn rank(entry: &Entry) -> (u8, u8, usize) {
+    let tags = entry.tags().to_lowercase();
+    let has = |word: &str| tags.split([',', ' ']).any(|tag| tag.trim() == word);
+    let region = if has("world") {
+        0
+    } else if has("usa") {
+        1
+    } else if has("europe") {
+        2
+    } else if has("japan") {
+        3
+    } else {
+        4
+    };
+    let odd = ["beta", "proto", "demo", "sample", "pirate", "hack", "program", "aftermarket"];
+    let kind = u8::from(odd.iter().any(|word| tags.contains(word)));
+    (kind, region, tags.len())
+}
+
+/// **The games of a library**, in its order, each with its versions. Two versions are one game
+/// when they have the same title in emuforge's lists, or the same name, from the list or from
+/// their files (a version that is not in the lists has only its file's).
+pub fn group(games: &[Entry]) -> Vec<Group> {
+    // Each version joins the first one that it shares a key with.
+    let mut parent: Vec<usize> = (0..games.len()).collect();
+    fn root(parent: &mut [usize], mut at: usize) -> usize {
+        while parent[at] != at {
+            parent[at] = parent[parent[at]];
+            at = parent[at];
+        }
+        at
+    }
+    let mut first: HashMap<(usize, String), usize> = HashMap::new();
+    for (at, entry) in games.iter().enumerate() {
+        let mut keys = vec![format!("name:{}", plain(&entry.name()))];
+        let (file, _) = crate::library::file_name_parts(&entry.path);
+        if !file.is_empty() {
+            keys.push(format!("name:{}", plain(&file)));
+        }
+        if let Some(title) = entry.title {
+            keys.push(format!("id:{}", title.id));
+        }
+        for key in keys {
+            match first.get(&(entry.system, key.clone())) {
+                Some(&other) => {
+                    let (a, b) = (root(&mut parent, at), root(&mut parent, other));
+                    // The earlier one stays the root, so the groups keep the library's order.
+                    parent[a.max(b)] = a.min(b);
+                }
+                None => {
+                    first.insert((entry.system, key), at);
+                }
+            }
+        }
+    }
+    let mut groups: Vec<Group> = Vec::new();
+    let mut of_root: HashMap<usize, usize> = HashMap::new();
+    for at in 0..games.len() {
+        let top = root(&mut parent, at);
+        match of_root.get(&top) {
+            Some(&group) => groups[group].versions.push(at),
+            None => {
+                of_root.insert(top, groups.len());
+                let plain = plain(&games[top].name());
+                groups.push(Group { system: games[top].system, versions: vec![at], plain });
+            }
+        }
+    }
+    for group in &mut groups {
+        group.versions.sort_by_key(|&at| {
+            let entry = &games[at];
+            // The one played last comes first.
+            (std::cmp::Reverse(entry.played.unwrap_or(0)), rank(entry), entry.path.clone())
+        });
+    }
+    groups
+}
+
+/// How well a plain name answers a search: less is better. A name that starts with it comes
+/// first, then one that has it as it was typed, then one that has all of its words.
+pub fn closeness(plain_name: &str, search: &str) -> u8 {
+    let search = plain(search);
+    if plain_name.starts_with(&search) {
+        0
+    } else if plain_name.contains(&search) {
+        1
+    } else {
+        2
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn entry(system: usize, file: &str, played: Option<i64>) -> Entry {
+        Entry {
+            system,
+            path: PathBuf::from(file),
+            size: 0,
+            modified: 0,
+            identity: None,
+            failed: None,
+            title: None,
+            plays: u32::from(played.is_some()),
+            played,
+        }
+    }
+
+    #[test]
+    fn names_are_made_plain() {
+        assert_eq!(plain("Pokémon - Blue Version!"), "pokemon blue version");
+        assert_eq!(plain("Mario's Time Machine"), "marios time machine");
+    }
+
+    #[test]
+    fn a_search_finds_words_by_their_starts() {
+        assert!(matches("super mario bros 3", "mario 3"));
+        assert!(matches("super mario bros 3", "SUPER mar"));
+        assert!(!matches("super mario bros 3", "zelda"));
+        assert!(matches("the legend of zelda", "legend zel"));
+        assert!(matches("anything", ""));
+        assert!(
+            closeness("super mario world", "super mar")
+                < closeness("marvel super heroes", "super mar")
+        );
+    }
+
+    #[test]
+    fn versions_are_one_game_and_the_usual_one_comes_first() {
+        let games = [
+            entry(0, "Game (Japan).nes", None),
+            entry(0, "Game (USA).nes", None),
+            entry(0, "Game (USA) (Beta).nes", None),
+            entry(1, "Game (USA).sfc", None),
+            entry(0, "Other (Europe).nes", None),
+        ];
+        let groups = group(&games);
+        assert_eq!(groups.len(), 3);
+        assert_eq!(groups[0].versions, vec![1, 0, 2]);
+        assert_eq!(groups[1].versions, vec![3]);
+        // A version that is in the lists has the list's name, and still joins the others.
+        let mut games = games.to_vec();
+        games.push(entry(0, "Game (Europe).nes", None));
+        assert_eq!(group(&games)[0].versions.len(), 4);
+        games[0].played = Some(100);
+        assert_eq!(group(&games)[0].chosen(), 0, "the one played last");
+    }
+}

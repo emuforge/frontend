@@ -181,6 +181,86 @@ impl<'a> Canvas<'a> {
     }
 }
 
+/// A picture, with smaller copies of it made once, so that it is drawn small without flicker.
+pub struct Image {
+    /// Its sizes, each half of the one before, down to a few pixels: width, height and RGBA.
+    levels: Vec<(u32, u32, Vec<u8>)>,
+}
+
+impl Image {
+    /// A picture of `size`, with four bytes for each pixel.
+    pub fn new(rgba: Vec<u8>, (width, height): (u32, u32)) -> Self {
+        let mut levels = vec![(width, height, rgba)];
+        while let Some((w, h, pixels)) = levels.last()
+            && *w >= 16
+            && *h >= 16
+        {
+            let (nw, nh) = (w / 2, h / 2);
+            let mut half = vec![0u8; (nw * nh * 4) as usize];
+            for y in 0..nh {
+                for x in 0..nw {
+                    for c in 0..4 {
+                        let at = |dx: u32, dy: u32| {
+                            u32::from(pixels[(((y * 2 + dy) * w + x * 2 + dx) * 4 + c) as usize])
+                        };
+                        half[((y * nw + x) * 4 + c) as usize] =
+                            ((at(0, 0) + at(1, 0) + at(0, 1) + at(1, 1)) / 4) as u8;
+                    }
+                }
+            }
+            levels.push((nw, nh, half));
+        }
+        Self { levels }
+    }
+
+    /// A PNG's picture.
+    pub fn png(bytes: &[u8]) -> Option<Self> {
+        forge_app::desktop::decode_png(bytes).map(|(rgba, size)| Self::new(rgba, size))
+    }
+
+    /// Its width for its height.
+    pub fn shape(&self) -> f32 {
+        let (w, h, _) = &self.levels[0];
+        *w as f32 / (*h).max(1) as f32
+    }
+}
+
+impl Canvas<'_> {
+    /// Draws a picture over `rect`, smoothly, and as opaque as `alpha` (0 to 1) says.
+    pub fn image(&mut self, rect: Rect, image: &Image, alpha: f32) {
+        // The smallest copy that is still as large as the place.
+        let (w, h, pixels) = image
+            .levels
+            .iter()
+            .rev()
+            .find(|(w, h, _)| *w as f32 >= rect.w && *h as f32 >= rect.h)
+            .unwrap_or(&image.levels[0]);
+        let (w, h) = (*w as i32, *h as i32);
+        let (x0, y0) = (rect.x.floor() as i32, rect.y.floor() as i32);
+        let (x1, y1) = ((rect.x + rect.w).ceil() as i32, (rect.y + rect.h).ceil() as i32);
+        for y in y0..y1 {
+            let sy =
+                ((y as f32 + 0.5 - rect.y) / rect.h * h as f32 - 0.5).clamp(0.0, (h - 1) as f32);
+            for x in x0..x1 {
+                let sx = ((x as f32 + 0.5 - rect.x) / rect.w * w as f32 - 0.5)
+                    .clamp(0.0, (w - 1) as f32);
+                let (ix, iy) = (sx as i32, sy as i32);
+                let (fx, fy) = (sx - ix as f32, sy - iy as f32);
+                let (jx, jy) = ((ix + 1).min(w - 1), (iy + 1).min(h - 1));
+                let px =
+                    |x: i32, y: i32, c: usize| f32::from(pixels[((y * w + x) * 4) as usize + c]);
+                let mix = |c: usize| {
+                    let top = px(ix, iy, c) * (1.0 - fx) + px(jx, iy, c) * fx;
+                    let bottom = px(ix, jy, c) * (1.0 - fx) + px(jx, jy, c) * fx;
+                    top * (1.0 - fy) + bottom * fy
+                };
+                let color = Rgba(mix(0) as u8, mix(1) as u8, mix(2) as u8, 255);
+                self.blend(x, y, color, mix(3) / 255.0 * alpha);
+            }
+        }
+    }
+}
+
 /// A glyph, made once for its size.
 struct Glyph {
     left: i32,

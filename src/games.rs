@@ -24,6 +24,8 @@ pub struct System {
     pub core: fn() -> Core,
     /// How its games are known.
     pub kind: Kind,
+    /// What the desktop knows its emulator by: its name and its icon, which the home screen shows.
+    pub desktop: forge_app::desktop::App,
 }
 
 /// The ends of the names of the files that a core opens.

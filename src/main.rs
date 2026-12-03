@@ -14,11 +14,14 @@ The home screen: every game in the folders of each system, and each one runs in 
   --fullscreen            starts in fullscreen (F11 or Alt+Enter change it)
   --data-dir FOLDER       where the library and folders.txt are kept
   --play SYSTEM GAME      plays a game in a system's core, as its own program does
+  --install-desktop       adds emuforge to the desktop's menu, with its icon, for its window to
+                          show it (in ~/.local/share)
   --version               says the version of the front end and of each core
 
 Systems: nes, snes, md (Mega Drive, Mega CD and 32X), n64, xbox.
-On the home screen: arrows or W A S D move, Enter plays, V changes the view, 1 and 2 go through
-the systems, Page Up and Page Down go a page. A gamepad works as well, by position.
+On the home screen: arrows or W A S D move, Enter plays, C chooses a version, Ctrl+F or / searches,
+Tab changes the view, 1 and 2 go through the systems, Page Up and Page Down go a page. A gamepad
+works as well, by position: A plays, X chooses a version, Y searches, Select changes the view.
 ";
 
 #[cfg(target_os = "android")]
@@ -37,12 +40,15 @@ fn main() -> ExitCode {
 
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     if args.first().is_some_and(|arg| arg == "--play") {
+        // A game's window is the emulator's own, with its icon.
         let Some(at) = args.get(1).and_then(|s| system(&s.to_string_lossy())) else {
             eprintln!("emuforge: --play needs a system: nes, snes, md, n64 or xbox");
             return ExitCode::from(2);
         };
+        forge_app::desktop::set(SYSTEMS[at].desktop);
         return forge_app::standalone::main_core((SYSTEMS[at].core)(), args[2..].to_vec());
     }
+    forge_app::desktop::set(frontend::DESKTOP);
     let mut fullscreen = false;
     let mut data = forge_app::files::default_data_dir("emuforge");
     let mut added = Vec::new();
@@ -67,6 +73,20 @@ fn main() -> ExitCode {
                 return ExitCode::SUCCESS;
             }
             "--fullscreen" => fullscreen = true,
+            "--install-desktop" => {
+                return match forge_app::desktop::install() {
+                    Ok(written) => {
+                        for path in written {
+                            println!("{}", path.display());
+                        }
+                        ExitCode::SUCCESS
+                    }
+                    Err(e) => {
+                        eprintln!("emuforge: {e}");
+                        ExitCode::FAILURE
+                    }
+                };
+            }
             "--data-dir" => data = value().map(PathBuf::from),
             "--folder" => {
                 let Some((name, folder)) = value()

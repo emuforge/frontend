@@ -27,17 +27,25 @@ games.
   what is written at its start (the Mega CD's header, the Xbox's certificate). A game that is in
   the lab's list has the list's name and publisher. What was found is kept in `library.sqlite`,
   so a game is read once.
+- **One entry for each game,** with its versions in it: its regions, revisions and other dumps.
+  Playing it plays the usual version: the one played last, or else one for the whole world, the
+  USA, Europe or Japan, in that order, and a sold game before a prototype or a demo. X (C on the
+  keyboard, or a click on "Versions") chooses another.
+- **Search,** for a gamepad first: Y opens a keyboard on the screen. With a keyboard, Ctrl+F or
+  `/` opens it, and the search is typed. The closest names come first.
 - **Two views:** a list, with what is known of the chosen game beside it, and tiles. Each
-  system with games has a tab.
+  system with games has a tab, with its emulator's icon.
 - **Nothing runs while nothing changes:** the screen is drawn only after a change.
 
 | | Gamepad | Keyboard | Mouse and touch |
 |---|---|---|---|
 | Move | D-pad, left stick | arrows, W A S D | the wheel, a drag |
 | Play | `south` (A), Start | Enter, Z, Space | a tap, a double click |
+| Choose a version | `west` (X) | C | "Versions" |
+| Search | `north` (Y) | Ctrl+F, `/`, V | Search |
 | Systems | L1, R1 | 1, 2 | a tap on a tab |
 | A page up or down | L2, R2 | Page Up, Page Down, Q, E | |
-| List or tiles | `north` (Y), Select | V, Tab | |
+| List or tiles | Select | Tab | |
 | Fullscreen | | F11, Alt+Enter | |
 
 ## Playing
@@ -53,6 +61,11 @@ emuforge --help               # the rest
 
 A game runs in the same program, started again (`emuforge --play SYSTEM GAME`), with the core's
 data in its standalone app's folder (`~/.local/share/mdemu` and so on), so the two share saves.
+
+**Its icon on the window** comes from the desktop's menu: Wayland shows a window's icon only from
+an entry of the same app id. `emuforge --install-desktop` adds one, with its icon, for the
+program where it is (`~/.local/share/applications` and `icons`), and every emulator's program has
+the same option. A game's window has its emulator's icon.
 
 **On Android,** games go in the app's folder on the phone's shared storage, one folder per
 system: `Android/data/org.emuforge.frontend/files/games/<folder>`. Each core's data (settings,
@@ -116,6 +129,8 @@ each core are:
   **Hatari**'s DSP56300): [xbemu's credits](https://github.com/emuforge/xbemu/blob/main/ATTRIBUTION.md).
 - **forge** (MPL-2.0) is the app, the cores' menu and the front end's window. The menu's font is
   from `font8x8` by **Daniel Hepper**, in the public domain.
+- **The logos** are emuforge's and each emulator's own (their `assets/logo/`); `tools/logos.sh`
+  draws the front end's to PNG files with **resvg**.
 - **The front end's text** is in **Noto Sans**, by **Google**, under the SIL Open Font License
   1.1 (`assets/fonts/OFL.txt`). Its library file is **SQLite**'s, in the public domain.
 
