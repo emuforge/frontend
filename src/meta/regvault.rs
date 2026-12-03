@@ -1,0 +1,314 @@
+//! **regvault** (`regvault.org`), the default provider of what is shown: descriptions in several
+//! languages, box art and screenshots, the year, developer, publisher, genres and players, and
+//! its group of a game's versions (`game_group`).
+//!
+//! - A cartridge is asked for by the MD5 of its file, then of its data without a header; a game's
+//!   other versions are tried too, up to [`VERSIONS`]. A record that one of them gives is the
+//!   game's (by its data, or by another version).
+//! - What no hash finds, and every disc, is looked for by its name in its system, which is the
+//!   least sure: only a name that is the same, made plain, is taken.
+//!
+//! **Its terms:** personal, non-commercial use; nothing of it is mirrored, republished or put in
+//! this repository; its API allows 1,000 requests a day for each address, so the app asks for at
+//! most [`super::net::REGVAULT`]'s; descriptions credit "REG-Vault" with a link.
+
+use serde_json::Value;
+
+use super::net::{Answer, Later, REGVAULT};
+use super::record::{Credit, How, Kind, Picture, Record};
+use super::{Ask, Found, Game, Provider};
+use crate::SYSTEMS;
+use crate::groups::plain;
+
+/// Its API, and its pictures.
+pub const API: &str = "https://api.regvault.org";
+
+/// The most versions of a game whose hashes are tried.
+pub const VERSIONS: usize = 3;
+
+/// The largest answer that is read.
+const MOST_BYTES: u64 = 1 << 20;
+
+/// The languages whose names and descriptions are kept.
+const LANGUAGES: [&str; 13] =
+    ["en", "fr", "es", "pt", "de", "it", "ja", "zh", "ko", "ru", "pl", "hi", "th"];
+
+/// regvault.
+#[derive(Default)]
+pub struct RegVault;
+
+/// regvault's systems for one of ours: a Mega Drive folder has cartridges of the Mega Drive and
+/// the 32X, and Mega CD discs.
+fn systems(game: &Game) -> Vec<&'static str> {
+    let first = game.first();
+    match SYSTEMS[first.system].folder {
+        "nes" => vec!["nes"],
+        "snes" => vec!["snes"],
+        "n64" => vec!["n64"],
+        "xbox" => vec!["xbox"],
+        "md" if first.disc => vec!["segacd"],
+        "md" if game.title().is_some_and(|t| t.name.ends_with("(32X)")) => vec!["sega32x"],
+        // In our lists, and not of the 32X: the Mega Drive's.
+        "md" if game.title().is_some() => vec!["megadrive"],
+        "md" => vec!["megadrive", "sega32x"],
+        _ => Vec::new(),
+    }
+}
+
+/// The credit that its terms ask for.
+fn credit() -> Credit {
+    Credit {
+        name: "REG-Vault".into(),
+        link: "https://regvault.org".into(),
+        terms: "personal, non-commercial use".into(),
+    }
+}
+
+/// Text from a provider, as plain text: no control characters, and single spaces.
+pub fn plain_text(text: &str) -> String {
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect()
+}
+
+/// A name without what is in brackets at its end ("Knuckles' Chaotix (32X)").
+fn bare(name: &str) -> &str {
+    let mut name = name.trim();
+    while name.ends_with(')')
+        && let Some(open) = name.rfind('(')
+    {
+        name = name[..open].trim_end();
+    }
+    name
+}
+
+/// **A record of regvault's game**, in the one format.
+pub fn record(system: &str, game: &Value, how: How) -> Option<Record> {
+    let key = game.get("rom_hash")?.as_str()?.to_owned();
+    let text = |name: &str| {
+        game.get(name).and_then(Value::as_str).map(plain_text).filter(|t| !t.is_empty())
+    };
+    let mut record = Record {
+        provider: "regvault".into(),
+        key: key.clone(),
+        how,
+        confidence: game.get("confidence").and_then(Value::as_f64).unwrap_or(0.0) as f32,
+        credit: credit(),
+        year: game.get("year").and_then(Value::as_u64).and_then(|y| u16::try_from(y).ok()),
+        publisher: text("publisher"),
+        developer: text("developer"),
+        players: game.get("players_max").and_then(Value::as_u64).and_then(|p| u8::try_from(p).ok()),
+        group: text("game_group"),
+        ..Record::default()
+    };
+    for language in LANGUAGES {
+        if let Some(title) = text(&format!("title_{language}")) {
+            record.titles.insert(language.into(), title);
+        }
+        if let Some(description) = text(&format!("description_{language}")) {
+            record.descriptions.insert(language.into(), description);
+        }
+    }
+    for genre in game.get("genre").and_then(Value::as_array).into_iter().flatten() {
+        for genre in genre.as_str().unwrap_or_default().split(',') {
+            let genre = plain_text(genre);
+            if !genre.is_empty() && !record.genres.contains(&genre) {
+                record.genres.push(genre);
+            }
+        }
+    }
+    let slug = text("canonical_slug").or_else(|| text("slug"));
+    record.link = Some(match slug {
+        Some(slug) => format!("https://regvault.org/game/{system}/{slug}"),
+        None => "https://regvault.org".into(),
+    });
+    if let Some(assets) = game.get("assets") {
+        let mut add = |kind: Kind, path: Option<&str>| {
+            // Only its own pictures, by a path on its own host.
+            if let Some(path) = path.filter(|p| p.starts_with('/') && !p.starts_with("//")) {
+                record.pictures.push(Picture { kind, url: format!("{API}{path}") });
+            }
+        };
+        add(Kind::BoxFront, assets.get("box_front").and_then(Value::as_str));
+        for shot in assets.get("screenshots").and_then(Value::as_array).into_iter().flatten() {
+            add(Kind::Screenshot, shot.as_str());
+        }
+        add(Kind::Fanart, assets.get("fanart").and_then(Value::as_str));
+        add(Kind::Wheel, assets.get("wheel").and_then(Value::as_str));
+        add(Kind::Logo, assets.get("clearlogo").and_then(Value::as_str));
+        add(Kind::Bezel, assets.get("bezel").and_then(Value::as_str));
+    }
+    Some(record)
+}
+
+/// Percent-encodes a query's value.
+fn encode(text: &str) -> String {
+    let mut out = String::new();
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// What a name is looked for by: its start, before a subtitle, so that "Super Mario World 2 -
+/// Yoshi's Island" finds "Super Mario World 2: Yoshi's Island".
+fn search_words(name: &str) -> String {
+    let name = bare(name);
+    let end =
+        [" - ", ": ", " ("].iter().filter_map(|cut| name.find(cut)).min().unwrap_or(name.len());
+    name[..end].trim().to_owned()
+}
+
+/// A name, made plain, with "The" and the like where they are and without them.
+fn same_name(a: &str, b: &str) -> bool {
+    let strip = |name: &str| {
+        let plain = plain(bare(name));
+        let plain = plain.strip_prefix("the ").unwrap_or(&plain);
+        plain.strip_suffix(" the").unwrap_or(plain).to_owned()
+    };
+    !a.is_empty() && strip(a) == strip(b)
+}
+
+impl RegVault {
+    /// Asks for a game by its hash; its record, or nothing.
+    fn by_hash(
+        &self,
+        system: &str,
+        hash: &str,
+        how: How,
+        ask: &mut Ask<'_>,
+    ) -> Result<Option<Record>, Later> {
+        let url = format!("{API}/api/v1/game/{system}/{hash}");
+        match ask.net.get(REGVAULT, ask.store, &url, None, MOST_BYTES)? {
+            Answer::Body(body, _) => {
+                let value: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+                Ok(record(system, &value, how))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// Looks for a game by its name in a system; the record of the one that has the same name.
+    fn by_name(
+        &self,
+        system: &str,
+        name: &str,
+        ask: &mut Ask<'_>,
+    ) -> Result<Option<Record>, Later> {
+        let words = search_words(name);
+        if words.is_empty() {
+            return Ok(None);
+        }
+        let url =
+            format!("{API}/api/v1/browse?system={system}&q={}&page=1&limit=20", encode(&words));
+        let Answer::Body(body, _) = ask.net.get(REGVAULT, ask.store, &url, None, MOST_BYTES)?
+        else {
+            return Ok(None);
+        };
+        let value: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+        let games = value.get("games").and_then(Value::as_array).cloned().unwrap_or_default();
+        let same = games.iter().find(|game| {
+            ["title_en", "title_fr"].iter().any(|field| {
+                game.get(field).and_then(Value::as_str).is_some_and(|t| same_name(t, name))
+            })
+        });
+        let Some(hash) = same.and_then(|g| g.get("rom_hash")).and_then(Value::as_str) else {
+            return Ok(None);
+        };
+        self.by_hash(system, hash, How::Name, ask)
+    }
+}
+
+impl Provider for RegVault {
+    fn name(&self) -> &'static str {
+        "regvault"
+    }
+
+    fn look_up(
+        &mut self,
+        game: &Game,
+        known: &[Record],
+        ask: &mut Ask<'_>,
+    ) -> Result<Option<Found>, Later> {
+        let systems = systems(game);
+        for system in &systems {
+            for (at, version) in game.versions.iter().enumerate().take(VERSIONS) {
+                if version.disc {
+                    continue;
+                }
+                for md5 in version.md5s() {
+                    if let Some(record) = self.by_hash(system, md5, How::Hash, ask)? {
+                        return Ok(Some((record, at)));
+                    }
+                }
+            }
+        }
+        // The name: our list's, a provider's (Hasheous has the dump's), the disc's or the file's.
+        let first = game.first();
+        let mut names: Vec<String> = Vec::new();
+        names.extend(game.title().map(|t| t.name.to_owned()));
+        names.extend(known.iter().filter_map(|r| r.titles.get("en").cloned()));
+        names.push(first.name.clone());
+        names.extend(first.identity.label.clone().filter(|_| first.disc));
+        names.retain(|n| !bare(n).is_empty());
+        names.dedup_by(|a, b| plain(bare(a)) == plain(bare(b)));
+        let Some(system) = systems.first() else { return Ok(None) };
+        for name in names.iter().take(2) {
+            if let Some(record) = self.by_name(system, name, ask)? {
+                return Ok(Some((record, 0)));
+            }
+        }
+        Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_game_of_regvault_is_a_record() {
+        let game: Value = serde_json::from_str(
+            r#"{"rom_hash": "397d10e475266ad28144a5fa6ec3c466", "system": "nes",
+                "game_group": "b67c", "title_en": "Metroid", "title_ja": null,
+                "description_en": "Navigate  the fortress\nplanet.", "genre": ["Action Adventure,Sci-Fi"],
+                "year": 1986, "publisher": null, "developer": "Nintendo", "players_max": null,
+                "confidence": 0.5, "canonical_slug": "metroid",
+                "assets": {"box_front": "/assets/images/nes/397d/box_front.png",
+                           "screenshots": ["/assets/images/nes/397d/screenshot_01.png"],
+                           "fanart": "https://elsewhere.example/x.jpg", "bezel": null}}"#,
+        )
+        .expect("JSON");
+        let record = record("nes", &game, How::Hash).expect("a record");
+        assert_eq!(record.titles["en"], "Metroid");
+        assert!(!record.titles.contains_key("ja"));
+        assert_eq!(record.descriptions["en"], "Navigate the fortress planet.");
+        assert_eq!(record.genres, ["Action Adventure", "Sci-Fi"]);
+        assert_eq!((record.year, record.publisher.as_deref()), (Some(1986), None));
+        assert_eq!(record.group.as_deref(), Some("b67c"));
+        assert_eq!(record.link.as_deref(), Some("https://regvault.org/game/nes/metroid"));
+        assert_eq!(record.pictures.len(), 2, "only pictures on its own host");
+        assert_eq!(record.pictures[0].url, format!("{API}/assets/images/nes/397d/box_front.png"));
+        assert!((record.sureness() - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn names_are_looked_for_by_their_start_and_taken_only_when_the_same() {
+        assert_eq!(search_words("Super Mario World 2 - Yoshi's Island"), "Super Mario World 2");
+        assert_eq!(search_words("Knuckles' Chaotix (32X)"), "Knuckles' Chaotix");
+        assert!(same_name(
+            "Super Mario World 2: Yoshi's Island",
+            "Super Mario World 2 - Yoshi's Island"
+        ));
+        assert!(same_name("Legend of Zelda, The", "The Legend of Zelda"));
+        assert!(!same_name("Yoshi's Cookie", "Yoshi's Safari"));
+        assert_eq!(encode("Yoshi's Island"), "Yoshi%27s%20Island");
+    }
+}

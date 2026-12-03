@@ -49,6 +49,16 @@ md-5 = "0.10"
 sha1 = "0.10"
 sha2 = "0.10"
 rusqlite = { version = "0.37", features = ["bundled"] }
+# MIT OR Apache-2.0: what providers say of games (src/meta): HTTP with rustls, its roots built in
+# (webpki-roots' data is CDLA-Permissive-2.0, ring's code Apache-2.0 AND ISC), so that it is the
+# same on Android; JSON; and the pictures' decoders, all in Rust (zune-jpeg is MIT OR Apache-2.0
+# OR Zlib).
+ureq = { version = "3.1", default-features = false, features = ["rustls", "gzip"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+png = "0.18"
+zune-jpeg = "0.4"
+image-webp = "0.2"
 # MPL-2.0. The app, and its list. Every core is built against this one forge (the [patch] below).
 forge-app = { git = "https://github.com/emuforge/forge", rev = "4c92538af2e27463e56de49f2a6987d65e772dbf" }
 forge-menu = { git = "https://github.com/emuforge/forge", rev = "4c92538af2e27463e56de49f2a6987d65e772dbf" }

@@ -1,6 +1,8 @@
 //! **One entry for each game**, with its versions in it: the releases for each region, its
 //! revisions and the other dumps of it. A game in emuforge's lists is grouped by its title's id;
-//! another by its system and its name, made plain.
+//! another by its system and its name, made plain; and versions whose names differ by region
+//! ("Super Mario - Yoshi Island" and "Super Mario World 2 - Yoshi's Island") by a provider's group
+//! of a game's versions, where a sure match gave one ([`group_by`], [`crate::meta`]).
 //!
 //! The version that is played unless the player chooses is the one they played last, or else
 //! the first of these: one for the whole world, the USA, Europe, Japan, any other, or the
@@ -93,6 +95,16 @@ pub fn group(games: &[Entry]) -> Vec<Group> {
 
 /// The same, with the regions in the player's order ([`crate::settings::Settings::regions`]).
 pub fn group_by(games: &[Entry], regions: &[impl AsRef<str>]) -> Vec<Group> {
+    group_with(games, regions, |_| None)
+}
+
+/// The same, and two versions are one game too when `joined` gives them the same group: a
+/// provider's group of a game's versions ([`crate::meta`]).
+pub fn group_with(
+    games: &[Entry],
+    regions: &[impl AsRef<str>],
+    joined: impl Fn(&Entry) -> Option<String>,
+) -> Vec<Group> {
     // Each version joins the first one that it shares a key with.
     let mut parent: Vec<usize> = (0..games.len()).collect();
     fn root(parent: &mut [usize], mut at: usize) -> usize {
@@ -111,6 +123,9 @@ pub fn group_by(games: &[Entry], regions: &[impl AsRef<str>]) -> Vec<Group> {
         }
         if let Some(title) = entry.title {
             keys.push(format!("id:{}", title.id));
+        }
+        if let Some(group) = joined(entry) {
+            keys.push(format!("group:{group}"));
         }
         for key in keys {
             match first.get(&(entry.system, key.clone())) {
@@ -230,5 +245,22 @@ mod tests {
         assert_eq!(group(&games)[0].chosen(), 0);
         assert_eq!(group_by(&games, &["japan", "usa"])[0].chosen(), 1);
         assert_eq!(group_by(&games, &["europe"])[0].chosen(), 2, "one of its regions");
+    }
+
+    #[test]
+    fn a_providers_group_joins_names_that_differ_by_region() {
+        let games = [
+            entry(1, "Super Mario - Yoshi Island (Japan).sfc", None),
+            entry(1, "Super Mario World 2 - Yoshi's Island (USA).sfc", None),
+            entry(1, "Yoshi's Safari (USA).sfc", None),
+        ];
+        assert_eq!(group(&games).len(), 3);
+        // The provider has both Yoshi's Islands in one group, and Yoshi's Safari in none.
+        let joined = |e: &Entry| {
+            (!e.tags().is_empty() && e.name().contains("Island")).then(|| "c553".into())
+        };
+        let groups = group_with(&games, &USUAL_REGIONS, joined);
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].versions, vec![1, 0], "the USA's first");
     }
 }

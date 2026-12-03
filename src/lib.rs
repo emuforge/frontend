@@ -23,6 +23,7 @@ pub mod groups;
 pub mod home;
 pub mod identify;
 pub mod library;
+pub mod meta;
 pub mod places;
 pub mod settings;
 pub mod setup;
