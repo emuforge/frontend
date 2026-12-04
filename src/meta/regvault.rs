@@ -121,10 +121,13 @@ pub fn record(system: &str, game: &Value, how: How) -> Option<Record> {
         }
     }
     let slug = text("canonical_slug").or_else(|| text("slug"));
-    record.link = Some(match slug {
+    let link = match slug {
         Some(slug) => format!("https://regvault.org/game/{system}/{slug}"),
         None => "https://regvault.org".into(),
-    });
+    };
+    // Its credit links to the game's page.
+    record.credit.link.clone_from(&link);
+    record.link = Some(link);
     if let Some(assets) = game.get("assets") {
         let mut add = |kind: Kind, path: Option<&str>| {
             // Only its own pictures, by a path on its own host.

@@ -36,6 +36,8 @@ pub struct Colours {
     /// Each system's colour, in the order of the systems; more systems than colours take them
     /// again from the start.
     pub systems: &'static [Rgba],
+    /// The label of how far a game gets in our core, for each stage from nothing to playable.
+    pub stages: [Rgba; 5],
 }
 
 impl Colours {
@@ -112,6 +114,53 @@ pub struct Places {
     pub menu: f32,
 }
 
+/// A game's card: its picture, or its name on its system's colour where it has none; on a tile
+/// and on the details panel. Sizes are in the design's pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cards {
+    /// The corners of a card.
+    pub radius: f32,
+    /// The band of the system's colour at the top of a card without a picture.
+    pub band: f32,
+    /// How opaque the system's colour is behind a card without a picture (0 to 255).
+    pub tint: u8,
+    /// The name on a tile's card without a picture.
+    pub name: Type,
+    /// The name on the details panel's card without a picture.
+    pub big_name: Type,
+    /// The emulator's icon on a tile's card and on the details panel's.
+    pub icon: (f32, f32),
+    /// The least width of a tile.
+    pub tile_width: f32,
+    /// A tile's height for its width.
+    pub tile_shape: f32,
+    /// The name under a tile's picture.
+    pub tile_name: Type,
+    /// The label of how far a game gets, over the corner of its card.
+    pub label: Type,
+}
+
+/// The panel with what is known of the chosen game, beside the list.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Details {
+    /// The most of the panel's height that its card takes.
+    pub card: f32,
+    /// The game's name.
+    pub name: Type,
+    /// A fact's label and value.
+    pub fact: Type,
+    /// The width of the facts' labels.
+    pub label_width: f32,
+    /// From one fact to the next.
+    pub line: f32,
+    /// A description.
+    pub description: Type,
+    /// The most lines of a description.
+    pub description_lines: usize,
+    /// Whom a description is from, under it.
+    pub credit: Type,
+}
+
 /// **A theme**: everything that says how the front end looks.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Theme {
@@ -125,6 +174,10 @@ pub struct Theme {
     pub sizes: Sizes,
     /// Where things go.
     pub places: Places,
+    /// A game's card.
+    pub cards: Cards,
+    /// The details panel.
+    pub details: Details,
 }
 
 impl Theme {
@@ -161,6 +214,13 @@ pub const DARK: Theme = Theme {
         shade: Rgba(0, 0, 0, 150),
         all: Rgba::hex(0x55606e),
         systems: &SYSTEM_COLOURS,
+        stages: [
+            Rgba::hex(0x6b7380),
+            Rgba::hex(0xa8742a),
+            Rgba::hex(0xb58f1c),
+            Rgba::hex(0x2f8f50),
+            Rgba::hex(0x2a7fc4),
+        ],
     },
     types: Types {
         title: Type { size: 28.0, face: Face::Bold },
@@ -182,6 +242,28 @@ pub const DARK: Theme = Theme {
         line: 2.0,
     },
     places: Places { list: 0.42, dialog: (0.6, 480.0), column: 900.0, slots: 5, menu: 560.0 },
+    cards: Cards {
+        radius: 12.0,
+        band: 6.0,
+        tint: 48,
+        name: Type { size: 17.0, face: Face::Bold },
+        big_name: Type { size: 34.0, face: Face::Bold },
+        icon: (26.0, 40.0),
+        tile_width: 180.0,
+        tile_shape: 1.3,
+        tile_name: Type { size: 14.0, face: Face::Bold },
+        label: Type { size: 12.0, face: Face::Bold },
+    },
+    details: Details {
+        card: 0.42,
+        name: Type { size: 28.0, face: Face::Bold },
+        fact: Type { size: 16.0, face: Face::Regular },
+        label_width: 110.0,
+        line: 26.0,
+        description: Type { size: 15.0, face: Face::Regular },
+        description_lines: 5,
+        credit: Type { size: 12.0, face: Face::Regular },
+    },
 };
 
 /// The theme that is used.

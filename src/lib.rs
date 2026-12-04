@@ -15,6 +15,7 @@
 #![deny(unsafe_code)]
 
 pub mod browse;
+pub mod cards;
 pub mod draw;
 pub mod front;
 pub mod game_menu;
@@ -164,7 +165,11 @@ mod android {
             "in a folder for each system: {}",
             SYSTEMS.iter().map(|s| s.folder).collect::<Vec<_>>().join(", ")
         ));
-        let view = Home::new(library, empty, true, Some(home.clone()));
+        let mut view = Home::new(library, empty, true, Some(home.clone()));
+        match crate::meta::Meta::open(&home, &home.join("library.sqlite")) {
+            Ok(meta) => view = view.with_meta(meta),
+            Err(e) => log::error!(target: "app", "what is known of the games: {e}"),
+        }
         let mut view = Front::new(view, settings, home, true);
         // Back on the home screen closes the app; a game is played in the same window.
         if activity.show(&mut view) {

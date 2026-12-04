@@ -144,6 +144,11 @@ fn main() -> ExitCode {
         format!("or put them in {}", data.join("games").join("<system>").display()),
     ];
     let mut home = Home::new(library, empty, false, None);
+    // What providers know of the games: a game is listed and played without it.
+    match frontend::meta::Meta::open(&data, &data.join("library.sqlite")) {
+        Ok(meta) => home = home.with_meta(meta),
+        Err(e) => eprintln!("emuforge: what is known of the games: {e}"),
+    }
     home.control = control;
     let fullscreen = fullscreen || settings.fullscreen;
     let mut front = Front::new(home, settings, data, false);

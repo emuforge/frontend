@@ -1,7 +1,7 @@
 //! **Pictures from providers**: each is fetched once, read by a decoder in Rust (PNG, JPEG or
 //! WebP) within limits of size, made small once (no larger than [`SMALL`] on a side, for a tile
-//! or a card), and kept as a PNG in the data folder's `pictures`. A page of tiles then reads only
-//! small files.
+//! or a card), and kept as a lossy WebP of [`QUALITY`] in the data folder's `pictures`. A page of
+//! tiles then reads only small files.
 
 use std::io::Cursor;
 use std::path::Path;
@@ -17,6 +17,9 @@ pub const LARGEST: u32 = 4096;
 /// The largest side of a picture's small copy: a tile is 180 pixels wide on a screen 720 high,
 /// the details panel's card about 400.
 pub const SMALL: u32 = 400;
+
+/// The quality of the small copies, from 0 to 100.
+pub const QUALITY: u8 = 80;
 
 /// A picture's pixels, four bytes each, and its size.
 pub type Pixels = (Vec<u8>, u32, u32);
@@ -136,20 +139,26 @@ pub fn shrink((rgba, width, height): Pixels, most: u32) -> Pixels {
     (out, w, h)
 }
 
-/// A picture as a PNG.
+/// A picture as a lossy WebP of [`QUALITY`], without its alpha where it is opaque.
 ///
 /// # Errors
 /// It cannot be written.
-pub fn encode_png((rgba, width, height): &Pixels) -> Result<Vec<u8>, String> {
+pub fn encode_webp((rgba, width, height): &Pixels) -> Result<Vec<u8>, String> {
+    let opaque = rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255);
+    let rgb: Vec<u8>;
+    let (data, color) = if opaque {
+        rgb = rgba.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
+        (&rgb[..], image_webp::ColorType::Rgb8)
+    } else {
+        (&rgba[..], image_webp::ColorType::Rgba8)
+    };
     let mut out = Vec::new();
-    {
-        let mut encoder = png::Encoder::new(&mut out, *width, *height);
-        encoder.set_color(png::ColorType::Rgba);
-        encoder.set_depth(png::BitDepth::Eight);
-        encoder.set_compression(png::Compression::Fast);
-        let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
-        writer.write_image_data(rgba).map_err(|e| e.to_string())?;
-    }
+    let mut encoder = image_webp::WebPEncoder::new(&mut out);
+    let mut params = image_webp::EncoderParams::default();
+    params.use_lossy = true;
+    params.lossy_quality = QUALITY;
+    encoder.set_params(params);
+    encoder.encode(data, *width, *height, color).map_err(|e| e.to_string())?;
     Ok(out)
 }
 
@@ -159,17 +168,17 @@ pub fn encode_png((rgba, width, height): &Pixels) -> Result<Vec<u8>, String> {
 /// It cannot be read, or written.
 pub fn keep_small(bytes: &[u8], folder: &Path, name: &str) -> Result<String, String> {
     let small = shrink(decode(bytes)?, SMALL);
-    let png = encode_png(&small)?;
+    let webp = encode_webp(&small)?;
     std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
-    let file = format!("{name}.png");
-    std::fs::write(folder.join(&file), png).map_err(|e| e.to_string())?;
+    let file = format!("{name}.webp");
+    std::fs::write(folder.join(&file), webp).map_err(|e| e.to_string())?;
     Ok(file)
 }
 
 /// A small copy that was kept, ready to be drawn.
 pub fn load(file: &Path) -> Option<Image> {
     let bytes = std::fs::read(file).ok()?;
-    let (rgba, width, height) = png(&bytes).ok()?;
+    let (rgba, width, height) = decode(&bytes).ok()?;
     Some(Image::new(rgba, (width, height)))
 }
 
@@ -177,12 +186,23 @@ pub fn load(file: &Path) -> Option<Image> {
 mod tests {
     use super::*;
 
+    fn encode_png((rgba, width, height): &Pixels) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut encoder = png::Encoder::new(&mut out, *width, *height);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().expect("a header");
+        writer.write_image_data(rgba).expect("written");
+        drop(writer);
+        out
+    }
+
     #[test]
     fn a_picture_is_made_small_and_kept_and_read_again() {
         let (width, height) = (800, 600);
         let rgba: Vec<u8> =
             (0..width * height).flat_map(|i| [(i % 256) as u8, 0, 200, 255]).collect();
-        let png = encode_png(&(rgba, width, height)).expect("a PNG");
+        let png = encode_png(&(rgba, width, height));
         let folder = tempfile::tempdir().expect("a folder");
         let file = keep_small(&png, folder.path(), "one").expect("kept");
         let (_, w, h) =
@@ -194,7 +214,7 @@ mod tests {
     #[test]
     fn what_is_no_picture_or_too_large_is_refused() {
         assert!(decode(b"<html>not found</html>").is_err());
-        let huge = encode_png(&(vec![0; 4 * (LARGEST + 1) as usize], LARGEST + 1, 1)).expect("PNG");
+        let huge = encode_png(&(vec![0; 4 * (LARGEST + 1) as usize], LARGEST + 1, 1));
         assert!(decode(&huge).is_err());
     }
 

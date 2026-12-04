@@ -23,10 +23,12 @@ use forge_app::shell::{Button, Ended, Flow, Game, GameMenu, Point, View};
 use forge_app::standalone::Waker;
 
 use crate::SYSTEMS;
+use crate::cards;
 use crate::draw::{Canvas, Face, Image, Rect, Rgba, Text};
 use crate::game_menu::InGame;
 use crate::groups::{self, Group};
 use crate::library::{Entry, Library};
+use crate::meta::{self, Meta};
 use crate::theme::THEME;
 
 // The theme's colours (`crate::theme`). The home screen's sizes and places move there as it is
@@ -168,6 +170,8 @@ pub struct Home {
     regions: Vec<String>,
     /// Whether the player asked for the settings, until the app takes it.
     pub wants_settings: bool,
+    /// What providers know of the games, and their pictures, once it is opened.
+    meta: Option<Meta>,
 }
 
 impl Home {
@@ -206,6 +210,7 @@ impl Home {
             touch,
             regions,
             wants_settings: false,
+            meta: None,
         }
     }
 
@@ -245,6 +250,13 @@ impl Home {
         }
     }
 
+    /// The same, with what providers know of the games ([`crate::meta`]).
+    pub fn with_meta(mut self, meta: Meta) -> Self {
+        self.meta = Some(meta);
+        self.regroup();
+        self
+    }
+
     /// The systems that have games, by their places in [`SYSTEMS`].
     fn systems(&self) -> Vec<usize> {
         let mut all: Vec<usize> = self.groups.iter().map(|g| g.system).collect();
@@ -280,7 +292,11 @@ impl Home {
     /// Makes the groups again, and keeps the chosen game chosen.
     fn regroup(&mut self) {
         let path = self.chosen_group().map(|g| self.entry(g.chosen()).path.clone());
-        self.groups = groups::group_by(&self.library.games, &self.regions);
+        let meta = self.meta.as_ref();
+        self.groups = groups::group_with(&self.library.games, &self.regions, |entry| {
+            let id = &entry.identity.as_ref()?.id;
+            meta?.group(entry.system, id).map(str::to_owned)
+        });
         if let Some(path) = path
             && let Some(at) = self.visible().iter().position(|&g| {
                 self.groups[g].versions.iter().any(|&v| self.library.games[v].path == path)
@@ -301,6 +317,9 @@ impl Home {
     fn back_from(&mut self, failed: Option<String>) {
         self.playing = None;
         self.library.pause(false);
+        if let Some(meta) = &self.meta {
+            meta.pause(false);
+        }
         if let (Some(play), Some(why)) = (self.play.take(), failed) {
             log::warn!(target: "app", "{}: {why}", play.path.display());
             self.say(format!("{}: {why}", play.name));
@@ -354,6 +373,9 @@ impl Home {
         self.search.keys = None;
         self.library.played(&play.path);
         self.library.pause(true);
+        if let Some(meta) = &self.meta {
+            meta.pause(true);
+        }
         self.playing = Some(play.name.clone());
         self.changed = true;
         let core = (SYSTEMS[play.system].core)();
@@ -654,14 +676,52 @@ impl Home {
         }
     }
 
-    /// What the line under a game's name says: its system, and its versions or its release.
+    /// What the line under a game's name says: its system, its versions or its release, and how
+    /// far it gets in our core, where that is known.
     fn under(&self, group: &Group) -> String {
-        let label = SYSTEMS[group.system].label;
+        let mut under = SYSTEMS[group.system].label.to_owned();
+        let game = self.entry(group.chosen());
+        let tags = game.tags();
         if group.versions.len() > 1 {
-            return format!("{label}  ·  {} versions", group.versions.len());
+            under = format!("{under}  ·  {} versions", group.versions.len());
+        } else if !tags.is_empty() {
+            under = format!("{under}  ·  {tags}");
         }
-        let tags = self.entry(group.chosen()).tags();
-        if tags.is_empty() { label.to_owned() } else { format!("{label}  ·  {tags}") }
+        let facts = self.meta.as_ref().zip(game.identity.as_ref());
+        let facts = facts.and_then(|(meta, identity)| meta.facts(game.system, &identity.id));
+        if let Some((stage, _)) = facts.and_then(|f| f.stage.as_ref()) {
+            under = format!("{under}  ·  {}", stage.words());
+        }
+        under
+    }
+
+    /// **Asks for what providers know of the games that are seen**, and of the next half page:
+    /// only those, so that the services are asked for little.
+    fn want_seen(&mut self) {
+        let Some(meta) = &self.meta else { return };
+        let shown = self.visible();
+        let (rows, columns) = (self.seen.0, self.seen.1.max(1));
+        let first = self.top.floor() as usize * columns;
+        let mut seen: Vec<usize> = shown.get(self.chosen).copied().into_iter().collect();
+        seen.extend(shown.iter().skip(first).take((rows + 1 + rows / 2) * columns));
+        let mut games = Vec::new();
+        for at in seen {
+            let group = &self.groups[at];
+            let Some(chosen) = meta::Version::of(&self.library.games[group.chosen()]) else {
+                continue;
+            };
+            if meta.was_asked(&(chosen.system, chosen.identity.id.clone())) {
+                continue;
+            }
+            let mut versions = vec![chosen];
+            let others = group.versions.iter().skip(1);
+            versions.extend(others.filter_map(|&v| meta::Version::of(&self.library.games[v])));
+            games.push(meta::Game { versions });
+        }
+        if let Some(meta) = &mut self.meta {
+            meta.want(games);
+            meta.drawn();
+        }
     }
 
     fn draw_list(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
@@ -699,23 +759,53 @@ impl Home {
         self.draw_details(canvas, panel, u);
     }
 
-    /// A card for a game that has no picture: its name on its system's colour, and its
-    /// emulator's icon.
+    /// What providers know of a version, and its picture, where they are known.
+    fn facts_of(&mut self, game: &Entry) -> (Option<meta::Facts>, Option<std::sync::Arc<Image>>) {
+        let (Some(meta), Some(identity)) = (self.meta.as_mut(), game.identity.as_ref()) else {
+            return (None, None);
+        };
+        let picture = meta.picture(game.system, &identity.id);
+        (meta.facts(game.system, &identity.id).cloned(), picture)
+    }
+
+    /// A game's card: its picture where it has one, or else its name on its system's colour
+    /// and its emulator's icon; and how far it gets in our core, where that is known.
     fn draw_card(&mut self, canvas: &mut Canvas<'_>, card: Rect, game: &Entry, u: f32, big: bool) {
+        let cards = THEME.cards;
+        let (facts, picture) = self.facts_of(game);
+        let stage = facts.and_then(|f| f.stage).map(|(stage, _)| stage);
+        if let Some(image) = picture {
+            let mut area = card;
+            if !big {
+                // A tile has its name under its picture.
+                let kind = cards.tile_name;
+                area.h -= kind.size * u * 1.9;
+                let name = self.text.fit(&game.name(), kind.size * u, kind.face, card.w - 8.0 * u);
+                let at = (card.x + card.w / 2.0, card.y + card.h - kind.size * u * 0.45);
+                self.text.draw_centred(canvas, at, &name, kind.size * u, kind.face, TEXT);
+            }
+            cards::picture(canvas, area, &image, THEME, u);
+            if let Some(stage) = stage {
+                cards::stage(canvas, &mut self.text, area, stage, THEME, u);
+            }
+            return;
+        }
         let colour = COLOURS[game.system];
-        canvas.rounded(card, 12.0 * u, colour.alpha(48));
-        canvas.rounded(Rect::new(card.x, card.y, card.w, 6.0 * u), 3.0 * u, colour);
-        let size = if big { 34.0 * u } else { 17.0 * u };
+        canvas.rounded(card, cards.radius * u, colour.alpha(cards.tint));
+        let band = cards.band * u;
+        canvas.rounded(Rect::new(card.x, card.y, card.w, band), band / 2.0, colour);
+        let kind = if big { cards.big_name } else { cards.name };
+        let size = kind.size * u;
         let most = if big { 3 } else { 4 };
-        let lines = self.text.wrap(&game.name(), size, Face::Bold, card.w - 24.0 * u, most);
+        let lines = self.text.wrap(&game.name(), size, kind.face, card.w - 24.0 * u, most);
         let line_h = size * 1.25;
         let mut y = card.y + card.h / 2.0 - line_h * lines.len() as f32 / 2.0 + size * 0.9;
         for line in lines {
             let at = (card.x + card.w / 2.0, y);
-            self.text.draw_centred(canvas, at, &line, size, Face::Bold, TEXT);
+            self.text.draw_centred(canvas, at, &line, size, kind.face, TEXT);
             y += line_h;
         }
-        let icon = if big { 40.0 * u } else { 26.0 * u };
+        let icon = if big { cards.icon.1 * u } else { cards.icon.0 * u };
         let place = Rect::new(
             card.x + card.w / 2.0 - icon / 2.0,
             card.y + card.h - icon - 8.0 * u,
@@ -725,70 +815,98 @@ impl Home {
         if let Some(image) = &self.logos.systems[game.system] {
             canvas.image(place, image, 1.0);
         }
+        if let Some(stage) = stage {
+            let label = if big { card } else { Rect::new(card.x, card.y, card.w, card.h - icon) };
+            cards::stage(canvas, &mut self.text, label, stage, THEME, u);
+        }
     }
 
     fn draw_details(&mut self, canvas: &mut Canvas<'_>, panel: Rect, u: f32) {
-        canvas.rounded(panel, 14.0 * u, PANEL);
+        let details = THEME.details;
+        canvas.rounded(panel, THEME.sizes.panel_radius * u, PANEL);
         let Some(group) = self.chosen_group().cloned() else { return };
         let game = self.entry(group.chosen()).clone();
         let inner = panel.inset(20.0 * u);
-        let card = Rect::new(inner.x, inner.y, inner.w, (inner.h * 0.42).min(inner.w * 0.56));
+        let card_h = (inner.h * details.card).min(inner.w * 0.56);
+        let card = Rect::new(inner.x, inner.y, inner.w, card_h);
         self.draw_card(canvas, card, &game, u, true);
+        let (facts, _) = self.facts_of(&game);
         let mut y = card.y + card.h + 40.0 * u;
-        for line in self.text.wrap(&game.name(), 28.0 * u, Face::Bold, inner.w, 2) {
-            self.text.draw(canvas, (inner.x, y), &line, 28.0 * u, Face::Bold, TEXT);
-            y += 34.0 * u;
+        let name_size = details.name.size * u;
+        for line in self.text.wrap(&game.name(), name_size, details.name.face, inner.w, 2) {
+            self.text.draw(canvas, (inner.x, y), &line, name_size, details.name.face, TEXT);
+            y += name_size * 1.2;
         }
         y += 6.0 * u;
+        if let Some(facts) = &facts {
+            // The description takes at most half of what is left; the facts the rest.
+            let bottom = y + (inner.y + inner.h - y) / 2.0;
+            let end = cards::description(
+                canvas,
+                &mut self.text,
+                (inner.x, y),
+                (inner.w, bottom),
+                facts,
+                THEME,
+                u,
+            );
+            if end > y {
+                y = end + 10.0 * u;
+            }
+        }
         let system = &SYSTEMS[game.system];
-        let mut facts: Vec<(&str, String)> =
+        let mut lines: Vec<(&str, String)> =
             vec![("System", format!("{}, in {}", system.name, system.desktop.id))];
-        if let Some(title) = game.title.filter(|t| !t.publisher.is_empty()) {
-            facts.push(("Publisher", title.publisher.to_owned()));
+        let publisher = game.title.filter(|t| !t.publisher.is_empty()).map(|t| t.publisher);
+        if let Some(publisher) = publisher {
+            lines.push(("Publisher", publisher.to_owned()));
+        }
+        if let Some(facts) = &facts {
+            lines.extend(cards::lines(facts, publisher.is_some()));
         }
         if group.versions.len() > 1 {
-            facts.push(("Versions", format!("{}: X or a click chooses one", group.versions.len())));
+            lines.push(("Versions", format!("{}: X or a click chooses one", group.versions.len())));
         }
         let tags = game.tags();
         if !tags.is_empty() {
-            facts.push(("Release", tags));
+            lines.push(("Release", tags));
         }
         if let Some(identity) = &game.identity {
             if let Some(label) =
                 identity.label.as_ref().filter(|l| !l.eq_ignore_ascii_case(&game.name()))
             {
-                facts.push(("It says", label.clone()));
+                lines.push(("It says", label.clone()));
             }
             if let Some(serial) = &identity.serial {
-                facts.push(("Serial", serial.clone()));
+                lines.push(("Serial", serial.clone()));
             }
         }
         if game.plays > 0 {
             let when = game.played.map(ago).unwrap_or_default();
             let times =
                 if game.plays == 1 { "once".to_owned() } else { format!("{} times", game.plays) };
-            facts.push(("Played", format!("{times}, {when}")));
+            lines.push(("Played", format!("{times}, {when}")));
         }
         let file = game.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        facts.push(("File", format!("{file}  ({})", bytes(game.size))));
+        lines.push(("File", format!("{file}  ({})", bytes(game.size))));
         if let Some(why) = &game.failed {
-            facts.push(("Not read", why.clone()));
+            lines.push(("Not read", why.clone()));
         }
-        let label_w = 110.0 * u;
-        let size = 16.0 * u;
-        for (label, value) in facts {
+        let label_w = details.label_width * u;
+        let (size, face) = (details.fact.size * u, details.fact.face);
+        for (label, value) in lines {
             if y > inner.y + inner.h {
                 break;
             }
-            self.text.draw(canvas, (inner.x, y), label, size, Face::Regular, DIM);
-            let value = self.text.fit(&value, size, Face::Regular, inner.w - label_w);
+            self.text.draw(canvas, (inner.x, y), label, size, face, DIM);
+            let value = self.text.fit(&value, size, face, inner.w - label_w);
             let at = (inner.x + label_w, y);
-            let width = self.text.draw(canvas, at, &value, size, Face::Regular, TEXT);
+            let width = self.text.draw(canvas, at, &value, size, face, TEXT);
             if label == "Versions" {
                 let place = Rect::new(inner.x, y - 20.0 * u, label_w + width, 28.0 * u);
                 self.hits.push((place, Hit::Versions));
             }
-            y += 26.0 * u;
+            y += details.line * u;
         }
     }
 
@@ -796,9 +914,10 @@ impl Home {
         let shown = self.visible();
         let inner = area.inset(16.0 * u);
         let gap = 14.0 * u;
-        let columns = (((inner.w + gap) / (180.0 * u + gap)).floor() as usize).max(1);
+        let least = THEME.cards.tile_width * u;
+        let columns = (((inner.w + gap) / (least + gap)).floor() as usize).max(1);
         let tile_w = (inner.w - gap * (columns as f32 - 1.0)) / columns as f32;
-        let tile_h = tile_w * 1.3;
+        let tile_h = tile_w * THEME.cards.tile_shape;
         let rows = (((inner.h + gap) / (tile_h + gap)).floor() as usize).max(1);
         self.seen = (rows, columns);
         self.top = self.top.clamp(0.0, shown.len().div_ceil(columns).saturating_sub(rows) as f32);
@@ -941,6 +1060,9 @@ fn bytes(size: u64) -> String {
 
 impl View for Home {
     fn shown(&mut self, waker: Waker) {
+        if let Some(meta) = &mut self.meta {
+            meta.set_waker(waker.clone());
+        }
         self.library.set_waker(waker);
         self.library.start();
         self.changed = true;
@@ -954,6 +1076,7 @@ impl View for Home {
         let mut canvas = Canvas::new(rgba, size);
         self.draw_all(&mut canvas);
         self.changed = false;
+        self.want_seen();
     }
 
     fn press(&mut self, button: Button) -> Flow {
@@ -1054,7 +1177,13 @@ impl View for Home {
     }
 
     fn woken(&mut self) -> Flow {
-        if self.library.take_found() {
+        let mut regroup = self.library.take_found();
+        if let Some(meta) = &mut self.meta {
+            let (changed, grouped) = meta.take_found();
+            self.changed |= changed;
+            regroup |= grouped;
+        }
+        if regroup {
             self.regroup();
         }
         Flow::Stay
