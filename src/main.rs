@@ -145,7 +145,7 @@ fn main() -> ExitCode {
     ];
     let mut home = Home::new(library, empty, false, None);
     // What providers know of the games: a game is listed and played without it.
-    match frontend::meta::Meta::open(&data, &data.join("library.sqlite")) {
+    match frontend::meta::Meta::open(&data, &data.join("library.sqlite"), settings.online) {
         Ok(meta) => home = home.with_meta(meta),
         Err(e) => eprintln!("emuforge: what is known of the games: {e}"),
     }

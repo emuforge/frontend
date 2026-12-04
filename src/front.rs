@@ -117,7 +117,7 @@ impl Front {
             Effect::View => self.home.set_layout(self.settings.view),
             Effect::Regions => self.home.set_regions(self.settings.regions.clone()),
             Effect::Fullscreen => self.fullscreen = Some(self.settings.fullscreen),
-            Effect::Online => {}
+            Effect::Online => self.home.set_online(self.settings.online),
         }
         self.keep();
     }

@@ -170,21 +170,6 @@ pub fn lists_record(title: &Title) -> Record {
     record
 }
 
-/// **The setting for online lookups**: `online` in the front end's `settings.txt`, `on` unless
-/// it is `off`. Off, nothing is sent; what was had is still shown.
-pub fn online_setting(data: &Path) -> bool {
-    let text = std::fs::read_to_string(data.join("settings.txt")).unwrap_or_default();
-    let mut online = true;
-    for line in text.lines() {
-        if let Some((name, value)) = line.split_once('=')
-            && name.trim() == "online"
-        {
-            online = value.trim() != "off";
-        }
-    }
-    online
-}
-
 /// What the worker sends back.
 enum Back {
     /// What is known of a game, for each of its versions' ids.
@@ -217,12 +202,13 @@ pub struct Meta {
 }
 
 impl Meta {
-    /// **Opens the metadata** of the library in `file`, with the data folder `data`: its
-    /// pictures are in `data/pictures`, and its setting in `data/settings.txt`.
+    /// **Opens the metadata** of the library in `file`, with the data folder `data`, where its
+    /// pictures are (`pictures`). `online` is the setting for online lookups
+    /// (`Settings::online`): off, nothing is sent.
     ///
     /// # Errors
     /// The library's file cannot be opened.
-    pub fn open(data: &Path, file: &Path) -> Result<Self, String> {
+    pub fn open(data: &Path, file: &Path, online: bool) -> Result<Self, String> {
         let store = store::Store::open(file)?;
         let mut groups = HashMap::new();
         for (system, game, group) in store.groups() {
@@ -230,7 +216,7 @@ impl Meta {
                 groups.insert((at, game), group);
             }
         }
-        let online = Arc::new(AtomicBool::new(online_setting(data)));
+        let online = Arc::new(AtomicBool::new(online));
         let paused = Arc::new(AtomicBool::new(false));
         let waker = Arc::new(Mutex::new(Waker::none()));
         let folder = data.join("pictures");
@@ -270,7 +256,7 @@ impl Meta {
         *self.waker.lock().unwrap_or_else(PoisonError::into_inner) = waker;
     }
 
-    /// Turns online lookups on or off, at once (the settings screen; `settings.txt` keeps it).
+    /// Turns online lookups on or off, at once (the settings screen, which keeps it).
     pub fn set_online(&self, on: bool) {
         self.online.store(on, Ordering::Relaxed);
         let _ = self.to_worker.send(worker::Job::Nudge);
@@ -388,20 +374,4 @@ fn start_pictures(send: Sender<Back>, waker: Arc<Mutex<Waker>>) -> Sender<(Strin
         log::error!(target: "meta", "cannot start reading pictures: {e}");
     }
     to
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn online_lookups_are_on_unless_the_settings_say_off() {
-        let data = tempfile::tempdir().expect("a folder");
-        assert!(online_setting(data.path()));
-        std::fs::write(data.path().join("settings.txt"), "view = tiles\nonline = off\n")
-            .expect("written");
-        assert!(!online_setting(data.path()));
-        std::fs::write(data.path().join("settings.txt"), "online = on\n").expect("written");
-        assert!(online_setting(data.path()));
-    }
 }

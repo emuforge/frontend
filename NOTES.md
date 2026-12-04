@@ -434,8 +434,6 @@ exports it (it comes with the one binary), and a core that runs by itself, which
 - `--control` and `--core` reach an emulator's own program when its forge pin moves past
   `1090f67`: nesemu's has (`cab453a`); the other four not yet.
 
-- Memory regions in the cores (`Console::memory`): none has them yet.
-
 # Notes: what providers know (step 2 of `PLAN.md`)
 
 What building it found (2026-12-03). forge's part is in its commits `186e532` (the network on
@@ -519,21 +517,21 @@ memory (about 20 MB).
 
 ## The setting
 
-**`online` in `settings.txt`** in the data folder, the settings screen's file: `on` unless it is
-`off`. Off, nothing is sent, and what was had is still shown. `Meta::set_online(bool)` turns it on
-or off at once while the app runs; the settings screen calls it when the player changes it, and
-writes the file. Turned on, what waited is asked for at once.
+**`online` in `settings.txt`** (`Settings::online`, "Look up games online" on the settings
+screen): `on` unless it is `off`. `Meta::open` takes it, and the settings screen's switch turns
+lookups on or off at once (`Home::set_online`, then `Meta::set_online`). Off, nothing is sent, and
+what was had is still shown; turned on, what waited is asked for at once.
 
 ## Android
 
 ureq with rustls and ring, with the roots built in (webpki-roots), so that it needs nothing of the
 system's. **The app needs the INTERNET permission:** forge `186e532` adds `ANDROID_INTERNET=1` to
-its APK script, and CI sets it, so the APK has it once `cores` pins forge `186e532` or later (it
-pins `b135cbc`).
+its APK script, and CI sets it; `cores` pins a forge that has it (`4c92538`).
 
 ## What it costs
 
-Measured on the desktop, against `b4ac550` (before it), both built with the same cores and forge:
+Measured on the desktop, against `b4ac550` (before it), both built with the same cores and forge
+(`b135cbc`):
 
 - **The program** is 38,685,784 bytes stripped, 3,134,176 more (8.8%): HTTP with TLS and its
   roots, JSON, and the JPEG and WebP decoders (PNG was in it already).
@@ -564,8 +562,7 @@ Measured on the desktop, against `b4ac550` (before it), both built with the same
 
 ## Open
 
-- **Not run on a phone:** the Android library builds and links with all of it, but the APK has no
-  network until `cores` pins forge `186e532` or later.
+- **Not run on a phone:** the Android library builds and links with all of it.
 - **A match by name can be of another region** (a PAL box for a USA game, a Japanese box for a
   USA disc). regvault's variants do not say their regions, so choosing one needs another way.
 - **The player's own changes** have no screen yet, nor a way to choose another match.

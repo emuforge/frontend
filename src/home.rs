@@ -250,6 +250,13 @@ impl Home {
         }
     }
 
+    /// Turns online lookups on or off at once: off, nothing is sent ([`crate::meta`]).
+    pub fn set_online(&self, on: bool) {
+        if let Some(meta) = &self.meta {
+            meta.set_online(on);
+        }
+    }
+
     /// The same, with what providers know of the games ([`crate::meta`]).
     pub fn with_meta(mut self, meta: Meta) -> Self {
         self.meta = Some(meta);

@@ -166,7 +166,7 @@ mod android {
             SYSTEMS.iter().map(|s| s.folder).collect::<Vec<_>>().join(", ")
         ));
         let mut view = Home::new(library, empty, true, Some(home.clone()));
-        match crate::meta::Meta::open(&home, &home.join("library.sqlite")) {
+        match crate::meta::Meta::open(&home, &home.join("library.sqlite"), settings.online) {
             Ok(meta) => view = view.with_meta(meta),
             Err(e) => log::error!(target: "app", "what is known of the games: {e}"),
         }
