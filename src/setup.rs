@@ -825,7 +825,8 @@ mod tests {
         let mut settings = Settings::default();
         settings.add_folder("nes", Place::Path(home.path().join("old")));
         let mut setup = Setup::new(facts());
-        setup.go(Page::Folders(1), &settings);
+        let snes = crate::system("snes").expect("snes");
+        setup.go(Page::Folders(snes), &settings);
         let add = setup.rows(&settings).iter().position(|r| r.act == Act::AddFolder).expect("add");
         setup.chosen = add;
         setup.press(Button::South, &mut settings);
@@ -833,7 +834,7 @@ mod tests {
         browser.go(Some(home.path().join("snes")));
         assert_eq!(setup.press(Button::West, &mut settings), Effect::Folders);
         assert_eq!(settings.folders_of("snes"), [&Place::Path(home.path().join("snes"))]);
-        assert!(matches!(setup.page, Page::Folders(1)));
+        assert!(matches!(setup.page, Page::Folders(at) if at == snes));
         setup.chosen = 0;
         setup.press(Button::West, &mut settings);
         assert!(setup.confirm.is_some());
@@ -868,12 +869,13 @@ mod tests {
         let mut settings = Settings::default();
         let mut setup = Setup::new(Facts { android: true, ..facts() });
         assert!(!setup.rows(&settings).iter().any(|r| r.act == Act::Fullscreen));
-        setup.go(Page::Folders(2), &settings);
+        let md = crate::system("md").expect("md");
+        setup.go(Page::Folders(md), &settings);
         setup.chosen =
             setup.rows(&settings).iter().position(|r| r.act == Act::AddFolder).expect("add");
-        assert_eq!(setup.press(Button::South, &mut settings), Effect::PickFolder(2));
+        assert_eq!(setup.press(Button::South, &mut settings), Effect::PickFolder(md));
         let place = Place::Tree("content://x/tree/primary%3AGames".into());
-        assert_eq!(setup.add(2, place.clone(), &mut settings), Effect::Folders);
+        assert_eq!(setup.add(md, place.clone(), &mut settings), Effect::Folders);
         assert_eq!(settings.folders_of("md"), [&place]);
     }
 }

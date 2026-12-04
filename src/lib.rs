@@ -89,6 +89,22 @@ fn linked() -> Vec<System> {
     };
     vec![
         system("nes", "NES", "NES", || nesemu::CORE, Kind::Nes, nesemu::DESKTOP),
+        system(
+            "sg1000",
+            "SG-1000",
+            "SG-1000 and SC-3000",
+            || sgemu::CORE,
+            Kind::Sg1000,
+            sgemu::DESKTOP,
+        ),
+        system(
+            "sms",
+            "Master System",
+            "Master System and Game Gear",
+            || msemu::CORE,
+            Kind::MasterSystem,
+            msemu::DESKTOP,
+        ),
         system("snes", "SNES", "Super NES", || snesemu::CORE, Kind::Snes, snesemu::DESKTOP),
         system(
             "md",

@@ -66,8 +66,14 @@ impl Loadable {
 }
 
 /// A system of ours, by the `systemid` that libretro's `.info` files give it.
-const OURS: [(&str, &str); 10] = [
+const OURS: [(&str, &str); 14] = [
     ("nes", "nes"),
+    // The names that libretro's own `.info` files are known by for these systems (a guess, until a
+    // core of theirs is seen to give them).
+    ("sg_1000", "sg1000"),
+    ("master_system", "sms"),
+    ("sega_master_system", "sms"),
+    ("game_gear", "sms"),
     ("super_nes", "snes"),
     ("snes", "snes"),
     ("mega_drive", "md"),

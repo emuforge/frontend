@@ -73,6 +73,11 @@ fn hex(bytes: &[u8]) -> String {
 pub enum Kind {
     /// NES: an iNES file, without its 16 bytes of header.
     Nes,
+    /// SG-1000 and SC-3000: the whole file, as sgemu's lab has it (`sgemu_core::lab::identify`).
+    Sg1000,
+    /// Master System and Game Gear: the whole file, as msemu's lab has it
+    /// (`msemu_core::lab::identify`). A `.gg` file and a `.sms` one are both read.
+    MasterSystem,
     /// SNES: without a copier's 512 bytes.
     Snes,
     /// Mega Drive, 32X and Mega CD: cartridges without a copier's header, and discs.
@@ -89,6 +94,8 @@ pub enum Kind {
 fn cartridges(kind: Kind) -> &'static [&'static str] {
     match kind {
         Kind::Nes => &["nes"],
+        Kind::Sg1000 => &["sg", "sc"],
+        Kind::MasterSystem => &["gg", "sms"],
         Kind::Snes => &["sfc", "smc"],
         Kind::MegaDrive => &["md", "gen", "smd", "bin", "32x"],
         Kind::N64 => &["z64", "n64", "v64"],
@@ -119,6 +126,7 @@ fn cartridge(kind: Kind, path: &Path) -> Result<Identity, String> {
     let file = forge_app::files::read_game(path, cartridges(kind))?;
     let data: Vec<u8> = match kind {
         Kind::Nes => file.get(16..).ok_or("there is no game in it")?.to_vec(),
+        Kind::Sg1000 | Kind::MasterSystem => file.clone(),
         Kind::Snes => snesemu_core::cartridge::without_copier(&file).to_vec(),
         Kind::MegaDrive => mdemu_core::cartridge_data(&file),
         Kind::N64 => n64_cart::Rom::from_file(file.clone()).map_err(|why| why.0)?.data().to_vec(),
@@ -126,7 +134,11 @@ fn cartridge(kind: Kind, path: &Path) -> Result<Identity, String> {
     };
     let whole = Hashes::of(&file);
     let hashed = (data != file).then(|| Hashes::of(&data));
-    let id = hashed.as_ref().unwrap_or(&whole).sha1.clone();
+    let id = match kind {
+        Kind::Sg1000 => sgemu_core::lab::identify(&data),
+        Kind::MasterSystem => msemu_core::lab::identify(&data),
+        _ => hashed.as_ref().unwrap_or(&whole).sha1.clone(),
+    };
     let mut identity = Identity { id, file: Some(whole), data: hashed, ..Identity::default() };
     match kind {
         Kind::MegaDrive => sega_header(&data, &mut identity),

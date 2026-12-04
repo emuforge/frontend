@@ -32,11 +32,15 @@ snesemu = { path = "../snesemu/apps/snesemu", default-features = false }
 mdemu = { path = "../mdemu/apps/mdemu", default-features = false }
 n64emu = { path = "../n64emu/apps/n64emu", default-features = false }
 xbemu = { path = "../xbemu/apps/xbemu", default-features = false }
+sgemu = { path = "../sgemu/apps/sgemu", default-features = false }
+msemu = { path = "../msemu/apps/msemu", default-features = false }
 # What each core identifies a game by, as its lab does (src/identify.rs).
 snesemu-core = { path = "../snesemu/crates/snesemu-core" }
 mdemu-core = { path = "../mdemu/crates/mdemu-core" }
 mdemu-disc = { path = "../mdemu/crates/mdemu-disc" }
 n64-cart = { path = "../n64emu/crates/n64-cart" }
+sgemu-core = { path = "../sgemu/crates/sgemu-core" }
+msemu-core = { path = "../msemu/crates/msemu-core" }
 xb-core = { path = "../xbemu/crates/xb-core" }
 # How xbemu opens a disc image: through forge, as a folder that Android's picker gave is read.
 xb-formats = { path = "../xbemu/crates/xb-formats" }
@@ -60,14 +64,14 @@ png = "0.18"
 zune-jpeg = "0.4"
 image-webp = "0.2"
 # MPL-2.0. The app, and its list. Every core is built against this one forge (the [patch] below).
-forge-app = { git = "https://github.com/emuforge/forge", rev = "7457654f92070c53e89183de42fd034e21262483" }
-forge-menu = { git = "https://github.com/emuforge/forge", rev = "7457654f92070c53e89183de42fd034e21262483" }
-forge-disc = { git = "https://github.com/emuforge/forge", rev = "7457654f92070c53e89183de42fd034e21262483" }
+forge-app = { git = "https://github.com/emuforge/forge", rev = "fb2cf8ad26cffc1c403ca5fabe59fdf64488bf82" }
+forge-menu = { git = "https://github.com/emuforge/forge", rev = "fb2cf8ad26cffc1c403ca5fabe59fdf64488bf82" }
+forge-disc = { git = "https://github.com/emuforge/forge", rev = "fb2cf8ad26cffc1c403ca5fabe59fdf64488bf82" }
 
 # MPL-2.0. libretro cores from the player's folder, on the desktop: Android and iOS do not run code
 # that was loaded from storage (src/libretro.rs).
 [target.'cfg(not(target_os = "android"))'.dependencies]
-forge-libretro = { git = "https://github.com/emuforge/forge", rev = "7457654f92070c53e89183de42fd034e21262483" }
+forge-libretro = { git = "https://github.com/emuforge/forge", rev = "fb2cf8ad26cffc1c403ca5fabe59fdf64488bf82" }
 
 [dev-dependencies]
 tempfile = "3"
@@ -84,6 +88,9 @@ forge-libretro = { path = "../forge/crates/forge-libretro" }
 forge-menu = { path = "../forge/crates/forge-menu" }
 forge-pulse = { path = "../forge/crates/forge-pulse" }
 forge-state = { path = "../forge/crates/forge-state" }
+forge-sn76489 = { path = "../forge/crates/forge-sn76489" }
+forge-tms9918 = { path = "../forge/crates/forge-tms9918" }
+forge-z80 = { path = "../forge/crates/forge-z80" }
 
 # snesemu's NEC coprocessors (snes-nec-gpl) build on its core, as snesemu's own workspace says.
 [patch."https://github.com/emuforge/snesemu"]
