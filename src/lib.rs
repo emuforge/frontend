@@ -1,7 +1,8 @@
 //! **emuforge's front end**: every emuforge core in one app, and the player's games, each known
 //! by what is in it ([`identify`], [`titles`]) and kept in a library ([`library`]). The home
 //! screen ([`home`]) is the same on the desktop and on Android. A game runs in its core's own app
-//! (forge-app): its menu, settings, controls, saves and states. The menu's Quit comes back.
+//! (forge-app), with its saves, states, settings and controls, and the front end's own menu over
+//! it ([`game_menu`]), made from what the core's session gives. The menu's Quit comes back.
 //!
 //! - **Games** are in each system's folders ([`places::folders`]): the app's own folder of each
 //!   system (`games/<system>` in its data folder), and those that the player added in the
@@ -16,6 +17,7 @@
 pub mod browse;
 pub mod draw;
 pub mod front;
+pub mod game_menu;
 pub mod games;
 pub mod groups;
 pub mod home;

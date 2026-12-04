@@ -114,12 +114,24 @@ impl<'a> Canvas<'a> {
         let at = ((y * self.width + x) * 4) as usize;
         let pixel = &mut self.pixels[at..at + 4];
         if a >= 255 {
-            pixel[..3].copy_from_slice(&[color.0, color.1, color.2]);
+            pixel.copy_from_slice(&[color.0, color.1, color.2, 255]);
             return;
         }
-        for (old, new) in pixel.iter_mut().zip([color.0, color.1, color.2]) {
-            *old = ((u32::from(*old) * (255 - a) + u32::from(new) * a) / 255) as u8;
+        let below = u32::from(pixel[3]);
+        if below == 255 {
+            for (old, new) in pixel.iter_mut().zip([color.0, color.1, color.2]) {
+                *old = ((u32::from(*old) * (255 - a) + u32::from(new) * a) / 255) as u8;
+            }
+            return;
         }
+        // Over pixels that are seen through, such as a menu's over a game: both are kept, as
+        // far as each covers.
+        let under = below * (255 - a) / 255;
+        let all = a + under;
+        for (old, new) in pixel[..3].iter_mut().zip([color.0, color.1, color.2]) {
+            *old = ((u32::from(*old) * under + u32::from(new) * a) / all.max(1)) as u8;
+        }
+        pixel[3] = all as u8;
     }
 
     /// Fills a rectangle, with soft edges where it is not on whole pixels.
@@ -464,6 +476,16 @@ mod tests {
         let lines = text.wrap(long, 20.0, Face::Regular, 120.0, 2);
         assert_eq!(lines.len(), 2);
         assert!(lines[1].ends_with('…'));
+    }
+
+    #[test]
+    fn what_is_drawn_over_nothing_is_as_opaque_as_it_is() {
+        let mut pixels = vec![0u8; 4 * 4 * 4];
+        let mut canvas = Canvas::new(&mut pixels, (4, 4));
+        canvas.fill(Rect::new(0.0, 0.0, 4.0, 4.0), Rgba(0, 0, 0, 128));
+        canvas.fill(Rect::new(0.0, 0.0, 2.0, 4.0), Rgba(255, 255, 255, 255));
+        assert_eq!(&pixels[..4], &[255, 255, 255, 255]);
+        assert_eq!(&pixels[8..12], &[0, 0, 0, 128]);
     }
 
     #[test]

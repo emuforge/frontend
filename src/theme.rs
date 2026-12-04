@@ -105,6 +105,11 @@ pub struct Places {
     /// The widest that a screen's column of rows gets, in the design's pixels: on a wide window,
     /// rows are not stretched over all of it.
     pub column: f32,
+    /// How many savestate slots are side by side in the menu over a game.
+    pub slots: usize,
+    /// How wide the menu over a game is, in the design's pixels, but for its slots, which take
+    /// the column: the game is seen beside it.
+    pub menu: f32,
 }
 
 /// **A theme**: everything that says how the front end looks.
@@ -176,7 +181,7 @@ pub const DARK: Theme = Theme {
         radius: 10.0,
         line: 2.0,
     },
-    places: Places { list: 0.42, dialog: (0.6, 480.0), column: 900.0 },
+    places: Places { list: 0.42, dialog: (0.6, 480.0), column: 900.0, slots: 5, menu: 560.0 },
 };
 
 /// The theme that is used.

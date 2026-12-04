@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 #[cfg(not(target_os = "android"))]
 const USAGE: &str = "\
-usage: emuforge [--folder SYSTEM=FOLDER]... [--fullscreen] [--data-dir FOLDER]
+usage: emuforge [--folder SYSTEM=FOLDER]... [--fullscreen] [--data-dir FOLDER] [--control]
        emuforge --play SYSTEM GAME [the core's options]...
 
 The home screen: every game in the folders of each system, and each one runs in its core.
@@ -13,6 +13,8 @@ The home screen: every game in the folders of each system, and each one runs in 
   --folder SYSTEM=FOLDER  adds a folder of a system's games, which is kept (settings.txt)
   --fullscreen            starts in fullscreen (F11 or Alt+Enter change it, and it is kept)
   --data-dir FOLDER       where the library and settings.txt are kept
+  --control               lets programs control each game through a Unix socket, as the
+                          core's own --control does (in $XDG_RUNTIME_DIR/emuforge)
   --play SYSTEM GAME      plays a game in a system's core, as its own program does
   --install-desktop       adds emuforge to the desktop's menu, with its icon, for its window to
                           show it (in ~/.local/share)
@@ -54,6 +56,7 @@ fn main() -> ExitCode {
     }
     forge_app::desktop::set(frontend::DESKTOP);
     let mut fullscreen = false;
+    let mut control = false;
     let mut data = forge_app::files::default_data_dir("emuforge");
     let mut added = Vec::new();
     let mut args = args.into_iter().map(|a| a.to_string_lossy().into_owned());
@@ -77,6 +80,7 @@ fn main() -> ExitCode {
                 return ExitCode::SUCCESS;
             }
             "--fullscreen" => fullscreen = true,
+            "--control" => control = true,
             "--install-desktop" => {
                 return match forge_app::desktop::install() {
                     Ok(written) => {
@@ -139,7 +143,8 @@ fn main() -> ExitCode {
             .to_owned(),
         format!("or put them in {}", data.join("games").join("<system>").display()),
     ];
-    let home = Home::new(library, empty, false, None);
+    let mut home = Home::new(library, empty, false, None);
+    home.control = control;
     let fullscreen = fullscreen || settings.fullscreen;
     let mut front = Front::new(home, settings, data, false);
     match forge_app::shell::run("emuforge", fullscreen, &mut front) {

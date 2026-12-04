@@ -1,9 +1,10 @@
 # emuforge front end
 
 **Every emuforge core in one app, with the player's games.** It finds the games in the folders
-it is given, knows each one by what is in it, and runs it in its core. The core's own menu (F1,
-Back or the gamepad's home button) has its settings, controls, saves and savestates, and its
-Quit comes back to the games. It runs on Linux and Android from one code base. `PLAN.md` says
+it is given, knows each one by what is in it, and runs it in its core. Its own menu over a game
+(F1, Escape, Back or the gamepad's home button) has the core's settings and controls, and
+savestates with their pictures, from what the core gives; its Quit comes back to the games. It
+runs on Linux and Android from one code base. `PLAN.md` says
 where it is going, and `NOTES.md` what each step found.
 
 | System | Folder | Core | Files |
@@ -100,8 +101,21 @@ when there is no `settings.txt`, and left as it was.
 ### Games
 
 A game runs in the same window, with the core's data in its standalone app's folder
-(`~/.local/share/mdemu` and so on), so the two share saves. `emuforge --play SYSTEM GAME` plays
-one game alone.
+(`~/.local/share/mdemu` and so on), so the two share saves and settings. `emuforge --play SYSTEM
+GAME` plays one game alone, in the core's own app, with the core's menu.
+
+**The menu over a game** is the front end's: Resume, Save state and Load state (ten slots, each
+with its picture), Settings (the console's own first, then the app's), Controls, Reset game and
+Quit game. A gamepad moves with the D-pad or the left stick, A chooses, B goes back, left and
+right change a value, and Start goes back to the game; the keyboard has the arrows, Enter and
+Backspace; a click or a tap chooses. F2, F4, F6, F7, F11 and F12 do what they do in the core's own
+app.
+
+**Programs can control the game** that runs, with `emuforge --control`: each game gets a Unix
+socket in `$XDG_RUNTIME_DIR/emuforge`, only for the user, which the log names. It takes the same
+JSON calls as every core's (save and load a state, change a setting, pause, read where the saves
+are...), as [cores and front ends](https://github.com/emuforge/harness/blob/main/guides/frontends.md#the-control-messages)
+says.
 
 **Its icon on the window** comes from the desktop's menu: Wayland shows a window's icon only from
 an entry of the same app id. `emuforge --install-desktop` adds one, with its icon, for the
@@ -111,7 +125,7 @@ the same option. A game's window has its emulator's icon.
 **On Android,** each core's data (settings, controls, saves, savestates) is in its own folder in
 the app's folder (`Android/data/org.emuforge.frontend/files/<core>`), and the log of the last run
 is `log.txt`. Back on the games closes the app; in the settings, it goes back a page; in a game,
-Back opens the core's menu.
+Back opens the menu over it.
 
 ## Building
 

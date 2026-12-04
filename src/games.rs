@@ -35,7 +35,7 @@ pub fn kinds(core: Core) -> Vec<&'static str> {
     match core.opens {
         Opens::Files => kinds.push("zip"),
         Opens::Discs(_) => kinds.extend(["cue", "chd", "zip"]),
-        Opens::Paths(_) => {}
+        Opens::Paths(_) | Opens::Loaded(_) => {}
     }
     kinds
 }

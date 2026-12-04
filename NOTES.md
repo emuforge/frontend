@@ -348,3 +348,77 @@ regions, and turned online lookups off; the file had both.
 - A theme as a setting, once there is a second one.
 - The home screen's sizes and places in the theme, as it is drawn again.
 - The on-screen keyboard for typing a path with a gamepad: the browser is driven by folders now.
+
+# Notes: the core interface, and the menu over a game
+
+What building emuforge's core interface found (2026-12-03): the session, the control messages
+over a Unix socket and `--core`, and the front end's own menu over a game. forge's part is in its
+commit `1090f67`, and the specification in the harness's `guides/frontends.md` ("The session and
+its control").
+
+## The session
+
+The standalone app was one struct with the game, the console, its saves, slots, settings and
+controls, and the window, sound, gamepads and menu around them. What is not the window, the
+devices or the menu is forge-app's `session::Session` now: one game that runs. The standalone
+app, a game played in the front end, `--core` and (next) the C API all use it, so they cannot
+differ in what a save, a slot or a setting is. A setting says whose it is: the core's own (the
+console's) or the app's (fullscreen, aspect, VSync, frame rate on screen, volume, rumble), which
+belong to whoever has the window, the sound and the gamepads.
+
+## The calls
+
+Everything that can be done with a running game is a call of `control::Control` (Rust), with the
+same names as JSON (`control::answer`). The standalone app implements it, and the front end's menu
+uses it: **the menu can do nothing that a program cannot.** A program reaches the same calls by a
+Unix socket (`--control[=PATH]`, the user's only, never a network port) or, for a front end that
+launches the core, by `--core` on standard input and output.
+
+- `set` first named its setting with `id`, which is also the call's own id: a client that numbers
+  its calls overwrote it. It is `setting` now.
+- A call lands at the app's next turn: the socket's threads wake the app, which answers on its own
+  thread. A stepped console used to treat any wake-up as "a new picture", and would have run an
+  extra frame for each call; only a console that runs by itself takes one as a frame now.
+- **What was tested** (hidden screen, `tools/drive.py`, Metroid and Mega Man 2 in nesemu, built
+  into the front end): over the socket, `hello`, `info`, `settings`, `set`, `save_state` with its
+  event, `screenshot` (a PNG of the game alone, checked by looking at it), `paths`, `pause` and
+  `resume` with their events, `load_state`, `read_memory` (nesemu has no memory regions yet:
+  `not_supported`), `slots` and `quit`. With `--core`, two games one after the other in one process
+  (`load`, `unload`, `load`), `set` of `show_fps` seen on the second game's picture, and no file
+  written in the data folder. forge's tests cover the calls and the socket without a window.
+
+## The menu over a game
+
+**It is the front end's own,** in its look (`src/game_menu.rs`), and the core's menu is never
+shown. forge's shell asks the view for it (`View::game_menu`, a `GameMenu`): the menu's keys and
+`guide` (and Back on Android) open it, the game is held, and the menu draws itself over the whole
+window, which forge-app shows over the game. What it shows is data (`Shown`: the page, its rows,
+the slots, what it asks and says), and `draw` lays that out with the theme (`src/theme.rs`); the
+theme has two more places for it (the slot grid's columns and the menu's width).
+
+- The canvas now composes alpha (`draw.rs`), so that the menu can be drawn over pixels that are
+  seen through. The home screen's pixels are opaque, and are drawn as before.
+- Saving from the menu does not close it: the slot's picture is read from the game's picture
+  alone, so the menu is not in it, and the new picture is seen at once.
+- **What was tested** on a hidden screen, with the keyboard: opening and closing, every page,
+  saving in two slots and loading one, a setting changed, the controls, the question before
+  Quit, and Quit back to the games. **Not tested:** a gamepad (the hidden screen reads none), the
+  mouse and touch in the menu, Android (built for it, not run on a phone), and remapping a control,
+  which the menu does not do yet (it shows the controls and puts back the defaults).
+
+**A test of the front end on the desktop writes in the cores' data folders,** as each core keeps
+its data where its standalone app does (`~/.local/share/nesemu` and so on), whatever `--data-dir`
+the front end has. So forge's `tools/drive.py` gives the app a data home of its own now
+(`XDG_DATA_HOME` in `OUT/xdg`), as it keeps the person's gamepads and speakers out of a test:
+
+```sh
+../forge/tools/drive.py OUT wait:4 Return wait:5 focus F1 shot:menu -- \
+    target/release/emuforge --data-dir /tmp/fe-test --folder "nes=FOLDER"
+```
+
+## Open
+
+- Remapping a control in the front end's menu (the calls have the controls to show, and
+  `default_controls`, but no call to change one).
+- The menu with a gamepad, the mouse and touch, and on Android.
+- Memory regions in the cores (`Console::memory`): none has them yet.

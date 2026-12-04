@@ -19,11 +19,12 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use forge_app::shell::{Button, Ended, Flow, Game, Point, View};
+use forge_app::shell::{Button, Ended, Flow, Game, GameMenu, Point, View};
 use forge_app::standalone::Waker;
 
 use crate::SYSTEMS;
 use crate::draw::{Canvas, Face, Image, Rect, Rgba, Text};
+use crate::game_menu::InGame;
 use crate::groups::{self, Group};
 use crate::library::{Entry, Library};
 use crate::theme::THEME;
@@ -150,6 +151,10 @@ pub struct Home {
     pub playing: Option<String>,
     /// The game that the player chose, until the shell takes it to play it in the window.
     game: Option<Game>,
+    /// The front end's own menu over a game, in place of the core's.
+    in_game: InGame,
+    /// Whether each game gets a socket that programs control it through (`--control`).
+    pub control: bool,
     /// The game that is played, until it ends.
     play: Option<Play>,
     /// Where each core keeps its data, in a folder of its name: Android's app folder. Without
@@ -193,6 +198,8 @@ impl Home {
             said: None,
             playing: None,
             game: None,
+            in_game: InGame::new(),
+            control: false,
             play: None,
             data,
             empty,
@@ -353,6 +360,9 @@ impl Home {
         let mut args: Vec<OsString> = vec![play.path.clone().into()];
         if let Some(data) = &self.data {
             args.extend(["--data-dir".into(), data.join(core.emulator.name).into()]);
+        }
+        if self.control {
+            args.push("--control".into());
         }
         log::info!(target: "app", "{}: {}", core.emulator.name, play.path.display());
         self.game = Some(Game { core, args });
@@ -1082,5 +1092,9 @@ impl View for Home {
             Ended::Quit => None,
             Ended::Failed(why) => Some(why),
         });
+    }
+
+    fn game_menu(&mut self) -> Option<&mut dyn GameMenu> {
+        Some(&mut self.in_game)
     }
 }

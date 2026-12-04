@@ -50,9 +50,9 @@ sha1 = "0.10"
 sha2 = "0.10"
 rusqlite = { version = "0.37", features = ["bundled"] }
 # MPL-2.0. The app, and its list. Every core is built against this one forge (the [patch] below).
-forge-app = { git = "https://github.com/emuforge/forge", rev = "4291197d6979845aa8c5ad5c0a8f3d42ad9f9355" }
-forge-menu = { git = "https://github.com/emuforge/forge", rev = "4291197d6979845aa8c5ad5c0a8f3d42ad9f9355" }
-forge-disc = { git = "https://github.com/emuforge/forge", rev = "4291197d6979845aa8c5ad5c0a8f3d42ad9f9355" }
+forge-app = { git = "https://github.com/emuforge/forge", rev = "4c92538af2e27463e56de49f2a6987d65e772dbf" }
+forge-menu = { git = "https://github.com/emuforge/forge", rev = "4c92538af2e27463e56de49f2a6987d65e772dbf" }
+forge-disc = { git = "https://github.com/emuforge/forge", rev = "4c92538af2e27463e56de49f2a6987d65e772dbf" }
 
 [dev-dependencies]
 tempfile = "3"

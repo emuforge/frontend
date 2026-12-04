@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use forge_app::shell::{Button, Ended, Flow, Game, PickedFolder, Point, View};
+use forge_app::shell::{Button, Ended, Flow, Game, GameMenu, PickedFolder, Point, View};
 use forge_app::standalone::Waker;
 
 use crate::draw::{Canvas, Text};
@@ -264,6 +264,10 @@ impl View for Front {
     fn ended(&mut self, ended: Ended) {
         self.home.ended(ended);
         self.changed = true;
+    }
+
+    fn game_menu(&mut self) -> Option<&mut dyn GameMenu> {
+        self.home.game_menu()
     }
 
     fn fullscreen(&mut self) -> Option<bool> {
