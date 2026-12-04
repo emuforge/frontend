@@ -119,13 +119,6 @@ fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
 
-fn modified(meta: &std::fs::Metadata) -> i64 {
-    meta.modified()
-        .ok()
-        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-        .map_or(0, |d| d.as_secs() as i64)
-}
-
 impl Library {
     /// **Opens the library** in `file`, and lists the games in each system's folders (by the
     /// systems' places in [`SYSTEMS`]). What is known already comes from the file.
@@ -187,14 +180,35 @@ impl Library {
         Ok(library)
     }
 
-    /// Lists the games in the folders again.
+    /// **Lists the games in the folders again**, at once, as after a change of the folders: a
+    /// game that is new is listed and then identified, and one that is gone is not listed. What
+    /// was known of every game stays known.
+    ///
+    /// # Errors
+    /// The library's file cannot be read.
+    pub fn rescan(&mut self, folders: &[(usize, PathBuf)]) -> Result<(), String> {
+        // A thread that is still at work stops at its next game: what it did not finish is
+        // listed again.
+        self.results = None;
+        self.working = (0, 0);
+        self.queue.clear();
+        self.scan(folders)?;
+        self.start();
+        Ok(())
+    }
+
+    /// Lists the games in the folders.
     fn scan(&mut self, folders: &[(usize, PathBuf)]) -> Result<(), String> {
         let mut games = Vec::new();
+        let mut seen = std::collections::HashSet::new();
         for (system, folder) in folders {
             let kinds = games::kinds((SYSTEMS[*system].core)());
-            for path in games::find(folder, &kinds) {
-                let Ok(meta) = std::fs::metadata(&path) else { continue };
-                let (size, modified) = (meta.len(), modified(&meta));
+            for item in games::find_items(folder, &kinds) {
+                // A folder in another one that is listed too has its games once.
+                if !seen.insert(item.path.clone()) {
+                    continue;
+                }
+                let (path, size, modified) = (item.path, item.size, item.modified);
                 let mut entry = Entry {
                     system: *system,
                     path,

@@ -1,0 +1,357 @@
+//! **The front end's settings**, kept in `settings.txt` in its data folder: a line for each, its
+//! name, `=` and its value. Lines that it does not know are kept as they are, so that a newer
+//! version's settings survive an older one, and other parts of the app can read their own.
+//!
+//! ```text
+//! view = list
+//! regions = world, usa, europe, japan
+//! fullscreen = off
+//! online = on
+//! folder = md /games/Mega Drive
+//! folder = snes content://com.android.externalstorage.documents/tree/primary%3AGames
+//! ```
+//!
+//! | Name | Values | What it is |
+//! |---|---|---|
+//! | `view` | `list`, `tiles` | how games are shown when the app starts; Select changes it, and it is kept |
+//! | `regions` | regions, by `,` | the order of regions for a game's usual version; others come after them |
+//! | `fullscreen` | `on`, `off` | the window, on the desktop; F11 changes it, and it is kept |
+//! | `online` | `on`, `off` | whether games are looked up on the network (names, pictures): **off sends nothing** |
+//! | `folder` | a system, a space, a folder | a folder of a system's games, one line for each |
+//!
+//! **Before this file, the folders were in `folders.txt`,** a line for each with the system and the
+//! folder. When there is no `settings.txt`, they are read from there, and the first change writes
+//! them here. `folders.txt` is left as it was.
+
+use std::path::{Path, PathBuf};
+
+use crate::home::Layout;
+
+/// The settings' file, in the data folder.
+pub const FILE: &str = "settings.txt";
+
+/// The file that had the folders before [`FILE`].
+pub const OLD_FILE: &str = "folders.txt";
+
+/// The name of the switch for looking games up on the network. Whatever looks them up reads it
+/// ([`Settings::online`]).
+pub const ONLINE: &str = "online";
+
+/// **The regions that the player can put in order,** by the names that No-Intro's and Redump's
+/// files have in brackets, made lower case. The order is the usual one, for a player who chose
+/// none.
+pub const REGIONS: [&str; 14] = [
+    "world",
+    "usa",
+    "europe",
+    "japan",
+    "uk",
+    "canada",
+    "australia",
+    "germany",
+    "france",
+    "spain",
+    "italy",
+    "korea",
+    "brazil",
+    "asia",
+];
+
+/// Where a system's games are.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Place {
+    /// A folder.
+    Path(PathBuf),
+    /// A folder that Android's folder picker gave, by its tree's address (`content://...`). The
+    /// app reads it only through the picker's grant.
+    Tree(String),
+}
+
+impl Place {
+    /// It, as the settings' file has it.
+    pub fn text(&self) -> String {
+        match self {
+            Self::Path(path) => path.display().to_string(),
+            Self::Tree(tree) => tree.clone(),
+        }
+    }
+
+    /// It, from the settings' file.
+    pub fn parse(text: &str) -> Self {
+        if text.starts_with("content://") {
+            Self::Tree(text.to_owned())
+        } else {
+            Self::Path(PathBuf::from(text))
+        }
+    }
+}
+
+/// A folder of a system's games.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Folder {
+    /// The system, by its folder's name (`md`).
+    pub system: String,
+    /// Where it is.
+    pub place: Place,
+}
+
+/// **The settings.**
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Settings {
+    /// The folders of games, in the order they were added.
+    pub folders: Vec<Folder>,
+    /// How games are shown when the app starts.
+    pub view: Layout,
+    /// The order of regions for a game's usual version, by [`REGIONS`]' names.
+    pub regions: Vec<String>,
+    /// Fullscreen, on the desktop.
+    pub fullscreen: bool,
+    /// Whether games are looked up on the network.
+    pub online: bool,
+    /// The lines that this version does not know, kept as they are.
+    other: Vec<String>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            folders: Vec::new(),
+            view: Layout::List,
+            regions: crate::groups::USUAL_REGIONS.iter().map(|&r| r.to_owned()).collect(),
+            fullscreen: false,
+            online: true,
+            other: Vec::new(),
+        }
+    }
+}
+
+fn on_off(value: bool) -> &'static str {
+    if value { "on" } else { "off" }
+}
+
+impl Settings {
+    /// **Reads the settings** of a data folder: its [`FILE`], or else the folders of its
+    /// [`OLD_FILE`]. What is missing or wrong is as it is by default.
+    pub fn read(data: &Path) -> Self {
+        match std::fs::read_to_string(data.join(FILE)) {
+            Ok(text) => Self::parse(&text),
+            Err(_) => {
+                let old = std::fs::read_to_string(data.join(OLD_FILE)).unwrap_or_default();
+                Self { folders: old_folders(&old), ..Self::default() }
+            }
+        }
+    }
+
+    /// The settings of a file's text.
+    pub fn parse(text: &str) -> Self {
+        let mut settings = Self::default();
+        for line in text.lines() {
+            let known = line.split_once('=').is_some_and(|(name, value)| {
+                let value = value.trim();
+                match name.trim() {
+                    "view" => match value {
+                        "list" => settings.view = Layout::List,
+                        "tiles" => settings.view = Layout::Tiles,
+                        _ => return false,
+                    },
+                    "regions" => {
+                        settings.regions = Vec::new();
+                        for region in value.split(',').map(|r| r.trim().to_lowercase()) {
+                            if REGIONS.contains(&region.as_str())
+                                && !settings.regions.contains(&region)
+                            {
+                                settings.regions.push(region);
+                            }
+                        }
+                    }
+                    "fullscreen" => settings.fullscreen = value == "on",
+                    ONLINE => settings.online = value != "off",
+                    "folder" => {
+                        let Some((system, place)) = value.split_once([' ', '\t']) else {
+                            return false;
+                        };
+                        let folder =
+                            Folder { system: system.to_owned(), place: Place::parse(place.trim()) };
+                        if !settings.folders.contains(&folder) {
+                            settings.folders.push(folder);
+                        }
+                    }
+                    _ => return false,
+                }
+                true
+            });
+            let comment = line.trim().is_empty() || line.trim_start().starts_with('#');
+            if !known && !comment {
+                settings.other.push(line.to_owned());
+            }
+        }
+        settings
+    }
+
+    /// The file's text.
+    pub fn text(&self) -> String {
+        let mut text = String::from(
+            "# emuforge's front end. Its settings screen changes this file; \
+             a line it does not know is kept.\n",
+        );
+        text.push_str(&format!(
+            "view = {}\n",
+            if self.view == Layout::Tiles { "tiles" } else { "list" }
+        ));
+        text.push_str(&format!("regions = {}\n", self.regions.join(", ")));
+        text.push_str(&format!("fullscreen = {}\n", on_off(self.fullscreen)));
+        text.push_str(&format!("{ONLINE} = {}\n", on_off(self.online)));
+        for folder in &self.folders {
+            text.push_str(&format!("folder = {} {}\n", folder.system, folder.place.text()));
+        }
+        for line in &self.other {
+            text.push_str(line);
+            text.push('\n');
+        }
+        text
+    }
+
+    /// **Keeps them** in the data folder, by writing a new file and putting it in the old one's
+    /// place, so that a file is never half written.
+    ///
+    /// # Errors
+    /// The file cannot be written.
+    pub fn write(&self, data: &Path) -> std::io::Result<()> {
+        std::fs::create_dir_all(data)?;
+        let new = data.join(format!("{FILE}.new"));
+        std::fs::write(&new, self.text())?;
+        std::fs::rename(new, data.join(FILE))
+    }
+
+    /// Adds a folder of a system's games, and says whether it was not there.
+    pub fn add_folder(&mut self, system: &str, place: Place) -> bool {
+        let folder = Folder { system: system.to_owned(), place };
+        if self.folders.contains(&folder) {
+            return false;
+        }
+        self.folders.push(folder);
+        true
+    }
+
+    /// Removes a folder of a system's games, and says whether it was there.
+    pub fn remove_folder(&mut self, system: &str, place: &Place) -> bool {
+        let before = self.folders.len();
+        self.folders.retain(|f| !(f.system == system && &f.place == place));
+        self.folders.len() != before
+    }
+
+    /// A system's folders, by its folder's name.
+    pub fn folders_of(&self, system: &str) -> Vec<&Place> {
+        self.folders.iter().filter(|f| f.system == system).map(|f| &f.place).collect()
+    }
+
+    /// **How much a region is wanted** for a game's usual version: less is more. A region that
+    /// was not put in order comes after those that were.
+    pub fn region_rank(&self, region: &str) -> Option<usize> {
+        self.regions.iter().position(|r| r == region)
+    }
+
+    /// Moves a region up (`-1`) or down (`1`) in the order; a region that was not in it is added
+    /// at its end first.
+    pub fn move_region(&mut self, region: &str, by: isize) {
+        if !self.regions.iter().any(|r| r == region) {
+            self.regions.push(region.to_owned());
+        }
+        let Some(at) = self.regions.iter().position(|r| r == region) else { return };
+        let to = (at as isize + by).clamp(0, self.regions.len() as isize - 1) as usize;
+        let region = self.regions.remove(at);
+        self.regions.insert(to, region);
+    }
+
+    /// Every region, in the order that the player sees it: those that were put in order, then
+    /// the others.
+    pub fn all_regions(&self) -> Vec<String> {
+        let mut all = self.regions.clone();
+        let rest = REGIONS.iter().filter(|&&r| !self.regions.iter().any(|o| o == r));
+        all.extend(rest.map(|&r| r.to_owned()));
+        all
+    }
+}
+
+/// The folders of `folders.txt`: a line for each, with the system's folder name, a tab or a
+/// space, and the folder.
+fn old_folders(text: &str) -> Vec<Folder> {
+    let mut folders = Vec::new();
+    for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        let Some((system, place)) = line.split_once(['\t', ' ']) else { continue };
+        let folder = Folder { system: system.to_owned(), place: Place::parse(place.trim()) };
+        if !folders.contains(&folder) {
+            folders.push(folder);
+        }
+    }
+    folders
+}
+
+/// A region's name as a player reads it.
+pub fn region_name(region: &str) -> String {
+    match region {
+        "usa" => "USA".into(),
+        "uk" => "UK".into(),
+        _ => {
+            let mut name = region.to_owned();
+            if let Some(first) = name.get_mut(..1) {
+                first.make_ascii_uppercase();
+            }
+            name
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_are_read_as_they_were_written_and_lines_that_are_not_known_are_kept() {
+        let mut settings = Settings::default();
+        assert!(settings.add_folder("md", Place::Path("/games/Mega Drive".into())));
+        assert!(!settings.add_folder("md", Place::Path("/games/Mega Drive".into())));
+        settings.add_folder("snes", Place::Tree("content://x/tree/primary%3AGames".into()));
+        settings.view = Layout::Tiles;
+        settings.online = false;
+        settings.move_region("japan", -3);
+        let mut text = settings.text();
+        text.push_str("theme = dark\n");
+        let again = Settings::parse(&text);
+        assert_eq!(again.folders, settings.folders);
+        assert_eq!(again.view, Layout::Tiles);
+        assert!(!again.online);
+        assert_eq!(again.regions, ["japan", "world", "usa", "europe"]);
+        assert!(again.text().contains("theme = dark\n"));
+        assert_eq!(again.folders_of("snes").len(), 1);
+    }
+
+    #[test]
+    fn the_old_folders_file_is_read_when_there_are_no_settings() {
+        let home = tempfile::tempdir().expect("a folder");
+        std::fs::write(home.path().join(OLD_FILE), "md /games/Mega Drive\n# no\nsnes\t/s\n")
+            .expect("the old file");
+        let mut settings = Settings::read(home.path());
+        assert_eq!(settings.folders.len(), 2);
+        assert_eq!(settings.folders[0].place, Place::Path("/games/Mega Drive".into()));
+        assert!(settings.remove_folder("snes", &Place::Path("/s".into())));
+        settings.write(home.path()).expect("written");
+        // The settings win from now on, and the old file stays as it was.
+        let again = Settings::read(home.path());
+        assert_eq!(again.folders.len(), 1);
+        assert!(home.path().join(OLD_FILE).exists());
+    }
+
+    #[test]
+    fn regions_are_put_in_order_and_the_others_follow() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.region_rank("usa"), Some(1));
+        assert_eq!(settings.region_rank("korea"), None);
+        settings.move_region("korea", -10);
+        assert_eq!(settings.regions[0], "korea");
+        let all = settings.all_regions();
+        assert_eq!(all.len(), REGIONS.len());
+        assert_eq!(region_name("usa"), "USA");
+        assert_eq!(region_name("europe"), "Europe");
+    }
+}

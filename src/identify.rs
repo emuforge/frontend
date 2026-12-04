@@ -179,6 +179,9 @@ fn clean(bytes: &[u8]) -> Option<String> {
 }
 
 fn xbox(path: &Path) -> Result<Identity, String> {
+    // A disc image is opened as forge opens a game: one in a folder that Android's picker gave is
+    // read through its grant.
+    xb_formats::block::set_opener(forge_disc::opened::open);
     let info = xb_core::disc_info(path)?;
     let region = [(1, "NA"), (2, "JP"), (4, "EU")]
         .iter()

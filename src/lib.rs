@@ -3,18 +3,28 @@
 //! screen ([`home`]) is the same on the desktop and on Android. A game runs in its core's own app
 //! (forge-app): its menu, settings, controls, saves and states. The menu's Quit comes back.
 //!
-//! - **Games** are in each system's folders ([`folders`]): on Android, in the app's data folder
-//!   (`Android/data/org.emuforge.frontend/files/games/<system>`).
+//! - **Games** are in each system's folders ([`places::folders`]): the app's own folder of each
+//!   system (`games/<system>` in its data folder), and those that the player added in the
+//!   settings ([`setup`], kept in [`settings`]). On Android, a folder is added with the system's
+//!   folder picker, and read through its grant.
+//! - **The settings screen** ([`setup`], drawn by [`setup_view`]) opens over the home screen
+//!   ([`front`]), and every screen is drawn with a [`theme`].
 //! - **Each core's data** is its standalone app's on the desktop, and in a folder named as the
 //!   core is in the app's data folder on Android.
 #![deny(unsafe_code)]
 
+pub mod browse;
 pub mod draw;
+pub mod front;
 pub mod games;
 pub mod groups;
 pub mod home;
 pub mod identify;
 pub mod library;
+pub mod places;
+pub mod settings;
+pub mod setup;
+pub mod setup_view;
 pub mod theme;
 pub mod titles;
 
@@ -94,39 +104,23 @@ pub fn versions() -> Vec<String> {
     all
 }
 
-/// **The folders of games**, in `folders.txt` in the data folder: a line for each, with the
-/// system's folder name, a tab or a space, and the folder (`md /games/Mega Drive`). Every system
-/// also has `games/<system>` in the data folder.
+/// **The folders of games** of the data folder's settings ([`settings::Settings`]), by the
+/// systems' places in [`SYSTEMS`]: each system's own folder (`games/<system>`), then those that
+/// were added.
 pub fn folders(data: &Path) -> Vec<(usize, PathBuf)> {
-    let mut all: Vec<(usize, PathBuf)> =
-        (0..SYSTEMS.len()).map(|at| (at, data.join("games").join(SYSTEMS[at].folder))).collect();
-    let text = std::fs::read_to_string(data.join("folders.txt")).unwrap_or_default();
-    for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
-        let Some((name, folder)) = line.split_once(['\t', ' ']) else { continue };
-        if let Some(at) = system(name) {
-            all.push((at, PathBuf::from(folder.trim())));
-        }
-    }
-    all.dedup();
-    all
+    places::folders(&settings::Settings::read(data), data)
 }
 
-/// Adds a folder of a system's games to `folders.txt`, unless it is there.
+/// Adds a folder of a system's games to the data folder's settings, unless it is there.
 ///
 /// # Errors
-/// The file cannot be written.
+/// The settings cannot be written.
 pub fn add_folder(data: &Path, system: usize, folder: &Path) -> std::io::Result<()> {
-    if folders(data).iter().any(|(s, f)| *s == system && f == folder) {
-        return Ok(());
+    let mut settings = settings::Settings::read(data);
+    if settings.add_folder(SYSTEMS[system].folder, settings::Place::Path(folder.to_owned())) {
+        settings.write(data)?;
     }
-    std::fs::create_dir_all(data)?;
-    let file = data.join("folders.txt");
-    let mut text = std::fs::read_to_string(&file).unwrap_or_default();
-    if !text.is_empty() && !text.ends_with('\n') {
-        text.push('\n');
-    }
-    text.push_str(&format!("{} {}\n", SYSTEMS[system].folder, folder.display()));
-    std::fs::write(file, text)
+    Ok(())
 }
 
 #[cfg(target_os = "android")]
@@ -134,8 +128,10 @@ mod android {
     use forge_app::standalone::{Activity, AndroidApp};
 
     use crate::SYSTEMS;
+    use crate::front::Front;
     use crate::home::Home;
     use crate::library::Library;
+    use crate::settings::Settings;
 
     /// Where Android starts the app.
     #[allow(unsafe_code, reason = "the activity finds the app by this name")]
@@ -149,19 +145,24 @@ mod android {
         for system in &SYSTEMS {
             let _ = std::fs::create_dir_all(home.join("games").join(system.folder));
         }
-        let library = match Library::open(&home.join("library.sqlite"), &crate::folders(&home)) {
+        let settings = Settings::read(&home);
+        let folders = crate::places::folders(&settings, &home);
+        let library = match Library::open(&home.join("library.sqlite"), &folders) {
             Ok(library) => library,
             Err(e) => {
                 log::error!(target: "app", "the library: {e}");
                 return activity.finish();
             }
         };
-        let mut empty = vec!["Put them in Android/data/org.emuforge.frontend/files/games/,".into()];
+        let mut empty =
+            vec!["Add a folder of games in the settings (Start, or Settings above),".into()];
+        empty.push("or put them in Android/data/org.emuforge.frontend/files/games/,".into());
         empty.push(format!(
             "in a folder for each system: {}",
             SYSTEMS.iter().map(|s| s.folder).collect::<Vec<_>>().join(", ")
         ));
-        let mut view = Home::new(library, empty, true, Some(home));
+        let view = Home::new(library, empty, true, Some(home.clone()));
+        let mut view = Front::new(view, settings, home, true);
         // Back on the home screen closes the app; a game is played in the same window.
         if activity.show(&mut view) {
             activity.finish();

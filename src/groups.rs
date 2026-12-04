@@ -3,8 +3,9 @@
 //! another by its system and its name, made plain.
 //!
 //! The version that is played unless the player chooses is the one they played last, or else
-//! the first of these: one for the whole world, the USA, Europe, Japan, any other; and among
-//! those, a sold game before a prototype, a demo or a hack.
+//! the first of these: one for the whole world, the USA, Europe, Japan, any other, or the
+//! regions in the order that the player chose (`crate::settings`); and among those, a sold game
+//! before a prototype, a demo or a hack.
 
 use std::collections::HashMap;
 
@@ -66,21 +67,18 @@ pub fn matches(plain_name: &str, search: &str) -> bool {
     })
 }
 
-/// How much a version is wanted first: less is more.
-fn rank(entry: &Entry) -> (u8, u8, usize) {
+/// The usual order of regions, for a player who chose none.
+pub const USUAL_REGIONS: [&str; 4] = ["world", "usa", "europe", "japan"];
+
+/// How much a version is wanted first: less is more. Its region is the best of those that it
+/// has, by their place in `regions`; a region that is not there comes after them.
+fn rank(entry: &Entry, regions: &[impl AsRef<str>]) -> (u8, usize, usize) {
     let tags = entry.tags().to_lowercase();
-    let has = |word: &str| tags.split([',', ' ']).any(|tag| tag.trim() == word);
-    let region = if has("world") {
-        0
-    } else if has("usa") {
-        1
-    } else if has("europe") {
-        2
-    } else if has("japan") {
-        3
-    } else {
-        4
-    };
+    let region = tags
+        .split([',', '(', ')'])
+        .filter_map(|tag| regions.iter().position(|r| r.as_ref() == tag.trim()))
+        .min()
+        .unwrap_or(regions.len());
     let odd = ["beta", "proto", "demo", "sample", "pirate", "hack", "program", "aftermarket"];
     let kind = u8::from(odd.iter().any(|word| tags.contains(word)));
     (kind, region, tags.len())
@@ -90,6 +88,11 @@ fn rank(entry: &Entry) -> (u8, u8, usize) {
 /// when they have the same title in emuforge's lists, or the same name, from the list or from
 /// their files (a version that is not in the lists has only its file's).
 pub fn group(games: &[Entry]) -> Vec<Group> {
+    group_by(games, &USUAL_REGIONS)
+}
+
+/// The same, with the regions in the player's order ([`crate::settings::Settings::regions`]).
+pub fn group_by(games: &[Entry], regions: &[impl AsRef<str>]) -> Vec<Group> {
     // Each version joins the first one that it shares a key with.
     let mut parent: Vec<usize> = (0..games.len()).collect();
     fn root(parent: &mut [usize], mut at: usize) -> usize {
@@ -139,7 +142,7 @@ pub fn group(games: &[Entry]) -> Vec<Group> {
         group.versions.sort_by_key(|&at| {
             let entry = &games[at];
             // The one played last comes first.
-            (std::cmp::Reverse(entry.played.unwrap_or(0)), rank(entry), entry.path.clone())
+            (std::cmp::Reverse(entry.played.unwrap_or(0)), rank(entry, regions), entry.path.clone())
         });
     }
     groups
@@ -215,5 +218,17 @@ mod tests {
         assert_eq!(group(&games)[0].versions.len(), 4);
         games[0].played = Some(100);
         assert_eq!(group(&games)[0].chosen(), 0, "the one played last");
+    }
+
+    #[test]
+    fn the_player_s_order_of_regions_chooses_the_usual_version() {
+        let games = [
+            entry(0, "Game (USA).nes", None),
+            entry(0, "Game (Japan).nes", None),
+            entry(0, "Game (USA, Europe).nes", None),
+        ];
+        assert_eq!(group(&games)[0].chosen(), 0);
+        assert_eq!(group_by(&games, &["japan", "usa"])[0].chosen(), 1);
+        assert_eq!(group_by(&games, &["europe"])[0].chosen(), 2, "one of its regions");
     }
 }

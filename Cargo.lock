@@ -859,6 +859,7 @@ dependencies = [
  "snesemu-core",
  "tempfile",
  "xb-core",
+ "xb-formats",
  "xbemu",
 ]
 

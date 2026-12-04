@@ -10,6 +10,7 @@
 //! | Search | Y: a keyboard on the screen | Ctrl+F or `/`, and type | the search button |
 //! | List or tiles | Select | Tab | |
 //! | Systems | L1, R1 | 1, 2 | the tabs |
+//! | Settings (`crate::setup`) | Start | Space | the settings button |
 //!
 //! Only what is known is shown. A system without games has no tab, and nothing says what is
 //! missing or not there yet.
@@ -98,6 +99,7 @@ enum Hit {
     Version(usize),
     Key(usize, u32),
     Search,
+    Settings,
     Outside,
 }
 
@@ -157,6 +159,10 @@ pub struct Home {
     empty: Vec<String>,
     /// Whether touch was used last: hints then say less about buttons.
     touch: bool,
+    /// The order of regions for a game's usual version (`crate::settings`).
+    regions: Vec<String>,
+    /// Whether the player asked for the settings, until the app takes it.
+    pub wants_settings: bool,
 }
 
 impl Home {
@@ -168,7 +174,8 @@ impl Home {
             name: Image::png(crate::NAME_LOGO),
             systems: SYSTEMS.iter().map(|s| s.desktop.icon.and_then(Image::png)).collect(),
         };
-        let groups = groups::group(&library.games);
+        let regions: Vec<String> = groups::USUAL_REGIONS.iter().map(|&r| r.to_owned()).collect();
+        let groups = groups::group_by(&library.games, &regions);
         Self {
             library,
             groups,
@@ -190,6 +197,44 @@ impl Home {
             data,
             empty,
             touch,
+            regions,
+            wants_settings: false,
+        }
+    }
+
+    /// How games are shown.
+    pub fn layout(&self) -> Layout {
+        self.layout
+    }
+
+    /// Shows games as a list or as tiles, and keeps the chosen game chosen.
+    pub fn set_layout(&mut self, layout: Layout) {
+        if layout == self.layout {
+            return;
+        }
+        self.layout = layout;
+        let chosen = self.chosen;
+        self.top = 0.0;
+        // The rows and columns of the new view are known once it is drawn.
+        self.seen = (1, 1);
+        self.select(chosen);
+    }
+
+    /// Chooses each game's usual version by this order of regions from now on.
+    pub fn set_regions(&mut self, regions: Vec<String>) {
+        self.regions = regions;
+        self.regroup();
+    }
+
+    /// **Lists the games in these folders** at once (`Library::rescan`).
+    pub fn rescan(&mut self, folders: &[(usize, PathBuf)]) {
+        if let Err(e) = self.library.rescan(folders) {
+            self.say(format!("The library: {e}"));
+        }
+        self.regroup();
+        let count = self.visible().len();
+        if self.chosen >= count {
+            self.chosen = count.saturating_sub(1);
         }
     }
 
@@ -228,7 +273,7 @@ impl Home {
     /// Makes the groups again, and keeps the chosen game chosen.
     fn regroup(&mut self) {
         let path = self.chosen_group().map(|g| self.entry(g.chosen()).path.clone());
-        self.groups = groups::group(&self.library.games);
+        self.groups = groups::group_by(&self.library.games, &self.regions);
         if let Some(path) = path
             && let Some(at) = self.visible().iter().position(|&g| {
                 self.groups[g].versions.iter().any(|&v| self.library.games[v].path == path)
@@ -484,13 +529,19 @@ impl Home {
             self.hits.push((pill, Hit::Tab(at)));
             x += width + 6.0 * u;
         }
-        // The search button, at the right, for a mouse or a finger.
-        let label = "Search";
-        let width = self.text.width(label, 16.0 * u, Face::Bold) + 32.0 * u;
-        let pill = Rect::new(bar.w - width - 20.0 * u, bar.y + 13.0 * u, width, bar.h - 26.0 * u);
-        canvas.rounded(pill, pill.h / 2.0, if self.search.open { ACCENT } else { RAISED });
-        self.text.draw(canvas, (pill.x + 16.0 * u, baseline), label, 16.0 * u, Face::Bold, TEXT);
-        self.hits.push((pill, Hit::Search));
+        // The search and settings buttons, at the right, for a mouse or a finger.
+        let mut right = bar.w - 20.0 * u;
+        for (label, hit, lit) in
+            [("Settings", Hit::Settings, false), ("Search", Hit::Search, self.search.open)]
+        {
+            let width = self.text.width(label, 16.0 * u, Face::Bold) + 32.0 * u;
+            let pill = Rect::new(right - width, bar.y + 13.0 * u, width, bar.h - 26.0 * u);
+            canvas.rounded(pill, pill.h / 2.0, if lit { ACCENT } else { RAISED });
+            let at = (pill.x + 16.0 * u, baseline);
+            self.text.draw(canvas, at, label, 16.0 * u, Face::Bold, TEXT);
+            self.hits.push((pill, hit));
+            right = pill.x - 8.0 * u;
+        }
     }
 
     fn draw_search_bar(&mut self, canvas: &mut Canvas<'_>, bar: Rect, u: f32) {
@@ -567,7 +618,8 @@ impl Home {
             let view = if self.layout == Layout::List { "Tiles" } else { "List" };
             let clear = if self.search.query.is_empty() { "" } else { "      B  Clear search" };
             format!(
-                "A  Play      X  Versions      Y  Search      Select  {view}      L1 R1  Systems{clear}"
+                "A  Play      X  Versions      Y  Search      Select  {view}      L1 R1  Systems      \
+                 Start  Settings{clear}"
             )
         };
         let fitted = self.text.fit(&left, size, Face::Regular, bar.w * 0.72);
@@ -921,17 +973,16 @@ impl View for Home {
             Button::L1 => self.change_tab((self.tab + tabs - 1) % tabs),
             Button::R1 => self.change_tab((self.tab + 1) % tabs),
             Button::Select => {
-                self.layout =
-                    if self.layout == Layout::List { Layout::Tiles } else { Layout::List };
-                let chosen = self.chosen;
-                self.top = 0.0;
-                // The rows and columns of the new view are known once it is drawn.
-                self.seen = (1, 1);
-                self.select(chosen);
+                self.set_layout(if self.layout == Layout::List {
+                    Layout::Tiles
+                } else {
+                    Layout::List
+                });
             }
             Button::North => self.open_search(true),
             Button::West => self.open_versions(),
-            Button::South | Button::Start => return self.play_version(None),
+            Button::Start => self.wants_settings = true,
+            Button::South => return self.play_version(None),
             Button::East if self.search.open => self.delete(),
             Button::East if !self.search.query.is_empty() => self.close_search(true),
             // Nothing closes the app by a button that is pressed so often in games.
@@ -965,6 +1016,7 @@ impl View for Home {
             Hit::Tab(tab) => self.change_tab(tab),
             // A finger gets the keyboard on the screen; a mouse has a keyboard beside it.
             Hit::Search => self.open_search(how == Point::Touch),
+            Hit::Settings => self.wants_settings = true,
             Hit::Key(row, unit) => {
                 self.search.keys = Some((row, unit));
                 self.press_key(Self::key_at(row, unit).1);

@@ -35,29 +35,69 @@ games.
   `/` opens it, and the search is typed. The closest names come first.
 - **Two views:** a list, with what is known of the chosen game beside it, and tiles. Each
   system with games has a tab, with its emulator's icon.
+- **Settings** (Start, Space, or "Settings" at the top): each system's folders of games, the
+  view that it starts in, the order of regions for a game's usual version, fullscreen, and
+  whether games are looked up online. A change applies at once and is kept.
+- **The screen stays awake while a game runs,** on the desktop as on Android, and may sleep again
+  while the game waits in its menu.
 - **Nothing runs while nothing changes:** the screen is drawn only after a change.
 
 | | Gamepad | Keyboard | Mouse and touch |
 |---|---|---|---|
 | Move | D-pad, left stick | arrows, W A S D | the wheel, a drag |
-| Play | `south` (A), Start | Enter, Z, Space | a tap, a double click |
+| Play | `south` (A) | Enter, Z | a tap, a double click |
 | Choose a version | `west` (X) | C | "Versions" |
 | Search | `north` (Y) | Ctrl+F, `/`, V | Search |
 | Systems | L1, R1 | 1, 2 | a tap on a tab |
 | A page up or down | L2, R2 | Page Up, Page Down, Q, E | |
 | List or tiles | Select | Tab | |
+| Settings | Start | Space | Settings |
 | Fullscreen | | F11, Alt+Enter | |
 
 ## Playing
 
-**On Linux,** give it each system's folders once; they are kept in `folders.txt` in its data
-folder (`~/.local/share/emuforge`):
+### Folders of games
+
+**Start opens the settings** (Space on a keyboard, or "Settings" at the top). Under **Game
+folders**, each system has a row: choose it to see its folders, how many games each has, and
+**Add a folder**, **Remove** (X, or C on a keyboard; it asks first, and the files stay where they
+are) and **Look again**. The library changes at once, without a restart.
+
+- **On Linux,** Add a folder opens a browser that starts in the home folder. Up and down choose,
+  A or Enter opens a folder, left or B goes up, Y shows the places (home, the drives that are
+  plugged in, and the whole computer), and X or "Use this folder" chooses the one that is open; it
+  says how many of the system's games are right in it. On a keyboard, a path can be typed (from
+  `/` or `~`, then Enter), and other text chooses the folder whose name starts with it. A click or
+  a tap opens a folder.
+- **On Android,** Add a folder opens the system's folder picker. The app keeps its permission to
+  read that folder, and nothing else: it asks for no access to all files. Removing the folder gives
+  the permission back.
+- **Each system also has a folder of its own** in the app's data folder (`games/<system>`), which
+  is always looked in: on Android, `Android/data/org.emuforge.frontend/files/games/<system>`.
+
+On Linux, folders can also be given on the command line, once; they are kept the same way:
 
 ```sh
 emuforge --folder "md=/games/Mega Drive" --folder snes=/games/snes
 emuforge                      # from then on
 emuforge --help               # the rest
 ```
+
+### The other settings
+
+| Setting | What it does |
+|---|---|
+| View | a list, or tiles, when the app starts; Select changes it on the games too, and that is kept |
+| Usual version | the order of regions: a game is played in the version of the first one that it has, unless another version was played last. A picks a region up, up and down move it, A puts it down |
+| Fullscreen | on the desktop; F11 and Alt+Enter change it too, and that is kept |
+| Look up games online | names, pictures and facts about games from the network; off looks nothing up |
+
+**They are kept in `settings.txt`** in the data folder (`~/.local/share/emuforge` on Linux): a
+line for each, such as `view = tiles`, `online = off` or `folder = snes /games/snes`. A line that
+the app does not know is kept. An older version kept the folders in `folders.txt`; it is read
+when there is no `settings.txt`, and left as it was.
+
+### Games
 
 A game runs in the same window, with the core's data in its standalone app's folder
 (`~/.local/share/mdemu` and so on), so the two share saves. `emuforge --play SYSTEM GAME` plays
@@ -68,11 +108,10 @@ an entry of the same app id. `emuforge --install-desktop` adds one, with its ico
 program where it is (`~/.local/share/applications` and `icons`), and every emulator's program has
 the same option. A game's window has its emulator's icon.
 
-**On Android,** games go in the app's folder on the phone's shared storage, one folder per
-system: `Android/data/org.emuforge.frontend/files/games/<folder>`. Each core's data (settings,
-controls, saves, savestates) is in its own folder beside `games`, named as the core is
-(`nesemu`, ...), and the log of the last run is `log.txt`. Back on the games closes the app; in a
-game, Back opens the core's menu.
+**On Android,** each core's data (settings, controls, saves, savestates) is in its own folder in
+the app's folder (`Android/data/org.emuforge.frontend/files/<core>`), and the log of the last run
+is `log.txt`. Back on the games closes the app; in the settings, it goes back a page; in a game,
+Back opens the core's menu.
 
 ## Building
 

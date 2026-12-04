@@ -10,9 +10,9 @@ usage: emuforge [--folder SYSTEM=FOLDER]... [--fullscreen] [--data-dir FOLDER]
 
 The home screen: every game in the folders of each system, and each one runs in its core.
 
-  --folder SYSTEM=FOLDER  adds a folder of a system's games, which is kept (folders.txt)
-  --fullscreen            starts in fullscreen (F11 or Alt+Enter change it)
-  --data-dir FOLDER       where the library and folders.txt are kept
+  --folder SYSTEM=FOLDER  adds a folder of a system's games, which is kept (settings.txt)
+  --fullscreen            starts in fullscreen (F11 or Alt+Enter change it, and it is kept)
+  --data-dir FOLDER       where the library and settings.txt are kept
   --play SYSTEM GAME      plays a game in a system's core, as its own program does
   --install-desktop       adds emuforge to the desktop's menu, with its icon, for its window to
                           show it (in ~/.local/share)
@@ -20,8 +20,10 @@ The home screen: every game in the folders of each system, and each one runs in 
 
 Systems: nes, snes, md (Mega Drive, Mega CD and 32X), n64, xbox.
 On the home screen: arrows or W A S D move, Enter plays, C chooses a version, Ctrl+F or / searches,
-Tab changes the view, 1 and 2 go through the systems, Page Up and Page Down go a page. A gamepad
-works as well, by position: A plays, X chooses a version, Y searches, Select changes the view.
+Tab changes the view, 1 and 2 go through the systems, Page Up and Page Down go a page, Space opens
+the settings (the folders of games, the view, the usual version's region, fullscreen and online
+lookups). A gamepad works as well, by position: A plays, X chooses a version, Y searches, Select
+changes the view, Start opens the settings.
 ";
 
 #[cfg(target_os = "android")]
@@ -34,9 +36,11 @@ fn main() -> ExitCode {
 fn main() -> ExitCode {
     use std::path::PathBuf;
 
+    use frontend::front::Front;
     use frontend::home::Home;
     use frontend::library::Library;
-    use frontend::{SYSTEMS, system};
+    use frontend::settings::{Place, Settings};
+    use frontend::{SYSTEMS, places, system};
 
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     if args.first().is_some_and(|arg| arg == "--play") {
@@ -112,13 +116,17 @@ fn main() -> ExitCode {
         eprintln!("emuforge: there is no data folder: give one with --data-dir");
         return ExitCode::FAILURE;
     };
+    let mut settings = Settings::read(&data);
+    let mut new = false;
     for (at, folder) in added {
         let folder = std::fs::canonicalize(&folder).unwrap_or(folder);
-        if let Err(e) = frontend::add_folder(&data, at, &folder) {
-            eprintln!("emuforge: cannot keep the folder: {e}");
-        }
+        new |= settings.add_folder(SYSTEMS[at].folder, Place::Path(folder));
     }
-    let library = match Library::open(&data.join("library.sqlite"), &frontend::folders(&data)) {
+    if new && let Err(e) = settings.write(&data) {
+        eprintln!("emuforge: cannot keep the folder: {e}");
+    }
+    let folders = places::folders(&settings, &data);
+    let library = match Library::open(&data.join("library.sqlite"), &folders) {
         Ok(library) => library,
         Err(e) => {
             eprintln!("emuforge: the library: {e}");
@@ -126,12 +134,15 @@ fn main() -> ExitCode {
         }
     };
     let empty = vec![
-        "Start emuforge with a folder of a system's games:".to_owned(),
-        "emuforge --folder nes=FOLDER   (nes, snes, md, n64, xbox)".to_owned(),
+        "Add a folder of games in the settings: Start, Space or the settings button,".to_owned(),
+        "or start emuforge with one: emuforge --folder nes=FOLDER   (nes, snes, md, n64, xbox)"
+            .to_owned(),
         format!("or put them in {}", data.join("games").join("<system>").display()),
     ];
-    let mut home = Home::new(library, empty, false, None);
-    match forge_app::shell::run("emuforge", fullscreen, &mut home) {
+    let home = Home::new(library, empty, false, None);
+    let fullscreen = fullscreen || settings.fullscreen;
+    let mut front = Front::new(home, settings, data, false);
+    match forge_app::shell::run("emuforge", fullscreen, &mut front) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("emuforge: {e}");

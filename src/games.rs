@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use forge_app::standalone::{Core, Opens};
 
 use crate::identify::Kind;
+use crate::places::Item;
 
 /// A system: its folder under `games` on Android, what the list calls it, its core, and how its
 /// games are known.
@@ -48,39 +49,35 @@ const DEPTH: usize = 3;
 /// cores need no BIOS or boot ROM, so those are no games (No-Intro and Redump name them
 /// `[BIOS] ...`).
 pub fn find(folder: &Path, kinds: &[&str]) -> Vec<PathBuf> {
+    find_items(folder, kinds).into_iter().map(|item| item.path).collect()
+}
+
+/// The same, with each game's size and time of change, as the folder lists them
+/// ([`crate::places::list`]): a folder that Android's picker gave is not read by its paths.
+pub fn find_items(folder: &Path, kinds: &[&str]) -> Vec<Item> {
     let mut found = Vec::new();
     walk(folder, 0, &mut found);
-    let tracks: HashSet<PathBuf> = found.iter().flat_map(|path| tracks(path)).collect();
-    let mut games: Vec<PathBuf> = found
+    let tracks: HashSet<PathBuf> = found.iter().flat_map(|item| tracks(&item.path)).collect();
+    let mut games: Vec<Item> = found
         .into_iter()
-        .filter(|path| is_kind(path, kinds) && !tracks.contains(path) && !is_bios(path))
+        .filter(|item| {
+            is_kind(&item.path, kinds) && !tracks.contains(&item.path) && !is_bios(&item.path)
+        })
         .collect();
-    games.sort();
+    games.sort_by(|a, b| a.path.cmp(&b.path));
     games
 }
 
-fn walk(folder: &Path, depth: usize, found: &mut Vec<PathBuf>) {
-    found.extend(files(folder));
+fn walk(folder: &Path, depth: usize, found: &mut Vec<Item>) {
+    let (folders, files): (Vec<Item>, Vec<Item>) =
+        crate::places::list(folder).into_iter().partition(|item| item.folder);
+    found.extend(files);
     if depth >= DEPTH {
         return;
     }
-    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
-        let hidden = entry.file_name().to_string_lossy().starts_with('.');
-        if !hidden && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-            walk(&entry.path(), depth + 1, found);
-        }
+    for inner in folders {
+        walk(&inner.path, depth + 1, found);
     }
-}
-
-/// The files in a folder, without the hidden ones.
-fn files(folder: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(folder) else { return Vec::new() };
-    entries
-        .flatten()
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
-        .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
-        .map(|entry| entry.path())
-        .collect()
 }
 
 fn is_bios(path: &Path) -> bool {
@@ -98,7 +95,14 @@ fn tracks(path: &Path) -> Vec<PathBuf> {
     if !is_kind(path, &["cue"]) {
         return Vec::new();
     }
-    let Ok(text) = std::fs::read(path) else { return Vec::new() };
+    let mut text = Vec::new();
+    let read = forge_disc::opened::open(path).and_then(|mut file| {
+        use std::io::Read;
+        file.by_ref().take(1 << 20).read_to_end(&mut text)
+    });
+    if read.is_err() {
+        return Vec::new();
+    }
     let text = String::from_utf8_lossy(&text);
     let folder = path.parent().unwrap_or(Path::new(""));
     text.lines()

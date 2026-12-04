@@ -211,3 +211,140 @@ the icon on X11 and Windows; `--install-desktop` writes the entry and icon for t
 runs (an AppImage's own file). Every emulator says what it is (`DESKTOP`), and the front end shows
 the same icons on its tabs and cards. Not tested yet: the icon on the owner's KDE desktop, and on
 X11.
+
+# Notes: settings, folders and a screen that stays awake
+
+What adding them found (2026-12-03). forge's part is in its commits `5b087c7`, `c6495fe` and
+`4291197`.
+
+## The settings file
+
+**`settings.txt` in the data folder** has every setting of the front end, a line for each
+(`src/settings.rs`). A line that this version does not know is kept as it was, so another part of
+the app can keep its own there, and a newer version's lines survive an older one.
+
+| Line | Values | Default |
+|---|---|---|
+| `view` | `list`, `tiles` | `list` |
+| `regions` | regions by `,` (`world`, `usa`, `europe`, `japan`, `uk`, `canada`, `australia`, `germany`, `france`, `spain`, `italy`, `korea`, `brazil`, `asia`) | `world, usa, europe, japan` |
+| `fullscreen` | `on`, `off` | `off` |
+| `online` | `on`, `off` | `on` |
+| `folder` | a system's folder name, a space, and a path or an Android tree's address (`content://...`) | none |
+
+**`online` is the switch for every lookup on the network** (regvault, Hasheous, the hub): whatever
+looks games up reads it (`Settings::read(data).online`, or `settings::ONLINE` for its name) and
+asks nothing when it is `off`. Its default is `on`, as the plan has regvault as the default
+provider. The settings screen calls it "Look up games online".
+
+The folders were in `folders.txt` before. When there is no `settings.txt`, they are read from
+there; the first change writes `settings.txt`, and `folders.txt` is left as it was, so an older
+build still finds its folders. `--folder` on the command line writes to `settings.txt`.
+
+## The settings screen
+
+Start opens it (Space on a keyboard, and a "Settings" button on the top bar). **Start played the
+chosen game before, as A does**; it was the one button that did nothing of its own, so it opens
+the settings now, as Start does in many games. The pages are each system's folders, the order of
+regions, and switches for the view, fullscreen and online lookups. A change applies at once:
+the library looks in the folders again (`Library::rescan`) and the home screen groups its games
+again, without a restart.
+
+**What is shown is apart from how it is drawn.** `src/setup.rs` has the pages, their rows and
+what each press does, and draws nothing; `src/setup_view.rs` draws them; `src/browse.rs` is the
+folder browser, and draws nothing either. **Every colour, size, kind of text and place is in
+`src/theme.rs`**, which the home screen's colours come from too, so another layout can draw the
+same rows and a theme can be a setting later. `src/front.rs` joins the home screen and the
+settings into the one view that forge-app's shell shows.
+
+**The folder browser** starts at the home folder, shows the folders in the open one and how many
+of the system's games are right in it, and above `/` has places: home, the drives under
+`/media/$USER`, `/run/media/$USER` and `/mnt`, and the whole computer. While it is open, the keys
+that type are text (a path from `/` or `~`, or the start of a folder's name), as in the search;
+arrows, Enter, Backspace and Escape still move, open and go up. A folder that cannot be opened
+says why in words, and the browser stays where it was.
+
+**The library looks again** by listing every folder again: a new game is listed at once and
+identified on its thread, one that is gone is not listed, and what was known of every game stays
+known (`library.sqlite` is by path, size and time of change). A thread that was still
+identifying stops at its next game, and what it had not done is listed again.
+
+## Android: folders through the system's picker
+
+Android lets an app read the rest of shared storage by paths only with "all files access", which
+is every file, written as well as read. **The system's folder picker (`ACTION_OPEN_DOCUMENT_TREE`)
+gives one folder, read only, and the app keeps that permission** when it starts again
+(`takePersistableUriPermission`). So:
+
+- forge's activity (`ForgeActivity.java`) has the picker, the listing of a folder's documents and
+  the opening of one (`listDocuments`, `openDocument`), and gives a grant back (`releaseFolder`);
+  forge-app's `Activity::pick_folder` and `standalone::documents` call them from Rust, from any
+  thread. The shell asks a view whether it wants the picker (`View::pick_folder`).
+- **A picked folder has a path of its own in the app** (`/picked/<hash>-<name>`, `src/places.rs`),
+  under which forge opens every file through the grant (`forge_disc::opened::provide_folder`). So
+  the library, the identification of games, a `.cue`'s tracks and the cores read it as any other
+  folder, and nothing else had to change. xbemu reads a disc image through forge's opener, which the
+  front end sets before it reads a disc's header too.
+- Removing the folder in the settings gives its grant back, unless another system has it.
+
+**This was built and not run: no phone was connected.** What a phone has to show: the picker opens
+from Add a folder, the folder's games are listed and identified, a game in it plays (above all a
+disc with its tracks, and an Xbox image), and the folder is still there after the app starts
+again. A provider that only streams (a cloud's) gives no file that can be read at any place, so
+its discs may not be readable.
+
+## A screen that stays awake while a game runs
+
+**forge-app keeps the screen awake while a game runs** (`awake.rs`), so every emulator's app and
+the front end have it: not while the game waits in its menu, has stopped with an error or has
+ended, and never in the front end's own screens.
+
+- **Linux:** the desktop's `org.freedesktop.ScreenSaver.Inhibit` on the session's D-Bus, on
+  Wayland and X11 alike. KDE Plasma has it (seen below); other desktops were not checked. It is spoken over the bus's socket by a small
+  client in forge-app, as forge-pulse speaks to PulseAudio: no D-Bus library is linked, and the
+  bus is first used when a game first runs, on a thread of its own so that a slow bus never holds
+  up a frame. The desktop lets go when the connection closes, so a crash leaves nothing behind.
+  winit 0.30 does not speak Wayland's own idle-inhibit protocol, and speaking it beside winit needs
+  a Wayland client library of the app's own; the D-Bus interface needs none, and covers X11 too.
+- **Android:** the window's `FLAG_KEEP_SCREEN_ON`, now only while a game runs. Before, the
+  activity kept the screen on all the time, the home screen included.
+- **Windows:** `SetThreadExecutionState`. **macOS:** an IOKit assertion that keeps the display on.
+  Neither was built: forge's CI builds Linux and Android only, and their targets are not
+  installed here. Both were type-checked alone (`rustc --emit=metadata`), without linking.
+- `FORGE_NO_AWAKE` turns it off, and `tools/drive.py` sets it: a test on a hidden screen is not on
+  the desktop of the person at the computer. `FORGE_NO_AWAKE=` (empty) lets a test check it.
+
+**Seen on KDE Plasma 6 on Wayland, without a window:** forge-app's `awake` example asked, and
+KWin passed it on to PowerDevil (`AddInhibition` on its bus, and `ReleaseInhibition` when it let
+go). PowerDevil counts an inhibition about five seconds after it is asked: its
+`HasInhibition(4)` (screen settings) was false at 2 and 4 seconds, true at 6 and 8, and false
+again a second after the release. Then a game (Mega Man 2 in nesemu, through `emuforge --play`) on
+a hidden screen with `FORGE_NO_AWAKE=`: true from about 5 seconds after it started, false within
+a second of F1 opening the menu, true again about 5 seconds after F1 closed it, and false a second
+after the app ended.
+
+```sh
+cargo run -p forge-app --example awake -- 10    # in forge; meanwhile:
+busctl --user call org.kde.Solid.PowerManagement /org/kde/Solid/PowerManagement/PolicyAgent \
+    org.kde.Solid.PowerManagement.PolicyAgent HasInhibition u 4
+```
+
+**What only the owner can check:** that the screen really stays on through the desktop's idle
+time while a game is played with a gamepad in a window, and dims again after it in the menu; the
+same on GNOME or another desktop; and on a phone.
+
+## Testing it
+
+On a hidden screen (`tools/drive.py`) with a data folder of its own: Space opened the settings,
+Enter the NES's folders, Add a folder the browser at home; the test games' path was typed, Enter
+went there ("3 games right here"), and Enter on "Use this folder" added it. The NES's three
+games were on the home screen when the settings closed, and `settings.txt` had the folder. A
+second run asked to remove it (Keep first, Remove in red when chosen), moved Japan up in the
+regions, and turned online lookups off; the file had both.
+
+## Open
+
+- **The Android picker and folders, on a phone** (above).
+- The screen kept awake, as the owner sees it on the desktop and on a phone (above).
+- A theme as a setting, once there is a second one.
+- The home screen's sizes and places in the theme, as it is drawn again.
+- The on-screen keyboard for typing a path with a gamepad: the browser is driven by folders now.
