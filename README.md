@@ -224,8 +224,9 @@ each core are:
 - **mdemu** is a port of **jgenesis** by **jsgroth** and its other authors; its boot code for the
   Mega CD and the 32X is its own: [mdemu's credits](https://github.com/emuforge/mdemu/blob/main/ATTRIBUTION.md).
 - **n64emu** is our own, from **n64brew.dev** and **NEC's** VR4300 manual, among others. Its RDP is
-  a port of **paraLLEl-RDP** by **Hans-Kristian Arntzen (Themaister)**, and its RSP of **ares'** by
-  **Near, Giovanni Bajo, invertego** and others: [n64emu's credits](https://github.com/emuforge/n64emu/blob/main/ATTRIBUTION.md).
+  a port of **paraLLEl-RDP** by **Hans-Kristian Arntzen (Themaister)**, its RSP of **ares'** by
+  **Near, Giovanni Bajo, invertego** and others, and the 6105 chip's answer of **X-Scale's**
+  algorithm: [n64emu's credits](https://github.com/emuforge/n64emu/blob/main/ATTRIBUTION.md).
 - **xbemu** is written from **xbased**, which comes from **hakuX** and **xemu** (with **QEMU** and
   **Hatari**'s DSP56300): [xbemu's credits](https://github.com/emuforge/xbemu/blob/main/ATTRIBUTION.md).
 - **forge** (MPL-2.0) is the app, the cores' menu and the front end's window. The menu's font is
