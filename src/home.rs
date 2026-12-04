@@ -88,6 +88,9 @@ pub struct Play {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Hit {
     Tab(usize),
+    /// The arrows at the ends of the systems' tabs, when they do not all fit.
+    TabsBack,
+    TabsOn,
     Game(usize),
     Versions,
     Version(usize),
@@ -125,6 +128,8 @@ pub struct Home {
     logos: Logos,
     /// The chosen tab: 0 is every system, and then each system that has games.
     tab: usize,
+    /// How far the systems' tabs are moved to keep the chosen one in sight, in pixels.
+    tabs_moved: f32,
     layout: Layout,
     /// The chosen game, by its place in what is shown.
     chosen: usize,
@@ -182,6 +187,7 @@ impl Home {
             text: Text::new(),
             logos,
             tab: 0,
+            tabs_moved: 0.0,
             layout: Layout::List,
             chosen: 0,
             top: 0.0,
@@ -231,10 +237,11 @@ impl Home {
 
     /// **Lists the games in these folders** at once (`Library::rescan`).
     pub fn rescan(&mut self, folders: &[(usize, PathBuf)]) {
+        let path = self.chosen_path();
         if let Err(e) = self.library.rescan(folders) {
             self.say(format!("The library: {e}"));
         }
-        self.regroup();
+        self.regroup_keeping(path);
         let count = self.visible().len();
         if self.chosen >= count {
             self.chosen = count.saturating_sub(1);
@@ -287,9 +294,20 @@ impl Home {
         &self.library.games[at]
     }
 
+    /// The chosen game's file, while the groups still match the library's list.
+    fn chosen_path(&self) -> Option<PathBuf> {
+        self.chosen_group().map(|g| self.entry(g.chosen()).path.clone())
+    }
+
     /// Makes the groups again, and keeps the chosen game chosen.
     fn regroup(&mut self) {
-        let path = self.chosen_group().map(|g| self.entry(g.chosen()).path.clone());
+        let path = self.chosen_path();
+        self.regroup_keeping(path);
+    }
+
+    /// Makes the groups again after the library's list changed, and chooses the game with this
+    /// file. The groups point into the list as it was, so the file is taken before it changes.
+    fn regroup_keeping(&mut self, path: Option<PathBuf>) {
         let meta = self.meta.as_ref();
         self.groups = groups::group_with(&self.library.games, &self.regions, |entry| {
             let id = &entry.identity.as_ref()?.id;
@@ -556,38 +574,19 @@ impl Home {
             let at = (x, baseline + 3.0 * u);
             x += self.text.draw(canvas, at, "emuforge", 26.0 * u, Face::Bold, TEXT) + 26.0 * u;
         }
-        let mut tabs = vec![(format!("All  {}", self.groups.len()), None)];
-        for system in self.systems() {
-            let count = self.groups.iter().filter(|g| g.system == system).count();
-            tabs.push((format!("{}  {count}", SYSTEMS[system].label), Some(system)));
-        }
-        let icon = 24.0 * u;
-        for (at, (label, system)) in tabs.into_iter().enumerate() {
-            let image = system.and_then(|s| self.logos.systems[s].as_ref());
-            let width = self.text.width(&label, 16.0 * u, Face::Bold)
-                + 28.0 * u
-                + if image.is_some() { icon + 6.0 * u } else { 0.0 };
-            let pill = Rect::new(x, bar.y + 13.0 * u, width, bar.h - 26.0 * u);
-            if at == self.tab {
-                let colour = system.map_or(THEME.colours.all, |s| THEME.colours.system(s));
-                canvas.rounded(pill, pill.h / 2.0, colour);
-            }
-            let mut tx = x + 14.0 * u;
-            if let Some(image) = image {
-                let place = Rect::new(tx - 4.0 * u, pill.y + (pill.h - icon) / 2.0, icon, icon);
-                canvas.image(place, image, 1.0);
-                tx += icon + 2.0 * u;
-            }
-            let ink = if at == self.tab { Rgba::hex(0xffffff) } else { DIM };
-            self.text.draw(canvas, (tx, baseline), &label, 16.0 * u, Face::Bold, ink);
-            self.hits.push((pill, Hit::Tab(at)));
-            x += width + 6.0 * u;
-        }
+        // The search and settings buttons are at the right, and the systems between.
+        let buttons =
+            [("Settings", Hit::Settings, false), ("Search", Hit::Search, self.search.open)];
+        let buttons_w: f32 = buttons
+            .iter()
+            .map(|(label, _, _)| self.text.width(label, 16.0 * u, Face::Bold) + 40.0 * u)
+            .sum();
+        let strip =
+            Rect::new(x, bar.y, (bar.w - 20.0 * u - buttons_w - 12.0 * u - x).max(0.0), bar.h);
+        self.draw_systems(canvas, strip, u, baseline);
         // The search and settings buttons, at the right, for a mouse or a finger.
         let mut right = bar.w - 20.0 * u;
-        for (label, hit, lit) in
-            [("Settings", Hit::Settings, false), ("Search", Hit::Search, self.search.open)]
-        {
+        for (label, hit, lit) in buttons {
             let width = self.text.width(label, 16.0 * u, Face::Bold) + 32.0 * u;
             let pill = Rect::new(right - width, bar.y + 13.0 * u, width, bar.h - 26.0 * u);
             canvas.rounded(pill, pill.h / 2.0, if lit { ACCENT } else { RAISED });
@@ -595,6 +594,124 @@ impl Home {
             self.text.draw(canvas, at, label, 16.0 * u, Face::Bold, TEXT);
             self.hits.push((pill, hit));
             right = pill.x - 8.0 * u;
+        }
+    }
+
+    /// The systems' tabs, in `strip`. When they do not fit, the systems that are not chosen show
+    /// only their icons, and when that does not fit either, the strip moves to keep the chosen
+    /// one in sight, with arrows at the ends that have more.
+    fn draw_systems(&mut self, canvas: &mut Canvas<'_>, strip: Rect, u: f32, baseline: f32) {
+        let mut tabs = vec![(format!("All  {}", self.groups.len()), "All".to_owned(), None)];
+        for system in self.systems() {
+            let count = self.groups.iter().filter(|g| g.system == system).count();
+            let label = SYSTEMS[system].label.to_owned();
+            tabs.push((format!("{label}  {count}"), label, Some(system)));
+        }
+        let icon = 24.0 * u;
+        let gap = 6.0 * u;
+        let width_of = |text: &Text,
+                        at: usize,
+                        (full, short, system): &(String, String, Option<usize>),
+                        compact: bool| {
+            let image = system.and_then(|s| self.logos.systems[s].as_ref()).is_some();
+            let shown = if compact && at != self.tab {
+                // An icon alone, or a short name where there is none.
+                if image {
+                    return icon + 20.0 * u;
+                }
+                short.as_str()
+            } else {
+                full.as_str()
+            };
+            text.width(shown, 16.0 * u, Face::Bold)
+                + 28.0 * u
+                + if image { icon + 6.0 * u } else { 0.0 }
+        };
+        let total = |compact: bool| -> f32 {
+            tabs.iter()
+                .enumerate()
+                .map(|(at, tab)| width_of(&self.text, at, tab, compact) + gap)
+                .sum()
+        };
+        let compact = total(false) > strip.w;
+        let widths: Vec<f32> = tabs
+            .iter()
+            .enumerate()
+            .map(|(at, tab)| width_of(&self.text, at, tab, compact))
+            .collect();
+        let whole: f32 = widths.iter().map(|w| w + gap).sum();
+        // Where each tab starts in the strip, and how far the strip is moved.
+        let starts: Vec<f32> =
+            widths.iter().scan(0.0, |x, w| Some(std::mem::replace(x, *x + w + gap))).collect();
+        let arrow = 26.0 * u;
+        let scrolls = whole > strip.w;
+        let view = if scrolls { strip.w - 2.0 * arrow } else { strip.w };
+        if scrolls {
+            let (start, width) =
+                (starts[self.tab.min(starts.len() - 1)], widths[self.tab.min(widths.len() - 1)]);
+            if start < self.tabs_moved {
+                self.tabs_moved = start;
+            } else if start + width > self.tabs_moved + view {
+                self.tabs_moved = start + width - view;
+            }
+            self.tabs_moved = self.tabs_moved.clamp(0.0, (whole - gap - view).max(0.0));
+        } else {
+            self.tabs_moved = 0.0;
+        }
+        let left = strip.x + if scrolls { arrow } else { 0.0 };
+        let shown = Rect::new(left, strip.y, view, strip.h);
+        canvas.clip(shown);
+        for (at, (full, short, system)) in tabs.iter().enumerate() {
+            let x = left + starts[at] - self.tabs_moved;
+            let pill = Rect::new(x, strip.y + 13.0 * u, widths[at], strip.h - 26.0 * u);
+            if pill.x + pill.w < shown.x || pill.x > shown.x + shown.w {
+                continue;
+            }
+            if at == self.tab {
+                let colour = system.map_or(THEME.colours.all, |s| THEME.colours.system(s));
+                canvas.rounded(pill, pill.h / 2.0, colour);
+            }
+            let image = system.and_then(|s| self.logos.systems[s].as_ref());
+            let label = if compact && at != self.tab {
+                if image.is_some() { None } else { Some(short) }
+            } else {
+                Some(full)
+            };
+            let mut tx = x + if label.is_none() { 10.0 * u } else { 14.0 * u };
+            if let Some(image) = image {
+                let place = Rect::new(
+                    tx - if label.is_none() { 0.0 } else { 4.0 * u },
+                    pill.y + (pill.h - icon) / 2.0,
+                    icon,
+                    icon,
+                );
+                canvas.image(place, image, 1.0);
+                tx += icon + 2.0 * u;
+            }
+            if let Some(label) = label {
+                let ink = if at == self.tab { Rgba::hex(0xffffff) } else { DIM };
+                self.text.draw(canvas, (tx, baseline), label, 16.0 * u, Face::Bold, ink);
+            }
+            // Only what is in sight can be pointed at.
+            let x0 = pill.x.max(shown.x);
+            let x1 = (pill.x + pill.w).min(shown.x + shown.w);
+            self.hits.push((Rect::new(x0, pill.y, x1 - x0, pill.h), Hit::Tab(at)));
+        }
+        canvas.unclip();
+        if scrolls {
+            let more_left = self.tabs_moved > 0.5;
+            let more_right = self.tabs_moved + view < whole - gap - 0.5;
+            for (more, x, text, hit) in [
+                (more_left, strip.x, "‹", Hit::TabsBack),
+                (more_right, strip.x + strip.w - arrow, "›", Hit::TabsOn),
+            ] {
+                let place = Rect::new(x, strip.y + 13.0 * u, arrow, strip.h - 26.0 * u);
+                if more {
+                    let centre = (place.x + place.w / 2.0, baseline + 2.0 * u);
+                    self.text.draw_centred(canvas, centre, text, 24.0 * u, Face::Bold, TEXT);
+                    self.hits.push((place, hit));
+                }
+            }
         }
     }
 
@@ -1209,6 +1326,8 @@ impl View for Home {
             }
             _ if self.versions.is_some() => {}
             Hit::Tab(tab) => self.change_tab(tab),
+            Hit::TabsBack => self.change_tab(self.tab.saturating_sub(1)),
+            Hit::TabsOn => self.change_tab((self.tab + 1).min(self.systems().len())),
             // A finger gets the keyboard on the screen; a mouse has a keyboard beside it.
             Hit::Search => self.open_search(how == Point::Touch),
             Hit::Settings => self.wants_settings = true,
@@ -1239,6 +1358,8 @@ impl View for Home {
     }
 
     fn woken(&mut self) -> Flow {
+        // Taking what was found sorts the list again: the chosen game is kept by its file.
+        let path = self.chosen_path();
         let mut regroup = self.library.take_found();
         if let Some(meta) = &mut self.meta {
             let (changed, grouped) = meta.take_found();
@@ -1246,7 +1367,7 @@ impl View for Home {
             regroup |= grouped;
         }
         if regroup {
-            self.regroup();
+            self.regroup_keeping(path);
         }
         Flow::Stay
     }
@@ -1287,5 +1408,63 @@ impl View for Home {
 
     fn game_menu(&mut self) -> Option<&mut dyn GameMenu> {
         Some(&mut self.in_game)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn nes(folder: &std::path::Path, name: &str) {
+        let mut file = b"NES\x1a".to_vec();
+        file.resize(16 + 32, name.len() as u8);
+        file.extend(name.bytes());
+        std::fs::write(folder.join(format!("{name}.nes")), file).expect("a game");
+    }
+
+    #[test]
+    fn removing_a_folder_with_the_chosen_game_keeps_the_screen_working() {
+        let home = tempfile::tempdir().expect("a folder");
+        let (old, new) = (home.path().join("old"), home.path().join("new"));
+        std::fs::create_dir_all(&old).expect("a folder");
+        std::fs::create_dir_all(&new).expect("a folder");
+        for at in 0..40 {
+            nes(&old, &format!("Old game {at:02}"));
+        }
+        for at in 0..3 {
+            nes(&new, &format!("New game {at}"));
+        }
+        let folders = vec![(0, old.clone()), (0, new.clone())];
+        let library = Library::in_memory(&folders).expect("a library");
+        let mut screen = Home::new(library, Vec::new(), false, None);
+        screen.select(39);
+        let mut pixels = vec![0u8; 960 * 720 * 4];
+        screen.draw(&mut pixels, (960, 720));
+        // The old folder goes, with the chosen game in it: the list is 3 games long now.
+        screen.rescan(&[(0, new)]);
+        screen.draw(&mut pixels, (960, 720));
+        assert_eq!(screen.visible().len(), 3);
+        assert!(screen.chosen < 3);
+        let _ = screen.press(Button::Down);
+        screen.draw(&mut pixels, (960, 720));
+    }
+
+    #[test]
+    fn many_systems_fit_the_top_bar() {
+        let home = tempfile::tempdir().expect("a folder");
+        let folder = home.path().join("nes");
+        std::fs::create_dir_all(&folder).expect("a folder");
+        nes(&folder, "A game");
+        let library = Library::in_memory(&[(0, folder)]).expect("a library");
+        let mut screen = Home::new(library, Vec::new(), false, None);
+        // A narrow window: the tabs must stay between the logo and the buttons.
+        let mut pixels = vec![0u8; 480 * 720 * 4];
+        screen.draw(&mut pixels, (480, 720));
+        let search = screen.hits.iter().find(|(_, hit)| *hit == Hit::Search).expect("search").0;
+        for (rect, hit) in &screen.hits {
+            if matches!(hit, Hit::Tab(_)) {
+                assert!(rect.x + rect.w <= search.x, "a tab under the search button");
+            }
+        }
     }
 }
