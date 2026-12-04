@@ -433,3 +433,144 @@ exports it (it comes with the one binary), and a core that runs by itself, which
 - Memory regions in the cores (`Console::memory`): none has them yet, but the test core.
 - `--control` and `--core` reach an emulator's own program when its forge pin moves past
   `1090f67`: nesemu's has (`cab453a`); the other four not yet.
+
+- Memory regions in the cores (`Console::memory`): none has them yet.
+
+# Notes: what providers know (step 2 of `PLAN.md`)
+
+What building it found (2026-12-03). forge's part is in its commits `186e532` (the network on
+Android) and `016ad4d` (what the hub's API says of pictures and dates), and the hub's in `274ad52`.
+
+## How it is made
+
+`src/meta/` has it, and `src/cards.rs` draws it with the theme.
+
+- **One record format** (`record.rs`): what one provider says of one game, with how it was
+  matched (the player, a hash, another version, an id that both sides have, or the name), how
+  sure the provider is (regvault's own `confidence`), its credit and terms, and whether the
+  game's pictures may be shown. `join` makes what is shown: the player's own changes first, then
+  for each field the surest record that has it. No record's pictures are shown when any record
+  says no.
+- **Providers** implement one trait (`Provider`), and one thread (`worker.rs`) asks them in order,
+  each with what those before it said: emuforge's lists (built in), Hasheous, the hub, regvault.
+  A provider says how it matched the version that it found; the game's other versions are
+  matched through it ("by another version").
+- **The table of matches** is in the library's file (`meta_matches`): for each game (its system
+  and our id) and provider, the provider's key and how the match was made. Records are kept by
+  provider and key (`meta_records`), so versions share one. That a provider knows nothing of a
+  game is kept too, and asked again after 30 days. **The player's own changes** (`meta_player`)
+  always win. No screen writes them yet: `Store::set_player` is the call for it.
+- **A provider's group joins versions** whose names differ by region: regvault's `game_group`,
+  from a match by a hash or by another version (a name can be wrong), is a key of
+  `groups::group_by`. regvault's variants of "Super Mario World 2: Yoshi's Island" have the
+  Japanese "Super Mario: Yossy Island" in its group (seen in one request), so the two are one
+  entry once both have been seen. A unit test joins them by that example; no such pair is in the
+  test collection, so it was not seen with real files. The `variants` call itself is not made:
+  each record has its group, and a game's versions share its record.
+
+## Kind to the services
+
+- **Only the games that are seen are asked for:** the home screen sends those it drew, and half a
+  page more, once each while it runs. The worker reads what is kept first, and asks only the
+  providers that have not answered.
+- **A budget a day for each service** (`net.rs`), counted in the library's file
+  (`meta_requests`) by service and UTC day, every request counted, pictures too: regvault 400 (its
+  API allows 1,000 for each address on its metadata) and one a second (it allows 100 a minute);
+  Hasheous 200 and one a second; the hub 1,000. A 429 or 5xx is waited out as long as
+  `Retry-After` says, or a minute that doubles each time in a row, up to a day; a service that
+  cannot be reached is waited for the same way. Nothing says so on the screen.
+- **When one waits, the providers after it only read what is kept,** so regvault is never asked
+  for a title's pictures before the hub said whether they may be shown.
+- **Requests** have only `User-Agent: emuforge-frontend/<version>`, and send the hashes of a
+  game's data or its name. Every request is in the log (`meta`), with its status.
+- **Nothing of regvault's is in this repository or CI:** its tests have no network, and their
+  JSON has words of their own.
+
+## What the services were found to be (2026-12-03)
+
+With the 15 games of the test collection (three of each system):
+
+- **regvault keys cartridges by the MD5 of the whole file** as No-Intro has it: the NES's with
+  its header, the 32X's under `sega32x`, the N64's `.z64`. One test game's MD5 (Super Mario World,
+  USA) is not one of its keys; found by its name, it got the record of a PAL release, whose box
+  says so. A name match takes the lead of the group that has that name, whatever its region: the
+  Mega CD's Lunar got its Japanese box. regvault's variants do not say their regions, so a match
+  by name cannot choose one yet.
+- **Discs are found by name** (Mega CD and Xbox). One Xbox test game is not in regvault's Xbox
+  list by its name, and shows the picture of our own run instead.
+- **Hasheous** answered for the three N64 test games, which are not in n64emu's list yet, with
+  each dump's DAT name, regions and year.
+- **The hub's list** of an emulator's titles is 392 KB for the NES (68 KB compressed), with an
+  ETag. **It did not say which titles' pictures may not be shown** (three Xbox titles are for
+  adults), so a front end could show their box from another provider. forge `016ad4d` and the hub
+  `274ad52` add `"pictures": false` to those titles, and the day of each title's newest run, which
+  the details panel shows beside how far it gets.
+- regvault's box fronts are PNG or WebP, from 256 by 360 to larger; the hub's pictures are one
+  WebP of 256 by 240.
+
+## Pictures
+
+Each is fetched once, read by a decoder in Rust (png, zune-jpeg, image-webp) only up to 4,096 on
+a side, made no larger than 400 on a side, and kept as a lossy WebP of quality 80 in the data
+folder's `pictures`. The 15 test pictures take 500,732 bytes this way, and took 3,160,167 as PNG
+(the first try): about 33 KB each, so 10,000 games that all have a picture would take about
+330 MB. They are read on a thread of their own when they are drawn, and at most 48 are kept in
+memory (about 20 MB).
+
+## The setting
+
+**`online` in `settings.txt`** in the data folder, the settings screen's file: `on` unless it is
+`off`. Off, nothing is sent, and what was had is still shown. `Meta::set_online(bool)` turns it on
+or off at once while the app runs; the settings screen calls it when the player changes it, and
+writes the file. Turned on, what waited is asked for at once.
+
+## Android
+
+ureq with rustls and ring, with the roots built in (webpki-roots), so that it needs nothing of the
+system's. **The app needs the INTERNET permission:** forge `186e532` adds `ANDROID_INTERNET=1` to
+its APK script, and CI sets it, so the APK has it once `cores` pins forge `186e532` or later (it
+pins `b135cbc`).
+
+## What it costs
+
+Measured on the desktop, against `b4ac550` (before it), both built with the same cores and forge:
+
+- **The program** is 38,685,784 bytes stripped, 3,134,176 more (8.8%): HTTP with TLS and its
+  roots, JSON, and the JPEG and WebP decoders (PNG was in it already).
+- **A still home screen** on a hidden X screen (Xvfb, llvmpipe), the 15 test games with their
+  pictures kept, 10 seconds after 20 to settle, two rounds of each: under 0.01 s of CPU and under
+  one context switch a second for both; 68 threads against 66 (the two of `src/meta`, which wait
+  for work and do nothing else), and 145 to 146 MB resident against 143. Most of the threads and
+  memory are llvmpipe's, so this does not say what a real GPU or a phone costs.
+- **A second start** with the same data folder showed every picture and description within 4
+  seconds, and sent no request.
+
+## Tested
+
+- Unit tests, with no network: the record format and how records are joined (the player wins, no
+  pictures for a title that shows none, a box before our run), regvault's and Hasheous's answers
+  and the hub's list made records, the store, budgets and the setting (nothing is sent while it is
+  off), the worker with a provider of its own (an answer is asked for once and kept, a game's
+  versions share it, a service that waits is asked again), pictures (PNG, JPEG, WebP, too large,
+  made small), the facts as lines, and a provider's group joining two names.
+- **On a hidden screen** (forge's `tools/drive.py`, a data folder in `/tmp`), with the 15 games of
+  the test collection: once with `online = off` (no request, no match kept, the screen as before),
+  once online (pictures; the labels; descriptions with their credit; years, developers, genres;
+  the list and the tiles), and again with the same folder (no request). The pictures taken were
+  looked at.
+- **Requests in these runs:** regvault 34, the hub 5, Hasheous 3. Before them, by hand, to learn
+  the services: regvault's API 5 and its site 4, Hasheous 1, emuforge.org 10.
+- The Android library (`cargo ndk`, arm64) builds and links. Nothing was run on a phone.
+
+## Open
+
+- **Not run on a phone:** the Android library builds and links with all of it, but the APK has no
+  network until `cores` pins forge `186e532` or later.
+- **A match by name can be of another region** (a PAL box for a USA game, a Japanese box for a
+  USA disc). regvault's variants do not say their regions, so choosing one needs another way.
+- **The player's own changes** have no screen yet, nor a way to choose another match.
+- **The docs' address is shown, and not opened.** Showing the docs in the app is step 3.
+- Only English names and descriptions are shown; the other languages are kept.
+- One picture for each game, on its card: screenshots, fan art, logos and wheels are in the
+  records, and not fetched until a view uses them.
+- Hasheous's metadata proxy (IGDB, ScreenScraper) needs a key for the app from its team.

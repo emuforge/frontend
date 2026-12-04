@@ -175,7 +175,8 @@ Which view is the default is still open.
 
 ## The order
 
-Where it is: step 1 is built, on Linux and Android, except what `NOTES.md` lists as open.
+Where it is: steps 1 and 2 are built, on Linux and Android, except what `NOTES.md` lists as open.
+Step 2's providers are in `src/meta`, and what building them found is in `NOTES.md`.
 
 1. **The library:** finding games, hashes, what discs say, the identity of each from `games.tsv`, the SQLite file,
    and the list view, on Linux and Android from one code base.
@@ -192,7 +193,9 @@ Where it is: step 1 is built, on Linux and Android, except what `NOTES.md` lists
 It is free and open (its code is AGPL-3.0), and other projects that manage games use it. Its
 terms ask that its limits are kept and never got around, and that metadata it passes on from
 others (IGDB, ScreenScraper) is credited to its source with a link. So the front end asks it
-once for each new file, keeps the answer, and backs off when it is told to, as with regvault.
+once for each cartridge that emuforge's lists do not know, keeps the answer, and backs off when
+it is told to, as with regvault. It keeps only Hasheous's own signatures and the other catalogs'
+ids, and passes on no metadata of theirs.
 
 Its metadata proxy gives IGDB's and ScreenScraper's data through one key for the app, instead of
 an account of each player's own. That would make either of them the second network provider

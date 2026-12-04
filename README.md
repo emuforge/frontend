@@ -41,6 +41,11 @@ games.
   whether games are looked up online. A change applies at once and is kept.
 - **The screen stays awake while a game runs,** on the desktop as on Android, and may sleep again
   while the game waits in its menu.
+- **What is known of each game:** its box or a picture of our own run on its card, how far it
+  gets in our core (from emuforge's compatibility database), and beside the list its
+  description, year, developer, genres, players and its emulator's docs. Each comes from a
+  provider, and is kept for good ([below](#what-it-asks-online)). A title for adults has no
+  pictures, from anywhere.
 - **Nothing runs while nothing changes:** the screen is drawn only after a change.
 
 | | Gamepad | Keyboard | Mouse and touch |
@@ -54,6 +59,25 @@ games.
 | List or tiles | Select | Tab | |
 | Settings | Start | Space | Settings |
 | Fullscreen | | F11, Alt+Enter | |
+
+## What it asks online
+
+The games that are about to be seen are looked up, once each, and the answers and the pictures
+(made small) are kept in the data folder. **Offline, it shows what it had, and nothing says
+so.** With `online = off` in `settings.txt` in the data folder, it sends nothing at all.
+
+| Service | What it is asked | What it gives |
+|---|---|---|
+| [emuforge's hub](https://emuforge.org/hub/api/v1/emulators.json) | each emulator's list of titles, once a day while its games are seen | how far a game gets in our core, pictures of our runs, the docs |
+| [REG-Vault](https://regvault.org) | a cartridge's MD5, or a game's name | descriptions, box art, years, developers, genres, players |
+| [Hasheous](https://hasheous.org) | the MD5 of a cartridge that emuforge's lists do not know | the dump's name, regions and year |
+
+Requests name only the app (`emuforge-frontend/<version>`), and send what is in this table: the
+hashes of a game's data and its name, nothing of the player's. Each service has a budget a
+day that stays well under what it allows (REG-Vault: 400 of its 1,000, pictures counted), a
+pause between requests, and the app waits when a service says so. A large library fills in over
+days. Descriptions are REG-Vault's, under its terms: for personal, non-commercial use, and
+credited with a link where they are shown.
 
 ## Playing
 

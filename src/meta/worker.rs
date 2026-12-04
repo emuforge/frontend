@@ -4,7 +4,7 @@
 //! and sends back what is known. A game that a service could not answer for now waits, and is
 //! tried again a minute later, or at once when lookups are turned on again.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
@@ -58,6 +58,9 @@ fn run(store: &Store, jobs: &Receiver<Job>, send: &Sender<Back>, shared: &Shared
     let mut providers = providers();
     let mut queue: VecDeque<Game> = VecDeque::new();
     let mut waiting: Vec<Game> = Vec::new();
+    // What was sent of each game: only a change is sent again, so a game that waits for a
+    // service does not wake the screen each time that it is tried.
+    let mut sent: HashMap<(usize, String), (record::Facts, Option<String>)> = HashMap::new();
     loop {
         let online = shared.online.load(Ordering::Relaxed);
         let job = if !queue.is_empty() {
@@ -93,6 +96,11 @@ fn run(store: &Store, jobs: &Receiver<Job>, send: &Sender<Back>, shared: &Shared
         if later.is_some() {
             waiting.push(game.clone());
         }
+        let key = game.key();
+        if sent.get(&key).is_some_and(|(f, p)| *f == facts && *p == file) {
+            continue;
+        }
+        sent.insert(key, (facts.clone(), file.clone()));
         let system = game.first().system;
         let ids = game.versions.iter().map(|v| v.identity.id.clone()).collect();
         if send.send(Back::Facts(system, ids, Arc::new(facts), file)).is_err() {

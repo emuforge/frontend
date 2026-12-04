@@ -281,7 +281,7 @@ mod tests {
         let game: Value = serde_json::from_str(
             r#"{"rom_hash": "397d10e475266ad28144a5fa6ec3c466", "system": "nes",
                 "game_group": "b67c", "title_en": "Metroid", "title_ja": null,
-                "description_en": "Navigate  the fortress\nplanet.", "genre": ["Action Adventure,Sci-Fi"],
+                "description_en": "Words of  a test\nonly.", "genre": ["Action Adventure,Sci-Fi"],
                 "year": 1986, "publisher": null, "developer": "Nintendo", "players_max": null,
                 "confidence": 0.5, "canonical_slug": "metroid",
                 "assets": {"box_front": "/assets/images/nes/397d/box_front.png",
@@ -292,7 +292,7 @@ mod tests {
         let record = record("nes", &game, How::Hash).expect("a record");
         assert_eq!(record.titles["en"], "Metroid");
         assert!(!record.titles.contains_key("ja"));
-        assert_eq!(record.descriptions["en"], "Navigate the fortress planet.");
+        assert_eq!(record.descriptions["en"], "Words of a test only.");
         assert_eq!(record.genres, ["Action Adventure", "Sci-Fi"]);
         assert_eq!((record.year, record.publisher.as_deref()), (Some(1986), None));
         assert_eq!(record.group.as_deref(), Some("b67c"));

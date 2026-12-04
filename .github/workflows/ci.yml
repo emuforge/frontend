@@ -75,6 +75,8 @@ jobs:
         env:
           ID: emuforge
           LABEL: ${{ needs.label.outputs.label }}
+          # The front end looks games up (src/meta): forge's script then asks for the network.
+          ANDROID_INTERNET: 1
           EMUFORGE_KEYSTORE_BASE64: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && secrets.EMUFORGE_KEYSTORE_BASE64 || '' }}
           EMUFORGE_KEYSTORE_PASSWORD: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && secrets.EMUFORGE_KEYSTORE_PASSWORD || '' }}
         run: forge/release/build-android.sh frontend "$LABEL" frontend org.emuforge.frontend emuforge

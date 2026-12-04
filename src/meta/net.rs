@@ -36,6 +36,9 @@ pub const HASHEOUS: Service =
 /// The hub and the pictures of our own runs, on emuforge.org.
 pub const HUB: Service = Service { name: "hub", per_day: 1000, gap: Duration::from_millis(100) };
 
+/// The longest wait for a service that could not be reached: the network can come back.
+const UNREACHABLE: Duration = Duration::from_secs(15 * 60);
+
 /// What a service answered.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Answer {
@@ -148,7 +151,7 @@ impl Net {
             Ok(response) => response,
             Err(e) => {
                 log::info!(target: "meta", "{}: {path}: {e}", service.name);
-                self.strike(service, None);
+                self.strike(service, None, UNREACHABLE);
                 return Err(Later::Waiting);
             }
         };
@@ -165,7 +168,7 @@ impl Net {
                     }
                     Err(e) => {
                         log::info!(target: "meta", "{}: {path}: {e}", service.name);
-                        self.strike(service, None);
+                        self.strike(service, None, UNREACHABLE);
                         Err(Later::Waiting)
                     }
                 }
@@ -180,19 +183,19 @@ impl Net {
                     .get("retry-after")
                     .and_then(|v| v.to_str().ok())
                     .and_then(|v| v.trim().parse::<u64>().ok());
-                self.strike(service, after.map(Duration::from_secs));
+                self.strike(service, after.map(Duration::from_secs), Duration::from_secs(86_400));
                 Err(Later::Waiting)
             }
         }
     }
 
     /// Waits before asking a service again: as long as it said, or a minute that doubles each
-    /// time in a row, up to a day.
-    fn strike(&mut self, service: Service, said: Option<Duration>) {
+    /// time in a row, up to `most`.
+    fn strike(&mut self, service: Service, said: Option<Duration>, most: Duration) {
         let wait = self.waits.entry(service.name).or_default();
         wait.strikes += 1;
         let doubled = Duration::from_secs(60) * 2u32.saturating_pow(wait.strikes.min(11) - 1);
-        let wait_for = said.unwrap_or(doubled).min(Duration::from_secs(86_400));
+        let wait_for = said.unwrap_or(doubled).min(most);
         wait.until = Some(Instant::now() + wait_for);
         log::info!(target: "meta", "{}: asked again in {} s", service.name, wait_for.as_secs());
     }
