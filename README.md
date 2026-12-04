@@ -176,7 +176,9 @@ Back opens the menu over it.
 
 ## Building
 
-**It is an alpha.** Every commit to `main` has a pre-release with the Android APK
+**It is an alpha.** Every commit to `main` has a pre-release with the Linux packages
+(`emuforge-<commit>-x86_64-linux-glibc.tar.gz` and `.AppImage`, which run on glibc 2.28 and later)
+and the Android APK
 (`emuforge-<commit>-arm64-android.apk`), signed with emuforge's key for apps installed by hand.
 Install it with `adb install -r`, or open it on the phone. Update it the same way, never by
 uninstalling it first: Android deletes the app's folder, games and saves included, with the app.

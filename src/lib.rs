@@ -120,7 +120,13 @@ pub fn system(folder: &str) -> Option<usize> {
 
 /// The version of the front end, and of each core in it.
 pub fn versions() -> Vec<String> {
-    let mut all = vec![format!("emuforge front end {}", env!("CARGO_PKG_VERSION"))];
+    // A build that was told its commit says it, as each core does (`EMUFORGE_BUILD_COMMIT`).
+    let commit = option_env!("EMUFORGE_BUILD_COMMIT").filter(|c| !c.is_empty());
+    let mut all = vec![format!(
+        "emuforge front end {}{}",
+        env!("CARGO_PKG_VERSION"),
+        commit.map(|c| format!(" ({c})")).unwrap_or_default()
+    )];
     for system in SYSTEMS.iter() {
         for player in &system.cores {
             let Player::Linked(core) = player else {

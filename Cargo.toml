@@ -60,14 +60,14 @@ png = "0.18"
 zune-jpeg = "0.4"
 image-webp = "0.2"
 # MPL-2.0. The app, and its list. Every core is built against this one forge (the [patch] below).
-forge-app = { git = "https://github.com/emuforge/forge", rev = "3af44a19d0e9f79a5c3cc09176e9b1f9855e1f19" }
-forge-menu = { git = "https://github.com/emuforge/forge", rev = "3af44a19d0e9f79a5c3cc09176e9b1f9855e1f19" }
-forge-disc = { git = "https://github.com/emuforge/forge", rev = "3af44a19d0e9f79a5c3cc09176e9b1f9855e1f19" }
+forge-app = { git = "https://github.com/emuforge/forge", rev = "7457654f92070c53e89183de42fd034e21262483" }
+forge-menu = { git = "https://github.com/emuforge/forge", rev = "7457654f92070c53e89183de42fd034e21262483" }
+forge-disc = { git = "https://github.com/emuforge/forge", rev = "7457654f92070c53e89183de42fd034e21262483" }
 
 # MPL-2.0. libretro cores from the player's folder, on the desktop: Android and iOS do not run code
 # that was loaded from storage (src/libretro.rs).
 [target.'cfg(not(target_os = "android"))'.dependencies]
-forge-libretro = { git = "https://github.com/emuforge/forge", rev = "3af44a19d0e9f79a5c3cc09176e9b1f9855e1f19" }
+forge-libretro = { git = "https://github.com/emuforge/forge", rev = "7457654f92070c53e89183de42fd034e21262483" }
 
 [dev-dependencies]
 tempfile = "3"
