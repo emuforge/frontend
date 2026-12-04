@@ -416,9 +416,20 @@ the front end has. So forge's `tools/drive.py` gives the app a data home of its 
     target/release/emuforge --data-dir /tmp/fe-test --folder "nes=FOLDER"
 ```
 
+## The C API, for cores that are loaded
+
+`PLAN.md` has cores that are loaded from each emulator's one binary through the C API. It is in
+forge now (`ea0b661`): `emuforge.h`, `forge_c::export!(CORE)`, and forge-app's `library`, a game
+that its caller steps, with the same calls as JSON. The test core (`forge-testcore`) has it in its
+library, and its pictures say which frame they are and what was held, so a front end can check that
+it shows each frame once with its input. **Not there yet:** an emulator's published binary that
+exports it (it comes with the one binary), and a core that runs by itself, which is refused.
+
 ## Open
 
 - Remapping a control in the front end's menu (the calls have the controls to show, and
   `default_controls`, but no call to change one).
 - The menu with a gamepad, the mouse and touch, and on Android.
-- Memory regions in the cores (`Console::memory`): none has them yet.
+- Memory regions in the cores (`Console::memory`): none has them yet, but the test core.
+- `--control` and `--core` reach an emulator's own program when its forge pin moves past
+  `1090f67`: nesemu's has (`cab453a`); the other four not yet.
