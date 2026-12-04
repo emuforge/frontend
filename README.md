@@ -108,6 +108,29 @@ emuforge                      # from then on
 emuforge --help               # the rest
 ```
 
+### libretro cores, on the desktop
+
+**On Linux, libretro cores play too:** give the app a folder of them once, and it is kept
+(`libretro = FOLDER` in `settings.txt`). It is used from the next start.
+
+```sh
+emuforge --libretro ~/.config/retroarch/cores
+```
+
+- Each `*_libretro.so` with its `.info` beside it is **a second choice for a system of ours**
+  (by the `.info`'s `systemid`, or by its name for a core of ours built for libretro), or **a
+  system of its own**, with its own folder of games. Ours plays by default.
+- **X on a game** shows its versions and the core that plays each; left and right choose another
+  core for that game, and Select makes it the core of all of the system's games. The choices are
+  kept in `libretro.txt` in the data folder.
+- A core keeps its saves and settings in `libretro/<name>_libretro` in the data folder. Its options
+  are in the menu over the game, as a core's settings are.
+- **Nothing is downloaded, and no core comes with the app.** A core whose `.info` names files of
+  the console's maker says so beside its name; the app does not have them and does not ask for
+  them. A core that draws with the GPU (OpenGL or Vulkan) is listed, and says that the app does
+  not give it the GPU yet. A core that opens files itself is not given a ZIP that it cannot read.
+- Android has none of this: its apps do not run code that was loaded from storage.
+
 ### The other settings
 
 | Setting | What it does |

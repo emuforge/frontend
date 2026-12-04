@@ -583,7 +583,7 @@ impl Setup {
                 if self.facts.android {
                     return Effect::PickFolder(system);
                 }
-                let kinds = crate::games::kinds((SYSTEMS[system].core)());
+                let kinds = SYSTEMS[system].kinds();
                 // It starts where the last folder of the system is, or at home.
                 let last =
                     settings.folders_of(SYSTEMS[system].folder).into_iter().rev().find_map(|p| {

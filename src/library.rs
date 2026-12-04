@@ -202,7 +202,7 @@ impl Library {
         let mut games = Vec::new();
         let mut seen = std::collections::HashSet::new();
         for (system, folder) in folders {
-            let kinds = games::kinds((SYSTEMS[*system].core)());
+            let kinds = SYSTEMS[*system].kinds();
             for item in games::find_items(folder, &kinds) {
                 // A folder in another one that is listed too has its games once.
                 if !seen.insert(item.path.clone()) {

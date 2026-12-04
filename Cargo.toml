@@ -60,9 +60,14 @@ png = "0.18"
 zune-jpeg = "0.4"
 image-webp = "0.2"
 # MPL-2.0. The app, and its list. Every core is built against this one forge (the [patch] below).
-forge-app = { git = "https://github.com/emuforge/forge", rev = "4c92538af2e27463e56de49f2a6987d65e772dbf" }
-forge-menu = { git = "https://github.com/emuforge/forge", rev = "4c92538af2e27463e56de49f2a6987d65e772dbf" }
-forge-disc = { git = "https://github.com/emuforge/forge", rev = "4c92538af2e27463e56de49f2a6987d65e772dbf" }
+forge-app = { git = "https://github.com/emuforge/forge", rev = "1c1c2a07710c878aea77478859ff5044400a967e" }
+forge-menu = { git = "https://github.com/emuforge/forge", rev = "1c1c2a07710c878aea77478859ff5044400a967e" }
+forge-disc = { git = "https://github.com/emuforge/forge", rev = "1c1c2a07710c878aea77478859ff5044400a967e" }
+
+# MPL-2.0. libretro cores from the player's folder, on the desktop: Android and iOS do not run code
+# that was loaded from storage (src/libretro.rs).
+[target.'cfg(not(target_os = "android"))'.dependencies]
+forge-libretro = { git = "https://github.com/emuforge/forge", rev = "1c1c2a07710c878aea77478859ff5044400a967e" }
 
 [dev-dependencies]
 tempfile = "3"
@@ -75,6 +80,7 @@ tempfile = "3"
 forge-app = { path = "../forge/crates/forge-app" }
 forge-disc = { path = "../forge/crates/forge-disc" }
 forge-jit-memory = { path = "../forge/crates/forge-jit-memory" }
+forge-libretro = { path = "../forge/crates/forge-libretro" }
 forge-menu = { path = "../forge/crates/forge-menu" }
 forge-pulse = { path = "../forge/crates/forge-pulse" }
 forge-state = { path = "../forge/crates/forge-state" }

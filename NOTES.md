@@ -571,3 +571,78 @@ Measured on the desktop, against `b4ac550` (before it), both built with the same
 - One picture for each game, on its card: screenshots, fan art, logos and wheels are in the
   records, and not fetched until a view uses them.
 - Hasheous's metadata proxy (IGDB, ScreenScraper) needs a key for the app from its team.
+
+# Notes: libretro, both ways
+
+What building libretro support found (2026-12-03). forge's part is `forge-libretro` (commits
+`04740cf` and `1c1c2a0`) with forge-app's `Opens::Loaded`, `--install-libretro` and the Linux
+packages (`70a12f0`, `a5733fa`); nesemu's libretro crate is its `3b4d9d7`.
+
+## Our cores as libretro cores
+
+- **The adapter is forge's, over forge-app's `Console`:** an emulator's `apps/<name>-libretro`
+  crate is one line, `forge_libretro::export!(CORE)`, and it builds a library with exactly
+  libretro's 25 functions, linked to nothing but libc, libm and libgcc (nesemu's, checked with
+  `nm -D` and `ldd`). `<name> --install-libretro DIR` copies it unchanged from beside the program
+  as `<name>_libretro.so`, with a `.info` made from the `Emulator`.
+- **Not one file yet:** the library is a second file beside the program, built by the same
+  `cargo build`, and the Linux packages carry both. The one binary (a library with a program's
+  entry point) is the step after this, with the C API's `export!` in the same file.
+- The picture is the console's RGBA, turned into `XRGB8888` where it is and lent; "the same as
+  before" is a duplicate. Sound in batches. The RetroPad is the standard pad by position, through
+  forge-app's `Controls` with the core's default mapping, so it is what a gamepad is in the app.
+  Settings are core options (version 1, and variables for an older front end); one that waits for a
+  reset is used at `retro_reset`. Saves are kept as the app keeps them, in the front end's save
+  folder under the emulator's name, so `SAVE_RAM` is empty and the front end writes no `.srm`; a
+  state that is loaded copies the save first. States have eight bytes before them (`FGLR` and the
+  length), as a front end's buffer can be longer than the state; a state without them is read too.
+- **Not given yet:** memory (`SYSTEM_RAM`) for achievements and cheats, as libretro wants a pointer
+  into live memory and the interface's memory is read by copying; the mouse, light gun and keyboard
+  devices beyond a light gun on port 1; a console that runs by itself (xbemu), which libretro could
+  only run through the front end's Vulkan device.
+
+## libretro cores in the front end
+
+- **forge's host** (`forge_libretro::host`) loads a `*_libretro` library, asks it once what it is
+  and for its options, and makes it a forge-app `Core` (`Opens::Loaded`), so the front end plays it
+  as it plays ours, in the same window, with the same menu. One libretro core runs in a process at
+  a time, as libretro's callbacks carry no context: one that is turned on ends the one before.
+- **`SYSTEMS` is a list that is made once** (`Systems`, which is a slice to every user, as the
+  array was), with each system's `cores`: ours first, then libretro ones. `lib.rs` makes ours; the
+  libretro module adds the rest before anything reads the list (`libretro::start` in `main`).
+  `System::core` became `System::cores`, with `games::player_for` choosing the one for a game.
+- The core's log is `printf`'s. Rust cannot take a variadic call, so on Linux for x86-64 and ARM64
+  the host reads the first four whole-number or pointer arguments where a plain function finds
+  them; a number with a point shows as `?`.
+
+## Tested
+
+- **forge's both-ways test:** a test console exported by the adapter and played by the host in one
+  process gives the same pictures and sound as the console used directly, its RetroPad buttons
+  reach it by position, its stick past the dead zone, a state goes back, a setting applies, its
+  save is kept and found again, and a second session ends the first.
+- **`forge-libretro-check`** (no window), 900 to 1,200 frames each: nesemu's library with Mega Man 2
+  and Kirby's Adventure (states and two loads again give the same frames; Kirby's save was kept,
+  with its copy before the state); installed third-party cores, loaded in place: QuickNES (Mega Man
+  2) and Snes9x (Super Mario World) pass; Genesis Plus GX (Gunstar Heroes, one title unpacked in a
+  scratch folder and removed after) gives the same pictures after a state, but not the same sound,
+  which is that core's own state; Mupen64Plus-Next is refused with its reason, the GPU.
+- **RetroArch 1.20.0** on a hidden screen, with a config and home of its own: nesemu installed by
+  `--install-libretro` showed Mega Man 2, took start, and saved and loaded a state (15,576 bytes).
+- **The front end** on a hidden screen (`tools/drive.py`) with a folder of cores: the chooser on X,
+  Mega Man 2 played by nesemu's libretro build and by QuickNES with start reaching the game, and
+  Kirby's Adventure by nesemu's libretro build, its save in the scratch data folder.
+- Not run: the Linux packages' build and check (`release/build-linux.sh`, which needs the
+  container), any platform but Linux x86-64, sound by ear, gamepads, and cores of other systems
+  than these.
+
+## Open
+
+- **The settings screen** has no row for the folder of cores yet: it is `--libretro` or the line in
+  `settings.txt`, used from the next start.
+- **GPU cores:** the host would have to give a core forge-app's OpenGL context (`SET_HW_RENDER`,
+  `get_current_framebuffer`, `get_proc_address`) or a Vulkan device, and show its framebuffer.
+- A core that opens files itself gets no game out of a ZIP: unpacking one to disk for it is not
+  done.
+- `--version` lists only the cores linked in, as it is answered before the folder of cores is read.
+- snesemu, mdemu and n64emu have no libretro crate yet: each is the same two files and a forge pin.

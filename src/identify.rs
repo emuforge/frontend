@@ -81,6 +81,8 @@ pub enum Kind {
     N64,
     /// Xbox: the disc's certificate.
     Xbox,
+    /// A system that only libretro cores play: the whole file, which is its id.
+    Other,
 }
 
 /// The files that each kind reads whole as cartridges (a ZIP may have one of them).
@@ -90,7 +92,7 @@ fn cartridges(kind: Kind) -> &'static [&'static str] {
         Kind::Snes => &["sfc", "smc"],
         Kind::MegaDrive => &["md", "gen", "smd", "bin", "32x"],
         Kind::N64 => &["z64", "n64", "v64"],
-        Kind::Xbox => &[],
+        Kind::Xbox | Kind::Other => &[],
     }
 }
 
@@ -101,6 +103,7 @@ fn cartridges(kind: Kind) -> &'static [&'static str] {
 pub fn identify(kind: Kind, path: &Path) -> Result<Identity, String> {
     match kind {
         Kind::Xbox => xbox(path),
+        Kind::Other => whole_file(path),
         Kind::MegaDrive if is_disc(path) => mega_cd(path),
         _ => cartridge(kind, path),
     }
@@ -119,7 +122,7 @@ fn cartridge(kind: Kind, path: &Path) -> Result<Identity, String> {
         Kind::Snes => snesemu_core::cartridge::without_copier(&file).to_vec(),
         Kind::MegaDrive => mdemu_core::cartridge_data(&file),
         Kind::N64 => n64_cart::Rom::from_file(file.clone()).map_err(|why| why.0)?.data().to_vec(),
-        Kind::Xbox => unreachable!("an Xbox game is a disc"),
+        Kind::Xbox | Kind::Other => unreachable!("not a cartridge of ours"),
     };
     let whole = Hashes::of(&file);
     let hashed = (data != file).then(|| Hashes::of(&data));
@@ -131,6 +134,21 @@ fn cartridge(kind: Kind, path: &Path) -> Result<Identity, String> {
         _ => {}
     }
     Ok(identity)
+}
+
+/// A game of a system that only libretro cores play: the whole file's hashes, and its SHA-1 as
+/// its id. A ZIP is not looked in, as the system's kinds of file are the core's.
+fn whole_file(path: &Path) -> Result<Identity, String> {
+    if path.extension().is_some_and(|end| end.eq_ignore_ascii_case("zip")) {
+        return Err("a game in a ZIP of this system is not identified".into());
+    }
+    let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
+    if size > 256 << 20 {
+        return Err("it is too large to be identified by its hashes".into());
+    }
+    let file = std::fs::read(path).map_err(|e| e.to_string())?;
+    let whole = Hashes::of(&file);
+    Ok(Identity { id: whole.sha1.clone(), file: Some(whole), ..Identity::default() })
 }
 
 fn mega_cd(path: &Path) -> Result<Identity, String> {

@@ -32,6 +32,9 @@ The front end talks to cores through one trait, `CoreHost`, with two sides:
   It comes when the C API and the test core exist ([cores and front
   ends](https://github.com/emuforge/harness/blob/main/guides/frontends.md)). The front end is the
   first real user of both, so its needs shape them.
+- **libretro cores** from the player's own folder, on the desktop only (decided: the owner wants
+  both ways): a second choice for a system of ours, or a system of its own, through forge's host.
+  Built: `NOTES.md` ("libretro, both ways"). Cores that draw with the GPU come later.
 
 The rest of the front end does not know which side runs a game.
 

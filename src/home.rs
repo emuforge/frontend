@@ -41,15 +41,6 @@ const TEXT: Rgba = THEME.colours.text;
 const DIM: Rgba = THEME.colours.dim;
 const ACCENT: Rgba = THEME.colours.accent;
 
-/// Each system's colour, in the order of [`SYSTEMS`].
-const COLOURS: [Rgba; 5] = [
-    THEME.colours.systems[0],
-    THEME.colours.systems[1],
-    THEME.colours.systems[2],
-    THEME.colours.systems[3],
-    THEME.colours.systems[4],
-];
-
 /// How long the bottom bar says something.
 const SAID: Duration = Duration::from_secs(6);
 
@@ -375,6 +366,15 @@ impl Home {
         let at = version.and_then(|v| group.versions.get(v).copied()).unwrap_or(group.chosen());
         let game = self.entry(at);
         let play = Play { system: game.system, path: game.path.clone(), name: game.name() };
+        let player = crate::games::player_for(play.system, &play.path);
+        let core = match player.core() {
+            Ok(core) => core,
+            Err(why) => {
+                self.versions = None;
+                self.say(format!("{}: {why}", player.name()));
+                return Flow::Stay;
+            }
+        };
         self.versions = None;
         self.search.open = false;
         self.search.keys = None;
@@ -385,10 +385,10 @@ impl Home {
         }
         self.playing = Some(play.name.clone());
         self.changed = true;
-        let core = (SYSTEMS[play.system].core)();
         let mut args: Vec<OsString> = vec![play.path.clone().into()];
-        if let Some(data) = &self.data {
-            args.extend(["--data-dir".into(), data.join(core.emulator.name).into()]);
+        let data = self.data.as_ref().map(|data| data.join(core.emulator.name));
+        if let Some(data) = data.or_else(|| player.data_dir()) {
+            args.extend(["--data-dir".into(), data.into()]);
         }
         if self.control {
             args.push("--control".into());
@@ -400,9 +400,24 @@ impl Home {
     }
 
     fn open_versions(&mut self) {
-        if self.chosen_group().is_some_and(|g| g.versions.len() > 1) {
+        let cores = |g: &Group| SYSTEMS[g.system].cores.len();
+        if self.chosen_group().is_some_and(|g| g.versions.len() > 1 || cores(g) > 1) {
             self.versions = Some(0);
         }
+    }
+
+    /// **Chooses another core** for a version of the chosen game, one before or after the one
+    /// that plays it now: the system's choice is kept as no choice for the game.
+    fn next_core(&mut self, version: usize, by: isize) {
+        let Some(group) = self.chosen_group() else { return };
+        let Some(&at) = group.versions.get(version) else { return };
+        let (system, path) = (group.system, self.entry(at).path.clone());
+        let cores = &SYSTEMS[system].cores;
+        let now = crate::games::player_for(system, &path).name();
+        let place = cores.iter().position(|c| c.name() == now).unwrap_or(0) as isize;
+        let next = cores[(place + by).rem_euclid(cores.len() as isize) as usize].name();
+        crate::games::choose(system, &path, Some(&next), false);
+        self.changed = true;
     }
 
     fn open_search(&mut self, on_screen: bool) {
@@ -554,7 +569,7 @@ impl Home {
                 + if image.is_some() { icon + 6.0 * u } else { 0.0 };
             let pill = Rect::new(x, bar.y + 13.0 * u, width, bar.h - 26.0 * u);
             if at == self.tab {
-                let colour = system.map_or(THEME.colours.all, |s| COLOURS[s]);
+                let colour = system.map_or(THEME.colours.all, |s| THEME.colours.system(s));
                 canvas.rounded(pill, pill.h / 2.0, colour);
             }
             let mut tx = x + 14.0 * u;
@@ -646,7 +661,12 @@ impl Home {
         } else if let Some((said, _)) = &self.said {
             said.clone()
         } else if self.versions.is_some() {
-            "A  Play this version      B  Back".to_owned()
+            if self.chosen_group().is_some_and(|g| SYSTEMS[g.system].cores.len() > 1) {
+                "A  Play this version      Left Right  Core      Select  Its core for all      B  Back"
+                    .to_owned()
+            } else {
+                "A  Play this version      B  Back".to_owned()
+            }
         } else if self.search.keys.is_some() {
             "A  Type      X  Space      B  Delete      Start  Done      Y  Close".to_owned()
         } else if self.search.open {
@@ -748,7 +768,7 @@ impl Home {
             if line == self.chosen {
                 canvas.rounded(row, 10.0 * u, RAISED);
                 let bar = Rect::new(row.x, row.y + 10.0 * u, 4.0 * u, row.h - 20.0 * u);
-                canvas.rounded(bar, 2.0 * u, COLOURS[group.system]);
+                canvas.rounded(bar, 2.0 * u, THEME.colours.system(group.system));
             }
             let name = self.entry(group.chosen()).name();
             let name = self.text.fit(&name, 20.0 * u, Face::Regular, row.w - 36.0 * u);
@@ -797,7 +817,7 @@ impl Home {
             }
             return;
         }
-        let colour = COLOURS[game.system];
+        let colour = THEME.colours.system(game.system);
         canvas.rounded(card, cards.radius * u, colour.alpha(cards.tint));
         let band = cards.band * u;
         canvas.rounded(Rect::new(card.x, card.y, card.w, band), band / 2.0, colour);
@@ -873,6 +893,11 @@ impl Home {
         }
         if group.versions.len() > 1 {
             lines.push(("Versions", format!("{}: X or a click chooses one", group.versions.len())));
+        }
+        if system.cores.len() > 1 {
+            let player = crate::games::player_for(game.system, &game.path);
+            let note = player.note().map(|n| format!(" ({n})")).unwrap_or_default();
+            lines.push(("Core", format!("{}{note}: X chooses another", player.name())));
         }
         let tags = game.tags();
         if !tags.is_empty() {
@@ -954,7 +979,7 @@ impl Home {
                 self.text.draw(canvas, at, &badge, 13.0 * u, Face::Bold, TEXT);
             }
             if at == self.chosen {
-                canvas.outline(tile, 12.0 * u, 3.0 * u, COLOURS[game.system]);
+                canvas.outline(tile, 12.0 * u, 3.0 * u, THEME.colours.system(game.system));
             }
             self.hits.push((tile, Hit::Game(at)));
         }
@@ -998,6 +1023,11 @@ impl Home {
             self.text.draw(canvas, at, &label, 19.0 * u, Face::Regular, TEXT);
             let file = game.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
             let mut under = format!("{file}  ({})", bytes(game.size));
+            if SYSTEMS[game.system].cores.len() > 1 {
+                let player = crate::games::player_for(game.system, &game.path);
+                let note = player.note().map(|n| format!(" ({n})")).unwrap_or_default();
+                under = format!("{}{note}  ·  {under}", player.name());
+            }
             if let Some(played) = game.played {
                 under = format!("{under}  ·  played {}", ago(played));
             }
@@ -1016,10 +1046,35 @@ impl Home {
                 self.versions = Some((chosen + 1).min(count.saturating_sub(1)));
             }
             Button::South | Button::Start => return self.play_version(Some(chosen)),
+            Button::Left if SYSTEMS[self.tab_system_of_chosen()].cores.len() > 1 => {
+                self.next_core(chosen, -1);
+            }
+            Button::Right if SYSTEMS[self.tab_system_of_chosen()].cores.len() > 1 => {
+                self.next_core(chosen, 1);
+            }
+            Button::Select if SYSTEMS[self.tab_system_of_chosen()].cores.len() > 1 => {
+                self.core_for_system(chosen);
+            }
             _ => self.versions = None,
         }
         self.changed = true;
         Flow::Stay
+    }
+
+    /// The system of the chosen game.
+    fn tab_system_of_chosen(&self) -> usize {
+        self.chosen_group().map_or(0, |g| g.system)
+    }
+
+    /// Makes the core that plays a version of the chosen game the core of all of its system's
+    /// games that have none of their own.
+    fn core_for_system(&mut self, version: usize) {
+        let Some(group) = self.chosen_group() else { return };
+        let Some(&at) = group.versions.get(version) else { return };
+        let (system, path) = (group.system, self.entry(at).path.clone());
+        let core = crate::games::player_for(system, &path).name();
+        crate::games::choose(system, &path, Some(&core), true);
+        self.say(format!("{core} plays {} games now", SYSTEMS[system].label));
     }
 
     fn press_keyboard(&mut self, button: Button) -> Flow {

@@ -18,6 +18,7 @@
 //! | `fullscreen` | `on`, `off` | the window, on the desktop; F11 changes it, and it is kept |
 //! | `online` | `on`, `off` | whether games are looked up on the network (names, pictures): **off sends nothing** |
 //! | `folder` | a system, a space, a folder | a folder of a system's games, one line for each |
+//! | `libretro` | a folder | the player's folder of libretro cores, on the desktop (`crate::libretro`); used from the next start |
 //!
 //! **Before this file, the folders were in `folders.txt`,** a line for each with the system and the
 //! folder. When there is no `settings.txt`, they are read from there, and the first change writes
@@ -108,6 +109,8 @@ pub struct Settings {
     pub fullscreen: bool,
     /// Whether games are looked up on the network.
     pub online: bool,
+    /// The folder of libretro cores, on the desktop.
+    pub libretro: Option<PathBuf>,
     /// The lines that this version does not know, kept as they are.
     other: Vec<String>,
 }
@@ -120,6 +123,7 @@ impl Default for Settings {
             regions: crate::groups::USUAL_REGIONS.iter().map(|&r| r.to_owned()).collect(),
             fullscreen: false,
             online: true,
+            libretro: None,
             other: Vec::new(),
         }
     }
@@ -166,6 +170,7 @@ impl Settings {
                     }
                     "fullscreen" => settings.fullscreen = value == "on",
                     ONLINE => settings.online = value != "off",
+                    "libretro" if !value.is_empty() => settings.libretro = Some(value.into()),
                     "folder" => {
                         let Some((system, place)) = value.split_once([' ', '\t']) else {
                             return false;
@@ -203,6 +208,9 @@ impl Settings {
         text.push_str(&format!("{ONLINE} = {}\n", on_off(self.online)));
         for folder in &self.folders {
             text.push_str(&format!("folder = {} {}\n", folder.system, folder.place.text()));
+        }
+        if let Some(folder) = &self.libretro {
+            text.push_str(&format!("libretro = {}\n", folder.display()));
         }
         for line in &self.other {
             text.push_str(line);

@@ -12,6 +12,9 @@
 //!   ([`front`]), and every screen is drawn with a [`theme`].
 //! - **Each core's data** is its standalone app's on the desktop, and in a folder named as the
 //!   core is in the app's data folder on Android.
+//! - **libretro cores** ([`libretro`], on the desktop only) from the player's folder of cores
+//!   are a second choice for a system of ours, or a system of their own, chosen for a system or
+//!   for a game.
 #![deny(unsafe_code)]
 
 pub mod browse;
@@ -24,6 +27,8 @@ pub mod groups;
 pub mod home;
 pub mod identify;
 pub mod library;
+#[cfg(not(target_os = "android"))]
+pub mod libretro;
 pub mod meta;
 pub mod places;
 pub mod settings;
@@ -34,53 +39,69 @@ pub mod titles;
 
 use std::path::{Path, PathBuf};
 
-use games::System;
+use std::sync::OnceLock;
+
+use games::{Player, System};
 use identify::Kind;
 
-/// The systems, in the order of the tabs, each with its folder, its core and how its games are
-/// known.
-pub static SYSTEMS: [System; 5] = [
-    System {
-        folder: "nes",
-        label: "NES",
-        name: "NES",
-        core: || nesemu::CORE,
-        kind: Kind::Nes,
-        desktop: nesemu::DESKTOP,
-    },
-    System {
-        folder: "snes",
-        label: "SNES",
-        name: "Super NES",
-        core: || snesemu::CORE,
-        kind: Kind::Snes,
-        desktop: snesemu::DESKTOP,
-    },
-    System {
-        folder: "md",
-        label: "Mega Drive",
-        name: "Mega Drive, Mega CD and 32X",
-        core: || mdemu::CORE,
-        kind: Kind::MegaDrive,
-        desktop: mdemu::DESKTOP,
-    },
-    System {
-        folder: "n64",
-        label: "N64",
-        name: "Nintendo 64",
-        core: n64emu::core,
-        kind: Kind::N64,
-        desktop: n64emu::DESKTOP,
-    },
-    System {
-        folder: "xbox",
-        label: "Xbox",
-        name: "Xbox",
-        core: || xbemu::CORE,
-        kind: Kind::Xbox,
-        desktop: xbemu::DESKTOP,
-    },
-];
+/// **The systems,** in the order of the tabs, each with its folder, its cores and how its games
+/// are known: ours, and on the desktop those that only libretro cores play
+/// ([`Systems::with_libretro`]), after them. The list is made once, when it is first used.
+pub static SYSTEMS: Systems = Systems(OnceLock::new());
+
+/// The systems ([`SYSTEMS`]): a list that is made once.
+pub struct Systems(OnceLock<Vec<System>>);
+
+impl std::ops::Deref for Systems {
+    type Target = [System];
+
+    fn deref(&self) -> &[System] {
+        self.0.get_or_init(linked)
+    }
+}
+
+impl Systems {
+    /// **Adds the libretro cores** that a folder has, before the systems are first used: each is a
+    /// second choice for a system of ours ([`System::cores`]), or a system of its own. It says
+    /// whether it was in time.
+    #[cfg(not(target_os = "android"))]
+    pub fn with_libretro(&self, found: Vec<forge_libretro::host::Found>) -> bool {
+        let mut added = false;
+        self.0.get_or_init(|| {
+            added = true;
+            let mut systems = linked();
+            libretro::join(&mut systems, found);
+            systems
+        });
+        added
+    }
+}
+
+/// The systems that the cores linked into the app play.
+fn linked() -> Vec<System> {
+    let system = |folder, label, name, core, kind, desktop| System {
+        folder,
+        label,
+        name,
+        cores: vec![Player::Linked(core)],
+        kind,
+        desktop,
+    };
+    vec![
+        system("nes", "NES", "NES", || nesemu::CORE, Kind::Nes, nesemu::DESKTOP),
+        system("snes", "SNES", "Super NES", || snesemu::CORE, Kind::Snes, snesemu::DESKTOP),
+        system(
+            "md",
+            "Mega Drive",
+            "Mega Drive, Mega CD and 32X",
+            || mdemu::CORE,
+            Kind::MegaDrive,
+            mdemu::DESKTOP,
+        ),
+        system("n64", "N64", "Nintendo 64", n64emu::core, Kind::N64, n64emu::DESKTOP),
+        system("xbox", "Xbox", "Xbox", || xbemu::CORE, Kind::Xbox, xbemu::DESKTOP),
+    ]
+}
 
 /// What the desktop knows the front end by: its id, its icon and its desktop entry.
 pub const DESKTOP: forge_app::desktop::App = forge_app::desktop::App {
@@ -100,10 +121,21 @@ pub fn system(folder: &str) -> Option<usize> {
 /// The version of the front end, and of each core in it.
 pub fn versions() -> Vec<String> {
     let mut all = vec![format!("emuforge front end {}", env!("CARGO_PKG_VERSION"))];
-    for system in &SYSTEMS {
-        let emulator = (system.core)().emulator;
-        let commit = emulator.commit.filter(|c| !c.is_empty()).map(|c| format!(" ({c})"));
-        all.push(format!("{} {}{}", emulator.name, emulator.version, commit.unwrap_or_default()));
+    for system in SYSTEMS.iter() {
+        for player in &system.cores {
+            let Player::Linked(core) = player else {
+                all.push(format!("{} (libretro, {})", player.name(), system.folder));
+                continue;
+            };
+            let emulator = core().emulator;
+            let commit = emulator.commit.filter(|c| !c.is_empty()).map(|c| format!(" ({c})"));
+            all.push(format!(
+                "{} {}{}",
+                emulator.name,
+                emulator.version,
+                commit.unwrap_or_default()
+            ));
+        }
     }
     all
 }
@@ -146,7 +178,7 @@ mod android {
             log::info!(target: "app", "{line}");
         }
         let home = activity.home().to_owned();
-        for system in &SYSTEMS {
+        for system in SYSTEMS.iter() {
             let _ = std::fs::create_dir_all(home.join("games").join(system.folder));
         }
         let settings = Settings::read(&home);

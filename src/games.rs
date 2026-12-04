@@ -11,8 +11,8 @@ use forge_app::standalone::{Core, Opens};
 use crate::identify::Kind;
 use crate::places::Item;
 
-/// A system: its folder under `games` on Android, what the list calls it, its core, and how its
-/// games are known.
+/// A system: its folder under `games`, what the list calls it, the cores that play it, and how
+/// its games are known.
 pub struct System {
     /// The folder of its games, under `games`, and its name in settings.
     pub folder: &'static str,
@@ -20,13 +20,123 @@ pub struct System {
     pub label: &'static str,
     /// Its whole name.
     pub name: &'static str,
-    /// The core that runs its games. A core can make itself when the app starts (n64emu lists
-    /// the GPUs for its settings), so it is asked for.
-    pub core: fn() -> Core,
+    /// **The cores that play its games:** ours, linked in, first, and then libretro cores from the
+    /// player's folder of cores (desktop only). The first is the default.
+    pub cores: Vec<Player>,
     /// How its games are known.
     pub kind: Kind,
     /// What the desktop knows its emulator by: its name and its icon, which the home screen shows.
     pub desktop: forge_app::desktop::App,
+}
+
+/// A core that plays a system's games.
+#[derive(Clone, Copy, Debug)]
+pub enum Player {
+    /// One of ours, linked into the app. A core can make itself when the app starts (n64emu
+    /// lists the GPUs for its settings), so it is asked for.
+    Linked(fn() -> Core),
+    /// A libretro core from the player's folder of cores, loaded when a game is played.
+    #[cfg(not(target_os = "android"))]
+    Libretro(&'static crate::libretro::Loadable),
+}
+
+impl Player {
+    /// Its name: the emulator's, or the libretro core's library's (`snes9x_libretro`).
+    pub fn name(&self) -> String {
+        match self {
+            Self::Linked(core) => core().emulator.name.to_owned(),
+            #[cfg(not(target_os = "android"))]
+            Self::Libretro(loadable) => format!("{}_libretro", loadable.found.name()),
+        }
+    }
+
+    /// The ends of the names of the files that it plays.
+    pub fn kinds(&self) -> Vec<&'static str> {
+        match self {
+            Self::Linked(core) => kinds(core()),
+            #[cfg(not(target_os = "android"))]
+            Self::Libretro(loadable) => loadable.kinds.clone(),
+        }
+    }
+
+    /// The core, as forge-app plays it. A libretro core is loaded the first time, to ask it
+    /// what it is.
+    ///
+    /// # Errors
+    /// A libretro core cannot be loaded, in words for the player.
+    pub fn core(&self) -> Result<Core, String> {
+        match self {
+            Self::Linked(core) => Ok(core()),
+            #[cfg(not(target_os = "android"))]
+            Self::Libretro(loadable) => loadable.found.core(),
+        }
+    }
+
+    /// What the player is told about it, besides its name, if anything: what a libretro core
+    /// needs.
+    pub fn note(&self) -> Option<String> {
+        match self {
+            Self::Linked(_) => None,
+            #[cfg(not(target_os = "android"))]
+            Self::Libretro(loadable) => loadable.note(),
+        }
+    }
+}
+
+impl Player {
+    /// Where it keeps its data, when that is not where its own app keeps it: a libretro core's
+    /// is in the front end's data folder.
+    pub fn data_dir(&self) -> Option<std::path::PathBuf> {
+        match self {
+            Self::Linked(_) => None,
+            #[cfg(not(target_os = "android"))]
+            Self::Libretro(_) => crate::libretro::data_of(&self.name()),
+        }
+    }
+}
+
+/// **The core that plays a game:** the one chosen for it or for its system, or else the first of
+/// the system's cores that plays its kind of file, ours first.
+pub fn player_for(system: usize, game: &Path) -> Player {
+    let system = &crate::SYSTEMS[system];
+    #[cfg(not(target_os = "android"))]
+    if let Some(name) = crate::libretro::choices().of(system.folder, game)
+        && let Some(player) = system.cores.iter().find(|core| core.name() == name)
+    {
+        return *player;
+    }
+    let end = game.extension().unwrap_or_default();
+    let plays = |core: &&Player| core.kinds().iter().any(|kind| end.eq_ignore_ascii_case(kind));
+    *system.cores.iter().find(plays).unwrap_or(&system.cores[0])
+}
+
+/// **Chooses a core** for a game, or for all of its system's games (and then none for the game
+/// itself). It is kept. On Android there is only one core for each system.
+pub fn choose(system: usize, game: &Path, core: Option<&str>, for_system: bool) {
+    #[cfg(not(target_os = "android"))]
+    crate::libretro::change(|choices| {
+        if for_system {
+            choices.choose_system(crate::SYSTEMS[system].folder, core);
+            choices.choose_game(game, None);
+        } else {
+            choices.choose_game(game, core);
+        }
+    });
+    #[cfg(target_os = "android")]
+    let _ = (system, game, core, for_system);
+}
+
+impl System {
+    /// The ends of the names of the files that its cores play.
+    pub fn kinds(&self) -> Vec<&'static str> {
+        let mut all: Vec<&'static str> = Vec::new();
+        for kind in self.cores.iter().flat_map(Player::kinds) {
+            if !all.iter().any(|k| k.eq_ignore_ascii_case(kind)) {
+                all.push(kind);
+            }
+        }
+        all
+    }
 }
 
 /// The ends of the names of the files that a core opens.

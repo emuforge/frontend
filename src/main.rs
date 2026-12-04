@@ -5,12 +5,15 @@ use std::process::ExitCode;
 
 #[cfg(not(target_os = "android"))]
 const USAGE: &str = "\
-usage: emuforge [--folder SYSTEM=FOLDER]... [--fullscreen] [--data-dir FOLDER] [--control]
+usage: emuforge [--folder SYSTEM=FOLDER]... [--libretro FOLDER] [--fullscreen] [--data-dir FOLDER] [--control]
        emuforge --play SYSTEM GAME [the core's options]...
 
 The home screen: every game in the folders of each system, and each one runs in its core.
 
   --folder SYSTEM=FOLDER  adds a folder of a system's games, which is kept (settings.txt)
+  --libretro FOLDER       a folder of libretro cores (*_libretro.so, each with its .info), which
+                          is kept: each core plays its system's games too, or is a system of its
+                          own. X on a game chooses its core. Nothing is downloaded
   --fullscreen            starts in fullscreen (F11 or Alt+Enter change it, and it is kept)
   --data-dir FOLDER       where the library and settings.txt are kept
   --control               lets programs control each game through a Unix socket, as the
@@ -20,7 +23,7 @@ The home screen: every game in the folders of each system, and each one runs in 
                           show it (in ~/.local/share)
   --version               says the version of the front end and of each core
 
-Systems: nes, snes, md (Mega Drive, Mega CD and 32X), n64, xbox.
+Systems: nes, snes, md (Mega Drive, Mega CD and 32X), n64, xbox, and those of libretro cores.
 On the home screen: arrows or W A S D move, Enter plays, C chooses a version, Ctrl+F or / searches,
 Tab changes the view, 1 and 2 go through the systems, Page Up and Page Down go a page, Space opens
 the settings (the folders of games, the view, the usual version's region, fullscreen and online
@@ -46,19 +49,40 @@ fn main() -> ExitCode {
 
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     if args.first().is_some_and(|arg| arg == "--play") {
-        // A game's window is the emulator's own, with its icon.
+        // The libretro cores of the settings play too.
+        if let Some(data) = forge_app::files::default_data_dir("emuforge") {
+            frontend::libretro::start(&data, Settings::read(&data).libretro.as_deref());
+        }
         let Some(at) = args.get(1).and_then(|s| system(&s.to_string_lossy())) else {
-            eprintln!("emuforge: --play needs a system: nes, snes, md, n64 or xbox");
+            eprintln!(
+                "emuforge: --play needs a system: nes, snes, md, n64, xbox or a libretro core's"
+            );
             return ExitCode::from(2);
         };
+        let game = args.get(2).map(PathBuf::from).unwrap_or_default();
+        let player = frontend::games::player_for(at, &game);
+        let core = match player.core() {
+            Ok(core) => core,
+            Err(e) => {
+                eprintln!("emuforge: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
+        // A game's window is the emulator's own, with its icon.
         forge_app::desktop::set(SYSTEMS[at].desktop);
-        return forge_app::standalone::main_core((SYSTEMS[at].core)(), args[2..].to_vec());
+        let mut rest = args[2..].to_vec();
+        let given = rest.iter().any(|a| a.to_string_lossy().starts_with("--data-dir"));
+        if let (Some(data), false) = (player.data_dir(), given) {
+            rest.extend(["--data-dir".into(), data.into()]);
+        }
+        return forge_app::standalone::main_core(core, rest);
     }
     forge_app::desktop::set(frontend::DESKTOP);
     let mut fullscreen = false;
     let mut control = false;
     let mut data = forge_app::files::default_data_dir("emuforge");
     let mut added = Vec::new();
+    let mut libretro = None;
     let mut args = args.into_iter().map(|a| a.to_string_lossy().into_owned());
     while let Some(arg) = args.next() {
         let (name, value) = match arg.split_once('=') {
@@ -103,11 +127,14 @@ fn main() -> ExitCode {
                     eprintln!("emuforge: --folder needs SYSTEM=FOLDER\n\n{USAGE}");
                     return ExitCode::from(2);
                 };
-                let Some(at) = system(&name) else {
-                    eprintln!("emuforge: {name} is not a system\n\n{USAGE}");
+                added.push((name, folder));
+            }
+            "--libretro" => {
+                let Some(folder) = value() else {
+                    eprintln!("emuforge: --libretro needs a FOLDER\n\n{USAGE}");
                     return ExitCode::from(2);
                 };
-                added.push((at, folder));
+                libretro = Some(PathBuf::from(folder));
             }
             _ => {
                 eprintln!("emuforge: {arg}: not an option\n\n{USAGE}");
@@ -122,7 +149,18 @@ fn main() -> ExitCode {
     };
     let mut settings = Settings::read(&data);
     let mut new = false;
-    for (at, folder) in added {
+    if let Some(folder) = libretro {
+        let folder = std::fs::canonicalize(&folder).unwrap_or(folder);
+        new |= settings.libretro.as_ref() != Some(&folder);
+        settings.libretro = Some(folder);
+    }
+    // The systems are known once the libretro cores are: a folder can be for one of theirs.
+    frontend::libretro::start(&data, settings.libretro.as_deref());
+    for (name, folder) in added {
+        let Some(at) = system(&name) else {
+            eprintln!("emuforge: {name} is not a system\n\n{USAGE}");
+            return ExitCode::from(2);
+        };
         let folder = std::fs::canonicalize(&folder).unwrap_or(folder);
         new |= settings.add_folder(SYSTEMS[at].folder, Place::Path(folder));
     }
