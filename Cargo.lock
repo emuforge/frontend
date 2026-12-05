@@ -316,13 +316,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "chip-ym2413"
-version = "0.1.0"
-dependencies = [
- "forge-state",
-]
-
-[[package]]
 name = "claxon"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -863,6 +856,11 @@ name = "forge-menu"
 version = "0.1.0"
 
 [[package]]
+name = "forge-opll-patches"
+version = "0.1.0"
+source = "git+https://github.com/emuforge/forge?rev=4ec8efed0c42560b8d0d3660bf811c01cdf6ef66#4ec8efed0c42560b8d0d3660bf811c01cdf6ef66"
+
+[[package]]
 name = "forge-pulse"
 version = "0.1.0"
 dependencies = [
@@ -884,6 +882,14 @@ version = "0.1.0"
 [[package]]
 name = "forge-tms9918"
 version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
+name = "forge-ym2413"
+version = "0.1.0"
+source = "git+https://github.com/emuforge/forge?rev=4ec8efed0c42560b8d0d3660bf811c01cdf6ef66#4ec8efed0c42560b8d0d3660bf811c01cdf6ef66"
 dependencies = [
  "forge-state",
 ]
@@ -1713,11 +1719,11 @@ name = "msemu-core"
 version = "0.1.0"
 dependencies = [
  "chip-sms-vdp",
- "chip-ym2413",
+ "forge-opll-patches",
  "forge-sn76489",
  "forge-state",
+ "forge-ym2413",
  "forge-z80",
- "opll-patches",
  "sha1_smol",
 ]
 
@@ -1845,7 +1851,9 @@ name = "nesemu"
 version = "0.1.0"
 dependencies = [
  "forge-app",
+ "log",
  "nesemu-core",
+ "nesemu-palettes",
 ]
 
 [[package]]
@@ -1854,6 +1862,10 @@ version = "0.1.0"
 dependencies = [
  "forge-state",
 ]
+
+[[package]]
+name = "nesemu-palettes"
+version = "0.1.0"
 
 [[package]]
 name = "nix"
@@ -2236,10 +2248,6 @@ name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
-
-[[package]]
-name = "opll-patches"
-version = "0.1.0"
 
 [[package]]
 name = "orbclient"
@@ -3781,6 +3789,7 @@ dependencies = [
 name = "xb-core"
 version = "0.1.0"
 dependencies = [
+ "jiff",
  "libc",
  "log",
  "lz4_flex",

@@ -27,7 +27,7 @@ path = "src/main.rs"
 # The cores, each at the emulator's commit that `cores` pins, checked out beside this repository
 # (tools/checkout.sh). Their apps are libraries; without their `activity` feature they have no
 # `android_main`, so that five of them link into one app.
-nesemu = { path = "../nesemu/apps/nesemu", default-features = false }
+nesemu = { path = "../nesemu/apps/nesemu", default-features = false, features = ["palettes"] }
 snesemu = { path = "../snesemu/apps/snesemu", default-features = false }
 mdemu = { path = "../mdemu/apps/mdemu", default-features = false }
 n64emu = { path = "../n64emu/apps/n64emu", default-features = false }
@@ -64,14 +64,14 @@ png = "0.18"
 zune-jpeg = "0.4"
 image-webp = "0.2"
 # MPL-2.0. The app, and its list. Every core is built against this one forge (the [patch] below).
-forge-app = { git = "https://github.com/emuforge/forge", rev = "fb2cf8ad26cffc1c403ca5fabe59fdf64488bf82" }
-forge-menu = { git = "https://github.com/emuforge/forge", rev = "fb2cf8ad26cffc1c403ca5fabe59fdf64488bf82" }
-forge-disc = { git = "https://github.com/emuforge/forge", rev = "fb2cf8ad26cffc1c403ca5fabe59fdf64488bf82" }
+forge-app = { git = "https://github.com/emuforge/forge", rev = "3cc0b65727ac2e687c65242178a5e1cbdac69721" }
+forge-menu = { git = "https://github.com/emuforge/forge", rev = "3cc0b65727ac2e687c65242178a5e1cbdac69721" }
+forge-disc = { git = "https://github.com/emuforge/forge", rev = "3cc0b65727ac2e687c65242178a5e1cbdac69721" }
 
 # MPL-2.0. libretro cores from the player's folder, on the desktop: Android and iOS do not run code
 # that was loaded from storage (src/libretro.rs).
 [target.'cfg(not(target_os = "android"))'.dependencies]
-forge-libretro = { git = "https://github.com/emuforge/forge", rev = "fb2cf8ad26cffc1c403ca5fabe59fdf64488bf82" }
+forge-libretro = { git = "https://github.com/emuforge/forge", rev = "3cc0b65727ac2e687c65242178a5e1cbdac69721" }
 
 [dev-dependencies]
 tempfile = "3"
