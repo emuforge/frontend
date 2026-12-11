@@ -1,20 +1,22 @@
-//! **The front end's screen**: the home screen ([`Home`]), and the settings over it
-//! ([`crate::setup`]) when the player opens them (Start, or the settings button). A change of a
-//! setting is applied at once and kept ([`Settings`]): the folders are looked in again, the view
-//! and the order of regions change, and the window goes to fullscreen or back.
+//! **The front end's screen**: the home screen ([`Home`]), and the categorized settings over it
+//! ([`crate::setup`]) when the player opens them. Changes apply immediately and persist to
+//! [`Settings`] (and `credentials.toml` for IGDB auth).
 
 use std::path::PathBuf;
 use std::time::Instant;
 
-use forge_app::shell::{Button, Ended, Flow, Game, GameMenu, PickedFolder, Point, View};
+use forge_app::shell::{
+    Button, Ended, Flow, Game, GameMenu, InputSource, PadSnapshot, PickedFolder, Point, View,
+};
 use forge_app::standalone::Waker;
 
+use crate::controllers::ControlUiMode;
 use crate::draw::{Canvas, Text};
 use crate::home::Home;
+use crate::meta::{Meta, creds::Credentials};
 use crate::settings::{Place, Settings};
-use crate::setup::{Effect, Facts, Part, Setup};
+use crate::setup::{Category, Effect, Facts, Part, Setup};
 use crate::setup_view::{Hit, SetupView};
-use crate::theme::THEME;
 use crate::{SYSTEMS, places};
 
 /// The home screen, and the settings.
@@ -23,28 +25,26 @@ pub struct Front {
     pub home: Home,
     /// The settings, as they are kept.
     pub settings: Settings,
-    /// The data folder, where the settings are kept.
     data: PathBuf,
-    /// Whether it runs on Android: folders come from the system's picker, and Back closes pages.
     android: bool,
-    /// The settings screen, while it is open.
     setup: Option<Setup>,
     view: SetupView,
     text: Text,
     changed: bool,
-    /// Fullscreen, or not, to ask the window for.
     fullscreen: Option<bool>,
-    /// The system that a folder is to be picked for, until the picker is opened.
     pick: Option<usize>,
-    /// The system that the picker is open for.
     picking: Option<usize>,
+    last_input: InputSource,
 }
 
 impl Front {
-    /// The screen, with the settings of the data folder `data` applied to the home screen.
+    /// Creates the combined view with persisted settings applied to the home screen.
     pub fn new(mut home: Home, settings: Settings, data: PathBuf, android: bool) -> Self {
         home.set_layout(settings.view);
+        home.set_scheme(settings.scheme);
+        home.set_provider(settings.provider);
         home.set_regions(settings.regions.clone());
+        home.is_fullscreen = settings.fullscreen;
         Self {
             home,
             settings,
@@ -57,10 +57,10 @@ impl Front {
             fullscreen: None,
             pick: None,
             picking: None,
+            last_input: InputSource::MouseKeyboard,
         }
     }
 
-    /// What the settings screen knows: how many games each folder has, now.
     fn facts(&self) -> Facts {
         let folders = places::folders(&self.settings, &self.data);
         let games = &self.home.library.games;
@@ -72,17 +72,45 @@ impl Front {
                 (root.clone(), count.count())
             })
             .collect();
-        Facts { data: self.data.clone(), android: self.android, counts }
+        let mut owned_systems: Vec<usize> = games.iter().map(|g| g.system).collect();
+        owned_systems.sort_unstable();
+        owned_systems.dedup();
+        let regvault_today = self.home.meta.as_ref().map_or(0, Meta::regvault_today);
+        let regvault_limit = self.home.meta.as_ref().map_or(1000, Meta::regvault_limit);
+        Facts {
+            data: self.data.clone(),
+            android: self.android,
+            counts,
+            owned_systems,
+            regvault_today,
+            regvault_limit,
+        }
     }
 
-    fn open_settings(&mut self) {
+    fn open_settings(&mut self, category: Option<Category>) {
         self.home.wants_settings = false;
-        self.setup = Some(Setup::new(self.facts()));
+        self.home.wants_meta_settings = false;
+        self.home.wants_add_rom_folder = false;
+        let mode = match self.last_input {
+            InputSource::Gamepad => ControlUiMode::Gamepad,
+            InputSource::MouseKeyboard => ControlUiMode::Gui,
+        };
+        let mut setup = Setup::with_mode(self.facts(), mode);
+        if let Some(cat) = category {
+            setup.set_category(cat, &self.settings);
+        }
+        self.setup = Some(setup);
         self.view = SetupView::default();
         self.changed = true;
     }
 
-    /// Keeps the settings, or says why it cannot.
+    fn open_add_rom_root(&mut self) {
+        self.open_settings(Some(Category::Library));
+        if let Some(setup) = &mut self.setup {
+            setup.open_browse_root();
+        }
+    }
+
     fn keep(&mut self) {
         if let Err(e) = self.settings.write(&self.data) {
             let why = format!("The settings cannot be kept: {e}");
@@ -93,7 +121,6 @@ impl Front {
         }
     }
 
-    /// **Does what a change of the settings asks for**, at once, and keeps them.
     fn apply(&mut self, effect: Effect) {
         self.changed = true;
         match effect {
@@ -115,18 +142,63 @@ impl Front {
                 }
             }
             Effect::View => self.home.set_layout(self.settings.view),
+            Effect::Scheme => self.home.set_scheme(self.settings.scheme),
             Effect::Regions => self.home.set_regions(self.settings.regions.clone()),
-            Effect::Fullscreen => self.fullscreen = Some(self.settings.fullscreen),
+            Effect::Fullscreen => {
+                self.home.is_fullscreen = self.settings.fullscreen;
+                self.fullscreen = Some(self.settings.fullscreen);
+            }
             Effect::Online => self.home.set_online(self.settings.online),
+            Effect::Provider => self.home.set_provider(self.settings.provider),
+            Effect::Ports => {}
+            Effect::SaveCredentials => {
+                if let Some(setup) = &self.setup {
+                    let mut creds = Credentials::read(&self.data);
+                    creds.igdb_client_id = setup.igdb_client_id.trim().to_owned();
+                    creds.igdb_client_secret = setup.igdb_client_secret.trim().to_owned();
+                    let _ = creds.write(&self.data);
+                    if let Some(meta) = &self.home.meta {
+                        meta.reload_credentials();
+                    }
+                }
+                return;
+            }
+            Effect::TestIgdb { client_id, client_secret } => {
+                if let Some(meta) = &mut self.home.meta {
+                    meta.test_igdb(client_id, client_secret);
+                } else if let Some(setup) = &mut self.setup {
+                    setup.apply_igdb_test(Err("Metadata worker is not active".into()));
+                }
+                return;
+            }
+            Effect::ScrapeSystem(sys) => {
+                self.home.scrape_system(sys, true);
+                self.setup = None;
+                return;
+            }
         }
         self.keep();
     }
 
-    /// After the home screen was told something: the settings that it asked for, and a view
-    /// that the player changed, which is kept.
     fn after_home(&mut self, flow: Flow) -> Flow {
-        if self.home.wants_settings {
-            self.open_settings();
+        if self.home.wants_fullscreen {
+            self.home.wants_fullscreen = false;
+            self.settings.fullscreen = !self.settings.fullscreen;
+            self.home.is_fullscreen = self.settings.fullscreen;
+            self.fullscreen = Some(self.settings.fullscreen);
+            self.keep();
+        }
+        if self.home.wants_rescan {
+            self.home.wants_rescan = false;
+            let folders = places::folders(&self.settings, &self.data);
+            self.home.rescan(&folders);
+            self.home.say("Rescanned ROM folders");
+        }
+        if self.home.wants_add_rom_folder {
+            self.open_add_rom_root();
+        } else if self.home.wants_settings {
+            let cat = self.home.wants_meta_settings.then_some(Category::Metadata);
+            self.open_settings(cat);
         }
         if self.home.layout() != self.settings.view {
             self.settings.view = self.home.layout();
@@ -147,10 +219,11 @@ impl View for Front {
 
     fn draw(&mut self, rgba: &mut [u8], size: (u32, u32)) {
         self.changed = false;
+        let theme = self.settings.scheme.theme();
         match &self.setup {
             Some(setup) => {
                 let mut canvas = Canvas::new(rgba, size);
-                self.view.draw(&mut canvas, &mut self.text, THEME, setup, &self.settings);
+                self.view.draw(&mut canvas, &mut self.text, theme, setup, &self.settings);
             }
             None => self.home.draw(rgba, size),
         }
@@ -161,7 +234,14 @@ impl View for Front {
             let flow = self.home.press(button);
             return self.after_home(flow);
         };
+        let was_sidebar = setup.sidebar_focus;
         let effect = setup.press(button, &mut self.settings);
+        if was_sidebar && !setup.sidebar_focus && setup.category == Category::Controllers {
+            setup.controller_editor.mode = match self.last_input {
+                InputSource::Gamepad => ControlUiMode::Gamepad,
+                InputSource::MouseKeyboard => ControlUiMode::Gui,
+            };
+        }
         self.view.follow();
         self.apply(effect);
         Flow::Stay
@@ -175,6 +255,14 @@ impl View for Front {
         let Some(hit) = self.view.hit((at.0 as f32, at.1 as f32)) else { return Flow::Stay };
         let settings = &mut self.settings;
         let effect = match hit {
+            Hit::Category(cat) => {
+                setup.set_category(cat, settings);
+                if cat == Category::Controllers {
+                    setup.sidebar_focus = false;
+                    setup.controller_editor.mode = ControlUiMode::Gui;
+                }
+                Effect::None
+            }
             Hit::Row(row, part) => setup.point(row, part, settings),
             Hit::Back => setup.back_button(settings),
             Hit::Use => setup.browser_button(false, settings),
@@ -182,6 +270,32 @@ impl View for Front {
             Hit::Answer(yes) => setup.answer(yes, settings),
             Hit::Outside => setup.answer(false, settings),
             Hit::Panel => Effect::None,
+            Hit::IgdbField(f) => {
+                setup.igdb_focus = Some(f);
+                Effect::None
+            }
+            Hit::IgdbPaste(f) => {
+                if let Some(clip) = forge_app::shell::read_clipboard() {
+                    setup.paste_igdb(f, &clip);
+                } else {
+                    setup.said = Some("Clipboard is empty or unavailable".into());
+                }
+                Effect::None
+            }
+            Hit::IgdbReveal => {
+                setup.show_secret = !setup.show_secret;
+                Effect::None
+            }
+            Hit::IgdbTest => setup.trigger_igdb_test(),
+            Hit::Ctrl(ch) => setup.apply_ctrl_hit(ch, how == Point::RightClick, settings),
+            Hit::PickLayout(layout) => {
+                settings.view = layout;
+                Effect::View
+            }
+            Hit::PickScheme(scheme) => {
+                settings.scheme = scheme;
+                Effect::Scheme
+            }
         };
         if !matches!(hit, Hit::Row(_, Part::Row)) {
             self.view.follow();
@@ -203,9 +317,13 @@ impl View for Front {
     fn woken(&mut self) -> Flow {
         let flow = self.home.woken();
         if self.setup.is_some() {
+            let igdb_res = self.home.meta.as_mut().and_then(Meta::take_igdb_test);
             let facts = self.facts();
             if let Some(setup) = &mut self.setup {
                 setup.facts = facts;
+                if let Some(res) = igdb_res {
+                    setup.apply_igdb_test(res);
+                }
             }
             self.changed = true;
         }
@@ -217,7 +335,6 @@ impl View for Front {
     }
 
     fn close(&mut self) -> Flow {
-        // Android's Back goes back a page; the desktop's close button closes the app.
         if self.android
             && let Some(setup) = &mut self.setup
         {
@@ -275,6 +392,7 @@ impl View for Front {
     }
 
     fn fullscreen_changed(&mut self, on: bool) {
+        self.home.is_fullscreen = on;
         if self.settings.fullscreen != on {
             self.settings.fullscreen = on;
             self.keep();
@@ -294,41 +412,88 @@ impl View for Front {
         let effect = setup.add(system, Place::Tree(folder.tree), &mut self.settings);
         self.apply(effect);
     }
+
+    fn wants_pads(&self) -> bool {
+        self.setup
+            .as_ref()
+            .is_some_and(|s| s.category == Category::Controllers || s.capturing_input())
+    }
+
+    fn pads(&mut self, pads: &[PadSnapshot]) {
+        if let Some(setup) = &mut self.setup {
+            if setup.live_pads != pads {
+                setup.live_pads = pads.to_vec();
+                self.changed = true;
+            }
+            if setup.tick_pad_capture(Instant::now()) {
+                self.changed = true;
+            }
+        }
+    }
+
+    fn lock_gamepad_nav(&self) -> bool {
+        self.setup.as_ref().is_some_and(|s| {
+            s.category == Category::Controllers
+                && !s.sidebar_focus
+                && s.controller_editor.mode == ControlUiMode::Gui
+        })
+    }
+
+    fn capturing_input(&self) -> bool {
+        self.setup.as_ref().is_some_and(Setup::capturing_input)
+    }
+
+    fn captured_key(&mut self, key_name: &str) -> Flow {
+        if let Some(setup) = &mut self.setup {
+            setup.captured_key(key_name);
+            self.changed = true;
+        }
+        Flow::Stay
+    }
+
+    fn captured_pad(&mut self, pad_name: &str) -> Flow {
+        if let Some(setup) = &mut self.setup {
+            setup.captured_pad(pad_name);
+            self.changed = true;
+        }
+        Flow::Stay
+    }
+
+    fn input_source(&mut self, source: InputSource) {
+        self.last_input = source;
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::home::Layout;
     use crate::library::Library;
 
     #[test]
     fn a_folder_added_in_the_settings_is_listed_at_once_and_kept() {
         let data = tempfile::tempdir().expect("a folder");
-        let games = tempfile::tempdir().expect("a folder");
+        let root = tempfile::tempdir().expect("a root");
+        let nes_dir = root.path().join("nes");
+        std::fs::create_dir_all(&nes_dir).expect("nes dir");
         let mut file = b"NES\x1a".to_vec();
         file.resize(16 + 64, 3);
-        std::fs::write(games.path().join("Some Game (Japan).nes"), &file).expect("a game");
+        std::fs::write(nes_dir.join("Some Game (Japan).nes"), &file).expect("a game");
         let settings = Settings::read(data.path());
         let library =
             Library::in_memory(&places::folders(&settings, data.path())).expect("a library");
         let home = Home::new(library, Vec::new(), false, None);
         let mut front = Front::new(home, settings, data.path().to_owned(), false);
         assert!(front.home.library.games.is_empty());
-        front.press(Button::Start);
-        assert!(front.setup.is_some(), "Start opens the settings");
-        // The NES's folders, and a folder of its games, as the browser would choose it.
+        // Pressing A on empty landing opens the Root ROM folder browser directly
+        front.press(Button::South);
+        assert!(front.setup.is_some(), "South on empty landing opens Add ROM Folder");
         let setup = front.setup.as_mut().expect("open");
-        setup.press(Button::South, &mut front.settings);
-        let effect = setup.add(0, Place::Path(games.path().to_owned()), &mut front.settings);
+        let effect = setup.add_rom_root(Place::Path(root.path().to_owned()), &mut front.settings);
         front.apply(effect);
-        assert_eq!(front.home.library.games.len(), 1, "listed without a restart");
+        assert_eq!(front.home.library.games.len(), 1, "auto-discovered NES game without restart");
         let kept = Settings::read(data.path());
-        assert_eq!(kept.folders_of("nes"), [&Place::Path(games.path().to_owned())]);
-        // Select on the games is kept as the view.
+        assert_eq!(kept.rom_roots, [Place::Path(root.path().to_owned())]);
         front.press(Button::Start);
-        assert!(front.setup.is_none(), "Start closes them");
-        front.press(Button::Select);
-        assert_eq!(Settings::read(data.path()).view, Layout::Tiles);
+        assert!(front.setup.is_none(), "Start closes settings");
     }
 }

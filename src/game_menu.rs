@@ -416,8 +416,8 @@ impl InGame {
         if count == 0 {
             return;
         }
-        let at = self.chosen as isize + by;
-        self.chosen = at.clamp(0, count as isize - 1) as usize;
+        // Pac-Man infinity wrap-around so Up from top goes to bottom and Down from bottom goes to top.
+        self.chosen = (self.chosen as isize + by).rem_euclid(count as isize) as usize;
     }
 }
 

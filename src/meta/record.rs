@@ -197,6 +197,9 @@ pub struct Sourced<T> {
 /// apart from how it is drawn.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Facts {
+    /// A custom or provider-supplied display title (only overrides the list/file name when the
+    /// player edited it).
+    pub title: Option<Sourced<String>>,
     /// A description, as plain text.
     pub description: Option<Sourced<String>>,
     /// The year it came out.
@@ -257,6 +260,7 @@ pub fn join(records: &[Record]) -> Facts {
         .flatten();
     let hub = records.iter().find(|r| r.stage.is_some() || r.docs.is_some());
     Facts {
+        title: pick(&sorted, |r| r.titles.get("en").cloned()),
         description: pick(&sorted, |r| r.descriptions.get("en").cloned()),
         year: pick(&sorted, |r| r.year),
         developer: pick(&sorted, |r| r.developer.clone()),
@@ -273,6 +277,44 @@ pub fn join(records: &[Record]) -> Facts {
             .find_map(|r| r.group.as_ref().map(|g| format!("{}:{g}", r.provider))),
         matched: sorted.iter().map(|r| (r.provider.clone(), r.how)).collect(),
     }
+}
+
+/// One search result candidate returned by a provider for interactive re-search.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Candidate {
+    /// The provider name (`regvault` or `igdb`).
+    pub provider: String,
+    /// Provider-side unique key or ID.
+    pub key: String,
+    /// Provider-side system slug (used by REG-Vault to fetch the full record).
+    pub system_key: String,
+    /// Display title.
+    pub title: String,
+    /// Release year, when known.
+    pub year: Option<u16>,
+    /// Secondary line (developer / publisher / region / platform summary).
+    pub subtitle: String,
+    /// Full record if already returned by the search endpoint (e.g. IGDB).
+    pub record: Option<Record>,
+}
+
+/// Editable fields written to the `meta_player` table (always wins over every provider).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PlayerEdit {
+    /// Display title.
+    pub title: String,
+    /// Release year (decimal digits, or empty).
+    pub year: String,
+    /// Developer name.
+    pub developer: String,
+    /// Publisher name.
+    pub publisher: String,
+    /// Comma-separated genres.
+    pub genres: String,
+    /// Max players (decimal digits, or empty).
+    pub players: String,
+    /// Plain-text description.
+    pub description: String,
 }
 
 #[cfg(test)]

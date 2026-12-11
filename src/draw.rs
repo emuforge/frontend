@@ -271,6 +271,55 @@ impl Canvas<'_> {
             }
         }
     }
+
+    /// Fills an anti-aliased circle centred at `(cx, cy)` with radius `r`.
+    pub fn circle(&mut self, (cx, cy): (f32, f32), r: f32, color: Rgba) {
+        if r <= 0.0 {
+            return;
+        }
+        let (cx0, cy0, cx1, cy1) = self.clip;
+        let x0 = ((cx - r - 1.0).floor() as i32).max(cx0);
+        let y0 = ((cy - r - 1.0).floor() as i32).max(cy0);
+        let x1 = ((cx + r + 1.0).ceil() as i32).min(cx1);
+        let y1 = ((cy + r + 1.0).ceil() as i32).min(cy1);
+        for y in y0..y1 {
+            let dy = y as f32 + 0.5 - cy;
+            for x in x0..x1 {
+                let dx = x as f32 + 0.5 - cx;
+                let dist = dx.hypot(dy);
+                let cover = (r + 0.5 - dist).clamp(0.0, 1.0);
+                if cover > 0.0 {
+                    self.blend(x, y, color, cover);
+                }
+            }
+        }
+    }
+
+    /// Draws an anti-aliased circular outline centred at `(cx, cy)` with radius `r` and width
+    /// `thickness`.
+    pub fn ring(&mut self, (cx, cy): (f32, f32), r: f32, thickness: f32, color: Rgba) {
+        if r <= 0.0 || thickness <= 0.0 {
+            return;
+        }
+        let half = thickness * 0.5;
+        let (cx0, cy0, cx1, cy1) = self.clip;
+        let outer = r + half + 1.0;
+        let x0 = ((cx - outer).floor() as i32).max(cx0);
+        let y0 = ((cy - outer).floor() as i32).max(cy0);
+        let x1 = ((cx + outer).ceil() as i32).min(cx1);
+        let y1 = ((cy + outer).ceil() as i32).min(cy1);
+        for y in y0..y1 {
+            let dy = y as f32 + 0.5 - cy;
+            for x in x0..x1 {
+                let dx = x as f32 + 0.5 - cx;
+                let dist = (dx.hypot(dy) - r).abs();
+                let cover = (half + 0.5 - dist).clamp(0.0, 1.0);
+                if cover > 0.0 {
+                    self.blend(x, y, color, cover);
+                }
+            }
+        }
+    }
 }
 
 /// A glyph, made once for its size.
@@ -281,19 +330,26 @@ struct Glyph {
     cover: Vec<u8>,
 }
 
-/// The two faces of the font.
+/// The faces of the built-in fonts: Noto Sans text, Phosphor UI icons, and PromptFont controller
+/// and keyboard prompt glyphs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Face {
-    /// Regular.
+    /// Noto Sans Regular.
     Regular,
-    /// Bold.
+    /// Noto Sans Bold.
     Bold,
+    /// Phosphor Icons Regular (MIT).
+    Icons,
+    /// PromptFont gamepad/keyboard/mouse glyphs (SIL OFL 1.1).
+    Prompts,
 }
 
 /// Text: its fonts, and the glyphs made so far.
 pub struct Text {
     regular: FontRef<'static>,
     bold: FontRef<'static>,
+    icons: FontRef<'static>,
+    prompts: FontRef<'static>,
     glyphs: HashMap<(Face, GlyphId, u32), Option<Glyph>>,
 }
 
@@ -304,12 +360,14 @@ impl Default for Text {
 }
 
 impl Text {
-    /// Noto Sans, as it is built in.
+    /// Built-in fonts: Noto Sans, Phosphor Icons, and PromptFont.
     pub fn new() -> Self {
         let font = |bytes| FontRef::try_from_slice(bytes).expect("the built-in font is a font");
         Self {
             regular: font(include_bytes!("../assets/fonts/NotoSans-Regular.ttf")),
             bold: font(include_bytes!("../assets/fonts/NotoSans-Bold.ttf")),
+            icons: font(include_bytes!("../assets/fonts/Phosphor.ttf")),
+            prompts: font(include_bytes!("../assets/fonts/PromptFont.ttf")),
             glyphs: HashMap::new(),
         }
     }
@@ -318,6 +376,8 @@ impl Text {
         match face {
             Face::Regular => &self.regular,
             Face::Bold => &self.bold,
+            Face::Icons => &self.icons,
+            Face::Prompts => &self.prompts,
         }
     }
 

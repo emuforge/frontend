@@ -167,11 +167,14 @@ pub fn find(folder: &Path, kinds: &[&str]) -> Vec<PathBuf> {
 pub fn find_items(folder: &Path, kinds: &[&str]) -> Vec<Item> {
     let mut found = Vec::new();
     walk(folder, 0, &mut found);
-    let tracks: HashSet<PathBuf> = found.iter().flat_map(|item| tracks(&item.path)).collect();
+    let mut hidden: HashSet<PathBuf> = found.iter().flat_map(|item| tracks(&item.path)).collect();
+    for item in &found {
+        hidden.extend(m3u_discs(&item.path));
+    }
     let mut games: Vec<Item> = found
         .into_iter()
         .filter(|item| {
-            is_kind(&item.path, kinds) && !tracks.contains(&item.path) && !is_bios(&item.path)
+            is_kind(&item.path, kinds) && !hidden.contains(&item.path) && !is_bios(&item.path)
         })
         .collect();
     games.sort_by(|a, b| a.path.cmp(&b.path));
@@ -179,8 +182,20 @@ pub fn find_items(folder: &Path, kinds: &[&str]) -> Vec<Item> {
 }
 
 fn walk(folder: &Path, depth: usize, found: &mut Vec<Item>) {
-    let (folders, files): (Vec<Item>, Vec<Item>) =
-        crate::places::list(folder).into_iter().partition(|item| item.folder);
+    let items = crate::places::list(folder);
+    // ES-DE convention: a subfolder containing `noload.txt` is skipped entirely.
+    if depth > 0
+        && items.iter().any(|item| {
+            !item.folder
+                && item
+                    .path
+                    .file_name()
+                    .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("noload.txt"))
+        })
+    {
+        return;
+    }
+    let (folders, files): (Vec<Item>, Vec<Item>) = items.into_iter().partition(|item| item.folder);
     found.extend(files);
     if depth >= DEPTH {
         return;
@@ -198,6 +213,29 @@ fn is_bios(path: &Path) -> bool {
 fn is_kind(path: &Path, kinds: &[&str]) -> bool {
     let end = path.extension().unwrap_or_default();
     kinds.iter().any(|kind| end.eq_ignore_ascii_case(kind))
+}
+
+/// The disc files referenced by an ES-DE `.m3u` playlist, so individual discs stay hidden.
+fn m3u_discs(path: &Path) -> Vec<PathBuf> {
+    if !is_kind(path, &["m3u"]) {
+        return Vec::new();
+    }
+    let mut text = Vec::new();
+    let read = forge_disc::opened::open(path).and_then(|mut file| {
+        use std::io::Read;
+        file.by_ref().take(1 << 18).read_to_end(&mut text)
+    });
+    if read.is_err() {
+        return Vec::new();
+    }
+    let text = String::from_utf8_lossy(&text);
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    let folder = path.parent().unwrap_or(Path::new(""));
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(|rel| folder.join(rel))
+        .collect()
 }
 
 /// The files that a `.cue` names, beside it; nothing for another file.

@@ -14,8 +14,9 @@
 
 use serde_json::Value;
 
-use super::net::{Answer, Later, REGVAULT};
-use super::record::{Credit, How, Kind, Picture, Record};
+use super::net::{Answer, Later, Net, REGVAULT};
+use super::record::{Candidate, Credit, How, Kind, Picture, Record};
+use super::store::Store;
 use super::{Ask, Found, Game, Provider};
 use crate::SYSTEMS;
 use crate::groups::plain;
@@ -39,20 +40,43 @@ pub struct RegVault;
 
 /// regvault's systems for one of ours: a Mega Drive folder has cartridges of the Mega Drive and
 /// the 32X, and Mega CD discs.
-fn systems(game: &Game) -> Vec<&'static str> {
-    let first = game.first();
-    match SYSTEMS[first.system].folder {
+pub fn systems_for(folder: &str, disc: bool, is_32x: bool, in_list: bool) -> Vec<&'static str> {
+    match folder {
         "nes" => vec!["nes"],
         "snes" => vec!["snes"],
         "n64" => vec!["n64"],
         "xbox" => vec!["xbox"],
-        "md" if first.disc => vec!["segacd"],
-        "md" if game.title().is_some_and(|t| t.name.ends_with("(32X)")) => vec!["sega32x"],
-        // In our lists, and not of the 32X: the Mega Drive's.
-        "md" if game.title().is_some() => vec!["megadrive"],
+        "sg1000" => vec!["sg1000"],
+        "sms" => vec!["mastersystem", "gamegear"],
+        "gb" => vec!["gb", "gbc"],
+        "gba" => vec!["gba"],
+        "ds" | "nds" => vec!["nds"],
+        "pce" => vec!["pcengine"],
+        "ng" | "neogeo" => vec!["neogeo"],
+        "ngp" => vec!["ngpc", "ngp"],
+        "lynx" => vec!["lynx"],
+        "ws" => vec!["wonderswan", "wonderswancolor"],
+        "cv" | "colecovision" => vec!["colecovision"],
+        "a2600" | "atari2600" => vec!["atari2600"],
+        "iv" | "intellivision" => vec!["intellivision"],
+        "od" | "odyssey2" => vec!["odyssey2"],
+        "vex" | "vectrex" => vec!["vectrex"],
+        "md" if disc => vec!["segacd"],
+        "md" if is_32x => vec!["sega32x"],
+        "md" if in_list => vec!["megadrive"],
         "md" => vec!["megadrive", "sega32x"],
         _ => Vec::new(),
     }
+}
+
+fn systems(game: &Game) -> Vec<&'static str> {
+    let first = game.first();
+    systems_for(
+        SYSTEMS[first.system].folder,
+        first.disc,
+        game.title().is_some_and(|t| t.name.ends_with("(32X)")),
+        game.title().is_some(),
+    )
 }
 
 /// The credit that its terms ask for.
@@ -75,7 +99,7 @@ pub fn plain_text(text: &str) -> String {
 }
 
 /// A name without what is in brackets at its end ("Knuckles' Chaotix (32X)").
-fn bare(name: &str) -> &str {
+pub(crate) fn bare(name: &str) -> &str {
     let mut name = name.trim();
     while name.ends_with(')')
         && let Some(open) = name.rfind('(')
@@ -226,6 +250,90 @@ impl RegVault {
             return Ok(None);
         };
         self.by_hash(system, hash, How::Name, ask)
+    }
+
+    /// Interactive search on REG-Vault for the re-search picker.
+    ///
+    /// # Errors
+    /// Returns a human error if offline, rate-limited, or network failed.
+    pub fn search(
+        folder: &str,
+        disc: bool,
+        query: &str,
+        net: &mut Net,
+        store: &Store,
+    ) -> Result<Vec<Candidate>, String> {
+        let words = bare(query).trim();
+        if words.is_empty() {
+            return Ok(Vec::new());
+        }
+        let sys_list = systems_for(folder, disc, false, false);
+        let Some(&system) = sys_list.first() else {
+            return Ok(Vec::new());
+        };
+        let url =
+            format!("{API}/api/v1/browse?system={system}&q={}&page=1&limit=20", encode(words));
+        let body = match net.get(REGVAULT, store, &url, None, MOST_BYTES) {
+            Ok(Answer::Body(body, _)) => body,
+            Ok(_) => return Ok(Vec::new()),
+            Err(Later::Off) => return Err("Online lookups are turned off".into()),
+            Err(Later::Waiting) => {
+                return Err("REG-Vault daily limit (1,000 calls/day) reached or unreachable".into());
+            }
+        };
+        let value: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+        let games = value.get("games").and_then(Value::as_array).cloned().unwrap_or_default();
+        let mut out = Vec::new();
+        for g in games {
+            let Some(hash) = g.get("rom_hash").and_then(Value::as_str) else { continue };
+            let title = g
+                .get("title_en")
+                .or_else(|| g.get("title_fr"))
+                .and_then(Value::as_str)
+                .map(plain_text)
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| hash.to_owned());
+            let year = g.get("year").and_then(Value::as_u64).and_then(|y| u16::try_from(y).ok());
+            let mut parts: Vec<String> = Vec::new();
+            if let Some(dev) =
+                g.get("developer").and_then(Value::as_str).map(plain_text).filter(|s| !s.is_empty())
+            {
+                parts.push(dev);
+            } else if let Some(pub_) =
+                g.get("publisher").and_then(Value::as_str).map(plain_text).filter(|s| !s.is_empty())
+            {
+                parts.push(pub_);
+            }
+            parts.push(system.to_owned());
+            out.push(Candidate {
+                provider: "regvault".into(),
+                key: hash.to_owned(),
+                system_key: system.to_owned(),
+                title,
+                year,
+                subtitle: parts.join("  -  "),
+                record: None,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Fetches a full REG-Vault record for a candidate selected by the user.
+    ///
+    /// # Errors
+    /// Returns a human error if rate-limited or unreachable.
+    pub fn fetch_candidate(
+        system: &str,
+        key: &str,
+        net: &mut Net,
+        store: &Store,
+    ) -> Result<Option<Record>, String> {
+        let mut ask = Ask { net, store };
+        match Self.by_hash(system, key, How::Player, &mut ask) {
+            Ok(rec) => Ok(rec),
+            Err(Later::Off) => Err("Online lookups are turned off".into()),
+            Err(Later::Waiting) => Err("REG-Vault daily limit reached or unreachable".into()),
+        }
     }
 }
 

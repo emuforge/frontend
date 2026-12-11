@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 260" aria-label="Master System controller">
+  <defs>
+    <linearGradient id="smsBody" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#272D38"/>
+      <stop offset="100%" stop-color="#171B22"/>
+    </linearGradient>
+  </defs>
+  <!-- Rectangular beveled shell -->
+  <rect x="36" y="62" width="328" height="138" rx="8" fill="url(#smsBody)" stroke="#94A3B8" stroke-width="2.2"/>
+  <!-- Inner dark grid frame -->
+  <rect x="48" y="74" width="304" height="114" rx="4" fill="#11151B" stroke="#475569" stroke-width="1.5"/>
+  <!-- Classic Master System red accent bar across top -->
+  <rect x="48" y="74" width="304" height="10" fill="#DC2626"/>
+  <!-- Subtle horizontal grid motif in center -->
+  <line x1="154" y1="108" x2="246" y2="108" stroke="#334155" stroke-width="1.5"/>
+  <line x1="154" y1="126" x2="246" y2="126" stroke="#334155" stroke-width="1.5"/>
+  <line x1="154" y1="144" x2="246" y2="144" stroke="#334155" stroke-width="1.5"/>
+  <line x1="154" y1="162" x2="246" y2="162" stroke="#334155" stroke-width="1.5"/>
+  <!-- Console Pause (Start) & Reset indicator pills -->
+  <rect x="158" y="114" width="36" height="16" rx="4" fill="#273140" stroke="#94A3B8" stroke-width="1.5"/>
+  <rect x="206" y="114" width="36" height="16" rx="4" fill="#273140" stroke="#94A3B8" stroke-width="1.5"/>
+  <!-- Iconic Master System square 8-way D-pad -->
+  <rect x="64" y="102" width="72" height="72" rx="6" fill="#2A313E" stroke="#CBD5E1" stroke-width="2"/>
+  <circle cx="100" cy="138" r="14" fill="#1A1F28" stroke="#64748B" stroke-width="1.5"/>
+  <polygon points="100,108 94,117 106,117" fill="#94A3B8"/>
+  <polygon points="100,168 94,159 106,159" fill="#94A3B8"/>
+  <polygon points="70,138 79,132 79,144" fill="#94A3B8"/>
+  <polygon points="130,138 121,132 121,144" fill="#94A3B8"/>
+  <!-- Right 1 & 2 square buttons -->
+  <rect x="252" y="124" width="36" height="36" rx="6" fill="#2A313E" stroke="#E2E8F0" stroke-width="2"/>
+  <rect x="302" y="124" width="36" height="36" rx="6" fill="#2A313E" stroke="#E2E8F0" stroke-width="2"/>
+</svg>

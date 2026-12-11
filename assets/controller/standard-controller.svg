@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 260" aria-label="Standard dual-stick controller">
+  <defs>
+    <linearGradient id="stdShell" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#333C4A"/>
+      <stop offset="100%" stop-color="#1E242E"/>
+    </linearGradient>
+  </defs>
+  <!-- L2 / R2 analog triggers -->
+  <rect x="80" y="22" width="52" height="22" rx="8" fill="#263040" stroke="#94A3B8" stroke-width="1.8"/>
+  <rect x="268" y="22" width="52" height="22" rx="8" fill="#263040" stroke="#94A3B8" stroke-width="1.8"/>
+  <!-- L1 / R1 curved shoulders -->
+  <path d="M74 62 C90 48 122 46 144 54 L142 66 C120 60 94 62 82 72 Z" fill="#475569" stroke="#CBD5E1" stroke-width="1.6"/>
+  <path d="M326 62 C310 48 278 46 256 54 L258 66 C280 60 306 62 318 72 Z" fill="#475569" stroke="#CBD5E1" stroke-width="1.6"/>
+  <!-- Ergonomic modern dual-stick shell -->
+  <path d="M98 62 C136 52 264 52 302 62 C344 74 366 124 358 188 C352 224 326 238 300 222 C276 208 260 184 200 184 C140 184 124 208 100 222 C74 238 48 224 42 188 C34 124 56 74 98 62 Z" fill="url(#stdShell)" stroke="#CBD5E1" stroke-width="2.2"/>
+  <!-- Left Stick -->
+  <circle cx="118" cy="112" r="23" fill="#131820" stroke="#64748B" stroke-width="1.8"/>
+  <circle cx="118" cy="112" r="15" fill="#3B4556" stroke="#CBD5E1" stroke-width="1.5"/>
+  <!-- Lower-left Cross D-Pad -->
+  <path d="M148 138 H164 V150 H176 V166 H164 V178 H148 V166 H136 V150 H148 Z" fill="#171D26" stroke="#94A3B8" stroke-width="1.5" stroke-linejoin="round"/>
+  <!-- Center Select / Guide / Start -->
+  <rect x="164" y="107" width="18" height="10" rx="5" fill="#475569" stroke="#CBD5E1" stroke-width="1.3"/>
+  <circle cx="200" cy="112" r="10" fill="#253041" stroke="#60A5FA" stroke-width="1.6"/>
+  <rect x="218" y="107" width="18" height="10" rx="5" fill="#475569" stroke="#CBD5E1" stroke-width="1.3"/>
+  <!-- Lower-right Stick -->
+  <circle cx="244" cy="158" r="23" fill="#131820" stroke="#64748B" stroke-width="1.8"/>
+  <circle cx="244" cy="158" r="15" fill="#3B4556" stroke="#CBD5E1" stroke-width="1.5"/>
+  <!-- Right 4-button Face Diamond (North, West, East, South) -->
+  <circle cx="284" cy="88" r="11.5" fill="#334155" stroke="#E2E8F0" stroke-width="1.8"/>
+  <circle cx="262" cy="110" r="11.5" fill="#334155" stroke="#E2E8F0" stroke-width="1.8"/>
+  <circle cx="306" cy="110" r="11.5" fill="#334155" stroke="#E2E8F0" stroke-width="1.8"/>
+  <circle cx="284" cy="132" r="11.5" fill="#334155" stroke="#E2E8F0" stroke-width="1.8"/>
+</svg>

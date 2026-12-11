@@ -27,6 +27,8 @@
 use std::path::{Path, PathBuf};
 
 use crate::home::Layout;
+use crate::meta::ProviderChoice;
+use crate::theme::ColorScheme;
 
 /// The settings' file, in the data folder.
 pub const FILE: &str = "settings.txt";
@@ -96,21 +98,104 @@ pub struct Folder {
     pub place: Place,
 }
 
+/// Configuration for one controller port (Player 1 to Player 4).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PortConfig {
+    /// Whether a virtual controller is plugged into this port.
+    pub connected: bool,
+    /// Selected physical input device (`"Auto"`, `"Keyboard"`, or a specific gamepad name).
+    pub device: String,
+    /// Analog stick deadzone percentage (5 to 45).
+    pub deadzone: u8,
+    /// Whether rumble feedback is enabled on this port.
+    pub rumble: bool,
+    /// Rumble intensity percentage (0 to 100).
+    pub rumble_strength: u8,
+    /// Named profile label associated with this port.
+    pub profile: String,
+}
+
+impl PortConfig {
+    /// Default configuration for port `index` (0 = Player 1 connected, 1..3 auto-connected on pad).
+    pub fn for_port(index: usize) -> Self {
+        Self {
+            connected: index == 0,
+            device: "Auto".into(),
+            deadzone: 15,
+            rumble: true,
+            rumble_strength: 80,
+            profile: "Default".into(),
+        }
+    }
+
+    fn text(&self) -> String {
+        format!(
+            "{}|{}|{}|{}|{}|{}",
+            on_off(self.connected),
+            self.device.replace('|', " "),
+            self.deadzone,
+            on_off(self.rumble),
+            self.rumble_strength,
+            self.profile.replace('|', " ")
+        )
+    }
+
+    fn parse(value: &str, index: usize) -> Self {
+        let mut cfg = Self::for_port(index);
+        let parts: Vec<&str> = value.split('|').collect();
+        if let Some(p) = parts.first() {
+            cfg.connected = *p == "on";
+        }
+        if let Some(p) = parts.get(1)
+            && !p.trim().is_empty()
+        {
+            cfg.device = p.trim().to_owned();
+        }
+        if let Some(p) = parts.get(2)
+            && let Ok(dz) = p.trim().parse::<u8>()
+        {
+            cfg.deadzone = dz.clamp(5, 45);
+        }
+        if let Some(p) = parts.get(3) {
+            cfg.rumble = *p != "off";
+        }
+        if let Some(p) = parts.get(4)
+            && let Ok(st) = p.trim().parse::<u8>()
+        {
+            cfg.rumble_strength = st.min(100);
+        }
+        if let Some(p) = parts.get(5)
+            && !p.trim().is_empty()
+        {
+            cfg.profile = p.trim().to_owned();
+        }
+        cfg
+    }
+}
+
 /// **The settings.**
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
-    /// The folders of games, in the order they were added.
+    /// Root ROM folders scanned automatically by console subfolder name (ES-DE & No-Intro).
+    pub rom_roots: Vec<Place>,
+    /// Explicit per-system folders of games (overrides / legacy), in the order they were added.
     pub folders: Vec<Folder>,
     /// How games are shown when the app starts.
     pub view: Layout,
+    /// Built-in color scheme.
+    pub scheme: ColorScheme,
     /// The order of regions for a game's usual version, by [`REGIONS`]' names.
     pub regions: Vec<String>,
     /// Fullscreen, on the desktop.
     pub fullscreen: bool,
-    /// Whether games are looked up on the network.
+    /// Whether manual online metadata lookups are allowed.
     pub online: bool,
+    /// Active online metadata provider for manual scrapes (`regvault` or `igdb`).
+    pub provider: ProviderChoice,
     /// The folder of libretro cores, on the desktop.
     pub libretro: Option<PathBuf>,
+    /// Controller port configurations (Player 1 to Player 4).
+    pub ports: [PortConfig; 4],
     /// The lines that this version does not know, kept as they are.
     other: Vec<String>,
 }
@@ -118,12 +203,21 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            rom_roots: Vec::new(),
             folders: Vec::new(),
             view: Layout::List,
+            scheme: ColorScheme::Dark,
             regions: crate::groups::USUAL_REGIONS.iter().map(|&r| r.to_owned()).collect(),
             fullscreen: false,
             online: true,
+            provider: ProviderChoice::RegVault,
             libretro: None,
+            ports: [
+                PortConfig::for_port(0),
+                PortConfig::for_port(1),
+                PortConfig::for_port(2),
+                PortConfig::for_port(3),
+            ],
             other: Vec::new(),
         }
     }
@@ -153,10 +247,17 @@ impl Settings {
             let known = line.split_once('=').is_some_and(|(name, value)| {
                 let value = value.trim();
                 match name.trim() {
-                    "view" => match value {
-                        "list" => settings.view = Layout::List,
-                        "tiles" => settings.view = Layout::Tiles,
-                        _ => return false,
+                    "view" => match Layout::parse(value) {
+                        Some(layout) => settings.view = layout,
+                        None => return false,
+                    },
+                    "scheme" => match ColorScheme::parse(value) {
+                        Some(scheme) => settings.scheme = scheme,
+                        None => return false,
+                    },
+                    "provider" => match ProviderChoice::parse(value) {
+                        Some(provider) => settings.provider = provider,
+                        None => return false,
                     },
                     "regions" => {
                         settings.regions = Vec::new();
@@ -171,6 +272,16 @@ impl Settings {
                     "fullscreen" => settings.fullscreen = value == "on",
                     ONLINE => settings.online = value != "off",
                     "libretro" if !value.is_empty() => settings.libretro = Some(value.into()),
+                    "port1" => settings.ports[0] = PortConfig::parse(value, 0),
+                    "port2" => settings.ports[1] = PortConfig::parse(value, 1),
+                    "port3" => settings.ports[2] = PortConfig::parse(value, 2),
+                    "port4" => settings.ports[3] = PortConfig::parse(value, 3),
+                    "roms" if !value.is_empty() => {
+                        let place = Place::parse(value);
+                        if !settings.rom_roots.contains(&place) {
+                            settings.rom_roots.push(place);
+                        }
+                    }
                     "folder" => {
                         let Some((system, place)) = value.split_once([' ', '\t']) else {
                             return false;
@@ -199,13 +310,18 @@ impl Settings {
             "# emuforge's front end. Its settings screen changes this file; \
              a line it does not know is kept.\n",
         );
-        text.push_str(&format!(
-            "view = {}\n",
-            if self.view == Layout::Tiles { "tiles" } else { "list" }
-        ));
+        text.push_str(&format!("view = {}\n", self.view.key()));
+        text.push_str(&format!("scheme = {}\n", self.scheme.key()));
+        text.push_str(&format!("provider = {}\n", self.provider.name()));
         text.push_str(&format!("regions = {}\n", self.regions.join(", ")));
         text.push_str(&format!("fullscreen = {}\n", on_off(self.fullscreen)));
         text.push_str(&format!("{ONLINE} = {}\n", on_off(self.online)));
+        for (i, port) in self.ports.iter().enumerate() {
+            text.push_str(&format!("port{} = {}\n", i + 1, port.text()));
+        }
+        for root in &self.rom_roots {
+            text.push_str(&format!("roms = {}\n", root.text()));
+        }
         for folder in &self.folders {
             text.push_str(&format!("folder = {} {}\n", folder.system, folder.place.text()));
         }
@@ -229,6 +345,22 @@ impl Settings {
         let new = data.join(format!("{FILE}.new"));
         std::fs::write(&new, self.text())?;
         std::fs::rename(new, data.join(FILE))
+    }
+
+    /// Adds a root ROM folder for automatic ES-DE/No-Intro subfolder discovery.
+    pub fn add_rom_root(&mut self, place: Place) -> bool {
+        if self.rom_roots.contains(&place) {
+            return false;
+        }
+        self.rom_roots.push(place);
+        true
+    }
+
+    /// Removes a root ROM folder, returning whether it existed.
+    pub fn remove_rom_root(&mut self, place: &Place) -> bool {
+        let before = self.rom_roots.len();
+        self.rom_roots.retain(|p| p != place);
+        self.rom_roots.len() != before
     }
 
     /// Adds a folder of a system's games, and says whether it was not there.

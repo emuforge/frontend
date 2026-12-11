@@ -76,7 +76,7 @@ impl Hub {
                         ask.store.list_seen(&name, today);
                         kept.map(|(_, body, _)| body).unwrap_or_default()
                     }
-                    Ok(Answer::Missing) => {
+                    Ok(Answer::Missing | Answer::Unauthorized(_)) => {
                         ask.store.keep_list(&name, None, b"[]", today);
                         b"[]".to_vec()
                     }

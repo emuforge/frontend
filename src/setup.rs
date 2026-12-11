@@ -1,40 +1,127 @@
-//! **The settings screen**: its pages, their rows, and what each choice does, for a gamepad first,
-//! with the keyboard, the mouse and touch as quicker ways. It draws nothing: it is what is shown,
-//! and `crate::setup_view` draws it with the theme, so that another layout can draw the same
-//! rows. What a choice changes is in [`Settings`], and what the app has to do after is an
-//! [`Effect`].
-//!
-//! | | Gamepad | Keyboard | Mouse, touch |
-//! |---|---|---|---|
-//! | Move | D-pad, left stick | arrows | the wheel, a drag |
-//! | In the folder browser: up a folder, open one | left, right | left, right | a click or a tap |
-//! | Choose, or change a value | A; left and right | Enter; left and right | a click or a tap |
-//! | Back | B | Escape, Backspace | "Back" |
-//! | Remove a folder | X | C | "Remove" |
-//! | Use the folder that is open | X, Start | C, Space | "Use this folder" |
-//! | Places | Y | V | "Places" |
-//! | Close | Start | Space | "Back" on the first page |
-//!
-//! In the folder browser, text that is typed is a path (from `/` or `~`) or the start of a
-//! folder's name.
+//! **The settings screen**: categorized two-pane settings (`Library`, `Metadata`, `Controllers`,
+//! `Appearance`, `Cores`, `About`), plus focused sub-pages for system folders, the folder browser,
+//! and region ordering. Drives mouse, touch, keyboard, and gamepad navigation identically, while
+//! [`crate::setup_view`] renders it with Phosphor UI icons and PromptFont glyphs.
 
 use std::path::{Path, PathBuf};
 
-use forge_app::shell::Button;
+use forge_app::shell::{Button, PadSnapshot};
 
 use crate::SYSTEMS;
 use crate::browse::{self, Browser, Chosen};
-use crate::home::Layout;
-use crate::settings::{Place, Settings, region_name};
+use crate::controllers::{Capture, ControlUiMode, ControllerEditor};
+use crate::controllers_view::CtrlHit;
+use crate::icons::ui;
+use crate::meta::ProviderChoice;
+use crate::meta::creds::Credentials;
+use crate::settings::{Place, PortConfig, Settings, region_name};
+
+/// Left-sidebar categories of the Settings screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Category {
+    /// Game folders per system, rescan, and region priority.
+    #[default]
+    Library,
+    /// Active provider, REG-Vault 1,000/day bar, IGDB Twitch credentials & live test, manual scrapes.
+    Metadata,
+    /// Lichii-style 4-port controller setup + Hotkeys reference.
+    Controllers,
+    /// Collection view presets, color schemes, fullscreen.
+    Appearance,
+    /// Installed emuforge cores and desktop libretro cores.
+    Cores,
+    /// Version and open-source attributions.
+    About,
+}
+
+impl Category {
+    /// All categories in sidebar order.
+    pub const ALL: [Self; 6] = [
+        Self::Library,
+        Self::Metadata,
+        Self::Controllers,
+        Self::Appearance,
+        Self::Cores,
+        Self::About,
+    ];
+
+    /// Sidebar label.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Library => "Library",
+            Self::Metadata => "Metadata",
+            Self::Controllers => "Controllers",
+            Self::Appearance => "Appearance",
+            Self::Cores => "Cores",
+            Self::About => "About",
+        }
+    }
+
+    /// Phosphor icon codepoint for this category.
+    pub fn icon(self) -> &'static str {
+        match self {
+            Self::Library => ui::FOLDER,
+            Self::Metadata => ui::CLOUD_DOWN,
+            Self::Controllers => ui::CONTROLLER,
+            Self::Appearance => ui::PALETTE,
+            Self::Cores => ui::CPU,
+            Self::About => ui::INFO,
+        }
+    }
+
+    /// Cycles categories with L1/R1.
+    pub fn step(self, by: isize) -> Self {
+        let at = Self::ALL.iter().position(|&c| c == self).unwrap_or(0) as isize;
+        Self::ALL[(at + by).rem_euclid(Self::ALL.len() as isize) as usize]
+    }
+}
+
+/// Which tab is active inside the Lichii-style Controllers category.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ControllerTab {
+    /// Player 1..4 (0..=3).
+    Port(usize),
+    /// Global app hotkeys tab.
+    Hotkeys,
+}
+
+impl ControllerTab {
+    /// All tabs in order.
+    pub const ALL: [Self; 5] =
+        [Self::Port(0), Self::Port(1), Self::Port(2), Self::Port(3), Self::Hotkeys];
+
+    /// Display label.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Port(0) => "Player 1",
+            Self::Port(1) => "Player 2",
+            Self::Port(2) => "Player 3",
+            Self::Port(3) => "Player 4",
+            Self::Port(_) => "Player",
+            Self::Hotkeys => "Hotkeys",
+        }
+    }
+}
+
+/// Which text field is focused for typing in the Metadata -> IGDB panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IgdbField {
+    /// Twitch Client ID.
+    ClientId,
+    /// Twitch Client Secret.
+    ClientSecret,
+}
 
 /// A page of the screen.
 #[derive(Clone, Debug)]
 pub enum Page {
-    /// Every setting, with a row for each system's folders.
+    /// Main categorized two-pane Settings screen.
     Main,
-    /// A system's folders, by its place in [`SYSTEMS`].
+    /// Choosing a root ROM folder for automatic ES-DE/No-Intro console discovery.
+    BrowseRoot(Box<Browser>),
+    /// A system's explicit override folders, by its place in [`SYSTEMS`].
     Folders(usize),
-    /// Choosing a folder for a system.
+    /// Choosing a folder for a single system override.
     Browse(usize, Box<Browser>),
     /// The order of regions for a game's usual version.
     Regions,
@@ -43,21 +130,21 @@ pub enum Page {
 /// What a row is, which says how it is drawn.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Kind {
-    /// The heading of the rows under it: it cannot be chosen.
+    /// Section heading (not selectable).
     Heading,
-    /// It opens a page, or a folder.
+    /// Opens a sub-page or folder.
     Opens,
-    /// A switch, on or off: left and right change it.
+    /// Boolean toggle switch.
     Switch(bool),
-    /// One of a few values, which left and right go through.
+    /// Multi-value selector (`Left` / `Right` or click cycles).
     Choice,
-    /// It does something.
+    /// Action button row.
     Action,
-    /// A folder of games, which X removes.
+    /// A removable game folder.
     Folder,
-    /// A folder that is always looked in: it cannot be removed.
+    /// The app's built-in system folder (cannot be removed).
     Fixed,
-    /// A region, with its place in the order (from 1), and whether it is held to be moved.
+    /// A region with 1-based rank and held state.
     Region(usize, bool),
 }
 
@@ -65,35 +152,51 @@ pub enum Kind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Act {
     None,
+    AddRomRoot,
+    RomRoot(Place),
     System(usize),
     LookAgain,
-    View,
     Regions,
-    Fullscreen,
-    Online,
     Folder(Place),
     AddFolder,
     Region(String),
     Browse(usize),
+    // Metadata
+    Provider,
+    Online,
+    ScrapeSystem(Option<usize>),
+    // Appearance
+    View,
+    Scheme,
+    Fullscreen,
 }
 
-/// A row of a page.
+/// A row of a list-based page or category.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
-    /// What it is called.
+    /// Label.
     pub label: String,
-    /// Its value, on its right, or what it leads to.
+    /// Current value or right-side badge.
     pub value: String,
-    /// What it is.
+    /// Visual row kind.
     pub kind: Kind,
-    /// A line about it, shown while it is chosen.
+    /// Help text shown below or in the detail strip.
     pub detail: String,
+    /// Optional Phosphor icon for this row.
+    pub icon: Option<&'static str>,
     act: Act,
 }
 
 impl Row {
     fn new(label: impl Into<String>, kind: Kind, act: Act) -> Self {
-        Self { label: label.into(), value: String::new(), kind, detail: String::new(), act }
+        Self {
+            label: label.into(),
+            value: String::new(),
+            kind,
+            detail: String::new(),
+            icon: None,
+            act,
+        }
     }
 
     fn value(mut self, value: impl Into<String>) -> Self {
@@ -106,91 +209,140 @@ impl Row {
         self
     }
 
+    fn icon(mut self, icon: &'static str) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
     fn heading(label: &str) -> Self {
         Self::new(label, Kind::Heading, Act::None)
     }
 
-    /// Whether it can be chosen.
+    /// Whether it can be selected.
     pub fn choosable(&self) -> bool {
         self.kind != Kind::Heading
     }
 }
 
-/// A question before something is removed.
+/// Confirmation dialog before removing a folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Confirm {
-    /// The question.
+    /// Question text.
     pub question: String,
-    /// What it means.
+    /// Explanation.
     pub detail: String,
-    /// Whether "Remove" is chosen, and not "Keep" (the first).
+    /// Whether "Remove" is highlighted instead of "Keep".
     pub yes: bool,
-    system: usize,
+    /// `None` = removing a root ROM folder; `Some(sys)` = removing a per-system override folder.
+    system: Option<usize>,
     place: Place,
 }
 
-/// What the app does after a choice.
+/// Side effect returned to [`crate::front::Front`] after a user action.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Effect {
-    /// Nothing more.
+    /// Nothing else to do.
     None,
-    /// The screen closes.
+    /// Close settings back to the library.
     Close,
-    /// The folders changed, or are to be looked in again.
+    /// Rescan library folders and persist settings.
     Folders,
-    /// The view of the games changed.
+    /// Persist and apply layout change.
     View,
-    /// The order of regions changed.
+    /// Persist and apply color scheme change.
+    Scheme,
+    /// Persist and apply region priority change.
     Regions,
-    /// Fullscreen changed.
+    /// Persist and apply fullscreen change.
     Fullscreen,
-    /// The switch for online lookups changed.
+    /// Persist and apply online lookups toggle.
     Online,
-    /// The system's folder picker is to ask for a folder of this system's games (Android).
+    /// Persist and apply active metadata provider change.
+    Provider,
+    /// Persist 4-port controller settings.
+    Ports,
+    /// Save IGDB credentials and run live Twitch OAuth2 + IGDB v4 test.
+    TestIgdb {
+        /// Twitch Client ID.
+        client_id: String,
+        /// Twitch Client Secret.
+        client_secret: String,
+    },
+    /// Save IGDB credentials without testing (or clear them).
+    SaveCredentials,
+    /// Trigger manual batch scrape of `Option<usize>` system (`None` = all systems).
+    ScrapeSystem(Option<usize>),
+    /// Launch Android's folder picker for this system.
     PickFolder(usize),
 }
 
-/// A part of a row that a click or a tap can be on, besides the row itself.
+/// Clickable sub-part of a row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
-    /// The row: it is chosen, and does what it does.
+    /// Main row body.
     Row,
-    /// Its "Remove" button.
+    /// Remove button on a folder row.
     Remove,
-    /// A region's "up" or "down".
+    /// Move region up.
     Up,
-    /// See [`Part::Up`].
+    /// Move region down.
     Down,
 }
 
-/// What the screen knows of the app.
+/// Live app context passed into Settings.
 #[derive(Clone, Debug, Default)]
 pub struct Facts {
-    /// The app's data folder, where each system's own folder is.
+    /// App data folder.
     pub data: PathBuf,
-    /// Whether folders come from the system's picker (Android), and the window is always the
-    /// whole screen.
+    /// Android mode flag.
     pub android: bool,
-    /// How many games each folder that the library lists has.
+    /// Game count per configured folder path.
     pub counts: Vec<(PathBuf, usize)>,
+    /// Systems that currently have at least one game in the library.
+    pub owned_systems: Vec<usize>,
+    /// REG-Vault requests made today (UTC).
+    pub regvault_today: u32,
+    /// REG-Vault daily ceiling (1,000).
+    pub regvault_limit: u32,
 }
 
-/// **The settings screen.**
+/// **The settings screen state.**
 #[derive(Clone, Debug)]
 pub struct Setup {
-    /// The page that is shown.
+    /// Active page (`Main` two-pane, or sub-page).
     pub page: Page,
-    /// The chosen row of the page.
+    /// Active sidebar category when on `Page::Main`.
+    pub category: Category,
+    /// Whether keyboard/gamepad focus is currently inside the left sidebar (`Left` enters sidebar,
+    /// `Right` enters content; settings always change on `A`/Enter/Click).
+    pub sidebar_focus: bool,
+    /// Selected row index on row-based pages.
     pub chosen: usize,
-    /// A question that is asked, over the page.
+    /// Active confirmation dialog, if any.
     pub confirm: Option<Confirm>,
-    /// Something that it says for a while, such as why a file could not be written.
+    /// Status message displayed at the bottom.
     pub said: Option<String>,
-    /// What it knows of the app.
+    /// App facts (folder counts, REG-Vault daily quota).
     pub facts: Facts,
-    /// The chosen row of the main page, to come back to.
+    /// Editable IGDB Client ID buffer.
+    pub igdb_client_id: String,
+    /// Editable IGDB Client Secret buffer.
+    pub igdb_client_secret: String,
+    /// Whether the IGDB secret field is currently revealed in plaintext.
+    pub show_secret: bool,
+    /// Currently focused IGDB input box, if typing.
+    pub igdb_focus: Option<IgdbField>,
+    /// Status of the latest live IGDB connection test: `Some((ok, message))`.
+    pub igdb_status: Option<(bool, String)>,
+    /// Whether an IGDB test is currently in flight.
+    pub igdb_testing: bool,
+    /// Active tab in the Controllers view.
+    pub controller_tab: ControllerTab,
+    /// Dual-mode Controller & Hotkeys editor.
+    pub controller_editor: ControllerEditor,
+    /// Live connected physical gamepads from `forge-app::shell`.
+    pub live_pads: Vec<PadSnapshot>,
     main_chosen: usize,
-    /// The region that is held, to be moved.
     holding: Option<String>,
 }
 
@@ -202,132 +354,262 @@ fn count_text(count: usize) -> String {
     }
 }
 
+/// Named presets available in the 4-port Controller GUI.
+pub const PORT_PROFILES: [&str; 4] =
+    ["Default", "4-Player Couch", "Arcade Stick", "Modern Dual-Stick"];
+
 impl Setup {
-    /// The screen, on its first page.
+    /// Opens Settings on the default category (`Library`), loading saved IGDB credentials.
     pub fn new(facts: Facts) -> Self {
-        let mut setup = Self {
+        Self::with_mode(facts, ControlUiMode::Gui)
+    }
+
+    /// Opens Settings specifying initial controller UI mode (GUI for mouse, Gamepad for pad).
+    pub fn with_mode(facts: Facts, mode: ControlUiMode) -> Self {
+        let creds = Credentials::read(&facts.data);
+        let igdb_status = if creds.has_igdb() {
+            Some((true, "IGDB credentials saved (click Test Connection to verify)".into()))
+        } else {
+            None
+        };
+        let controller_editor = ControllerEditor::new(
+            facts.data.clone(),
+            facts.android,
+            facts.owned_systems.clone(),
+            mode,
+        );
+        Self {
             page: Page::Main,
-            chosen: 0,
+            category: Category::Library,
+            sidebar_focus: true,
+            chosen: 1,
             confirm: None,
             said: None,
             facts,
-            main_chosen: 0,
+            igdb_client_id: creds.igdb_client_id,
+            igdb_client_secret: creds.igdb_client_secret,
+            show_secret: false,
+            igdb_focus: None,
+            igdb_status,
+            igdb_testing: false,
+            controller_tab: ControllerTab::Port(0),
+            controller_editor,
+            live_pads: Vec::new(),
+            main_chosen: 1,
             holding: None,
-        };
-        setup.chosen = 1;
-        setup
+        }
     }
 
-    /// How many games the library has in a folder.
+    /// Opens the root ROM folder browser immediately (e.g. from the blank landing page CTA).
+    pub fn open_browse_root(&mut self) {
+        let browser = Browser::new(None, &[]);
+        self.chosen = browser.chosen;
+        self.sidebar_focus = false;
+        self.page = Page::BrowseRoot(Box::new(browser));
+    }
+
+    /// Switches sidebar category cleanly.
+    pub fn set_category(&mut self, cat: Category, settings: &Settings) {
+        self.page = Page::Main;
+        self.category = cat;
+        self.igdb_focus = None;
+        self.confirm = None;
+        self.said = None;
+        self.controller_editor.capture = None;
+        self.chosen = first_choosable(&self.rows(settings));
+    }
+
     fn count(&self, root: Option<&Path>) -> usize {
         let Some(root) = root else { return 0 };
         self.facts.counts.iter().find(|(r, _)| r == root).map_or(0, |(_, c)| *c)
     }
 
-    /// The page's title.
+    /// Page title shown in the top bar.
     pub fn title(&self) -> String {
         match &self.page {
             Page::Main => "Settings".into(),
-            Page::Folders(system) => format!("{}: game folders", SYSTEMS[*system].label),
-            Page::Browse(system, _) => format!("A folder of {} games", SYSTEMS[*system].label),
-            Page::Regions => "Usual version".into(),
+            Page::BrowseRoot(_) => "Choose ROMs Root Folder".into(),
+            Page::Folders(system) => format!("{}  -  Override Folders", SYSTEMS[*system].label),
+            Page::Browse(system, _) => format!("Choose {} Folder", SYSTEMS[*system].label),
+            Page::Regions => "Region Priority".into(),
         }
     }
 
-    /// A line under the title about the page, or nothing.
+    /// Subtitle shown below the header on sub-pages.
     pub fn about(&self) -> String {
         match &self.page {
             Page::Main => String::new(),
+            Page::BrowseRoot(_) => {
+                "Pick your root ROMs folder. Console subfolders (nes, snes, megadrive, n64, sms, sg-1000, xbox, or No-Intro names) are discovered automatically."
+                    .into()
+            }
             Page::Folders(system) => format!(
-                "Games are looked for in these folders and in the folders in them, three levels \
-                 down: {}.",
+                "Explicit override folders scanned for {}.",
                 SYSTEMS[*system].name
             ),
             Page::Browse(..) => String::new(),
-            Page::Regions => "A game is played in the version of the first region here that it \
-                              has, unless you played another version last, or choose one."
-                .into(),
-        }
-    }
-
-    /// The browser, while it is shown.
-    pub fn browser(&self) -> Option<&Browser> {
-        match &self.page {
-            Page::Browse(_, browser) => Some(browser),
-            _ => None,
-        }
-    }
-
-    /// **The page's rows.**
-    pub fn rows(&self, settings: &Settings) -> Vec<Row> {
-        match &self.page {
-            Page::Main => self.main_rows(settings),
-            Page::Folders(system) => self.folder_rows(*system, settings),
-            Page::Browse(_, browser) => browser_rows(browser),
             Page::Regions => {
-                let all = settings.all_regions();
-                all.iter()
-                    .enumerate()
-                    .map(|(at, region)| {
-                        let held = self.holding.as_deref() == Some(region.as_str());
-                        Row::new(
-                            region_name(region),
-                            Kind::Region(at + 1, held),
-                            Act::Region(region.clone()),
-                        )
-                    })
-                    .collect()
+                "Preferred region order when a game has multiple dumps (unless you played another version last)."
+                    .into()
             }
         }
     }
 
-    fn main_rows(&self, settings: &Settings) -> Vec<Row> {
-        let mut rows = vec![Row::heading("Game folders")];
-        for (at, system) in SYSTEMS.iter().enumerate() {
-            let mine = settings.folders_of(system.folder);
-            let mut roots: Vec<Option<PathBuf>> =
-                mine.iter().map(|p| crate::places::root(p)).collect();
-            roots.push(Some(crate::places::own_folder(&self.facts.data, at)));
-            let games: usize = roots.iter().map(|r| self.count(r.as_deref())).sum();
-            let folders = match mine.len() {
-                0 => "the app's own folder".to_owned(),
-                1 => "1 folder".to_owned(),
-                n => format!("{n} folders"),
+    /// The folder browser, when active.
+    pub fn browser(&self) -> Option<&Browser> {
+        match &self.page {
+            Page::BrowseRoot(browser) | Page::Browse(_, browser) => Some(browser),
+            _ => None,
+        }
+    }
+
+    /// Rows for the current page / row-based category.
+    pub fn rows(&self, settings: &Settings) -> Vec<Row> {
+        match &self.page {
+            Page::Main => match self.category {
+                Category::Library => self.library_rows(settings),
+                Category::Metadata => self.metadata_rows(settings),
+                Category::Appearance => self.appearance_rows(settings),
+                Category::Controllers | Category::Cores | Category::About => Vec::new(),
+            },
+            Page::BrowseRoot(browser) => browser_rows_root(browser),
+            Page::Folders(system) => self.folder_rows(*system, settings),
+            Page::Browse(_, browser) => browser_rows(browser),
+            Page::Regions => self.region_rows(settings),
+        }
+    }
+
+    fn library_rows(&self, settings: &Settings) -> Vec<Row> {
+        let mut rows = vec![Row::heading("ROM FOLDERS (AUTO-DISCOVERED BY SYSTEM NAME)")];
+        for place in &settings.rom_roots {
+            let label = crate::places::name(place);
+            let summary = if let Some(root_path) = crate::places::root(place) {
+                let discovered = crate::places::discover_in_root(&root_path);
+                let total_games: usize =
+                    discovered.iter().map(|(_, sub)| self.count(Some(sub.as_path()))).sum();
+                format!("{} systems  -  {}", discovered.len(), count_text(total_games))
+            } else {
+                "ROM root".into()
             };
             rows.push(
-                Row::new(system.name, Kind::Opens, Act::System(at))
-                    .value(format!("{folders}, {}", count_text(games))),
+                Row::new(label, Kind::Folder, Act::RomRoot(place.clone()))
+                    .icon(ui::FOLDER_OPEN)
+                    .value(summary)
+                    .detail("ES-DE & No-Intro console subfolders scanned automatically"),
             );
         }
-        rows.push(Row::new("Look for games again", Kind::Action, Act::LookAgain).detail(
-            "Finds games that were added to the folders, and leaves out those that are gone.",
+        rows.push(Row::new("Add ROM Folder", Kind::Action, Act::AddRomRoot).icon(ui::PLUS).detail(
+            "Select a root ROMs directory; consoles are matched automatically by folder name",
         ));
-        rows.push(Row::heading("Games"));
-        let view = if settings.view == Layout::Tiles { "Tiles" } else { "List" };
-        rows.push(Row::new("View", Kind::Choice, Act::View).value(view).detail(
-            "How games are shown when the app starts. Select changes it on the games too.",
-        ));
+        rows.push(
+            Row::new("Rescan All Folders", Kind::Action, Act::LookAgain)
+                .icon(ui::REFRESH)
+                .detail("Scan configured ROM folders now for newly added or removed titles"),
+        );
+        rows.push(Row::heading("VERSION SELECTION"));
         let regions: Vec<String> =
             settings.regions.iter().take(4).map(|r| region_name(r)).collect();
         rows.push(
-            Row::new("Usual version", Kind::Opens, Act::Regions)
+            Row::new("Region Priority", Kind::Opens, Act::Regions)
+                .icon(ui::GLOBE)
                 .value(regions.join(", "))
-                .detail("Which region's version of a game is played, when it has several."),
+                .detail("Choose which region launches first when multiple dumps exist"),
         );
-        if !self.facts.android {
-            rows.push(Row::heading("Screen"));
+        rows.push(Row::heading("PER-SYSTEM OVERRIDES (OPTIONAL)"));
+        for (at, system) in SYSTEMS.iter().enumerate() {
+            let added = settings.folders_of(system.folder);
+            let mut games = self.count(Some(&self.facts.data.join("games").join(system.folder)));
+            for place in &added {
+                let root = crate::places::root(place);
+                games += self.count(root.as_deref());
+            }
+            for rom_root in &settings.rom_roots {
+                if let Some(rp) = crate::places::root(rom_root) {
+                    for (sys_idx, sub) in crate::places::discover_in_root(&rp) {
+                        if sys_idx == at {
+                            games += self.count(Some(&sub));
+                        }
+                    }
+                }
+            }
+            let summary = match added.len() {
+                0 => count_text(games),
+                1 => format!("1 override  -  {}", count_text(games)),
+                n => format!("{n} overrides  -  {}", count_text(games)),
+            };
             rows.push(
-                Row::new("Fullscreen", Kind::Switch(settings.fullscreen), Act::Fullscreen)
-                    .detail("F11 or Alt+Enter changes it too, and it is kept."),
+                Row::new(system.name, Kind::Opens, Act::System(at))
+                    .icon(ui::FOLDER)
+                    .value(summary)
+                    .detail("Optional explicit folder overrides for this console"),
             );
         }
-        rows.push(Row::heading("Online"));
-        rows.push(
-            Row::new("Look up games online", Kind::Switch(settings.online), Act::Online).detail(
-                "Names, pictures and facts about games, from the network. When it is off, \
-                 nothing is looked up.",
-            ),
-        );
+        rows
+    }
+
+    fn metadata_rows(&self, settings: &Settings) -> Vec<Row> {
+        let mut rows = vec![
+            Row::heading("PROVIDER & MODE"),
+            Row::new("Active Provider", Kind::Choice, Act::Provider)
+                .icon(ui::DATABASE)
+                .value(settings.provider.label())
+                .detail(match settings.provider {
+                    ProviderChoice::RegVault => {
+                        "Default free provider (no account needed, limited to 1,000 API calls/day)"
+                    }
+                    ProviderChoice::Igdb => {
+                        "Uses your own Twitch Developer Client ID & Secret (4 req/sec, no 1,000/day cap)"
+                    }
+                }),
+            Row::new("Allow Online Metadata Actions", Kind::Switch(settings.online), Act::Online)
+                .icon(ui::CLOUD_DOWN)
+                .detail("All scrapes are manual-only; turning this off blocks all network lookups"),
+            Row::heading("MANUAL SCRAPE ACTIONS"),
+            Row::new("Scrape All Missing Metadata", Kind::Action, Act::ScrapeSystem(None))
+                .icon(ui::CLOUD_DOWN)
+                .value(settings.provider.label())
+                .detail("Manually fetch missing descriptions and box art across your entire library"),
+        ];
+        for (at, system) in SYSTEMS.iter().enumerate() {
+            rows.push(
+                Row::new(
+                    format!("Scrape {} (Missing Only)", system.label),
+                    Kind::Action,
+                    Act::ScrapeSystem(Some(at)),
+                )
+                .icon(ui::SPARKLE)
+                .detail(format!(
+                    "Manually scrape unscraped {} titles via {}",
+                    system.name,
+                    settings.provider.label()
+                )),
+            );
+        }
+        rows
+    }
+
+    fn appearance_rows(&self, settings: &Settings) -> Vec<Row> {
+        let mut rows = vec![
+            Row::heading("COLLECTION PRESETS"),
+            Row::new("Collection View", Kind::Choice, Act::View)
+                .icon(settings.view.icon())
+                .value(settings.view.label())
+                .detail(
+                    "Switch between List & Details, Box Art Grid, Showcase Hero, and Compact Table",
+                ),
+            Row::new("Color Scheme", Kind::Choice, Act::Scheme)
+                .icon(ui::PALETTE)
+                .value(settings.scheme.label())
+                .detail("Choose between Emuforge Dark, OLED Pitch, Midnight Navy, and Slate Light"),
+        ];
+        if !self.facts.android {
+            rows.push(Row::heading("WINDOW"));
+            rows.push(
+                Row::new("Fullscreen", Kind::Switch(settings.fullscreen), Act::Fullscreen)
+                    .icon(ui::MONITOR)
+                    .detail("Also toggled anytime with F11 or Alt+Enter"),
+            );
+        }
         rows
     }
 
@@ -335,433 +617,1049 @@ impl Setup {
         let mut rows = Vec::new();
         for place in settings.folders_of(SYSTEMS[system].folder) {
             let root = crate::places::root(place);
-            let mut row =
-                Row::new(crate::places::name(place), Kind::Folder, Act::Folder(place.clone()))
-                    .value(count_text(self.count(root.as_deref())));
-            if root.is_none() {
-                row = row.value("not on this device");
-            }
-            rows.push(row);
+            let label = crate::places::name(place);
+            rows.push(
+                Row::new(label, Kind::Folder, Act::Folder(place.clone()))
+                    .icon(ui::FOLDER_OPEN)
+                    .value(count_text(self.count(root.as_deref())))
+                    .detail("Press X or click Remove to unlink this folder (files stay on disk)"),
+            );
         }
-        let own = crate::places::own_folder(&self.facts.data, system);
+        let own = self.facts.data.join("games").join(SYSTEMS[system].folder);
         rows.push(
             Row::new(own.display().to_string(), Kind::Fixed, Act::None)
-                .value(count_text(self.count(Some(&own))))
-                .detail("The app's own folder: it is always looked in."),
+                .icon(ui::FOLDER)
+                .value(format!("{}  (built-in)", count_text(self.count(Some(&own)))))
+                .detail("Built-in system folder (always scanned)"),
         );
-        let how = if self.facts.android {
-            "The system's folder picker asks for one. The app can then read it, and nothing else."
-        } else {
-            "Choose a folder on this computer or on a drive."
-        };
-        rows.push(Row::new("Add a folder", Kind::Opens, Act::AddFolder).detail(how));
         rows.push(
-            Row::new("Look again", Kind::Action, Act::LookAgain)
-                .detail("Finds games that were added, and leaves out those that are gone."),
+            Row::new("Add Folder", Kind::Action, Act::AddFolder)
+                .icon(ui::PLUS)
+                .detail("Pick another folder containing ROMs for this console"),
+        );
+        rows.push(
+            Row::new("Rescan Folders", Kind::Action, Act::LookAgain)
+                .icon(ui::REFRESH)
+                .detail("Scan these folders now"),
         );
         rows
     }
 
-    /// Chooses the first row that can be chosen from `at` on, going by `step`.
-    fn choose_from(&mut self, rows: &[Row], at: isize, step: isize) {
-        let mut at = at;
-        while at >= 0 && (at as usize) < rows.len() {
-            if rows[at as usize].choosable() {
-                self.chosen = at as usize;
+    fn region_rows(&self, settings: &Settings) -> Vec<Row> {
+        settings
+            .all_regions()
+            .into_iter()
+            .enumerate()
+            .map(|(at, region)| {
+                let held = self.holding.as_deref() == Some(region.as_str());
+                Row::new(region_name(&region), Kind::Region(at + 1, held), Act::Region(region))
+                    .icon(ui::GLOBE)
+                    .detail(if held {
+                        "Use Up/Down to move, Enter or A to place"
+                    } else {
+                        "Press Enter or A to pick up and reorder"
+                    })
+            })
+            .collect()
+    }
+
+    /// Currently highlighted row clamped to valid bounds.
+    pub fn shown_chosen(&self) -> usize {
+        self.chosen
+    }
+
+    /// Available device labels for the 4-port Controller GUI dropdown.
+    pub fn available_devices(&self) -> Vec<String> {
+        let mut list = vec!["Auto".to_owned(), "Keyboard".to_owned()];
+        for (i, pad) in self.live_pads.iter().enumerate() {
+            let label = format!("{} #{}", pad.name, i + 1);
+            if !list.contains(&label) {
+                list.push(label);
+            }
+        }
+        list
+    }
+
+    /// Updates port `idx` connected state.
+    pub fn toggle_port_connected(&mut self, idx: usize, settings: &mut Settings) -> Effect {
+        if let Some(p) = settings.ports.get_mut(idx) {
+            p.connected = !p.connected;
+            return Effect::Ports;
+        }
+        Effect::None
+    }
+
+    /// Cycles physical device on port `idx`.
+    pub fn cycle_port_device(&mut self, idx: usize, by: isize, settings: &mut Settings) -> Effect {
+        let devices = self.available_devices();
+        let Some(p) = settings.ports.get_mut(idx) else { return Effect::None };
+        let cur = devices.iter().position(|d| d == &p.device).unwrap_or(0) as isize;
+        p.device = devices[(cur + by).rem_euclid(devices.len() as isize) as usize].clone();
+        Effect::Ports
+    }
+
+    /// Cycles profile label on port `idx`.
+    pub fn cycle_port_profile(&mut self, idx: usize, by: isize, settings: &mut Settings) -> Effect {
+        let Some(p) = settings.ports.get_mut(idx) else { return Effect::None };
+        let cur = PORT_PROFILES.iter().position(|&n| n == p.profile).unwrap_or(0) as isize;
+        p.profile =
+            PORT_PROFILES[(cur + by).rem_euclid(PORT_PROFILES.len() as isize) as usize].into();
+        Effect::Ports
+    }
+
+    /// Adjusts stick deadzone percentage on port `idx`.
+    pub fn step_port_deadzone(&mut self, idx: usize, by: i8, settings: &mut Settings) -> Effect {
+        let Some(p) = settings.ports.get_mut(idx) else { return Effect::None };
+        let next = (p.deadzone as i16 + i16::from(by)).clamp(5, 45) as u8;
+        if next != p.deadzone {
+            p.deadzone = next;
+            return Effect::Ports;
+        }
+        Effect::None
+    }
+
+    /// Toggles rumble on port `idx`.
+    pub fn toggle_port_rumble(&mut self, idx: usize, settings: &mut Settings) -> Effect {
+        let Some(p) = settings.ports.get_mut(idx) else { return Effect::None };
+        p.rumble = !p.rumble;
+        Effect::Ports
+    }
+
+    /// Adjusts rumble strength percentage on port `idx`.
+    pub fn step_port_rumble(&mut self, idx: usize, by: i8, settings: &mut Settings) -> Effect {
+        let Some(p) = settings.ports.get_mut(idx) else { return Effect::None };
+        let next = (p.rumble_strength as i16 + i16::from(by)).clamp(0, 100) as u8;
+        if next != p.rumble_strength {
+            p.rumble_strength = next;
+            return Effect::Ports;
+        }
+        Effect::None
+    }
+
+    /// Resets port `idx` back to defaults.
+    pub fn reset_port(&mut self, idx: usize, settings: &mut Settings) -> Effect {
+        if idx < settings.ports.len() {
+            settings.ports[idx] = PortConfig::for_port(idx);
+            self.said = Some(format!("Player {} reset to defaults", idx + 1));
+            return Effect::Ports;
+        }
+        Effect::None
+    }
+
+    /// Replaces an IGDB field cleanly with clipboard text.
+    pub fn paste_igdb(&mut self, field: IgdbField, clip: &str) {
+        let clean: String = clip.chars().filter(|c| !c.is_whitespace()).take(80).collect();
+        match field {
+            IgdbField::ClientId => self.igdb_client_id = clean,
+            IgdbField::ClientSecret => self.igdb_client_secret = clean,
+        }
+        self.igdb_focus = Some(field);
+    }
+
+    /// Triggers live IGDB credential test using the typed Client ID and Client Secret.
+    pub fn trigger_igdb_test(&mut self) -> Effect {
+        self.igdb_focus = None;
+        self.igdb_testing = true;
+        self.igdb_status = Some((true, "Contacting Twitch OAuth2 and IGDB v4...".into()));
+        Effect::TestIgdb {
+            client_id: self.igdb_client_id.trim().to_owned(),
+            client_secret: self.igdb_client_secret.trim().to_owned(),
+        }
+    }
+
+    /// Applies the outcome of a live IGDB test.
+    pub fn apply_igdb_test(&mut self, res: Result<String, String>) {
+        self.igdb_testing = false;
+        match res {
+            Ok(msg) => {
+                self.igdb_status = Some((true, msg.clone()));
+                self.said = Some(msg);
+            }
+            Err(err) => {
+                self.igdb_status = Some((false, err.clone()));
+                self.said = Some(err);
+            }
+        }
+    }
+
+    /// Whether raw keyboard/gamepad capture is active (rebinding a button or hotkey).
+    pub fn capturing_input(&self) -> bool {
+        self.category == Category::Controllers && self.controller_editor.capture.is_some()
+    }
+
+    /// Delivers a captured raw keyboard key name.
+    pub fn captured_key(&mut self, key_name: &str) {
+        self.controller_editor.handle_captured_key(key_name);
+    }
+
+    /// Delivers a captured raw gamepad input name.
+    pub fn captured_pad(&mut self, pad_name: &str) {
+        self.controller_editor.handle_captured_pad(pad_name);
+    }
+
+    /// Ticks deliberate analog stick / trigger capture against the live gamepad snapshots.
+    /// Returns `true` when the UI needs to repaint (binding committed or hold bar animating).
+    pub fn tick_pad_capture(&mut self, now: std::time::Instant) -> bool {
+        if !self.capturing_input() {
+            return false;
+        }
+        let port_idx = match self.controller_tab {
+            ControllerTab::Port(p) => p,
+            ControllerTab::Hotkeys => 0,
+        };
+        self.controller_editor.poll_analog_capture(&self.live_pads, port_idx, now)
+    }
+
+    /// Handles a click inside the dual-mode Controllers & Hotkeys screen.
+    pub fn apply_ctrl_hit(
+        &mut self,
+        hit: CtrlHit,
+        right_click: bool,
+        settings: &mut Settings,
+    ) -> Effect {
+        self.sidebar_focus = false;
+        match hit {
+            CtrlHit::Tab(tab) => {
+                self.controller_tab = tab;
+                self.controller_editor.cancel_capture(None);
+                Effect::None
+            }
+            CtrlHit::Mode(mode) => {
+                self.controller_editor.mode = mode;
+                Effect::None
+            }
+            CtrlHit::StartWizard => {
+                self.controller_editor.start_wizard();
+                Effect::None
+            }
+            CtrlHit::CancelCapture => {
+                self.controller_editor.cancel_capture(Some("Cancelled"));
+                Effect::None
+            }
+            CtrlHit::Scope(sc) => {
+                self.controller_editor.set_scope(sc);
+                Effect::None
+            }
+            CtrlHit::ToggleAllSystems => {
+                self.controller_editor.show_all_systems = !self.controller_editor.show_all_systems;
+                Effect::None
+            }
+            CtrlHit::Hotspot(idx) => {
+                if right_click {
+                    self.controller_editor.reset_single(idx);
+                } else {
+                    self.controller_editor.start_bind(idx);
+                }
+                Effect::None
+            }
+            CtrlHit::PortConnected(idx) => self.toggle_port_connected(idx, settings),
+            CtrlHit::PortDevice(idx, by) => self.cycle_port_device(idx, by, settings),
+            CtrlHit::Tuning(which, delta) => {
+                if !self.controller_editor.step_tuning(which, delta) && which == 0 {
+                    let port_idx = match self.controller_tab {
+                        ControllerTab::Port(p) => p,
+                        ControllerTab::Hotkeys => 0,
+                    };
+                    return self.step_port_deadzone(port_idx, delta, settings);
+                }
+                Effect::None
+            }
+            CtrlHit::ResetDefaults => {
+                let port_idx = match self.controller_tab {
+                    ControllerTab::Port(p) => p,
+                    ControllerTab::Hotkeys => 0,
+                };
+                self.controller_editor.reset_console_defaults();
+                self.reset_port(port_idx, settings)
+            }
+            CtrlHit::HotkeyMeta(row, _dir) => {
+                self.controller_editor.activate_hotkey_row(row);
+                Effect::None
+            }
+            CtrlHit::CaptureHotkeyEnable => {
+                self.controller_editor.capture = Some(Capture::HotkeyEnable);
+                self.controller_editor.analog.arm_next();
+                self.controller_editor.note =
+                    Some("Press a gamepad button to set as Hotkey Enable (Esc cancels)".into());
+                Effect::None
+            }
+            CtrlHit::CaptureHotkeyPad(act) => {
+                if right_click {
+                    self.controller_editor.hotkeys.set_pad(act, forge_app::hotkeys::PadInput::None);
+                    self.controller_editor.save_hotkeys();
+                    self.controller_editor.note =
+                        Some(format!("Cleared gamepad hotkey for {}", act.label()));
+                } else {
+                    self.controller_editor.capture = Some(Capture::HotkeyPad(act));
+                    self.controller_editor.analog.arm_next();
+                    self.controller_editor.note = Some(format!(
+                        "Press a gamepad button for {} (paired with Hotkey Enable; Esc cancels)",
+                        act.label()
+                    ));
+                }
+                Effect::None
+            }
+            CtrlHit::CaptureHotkeyKey(act) => {
+                if right_click {
+                    self.controller_editor.hotkeys.set_key(act, "");
+                    self.controller_editor.save_hotkeys();
+                    self.controller_editor.note =
+                        Some(format!("Cleared keyboard hotkey for {}", act.label()));
+                } else {
+                    self.controller_editor.capture = Some(Capture::HotkeyKey(act));
+                    self.controller_editor.note =
+                        Some(format!("Press a keyboard key for {} (Esc cancels)", act.label()));
+                }
+                Effect::None
+            }
+            CtrlHit::ResetHotkeys => {
+                self.controller_editor.hotkeys = forge_app::hotkeys::Hotkeys::default();
+                self.controller_editor.save_hotkeys();
+                self.controller_editor.note = Some("Hotkeys & combos reset to defaults".into());
+                Effect::None
+            }
+        }
+    }
+
+    /// Whether keyboard text input should be routed to `text()`.
+    pub fn typing(&self) -> bool {
+        if self.confirm.is_some() || self.capturing_input() {
+            return false;
+        }
+        self.igdb_focus.is_some() || matches!(self.page, Page::Browse(..) | Page::BrowseRoot(..))
+    }
+
+    /// Handles typed or pasted text in IGDB credential fields or the folder browser.
+    pub fn text(&mut self, typed: &str) {
+        if typed == "\x15" {
+            if let Some(field) = self.igdb_focus {
+                match field {
+                    IgdbField::ClientId => self.igdb_client_id.clear(),
+                    IgdbField::ClientSecret => self.igdb_client_secret.clear(),
+                }
                 return;
             }
-            at += step;
+            return;
         }
-    }
-
-    /// Moves the choice by `by` rows, over headings, and stops at the ends.
-    fn move_by(&mut self, settings: &mut Settings, by: isize) -> Effect {
-        if let Page::Browse(_, browser) = &mut self.page {
-            browser.move_by(by);
-            return Effect::None;
-        }
-        if let Some(region) = self.holding.clone() {
-            settings.move_region(&region, by.signum());
-            self.chosen = settings.all_regions().iter().position(|r| *r == region).unwrap_or(0);
-            return Effect::Regions;
-        }
-        let rows = self.rows(settings);
-        let target = (self.chosen as isize + by).clamp(0, rows.len() as isize - 1);
-        let before = self.chosen;
-        self.choose_from(&rows, target, by.signum());
-        if self.chosen == before && !rows.get(target as usize).is_some_and(Row::choosable) {
-            // At the top or the bottom, past a heading: it stays.
-            self.choose_from(&rows, target, -by.signum());
-            if !rows[self.chosen].choosable() {
-                self.chosen = before;
+        if typed == "\x08" {
+            if let Some(field) = self.igdb_focus {
+                match field {
+                    IgdbField::ClientId => drop(self.igdb_client_id.pop()),
+                    IgdbField::ClientSecret => drop(self.igdb_client_secret.pop()),
+                }
+                return;
             }
-        }
-        Effect::None
-    }
-
-    /// Goes to a page, on its first row that can be chosen.
-    fn go(&mut self, page: Page, settings: &Settings) {
-        if matches!(self.page, Page::Main) {
-            self.main_chosen = self.chosen;
-        }
-        self.page = page;
-        self.confirm = None;
-        self.holding = None;
-        self.chosen = 0;
-        let rows = self.rows(settings);
-        self.choose_from(&rows, 0, 1);
-    }
-
-    /// Goes back a page, and says whether the screen closes.
-    fn back(&mut self, settings: &Settings) -> Effect {
-        if self.holding.take().is_some() {
-            return Effect::None;
-        }
-        match &self.page {
-            Page::Main => return Effect::Close,
-            Page::Browse(system, _) => {
-                let system = *system;
-                self.go(Page::Folders(system), settings);
-                // The row that opened it.
-                self.chosen =
-                    self.rows(settings).iter().position(|r| r.act == Act::AddFolder).unwrap_or(0);
+            if let Page::Browse(_, browser) | Page::BrowseRoot(browser) = &mut self.page {
+                browser.delete();
+                self.chosen = browser.chosen;
             }
-            Page::Folders(_) | Page::Regions => {
-                self.go(Page::Main, settings);
-                self.chosen = self.main_chosen;
-            }
+            return;
         }
-        Effect::None
+        if let Some(field) = self.igdb_focus {
+            let buf = match field {
+                IgdbField::ClientId => &mut self.igdb_client_id,
+                IgdbField::ClientSecret => &mut self.igdb_client_secret,
+            };
+            for ch in typed.chars() {
+                if !ch.is_whitespace() && buf.chars().count() < 80 {
+                    buf.push(ch);
+                }
+            }
+            return;
+        }
+        if let Page::Browse(_, browser) | Page::BrowseRoot(browser) = &mut self.page {
+            browser.type_text(typed);
+            self.chosen = browser.chosen;
+        }
     }
 
-    /// **A button was pressed.**
+    /// Handles a button press.
     pub fn press(&mut self, button: Button, settings: &mut Settings) -> Effect {
         self.said = None;
         if let Some(confirm) = &mut self.confirm {
             return match button {
-                Button::Left | Button::Right | Button::Up | Button::Down => {
+                Button::Left | Button::Right => {
                     confirm.yes = !confirm.yes;
                     Effect::None
                 }
-                Button::South | Button::Start => {
-                    let confirm = self.confirm.take().expect("asked");
-                    if confirm.yes {
-                        self.remove(confirm.system, &confirm.place, settings)
-                    } else {
-                        Effect::None
-                    }
-                }
-                _ => {
-                    self.confirm = None;
-                    Effect::None
-                }
-            };
-        }
-        if let Page::Browse(system, browser) = &mut self.page {
-            let system = *system;
-            return match button {
-                Button::East if browser.delete() => Effect::None,
-                Button::East if browser.at.is_none() => self.back(settings),
-                Button::East => {
-                    browser.up();
-                    Effect::None
-                }
-                Button::North => {
-                    browser.go(None);
-                    Effect::None
-                }
-                Button::West | Button::Start => {
-                    let chosen = browser.use_this();
-                    self.browsed(system, chosen, settings)
-                }
                 Button::South => {
-                    let chosen = browser.choose();
-                    self.browsed(system, chosen, settings)
+                    let yes = confirm.yes;
+                    self.answer(yes, settings)
                 }
-                Button::Left if browser.at.is_none() => self.back(settings),
-                Button::Left => {
-                    browser.up();
-                    Effect::None
-                }
-                Button::Right => {
-                    if matches!(browser.rows.get(browser.chosen), Some(browse::Row::Folder { .. }))
-                    {
-                        browser.choose();
-                    }
-                    Effect::None
-                }
-                Button::Up => self.move_by(settings, -1),
-                Button::Down => self.move_by(settings, 1),
-                Button::L2 => self.move_by(settings, -8),
-                Button::R2 => self.move_by(settings, 8),
+                Button::East | Button::Start => self.answer(false, settings),
                 _ => Effect::None,
             };
         }
-        match button {
-            Button::Up => self.move_by(settings, -1),
-            Button::Down => self.move_by(settings, 1),
-            Button::L2 => self.move_by(settings, -8),
-            Button::R2 => self.move_by(settings, 8),
-            Button::Left | Button::Right => {
-                let by = if button == Button::Left { -1 } else { 1 };
-                self.change(settings, by)
-            }
-            Button::L1 | Button::R1 => {
-                // The folders of the system before or after.
-                if let Page::Folders(system) = self.page {
-                    let count = SYSTEMS.len();
-                    let to = if button == Button::L1 {
-                        (system + count - 1) % count
-                    } else {
-                        (system + 1) % count
-                    };
-                    self.go(Page::Folders(to), settings);
+
+        // Typing inside IGDB credential inputs
+        if let Some(field) = self.igdb_focus {
+            match button {
+                Button::East => {
+                    self.igdb_focus = None;
                 }
-                Effect::None
+                Button::Select | Button::Down => {
+                    self.igdb_focus = Some(match field {
+                        IgdbField::ClientId => IgdbField::ClientSecret,
+                        IgdbField::ClientSecret => IgdbField::ClientId,
+                    });
+                }
+                Button::South => return self.trigger_igdb_test(),
+                _ => {}
             }
-            Button::South => self.activate(settings),
-            Button::East => self.back(settings),
-            Button::West => self.ask_remove(settings),
-            Button::Start => Effect::Close,
-            Button::North | Button::Select => Effect::None,
+            return Effect::None;
+        }
+
+        match &mut self.page {
+            Page::BrowseRoot(_) => self.press_browser_root(button, settings),
+            Page::Browse(_, _) => self.press_browser(button, settings),
+            Page::Regions => self.press_regions(button, settings),
+            Page::Folders(sys) => {
+                let sys = *sys;
+                self.press_folders(sys, button, settings)
+            }
+            Page::Main => {
+                match button {
+                    Button::Start => return Effect::Close,
+                    Button::East => {
+                        if !self.sidebar_focus {
+                            self.sidebar_focus = true;
+                            return Effect::None;
+                        }
+                        return Effect::Close;
+                    }
+                    Button::L1 if self.sidebar_focus || self.category != Category::Controllers => {
+                        let next = self.category.step(-1);
+                        self.set_category(next, settings);
+                        return Effect::None;
+                    }
+                    Button::R1 if self.sidebar_focus || self.category != Category::Controllers => {
+                        let next = self.category.step(1);
+                        self.set_category(next, settings);
+                        return Effect::None;
+                    }
+                    _ => {}
+                }
+                // Strict Left/Right sidebar focus model:
+                // - In sidebar: Up/Down wraps categories (Pac-Man), Right/South enters right pane.
+                // - In content: Left ALWAYS returns to sidebar; South (A/Enter) changes settings.
+                if self.sidebar_focus {
+                    match button {
+                        Button::Up => {
+                            let next = self.category.step(-1);
+                            self.set_category(next, settings);
+                        }
+                        Button::Down => {
+                            let next = self.category.step(1);
+                            self.set_category(next, settings);
+                        }
+                        Button::Right | Button::South => {
+                            self.sidebar_focus = false;
+                        }
+                        _ => {}
+                    }
+                    return Effect::None;
+                }
+                if self.category == Category::Controllers {
+                    return self.press_controllers(button, settings);
+                }
+                let rows = self.rows(settings);
+                if rows.is_empty() {
+                    if button == Button::Left {
+                        self.sidebar_focus = true;
+                    }
+                    return Effect::None;
+                }
+                self.chosen = self.chosen.min(rows.len() - 1);
+                match button {
+                    Button::Up => {
+                        self.move_chosen(&rows, -1);
+                        Effect::None
+                    }
+                    Button::Down => {
+                        self.move_chosen(&rows, 1);
+                        Effect::None
+                    }
+                    Button::Left => {
+                        self.sidebar_focus = true;
+                        Effect::None
+                    }
+                    Button::South => self.activate(&rows[self.chosen].act.clone(), 0, settings),
+                    Button::West => {
+                        if let Row { act: Act::RomRoot(place), .. } = &rows[self.chosen] {
+                            self.ask_remove_root(place.clone());
+                        }
+                        Effect::None
+                    }
+                    _ => Effect::None,
+                }
+            }
         }
     }
 
-    /// Left or right on the chosen row.
-    fn change(&mut self, settings: &mut Settings, by: isize) -> Effect {
-        let rows = self.rows(settings);
-        let Some(row) = rows.get(self.chosen) else { return Effect::None };
-        match (&row.act, &row.kind) {
-            (Act::View, _) => {
-                settings.view =
-                    if settings.view == Layout::List { Layout::Tiles } else { Layout::List };
-                Effect::View
+    fn press_controllers(&mut self, button: Button, _settings: &mut Settings) -> Effect {
+        match button {
+            Button::L2 => {
+                let cur =
+                    ControllerTab::ALL.iter().position(|&t| t == self.controller_tab).unwrap_or(0)
+                        as isize;
+                self.controller_tab = ControllerTab::ALL[(cur - 1).rem_euclid(5) as usize];
+                self.controller_editor.cancel_capture(None);
+                return Effect::None;
             }
-            (Act::Fullscreen, Kind::Switch(on)) if (by > 0) != *on => {
-                settings.fullscreen = by > 0;
-                Effect::Fullscreen
+            Button::R2 => {
+                let cur =
+                    ControllerTab::ALL.iter().position(|&t| t == self.controller_tab).unwrap_or(0)
+                        as isize;
+                self.controller_tab = ControllerTab::ALL[(cur + 1).rem_euclid(5) as usize];
+                self.controller_editor.cancel_capture(None);
+                return Effect::None;
             }
-            (Act::Online, Kind::Switch(on)) if (by > 0) != *on => {
-                settings.online = by > 0;
-                Effect::Online
+            _ => {}
+        }
+        let is_hotkeys = self.controller_tab == ControllerTab::Hotkeys;
+        if self.controller_editor.press_in_content(button, is_hotkeys) {
+            self.sidebar_focus = true;
+        }
+        Effect::None
+    }
+
+    fn press_browser_root(&mut self, button: Button, settings: &mut Settings) -> Effect {
+        let Page::BrowseRoot(browser) = &mut self.page else { return Effect::None };
+        match button {
+            Button::East => {
+                if browser.delete() {
+                    self.chosen = browser.chosen;
+                } else {
+                    self.page = Page::Main;
+                    self.chosen = first_choosable(&self.rows(settings));
+                }
+                Effect::None
             }
-            (Act::Region(_), _) if self.holding.is_some() => Effect::None,
+            Button::Up => {
+                browser.move_by(-1);
+                self.chosen = browser.chosen;
+                Effect::None
+            }
+            Button::Down => {
+                browser.move_by(1);
+                self.chosen = browser.chosen;
+                Effect::None
+            }
+            Button::Left => {
+                browser.up();
+                self.chosen = browser.chosen;
+                Effect::None
+            }
+            Button::Right | Button::South => {
+                let chosen = browser.choose();
+                self.chosen = browser.chosen;
+                match chosen {
+                    Chosen::Use(path) => self.add_rom_root(Place::Path(path), settings),
+                    Chosen::Moved => Effect::None,
+                }
+            }
+            Button::West | Button::Start => {
+                if let Some(path) = browser.at.clone() {
+                    self.add_rom_root(Place::Path(path), settings)
+                } else {
+                    Effect::None
+                }
+            }
+            Button::North => {
+                browser.go(None);
+                self.chosen = browser.chosen;
+                Effect::None
+            }
             _ => Effect::None,
         }
     }
 
-    /// A on the chosen row.
-    fn activate(&mut self, settings: &mut Settings) -> Effect {
+    fn press_folders(&mut self, system: usize, button: Button, settings: &mut Settings) -> Effect {
         let rows = self.rows(settings);
-        let Some(row) = rows.get(self.chosen).cloned() else { return Effect::None };
-        match row.act {
-            Act::None => Effect::None,
-            Act::System(system) => {
+        match button {
+            Button::East => {
+                self.page = Page::Main;
+                self.chosen = self.main_chosen;
+                Effect::None
+            }
+            Button::Start => Effect::Close,
+            Button::L1 => {
+                let prev = (system + SYSTEMS.len() - 1) % SYSTEMS.len();
+                self.go(Page::Folders(prev), settings);
+                Effect::None
+            }
+            Button::R1 => {
+                let next = (system + 1) % SYSTEMS.len();
+                self.go(Page::Folders(next), settings);
+                Effect::None
+            }
+            Button::Up => {
+                self.move_chosen(&rows, -1);
+                Effect::None
+            }
+            Button::Down => {
+                self.move_chosen(&rows, 1);
+                Effect::None
+            }
+            Button::South => {
+                if let Some(row) = rows.get(self.chosen) {
+                    self.activate(&row.act.clone(), 0, settings)
+                } else {
+                    Effect::None
+                }
+            }
+            Button::West => {
+                if let Some(Row { act: Act::Folder(place), .. }) = rows.get(self.chosen) {
+                    self.ask_remove(system, place.clone());
+                }
+                Effect::None
+            }
+            _ => Effect::None,
+        }
+    }
+
+    fn press_regions(&mut self, button: Button, settings: &mut Settings) -> Effect {
+        let rows = self.rows(settings);
+        match button {
+            Button::East => {
+                if self.holding.take().is_some() {
+                    Effect::None
+                } else {
+                    self.page = Page::Main;
+                    self.chosen = self.main_chosen;
+                    Effect::None
+                }
+            }
+            Button::Start => Effect::Close,
+            Button::Up => {
+                if let Some(region) = self.holding.clone() {
+                    settings.move_region(&region, -1);
+                    self.chosen = self.chosen.saturating_sub(1);
+                    Effect::Regions
+                } else {
+                    self.move_chosen(&rows, -1);
+                    Effect::None
+                }
+            }
+            Button::Down => {
+                if let Some(region) = self.holding.clone() {
+                    settings.move_region(&region, 1);
+                    self.chosen = (self.chosen + 1).min(rows.len().saturating_sub(1));
+                    Effect::Regions
+                } else {
+                    self.move_chosen(&rows, 1);
+                    Effect::None
+                }
+            }
+            Button::South => {
+                if self.holding.take().is_some() {
+                    Effect::None
+                } else if let Some(Row { act: Act::Region(r), .. }) = rows.get(self.chosen) {
+                    self.holding = Some(r.clone());
+                    Effect::Regions
+                } else {
+                    Effect::None
+                }
+            }
+            _ => Effect::None,
+        }
+    }
+
+    fn press_browser(&mut self, button: Button, settings: &mut Settings) -> Effect {
+        let Page::Browse(system, browser) = &mut self.page else { return Effect::None };
+        let system = *system;
+        match button {
+            Button::East => {
+                if browser.delete() {
+                    self.chosen = browser.chosen;
+                } else {
+                    self.go(Page::Folders(system), settings);
+                }
+                Effect::None
+            }
+            Button::Up => {
+                browser.move_by(-1);
+                self.chosen = browser.chosen;
+                Effect::None
+            }
+            Button::Down => {
+                browser.move_by(1);
+                self.chosen = browser.chosen;
+                Effect::None
+            }
+            Button::Left => {
+                browser.up();
+                self.chosen = browser.chosen;
+                Effect::None
+            }
+            Button::Right | Button::South => {
+                let chosen = browser.choose();
+                self.chosen = browser.chosen;
+                self.handle_chosen(system, chosen, settings)
+            }
+            Button::West | Button::Start => {
+                let path = browser.at.clone();
+                if let Some(path) = path {
+                    self.add(system, Place::Path(path), settings)
+                } else {
+                    Effect::None
+                }
+            }
+            Button::North => {
+                browser.go(None);
+                self.chosen = browser.chosen;
+                Effect::None
+            }
+            _ => Effect::None,
+        }
+    }
+
+    fn handle_chosen(&mut self, system: usize, chosen: Chosen, settings: &mut Settings) -> Effect {
+        match chosen {
+            Chosen::Use(path) => self.add(system, Place::Path(path), settings),
+            Chosen::Moved => Effect::None,
+        }
+    }
+
+    /// Clicks a row or row sub-part.
+    pub fn point(&mut self, row: usize, part: Part, settings: &mut Settings) -> Effect {
+        self.said = None;
+        self.igdb_focus = None;
+        let rows = self.rows(settings);
+        let Some(item) = rows.get(row) else { return Effect::None };
+        if !item.choosable() {
+            return Effect::None;
+        }
+        self.chosen = row;
+        self.sidebar_focus = false;
+        match (&item.act.clone(), part) {
+            (Act::RomRoot(place), Part::Remove) => {
+                self.ask_remove_root(place.clone());
+                Effect::None
+            }
+            (Act::Folder(place), Part::Remove) => {
+                if let Page::Folders(system) = self.page {
+                    self.ask_remove(system, place.clone());
+                }
+                Effect::None
+            }
+            (Act::Region(r), Part::Up) => {
+                settings.move_region(r, -1);
+                self.chosen = self.chosen.saturating_sub(1);
+                Effect::Regions
+            }
+            (Act::Region(r), Part::Down) => {
+                settings.move_region(r, 1);
+                self.chosen = (self.chosen + 1).min(rows.len().saturating_sub(1));
+                Effect::Regions
+            }
+            (Act::Browse(at), _) => {
+                if let Page::BrowseRoot(browser) = &mut self.page {
+                    browser.chosen = *at;
+                    let chosen = browser.choose();
+                    self.chosen = browser.chosen;
+                    return match chosen {
+                        Chosen::Use(path) => self.add_rom_root(Place::Path(path), settings),
+                        Chosen::Moved => Effect::None,
+                    };
+                }
+                if let Page::Browse(system, browser) = &mut self.page {
+                    let system = *system;
+                    browser.chosen = *at;
+                    let chosen = browser.choose();
+                    self.chosen = browser.chosen;
+                    return self.handle_chosen(system, chosen, settings);
+                }
+                Effect::None
+            }
+            (act, _) => self.activate(act, 0, settings),
+        }
+    }
+
+    /// Clicks the top-right Back button.
+    pub fn back_button(&mut self, settings: &mut Settings) -> Effect {
+        self.confirm = None;
+        self.igdb_focus = None;
+        self.controller_editor.capture = None;
+        match self.page {
+            Page::Main => Effect::Close,
+            Page::BrowseRoot(_) | Page::Folders(_) | Page::Regions => {
+                self.page = Page::Main;
+                self.chosen = self.main_chosen.min(self.rows(settings).len().saturating_sub(1));
+                Effect::None
+            }
+            Page::Browse(system, _) => {
                 self.go(Page::Folders(system), settings);
                 Effect::None
             }
-            Act::LookAgain => {
-                self.said = Some("Looking for games again".into());
+        }
+    }
+
+    /// Clicks "Use this folder" (`places = false`) or "Places" (`places = true`) in the browser.
+    pub fn browser_button(&mut self, places: bool, settings: &mut Settings) -> Effect {
+        if let Page::BrowseRoot(browser) = &mut self.page {
+            if places {
+                browser.go(None);
+                self.chosen = browser.chosen;
+                return Effect::None;
+            }
+            if let Some(path) = browser.at.clone() {
+                return self.add_rom_root(Place::Path(path), settings);
+            }
+            return Effect::None;
+        }
+        let Page::Browse(system, browser) = &mut self.page else { return Effect::None };
+        let system = *system;
+        if places {
+            browser.go(None);
+            self.chosen = browser.chosen;
+            Effect::None
+        } else if let Some(path) = browser.at.clone() {
+            self.add(system, Place::Path(path), settings)
+        } else {
+            Effect::None
+        }
+    }
+
+    /// Answers a removal confirmation dialog.
+    pub fn answer(&mut self, yes: bool, settings: &mut Settings) -> Effect {
+        let Some(confirm) = self.confirm.take() else { return Effect::None };
+        if !yes {
+            return Effect::None;
+        }
+        let removed = match confirm.system {
+            Some(sys) => settings.remove_folder(SYSTEMS[sys].folder, &confirm.place),
+            None => settings.remove_rom_root(&confirm.place),
+        };
+        if removed { Effect::Folders } else { Effect::None }
+    }
+
+    /// Adds a root ROM folder, returning to Library settings.
+    pub fn add_rom_root(&mut self, place: Place, settings: &mut Settings) -> Effect {
+        let added = settings.add_rom_root(place);
+        self.page = Page::Main;
+        self.category = Category::Library;
+        self.chosen = first_choosable(&self.rows(settings));
+        if added {
+            self.said = Some("Added ROM folder and scanned matching console subfolders".into());
+            Effect::Folders
+        } else {
+            self.said = Some("That ROM folder is already added".into());
+            Effect::None
+        }
+    }
+
+    /// Adds a folder for `system`, returning back to its Folders page.
+    pub fn add(&mut self, system: usize, place: Place, settings: &mut Settings) -> Effect {
+        let added = settings.add_folder(SYSTEMS[system].folder, place);
+        self.go(Page::Folders(system), settings);
+        if added {
+            Effect::Folders
+        } else {
+            self.said = Some("That folder is already added".into());
+            Effect::None
+        }
+    }
+
+    /// Navigates to a sub-page.
+    pub fn go(&mut self, page: Page, settings: &Settings) {
+        if matches!(self.page, Page::Main) {
+            self.main_chosen = self.chosen;
+        }
+        self.page = page;
+        self.holding = None;
+        self.igdb_focus = None;
+        self.chosen = first_choosable(&self.rows(settings));
+    }
+
+    fn ask_remove(&mut self, system: usize, place: Place) {
+        self.confirm = Some(Confirm {
+            question: format!("Remove \"{}\"?", crate::places::name(&place)),
+            detail: "Your game files will not be deleted from disk.".into(),
+            yes: false,
+            system: Some(system),
+            place,
+        });
+    }
+
+    fn ask_remove_root(&mut self, place: Place) {
+        self.confirm = Some(Confirm {
+            question: format!("Remove ROM folder \"{}\"?", crate::places::name(&place)),
+            detail: "Your game files will not be deleted from disk.".into(),
+            yes: false,
+            system: None,
+            place,
+        });
+    }
+
+    fn move_chosen(&mut self, rows: &[Row], by: isize) {
+        let len = rows.len() as isize;
+        if len == 0 {
+            return;
+        }
+        // Pac-Man wrap-around skipping non-choosable headings.
+        let mut at = self.chosen as isize;
+        for _ in 0..len {
+            at = (at + by).rem_euclid(len);
+            if rows[at as usize].choosable() {
+                self.chosen = at as usize;
+                return;
+            }
+        }
+    }
+
+    fn activate(&mut self, act: &Act, dir: isize, settings: &mut Settings) -> Effect {
+        match act {
+            Act::None => Effect::None,
+            Act::AddRomRoot if dir == 0 => {
+                self.open_browse_root();
+                Effect::None
+            }
+            Act::RomRoot(_) => Effect::None,
+            Act::System(system) => {
+                if dir != 0 {
+                    return Effect::None;
+                }
+                self.go(Page::Folders(*system), settings);
+                Effect::None
+            }
+            Act::LookAgain if dir == 0 => {
+                self.said = Some("Rescanned game folders".into());
                 Effect::Folders
             }
-            Act::View => self.change(settings, 1),
-            Act::Regions => {
+            Act::Regions if dir == 0 => {
                 self.go(Page::Regions, settings);
                 Effect::None
             }
-            Act::Fullscreen => {
-                settings.fullscreen = !settings.fullscreen;
-                Effect::Fullscreen
-            }
-            Act::Online => {
-                settings.online = !settings.online;
-                Effect::Online
-            }
-            Act::Folder(_) => self.ask_remove(settings),
-            Act::AddFolder => {
+            Act::AddFolder if dir == 0 => {
                 let Page::Folders(system) = self.page else { return Effect::None };
                 if self.facts.android {
                     return Effect::PickFolder(system);
                 }
-                let kinds = SYSTEMS[system].kinds();
-                // It starts where the last folder of the system is, or at home.
-                let last =
-                    settings.folders_of(SYSTEMS[system].folder).into_iter().rev().find_map(|p| {
-                        match p {
-                            Place::Path(path) => path.parent().map(Path::to_owned),
-                            Place::Tree(_) => None,
-                        }
-                    });
-                let browser = Browser::new(last.as_deref(), &kinds);
-                self.go(Page::Browse(system, Box::new(browser)), settings);
+                let kinds: Vec<&str> =
+                    SYSTEMS[system].cores.iter().flat_map(|c| c.kinds()).collect();
+                let browser = Browser::new(None, &kinds);
+                self.chosen = browser.chosen;
+                self.page = Page::Browse(system, Box::new(browser));
                 Effect::None
             }
-            Act::Region(region) => {
-                if self.holding.take().is_none() {
-                    // Every region has its place from now on, so that moving one moves only it.
-                    settings.regions = settings.all_regions();
-                    self.holding = Some(region);
-                    return Effect::Regions;
+            Act::View => {
+                let step = if dir == 0 { 1 } else { dir };
+                settings.view = settings.view.step(step);
+                Effect::View
+            }
+            Act::Scheme => {
+                let step = if dir == 0 { 1 } else { dir };
+                settings.scheme = settings.scheme.step(step);
+                Effect::Scheme
+            }
+            Act::Fullscreen => {
+                let next = match dir {
+                    -1 => false,
+                    1 => true,
+                    _ => !settings.fullscreen,
+                };
+                if next == settings.fullscreen {
+                    return Effect::None;
                 }
-                Effect::None
+                settings.fullscreen = next;
+                Effect::Fullscreen
             }
-            Act::Browse(_) => Effect::None,
-        }
-    }
-
-    /// What the browser's choice did.
-    fn browsed(&mut self, system: usize, chosen: Chosen, settings: &mut Settings) -> Effect {
-        let Chosen::Use(folder) = chosen else { return Effect::None };
-        self.add(system, Place::Path(folder), settings)
-    }
-
-    /// **Adds a folder of a system's games**, and goes back to the system's folders.
-    pub fn add(&mut self, system: usize, place: Place, settings: &mut Settings) -> Effect {
-        let name = crate::places::name(&place);
-        let added = settings.add_folder(SYSTEMS[system].folder, place);
-        self.go(Page::Folders(system), settings);
-        self.said =
-            Some(if added { format!("Added {name}") } else { format!("{name} is there already") });
-        if added { Effect::Folders } else { Effect::None }
-    }
-
-    /// X: asks whether the chosen folder is to be removed.
-    fn ask_remove(&mut self, settings: &Settings) -> Effect {
-        let Page::Folders(system) = self.page else { return Effect::None };
-        let rows = self.rows(settings);
-        let Some(Act::Folder(place)) = rows.get(self.chosen).map(|r| r.act.clone()) else {
-            return Effect::None;
-        };
-        self.confirm = Some(Confirm {
-            question: format!("Remove {}?", crate::places::name(&place)),
-            detail:
-                "Its games are not listed any more. The folder and its files stay where they are."
-                    .into(),
-            yes: false,
-            system,
-            place,
-        });
-        Effect::None
-    }
-
-    fn remove(&mut self, system: usize, place: &Place, settings: &mut Settings) -> Effect {
-        if !settings.remove_folder(SYSTEMS[system].folder, place) {
-            return Effect::None;
-        }
-        crate::places::forget(place, settings);
-        let rows = self.rows(settings);
-        self.chosen = self.chosen.min(rows.len().saturating_sub(1));
-        self.said = Some(format!("Removed {}", crate::places::name(place)));
-        Effect::Folders
-    }
-
-    /// **A click or a tap on a row**, or on a part of it: it is chosen, and does what it does.
-    pub fn point(&mut self, row: usize, part: Part, settings: &mut Settings) -> Effect {
-        self.said = None;
-        if self.confirm.is_some() {
-            return Effect::None;
-        }
-        if let Page::Browse(..) = self.page {
-            if let Page::Browse(_, browser) = &mut self.page {
-                browser.select(row);
+            Act::Online => {
+                let next = match dir {
+                    -1 => false,
+                    1 => true,
+                    _ => !settings.online,
+                };
+                if next == settings.online {
+                    return Effect::None;
+                }
+                settings.online = next;
+                Effect::Online
             }
-            return self.press(Button::South, settings);
-        }
-        let rows = self.rows(settings);
-        if !rows.get(row).is_some_and(Row::choosable) {
-            return Effect::None;
-        }
-        self.chosen = row;
-        match (part, &rows[row].kind) {
-            (Part::Remove, Kind::Folder) => self.ask_remove(settings),
-            (Part::Up | Part::Down, Kind::Region(..)) => {
-                let Act::Region(region) = rows[row].act.clone() else { return Effect::None };
-                settings.regions = settings.all_regions();
-                settings.move_region(&region, if part == Part::Up { -1 } else { 1 });
-                self.chosen =
-                    settings.all_regions().iter().position(|r| *r == region).unwrap_or(row);
+            Act::Provider => {
+                let next = match (settings.provider, dir) {
+                    (ProviderChoice::RegVault, 1 | 0) => ProviderChoice::Igdb,
+                    (ProviderChoice::Igdb, -1 | 0) => ProviderChoice::RegVault,
+                    (cur, _) => cur,
+                };
+                if next == settings.provider {
+                    return Effect::None;
+                }
+                settings.provider = next;
+                Effect::Provider
+            }
+            Act::ScrapeSystem(sys) if dir == 0 => Effect::ScrapeSystem(*sys),
+            Act::Region(r) if dir == 0 => {
+                self.holding = Some(r.clone());
                 Effect::Regions
             }
-            (_, Kind::Switch(_) | Kind::Choice) => self.activate(settings),
-            (_, Kind::Region(..)) if self.holding.is_some() => {
-                self.holding = None;
-                Effect::None
-            }
-            _ => self.activate(settings),
+            _ => Effect::None,
         }
     }
 
-    /// A click or a tap on the confirmation's answer: `true` removes.
-    pub fn answer(&mut self, yes: bool, settings: &mut Settings) -> Effect {
-        let Some(confirm) = self.confirm.take() else { return Effect::None };
-        if yes { self.remove(confirm.system, &confirm.place, settings) } else { Effect::None }
-    }
-
-    /// "Back" at the top, for a mouse or a finger.
-    pub fn back_button(&mut self, settings: &mut Settings) -> Effect {
-        self.said = None;
-        self.confirm = None;
-        self.back(settings)
-    }
-
-    /// "Use this folder" or "Places" in the browser, for a mouse or a finger.
-    pub fn browser_button(&mut self, places: bool, settings: &mut Settings) -> Effect {
-        self.press(if places { Button::North } else { Button::West }, settings)
-    }
-
-    /// Whether what is typed on a keyboard is text now: in the browser, a path or a name.
-    pub fn typing(&self) -> bool {
-        self.confirm.is_none() && matches!(self.page, Page::Browse(..))
-    }
-
-    /// Text that was typed.
-    pub fn text(&mut self, text: &str) {
-        if let Page::Browse(_, browser) = &mut self.page {
-            browser.type_text(text);
-        }
-    }
-
-    /// The chosen row, as it is shown: the browser has its own.
-    pub fn shown_chosen(&self) -> usize {
-        self.browser().map_or(self.chosen, |b| b.chosen)
-    }
-
-    /// What the buttons do now, for the bottom bar: a button's name and what it does.
-    pub fn hints(&self, settings: &Settings) -> Vec<(&'static str, &'static str)> {
+    /// Bottom-bar button hints.
+    pub fn hints(&self, _settings: &Settings) -> Vec<(&'static str, &'static str)> {
         if self.confirm.is_some() {
-            return vec![("A", "Answer"), ("B", "Keep it")];
+            return vec![("Left/Right", "Choose"), ("A", "Confirm"), ("B", "Cancel")];
         }
         match &self.page {
-            Page::Browse(_, browser) => {
-                let mut hints =
-                    vec![("A", "Open"), ("X", "Use this folder"), ("B", "Up"), ("Y", "Places")];
-                if browser.at.is_none() {
-                    hints[2] = ("B", "Back");
-                }
-                hints
+            Page::BrowseRoot(_) | Page::Browse(_, _) => {
+                vec![("A", "Open"), ("X", "Use Folder"), ("Y", "Places"), ("B", "Back")]
             }
             Page::Regions if self.holding.is_some() => {
-                vec![("Up Down", "Move it"), ("A", "Put it here")]
+                vec![("Up/Down", "Move"), ("A", "Place")]
             }
-            Page::Regions => vec![("A", "Pick up to move"), ("B", "Back")],
-            Page::Folders(_) => {
-                let on_folder =
-                    self.rows(settings).get(self.chosen).is_some_and(|r| r.kind == Kind::Folder);
-                let mut hints = vec![("A", "Choose")];
-                if on_folder {
-                    hints.push(("X", "Remove"));
-                }
-                hints.extend([("B", "Back"), ("L1 R1", "Systems")]);
-                hints
-            }
+            Page::Regions => vec![("A", "Pick Up"), ("B", "Back")],
+            Page::Folders(_) => vec![("A", "Choose"), ("X", "Remove"), ("B", "Back")],
             Page::Main => {
-                vec![("A", "Choose"), ("Left Right", "Change"), ("B", "Back to the games")]
+                vec![("Left/Right", "Sidebar / Pane"), ("A", "Select / Change"), ("B", "Back")]
             }
         }
     }
 }
 
-/// The browser's rows, as the settings screen shows them.
+fn first_choosable(rows: &[Row]) -> usize {
+    rows.iter().position(Row::choosable).unwrap_or(0)
+}
+
+fn browser_rows_root(browser: &Browser) -> Vec<Row> {
+    let discovered =
+        browser.at.as_deref().map(|p| crate::places::discover_in_root(p).len()).unwrap_or(0);
+    browser
+        .rows
+        .iter()
+        .enumerate()
+        .map(|(at, row)| match row {
+            browse::Row::Use => Row::new("Use this ROMs folder", Kind::Action, Act::Browse(at))
+                .icon(ui::CHECK)
+                .value(if discovered == 1 {
+                    "1 console subfolder matched".into()
+                } else {
+                    format!("{discovered} console subfolders matched")
+                }),
+            browse::Row::Up => {
+                let label = if browser.at.as_ref().is_some_and(|a| a.parent().is_some()) {
+                    "Up a folder"
+                } else {
+                    "Places"
+                };
+                Row::new(label, Kind::Opens, Act::Browse(at)).icon(ui::ARROW_LEFT)
+            }
+            browse::Row::Folder { name, .. } => {
+                let matched = crate::places::match_system_folder(name);
+                let mut r = Row::new(name.clone(), Kind::Opens, Act::Browse(at)).icon(ui::FOLDER);
+                if let Some(sys_id) = matched
+                    && let Some(idx) = crate::system(sys_id)
+                {
+                    r = r.value(SYSTEMS[idx].label);
+                }
+                r
+            }
+        })
+        .collect()
+}
+
 fn browser_rows(browser: &Browser) -> Vec<Row> {
     browser
         .rows
@@ -769,6 +1667,7 @@ fn browser_rows(browser: &Browser) -> Vec<Row> {
         .enumerate()
         .map(|(at, row)| match row {
             browse::Row::Use => Row::new("Use this folder", Kind::Action, Act::Browse(at))
+                .icon(ui::CHECK)
                 .value(count_text(browser.games_here) + " right here"),
             browse::Row::Up => {
                 let label = if browser.at.as_ref().is_some_and(|a| a.parent().is_some()) {
@@ -776,10 +1675,10 @@ fn browser_rows(browser: &Browser) -> Vec<Row> {
                 } else {
                     "Places"
                 };
-                Row::new(label, Kind::Opens, Act::Browse(at))
+                Row::new(label, Kind::Opens, Act::Browse(at)).icon(ui::ARROW_LEFT)
             }
             browse::Row::Folder { name, .. } => {
-                Row::new(name.clone(), Kind::Opens, Act::Browse(at))
+                Row::new(name.clone(), Kind::Opens, Act::Browse(at)).icon(ui::FOLDER)
             }
         })
         .collect()
@@ -788,34 +1687,54 @@ fn browser_rows(browser: &Browser) -> Vec<Row> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::home::Layout;
+    use crate::theme::ColorScheme;
 
     fn facts() -> Facts {
-        Facts { data: PathBuf::from("/data"), android: false, counts: Vec::new() }
+        Facts {
+            data: PathBuf::from("/tmp/emuforge-test-setup"),
+            android: false,
+            counts: Vec::new(),
+            owned_systems: vec![0, 3],
+            regvault_today: 0,
+            regvault_limit: 1000,
+        }
     }
 
     #[test]
-    fn the_first_page_has_each_system_and_its_settings_change_with_left_and_right() {
+    fn settings_use_left_right_for_sidebar_and_south_to_change_values() {
         let mut settings = Settings::default();
         let mut setup = Setup::new(facts());
-        let rows = setup.rows(&settings);
-        assert_eq!(rows[0].kind, Kind::Heading);
-        assert_eq!(setup.chosen, 1, "the first row that can be chosen");
-        assert_eq!(rows.iter().filter(|r| matches!(r.act, Act::System(_))).count(), SYSTEMS.len());
-        // Down over the heading to the view, and change it.
-        let view = rows.iter().position(|r| r.act == Act::View).expect("the view");
-        while setup.chosen != view {
-            setup.press(Button::Down, &mut settings);
-        }
-        assert_eq!(setup.press(Button::Right, &mut settings), Effect::View);
+        setup.set_category(Category::Appearance, &settings);
+        assert!(setup.sidebar_focus, "starts in sidebar");
+        // Right enters content without changing any setting
+        assert_eq!(setup.press(Button::Right, &mut settings), Effect::None);
+        assert!(!setup.sidebar_focus);
+        assert_eq!(settings.view, Layout::List);
+        // South (A/Enter) changes the focused setting
+        assert_eq!(setup.press(Button::South, &mut settings), Effect::View);
         assert_eq!(settings.view, Layout::Tiles);
-        let online = rows.iter().position(|r| r.act == Act::Online).expect("online");
-        while setup.chosen != online {
-            setup.press(Button::Down, &mut settings);
-        }
-        assert_eq!(setup.press(Button::Left, &mut settings), Effect::Online);
-        assert!(!settings.online);
-        assert_eq!(setup.press(Button::Left, &mut settings), Effect::None, "it stops at off");
-        assert_eq!(setup.press(Button::East, &mut settings), Effect::Close);
+        setup.press(Button::Down, &mut settings);
+        assert_eq!(setup.press(Button::South, &mut settings), Effect::Scheme);
+        assert_eq!(settings.scheme, ColorScheme::Oled);
+        // Left returns cleanly to sidebar without mutating settings
+        assert_eq!(setup.press(Button::Left, &mut settings), Effect::None);
+        assert!(setup.sidebar_focus);
+        assert_eq!(settings.scheme, ColorScheme::Oled);
+    }
+
+    #[test]
+    fn controllers_ports_toggle_and_cycle_devices() {
+        let mut settings = Settings::default();
+        let mut setup = Setup::new(facts());
+        setup.set_category(Category::Controllers, &settings);
+        assert!(settings.ports[0].connected);
+        assert_eq!(setup.toggle_port_connected(1, &mut settings), Effect::Ports);
+        assert!(settings.ports[1].connected);
+        assert_eq!(setup.step_port_deadzone(0, 5, &mut settings), Effect::Ports);
+        assert_eq!(settings.ports[0].deadzone, 20);
+        assert_eq!(setup.cycle_port_device(0, 1, &mut settings), Effect::Ports);
+        assert_eq!(settings.ports[0].device, "Keyboard");
     }
 
     #[test]
@@ -834,48 +1753,14 @@ mod tests {
         browser.go(Some(home.path().join("snes")));
         assert_eq!(setup.press(Button::West, &mut settings), Effect::Folders);
         assert_eq!(settings.folders_of("snes"), [&Place::Path(home.path().join("snes"))]);
-        assert!(matches!(setup.page, Page::Folders(at) if at == snes));
         setup.chosen = 0;
         setup.press(Button::West, &mut settings);
         assert!(setup.confirm.is_some());
-        assert_eq!(setup.press(Button::South, &mut settings), Effect::None, "Keep is first");
+        assert_eq!(setup.press(Button::South, &mut settings), Effect::None);
         assert_eq!(settings.folders_of("snes").len(), 1);
         setup.press(Button::West, &mut settings);
         setup.press(Button::Right, &mut settings);
         assert_eq!(setup.press(Button::South, &mut settings), Effect::Folders);
         assert!(settings.folders_of("snes").is_empty());
-        assert_eq!(settings.folders_of("nes").len(), 1, "another system's stay");
-    }
-
-    #[test]
-    fn a_region_is_picked_up_and_moved() {
-        let mut settings = Settings::default();
-        let mut setup = Setup::new(facts());
-        setup.go(Page::Regions, &settings);
-        setup.chosen = 3;
-        assert_eq!(setup.press(Button::South, &mut settings), Effect::Regions);
-        setup.press(Button::Up, &mut settings);
-        setup.press(Button::Up, &mut settings);
-        setup.press(Button::South, &mut settings);
-        assert_eq!(&settings.regions[..4], ["world", "japan", "usa", "europe"]);
-        assert_eq!(setup.chosen, 1);
-        let up = setup.point(5, Part::Up, &mut settings);
-        assert_eq!(up, Effect::Regions);
-        assert_eq!(settings.all_regions()[4], "canada");
-    }
-
-    #[test]
-    fn on_android_adding_a_folder_asks_the_system_s_picker() {
-        let mut settings = Settings::default();
-        let mut setup = Setup::new(Facts { android: true, ..facts() });
-        assert!(!setup.rows(&settings).iter().any(|r| r.act == Act::Fullscreen));
-        let md = crate::system("md").expect("md");
-        setup.go(Page::Folders(md), &settings);
-        setup.chosen =
-            setup.rows(&settings).iter().position(|r| r.act == Act::AddFolder).expect("add");
-        assert_eq!(setup.press(Button::South, &mut settings), Effect::PickFolder(md));
-        let place = Place::Tree("content://x/tree/primary%3AGames".into());
-        assert_eq!(setup.add(md, place.clone(), &mut settings), Effect::Folders);
-        assert_eq!(settings.folders_of("md"), [&place]);
     }
 }

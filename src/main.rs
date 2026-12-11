@@ -5,12 +5,13 @@ use std::process::ExitCode;
 
 #[cfg(not(target_os = "android"))]
 const USAGE: &str = "\
-usage: emuforge [--folder SYSTEM=FOLDER]... [--libretro FOLDER] [--fullscreen] [--data-dir FOLDER] [--control]
+usage: emuforge [--roms FOLDER]... [--folder SYSTEM=FOLDER]... [--libretro FOLDER] [--fullscreen] [--data-dir FOLDER] [--control]
        emuforge --play SYSTEM GAME [the core's options]...
 
-The home screen: every game in the folders of each system, and each one runs in its core.
+The home screen: every game in your ROM folders, auto-discovered by console folder name.
 
-  --folder SYSTEM=FOLDER  adds a folder of a system's games, which is kept (settings.txt)
+  --roms FOLDER           adds a root ROM folder (auto-discovers ES-DE & No-Intro subfolders)
+  --folder SYSTEM=FOLDER  adds an explicit per-system folder override (kept in settings.txt)
   --libretro FOLDER       a folder of libretro cores (*_libretro.so, each with its .info), which
                           is kept: each core plays its system's games too, or is a system of its
                           own. X on a game chooses its core. Nothing is downloaded
@@ -81,6 +82,7 @@ fn main() -> ExitCode {
     let mut fullscreen = false;
     let mut control = false;
     let mut data = forge_app::files::default_data_dir("emuforge");
+    let mut rom_roots = Vec::new();
     let mut added = Vec::new();
     let mut libretro = None;
     let mut args = args.into_iter().map(|a| a.to_string_lossy().into_owned());
@@ -120,6 +122,13 @@ fn main() -> ExitCode {
                 };
             }
             "--data-dir" => data = value().map(PathBuf::from),
+            "--roms" => {
+                let Some(folder) = value() else {
+                    eprintln!("emuforge: --roms needs a FOLDER\n\n{USAGE}");
+                    return ExitCode::from(2);
+                };
+                rom_roots.push(PathBuf::from(folder));
+            }
             "--folder" => {
                 let Some((name, folder)) = value()
                     .and_then(|v| v.split_once('=').map(|(n, f)| (n.to_owned(), PathBuf::from(f))))
@@ -156,6 +165,10 @@ fn main() -> ExitCode {
     }
     // The systems are known once the libretro cores are: a folder can be for one of theirs.
     frontend::libretro::start(&data, settings.libretro.as_deref());
+    for folder in rom_roots {
+        let folder = std::fs::canonicalize(&folder).unwrap_or(folder);
+        new |= settings.add_rom_root(Place::Path(folder));
+    }
     for (name, folder) in added {
         let Some(at) = system(&name) else {
             eprintln!("emuforge: {name} is not a system\n\n{USAGE}");
@@ -176,10 +189,9 @@ fn main() -> ExitCode {
         }
     };
     let empty = vec![
-        "Add a folder of games in the settings: Start, Space or the settings button,".to_owned(),
-        "or start emuforge with one: emuforge --folder nes=FOLDER   (nes, snes, md, n64, xbox)"
-            .to_owned(),
-        format!("or put them in {}", data.join("games").join("<system>").display()),
+        "Click Add ROM Folder below to point emuforge at your ROMs directory.".to_owned(),
+        "Console subfolders (nes, snes, megadrive, n64, mastersystem, sg-1000, xbox, or No-Intro names) are discovered automatically.".to_owned(),
+        format!("Or place games directly in {}", data.join("games").join("<system>").display()),
     ];
     let mut home = Home::new(library, empty, false, None);
     // What providers know of the games: a game is listed and played without it.

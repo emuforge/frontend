@@ -3,22 +3,15 @@
 //! [one format](record). What a game *is* comes first and never needs the network
 //! ([`crate::identify`], [`crate::titles`]); this is what is shown of it.
 //!
-//! | Provider | What | Asked |
-//! |---|---|---|
-//! | `lists`: each lab's `games.tsv` | names, publishers, whether pictures may be shown | built in |
-//! | `hasheous` ([`hasheous`]) | a dump's name, regions and year, by its hash | for a cartridge that our lists do not know |
-//! | `hub` ([`hub`]) | how far each title gets in our core, pictures of our runs, the docs | one list for each emulator, once a day |
-//! | `regvault` ([`regvault`]) | descriptions, box art, years, developers, genres, groups of versions | for each game, once |
-//! | `player` | what the player changed, which always wins | never |
-//!
-//! **Lazy, and kind to the services:** only the games that are about to be seen are looked up,
-//! on a thread of their own ([`worker`]), and every answer is kept for good in the library's file
-//! ([`store`]), pictures as small copies in the data folder. Each service has a budget a day, a
-//! pause between requests, and waits when it says so ([`net`]). **Offline, nothing is missing:**
-//! what was had is shown, what never was is not, and nothing says why.
+//! **Manual-only online scraping:** browsing and scrolling only read cached records and local
+//! pictures from SQLite (`library.sqlite`) and `pictures/`. Network lookups only fire when the
+//! player triggers a per-title scrape, per-system scrape, interactive re-search, or credential
+//! test.
 
+pub mod creds;
 pub mod hasheous;
 pub mod hub;
+pub mod igdb;
 pub mod net;
 pub mod pictures;
 pub mod record;
@@ -39,7 +32,74 @@ use crate::draw::Image;
 use crate::identify::Identity;
 use crate::library::Entry;
 use crate::titles::Title;
-pub use record::{Facts, How, Record, Stage};
+pub use record::{Candidate, Facts, How, PlayerEdit, Record, Stage};
+
+/// Which online provider is used when the player manually scrapes or searches metadata.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ProviderChoice {
+    /// REG-Vault: free default, no account needed, limited to 1,000 API calls per day.
+    #[default]
+    RegVault,
+    /// IGDB: powered by the player's own Twitch Developer application credentials.
+    Igdb,
+}
+
+impl ProviderChoice {
+    /// Short identifier stored in `settings.txt` and `meta_matches`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::RegVault => "regvault",
+            Self::Igdb => "igdb",
+        }
+    }
+
+    /// Human-readable label shown in the UI.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::RegVault => "REG-Vault (Default)",
+            Self::Igdb => "IGDB (Twitch)",
+        }
+    }
+
+    /// Parses from `settings.txt`.
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "regvault" => Some(Self::RegVault),
+            "igdb" => Some(Self::Igdb),
+            _ => None,
+        }
+    }
+}
+
+/// Live status of a user-triggered scrape batch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScrapeProgress {
+    /// What is being scraped (e.g. a title name or `"SNES"`).
+    pub label: String,
+    /// Games processed so far.
+    pub done: usize,
+    /// Total games queued.
+    pub total: usize,
+    /// Games matched with metadata.
+    pub matched: usize,
+    /// Games with no match found.
+    pub missed: usize,
+    /// Whether scraping is still actively running.
+    pub active: bool,
+    /// Final or stop note (e.g. finished summary, cancelled, or daily limit reached).
+    pub note: Option<String>,
+}
+
+/// Result of an interactive metadata search.
+#[derive(Clone, Debug)]
+pub struct SearchOutcome {
+    /// Query that was searched.
+    pub query: String,
+    /// Provider queried.
+    pub provider: ProviderChoice,
+    /// Returned candidates, or error text.
+    pub result: Result<Vec<Candidate>, String>,
+}
 
 /// One version of a game, as the providers are asked about it.
 #[derive(Clone, Debug)]
@@ -126,7 +186,6 @@ pub struct Ask<'a> {
 pub type Found = (Record, usize);
 
 /// **A provider**: it turns what is known of a game into a record in [the one format](record).
-/// Each is a module here; another one implements this and is added to the worker's list.
 pub trait Provider: Send {
     /// Its name, in the table of matches.
     fn name(&self) -> &'static str;
@@ -136,8 +195,7 @@ pub trait Provider: Send {
         true
     }
 
-    /// **What it knows of a game**, and of which version; `None` when it knows nothing. The
-    /// record says how it was matched to that version; the others are matched through it.
+    /// **What it knows of a game**, and of which version; `None` when it knows nothing.
     ///
     /// # Errors
     /// [`net::Later`]: it could not be asked now; it is asked again later.
@@ -171,18 +229,31 @@ pub fn lists_record(title: &Title) -> Record {
 }
 
 /// What the worker sends back.
-enum Back {
+pub(super) enum Back {
     /// What is known of a game, for each of its versions' ids.
     Facts(usize, Vec<String>, Arc<Facts>, Option<String>),
     /// A small copy of a picture, read, or not.
     Image(String, Option<Image>),
+    /// Updated daily REG-Vault quota counter.
+    Quota { regvault_today: u32, regvault_limit: u32 },
+    /// Progress of a manual scrape batch.
+    Progress(ScrapeProgress),
+    /// Interactive search results.
+    SearchResults {
+        query: String,
+        provider: ProviderChoice,
+        result: Result<Vec<Candidate>, String>,
+    },
+    /// Result of live IGDB credential check.
+    IgdbTest(Result<String, String>),
+    /// One-off notice string for the bottom bar.
+    Notice(String),
 }
 
 /// The most small copies of pictures that are kept in memory: about 20 MB.
 const IMAGES: usize = 48;
 
-/// **The metadata of the library**, for the home screen: what is known of each game that was
-/// asked for, and its pictures, which come as they are found.
+/// **The metadata of the library**, for the home screen and settings screen.
 pub struct Meta {
     to_worker: Sender<worker::Job>,
     back: Receiver<Back>,
@@ -197,19 +268,25 @@ pub struct Meta {
     frame: u64,
     online: Arc<AtomicBool>,
     paused: Arc<AtomicBool>,
+    cancel: Arc<AtomicBool>,
     waker: Arc<Mutex<Waker>>,
     folder: PathBuf,
+    regvault_today: u32,
+    regvault_limit: u32,
+    progress: Option<ScrapeProgress>,
+    last_search: Option<SearchOutcome>,
+    last_igdb_test: Option<Result<String, String>>,
+    last_notice: Option<String>,
 }
 
 impl Meta {
-    /// **Opens the metadata** of the library in `file`, with the data folder `data`, where its
-    /// pictures are (`pictures`). `online` is the setting for online lookups
-    /// (`Settings::online`): off, nothing is sent.
+    /// **Opens the metadata** of the library in `file`, with the data folder `data`.
     ///
     /// # Errors
     /// The library's file cannot be opened.
     pub fn open(data: &Path, file: &Path, online: bool) -> Result<Self, String> {
         let store = store::Store::open(file)?;
+        let regvault_today = store.requests(net::REGVAULT.name, net::today());
         let mut groups = HashMap::new();
         for (system, game, group) in store.groups() {
             if let Some(at) = crate::system(&system) {
@@ -218,6 +295,7 @@ impl Meta {
         }
         let online = Arc::new(AtomicBool::new(online));
         let paused = Arc::new(AtomicBool::new(false));
+        let cancel = Arc::new(AtomicBool::new(false));
         let waker = Arc::new(Mutex::new(Waker::none()));
         let folder = data.join("pictures");
         let (to_worker, jobs) = channel();
@@ -229,7 +307,9 @@ impl Meta {
             worker::Shared {
                 online: online.clone(),
                 paused: paused.clone(),
+                cancel: cancel.clone(),
                 waker: waker.clone(),
+                data: data.to_owned(),
                 folder: folder.clone(),
             },
         );
@@ -246,8 +326,15 @@ impl Meta {
             frame: 0,
             online,
             paused,
+            cancel,
             waker,
             folder,
+            regvault_today,
+            regvault_limit: net::REGVAULT.per_day,
+            progress: None,
+            last_search: None,
+            last_igdb_test: None,
+            last_notice: None,
         })
     }
 
@@ -256,35 +343,124 @@ impl Meta {
         *self.waker.lock().unwrap_or_else(PoisonError::into_inner) = waker;
     }
 
-    /// Turns online lookups on or off, at once (the settings screen, which keeps it).
+    /// Turns online lookups on or off, at once.
     pub fn set_online(&self, on: bool) {
         self.online.store(on, Ordering::Relaxed);
-        let _ = self.to_worker.send(worker::Job::Nudge);
     }
 
-    /// Whether online lookups are on.
+    /// Whether online lookups are allowed.
     pub fn online(&self) -> bool {
         self.online.load(Ordering::Relaxed)
     }
 
-    /// Makes the worker wait, while a game is played, or go on.
+    /// Makes the worker pause while a game runs.
     pub fn pause(&self, paused: bool) {
         self.paused.store(paused, Ordering::Release);
-        if !paused {
-            let _ = self.to_worker.send(worker::Job::Nudge);
-        }
     }
 
-    /// **Asks for what is known of these games**, which are about to be seen, the first first.
-    /// A game that was asked for already is not asked again.
+    /// Loads only locally cached metadata and local pictures for these games (zero network calls).
     pub fn want(&mut self, games: Vec<Game>) {
         let new: Vec<Game> = games.into_iter().filter(|g| self.asked.insert(g.key())).collect();
         if !new.is_empty() {
-            let _ = self.to_worker.send(worker::Job::Want(new));
+            let _ = self.to_worker.send(worker::Job::LoadCached(new));
         }
     }
 
-    /// Whether a game was asked for.
+    /// Explicitly scrapes one or more games online using `provider`.
+    pub fn scrape(
+        &mut self,
+        games: Vec<Game>,
+        provider: ProviderChoice,
+        missing_only: bool,
+        label: impl Into<String>,
+    ) {
+        self.cancel.store(false, Ordering::Release);
+        let _ = self.to_worker.send(worker::Job::Scrape {
+            games,
+            provider,
+            missing_only,
+            label: label.into(),
+        });
+    }
+
+    /// Cancels an in-progress batch scrape.
+    pub fn cancel_scrape(&self) {
+        self.cancel.store(true, Ordering::Release);
+        let _ = self.to_worker.send(worker::Job::CancelScrape);
+    }
+
+    /// Runs an interactive metadata search for a game.
+    pub fn search(&mut self, game: Game, query: String, provider: ProviderChoice) {
+        self.last_search = None;
+        let _ = self.to_worker.send(worker::Job::Search { game, query, provider });
+    }
+
+    /// Applies a chosen candidate match from interactive search.
+    pub fn apply_candidate(&mut self, game: Game, candidate: Candidate) {
+        let _ = self
+            .to_worker
+            .send(worker::Job::ApplyCandidate { game, candidate: Box::new(candidate) });
+    }
+
+    /// Saves manual metadata edits for a game into `meta_player`.
+    pub fn save_player_edit(&mut self, game: Game, edit: PlayerEdit) {
+        let _ = self.to_worker.send(worker::Job::SavePlayerEdit { game, edit });
+    }
+
+    /// Resets manual metadata edits for a game.
+    pub fn reset_player_edit(&mut self, game: Game) {
+        let _ = self.to_worker.send(worker::Job::ResetPlayerEdit { game });
+    }
+
+    /// Runs a live IGDB credential verification test.
+    pub fn test_igdb(&mut self, client_id: String, client_secret: String) {
+        self.last_igdb_test = None;
+        let _ = self.to_worker.send(worker::Job::TestIgdb { client_id, client_secret });
+    }
+
+    /// Reloads `credentials.toml` in the worker thread.
+    pub fn reload_credentials(&self) {
+        let _ = self.to_worker.send(worker::Job::ReloadCredentials);
+    }
+
+    /// REG-Vault requests made today (UTC).
+    pub fn regvault_today(&self) -> u32 {
+        self.regvault_today
+    }
+
+    /// REG-Vault daily API request ceiling (1,000).
+    pub fn regvault_limit(&self) -> u32 {
+        self.regvault_limit
+    }
+
+    /// Active or most recent scrape progress.
+    pub fn progress(&self) -> Option<&ScrapeProgress> {
+        self.progress.as_ref()
+    }
+
+    /// Dismisses a finished scrape progress banner.
+    pub fn clear_progress(&mut self) {
+        if self.progress.as_ref().is_some_and(|p| !p.active) {
+            self.progress = None;
+        }
+    }
+
+    /// Takes the latest interactive search outcome if arrived.
+    pub fn take_search(&mut self) -> Option<SearchOutcome> {
+        self.last_search.take()
+    }
+
+    /// Takes the latest IGDB test connection result if arrived.
+    pub fn take_igdb_test(&mut self) -> Option<Result<String, String>> {
+        self.last_igdb_test.take()
+    }
+
+    /// Takes any one-off worker notice.
+    pub fn take_notice(&mut self) -> Option<String> {
+        self.last_notice.take()
+    }
+
+    /// Whether a game's cached metadata was loaded.
     pub fn was_asked(&self, key: &(usize, String)) -> bool {
         self.asked.contains(key)
     }
@@ -311,6 +487,22 @@ impl Meta {
                 }
                 Back::Image(file, image) => {
                     self.images.insert(file, (image.map(Arc::new), self.frame));
+                }
+                Back::Quota { regvault_today, regvault_limit } => {
+                    self.regvault_today = regvault_today;
+                    self.regvault_limit = regvault_limit;
+                }
+                Back::Progress(p) => {
+                    self.progress = Some(p);
+                }
+                Back::SearchResults { query, provider, result } => {
+                    self.last_search = Some(SearchOutcome { query, provider, result });
+                }
+                Back::IgdbTest(res) => {
+                    self.last_igdb_test = Some(res);
+                }
+                Back::Notice(msg) => {
+                    self.last_notice = Some(msg);
                 }
             }
         }

@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 260" aria-label="SNES controller">
+  <defs>
+    <linearGradient id="snesBody" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#CFD6DF"/>
+      <stop offset="100%" stop-color="#AAB4C2"/>
+    </linearGradient>
+  </defs>
+  <!-- L & R curved shoulder bumpers -->
+  <path d="M58 76 C70 54 114 48 144 58 L142 74 C114 68 78 72 68 86 Z" fill="#8C97A8" stroke="#CBD5E1" stroke-width="2"/>
+  <path d="M342 76 C330 54 286 48 256 58 L258 74 C286 68 322 72 332 86 Z" fill="#8C97A8" stroke="#CBD5E1" stroke-width="2"/>
+  <!-- Dog-bone main body -->
+  <path d="M112 68 H288 A70 70 0 1 1 288 208 C258 208 242 190 200 190 C158 190 142 208 112 208 A70 70 0 1 1 112 68 Z" fill="url(#snesBody)" stroke="#E2E8F0" stroke-width="2.2"/>
+  <!-- Left D-Pad circular recess -->
+  <circle cx="106" cy="136" r="44" fill="#9AA5B4" stroke="#64748B" stroke-width="1.5"/>
+  <path d="M95 104 H117 V125 H138 V147 H117 V168 H95 V147 H74 V125 H95 Z" fill="#2A303B" stroke="#475569" stroke-width="1.8" stroke-linejoin="round"/>
+  <circle cx="106" cy="136" r="6" fill="#3B4252"/>
+  <!-- Slanted Select and Start pills -->
+  <g transform="translate(175 144) rotate(-28)">
+    <rect x="-15" y="-5.5" width="30" height="11" rx="5.5" fill="#475569" stroke="#1E293B" stroke-width="1.5"/>
+  </g>
+  <g transform="translate(217 144) rotate(-28)">
+    <rect x="-15" y="-5.5" width="30" height="11" rx="5.5" fill="#475569" stroke="#1E293B" stroke-width="1.5"/>
+  </g>
+  <!-- Right circular inset plate -->
+  <circle cx="294" cy="136" r="50" fill="#64748B" stroke="#475569" stroke-width="2"/>
+  <!-- Angled pill recesses for X/Y and A/B pairs -->
+  <g transform="translate(281 123) rotate(-45)">
+    <rect x="-26" y="-14" width="52" height="28" rx="14" fill="#94A3B8" opacity="0.55"/>
+  </g>
+  <g transform="translate(307 149) rotate(-45)">
+    <rect x="-26" y="-14" width="52" height="28" rx="14" fill="#94A3B8" opacity="0.55"/>
+  </g>
+  <!-- 4-button diamond: X (top, blue), Y (left, green), A (right, red), B (bottom, yellow) -->
+  <circle cx="294" cy="110" r="12" fill="#3B82F6" stroke="#1D4ED8" stroke-width="2"/>
+  <circle cx="268" cy="136" r="12" fill="#22C55E" stroke="#15803D" stroke-width="2"/>
+  <circle cx="320" cy="136" r="12" fill="#EF4444" stroke="#B91C1C" stroke-width="2"/>
+  <circle cx="294" cy="162" r="12" fill="#EAB308" stroke="#A16207" stroke-width="2"/>
+</svg>

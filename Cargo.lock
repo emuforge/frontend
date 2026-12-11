@@ -312,6 +312,7 @@ dependencies = [
 name = "chip-sms-vdp"
 version = "0.1.0"
 dependencies = [
+ "forge-planar 0.1.0 (git+https://github.com/emuforge/forge?rev=aa763e82de217eb328910a21fc2ad2e3eea65808)",
  "forge-state",
 ]
 
@@ -801,11 +802,13 @@ name = "forge-app"
 version = "0.1.0"
 dependencies = [
  "android-activity",
+ "block2 0.6.2",
  "cpal",
  "forge-disc",
  "forge-menu",
  "forge-pulse",
  "forge-state",
+ "forge-zip",
  "gilrs",
  "glow",
  "glutin",
@@ -815,11 +818,19 @@ dependencies = [
  "jpeg-encoder",
  "log",
  "ndk",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-foundation 0.3.2",
+ "objc2-game-controller",
+ "objc2-metal 0.3.2",
+ "objc2-quartz-core 0.3.2",
+ "objc2-uniform-type-identifiers 0.3.2",
  "png",
  "serde_json",
  "sha1",
  "winit",
- "zip",
 ]
 
 [[package]]
@@ -858,7 +869,16 @@ version = "0.1.0"
 [[package]]
 name = "forge-opll-patches"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=4ec8efed0c42560b8d0d3660bf811c01cdf6ef66#4ec8efed0c42560b8d0d3660bf811c01cdf6ef66"
+source = "git+https://github.com/emuforge/forge?rev=aa763e82de217eb328910a21fc2ad2e3eea65808#aa763e82de217eb328910a21fc2ad2e3eea65808"
+
+[[package]]
+name = "forge-planar"
+version = "0.1.0"
+
+[[package]]
+name = "forge-planar"
+version = "0.1.0"
+source = "git+https://github.com/emuforge/forge?rev=aa763e82de217eb328910a21fc2ad2e3eea65808#aa763e82de217eb328910a21fc2ad2e3eea65808"
 
 [[package]]
 name = "forge-pulse"
@@ -883,13 +903,14 @@ version = "0.1.0"
 name = "forge-tms9918"
 version = "0.1.0"
 dependencies = [
+ "forge-planar 0.1.0",
  "forge-state",
 ]
 
 [[package]]
 name = "forge-ym2413"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=4ec8efed0c42560b8d0d3660bf811c01cdf6ef66#4ec8efed0c42560b8d0d3660bf811c01cdf6ef66"
+source = "git+https://github.com/emuforge/forge?rev=aa763e82de217eb328910a21fc2ad2e3eea65808#aa763e82de217eb328910a21fc2ad2e3eea65808"
 dependencies = [
  "forge-state",
 ]
@@ -899,6 +920,14 @@ name = "forge-z80"
 version = "0.1.0"
 dependencies = [
  "forge-state",
+]
+
+[[package]]
+name = "forge-zip"
+version = "0.1.0"
+dependencies = [
+ "crc32fast",
+ "flate2",
 ]
 
 [[package]]
@@ -1860,7 +1889,9 @@ dependencies = [
 name = "nesemu-core"
 version = "0.1.0"
 dependencies = [
+ "forge-opll-patches",
  "forge-state",
+ "forge-ym2413",
 ]
 
 [[package]]
@@ -1971,7 +2002,7 @@ dependencies = [
  "objc2-core-data",
  "objc2-core-image",
  "objc2-foundation 0.2.2",
- "objc2-quartz-core",
+ "objc2-quartz-core 0.2.2",
 ]
 
 [[package]]
@@ -1984,6 +2015,8 @@ dependencies = [
  "objc2 0.6.5",
  "objc2-core-foundation",
  "objc2-foundation 0.3.2",
+ "objc2-quartz-core 0.3.2",
+ "objc2-uniform-type-identifiers 0.3.2",
 ]
 
 [[package]]
@@ -2085,6 +2118,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-core-graphics"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e022c9d066895efa1345f8e33e584b9f958da2fd4cd116792e15e07e4720a807"
+dependencies = [
+ "dispatch2",
+ "objc2 0.6.5",
+ "objc2-core-foundation",
+ "objc2-io-surface",
+]
+
+[[package]]
 name = "objc2-core-image"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2093,7 +2138,7 @@ dependencies = [
  "block2 0.5.1",
  "objc2 0.5.3",
  "objc2-foundation 0.2.2",
- "objc2-metal",
+ "objc2-metal 0.2.2",
 ]
 
 [[package]]
@@ -2141,6 +2186,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-game-controller"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1962c1882c5abcedb18e5f01acffeaad7b3cbd0a9d4cd8f5ca259ba8a64cb9a3"
+dependencies = [
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
+]
+
+[[package]]
 name = "objc2-io-kit"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2148,6 +2203,17 @@ checksum = "33fafba39597d6dc1fb709123dfa8289d39406734be322956a69f0931c73bb15"
 dependencies = [
  "bitflags 2.13.2",
  "libc",
+ "objc2-core-foundation",
+]
+
+[[package]]
+name = "objc2-io-surface"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "180788110936d59bab6bd83b6060ffdfffb3b922ba1396b312ae795e1de9d81d"
+dependencies = [
+ "bitflags 2.13.2",
+ "objc2 0.6.5",
  "objc2-core-foundation",
 ]
 
@@ -2176,6 +2242,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-metal"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a0125f776a10d00af4152d74616409f0d4a2053a6f57fa5b7d6aa2854ac04794"
+dependencies = [
+ "bitflags 2.13.2",
+ "block2 0.6.2",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
+]
+
+[[package]]
 name = "objc2-quartz-core"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2185,7 +2263,21 @@ dependencies = [
  "block2 0.5.1",
  "objc2 0.5.3",
  "objc2-foundation 0.2.2",
- "objc2-metal",
+ "objc2-metal 0.2.2",
+]
+
+[[package]]
+name = "objc2-quartz-core"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "96c1358452b371bf9f104e21ec536d37a650eb10f7ee379fff67d2e08d537f1f"
+dependencies = [
+ "bitflags 2.13.2",
+ "objc2 0.6.5",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-foundation 0.3.2",
+ "objc2-metal 0.3.2",
 ]
 
 [[package]]
@@ -2213,9 +2305,9 @@ dependencies = [
  "objc2-core-location",
  "objc2-foundation 0.2.2",
  "objc2-link-presentation",
- "objc2-quartz-core",
+ "objc2-quartz-core 0.2.2",
  "objc2-symbols",
- "objc2-uniform-type-identifiers",
+ "objc2-uniform-type-identifiers 0.2.2",
  "objc2-user-notifications",
 ]
 
@@ -2228,6 +2320,16 @@ dependencies = [
  "block2 0.5.1",
  "objc2 0.5.3",
  "objc2-foundation 0.2.2",
+]
+
+[[package]]
+name = "objc2-uniform-type-identifiers"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7902ac02859fc1f7045f8b598c63f1ae0cc7efeaa06a9bc9f3d9a3c955974fa4"
+dependencies = [
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
 ]
 
 [[package]]

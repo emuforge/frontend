@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 260" aria-label="SG-1000 controller">
+  <defs>
+    <linearGradient id="sgSilver" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#CBD5E1"/>
+      <stop offset="100%" stop-color="#94A3B8"/>
+    </linearGradient>
+  </defs>
+  <!-- Compact rectangular body -->
+  <rect x="44" y="66" width="312" height="132" rx="10" fill="#1E242E" stroke="#CBD5E1" stroke-width="2.2"/>
+  <!-- Silver upper trim plate -->
+  <rect x="54" y="76" width="292" height="24" rx="4" fill="url(#sgSilver)"/>
+  <!-- Red and blue hardware pinstripes -->
+  <rect x="54" y="102" width="292" height="4" fill="#EF4444"/>
+  <rect x="54" y="108" width="292" height="4" fill="#3B82F6"/>
+  <!-- Left circular thumb disc -->
+  <circle cx="108" cy="148" r="32" fill="#11151B" stroke="#94A3B8" stroke-width="2"/>
+  <circle cx="108" cy="148" r="22" fill="#2C3442" stroke="#64748B" stroke-width="1.5"/>
+  <polygon points="108,122 103,130 113,130" fill="#94A3B8"/>
+  <polygon points="108,174 103,166 113,166" fill="#94A3B8"/>
+  <polygon points="82,148 90,143 90,153" fill="#94A3B8"/>
+  <polygon points="134,148 126,143 126,153" fill="#94A3B8"/>
+  <!-- Center Pause pill -->
+  <rect x="176" y="140" width="44" height="16" rx="8" fill="#334155" stroke="#94A3B8" stroke-width="1.5"/>
+  <!-- Right round 1 & 2 buttons -->
+  <circle cx="268" cy="148" r="16" fill="#2A3240" stroke="#EF4444" stroke-width="2.2"/>
+  <circle cx="314" cy="148" r="16" fill="#2A3240" stroke="#3B82F6" stroke-width="2.2"/>
+</svg>

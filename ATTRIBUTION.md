@@ -31,6 +31,8 @@ Each core's own `ATTRIBUTION.md` names everybody whose work it rests on, in full
   (MIT, The RetroArch team). The menu's font is from `font8x8` by **Daniel Hepper**, in the public
   domain.
 - **Noto Sans**, by **Google**, under the SIL Open Font License 1.1 (`assets/fonts/OFL.txt`).
+- **Phosphor Icons**, by **Phosphor Icons**, under the MIT License (`assets/fonts/Phosphor-LICENSE.txt`).
+- **PromptFont**, by **Yukari "Shinmera" Hafner**, under the SIL Open Font License 1.1 (`assets/fonts/PromptFont-OFL.txt`).
 - **SQLite**, in the public domain.
 - The logos are emuforge's and each emulator's own.
 - The Rust crates it is built with are listed, with their licences, by `cargo tree` and

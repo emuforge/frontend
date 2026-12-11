@@ -280,6 +280,38 @@ impl Store {
         .map_err(|e| e.to_string())
     }
 
+    /// Removes all player manual edits for a game so provider metadata is shown again.
+    ///
+    /// # Errors
+    /// The file cannot be written.
+    pub fn clear_player(&self, system: &str, game: &str) -> Result<(), String> {
+        self.db
+            .execute(
+                "DELETE FROM meta_player WHERE system = ?1 AND game = ?2",
+                params![system, game],
+            )
+            .map(drop)
+            .map_err(|e| e.to_string())
+    }
+
+    /// Removes cached provider match entries for a game (or one provider) so a manual scrape or
+    /// re-search queries the provider fresh.
+    pub fn clear_match(&self, system: &str, game: &str, provider: Option<&str>) {
+        let res = match provider {
+            Some(p) => self.db.execute(
+                "DELETE FROM meta_matches WHERE system = ?1 AND game = ?2 AND provider = ?3",
+                params![system, game, p],
+            ),
+            None => self.db.execute(
+                "DELETE FROM meta_matches WHERE system = ?1 AND game = ?2",
+                params![system, game],
+            ),
+        };
+        if let Err(e) = res {
+            log::warn!(target: "meta", "cannot clear match: {e}");
+        }
+    }
+
     /// What a picture's address gave, if it was fetched.
     pub fn picture(&self, url: &str) -> Option<Fetched> {
         self.db

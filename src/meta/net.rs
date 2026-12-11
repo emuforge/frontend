@@ -25,9 +25,14 @@ pub struct Service {
 }
 
 /// regvault: its public API answers 1,000 requests a day for each address on its metadata, and
-/// 100 a minute. The app asks for at most 400 a day, its pictures counted too, and one a second.
+/// 100 a minute. Requests are strictly user-triggered, paced safely under 100/min, and counted
+/// transparently against the 1,000/day ceiling.
 pub const REGVAULT: Service =
-    Service { name: "regvault", per_day: 400, gap: Duration::from_secs(1) };
+    Service { name: "regvault", per_day: 1000, gap: Duration::from_millis(650) };
+
+/// IGDB (via Twitch OAuth2): allows 4 requests per second per user application.
+pub const IGDB: Service =
+    Service { name: "igdb", per_day: 100_000, gap: Duration::from_millis(260) };
 
 /// Hasheous: it asks that its limits are kept. One request a second, and 200 a day.
 pub const HASHEOUS: Service =
@@ -48,6 +53,8 @@ pub enum Answer {
     Missing,
     /// It did not change since the ETag that was sent.
     Same,
+    /// Credentials or token were rejected (HTTP 401 / 403).
+    Unauthorized(u16),
 }
 
 /// Why a request was not made, or did not get an answer: it is made again later.
@@ -80,11 +87,16 @@ pub struct Net {
     waits: HashMap<&'static str, Wait>,
 }
 
-/// Today, in days since 1970 (UTC).
-pub fn today() -> i64 {
+/// Current Unix timestamp in seconds.
+pub fn now_secs() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| (d.as_secs() / 86_400) as i64)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+/// Today, in days since 1970 (UTC).
+pub fn today() -> i64 {
+    now_secs() / 86_400
 }
 
 impl Net {
@@ -146,8 +158,8 @@ impl Net {
         if let Some(etag) = etag {
             request = request.header("If-None-Match", etag);
         }
-        let path = url.split_once("://").map_or(url, |(_, rest)| rest);
-        let mut response = match request.call() {
+        let path = redact_url(url);
+        let response = match request.call() {
             Ok(response) => response,
             Err(e) => {
                 log::info!(target: "meta", "{}: {path}: {e}", service.name);
@@ -157,6 +169,107 @@ impl Net {
         };
         let status = response.status().as_u16();
         log::info!(target: "meta", "{}: {path}: {status}", service.name);
+        self.finish_response(service, &path, response, limit)
+    }
+
+    /// **Sends a URL-encoded form `POST`** (e.g. Twitch OAuth2 token exchange). Never logs form
+    /// bodies or secrets.
+    ///
+    /// # Errors
+    /// [`Later`]: offline, throttled, or network failure.
+    pub fn post_form(
+        &mut self,
+        service: Service,
+        store: &Store,
+        url: &str,
+        form_body: &str,
+        limit: u64,
+    ) -> Result<Answer, Later> {
+        self.pace(service, store)?;
+        let path = redact_url(url);
+        let response = match self
+            .agent
+            .post(url)
+            .header("Content-Type", "application/x-www-form-urlencoded")
+            .send(form_body)
+        {
+            Ok(response) => response,
+            Err(e) => {
+                log::info!(target: "meta", "{}: {path}: {e}", service.name);
+                self.strike(service, None, UNREACHABLE);
+                return Err(Later::Waiting);
+            }
+        };
+        let status = response.status().as_u16();
+        log::info!(target: "meta", "{}: POST {path}: {status}", service.name);
+        self.finish_response(service, &path, response, limit)
+    }
+
+    /// **Sends an IGDB Apicalypse `POST` query** with `Client-ID` and `Authorization: Bearer`
+    /// headers. Never logs credentials or bearer tokens.
+    ///
+    /// # Errors
+    /// [`Later`]: offline, throttled, or network failure.
+    pub fn post_igdb(
+        &mut self,
+        store: &Store,
+        url: &str,
+        client_id: &str,
+        bearer: &str,
+        query: &str,
+        limit: u64,
+    ) -> Result<Answer, Later> {
+        self.pace(IGDB, store)?;
+        let path = redact_url(url);
+        let response = match self
+            .agent
+            .post(url)
+            .header("Client-ID", client_id)
+            .header("Authorization", &format!("Bearer {bearer}"))
+            .header("Accept", "application/json")
+            .header("Content-Type", "text/plain")
+            .send(query)
+        {
+            Ok(response) => response,
+            Err(e) => {
+                log::info!(target: "meta", "igdb: {path}: {e}");
+                self.strike(IGDB, None, UNREACHABLE);
+                return Err(Later::Waiting);
+            }
+        };
+        let status = response.status().as_u16();
+        log::info!(target: "meta", "igdb: POST {path}: {status}");
+        self.finish_response(IGDB, &path, response, limit)
+    }
+
+    fn pace(&mut self, service: Service, store: &Store) -> Result<(), Later> {
+        if !self.online.load(Ordering::Relaxed) {
+            return Err(Later::Off);
+        }
+        if !self.can_ask(service, store) {
+            return Err(Later::Waiting);
+        }
+        let wait = self.waits.entry(service.name).or_default();
+        if let Some(last) = wait.last {
+            let next = last + service.gap;
+            let now = Instant::now();
+            if next > now {
+                std::thread::sleep(next - now);
+            }
+        }
+        wait.last = Some(Instant::now());
+        store.count(service.name, today());
+        Ok(())
+    }
+
+    fn finish_response(
+        &mut self,
+        service: Service,
+        path: &str,
+        mut response: ureq::http::Response<ureq::Body>,
+        limit: u64,
+    ) -> Result<Answer, Later> {
+        let status = response.status().as_u16();
         match status {
             200 => {
                 let etag =
@@ -174,6 +287,7 @@ impl Net {
                 }
             }
             304 => Ok(Answer::Same),
+            401 | 403 => Ok(Answer::Unauthorized(status)),
             // Not there, or not a key that it knows: the answer is kept.
             400 | 404 | 410 | 422 => Ok(Answer::Missing),
             _ => {
@@ -199,6 +313,32 @@ impl Net {
         wait.until = Some(Instant::now() + wait_for);
         log::info!(target: "meta", "{}: asked again in {} s", service.name, wait_for.as_secs());
     }
+}
+
+/// Strips the scheme and redacts any secret-bearing query parameter values before logging a URL.
+pub fn redact_url(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let Some((base, query)) = rest.split_once('?') else { return rest.to_owned() };
+    let clean: Vec<String> = query
+        .split('&')
+        .map(|part| match part.split_once('=') {
+            Some((k, _))
+                if matches!(
+                    k.to_ascii_lowercase().as_str(),
+                    "client_secret"
+                        | "secret"
+                        | "password"
+                        | "sspassword"
+                        | "devpassword"
+                        | "token"
+                ) =>
+            {
+                format!("{k}=***")
+            }
+            _ => part.to_owned(),
+        })
+        .collect();
+    format!("{base}?{}", clean.join("&"))
 }
 
 #[cfg(test)]

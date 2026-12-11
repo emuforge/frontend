@@ -19,17 +19,21 @@
 
 pub mod browse;
 pub mod cards;
+pub mod controllers;
+pub mod controllers_view;
 pub mod draw;
 pub mod front;
 pub mod game_menu;
 pub mod games;
 pub mod groups;
 pub mod home;
+pub mod icons;
 pub mod identify;
 pub mod library;
 #[cfg(not(target_os = "android"))]
 pub mod libretro;
 pub mod meta;
+pub mod meta_ui;
 pub mod places;
 pub mod settings;
 pub mod setup;

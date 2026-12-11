@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 260" aria-label="Mega Drive 6-button controller">
+  <defs>
+    <linearGradient id="mdShell" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#2D3440"/>
+      <stop offset="100%" stop-color="#191E26"/>
+    </linearGradient>
+  </defs>
+  <!-- Mode top-right slim shoulder bumper -->
+  <path d="M278 58 C296 52 320 56 334 68 L328 78 C312 70 294 67 278 70 Z" fill="#475569" stroke="#94A3B8" stroke-width="1.6"/>
+  <!-- Wide curved 6-button crescent silhouette -->
+  <path d="M124 66 C158 58 242 58 276 66 C332 78 364 114 360 164 C356 202 328 220 296 210 C266 200 242 182 200 182 C158 182 134 200 104 210 C72 220 44 202 40 164 C36 114 68 78 124 66 Z" fill="url(#mdShell)" stroke="#94A3B8" stroke-width="2.2"/>
+  <!-- Subtle molded center contour line -->
+  <path d="M150 76 C174 70 226 70 250 76" fill="none" stroke="#475569" stroke-width="2"/>
+  <!-- Left circular floating 8-way D-pad dish -->
+  <circle cx="108" cy="132" r="38" fill="#12161D" stroke="#64748B" stroke-width="2"/>
+  <circle cx="108" cy="132" r="30" fill="#252C38" stroke="#475569" stroke-width="1.5"/>
+  <path d="M98 106 H118 V122 H134 V142 H118 V158 H98 V142 H82 V122 H98 Z" fill="#1C212B" stroke="#64748B" stroke-width="1.4" stroke-linejoin="round"/>
+  <circle cx="108" cy="132" r="7" fill="#12161D" stroke="#475569" stroke-width="1.2"/>
+  <!-- Center curved Start pill -->
+  <rect x="182" y="111" width="36" height="14" rx="7" fill="#3B4252" stroke="#94A3B8" stroke-width="1.6"/>
+  <!-- Right 6-button arc recess -->
+  <ellipse cx="290" cy="124" rx="54" ry="44" transform="rotate(-14 290 124)" fill="#151921" stroke="#475569" stroke-width="1.5"/>
+  <!-- Upper X / Y / Z smaller buttons -->
+  <circle cx="256" cy="112" r="10.5" fill="#475569" stroke="#CBD5E1" stroke-width="1.6"/>
+  <circle cx="288" cy="102" r="10.5" fill="#475569" stroke="#CBD5E1" stroke-width="1.6"/>
+  <circle cx="320" cy="96" r="10.5" fill="#475569" stroke="#CBD5E1" stroke-width="1.6"/>
+  <!-- Lower A / B / C larger buttons -->
+  <circle cx="256" cy="150" r="13.5" fill="#334155" stroke="#E2E8F0" stroke-width="1.8"/>
+  <circle cx="290" cy="140" r="13.5" fill="#334155" stroke="#E2E8F0" stroke-width="1.8"/>
+  <circle cx="324" cy="132" r="13.5" fill="#334155" stroke="#E2E8F0" stroke-width="1.8"/>
+</svg>

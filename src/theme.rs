@@ -189,9 +189,77 @@ impl Theme {
     }
 }
 
+/// Built-in color schemes selectable from Appearance settings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ColorScheme {
+    /// Balanced slate dark (default).
+    #[default]
+    Dark,
+    /// Deep OLED pitch black with high-contrast panels.
+    Oled,
+    /// Cool midnight navy with crisp cyan accents.
+    Midnight,
+    /// Clean daylight light theme.
+    Light,
+}
+
+impl ColorScheme {
+    /// All built-in schemes in cycling order.
+    pub const ALL: [Self; 4] = [Self::Dark, Self::Oled, Self::Midnight, Self::Light];
+
+    /// Identifier stored in `settings.txt`.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Dark => "dark",
+            Self::Oled => "oled",
+            Self::Midnight => "midnight",
+            Self::Light => "light",
+        }
+    }
+
+    /// Display label.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Dark => "Emuforge Dark",
+            Self::Oled => "OLED Pitch",
+            Self::Midnight => "Midnight Navy",
+            Self::Light => "Slate Light",
+        }
+    }
+
+    /// Parses from `settings.txt`.
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "dark" => Some(Self::Dark),
+            "oled" => Some(Self::Oled),
+            "midnight" => Some(Self::Midnight),
+            "light" => Some(Self::Light),
+            _ => None,
+        }
+    }
+
+    /// The next or previous scheme.
+    pub fn step(self, by: isize) -> Self {
+        let at = Self::ALL.iter().position(|&s| s == self).unwrap_or(0) as isize;
+        Self::ALL[(at + by).rem_euclid(Self::ALL.len() as isize) as usize]
+    }
+
+    /// Returns the static [`Theme`] for this scheme.
+    pub fn theme(self) -> &'static Theme {
+        match self {
+            Self::Dark => &DARK,
+            Self::Oled => &OLED,
+            Self::Midnight => &MIDNIGHT,
+            Self::Light => &LIGHT,
+        }
+    }
+}
+
 /// The systems' colours of [`DARK`].
-const SYSTEM_COLOURS: [Rgba; 5] = [
+const SYSTEM_COLOURS: [Rgba; 7] = [
     Rgba::hex(0xd8473f),
+    Rgba::hex(0xdf8234),
+    Rgba::hex(0x3096c8),
     Rgba::hex(0x8a6ee0),
     Rgba::hex(0x3584e4),
     Rgba::hex(0x2fae66),
@@ -266,7 +334,70 @@ pub const DARK: Theme = Theme {
     },
 };
 
-/// The theme that is used.
+/// **OLED Pitch**: true black background with crisp dark-graphite surfaces.
+pub const OLED: Theme = Theme {
+    name: "oled",
+    colours: Colours {
+        background: Rgba::hex(0x000000),
+        panel: Rgba::hex(0x0e1116),
+        raised: Rgba::hex(0x1a2029),
+        high: Rgba::hex(0x2a3545),
+        text: Rgba::hex(0xf2f5f9),
+        dim: Rgba::hex(0x8893a3),
+        accent: Rgba::hex(0x4b92ff),
+        on_accent: Rgba::hex(0xffffff),
+        danger: Rgba::hex(0xe04f47),
+        shade: Rgba(0, 0, 0, 175),
+        all: Rgba::hex(0x495363),
+        systems: &SYSTEM_COLOURS,
+        stages: DARK.colours.stages,
+    },
+    ..DARK
+};
+
+/// **Midnight Navy**: deep indigo slate with cool sky accents.
+pub const MIDNIGHT: Theme = Theme {
+    name: "midnight",
+    colours: Colours {
+        background: Rgba::hex(0x0b1020),
+        panel: Rgba::hex(0x121a30),
+        raised: Rgba::hex(0x1b2644),
+        high: Rgba::hex(0x2a3a63),
+        text: Rgba::hex(0xedf2ff),
+        dim: Rgba::hex(0x8c9cc0),
+        accent: Rgba::hex(0x38bdf8),
+        on_accent: Rgba::hex(0x09111f),
+        danger: Rgba::hex(0xe55353),
+        shade: Rgba(4, 8, 18, 170),
+        all: Rgba::hex(0x4f618a),
+        systems: &SYSTEM_COLOURS,
+        stages: DARK.colours.stages,
+    },
+    ..DARK
+};
+
+/// **Slate Light**: clean daylight palette for desktop browsing.
+pub const LIGHT: Theme = Theme {
+    name: "light",
+    colours: Colours {
+        background: Rgba::hex(0xeef1f5),
+        panel: Rgba::hex(0xffffff),
+        raised: Rgba::hex(0xe2e7ee),
+        high: Rgba::hex(0xc9d3e0),
+        text: Rgba::hex(0x161b24),
+        dim: Rgba::hex(0x5b6677),
+        accent: Rgba::hex(0x2563eb),
+        on_accent: Rgba::hex(0xffffff),
+        danger: Rgba::hex(0xc83737),
+        shade: Rgba(15, 20, 30, 115),
+        all: Rgba::hex(0x526072),
+        systems: &SYSTEM_COLOURS,
+        stages: DARK.colours.stages,
+    },
+    ..DARK
+};
+
+/// The default theme.
 pub const THEME: &Theme = &DARK;
 
 #[cfg(test)]
@@ -278,6 +409,6 @@ mod tests {
         assert_eq!(DARK.unit((960.0, 720.0)), 1.0);
         assert_eq!(DARK.unit((1920.0, 1080.0)), 1.5);
         assert_eq!(DARK.unit((100.0, 100.0)), DARK.sizes.smallest);
-        assert_eq!(DARK.colours.system(5), DARK.colours.system(0));
+        assert_eq!(DARK.colours.system(7), DARK.colours.system(0));
     }
 }
