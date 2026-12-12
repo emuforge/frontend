@@ -242,5 +242,5 @@ They have no part in emuforge: please report problems here, and not to them.
 
 ## How it was made
 
-People and AI agents (Claude) wrote it together, as everything in emuforge is made
+People and their AI agents wrote it together, as everything in emuforge is made
 ([the harness](https://github.com/emuforge/harness)).
