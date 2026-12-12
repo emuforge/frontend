@@ -101,8 +101,124 @@ jobs:
         run: forge/release/check-linux.sh emuforge frontend/target/release-linux/dist "$LABEL"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: dist-linux
-          path: frontend/target/release-linux/dist/*
+          name: dist-linux-x86_64-glibc
+          path: |
+            frontend/target/release-linux/dist/*
+            !frontend/target/release-linux/dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
+
+  linux-arm64-package:
+    name: Linux / arm64, glibc
+    needs: label
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: frontend
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: emuforge/forge
+          ref: ${{ env.FORGE_REV }}
+          path: forge
+          persist-credentials: false
+      - name: Build and package
+        env:
+          ID: emuforge
+          PACKAGE: frontend
+          LABEL: ${{ needs.label.outputs.label }}
+          FILE_PREFIX: ${{ needs.label.outputs.prefix }}
+          LIBC: glibc
+        run: forge/release/build-linux.sh frontend "$LABEL"
+      - name: Start both packages on bare systems
+        env:
+          LABEL: ${{ needs.label.outputs.label }}
+          FILE_PREFIX: ${{ needs.label.outputs.prefix }}
+          LIBC: glibc
+        run: forge/release/check-linux.sh emuforge frontend/target/release-linux/dist "$LABEL"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-linux-aarch64-glibc
+          path: |
+            frontend/target/release-linux/dist/*
+            !frontend/target/release-linux/dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
+
+  linux-musl-package:
+    name: Linux / x86_64, musl
+    needs: label
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: frontend
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: emuforge/forge
+          ref: ${{ env.FORGE_REV }}
+          path: forge
+          persist-credentials: false
+      - name: Build and package
+        env:
+          ID: emuforge
+          PACKAGE: frontend
+          LABEL: ${{ needs.label.outputs.label }}
+          FILE_PREFIX: ${{ needs.label.outputs.prefix }}
+          LIBC: musl
+        run: forge/release/build-linux.sh frontend "$LABEL"
+      - name: Start both packages on bare Alpine
+        env:
+          LABEL: ${{ needs.label.outputs.label }}
+          FILE_PREFIX: ${{ needs.label.outputs.prefix }}
+          LIBC: musl
+        run: forge/release/check-linux.sh emuforge frontend/target/release-linux-musl/dist "$LABEL"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-linux-x86_64-musl
+          path: |
+            frontend/target/release-linux-musl/dist/*
+            !frontend/target/release-linux-musl/dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
+
+  linux-arm64-musl-package:
+    name: Linux / arm64, musl
+    needs: label
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: frontend
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: emuforge/forge
+          ref: ${{ env.FORGE_REV }}
+          path: forge
+          persist-credentials: false
+      - name: Build and package
+        env:
+          ID: emuforge
+          PACKAGE: frontend
+          LABEL: ${{ needs.label.outputs.label }}
+          FILE_PREFIX: ${{ needs.label.outputs.prefix }}
+          LIBC: musl
+        run: forge/release/build-linux.sh frontend "$LABEL"
+      - name: Start both packages on bare Alpine
+        env:
+          LABEL: ${{ needs.label.outputs.label }}
+          FILE_PREFIX: ${{ needs.label.outputs.prefix }}
+          LIBC: musl
+        run: forge/release/check-linux.sh emuforge frontend/target/release-linux-musl/dist "$LABEL"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-linux-aarch64-musl
+          path: |
+            frontend/target/release-linux-musl/dist/*
+            !frontend/target/release-linux-musl/dist/SHA256SUMS
           if-no-files-found: error
           retention-days: 7
 
@@ -205,7 +321,18 @@ jobs:
 
   publish:
     name: ${{ needs.label.outputs.stable == 'true' && 'Publish the release' || 'Publish the pre-release' }}
-    needs: [label, linux, linux-package, macos-package, windows-package, android]
+    needs:
+      [
+        label,
+        linux,
+        linux-package,
+        linux-arm64-package,
+        linux-musl-package,
+        linux-arm64-musl-package,
+        macos-package,
+        windows-package,
+        android,
+      ]
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || needs.label.outputs.release == 'true')
     runs-on: ubuntu-latest
     permissions:

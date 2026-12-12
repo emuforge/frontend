@@ -551,14 +551,22 @@ pub struct ManifestAsset {
     pub sha256: Option<String>,
 }
 
-/// Platform preference list for the current host OS and CPU architecture.
+/// Platform preference list for the current host OS, CPU architecture, and C library.
 #[must_use]
 pub fn current_platforms() -> &'static [&'static str] {
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "musl"))]
+    {
+        &["linux-x86_64-musl"]
+    }
+    #[cfg(all(target_os = "linux", target_arch = "x86_64", not(target_env = "musl")))]
     {
         &["linux-x86_64"]
     }
-    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    #[cfg(all(target_os = "linux", target_arch = "aarch64", target_env = "musl"))]
+    {
+        &["linux-arm64-musl"]
+    }
+    #[cfg(all(target_os = "linux", target_arch = "aarch64", not(target_env = "musl")))]
     {
         &["linux-arm64"]
     }
@@ -1108,5 +1116,61 @@ mod tests {
             resolve_channel(&channels, Channel::Nightly, &["linux-x86_64"]).unwrap();
         assert_eq!(ch2, Channel::Nightly);
         assert_eq!(rel2.tag, "def5678");
+    }
+
+    #[test]
+    fn pick_core_asset_separates_linux_glibc_and_musl() {
+        let release: ManifestRelease = serde_json::from_value(serde_json::json!({
+            "tag": "abc1234",
+            "date": "2026-12-12",
+            "assets": [
+                {
+                    "file": "nesemu-abc1234-x86_64-linux-libretro.zip",
+                    "url": "https://example.invalid/x86-glibc.zip",
+                    "kind": "core",
+                    "capabilities": ["emuforge-c", "libretro"],
+                    "platform": "linux-x86_64"
+                },
+                {
+                    "file": "nesemu-abc1234-x86_64-linux-musl-libretro.zip",
+                    "url": "https://example.invalid/x86-musl.zip",
+                    "kind": "core",
+                    "capabilities": ["emuforge-c", "libretro"],
+                    "platform": "linux-x86_64-musl"
+                },
+                {
+                    "file": "nesemu-abc1234-aarch64-linux-libretro.zip",
+                    "url": "https://example.invalid/arm64-glibc.zip",
+                    "kind": "core",
+                    "capabilities": ["emuforge-c", "libretro"],
+                    "platform": "linux-arm64"
+                },
+                {
+                    "file": "nesemu-abc1234-aarch64-linux-musl-libretro.zip",
+                    "url": "https://example.invalid/arm64-musl.zip",
+                    "kind": "core",
+                    "capabilities": ["emuforge-c", "libretro"],
+                    "platform": "linux-arm64-musl"
+                }
+            ]
+        }))
+        .unwrap();
+
+        assert_eq!(
+            pick_core_asset(&release, &["linux-x86_64"]).unwrap().file,
+            "nesemu-abc1234-x86_64-linux-libretro.zip"
+        );
+        assert_eq!(
+            pick_core_asset(&release, &["linux-x86_64-musl"]).unwrap().file,
+            "nesemu-abc1234-x86_64-linux-musl-libretro.zip"
+        );
+        assert_eq!(
+            pick_core_asset(&release, &["linux-arm64"]).unwrap().file,
+            "nesemu-abc1234-aarch64-linux-libretro.zip"
+        );
+        assert_eq!(
+            pick_core_asset(&release, &["linux-arm64-musl"]).unwrap().file,
+            "nesemu-abc1234-aarch64-linux-musl-libretro.zip"
+        );
     }
 }
