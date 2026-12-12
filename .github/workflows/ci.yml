@@ -20,7 +20,7 @@ permissions:
 
 env:
   CARGO_NET_RETRY: 10
-  FORGE_REV: 0e02f7282b2703a35189bf5a229d23d7a3c4223b
+  FORGE_REV: main
 
 jobs:
   label:
