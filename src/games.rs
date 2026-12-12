@@ -85,12 +85,8 @@ impl Player {
     pub fn core(&self) -> Result<Core, String> {
         match self {
             Self::Dynamic(entry) => {
-                let found = crate::cores::loaded(entry.emulator_id).ok_or_else(|| {
-                    format!(
-                        "{} core is still downloading or not installed yet. Check Settings -> Cores.",
-                        entry.emulator_id
-                    )
-                })?;
+                let found = crate::cores::loaded(entry.emulator_id)
+                    .ok_or_else(|| crate::cores::unavailable_reason(entry.emulator_id))?;
                 found.core()
             }
             #[cfg(not(target_os = "android"))]
@@ -101,9 +97,9 @@ impl Player {
     /// What the player is told about it, besides its name, if anything.
     pub fn note(&self) -> Option<String> {
         match self {
-            Self::Dynamic(entry) => (!self.is_installed()).then(|| {
-                format!("{} core not installed yet (downloads automatically)", entry.emulator_id)
-            }),
+            Self::Dynamic(entry) => {
+                (!self.is_installed()).then(|| crate::cores::unavailable_reason(entry.emulator_id))
+            }
             #[cfg(not(target_os = "android"))]
             Self::Libretro(loadable) => loadable.note(),
         }

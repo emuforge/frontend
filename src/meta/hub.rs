@@ -109,7 +109,7 @@ fn record(emulator: &str, entry: &Entry, how: How) -> Record {
             link: format!("{SITE}/emulators/{emulator}/"),
             terms: "the compatibility database".into(),
         },
-        link: Some(format!("{SITE}/emulators/{emulator}/")),
+        link: Some(format!("{SITE}/emulators/{emulator}/compatibility/?game={}", entry.id)),
         stage: entry.stage,
         measured: entry.date.clone(),
         docs: Some(format!("{SITE}/emulators/{emulator}/docs/")),
@@ -138,13 +138,16 @@ impl Provider for Hub {
         ask: &mut Ask<'_>,
     ) -> Result<Option<Found>, Later> {
         let system = game.first().system;
-        // A title in our lists, or a disc that names its own (the Xbox's title id).
+        // A title in our lists, an Xbox title id, or a normalized title slug fallback for other systems.
         let (at, id, how) = match game.versions.iter().position(|v| v.title.is_some()) {
             Some(at) => (at, game.versions[at].title.map(|t| t.id.to_owned()), How::Hash),
             None if SYSTEMS[system].folder == "xbox" => {
                 (0, Some(game.first().identity.id.clone()), How::SharedId)
             }
-            None => (0, None, How::Hash),
+            None => {
+                let slug = crate::report::slugify_title(&game.first().name);
+                (0, (!slug.is_empty()).then_some(slug), How::Name)
+            }
         };
         let Some(id) = id else { return Ok(None) };
         let emulator = emulator(system);

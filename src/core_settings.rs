@@ -44,11 +44,11 @@ impl SettingCategory {
     #[must_use]
     pub const fn subtitle(self) -> &'static str {
         match self {
-            Self::Video => "Aspect, scaling, filters, palettes, and display options",
-            Self::Audio => "Volume, audio filters, chip mixing, and sound output",
-            Self::System => "Console model, region, CPU/GPU, and hardware expansions",
-            Self::Enhancements => "Overclocking, sprite limits, HD packs, and speedups",
-            Self::Input => "Controller ports, accessories, rumble, and sensitivity",
+            Self::Video => "Aspect ratio, scaling, and picture filters",
+            Self::Audio => "Volume and sound output options",
+            Self::System => "Console model, region, and hardware options",
+            Self::Enhancements => "Overclocking, sprite limits, and visual extras",
+            Self::Input => "Controller ports, rumble, and accessories",
         }
     }
 
@@ -247,11 +247,11 @@ fn description_for(_emulator: &str, id: &str) -> &'static str {
         "zapper_crosshair" | "phaser_crosshair" => {
             "Show an aiming crosshair when using a light gun."
         }
-        "cpu" => "Select the emulated CPU execution backend (interpreter or JIT/KVM).",
-        "gpu" => "Choose which Vulkan graphics device renders this console.",
-        "hrtf" => "Enable head-related transfer function spatial 3D audio.",
-        "cache_shaders" => "Save compiled GPU shaders on disk to prevent repeat stutter.",
-        _ => "Adjust this core setting (settings marked with * take effect after reset).",
+        "cpu" => "Choose how the console's processor is emulated.",
+        "gpu" => "Choose which graphics card renders the game.",
+        "hrtf" => "Enable 3D positional audio for headphones.",
+        "cache_shaders" => "Store compiled shaders on disk to reduce stuttering.",
+        _ => "",
     }
 }
 

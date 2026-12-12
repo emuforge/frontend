@@ -43,15 +43,15 @@ image-webp = "0.2"
 # MPL-2.0: renders console controller SVGs served directly by each loaded forge-c core.
 resvg = "0.45"
 # MPL-2.0: emuforge's shared app shell, menu, disc reader, ZIP reader, and zero-overhead C core host.
-forge-app = { git = "https://github.com/emuforge/forge", rev = "110799e6e9c6a8b05a1ca07a2208221e03e758e3" }
-forge-c = { git = "https://github.com/emuforge/forge", rev = "110799e6e9c6a8b05a1ca07a2208221e03e758e3" }
-forge-disc = { git = "https://github.com/emuforge/forge", rev = "110799e6e9c6a8b05a1ca07a2208221e03e758e3" }
-forge-menu = { git = "https://github.com/emuforge/forge", rev = "110799e6e9c6a8b05a1ca07a2208221e03e758e3" }
-forge-zip = { git = "https://github.com/emuforge/forge", rev = "110799e6e9c6a8b05a1ca07a2208221e03e758e3" }
+forge-app = { git = "https://github.com/emuforge/forge", rev = "9a2a6a6217f780ea55ad56cff3f6535113082822" }
+forge-c = { git = "https://github.com/emuforge/forge", rev = "9a2a6a6217f780ea55ad56cff3f6535113082822" }
+forge-disc = { git = "https://github.com/emuforge/forge", rev = "9a2a6a6217f780ea55ad56cff3f6535113082822" }
+forge-menu = { git = "https://github.com/emuforge/forge", rev = "9a2a6a6217f780ea55ad56cff3f6535113082822" }
+forge-zip = { git = "https://github.com/emuforge/forge", rev = "9a2a6a6217f780ea55ad56cff3f6535113082822" }
 
 # MPL-2.0: optional third-party libretro cores from the player's folder on desktop.
 [target.'cfg(not(target_os = "android"))'.dependencies]
-forge-libretro = { git = "https://github.com/emuforge/forge", rev = "110799e6e9c6a8b05a1ca07a2208221e03e758e3" }
+forge-libretro = { git = "https://github.com/emuforge/forge", rev = "9a2a6a6217f780ea55ad56cff3f6535113082822" }
 
 [dev-dependencies]
 tempfile = "3"

@@ -165,11 +165,10 @@ enum Act {
     Provider,
     Online,
     ScrapeSystem(Option<usize>),
-    // Appearance & General Reset
+    // Appearance
     View,
     Scheme,
     Fullscreen,
-    RestoreGeneralDefaults,
 }
 
 /// A row of a list-based page or category.
@@ -326,6 +325,10 @@ pub struct Facts {
     pub data: PathBuf,
     /// Android mode flag.
     pub android: bool,
+    /// Whether the window is currently fullscreen (hides CSD window buttons).
+    pub is_fullscreen: bool,
+    /// Whether the window is currently maximized (for the CSD maximize/restore icon).
+    pub is_maximized: bool,
     /// Game count per configured folder path.
     pub counts: Vec<(PathBuf, usize)>,
     /// Systems that currently have at least one game in the library.
@@ -476,16 +479,13 @@ impl Setup {
         match &self.page {
             Page::Main => String::new(),
             Page::BrowseRoot(_) => {
-                "Pick your root ROMs folder. Console subfolders (nes, snes, megadrive, n64, sms, sg-1000, xbox, or No-Intro names) are discovered automatically."
+                "Pick the folder containing your game subfolders. Each console is matched automatically."
                     .into()
             }
-            Page::Folders(system) => format!(
-                "Explicit override folders scanned for {}.",
-                SYSTEMS[*system].name
-            ),
+            Page::Folders(system) => format!("Extra game folders scanned for {}.", SYSTEMS[*system].name),
             Page::Browse(..) => String::new(),
             Page::Regions => {
-                "Preferred region order when a game has multiple dumps (unless you played another version last)."
+                "Choose which region launches first when you have multiple copies of a game."
                     .into()
             }
         }
@@ -516,7 +516,7 @@ impl Setup {
     }
 
     fn library_rows(&self, settings: &Settings) -> Vec<Row> {
-        let mut rows = vec![Row::heading("ROM FOLDERS (AUTO-DISCOVERED BY SYSTEM NAME)")];
+        let mut rows = vec![Row::heading("GAME FOLDERS")];
         for place in &settings.rom_roots {
             let label = crate::places::name(place);
             let summary = if let Some(root_path) = crate::places::root(place) {
@@ -525,22 +525,24 @@ impl Setup {
                     discovered.iter().map(|(_, sub)| self.count(Some(sub.as_path()))).sum();
                 format!("{} systems  -  {}", discovered.len(), count_text(total_games))
             } else {
-                "ROM root".into()
+                "Game folder".into()
             };
             rows.push(
                 Row::new(label, Kind::Folder, Act::RomRoot(place.clone()))
                     .icon(ui::FOLDER_OPEN)
                     .value(summary)
-                    .detail("ES-DE & No-Intro console subfolders scanned automatically"),
+                    .detail("Console subfolders inside this folder are scanned automatically"),
             );
         }
-        rows.push(Row::new("Add ROM Folder", Kind::Action, Act::AddRomRoot).icon(ui::PLUS).detail(
-            "Select a root ROMs directory; consoles are matched automatically by folder name",
-        ));
+        rows.push(
+            Row::new("Add ROM Folder", Kind::Action, Act::AddRomRoot)
+                .icon(ui::PLUS)
+                .detail("Choose a folder containing your games"),
+        );
         rows.push(
             Row::new("Rescan All Folders", Kind::Action, Act::LookAgain)
                 .icon(ui::REFRESH)
-                .detail("Scan configured ROM folders now for newly added or removed titles"),
+                .detail("Check your game folders for added or removed files"),
         );
         rows.push(Row::heading("VERSION SELECTION"));
         let regions: Vec<String> =
@@ -549,9 +551,9 @@ impl Setup {
             Row::new("Region Priority", Kind::Opens, Act::Regions)
                 .icon(ui::GLOBE)
                 .value(regions.join(", "))
-                .detail("Choose which region launches first when multiple dumps exist"),
+                .detail("Pick which region launches first when you have multiple copies"),
         );
-        rows.push(Row::heading("PER-SYSTEM OVERRIDES (OPTIONAL)"));
+        rows.push(Row::heading("PER-SYSTEM FOLDERS"));
         for (at, system) in SYSTEMS.iter().enumerate() {
             let added = settings.folders_of(system.folder);
             let mut games = self.count(Some(&self.facts.data.join("games").join(system.folder)));
@@ -570,14 +572,14 @@ impl Setup {
             }
             let summary = match added.len() {
                 0 => count_text(games),
-                1 => format!("1 override  -  {}", count_text(games)),
-                n => format!("{n} overrides  -  {}", count_text(games)),
+                1 => format!("1 folder  -  {}", count_text(games)),
+                n => format!("{n} folders  -  {}", count_text(games)),
             };
             rows.push(
                 Row::new(system.name, Kind::Opens, Act::System(at))
                     .icon(ui::FOLDER)
                     .value(summary)
-                    .detail("Optional explicit folder overrides for this console"),
+                    .detail("Add or remove extra folders for this console"),
             );
         }
         rows
@@ -585,26 +587,26 @@ impl Setup {
 
     fn metadata_rows(&self, settings: &Settings) -> Vec<Row> {
         let mut rows = vec![
-            Row::heading("PROVIDER & MODE"),
+            Row::heading("METADATA SOURCE"),
             Row::new("Active Provider", Kind::Choice, Act::Provider)
                 .icon(ui::DATABASE)
                 .value(settings.provider.label())
                 .detail(match settings.provider {
                     ProviderChoice::RegVault => {
-                        "Default free provider (no account needed, limited to 1,000 API calls/day)"
+                        "Free artwork and description lookup (up to 1,000 games per day)"
                     }
                     ProviderChoice::Igdb => {
-                        "Uses your own Twitch Developer Client ID & Secret (4 req/sec, no 1,000/day cap)"
+                        "Uses your own Twitch Developer credentials for game artwork and info"
                     }
                 }),
-            Row::new("Allow Online Metadata Actions", Kind::Switch(settings.online), Act::Online)
+            Row::new("Allow Online Metadata", Kind::Switch(settings.online), Act::Online)
                 .icon(ui::CLOUD_DOWN)
-                .detail("All scrapes are manual-only; turning this off blocks all network lookups"),
-            Row::heading("MANUAL SCRAPE ACTIONS"),
+                .detail("Turn off to disable connecting to online artwork servers"),
+            Row::heading("DOWNLOAD ARTWORK & DESCRIPTIONS"),
             Row::new("Scrape All Missing Metadata", Kind::Action, Act::ScrapeSystem(None))
                 .icon(ui::CLOUD_DOWN)
                 .value(settings.provider.label())
-                .detail("Manually fetch missing descriptions and box art across your entire library"),
+                .detail("Download missing box art and descriptions across your library"),
         ];
         for (at, system) in SYSTEMS.iter().enumerate() {
             rows.push(
@@ -614,11 +616,7 @@ impl Setup {
                     Act::ScrapeSystem(Some(at)),
                 )
                 .icon(ui::SPARKLE)
-                .detail(format!(
-                    "Manually scrape unscraped {} titles via {}",
-                    system.name,
-                    settings.provider.label()
-                )),
+                .detail(format!("Download missing artwork and info for {}", system.name)),
             );
         }
         rows
@@ -626,32 +624,24 @@ impl Setup {
 
     fn appearance_rows(&self, settings: &Settings) -> Vec<Row> {
         let mut rows = vec![
-            Row::heading("COLLECTION PRESETS"),
+            Row::heading("LAYOUT & THEME"),
             Row::new("Collection View", Kind::Choice, Act::View)
                 .icon(settings.view.icon())
                 .value(settings.view.label())
-                .detail(
-                    "Switch between List & Details, Box Art Grid, Showcase Hero, and Compact Table",
-                ),
+                .detail("Choose how your games are arranged on the home screen"),
             Row::new("Color Scheme", Kind::Choice, Act::Scheme)
                 .icon(ui::PALETTE)
                 .value(settings.scheme.label())
-                .detail("Choose between Emuforge Dark, OLED Pitch, Midnight Navy, and Slate Light"),
+                .detail("Change the app's color palette"),
         ];
         if !self.facts.android {
             rows.push(Row::heading("WINDOW"));
             rows.push(
                 Row::new("Fullscreen", Kind::Switch(settings.fullscreen), Act::Fullscreen)
                     .icon(ui::MONITOR)
-                    .detail("Also toggled anytime with F11 or Alt+Enter"),
+                    .detail("Fill your entire screen (F11 or Alt+Enter also toggles)"),
             );
         }
-        rows.push(Row::heading("RESET"));
-        rows.push(
-            Row::new("Restore General Settings to Defaults", Kind::Action, Act::RestoreGeneralDefaults)
-                .icon(ui::REFRESH)
-                .detail("Resets layout, color scheme, regions, online provider, and core channels (keeps ROM folders)"),
-        );
         rows
     }
 
@@ -1142,7 +1132,7 @@ impl Setup {
         }
     }
 
-    fn press_controllers(&mut self, button: Button, _settings: &mut Settings) -> Effect {
+    fn press_controllers(&mut self, button: Button, settings: &mut Settings) -> Effect {
         match button {
             Button::L2 => {
                 let cur =
@@ -1163,6 +1153,23 @@ impl Setup {
             _ => {}
         }
         let is_hotkeys = self.controller_tab == ControllerTab::Hotkeys;
+        if !is_hotkeys
+            && let Some(which) = self.controller_editor.tuning_focus
+            && matches!(button, Button::Left | Button::Right | Button::South)
+        {
+            let delta = if button == Button::Left { -5 } else { 5 };
+            if self.controller_editor.step_tuning(which, delta) {
+                return Effect::None;
+            }
+            if which == 0 {
+                let port_idx = match self.controller_tab {
+                    ControllerTab::Port(p) => p,
+                    ControllerTab::Hotkeys => 0,
+                };
+                return self.step_port_deadzone(port_idx, delta, settings);
+            }
+            return Effect::None;
+        }
         if self.controller_editor.press_in_content(button, is_hotkeys) {
             self.sidebar_focus = true;
         }
@@ -1664,10 +1671,6 @@ impl Setup {
                 }
                 settings.fullscreen = next;
                 Effect::Fullscreen
-            }
-            Act::RestoreGeneralDefaults if dir == 0 => {
-                self.ask_restore_general_defaults();
-                Effect::None
             }
             Act::Online => {
                 let next = match dir {

@@ -8,7 +8,7 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use forge_app::shell::{Button, Ended, Flow, Game, GameMenu, Point, View};
+use forge_app::shell::{Button, Ended, Flow, Game, GameMenu, Point, View, WindowCommand};
 use forge_app::standalone::Waker;
 
 use crate::SYSTEMS;
@@ -124,9 +124,25 @@ pub struct Play {
     pub name: String,
 }
 
+/// Which focus zone currently holds gamepad / keyboard navigation on the Home screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum FocusZone {
+    /// Navigating the game list or grid.
+    #[default]
+    Games,
+    /// Navigating the top-right toolbar buttons: Search (0), Layout (1), Settings (2), Fullscreen (3).
+    TopBar(usize),
+    /// Navigating the Game Info / Details buttons: Play (0), Scrape (1), Re-search (2), Edit (3).
+    Details(usize),
+}
+
 /// What can be pointed at on the home screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Hit {
+    TitleBarDrag,
+    WinMinimize,
+    WinMaximize,
+    WinClose,
     Tab(usize),
     TabsBack,
     TabsOn,
@@ -151,6 +167,9 @@ enum Hit {
     Context(ContextHit),
     Edit(EditHit),
     Research(ResearchHit),
+    QuitOutside,
+    QuitPanel,
+    QuitConfirm(bool),
     Outside,
 }
 
@@ -214,6 +233,8 @@ pub struct Home {
     search: Search,
     versions: Option<usize>,
     start_menu: Option<usize>,
+    /// Controller / Start-menu quit confirmation nag (`false` = Cancel, `true` = Exit).
+    quit_confirm: Option<bool>,
     info_overlay: Option<usize>,
     context: Option<ContextMenu>,
     edit_modal: Option<EditModal>,
@@ -241,8 +262,14 @@ pub struct Home {
     pub wants_rescan: bool,
     /// Whether the player toggled fullscreen from the top bar or Start menu.
     pub wants_fullscreen: bool,
-    /// Whether the window is currently fullscreen (for the top-bar icon).
+    /// Whether the window is currently fullscreen (for the top-bar icon and CSD chrome).
     pub is_fullscreen: bool,
+    /// Whether the window is currently maximized (for the CSD maximize/restore glyph).
+    pub is_maximized: bool,
+    /// Pending client-side window command requested by clicking CSD chrome or dragging the top bar.
+    pub window_cmd: Option<WindowCommand>,
+    /// Active controller / keyboard focus zone (`Games`, `TopBar`, or `Details`).
+    focus: FocusZone,
     /// What providers know of the games, and their pictures, once it is opened.
     pub meta: Option<Meta>,
     /// Live 4-port controller tuning passed to `Game::with_ports`.
@@ -283,6 +310,7 @@ impl Home {
             search: Search::default(),
             versions: None,
             start_menu: None,
+            quit_confirm: None,
             info_overlay: None,
             context: None,
             edit_modal: None,
@@ -303,6 +331,9 @@ impl Home {
             wants_rescan: false,
             wants_fullscreen: false,
             is_fullscreen: false,
+            is_maximized: false,
+            window_cmd: None,
+            focus: FocusZone::Games,
             meta: None,
             ports: [
                 crate::settings::PortConfig::for_port(0).to_tuning(0),
@@ -686,6 +717,9 @@ impl Home {
         let at = version.and_then(|v| group.versions.get(v).copied()).unwrap_or(group.chosen());
         let game = self.entry(at);
         let play = Play { system: game.system, path: game.path.clone(), name: game.name() };
+        let known_title = game.title;
+        let fallback_tags = game.tags();
+        let fallback_id = game.identity.as_ref().map(|i| i.id.clone());
         let player = crate::games::player_for(play.system, &play.path);
         let core = match player.core() {
             Ok(core) => core,
@@ -715,10 +749,49 @@ impl Home {
             args.push("--control".into());
         }
         log::info!(target: "app", "{}: {}", core.emulator.name, play.path.display());
+        let sys_folder = SYSTEMS[play.system].folder;
+        let core_ident = crate::cores::loaded(core.emulator.name)
+            .and_then(|found| found.identify(&play.path).ok());
+        let resolved_title = known_title.or_else(|| {
+            core_ident
+                .as_ref()
+                .and_then(|ident| crate::titles::find(sys_folder, &ident.id))
+                .or_else(|| {
+                    fallback_id.as_deref().and_then(|id| crate::titles::find(sys_folder, id))
+                })
+        });
+        let (title_id, game_name, release) = if let Some(t) = resolved_title {
+            (Some(t.id.to_owned()), Some(t.name.to_owned()), Some(t.release.to_owned()))
+        } else if sys_folder == "xbox" {
+            let id = core_ident.as_ref().map(|i| i.id.clone()).or(fallback_id);
+            let rel = core_ident
+                .as_ref()
+                .and_then(|i| i.version.clone().or_else(|| i.region.clone()))
+                .or_else(|| (!fallback_tags.is_empty()).then_some(fallback_tags));
+            (id, Some(play.name.clone()), rel)
+        } else {
+            let slug = crate::report::slugify_title(&play.name);
+            let rel = core_ident
+                .as_ref()
+                .and_then(|i| match (i.region.as_deref(), i.version.as_deref()) {
+                    (Some(r), Some(v)) if !r.is_empty() && !v.is_empty() => {
+                        Some(format!("{r}-{v}"))
+                    }
+                    (Some(r), _) if !r.is_empty() => Some(r.to_owned()),
+                    (_, Some(v)) if !v.is_empty() => Some(v.to_owned()),
+                    _ => None,
+                })
+                .or_else(|| (!fallback_tags.is_empty()).then_some(fallback_tags));
+            (Some(slug), Some(play.name.clone()), rel)
+        };
         self.in_game.set_context(crate::game_menu::MenuContext {
             system_idx: Some(play.system),
             frontend_data: self.frontend_data.clone(),
             android: self.data.is_some(),
+            title_id,
+            game_name,
+            release,
+            started_at: Some(std::time::Instant::now()),
         });
         self.game = Some(Game::new(core, args).with_ports(self.ports.clone()));
         self.play = Some(play);
@@ -944,11 +1017,17 @@ impl Home {
             }
         }
         self.draw_bottom(canvas, Rect::new(0.0, size.1 - bottom_bar, size.0, bottom_bar), u);
+        if let Some(yes) = self.quit_confirm {
+            self.draw_quit_confirm(canvas, Rect::new(0.0, 0.0, size.0, size.1), u, yes);
+        }
     }
 
     fn draw_tabs(&mut self, canvas: &mut Canvas<'_>, bar: Rect, u: f32) {
         let c = &self.theme.colours;
-        let baseline = bar.y + bar.h / 2.0 + 6.0 * u;
+        // Empty titlebar background drags or double-clicks to maximize (underneath all buttons).
+        self.hits.push((bar, Hit::TitleBarDrag));
+
+        let baseline = bar.y + bar.h / 2.0 + 5.0 * u;
         let mut x = 20.0 * u;
         if let Some(name) = &self.logos.name {
             let h = 28.0 * u;
@@ -958,49 +1037,54 @@ impl Home {
             let at = (x, baseline + 3.0 * u);
             x += self.text.draw(canvas, at, "emuforge", 24.0 * u, Face::Bold, c.text) + 20.0 * u;
         }
-        let fs_icon = if self.is_fullscreen { ui::EXIT_FULLSCREEN } else { ui::FULLSCREEN };
-        // Drawn right-to-left: Fullscreen sits pinned at the far top-right corner.
-        let buttons = [
-            (fs_icon, "", Hit::FullscreenToggle, self.is_fullscreen),
-            (ui::GEAR, "Settings", Hit::Settings, false),
-            (self.layout.icon(), "", Hit::ViewCycle, false),
-            (ui::SEARCH, "", Hit::Search, self.search.open),
-        ];
-        let pill_w = |text: &Text, icon: &str, label: &str| {
-            let iw = text.width(icon, 16.0 * u, Face::Icons);
-            if label.is_empty() {
-                iw + 22.0 * u
-            } else {
-                iw + 8.0 * u + text.width(label, 15.0 * u, Face::Bold) + 26.0 * u
-            }
+
+        // Custom client-side window controls (Minimize / Maximize / Close), hidden in fullscreen & Android.
+        let mut right = if !self.is_fullscreen && self.data.is_none() {
+            let ([min_r, max_r, close_r], next_right) = crate::draw::draw_window_controls(
+                canvas,
+                &mut self.text,
+                bar,
+                u,
+                self.is_maximized,
+                c,
+            );
+            self.hits.push((min_r, Hit::WinMinimize));
+            self.hits.push((max_r, Hit::WinMaximize));
+            self.hits.push((close_r, Hit::WinClose));
+            next_right
+        } else {
+            bar.w - 18.0 * u
         };
-        let buttons_w: f32 =
-            buttons.iter().map(|(ic, lbl, _, _)| pill_w(&self.text, ic, lbl) + 8.0 * u).sum();
-        let strip =
-            Rect::new(x, bar.y, (bar.w - 18.0 * u - buttons_w - 10.0 * u - x).max(0.0), bar.h);
+
+        let fs_icon = if self.is_fullscreen { ui::EXIT_FULLSCREEN } else { ui::FULLSCREEN };
+        // Drawn right-to-left; TopBar focus index is left-to-right: 0=Search, 1=Layout, 2=Settings, 3=Fullscreen.
+        let buttons = [
+            (3usize, fs_icon, Hit::FullscreenToggle, self.is_fullscreen),
+            (2usize, ui::GEAR, Hit::Settings, false),
+            (1usize, self.layout.icon(), Hit::ViewCycle, false),
+            (0usize, ui::SEARCH, Hit::Search, self.search.open),
+        ];
+        let btn_w = 38.0 * u;
+        let buttons_w: f32 = buttons.len() as f32 * (btn_w + 8.0 * u);
+        let strip = Rect::new(x, bar.y, (right - buttons_w - 10.0 * u - x).max(0.0), bar.h);
         self.draw_systems(canvas, strip, u, baseline);
 
-        let mut right = bar.w - 18.0 * u;
-        for (icon, label, hit, lit) in buttons {
-            let width = pill_w(&self.text, icon, label);
-            let pill = Rect::new(right - width, bar.y + 12.0 * u, width, bar.h - 24.0 * u);
-            canvas.rounded(pill, 10.0 * u, if lit { c.accent } else { c.raised });
-            let fg = if lit { c.on_accent } else { c.text };
-            if label.is_empty() {
-                self.text.draw_centred(
-                    canvas,
-                    (pill.x + pill.w / 2.0, baseline),
-                    icon,
-                    17.0 * u,
-                    Face::Icons,
-                    fg,
-                );
-            } else {
-                let mut tx = pill.x + 13.0 * u;
-                tx += self.text.draw(canvas, (tx, baseline), icon, 16.0 * u, Face::Icons, fg)
-                    + 7.0 * u;
-                self.text.draw(canvas, (tx, baseline), label, 15.0 * u, Face::Bold, fg);
+        for (focus_idx, icon, hit, lit) in buttons {
+            let pill = Rect::new(right - btn_w, bar.y + 12.0 * u, btn_w, bar.h - 24.0 * u);
+            let focused = self.focus == FocusZone::TopBar(focus_idx);
+            canvas.rounded(pill, 10.0 * u, if lit || focused { c.accent } else { c.raised });
+            if focused {
+                canvas.outline(pill, 10.0 * u, 2.0 * u, Rgba::hex(0xffffff));
             }
+            let fg = if lit || focused { c.on_accent } else { c.text };
+            self.text.draw_centred(
+                canvas,
+                (pill.x + pill.w / 2.0, baseline),
+                icon,
+                17.0 * u,
+                Face::Icons,
+                fg,
+            );
             self.hits.push((pill, hit));
             right = pill.x - 8.0 * u;
         }
@@ -1202,7 +1286,13 @@ impl Home {
                 c.dim,
             );
         } else {
-            let hints: Vec<(&str, String)> = if self.start_menu.is_some() {
+            let hints: Vec<(&str, String)> = if self.quit_confirm.is_some() {
+                vec![
+                    (prompt::DPAD, "Choose".into()),
+                    (prompt::A, "Confirm".into()),
+                    (prompt::B, "Cancel".into()),
+                ]
+            } else if self.start_menu.is_some() {
                 vec![(prompt::A, "Select".into()), (prompt::B, "Close Menu".into())]
             } else if self.info_overlay.is_some() {
                 vec![(prompt::A, "Choose Action".into()), (prompt::B, "Back".into())]
@@ -1214,8 +1304,25 @@ impl Home {
                     (prompt::KEY_ENTER, "Save".into()),
                     (prompt::KEY_ESC, "Cancel".into()),
                 ]
+            } else if matches!(self.focus, FocusZone::TopBar(_)) {
+                vec![
+                    (prompt::DPAD, "Move".into()),
+                    (prompt::A, "Select".into()),
+                    (prompt::B, "Back to Games".into()),
+                ]
+            } else if matches!(self.focus, FocusZone::Details(_)) {
+                vec![
+                    (prompt::DPAD, "Choose Button".into()),
+                    (prompt::A, "Activate".into()),
+                    (prompt::B, "Back to List".into()),
+                ]
             } else if self.library.games.is_empty() {
-                vec![(prompt::A, "Add ROM Folder".into()), (prompt::START, "Menu".into())]
+                vec![
+                    (prompt::A, "Add ROM Folder".into()),
+                    (prompt::DPAD, "Up: Toolbar".into()),
+                    (prompt::START, "Menu".into()),
+                    (prompt::B, "Exit".into()),
+                ]
             } else {
                 let mut h = vec![
                     (prompt::A, "Play".into()),
@@ -1227,6 +1334,8 @@ impl Home {
                 ];
                 if !self.search.query.is_empty() {
                     h.push((prompt::B, "Clear".into()));
+                } else {
+                    h.push((prompt::B, "Exit".into()));
                 }
                 h
             };
@@ -1275,6 +1384,15 @@ impl Home {
                 crate::cores::UpdatePhase::UpToDate { count } if *count > 0 => {
                     Some((Some(ui::CHECK_CIRCLE), "Cores up to date".into(), Rgba::hex(0x34c759)))
                 }
+                crate::cores::UpdatePhase::NeedsAttention { issues, .. } => Some((
+                    Some(ui::WARNING),
+                    if *issues == 1 {
+                        "1 core unavailable".into()
+                    } else {
+                        format!("{issues} cores unavailable")
+                    },
+                    Rgba::hex(0xd99b26),
+                )),
                 _ => None,
             };
             if let Some((icon, label, col)) = core_badge {
@@ -1483,11 +1601,72 @@ impl Home {
             }
             StartAction::Quit => {
                 self.start_menu = None;
-                return Flow::Leave;
+                self.quit_confirm = Some(false);
             }
         }
         self.changed = true;
         Flow::Stay
+    }
+
+    fn draw_quit_confirm(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32, yes: bool) {
+        let c = &self.theme.colours;
+        canvas.fill(area, c.shade);
+        self.hits.push((area, Hit::QuitOutside));
+        let w = (460.0 * u).min(area.w - 32.0 * u);
+        let h = 186.0 * u;
+        let panel = Rect::new(area.x + (area.w - w) / 2.0, area.y + (area.h - h) / 2.0, w, h);
+        canvas.rounded(panel, 16.0 * u, c.panel);
+        canvas.outline(panel, 16.0 * u, 1.5 * u, c.high);
+        self.hits.push((panel, Hit::QuitPanel));
+
+        let pad = 22.0 * u;
+        let q = self.text.fit("Exit emuforge?", 19.0 * u, Face::Bold, w - pad * 2.0);
+        self.text.draw(
+            canvas,
+            (panel.x + pad, panel.y + 42.0 * u),
+            &q,
+            19.0 * u,
+            Face::Bold,
+            c.text,
+        );
+        let d = self.text.fit(
+            "Close the application and return to your desktop.",
+            14.5 * u,
+            Face::Regular,
+            w - pad * 2.0,
+        );
+        self.text.draw(
+            canvas,
+            (panel.x + pad, panel.y + 74.0 * u),
+            &d,
+            14.5 * u,
+            Face::Regular,
+            c.dim,
+        );
+
+        let bw = (w - pad * 2.0 - 12.0 * u) / 2.0;
+        let by = panel.y + h - 54.0 * u;
+        for (i, (label, is_exit, bg)) in [
+            ("Cancel", false, if !yes { c.accent } else { c.raised }),
+            ("Exit emuforge", true, if yes { c.danger } else { c.raised }),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let r = Rect::new(panel.x + pad + i as f32 * (bw + 12.0 * u), by, bw, 36.0 * u);
+            canvas.rounded(r, 9.0 * u, bg);
+            let active = (is_exit && yes) || (!is_exit && !yes);
+            let fg = if active { Rgba::hex(0xffffff) } else { c.text };
+            self.text.draw_centred(
+                canvas,
+                (r.x + r.w / 2.0, r.y + 23.0 * u),
+                label,
+                15.0 * u,
+                Face::Bold,
+                fg,
+            );
+            self.hits.push((r, Hit::QuitConfirm(is_exit)));
+        }
     }
 
     fn draw_start_menu(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
@@ -1906,7 +2085,7 @@ impl Home {
             (ui::SEARCH, "Re-search", Hit::DetailResearch, false),
             (ui::EDIT, "Edit", Hit::DetailEdit, false),
         ];
-        for (icon, label, hit, primary) in actions {
+        for (btn_idx, (icon, label, hit, primary)) in actions.into_iter().enumerate() {
             let iw = self.text.width(icon, 14.0 * u, Face::Icons);
             let lw = self.text.width(label, 13.5 * u, Face::Bold);
             let bw = iw + lw + 24.0 * u;
@@ -1914,9 +2093,13 @@ impl Home {
                 break;
             }
             let r = Rect::new(bx, btn_y, bw, btn_h);
-            canvas.rounded(r, 8.0 * u, if primary { c.accent } else { c.raised });
-            let fg = if primary { c.on_accent } else { c.text };
-            let by = r.y + r.h * 0.67;
+            let focused = self.focus == FocusZone::Details(btn_idx);
+            canvas.rounded(r, 8.0 * u, if primary || focused { c.accent } else { c.raised });
+            if focused {
+                canvas.outline(r, 8.0 * u, 2.0 * u, Rgba::hex(0xffffff));
+            }
+            let fg = if primary || focused { c.on_accent } else { c.text };
+            let by = r.y + r.h / 2.0 + 4.5 * u;
             self.text.draw(canvas, (r.x + 10.0 * u, by), icon, 14.0 * u, Face::Icons, fg);
             self.text.draw(
                 canvas,
@@ -2121,19 +2304,26 @@ impl Home {
             // Action bar at bottom of hero
             let by = hero.y + hero.h - pad - 34.0 * u;
             let mut bx = info_x;
-            for (icon, label, hit, primary) in [
+            for (btn_idx, (icon, label, hit, primary)) in [
                 (ui::PLAY, "Play Now", Hit::DetailPlay, true),
                 (ui::CLOUD_DOWN, "Scrape", Hit::DetailScrape, false),
                 (ui::SEARCH, "Re-search", Hit::DetailResearch, false),
                 (ui::EDIT, "Edit", Hit::DetailEdit, false),
-            ] {
+            ]
+            .into_iter()
+            .enumerate()
+            {
                 let iw = self.text.width(icon, 15.0 * u, Face::Icons);
                 let lw = self.text.width(label, 14.0 * u, Face::Bold);
                 let bw = iw + lw + 26.0 * u;
                 let r = Rect::new(bx, by, bw, 34.0 * u);
-                canvas.rounded(r, 9.0 * u, if primary { c.accent } else { c.raised });
-                let fg = if primary { c.on_accent } else { c.text };
-                let ty = r.y + r.h * 0.67;
+                let focused = self.focus == FocusZone::Details(btn_idx);
+                canvas.rounded(r, 9.0 * u, if primary || focused { c.accent } else { c.raised });
+                if focused {
+                    canvas.outline(r, 9.0 * u, 2.0 * u, Rgba::hex(0xffffff));
+                }
+                let fg = if primary || focused { c.on_accent } else { c.text };
+                let ty = r.y + r.h / 2.0 + 4.8 * u;
                 self.text.draw(canvas, (r.x + 11.0 * u, ty), icon, 15.0 * u, Face::Icons, fg);
                 self.text.draw(
                     canvas,
@@ -2457,6 +2647,27 @@ impl View for Home {
         }
         self.touch = false;
 
+        // 0. Exit application confirmation nag
+        if let Some(yes) = self.quit_confirm {
+            match button {
+                Button::Left | Button::Right | Button::Up | Button::Down => {
+                    self.quit_confirm = Some(!yes);
+                }
+                Button::South => {
+                    self.quit_confirm = None;
+                    if yes {
+                        return Flow::Leave;
+                    }
+                }
+                Button::East | Button::Start => {
+                    self.quit_confirm = None;
+                }
+                _ => {}
+            }
+            self.changed = true;
+            return Flow::Stay;
+        }
+
         // 1. Edit Metadata modal
         if let Some(modal) = &mut self.edit_modal {
             match button {
@@ -2587,10 +2798,94 @@ impl View for Home {
         if self.search.keys.is_some() {
             return self.press_keyboard(button);
         }
+        // Top-right toolbar controller focus: 0=Search, 1=Layout, 2=Settings, 3=Fullscreen.
+        if let FocusZone::TopBar(idx) = self.focus {
+            let tabs = self.systems().len() + 1;
+            match button {
+                Button::Left => self.focus = FocusZone::TopBar((idx + 3) % 4),
+                Button::Right => self.focus = FocusZone::TopBar((idx + 1) % 4),
+                Button::Down | Button::East => self.focus = FocusZone::Games,
+                Button::L1 => self.change_tab((self.tab + tabs - 1) % tabs),
+                Button::R1 => self.change_tab((self.tab + 1) % tabs),
+                Button::South => {
+                    self.focus = FocusZone::Games;
+                    match idx {
+                        0 => self.open_search(true),
+                        1 => self.set_layout(self.layout.step(1)),
+                        2 => self.wants_settings = true,
+                        3 => self.wants_fullscreen = true,
+                        _ => {}
+                    }
+                }
+                Button::Start => {
+                    self.focus = FocusZone::Games;
+                    self.start_menu = Some(0);
+                }
+                _ => {}
+            }
+            self.changed = true;
+            return Flow::Stay;
+        }
+
+        // Game Info / Details action buttons focus: 0=Play, 1=Scrape, 2=Re-search, 3=Edit.
+        if let FocusZone::Details(idx) = self.focus {
+            let tabs = self.systems().len() + 1;
+            match button {
+                Button::Left => {
+                    if idx > 0 {
+                        self.focus = FocusZone::Details(idx - 1);
+                    } else {
+                        self.focus = FocusZone::Games;
+                    }
+                }
+                Button::Right => self.focus = FocusZone::Details((idx + 1).min(3)),
+                Button::East => self.focus = FocusZone::Games,
+                Button::Up => {
+                    if self.layout == Layout::Showcase {
+                        self.focus = FocusZone::Games;
+                    } else {
+                        self.move_by(-1);
+                    }
+                }
+                Button::Down => {
+                    if self.layout == Layout::List {
+                        self.move_by(1);
+                    }
+                }
+                Button::L1 => {
+                    self.focus = FocusZone::Games;
+                    self.change_tab((self.tab + tabs - 1) % tabs);
+                }
+                Button::R1 => {
+                    self.focus = FocusZone::Games;
+                    self.change_tab((self.tab + 1) % tabs);
+                }
+                Button::South => {
+                    self.focus = FocusZone::Games;
+                    match idx {
+                        0 => return self.play_version(None),
+                        1 => self.scrape_chosen(),
+                        2 => self.open_research_modal(),
+                        3 => self.open_edit_modal(),
+                        _ => {}
+                    }
+                }
+                Button::Start => {
+                    self.focus = FocusZone::Games;
+                    self.start_menu = Some(0);
+                }
+                _ => {}
+            }
+            self.changed = true;
+            return Flow::Stay;
+        }
+
         if self.library.games.is_empty() {
             match button {
+                Button::Up => self.focus = FocusZone::TopBar(2),
                 Button::South => self.wants_add_rom_folder = true,
                 Button::Start => self.start_menu = Some(0),
+                Button::East => self.quit_confirm = Some(false),
                 _ => {}
             }
             self.changed = true;
@@ -2603,9 +2898,20 @@ impl View for Home {
             Layout::Showcase => (1, 1),
         };
         let tabs = self.systems().len() + 1;
+        let at_top_row = match self.layout {
+            Layout::Tiles => self.chosen < columns.max(1),
+            Layout::List | Layout::Compact | Layout::Showcase => self.chosen == 0,
+        };
         match button {
+            Button::Up if at_top_row => self.focus = FocusZone::TopBar(0),
             Button::Up => self.move_by(-down),
+            Button::Down if self.layout == Layout::Showcase && self.chosen_group().is_some() => {
+                self.focus = FocusZone::Details(0);
+            }
             Button::Down => self.move_by(down),
+            Button::Right if self.layout == Layout::List && self.chosen_group().is_some() => {
+                self.focus = FocusZone::Details(0);
+            }
             Button::Left if across > 0 => self.move_by(-across),
             Button::Right if across > 0 => self.move_by(across),
             Button::Left | Button::L2 => self.move_by(-(rows as isize * down)),
@@ -2623,7 +2929,7 @@ impl View for Home {
             Button::South => return self.play_version(None),
             Button::East if self.search.open => self.delete(),
             Button::East if !self.search.query.is_empty() => self.close_search(true),
-            Button::East => {}
+            Button::East => self.quit_confirm = Some(false),
         }
         self.changed = true;
         Flow::Stay
@@ -2634,6 +2940,7 @@ impl View for Home {
             return Flow::Stay;
         }
         self.touch = how == Point::Touch;
+        self.focus = FocusZone::Games;
         let pos = (at.0 as f32, at.1 as f32);
         let Some(&(_, hit)) = self.hits.iter().rev().find(|(rect, _)| rect.contains(pos)) else {
             return Flow::Stay;
@@ -2642,6 +2949,38 @@ impl View for Home {
         self.changed = true;
 
         match hit {
+            Hit::QuitOutside => {
+                self.quit_confirm = None;
+                return Flow::Stay;
+            }
+            Hit::QuitPanel => return Flow::Stay,
+            Hit::QuitConfirm(yes) => {
+                self.quit_confirm = None;
+                if yes {
+                    return Flow::Leave;
+                }
+                return Flow::Stay;
+            }
+            Hit::TitleBarDrag => {
+                if how == Point::DoubleClick {
+                    self.window_cmd = Some(WindowCommand::ToggleMaximize);
+                } else if how == Point::Click {
+                    self.window_cmd = Some(WindowCommand::DragMove);
+                }
+                return Flow::Stay;
+            }
+            Hit::WinMinimize => {
+                self.window_cmd = Some(WindowCommand::Minimize);
+                return Flow::Stay;
+            }
+            Hit::WinMaximize => {
+                self.window_cmd = Some(WindowCommand::ToggleMaximize);
+                return Flow::Stay;
+            }
+            Hit::WinClose => {
+                self.window_cmd = Some(WindowCommand::Close);
+                return Flow::Stay;
+            }
             Hit::Edit(eh) => {
                 match eh {
                     EditHit::Field(i) => {
@@ -2978,5 +3317,92 @@ mod tests {
             screen.set_layout(layout);
             screen.draw(&mut pixels, (960, 720));
         }
+    }
+
+    #[test]
+    fn controller_reaches_top_bar_and_detail_buttons() {
+        let home = tempfile::tempdir().expect("a folder");
+        let folder = home.path().join("nes");
+        std::fs::create_dir_all(&folder).expect("a folder");
+        nes(&folder, "Super Mario Bros");
+        let library = Library::in_memory(&[(0, folder)]).expect("a library");
+        let mut screen = Home::new(library, Vec::new(), false, None);
+        let mut pixels = vec![0u8; 960 * 720 * 4];
+        screen.draw(&mut pixels, (960, 720));
+
+        // Up from top of list enters TopBar -> Right twice reaches Settings -> South opens Settings.
+        let _ = screen.press(Button::Up);
+        assert_eq!(screen.focus, FocusZone::TopBar(0));
+        let _ = screen.press(Button::Right);
+        let _ = screen.press(Button::Right);
+        assert_eq!(screen.focus, FocusZone::TopBar(2));
+        let _ = screen.press(Button::South);
+        assert!(screen.wants_settings);
+        assert_eq!(screen.focus, FocusZone::Games);
+
+        // Right from List enters Details (Play=0, Scrape=1, Re-search=2, Edit=3) -> Edit opens modal.
+        let _ = screen.press(Button::Right);
+        assert_eq!(screen.focus, FocusZone::Details(0));
+        let _ = screen.press(Button::Right);
+        let _ = screen.press(Button::Right);
+        let _ = screen.press(Button::Right);
+        assert_eq!(screen.focus, FocusZone::Details(3));
+        let _ = screen.press(Button::South);
+        assert!(screen.edit_modal.is_some());
+    }
+
+    #[test]
+    fn csd_window_buttons_hidden_in_fullscreen() {
+        let home = tempfile::tempdir().expect("a folder");
+        let folder = home.path().join("nes");
+        std::fs::create_dir_all(&folder).expect("a folder");
+        nes(&folder, "Metroid");
+        let library = Library::in_memory(&[(0, folder)]).expect("a library");
+        let mut screen = Home::new(library, Vec::new(), false, None);
+        let mut pixels = vec![0u8; 960 * 720 * 4];
+
+        screen.is_fullscreen = false;
+        screen.draw(&mut pixels, (960, 720));
+        assert!(screen.hits.iter().any(|(_, h)| *h == Hit::WinMinimize));
+        assert!(screen.hits.iter().any(|(_, h)| *h == Hit::WinMaximize));
+        assert!(screen.hits.iter().any(|(_, h)| *h == Hit::WinClose));
+
+        screen.is_fullscreen = true;
+        screen.draw(&mut pixels, (960, 720));
+        assert!(!screen.hits.iter().any(|(_, h)| *h == Hit::WinMinimize));
+        assert!(!screen.hits.iter().any(|(_, h)| *h == Hit::WinMaximize));
+        assert!(!screen.hits.iter().any(|(_, h)| *h == Hit::WinClose));
+    }
+
+    #[test]
+    fn controller_exit_shows_confirm_nag_and_exits_on_confirm() {
+        let home = tempfile::tempdir().expect("a folder");
+        let folder = home.path().join("nes");
+        std::fs::create_dir_all(&folder).expect("a folder");
+        nes(&folder, "Metroid");
+        let library = Library::in_memory(&[(0, folder)]).expect("a library");
+        let mut screen = Home::new(library, Vec::new(), false, None);
+        let mut pixels = vec![0u8; 960 * 720 * 4];
+        screen.draw(&mut pixels, (960, 720));
+
+        // Pressing B at Home root opens Exit confirmation defaulting to Cancel.
+        assert_eq!(screen.press(Button::East), Flow::Stay);
+        assert_eq!(screen.quit_confirm, Some(false));
+        screen.draw(&mut pixels, (960, 720));
+        assert!(screen.hits.iter().any(|(_, h)| *h == Hit::QuitConfirm(false)));
+        assert!(screen.hits.iter().any(|(_, h)| *h == Hit::QuitConfirm(true)));
+
+        // Pressing A immediately cancels safely without leaving.
+        assert_eq!(screen.press(Button::South), Flow::Stay);
+        assert_eq!(screen.quit_confirm, None);
+
+        // Start menu Quit also opens the confirmation nag rather than exiting immediately.
+        assert_eq!(screen.run_start_action(StartAction::Quit), Flow::Stay);
+        assert_eq!(screen.quit_confirm, Some(false));
+
+        // Moving to Exit and pressing A exits the application.
+        assert_eq!(screen.press(Button::Right), Flow::Stay);
+        assert_eq!(screen.quit_confirm, Some(true));
+        assert_eq!(screen.press(Button::South), Flow::Leave);
     }
 }

@@ -1112,6 +1112,9 @@ pub struct ControllerEditor {
     pub owned_systems: Vec<usize>,
     /// Currently focused hotspot index (used in Gamepad mode and for hover/wizard feedback).
     pub focused: usize,
+    /// Focused analog calibration row (`0 = Deadzone`, `1 = Range`, `2 = Trigger`) when the
+    /// controller navigates down into the bottom analog tuning panel.
+    pub tuning_focus: Option<u8>,
     /// Active input capture (single bind, guided Map All wizard, or hotkey capture).
     pub capture: Option<Capture>,
     /// Analog stick & trigger hold-to-register + return-to-center capture engine.
@@ -1147,6 +1150,7 @@ impl ControllerEditor {
             show_all_systems: false,
             owned_systems,
             focused: 0,
+            tuning_focus: None,
             capture: None,
             analog: AnalogCapture::default(),
             core_controls: None,
@@ -1218,6 +1222,7 @@ impl ControllerEditor {
     pub fn set_scope(&mut self, scope: ControlScope) {
         self.scope = scope;
         self.focused = 0;
+        self.tuning_focus = None;
         self.capture = None;
         self.analog.clear();
         self.note = None;
@@ -1652,17 +1657,66 @@ impl ControllerEditor {
         (left, center, right)
     }
 
-    /// True 2D spatial movement across the 3 rendered columns in `Pad` mode.
+    /// How many analog calibration rows (`Deadzone`, `Range`, optional `Trigger`) are shown for
+    /// the active controller (`0` for digital-only pads).
+    #[must_use]
+    pub fn tuning_count(&self) -> u8 {
+        let spec = self.spec();
+        if spec.sticks.is_empty() && spec.triggers.is_empty() {
+            0
+        } else {
+            2 + u8::from(!spec.triggers.is_empty())
+        }
+    }
+
+    /// True 2D spatial movement across the 3 rendered columns in `Pad` mode, plus the bottom
+    /// analog tuning rows (Deadzone / Range / Trigger) when the active controller has analog inputs.
     /// Returns `true` ONLY when pressing `Left` from the leftmost column should return focus
     /// to the Settings sidebar.
     fn step_spatial(&mut self, button: Button) -> bool {
         let (left, center, right) = self.spatial_columns();
         let gcols = center.len().clamp(1, 3);
+        let tuning = self.tuning_count();
+
+        if let Some(t) = self.tuning_focus {
+            match button {
+                Button::Up => {
+                    if t > 0 {
+                        self.tuning_focus = Some(t - 1);
+                    } else {
+                        self.tuning_focus = None;
+                    }
+                }
+                Button::Down => {
+                    if t + 1 < tuning {
+                        self.tuning_focus = Some(t + 1);
+                    } else {
+                        self.tuning_focus = None;
+                    }
+                }
+                Button::Left => {
+                    let _ = self.step_tuning(t, -5);
+                }
+                Button::Right => {
+                    let _ = self.step_tuning(t, 5);
+                }
+                _ => {}
+            }
+            return false;
+        }
 
         if let Some(row) = left.iter().position(|&i| i == self.focused) {
             match button {
                 Button::Up => self.focused = left[(row + left.len() - 1) % left.len()],
-                Button::Down => self.focused = left[(row + 1) % left.len()],
+                Button::Down => {
+                    if row + 1 < left.len() {
+                        self.focused = left[row + 1];
+                    } else if tuning > 0 {
+                        self.tuning_focus = Some(0);
+                    } else {
+                        self.focused = left[0];
+                    }
+                }
                 Button::Left => return true,
                 Button::Right => {
                     if !center.is_empty() {
@@ -1699,6 +1753,8 @@ impl ControllerEditor {
                 Button::Down => {
                     if pos + gcols < center.len() {
                         self.focused = center[pos + gcols];
+                    } else if tuning > 0 {
+                        self.tuning_focus = Some(0);
                     } else {
                         self.focused = center[c.min(center.len() - 1)];
                     }
@@ -1706,6 +1762,8 @@ impl ControllerEditor {
                 Button::Up => {
                     if pos >= gcols {
                         self.focused = center[pos - gcols];
+                    } else if tuning > 0 {
+                        self.tuning_focus = Some(tuning - 1);
                     } else {
                         let mut last = c;
                         while last + gcols < center.len() {
@@ -1722,7 +1780,15 @@ impl ControllerEditor {
         if let Some(row) = right.iter().position(|&i| i == self.focused) {
             match button {
                 Button::Up => self.focused = right[(row + right.len() - 1) % right.len()],
-                Button::Down => self.focused = right[(row + 1) % right.len()],
+                Button::Down => {
+                    if row + 1 < right.len() {
+                        self.focused = right[row + 1];
+                    } else if tuning > 0 {
+                        self.tuning_focus = Some(0);
+                    } else {
+                        self.focused = right[0];
+                    }
+                }
                 Button::Left => {
                     if !center.is_empty() {
                         let grow = usize::from(row > 0 && center.len() > gcols);
@@ -1779,8 +1845,21 @@ impl ControllerEditor {
             }
             Button::L1 => self.step_scope(-1),
             Button::R1 => self.step_scope(1),
-            Button::South => self.start_bind(self.focused),
-            Button::West => self.reset_single(self.focused),
+            Button::South => {
+                if let Some(t) = self.tuning_focus {
+                    let _ = self.step_tuning(t, 5);
+                } else {
+                    self.start_bind(self.focused);
+                }
+            }
+            Button::East if self.tuning_focus.is_some() => {
+                self.tuning_focus = None;
+            }
+            Button::West => {
+                if self.tuning_focus.is_none() {
+                    self.reset_single(self.focused);
+                }
+            }
             Button::North => self.start_wizard(),
             Button::Select => {
                 self.mode = match self.mode {
@@ -1932,9 +2011,89 @@ fn default_key_for_pad(pad: &str) -> &'static str {
     }
 }
 
-/// Available RetroArch combo presets count helper.
+/// Available combo presets step helper.
 pub fn combo_step_by(combo: Combo, by: isize) -> Combo {
     combo.step(by)
+}
+
+/// Formats a compact list of the player's currently configured in-game shortcuts (gamepad + keyboard)
+/// for display at the bottom of the Settings and Pause menus.
+#[must_use]
+pub fn live_shortcut_summary(hk: &Hotkeys) -> Vec<(&'static str, String)> {
+    let chord = |act: HotkeyAction| -> Option<String> {
+        let p = hk.pad_for(act);
+        if p == PadInput::None {
+            return None;
+        }
+        if hk.enable != PadInput::None && hk.enable != p {
+            Some(format!("{} + {}", hk.enable.short(), p.short()))
+        } else {
+            Some(p.short().to_owned())
+        }
+    };
+    let join_pair = |pad: Option<String>, key: Option<&str>| -> Option<String> {
+        let key = key.filter(|k| !k.is_empty());
+        match (pad, key) {
+            (Some(p), Some(k)) => Some(format!("{p} / {k}")),
+            (Some(p), None) => Some(p),
+            (None, Some(k)) => Some(k.to_owned()),
+            (None, None) => None,
+        }
+    };
+
+    let mut out = Vec::with_capacity(5);
+
+    // Pause / In-Game Menu toggle
+    let menu_pad = if hk.menu_combo != Combo::None {
+        Some(hk.menu_combo.label().to_owned())
+    } else if let Some(c) = chord(HotkeyAction::Menu) {
+        Some(c)
+    } else if hk.guide_opens_menu {
+        Some("Guide".to_owned())
+    } else {
+        None
+    };
+    let menu_key = match hk.key_for(HotkeyAction::Menu) {
+        "" => "Esc",
+        k => k,
+    };
+    if let Some(v) = join_pair(menu_pad, Some(menu_key)) {
+        out.push(("Menu", v));
+    }
+
+    // Exit Game combo
+    let quit_pad = if hk.quit_combo != Combo::None {
+        Some(hk.quit_combo.label().to_owned())
+    } else {
+        chord(HotkeyAction::Quit)
+    };
+    if let Some(v) = join_pair(quit_pad, Some(hk.key_for(HotkeyAction::Quit))) {
+        out.push(("Exit Game", v));
+    }
+
+    // Save State
+    if let Some(v) =
+        join_pair(chord(HotkeyAction::SaveState), Some(hk.key_for(HotkeyAction::SaveState)))
+    {
+        out.push(("Save State", v));
+    }
+
+    // Load State
+    if let Some(v) =
+        join_pair(chord(HotkeyAction::LoadState), Some(hk.key_for(HotkeyAction::LoadState)))
+    {
+        out.push(("Load State", v));
+    }
+
+    // Fast-Forward
+    if let Some(v) = join_pair(
+        chord(HotkeyAction::FastForwardHold).or_else(|| chord(HotkeyAction::FastForwardToggle)),
+        Some(hk.key_for(HotkeyAction::FastForwardHold)),
+    ) {
+        out.push(("Fast-Fwd", v));
+    }
+
+    out
 }
 
 #[cfg(test)]
@@ -2223,6 +2382,17 @@ gate = "circle"
         }
         // Pressing Left ONLY when already in the Left column returns true (sidebar)
         assert!(ed.press_in_content(Button::Left, false));
+
+        // Down from bottom of left/center enters analog tuning (Deadzone -> Range) and Up exits cleanly
+        ed.focused = *left.last().expect("left last");
+        assert!(!ed.press_in_content(Button::Down, false));
+        assert_eq!(ed.tuning_focus, Some(0));
+        assert!(!ed.press_in_content(Button::Down, false));
+        assert_eq!(ed.tuning_focus, Some(1));
+        assert!(!ed.press_in_content(Button::Up, false));
+        assert_eq!(ed.tuning_focus, Some(0));
+        assert!(!ed.press_in_content(Button::Up, false));
+        assert_eq!(ed.tuning_focus, None);
 
         // LB/RB cycle console scopes cleanly
         ed.press_in_content(Button::R1, false);

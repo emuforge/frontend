@@ -448,6 +448,10 @@ impl Text {
     }
 
     /// Draws `text` with its baseline at `y`, from `x`, and says how wide it was.
+    ///
+    /// Phosphor icon glyphs (`Face::Icons`) have a higher em-box center (`-0.4375 * size`) than
+    /// Noto Sans capital letters (`-0.262 * size`), so icon faces are shifted downward by
+    /// `0.175 * size` to align their visual vertical center with adjacent text.
     pub fn draw(
         &mut self,
         canvas: &mut Canvas<'_>,
@@ -457,6 +461,7 @@ impl Text {
         face: Face,
         color: Rgba,
     ) -> f32 {
+        let y = if face == Face::Icons { y + size * 0.175 } else { y };
         let scale = PxScale::from(size);
         let mut pen = x;
         let mut before = None;
@@ -511,6 +516,68 @@ impl Text {
     }
 }
 
+/// Draws borderless client-side window control symbols (Minimize, Maximize/Restore, Close) at the
+/// far right of `bar`, returning `([min_rect, max_rect, close_rect], next_right_edge_x)`.
+///
+/// Only call when not in fullscreen and not on Android.
+pub fn draw_window_controls(
+    canvas: &mut Canvas<'_>,
+    text: &mut Text,
+    bar: Rect,
+    u: f32,
+    maximized: bool,
+    colours: &crate::theme::Colours,
+) -> ([Rect; 3], f32) {
+    let (_bg_raised, divider, fg, danger) =
+        (colours.raised, colours.high, colours.text, colours.danger);
+    let bw = 32.0 * u;
+    let bh = (bar.h - 24.0 * u).max(28.0 * u);
+    let by = bar.y + (bar.h - bh) / 2.0;
+    let gap = 4.0 * u;
+    let right_pad = 12.0 * u;
+
+    // Close symbol (rightmost, no button box)
+    let close_r = Rect::new(bar.x + bar.w - right_pad - bw, by, bw, bh);
+    let baseline = by + bh / 2.0 + 4.5 * u;
+    text.draw_centred(
+        canvas,
+        (close_r.x + bw / 2.0, baseline),
+        crate::icons::ui::CLOSE,
+        15.5 * u,
+        Face::Icons,
+        danger,
+    );
+
+    // Maximize / Restore symbol (middle, no button box)
+    let max_r = Rect::new(close_r.x - gap - bw, by, bw, bh);
+    let mx = max_r.x + bw / 2.0;
+    let my = max_r.y + bh / 2.0;
+    if maximized {
+        let sz = 8.0 * u;
+        let back = Rect::new(mx - sz * 0.35, my - sz * 0.65, sz, sz);
+        let front = Rect::new(mx - sz * 0.65, my - sz * 0.35, sz, sz);
+        canvas.outline(back, 1.0 * u, 1.4 * u, colours.dim);
+        canvas.fill(front, colours.panel);
+        canvas.outline(front, 1.0 * u, 1.4 * u, fg);
+    } else {
+        let sz = 10.0 * u;
+        let sq = Rect::new(mx - sz / 2.0, my - sz / 2.0, sz, sz);
+        canvas.outline(sq, 1.0 * u, 1.5 * u, fg);
+    }
+
+    // Minimize symbol (leftmost of the three, no button box)
+    let min_r = Rect::new(max_r.x - gap - bw, by, bw, bh);
+    let lw = 11.0 * u;
+    let lh = 1.6 * u;
+    canvas.fill(Rect::new(min_r.x + (bw - lw) / 2.0, min_r.y + bh / 2.0 + 2.0 * u, lw, lh), fg);
+
+    // Subtle vertical separator to the left of window controls
+    let sep_x = min_r.x - 8.0 * u;
+    canvas.fill(Rect::new(sep_x, by + 5.0 * u, 1.0 * u, bh - 10.0 * u), divider);
+
+    ([min_r, max_r, close_r], sep_x - 10.0 * u)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -546,6 +613,34 @@ mod tests {
         canvas.fill(Rect::new(0.0, 0.0, 2.0, 4.0), Rgba(255, 255, 255, 255));
         assert_eq!(&pixels[..4], &[255, 255, 255, 255]);
         assert_eq!(&pixels[8..12], &[0, 0, 0, 128]);
+    }
+
+    #[test]
+    fn icons_center_vertically_with_adjacent_text() {
+        let mut text = Text::new();
+        let baseline = 40.0;
+        let measure_center = |text: &mut Text, s: &str, size: f32, face: Face| -> f32 {
+            let mut pixels = vec![0u8; 80 * 80 * 4];
+            let mut canvas = Canvas::new(&mut pixels, (80, 80));
+            text.draw(&mut canvas, (10.0, baseline), s, size, face, Rgba::hex(0xffffff));
+            let mut min_y = 80usize;
+            let mut max_y = 0usize;
+            for y in 0..80 {
+                for x in 0..80 {
+                    if pixels[(y * 80 + x) * 4 + 3] > 32 {
+                        min_y = min_y.min(y);
+                        max_y = max_y.max(y);
+                    }
+                }
+            }
+            (min_y + max_y) as f32 / 2.0
+        };
+        let text_center = measure_center(&mut text, "Play", 15.0, Face::Bold);
+        let icon_center = measure_center(&mut text, crate::icons::ui::PLAY, 16.0, Face::Icons);
+        assert!(
+            (text_center - icon_center).abs() <= 1.5,
+            "icon center ({icon_center}) should align with text center ({text_center})"
+        );
     }
 
     #[test]

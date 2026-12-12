@@ -336,6 +336,13 @@ pub enum UpdatePhase {
         /// Count of installed & verified cores.
         count: usize,
     },
+    /// One or more needed cores failed to download/load or have no compatible build yet.
+    NeedsAttention {
+        /// Count of installed & verified cores.
+        installed: usize,
+        /// Count of needed cores that failed or are unavailable.
+        issues: usize,
+    },
     /// Offline or manifest unreachable; already-installed cores continue working.
     Offline(String),
 }
@@ -352,9 +359,35 @@ pub struct UpdateSnapshot {
 // --- Process-wide dynamic `forge-c` core registry ---
 
 static REGISTRY: OnceLock<RwLock<HashMap<String, &'static Found>>> = OnceLock::new();
+static CORE_STATUS: OnceLock<RwLock<HashMap<String, String>>> = OnceLock::new();
+static CORE_DOWNLOADING: OnceLock<RwLock<std::collections::HashSet<String>>> = OnceLock::new();
 
 fn registry() -> &'static RwLock<HashMap<String, &'static Found>> {
     REGISTRY.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+fn core_status_map() -> &'static RwLock<HashMap<String, String>> {
+    CORE_STATUS.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+fn core_downloading_set() -> &'static RwLock<std::collections::HashSet<String>> {
+    CORE_DOWNLOADING.get_or_init(|| RwLock::new(std::collections::HashSet::new()))
+}
+
+/// Human-readable reason why `emulator_id` is not currently loaded (downloading, error, or not installed).
+#[must_use]
+pub fn unavailable_reason(emulator_id: &str) -> String {
+    if core_downloading_set().read().unwrap_or_else(PoisonError::into_inner).contains(emulator_id) {
+        return format!("{emulator_id} is downloading now. Try again in a moment.");
+    }
+    if let Some(err) =
+        core_status_map().read().unwrap_or_else(PoisonError::into_inner).get(emulator_id)
+    {
+        return format!(
+            "{emulator_id} is not available: {err}. Open Settings -> Cores for details."
+        );
+    }
+    format!("{emulator_id} is not installed yet. Open Settings -> Cores to check status.")
 }
 
 /// Returns the loaded `forge-c` core for `emulator_id`, if installed and probed.
@@ -760,6 +793,14 @@ fn run_sync(
             let Some((resolved_ch, rel, asset)) =
                 resolve_channel(&emu.channels, preferred, platforms)
             else {
+                let msg = "No compatible core build is available for this platform yet".to_owned();
+                entry.error = Some(msg.clone());
+                entry.up_to_date = false;
+                entry.updating = false;
+                core_status_map()
+                    .write()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(emu.id.clone(), msg);
                 continue;
             };
             let is_current = loaded(&emu.id).is_some()
@@ -771,10 +812,28 @@ fn run_sync(
             if is_current {
                 entry.up_to_date = true;
                 entry.installed = installed;
+                core_status_map().write().unwrap_or_else(PoisonError::into_inner).remove(&emu.id);
             } else {
                 entry.up_to_date = false;
                 entry.updating = true;
+                core_downloading_set()
+                    .write()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(emu.id.clone());
                 work.push((emu.id.clone(), resolved_ch, rel.clone(), asset.clone()));
+            }
+        }
+        // Any target missing from the manifest altogether is also marked unavailable.
+        for id in &targets {
+            if !manifest.emulators.iter().any(|e| &e.id == id) && loaded(id).is_none() {
+                let msg = "Not published in the release manifest yet".to_owned();
+                let entry = snap.cores.entry(id.clone()).or_default();
+                entry.error = Some(msg.clone());
+                entry.up_to_date = false;
+                core_status_map()
+                    .write()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(id.clone(), msg);
             }
         }
     }
@@ -789,6 +848,7 @@ fn run_sync(
         wake(waker);
 
         let result = download_and_install(data_dir, &id, channel, &release, &asset);
+        core_downloading_set().write().unwrap_or_else(PoisonError::into_inner).remove(&id);
         {
             let mut snap = state.lock().unwrap_or_else(PoisonError::into_inner);
             let entry = snap.cores.entry(id.clone()).or_default();
@@ -798,10 +858,16 @@ fn run_sync(
                     entry.installed = Some(meta);
                     entry.up_to_date = true;
                     entry.error = None;
+                    core_status_map().write().unwrap_or_else(PoisonError::into_inner).remove(&id);
                 }
                 Err(why) => {
                     log::warn!(target: "core", "failed to update {id}: {why}");
-                    entry.error = Some(why);
+                    entry.error = Some(why.clone());
+                    entry.up_to_date = false;
+                    core_status_map()
+                        .write()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .insert(id.clone(), why);
                 }
             }
         }
@@ -811,7 +877,15 @@ fn run_sync(
     let installed_count = all_loaded().len();
     {
         let mut snap = state.lock().unwrap_or_else(PoisonError::into_inner);
-        snap.phase = UpdatePhase::UpToDate { count: installed_count };
+        let issues = targets
+            .iter()
+            .filter(|id| snap.cores.get(*id).is_some_and(|c| c.error.is_some()))
+            .count();
+        snap.phase = if issues > 0 {
+            UpdatePhase::NeedsAttention { installed: installed_count, issues }
+        } else {
+            UpdatePhase::UpToDate { count: installed_count }
+        };
     }
     wake(waker);
 }
@@ -896,7 +970,14 @@ fn download_and_install(
     std::fs::rename(&tmp_path, &final_path).map_err(|e| e.to_string())?;
 
     // Probe the freshly extracted library to guarantee it is valid `forge-c` before activating it.
-    let found = Found::probe(&final_path)?;
+    // Remove the file if probing fails so broken or legacy libraries are not left on disk.
+    let found = match Found::probe(&final_path) {
+        Ok(found) => found,
+        Err(why) => {
+            let _ = std::fs::remove_file(&final_path);
+            return Err(why);
+        }
+    };
     register(found);
 
     // Clean up older versioned library files for this core when possible (Windows may keep active

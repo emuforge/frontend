@@ -1,15 +1,8 @@
 //! **In-app compatibility reporting, bug reporting, and getting help.**
 //!
-//! Lowers the barrier for players to update game compatibility or report bugs:
-//! - Queries the hub compatibility API (`https://emuforge.org/hub/api/v1/<emulator>/titles/<id>.json`)
-//!   to show the game's current recorded status (`Playable`, `In game`, `Responds`, ...).
-//! - Lets players update compatibility right from the Pause Menu or Game Details screen, choosing
-//!   either **"Save this report and keep playing"** (queued in `<data_dir>/pending_reports.json`)
-//!   or **"File now on GitHub"**.
-//! - Opens the system browser straight to a pre-filled GitHub new-issue URL with the game title,
-//!   canonical ID, emulator version/commit, OS/arch, and compatibility change already populated,
-//!   inviting players to get a GitHub account and bring their AI agent (Google Gemini / Anthropic
-//!   Claude) to help improve emuforge.
+//! Compatibility updates follow the emuforge harness format (`schema: 2` batch JSON under
+//! `results/` in `emuforge/<emulator>-compatibility`, matching `gbemu-compatibility/pull/1`).
+//! Bug reports pre-fill an issue on `emuforge/<emulator>`.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -19,48 +12,64 @@ use serde::{Deserialize, Serialize};
 /// Hub API root for fetching a title's current compatibility status.
 pub const HUB_API_BASE: &str = "https://emuforge.org/hub/api/v1";
 
-/// Standard emuforge compatibility stages, matching `emuforge.org`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Canonical emuforge compatibility stages, matching `forge-lab::report::Stage` and `emuforge.org`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum CompatStage {
-    /// Run to its end by a movie or player.
-    Playable,
-    /// Reached gameplay and responds to controls.
-    InGame,
-    /// Responds to controls (for example in menus).
-    Responds,
-    /// Shows a picture and keeps running.
-    Starts,
-    /// Shows a picture then stops early / crashes.
-    StopsEarly,
-    /// Shows no picture / black screen.
-    NoPicture,
     /// No report recorded yet.
     #[default]
     Untested,
+    /// Shows no picture / black screen.
+    Nothing,
+    /// Shows a picture.
+    Picture,
+    /// Responds to controls (for example in menus).
+    Responds,
+    /// Reached gameplay and responds to controls.
+    InGame,
+    /// Played to its ending.
+    Playable,
 }
 
 impl CompatStage {
     /// All selectable stages for updating compatibility, best first.
-    pub const SELECTABLE: [Self; 6] = [
-        Self::Playable,
-        Self::InGame,
-        Self::Responds,
-        Self::Starts,
-        Self::StopsEarly,
-        Self::NoPicture,
-    ];
+    pub const SELECTABLE: [Self; 5] =
+        [Self::Playable, Self::InGame, Self::Responds, Self::Picture, Self::Nothing];
 
-    /// Human-readable label shown in the UI and GitHub issue body.
+    /// Human-readable label matching emuforge.org and harness PR tables.
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
             Self::Playable => "Playable",
             Self::InGame => "In game",
-            Self::Responds => "Responds (Menus)",
-            Self::Starts => "Starts (Intro)",
-            Self::StopsEarly => "Stops early",
-            Self::NoPicture => "No picture",
-            Self::Untested => "Untested",
+            Self::Responds => "Responds",
+            Self::Picture => "Picture",
+            Self::Nothing => "No picture",
+            Self::Untested => "Not tested",
+        }
+    }
+
+    /// Plain description of what each stage means for players.
+    #[must_use]
+    pub const fn detail(self) -> &'static str {
+        match self {
+            Self::Playable => "Finished the game from start to ending",
+            Self::InGame => "Reached gameplay and plays normally",
+            Self::Responds => "Controls work in menus, but cannot reach gameplay",
+            Self::Picture => "Shows video, but controls do not respond",
+            Self::Nothing => "Black screen or no video output",
+            Self::Untested => "No compatibility result recorded yet",
+        }
+    }
+
+    /// Canonical `schema: 2` JSON stage slug (`forge-lab::report::Stage::name`).
+    #[must_use]
+    pub const fn api_name(self) -> &'static str {
+        match self {
+            Self::Playable => "playable",
+            Self::InGame => "in-game",
+            Self::Responds => "responds",
+            Self::Picture => "picture",
+            Self::Nothing | Self::Untested => "nothing",
         }
     }
 
@@ -71,9 +80,8 @@ impl CompatStage {
             "playable" => Self::Playable,
             "in-game" | "in_game" | "ingame" => Self::InGame,
             "responds" => Self::Responds,
-            "starts" => Self::Starts,
-            "stops" | "stops-early" => Self::StopsEarly,
-            "none" | "nothing" | "no-picture" => Self::NoPicture,
+            "picture" | "starts" => Self::Picture,
+            "nothing" | "none" | "no-picture" => Self::Nothing,
             _ => Self::Untested,
         }
     }
@@ -82,25 +90,34 @@ impl CompatStage {
 /// Kind of report being queued or filed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ReportKind {
-    /// Updating a game's compatibility status.
+    /// Updating a game's compatibility status in `<emulator>-compatibility`.
     Compatibility,
-    /// Filing a bug or visual/audio glitch report.
+    /// Filing a bug report in `<emulator>`.
     Bug,
 }
 
 /// A saved report waiting to be filed on GitHub (or filed immediately).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PendingReport {
     /// Compatibility update vs bug report.
     pub kind: ReportKind,
-    /// Emulator repository id (`"nesemu"`, `"xbemu"`, ...).
+    /// Emulator repository id (`"nesemu"`, `"gbemu"`, ...).
     pub emulator: String,
-    /// Core version & commit string.
+    /// Core version string (`"0.0.1"`).
     pub version: String,
-    /// Game title.
+    /// Build commit hash (12+ hex chars when known).
+    #[serde(default)]
+    pub commit: String,
+    /// Display title of the game.
     pub game_title: String,
-    /// Canonical emuforge game id.
+    /// Canonical emuforge title slug (`emuforge_identify`).
     pub game_id: String,
+    /// Canonical emuforge release slug (`emuforge_identify`, e.g. `usa-europe-dd6e952b`).
+    #[serde(default)]
+    pub release: String,
+    /// Session duration in seconds, rounded to tenths.
+    #[serde(default)]
+    pub seconds: f64,
     /// Previously known status from the hub.
     pub previous: CompatStage,
     /// New status reported by the player.
@@ -156,7 +173,10 @@ pub fn load_pending(data_dir: &Path) -> Vec<PendingReport> {
 pub fn save_pending(data_dir: &Path, report: PendingReport) -> std::io::Result<usize> {
     let mut all = load_pending(data_dir);
     all.retain(|r| {
-        !(r.emulator == report.emulator && r.game_id == report.game_id && r.kind == report.kind)
+        !(r.emulator == report.emulator
+            && r.game_id == report.game_id
+            && r.release == report.release
+            && r.kind == report.kind)
     });
     all.push(report);
     let count = all.len();
@@ -180,83 +200,145 @@ pub fn remove_pending(data_dir: &Path, index: usize) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Builds a pre-filled GitHub new-issue URL for a compatibility update or bug report.
+/// Converts a game title (with or without trailing `(World)` / `(USA)` / `[!]` tags) into the
+/// canonical lowercase hyphenated compatibility database slug (e.g. `"Golden Axe (World)"` ->
+/// `"golden-axe"`).
+#[must_use]
+pub fn slugify_title(raw: &str) -> String {
+    let base = raw.split(['(', '[']).next().unwrap_or(raw).trim();
+    slugify_word(base, raw)
+}
+
+/// Builds the pre-filled GitHub new-issue URL for a compatibility report (on
+/// `emuforge/<emulator>-compatibility/issues/new`) or a bug report (on
+/// `emuforge/<emulator>/issues/new`).
 #[must_use]
 pub fn github_issue_url(report: &PendingReport) -> String {
+    match report.kind {
+        ReportKind::Compatibility => github_compat_issue_url(report),
+        ReportKind::Bug => github_bug_url(report),
+    }
+}
+
+fn github_compat_issue_url(report: &PendingReport) -> String {
     let os = std::env::consts::OS;
     let arch = std::env::consts::ARCH;
-    let (labels, title, body) = match report.kind {
-        ReportKind::Compatibility => {
-            let title = format!(
-                "Compatibility: {} ({} -> {})",
-                report.game_title,
-                report.previous.label(),
-                report.reported.label()
-            );
-            let mut body = format!(
-                "### Compatibility Report (submitted from emuforge)\n\n\
-                 - **Game:** {}\n\
-                 - **Game ID:** `{}`\n\
-                 - **Core:** `{}` ({})\n\
-                 - **Platform:** `{os}/{arch}`\n\
-                 - **Previous status:** {}\n\
-                 - **Reported status:** {}\n",
-                report.game_title,
-                report.game_id,
-                report.emulator,
-                report.version,
-                report.previous.label(),
-                report.reported.label(),
-            );
-            if !report.note.trim().is_empty() {
-                let _ = write!(body, "\n### Notes\n{}\n", report.note.trim());
-            } else {
-                body.push_str("\n### Notes (optional)\n<!-- Add any extra details or screenshots if you like. -->\n");
-            }
-            body.push_str(
-                "\n---\n*Want to help fix this game? Clone [emuforge/harness](https://github.com/emuforge/harness) and point your AI agent (Google Gemini or Anthropic Claude) at this issue!*\n",
-            );
-            ("compatibility", title, body)
-        }
-        ReportKind::Bug => {
-            let title = format!("Bug: {} ({})", report.game_title, report.emulator);
-            let mut body = format!(
-                "### Bug Report (submitted from emuforge)\n\n\
-                 - **Game:** {}\n\
-                 - **Game ID:** `{}`\n\
-                 - **Core:** `{}` ({})\n\
-                 - **Platform:** `{os}/{arch}`\n\
-                 - **Current compatibility status:** {}\n\n\
-                 ### What happened\n",
-                report.game_title,
-                report.game_id,
-                report.emulator,
-                report.version,
-                report.previous.label(),
-            );
-            if !report.note.trim().is_empty() {
-                body.push_str(report.note.trim());
-                body.push('\n');
-            } else {
-                body.push_str("Describe the bug, glitch, or crash you saw:\n");
-            }
-            body.push_str(
-                "\n---\n*Want to help fix this issue? Clone [emuforge/harness](https://github.com/emuforge/harness) and run it with Google Gemini or Anthropic Claude!*\n",
-            );
-            ("bug", title, body)
-        }
+    let cpu = host_cpu();
+    let title_slug = slugify_word(&report.game_id, &slugify_title(&report.game_title));
+    let release = if report.release.is_empty() {
+        "unknown".to_owned()
+    } else {
+        slugify_word(&report.release, "unknown")
     };
-
+    let clean_name =
+        report.game_title.split(['(', '[']).next().unwrap_or(&report.game_title).trim();
+    let display_name = if clean_name.is_empty() { report.game_title.as_str() } else { clean_name };
+    let build = if !report.commit.is_empty() {
+        format!("{} ({})", report.version, report.commit)
+    } else {
+        report.version.clone()
+    };
+    let secs = ((report.seconds.clamp(1.0, 86_400.0)) * 10.0).round() / 10.0;
+    let secs_whole = secs.round() as u64;
+    let title = format!(
+        "Compatibility: {display_name} ({} -> {})",
+        report.previous.label(),
+        report.reported.label()
+    );
+    let arrow = if report.reported > report.previous {
+        " (up)"
+    } else if report.reported < report.previous && report.previous != CompatStage::Untested {
+        " (down)"
+    } else {
+        ""
+    };
+    let compat_link = format!(
+        "https://emuforge.org/emulators/{}/compatibility/?game={title_slug}",
+        report.emulator
+    );
+    let mut body = format!(
+        "Played by a person on `{}` `{build}` in emuforge.\n\n\
+         | Game | Title ID | Release | Played | Before | Now |\n\
+         |---|---|---|---|---|---|\n\
+         | [{display_name}]({compat_link}) | `{title_slug}` | `{release}` | {secs_whole} s | {} | **{}**{arrow} |\n\n\
+         ### Machine\n\
+         - **OS / Arch:** `{os}/{arch}`\n\
+         - **CPU:** {cpu}\n",
+        report.emulator,
+        report.previous.label(),
+        report.reported.label(),
+    );
+    if !report.note.trim().is_empty() {
+        let _ = write!(body, "\n### Notes\n{}\n", report.note.trim());
+    } else {
+        body.push_str(
+            "\n### Notes (optional)\n<!-- Add any details about glitches, menus, or how far you played. -->\n",
+        );
+    }
+    let structured = serde_json::json!({
+        "emulator": report.emulator,
+        "version": report.version,
+        "commit": report.commit,
+        "title": title_slug,
+        "release": release,
+        "stage": report.reported.api_name(),
+        "seconds": secs,
+        "host": { "os": os, "arch": arch, "cpu": cpu },
+    });
+    let _ = write!(
+        body,
+        "\n<details>\n<summary>Structured report data</summary>\n\n```json\n{}\n```\n\n</details>\n",
+        serde_json::to_string_pretty(&structured).unwrap_or_default()
+    );
     format!(
-        "https://github.com/emuforge/{}/issues/new?labels={}&title={}&body={}",
+        "https://github.com/emuforge/{}-compatibility/issues/new?labels=compatibility&title={}&body={}",
         encode_query(&report.emulator),
-        encode_query(labels),
         encode_query(&title),
         encode_query(&body),
     )
 }
 
-/// Direct URL for getting help and learning how to contribute with an AI agent.
+fn github_bug_url(report: &PendingReport) -> String {
+    let os = std::env::consts::OS;
+    let arch = std::env::consts::ARCH;
+    let title = format!("Bug: {} ({})", report.game_title, report.emulator);
+    let build = if report.commit.is_empty() {
+        report.version.clone()
+    } else {
+        format!("{} ({})", report.version, &report.commit[..report.commit.len().min(12)])
+    };
+    let release = if report.release.is_empty() { "unknown" } else { report.release.as_str() };
+    let mut body = format!(
+        "### Game\n\
+         - **Title:** {}\n\
+         - **Title ID:** `{}`\n\
+         - **Release:** `{release}`\n\
+         - **Build:** `{}` `{build}`\n\
+         - **Machine:** `{os}/{arch}`\n\
+         - **Current compatibility:** {}\n\n\
+         ### What happened\n",
+        report.game_title,
+        report.game_id,
+        report.emulator,
+        report.previous.label(),
+    );
+    if !report.note.trim().is_empty() {
+        body.push_str(report.note.trim());
+        body.push('\n');
+    } else {
+        body.push_str(
+            "Describe what you did step by step, what you expected, and what happened:\n",
+        );
+    }
+    format!(
+        "https://github.com/emuforge/{}/issues/new?labels=bug&title={}&body={}",
+        encode_query(&report.emulator),
+        encode_query(&title),
+        encode_query(&body),
+    )
+}
+
+/// Direct URL for getting help and learning how to contribute.
 #[must_use]
 pub const fn help_url() -> &'static str {
     "https://github.com/emuforge/harness#readme"
@@ -288,6 +370,46 @@ pub fn open_browser(url: &str) -> Result<(), String> {
     status.map(|_| ()).map_err(|e| format!("could not open browser: {e}"))
 }
 
+fn slugify_word(primary: &str, fallback: &str) -> String {
+    let clean = |s: &str| -> String {
+        let mut out = String::new();
+        let mut dash = false;
+        for c in s.chars() {
+            if c.is_ascii_alphanumeric() {
+                out.push(c.to_ascii_lowercase());
+                dash = false;
+            } else if c == '_' {
+                out.push('_');
+                dash = false;
+            } else if !out.is_empty() && !dash {
+                out.push('-');
+                dash = true;
+            }
+            if out.len() >= 64 {
+                break;
+            }
+        }
+        out.trim_end_matches('-').to_owned()
+    };
+    let a = clean(primary);
+    if !a.is_empty() {
+        return a;
+    }
+    let b = clean(fallback);
+    if !b.is_empty() { b } else { "unknown".to_owned() }
+}
+
+fn host_cpu() -> String {
+    #[cfg(target_os = "linux")]
+    if let Ok(info) = std::fs::read_to_string("/proc/cpuinfo")
+        && let Some(line) = info.lines().find(|l| l.starts_with("model name"))
+        && let Some((_, name)) = line.split_once(':')
+    {
+        return name.trim().chars().take(80).collect();
+    }
+    "unknown".to_owned()
+}
+
 fn encode_query(text: &str) -> String {
     let mut out = String::with_capacity(text.len() * 2);
     for b in text.bytes() {
@@ -307,23 +429,53 @@ mod tests {
     use super::*;
 
     #[test]
-    fn github_url_prefills_game_and_compatibility_transition() {
+    fn compat_url_targets_compatibility_repo_issues_and_strips_region_tags() {
+        assert_eq!(slugify_title("Golden Axe (World)"), "golden-axe");
+        assert_eq!(
+            slugify_title("007 - The World Is Not Enough (USA)"),
+            "007-the-world-is-not-enough"
+        );
         let report = PendingReport {
             kind: ReportKind::Compatibility,
-            emulator: "nesemu".into(),
+            emulator: "mdemu".into(),
             version: "0.0.1".into(),
-            game_title: "Super Mario Bros.".into(),
-            game_id: "0123456789abcdef".into(),
-            previous: CompatStage::Starts,
+            commit: "744a541".into(),
+            game_title: "Golden Axe (World)".into(),
+            game_id: "golden-axe".into(),
+            release: "world-564e51f6".into(),
+            seconds: 112.3,
+            previous: CompatStage::InGame,
             reported: CompatStage::Playable,
-            note: "Played through World 8-4 with zero glitches".into(),
+            note: String::new(),
         };
         let url = github_issue_url(&report);
-        assert!(url.starts_with("https://github.com/emuforge/nesemu/issues/new?"));
-        assert!(url.contains("labels=compatibility"));
-        assert!(url.contains("Super%20Mario%20Bros."));
-        assert!(url.contains("0123456789abcdef"));
-        assert!(url.contains("Playable"));
+        assert!(url.starts_with(
+            "https://github.com/emuforge/mdemu-compatibility/issues/new?labels=compatibility&title="
+        ));
+        assert!(url.contains("golden-axe"));
+        assert!(url.contains("world-564e51f6"));
+        assert!(url.contains("744a541"));
+        assert!(!url.contains("744a54100000"));
+        assert!(url.contains("Golden%20Axe"));
+    }
+
+    #[test]
+    fn bug_url_targets_emulator_repo_issues() {
+        let report = PendingReport {
+            kind: ReportKind::Bug,
+            emulator: "nesemu".into(),
+            version: "0.0.1".into(),
+            commit: "9f4520b12345".into(),
+            game_title: "Super Mario Bros.".into(),
+            game_id: "super-mario-bros".into(),
+            release: "world-01234567".into(),
+            seconds: 12.0,
+            previous: CompatStage::Playable,
+            reported: CompatStage::Playable,
+            note: "Audio pops on title screen".into(),
+        };
+        let url = github_issue_url(&report);
+        assert!(url.starts_with("https://github.com/emuforge/nesemu/issues/new?labels=bug"));
     }
 
     #[test]
@@ -333,8 +485,11 @@ mod tests {
             kind: ReportKind::Compatibility,
             emulator: "snesemu".into(),
             version: "0.0.1".into(),
+            commit: "be60a9401234".into(),
             game_title: "Chrono Trigger".into(),
-            game_id: "deadbeef".into(),
+            game_id: "chrono-trigger".into(),
+            release: "usa-deadbeef".into(),
+            seconds: 42.3,
             previous: CompatStage::Untested,
             reported: CompatStage::InGame,
             note: String::new(),

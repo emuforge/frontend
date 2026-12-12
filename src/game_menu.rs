@@ -26,6 +26,7 @@ use crate::controllers::{ControlUiMode, ControllerEditor};
 use crate::controllers_view::{self, ControllerArt, CtrlHit};
 use crate::core_settings::{self, SettingCategory};
 use crate::draw::{Canvas, Face, Image, Rect, Rgba, Text};
+use crate::icons::prompt;
 use crate::report::{self, CompatStage, PendingReport, ReportKind};
 use crate::saves::{self, SaveBackup};
 use crate::theme::{THEME, Theme};
@@ -33,19 +34,17 @@ use crate::theme::{THEME, Theme};
 /// A page of the in-game pause menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
-    /// Resume, Save/Load States, Game Saves, Controls, categorized settings, Report, Reset, Quit.
+    /// Resume, Save States, Game Saves, Controls, settings categories, Report, Reset, Quit.
     Main,
-    /// Visual 2x5 Save States grid in Save mode.
-    Save,
-    /// Visual 2x5 Save States grid in Load mode.
-    Load,
-    /// Multi-save SRM backup, export, and import manager.
+    /// Save and load save states across all 10 slots.
+    SaveStates,
+    /// Battery / memory card save backup, restore, export, and import.
     GameSaves,
-    /// Scoped interactive controller SVG setup for the active console.
+    /// Controller and keyboard button mapping for this console.
     Controls,
-    /// Categorized core + app settings page.
+    /// Settings for one category (Video, Audio, System, Enhancements, Input).
     Settings(SettingCategory),
-    /// Compatibility & bug reporter.
+    /// Compatibility and bug reporting.
     Report,
 }
 
@@ -53,9 +52,8 @@ impl Page {
     fn title(self) -> &'static str {
         match self {
             Self::Main => "Paused",
-            Self::Save => "Save State",
-            Self::Load => "Load State",
-            Self::GameSaves => "Game Saves (SRM)",
+            Self::SaveStates => "Save States",
+            Self::GameSaves => "Game Saves",
             Self::Controls => "Controls",
             Self::Settings(cat) => cat.label(),
             Self::Report => "Report Compatibility / Bug",
@@ -63,7 +61,7 @@ impl Page {
     }
 
     fn has_slots(self) -> bool {
-        matches!(self, Self::Save | Self::Load)
+        self == Self::SaveStates
     }
 }
 
@@ -78,10 +76,10 @@ pub enum Ask {
     Quit,
     /// Delete a save state slot.
     DeleteSlot(usize),
-    /// Restore every setting in this category back to defaults.
-    RestoreCategoryDefaults(SettingCategory),
     /// Restore all core and app settings back to defaults.
     RestoreAllSettings,
+    /// Restore controller bindings for this console back to defaults.
+    RestoreControls,
     /// Save compatibility/bug report for later vs file now on GitHub.
     ReportAction(ReportKind, CompatStage),
 }
@@ -93,10 +91,8 @@ impl Ask {
             Self::HardReset => "Power cycle the console?".into(),
             Self::Quit => "Quit the game?".into(),
             Self::DeleteSlot(slot) => format!("Delete save state in Slot {slot}?"),
-            Self::RestoreCategoryDefaults(cat) => {
-                format!("Restore {} settings to defaults?", cat.label())
-            }
             Self::RestoreAllSettings => "Restore all settings to defaults?".into(),
+            Self::RestoreControls => "Restore controller bindings to defaults?".into(),
             Self::ReportAction(ReportKind::Compatibility, stage) => {
                 format!("Update compatibility to {}?", stage.label())
             }
@@ -107,9 +103,7 @@ impl Ask {
     fn buttons(self) -> (&'static str, &'static str) {
         match self {
             Self::ReportAction(_, _) => ("Save & Keep Playing", "File Now on GitHub"),
-            Self::RestoreCategoryDefaults(_) | Self::RestoreAllSettings => {
-                ("Cancel", "Restore Defaults")
-            }
+            Self::RestoreAllSettings | Self::RestoreControls => ("Cancel", "Restore Defaults"),
             _ => ("No", "Yes"),
         }
     }
@@ -128,10 +122,6 @@ pub enum Does {
     Ask(Ask),
     /// A setting, by its place in the session's list: choosing it goes to its next value.
     Setting(usize),
-    /// Save all current settings in this category as per-game overrides.
-    SaveGameOverrides,
-    /// Clear all per-game overrides for this game.
-    ClearGameOverrides,
     /// Take a screenshot right now.
     Screenshot,
     /// Create a named SRM backup snapshot.
@@ -146,7 +136,7 @@ pub enum Does {
     ReportStage(CompatStage),
     /// File a general bug report for this game.
     ReportBug,
-    /// Open the emuforge GitHub help / AI agent guide in the browser.
+    /// Open the emuforge GitHub help guide in the browser.
     OpenHelp,
     /// Nothing: informational row.
     Nothing,
@@ -219,10 +209,12 @@ pub struct Shown {
     pub see_through: bool,
     /// Names of changed settings that require a game restart to take effect.
     pub pending_reset: Vec<String>,
+    /// Live active hotkey combos (`("Menu", "L3 + R3 / F1")`, ...) shown at bottom of Main page.
+    pub shortcuts: Vec<(&'static str, String)>,
 }
 
 /// Context passed from [`crate::home::Home`] when a game launches so the pause menu knows the
-/// system index, frontend data dir, and platform.
+/// system index, frontend data dir, canonical game identity, and session start time.
 #[derive(Clone, Debug, Default)]
 pub struct MenuContext {
     /// System index in [`crate::SYSTEMS`], if known.
@@ -231,13 +223,22 @@ pub struct MenuContext {
     pub frontend_data: PathBuf,
     /// Running on Android.
     pub android: bool,
+    /// Canonical emuforge title id (`golden-axe`, etc.), if available.
+    pub title_id: Option<String>,
+    /// Clean display title without region tags (e.g. `"Golden Axe"`).
+    pub game_name: Option<String>,
+    /// Canonical release tag (`world-564e51f6`, etc.), if available.
+    pub release: Option<String>,
+    /// Timestamp when the running game session started.
+    pub started_at: Option<Instant>,
 }
 
 /// Hit targets inside the in-game pause menu.
 #[derive(Clone, Copy, Debug)]
 enum MenuHit {
     Item(usize),
-    SlotMode(Page),
+    SlotSave(usize),
+    SlotLoad(usize),
     SlotDelete(usize),
     Ctrl(CtrlHit),
     ApplyRestart,
@@ -274,6 +275,8 @@ pub struct InGame {
     needs_reload_controls: bool,
     /// Setting names changed during this session that require a restart to apply.
     pending_reset: Vec<String>,
+    /// Cached live shortcut combos read from `hotkeys.txt` when the pause menu opens.
+    shortcuts: Vec<(&'static str, String)>,
 }
 
 impl Default for InGame {
@@ -339,6 +342,7 @@ impl InGame {
             compat_rx: None,
             needs_reload_controls: false,
             pending_reset: Vec::new(),
+            shortcuts: Vec::new(),
         }
     }
 
@@ -362,11 +366,22 @@ impl InGame {
     }
 
     fn game_id_key(&self, game: &dyn Control) -> String {
-        let title = game.session().title();
-        title
-            .chars()
-            .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
-            .collect()
+        if let Some(id) = &self.ctx.title_id
+            && !id.is_empty()
+        {
+            return id.clone();
+        }
+        let raw = self.ctx.game_name.as_deref().unwrap_or_else(|| game.session().title());
+        report::slugify_title(raw)
+    }
+
+    fn clean_game_title(&self, game: &dyn Control) -> String {
+        if let Some(name) = &self.ctx.game_name
+            && !name.is_empty()
+        {
+            return name.clone();
+        }
+        game.session().title().to_owned()
     }
 
     fn refresh_saves(&mut self, game: &dyn Control) {
@@ -440,16 +455,13 @@ impl InGame {
                 let slot_badge = format!("{used_slots} / {SLOTS} used");
                 let mut rows = vec![
                     Row::new("Resume", Does::Resume).detail("Return to the game"),
-                    Row::new("Save State", Does::Open(Page::Save))
-                        .value(slot_badge.clone())
-                        .detail("Quick visual 10-slot save state grid"),
-                    Row::new("Load State", Does::Open(Page::Load))
+                    Row::new("Save States", Does::Open(Page::SaveStates))
                         .value(slot_badge)
-                        .detail("Load any saved state with thumbnail preview"),
-                    Row::new("Game Saves (SRM)", Does::Open(Page::GameSaves))
-                        .detail("Backup, restore, export, or import battery / memory saves"),
+                        .detail("Save your place or load a saved slot"),
+                    Row::new("Game Saves", Does::Open(Page::GameSaves))
+                        .detail("Back up, restore, import, or export in-game save files"),
                     Row::new("Controls", Does::Open(Page::Controls))
-                        .detail("Interactive controller layout and button remapping"),
+                        .detail("Change controller and keyboard button bindings"),
                 ];
                 let cats = core_settings::present_categories(emu_name, &settings);
                 for cat in cats {
@@ -462,23 +474,27 @@ impl InGame {
                 }
                 rows.push(
                     Row::new("Take Screenshot", Does::Screenshot)
-                        .detail("Save a PNG screenshot of the current frame"),
+                        .detail("Save a PNG image of the current screen"),
                 );
                 rows.push(
                     Row::new("Report Compatibility / Bug", Does::Open(Page::Report))
-                        .detail("Update this game's compatibility status or file a GitHub issue"),
+                        .detail("Report how this game runs or file a bug on GitHub"),
+                );
+                rows.push(
+                    Row::new("Restore Settings to Defaults", Does::Ask(Ask::RestoreAllSettings))
+                        .detail("Reset all emulator and video settings back to defaults"),
                 );
                 rows.push(
                     Row::new("Soft Reset", Does::Ask(Ask::SoftReset))
-                        .detail("Press the console's reset button"),
+                        .detail("Restart the game as if pressing Reset on the console"),
                 );
                 rows.push(
                     Row::new("Power Cycle", Does::Ask(Ask::HardReset))
-                        .detail("Hard reboot the console from cold power-on"),
+                        .detail("Turn the console off and back on"),
                 );
                 rows.push(
                     Row::new("Quit Game", Does::Ask(Ask::Quit))
-                        .detail("Save battery RAM and return to the game library"),
+                        .detail("Close the game and return to your library"),
                 );
                 rows
             }
@@ -502,60 +518,33 @@ impl InGame {
                         .into_iter()
                         .map(|s| setting_row(s, overrides.contains_key(s.name))),
                 );
-                rows.push(
-                    Row::new("Save Category for This Game", Does::SaveGameOverrides)
-                        .detail("Persist these values only for this game (per-game override)"),
-                );
-                if !overrides.is_empty() {
-                    rows.push(
-                        Row::new("Clear Per-Game Overrides", Does::ClearGameOverrides)
-                            .value(format!("{} active", overrides.len()))
-                            .detail("Revert this game back to the core's global defaults"),
-                    );
-                }
-                rows.push(
-                    Row::new(
-                        format!("Restore {} to Defaults", cat.label()),
-                        Does::Ask(Ask::RestoreCategoryDefaults(cat)),
-                    )
-                    .detail("Reset settings in this category back to default values"),
-                );
-                rows.push(
-                    Row::new(
-                        "Restore All Settings to Defaults",
-                        Does::Ask(Ask::RestoreAllSettings),
-                    )
-                    .detail("Reset all core and display settings back to factory defaults"),
-                );
                 rows
             }
             Page::GameSaves => {
                 let live_size = game.save_data().map(|b| b.len());
                 let mut rows = vec![
-                    Row::new("Create Backup Snapshot", Does::CreateSaveBackup)
+                    Row::new("Create Backup", Does::CreateSaveBackup)
                         .value(
                             live_size
                                 .map(|n| format!("{} KB", n.div_ceil(1024)))
-                                .unwrap_or_else(|| "No SRM".into()),
+                                .unwrap_or_else(|| "No save".into()),
                         )
-                        .detail("Save a timestamped copy of this game's battery / memory RAM"),
+                        .detail("Keep a copy of this game's current save data"),
                     Row::new("Export Save (.srm)", Does::ExportSave)
-                        .detail("Write a standalone .srm file to the core's exports folder"),
+                        .detail("Write a standalone .srm save file to the exports folder"),
                 ];
                 for (idx, b) in self.backups.iter().enumerate() {
                     rows.push(
                         Row::new(format!("Restore: {}", b.name), Does::RestoreSaveBackup(idx))
                             .value(format!("{} KB", b.bytes.div_ceil(1024)))
-                            .detail("Load this backup into live game memory (SRM)"),
+                            .detail("Load this backup into the running game"),
                     );
                 }
                 for (idx, item) in self.imports.iter().enumerate() {
                     rows.push(
                         Row::new(format!("Import: {}", item.name), Does::ImportSave(idx))
                             .value(format!("{} KB", item.bytes.div_ceil(1024)))
-                            .detail(
-                                "Import save file (RetroArch RTC trailers stripped automatically)",
-                            ),
+                            .detail("Load an external save file into the running game"),
                     );
                 }
                 rows
@@ -563,26 +552,27 @@ impl InGame {
             Page::Report => {
                 let current =
                     self.current_compat.map_or("Checking emuforge.org...", CompatStage::label);
-                let mut rows =
-                    vec![Row::new(format!("Current Status: {current}"), Does::Nothing).detail(
-                        "This game is currently rated above. What would you like to update it to?",
-                    )];
+                let mut rows = vec![
+                    Row::new(format!("Current Status: {current}"), Does::Nothing)
+                        .detail("Pick how far this game ran to submit a compatibility update"),
+                ];
                 for stage in CompatStage::SELECTABLE {
                     rows.push(
-                        Row::new(format!("Update to: {}", stage.label()), Does::ReportStage(stage))
-                            .detail("Select to save report for later or file now on GitHub"),
+                        Row::new(format!("Set to: {}", stage.label()), Does::ReportStage(stage))
+                            .detail(stage.detail()),
                     );
                 }
                 rows.push(
                     Row::new("File a Bug Report", Does::ReportBug)
-                        .detail("Pre-fill a GitHub issue with emulator version, game, and OS"),
+                        .detail("Open a pre-filled bug report for this game on GitHub"),
                 );
-                rows.push(Row::new("Get Help / Contribute with AI Agents", Does::OpenHelp).detail(
-                    "Open emuforge on GitHub (use Gemini or Claude with emuforge/harness)",
-                ));
+                rows.push(
+                    Row::new("Get Help on GitHub", Does::OpenHelp)
+                        .detail("Open emuforge documentation and contribution guide"),
+                );
                 rows
             }
-            Page::Save | Page::Load | Page::Controls => Vec::new(),
+            Page::SaveStates | Page::Controls => Vec::new(),
         }
     }
 
@@ -605,17 +595,31 @@ impl InGame {
         } else {
             Vec::new()
         };
+        let (south_lbl, north_lbl, west_lbl, east_lbl) = pad_button_labels(&self.live_pads);
         let hint = match (self.asking, self.page) {
-            (Some(_), _) => "Left/Right  Pick      A  Confirm      B  Cancel",
-            (None, Page::Main) => "A  Choose      B / Start  Resume",
-            (None, Page::Save) => "A  Save Here      L1/R1  Load Mode      X  Delete      B  Back",
-            (None, Page::Load) => "A  Load Slot      L1/R1  Save Mode      X  Delete      B  Back",
-            (None, Page::GameSaves) => "A  Run Action      B  Back      Start  Resume",
-            (None, Page::Controls) => {
-                "Click or A  Remap      Y  Map All      X  Reset      B  Back"
+            (Some(_), _) => {
+                format!("Left/Right  Pick      {south_lbl}  Confirm      {east_lbl}  Cancel")
             }
-            (None, Page::Settings(_)) => "Left/Right  Change      A  Next      B  Back",
-            (None, Page::Report) => "A  Select Status      B  Back      Start  Resume",
+            (None, Page::Main) => format!("{south_lbl}  Choose      {east_lbl} / Start  Resume"),
+            (None, Page::SaveStates) => {
+                format!(
+                    "{south_lbl}  Save      {north_lbl}  Load      {west_lbl}  Delete      {east_lbl}  Back"
+                )
+            }
+            (None, Page::GameSaves) => {
+                format!("{south_lbl}  Run Action      {east_lbl}  Back      Start  Resume")
+            }
+            (None, Page::Controls) => {
+                format!(
+                    "Click or {south_lbl}  Remap      {north_lbl}  Map All      {west_lbl}  Reset      {east_lbl}  Back"
+                )
+            }
+            (None, Page::Settings(_)) => {
+                format!("Left/Right  Change      {south_lbl}  Next      {east_lbl}  Back")
+            }
+            (None, Page::Report) => {
+                format!("{south_lbl}  Select      {east_lbl}  Back      Start  Resume")
+            }
         };
         Shown {
             page: self.page,
@@ -627,9 +631,14 @@ impl InGame {
             chosen: self.chosen,
             asking: self.asking,
             said: self.said.clone(),
-            hint: hint.into(),
+            hint,
             see_through: self.page == Page::Settings(SettingCategory::Video),
             pending_reset: self.pending_reset.clone(),
+            shortcuts: if matches!(self.page, Page::Main | Page::Settings(_)) {
+                self.shortcuts.clone()
+            } else {
+                Vec::new()
+            },
         }
     }
 
@@ -704,35 +713,41 @@ impl InGame {
         }
     }
 
+    fn save_slot(&mut self, slot: usize, game: &mut dyn Control) -> MenuFlow {
+        self.chosen = slot;
+        self.said = match game.save_state(&Target::Slot(slot)) {
+            Ok(()) => {
+                game.say(&format!("Saved state to slot {slot}"));
+                format!("Saved to Slot {slot}")
+            }
+            Err(why) => format!("Slot {slot} not saved: {why}"),
+        };
+        self.read_pictures(game);
+        MenuFlow::Stay
+    }
+
+    fn load_slot(&mut self, slot: usize, game: &mut dyn Control) -> MenuFlow {
+        self.chosen = slot;
+        if !game.session().is_used(slot) {
+            self.said = format!("Slot {slot} is empty");
+            return MenuFlow::Stay;
+        }
+        match game.load_state(&Target::Slot(slot)) {
+            Ok(_) => {
+                game.say(&format!("Loaded state from slot {slot}"));
+                MenuFlow::Resume
+            }
+            Err(why) => {
+                self.said = format!("Slot {slot}: {why}");
+                MenuFlow::Stay
+            }
+        }
+    }
+
     /// Does what the chosen row or slot does.
     fn choose(&mut self, game: &mut dyn Control) -> MenuFlow {
         if self.page.has_slots() {
-            let slot = self.chosen;
-            if self.page == Page::Save {
-                self.said = match game.save_state(&Target::Slot(slot)) {
-                    Ok(()) => {
-                        game.say(&format!("Saved state to slot {slot}"));
-                        format!("Saved to Slot {slot}")
-                    }
-                    Err(why) => format!("Slot {slot} not saved: {why}"),
-                };
-                self.read_pictures(game);
-                return MenuFlow::Stay;
-            }
-            if !game.session().is_used(slot) {
-                self.said = format!("Slot {slot} is empty (press L1/R1 to switch to Save Mode)");
-                return MenuFlow::Stay;
-            }
-            return match game.load_state(&Target::Slot(slot)) {
-                Ok(_) => {
-                    game.say(&format!("Loaded state from slot {slot}"));
-                    MenuFlow::Resume
-                }
-                Err(why) => {
-                    self.said = format!("Slot {slot}: {why}");
-                    MenuFlow::Stay
-                }
-            };
+            return self.save_slot(self.chosen, game);
         }
         let rows = self.rows(self.page, game);
         let Some(row) = rows.get(self.chosen) else { return MenuFlow::Stay };
@@ -749,31 +764,6 @@ impl InGame {
             }
             Does::Setting(index) => {
                 self.step(game, index, true, true);
-                MenuFlow::Stay
-            }
-            Does::SaveGameOverrides => {
-                if let Page::Settings(cat) = self.page {
-                    let dir = self.core_data_dir(game);
-                    let key = self.game_id_key(game);
-                    let emu = game.session().emulator().name;
-                    let all = forge_app::control::settings_of(game);
-                    let mut saved = 0usize;
-                    for s in core_settings::in_category(emu, &all, cat) {
-                        let text_val = s.values.show(s.value);
-                        if core_settings::save_game_override(&dir, &key, s.name, &text_val).is_ok()
-                        {
-                            saved += 1;
-                        }
-                    }
-                    self.said = format!("Saved {saved} per-game overrides for this title");
-                }
-                MenuFlow::Stay
-            }
-            Does::ClearGameOverrides => {
-                let dir = self.core_data_dir(game);
-                let key = self.game_id_key(game);
-                let _ = core_settings::clear_all_game_overrides(&dir, &key);
-                self.said = "Cleared all per-game setting overrides".into();
                 MenuFlow::Stay
             }
             Does::Screenshot => {
@@ -888,16 +878,17 @@ impl InGame {
     ) -> PendingReport {
         let session = game.session();
         let emu = session.emulator();
-        let version = match emu.commit {
-            Some(c) if !c.is_empty() => format!("{} ({c})", emu.version),
-            _ => emu.version.to_owned(),
-        };
+        let commit = emu.commit.unwrap_or("").to_owned();
+        let seconds = self.ctx.started_at.map_or(10.0, |t| t.elapsed().as_secs_f64());
         PendingReport {
             kind,
             emulator: emu.name.to_owned(),
-            version,
-            game_title: session.title().to_owned(),
+            version: emu.version.to_owned(),
+            commit,
+            game_title: self.clean_game_title(game),
             game_id: self.game_id_key(game),
+            release: self.ctx.release.clone().unwrap_or_default(),
+            seconds,
             previous: self.current_compat.unwrap_or(CompatStage::Untested),
             reported: stage,
             note: String::new(),
@@ -914,7 +905,12 @@ impl InGame {
                     let url = report::github_issue_url(&rep);
                     match report::open_browser(&url) {
                         Ok(()) => {
-                            self.said = "Opened pre-filled GitHub issue in your browser!".into();
+                            self.said = match kind {
+                                ReportKind::Compatibility => {
+                                    "Opened pre-filled compatibility report on GitHub".into()
+                                }
+                                ReportKind::Bug => "Opened pre-filled bug report on GitHub".into(),
+                            };
                         }
                         Err(e) => {
                             let _ = report::save_pending(&self.ctx.frontend_data, rep);
@@ -965,30 +961,16 @@ impl InGame {
                     }
                 }
             }
-            Ask::RestoreCategoryDefaults(cat) => {
+            Ask::RestoreControls => {
                 if !yes {
                     return MenuFlow::Stay;
                 }
-                let emu = game.session().emulator().name;
-                let settings = forge_app::control::settings_of(game);
-                let to_reset: Vec<(usize, String, i32, bool)> =
-                    core_settings::in_category(emu, &settings, cat)
-                        .into_iter()
-                        .filter(|s| s.value != s.default)
-                        .map(|s| (s.index, s.name.to_owned(), s.default, s.at_reset))
-                        .collect();
-                let count = to_reset.len();
-                for (idx, name, def, at_reset) in to_reset {
-                    game.set(idx, def);
-                    if at_reset && !self.pending_reset.contains(&name) {
-                        self.pending_reset.push(name);
-                    }
+                if let Some(ed) = &mut self.ctrl_editor {
+                    ed.reset_console_defaults();
                 }
-                self.said = if count == 0 {
-                    format!("{} settings are already at defaults", cat.label())
-                } else {
-                    format!("Restored {count} {} setting(s) to defaults", cat.label())
-                };
+                game.default_controls();
+                game.reload_controls();
+                self.said = "Restored controller bindings to defaults".into();
                 MenuFlow::Stay
             }
             Ask::RestoreAllSettings => {
@@ -1060,9 +1042,8 @@ impl InGame {
                 }
             }
             CtrlHit::ResetDefaults => {
-                ed.reset_console_defaults();
-                game.default_controls();
-                changed_bindings = true;
+                self.asking = Some((Ask::RestoreControls, false));
+                return;
             }
             CtrlHit::Tuning(which, delta) if ed.step_tuning(which, delta) => {
                 changed_bindings = true;
@@ -1083,6 +1064,8 @@ impl GameMenu for InGame {
         self.said.clear();
         self.changed = true;
         self.ctrl_editor = None;
+        let hk = forge_app::hotkeys::Hotkeys::read(&self.ctx.frontend_data);
+        self.shortcuts = crate::controllers::live_shortcut_summary(&hk);
         self.start_compat_lookup(game);
     }
 
@@ -1158,10 +1141,8 @@ impl GameMenu for InGame {
             Button::Left | Button::Right if grid => {
                 self.move_by(if button == Button::Left { -1 } else { 1 }, game);
             }
-            Button::L1 | Button::R1 if grid => {
-                let next = if self.page == Page::Save { Page::Load } else { Page::Save };
-                self.page = next;
-                self.said.clear();
+            Button::North if grid => {
+                return self.load_slot(self.chosen, game);
             }
             Button::West if grid => {
                 let slot = self.chosen;
@@ -1201,11 +1182,8 @@ impl GameMenu for InGame {
         match hit {
             MenuHit::Back => self.back(game),
             MenuHit::ApplyRestart => self.apply_restart(game),
-            MenuHit::SlotMode(mode) => {
-                self.page = mode;
-                self.said.clear();
-                MenuFlow::Stay
-            }
+            MenuHit::SlotSave(slot) => self.save_slot(slot, game),
+            MenuHit::SlotLoad(slot) => self.load_slot(slot, game),
             MenuHit::SlotDelete(slot) => {
                 if game.session().is_used(slot) {
                     self.asking = Some((Ask::DeleteSlot(slot), false));
@@ -1217,8 +1195,9 @@ impl GameMenu for InGame {
                 MenuFlow::Stay
             }
             MenuHit::Item(index) => {
-                if self.page.has_slots() && how == Point::RightClick {
-                    if game.session().is_used(index) {
+                if self.page.has_slots() {
+                    self.chosen = index;
+                    if how == Point::RightClick && game.session().is_used(index) {
                         self.asking = Some((Ask::DeleteSlot(index), false));
                     }
                     return MenuFlow::Stay;
@@ -1242,7 +1221,7 @@ impl GameMenu for InGame {
     }
 
     fn wants_pads(&self) -> bool {
-        self.page == Page::Controls
+        matches!(self.page, Page::Controls | Page::SaveStates)
     }
 
     fn pads(&mut self, pads: &[PadSnapshot]) {
@@ -1412,45 +1391,40 @@ fn draw_full(
         y += bh + gap * 0.6;
     }
 
-    // Mode switch bar for Save States
+    // Slot usage summary + controller action hints on Save States page
     if shown.page.has_slots() {
-        let bar_h = 34.0 * u;
-        let mut bx = inner.x;
-        for (mode, label) in [(Page::Save, "Save Mode"), (Page::Load, "Load Mode")] {
-            let bw = 128.0 * u;
-            let r = Rect::new(bx, y, bw, bar_h);
-            let active = shown.page == mode;
-            canvas.rounded(r, 8.0 * u, if active { c.accent } else { c.raised });
-            text.draw_centred(
-                canvas,
-                (r.x + r.w / 2.0, r.y + r.h * 0.65),
-                label,
-                13.5 * u,
-                Face::Bold,
-                if active { c.on_accent } else { c.text },
-            );
-            hits.push((r, MenuHit::SlotMode(mode)));
-            bx += bw + 10.0 * u;
-        }
         let used = shown.slots.iter().filter(|s| s.used).count();
         let summary = format!("{used} of {} slots used", shown.slots.len());
-        let sw = text.width(&summary, 13.5 * u, Face::Regular);
-        text.draw(
-            canvas,
-            (inner.x + inner.w - sw, y + bar_h * 0.65),
-            &summary,
-            13.5 * u,
-            Face::Regular,
-            c.dim,
-        );
-        y += bar_h + gap * 0.65;
+        text.draw(canvas, (inner.x, y + 14.0 * u), &summary, 13.5 * u, Face::Regular, c.dim);
+        let (south_lbl, north_lbl, west_lbl, _) = pad_button_labels(live_pads);
+        let legend_items = [
+            (prompt::A, format!("{south_lbl} Save")),
+            (prompt::Y, format!("{north_lbl} Load")),
+            (prompt::X, format!("{west_lbl} Delete")),
+        ];
+        let mut rx = inner.x + inner.w;
+        for (glyph, lbl) in legend_items.iter().rev() {
+            let lw = text.width(lbl, 12.5 * u, Face::Bold);
+            let gw = text.width(glyph, 14.5 * u, Face::Prompts);
+            rx -= lw;
+            text.draw(canvas, (rx, y + 14.0 * u), lbl, 12.5 * u, Face::Bold, c.text);
+            rx -= gw + 4.0 * u;
+            text.draw(canvas, (rx, y + 15.0 * u), glyph, 14.5 * u, Face::Prompts, c.accent);
+            rx -= 16.0 * u;
+        }
+        y += 24.0 * u;
     }
 
     let bottom = s.bottom_bar * u;
-    let body = Rect::new(inner.x, y, inner.w, (inner.y + inner.h - bottom - y).max(80.0 * u));
+    let avail_h = (inner.y + inner.h - bottom - y).max(80.0 * u);
+    let show_shortcuts = matches!(shown.page, Page::Main | Page::Settings(_))
+        && !shown.shortcuts.is_empty()
+        && avail_h >= 280.0 * u;
+    let shortcut_h = if show_shortcuts { 32.0 * u } else { 0.0 };
+    let body = Rect::new(inner.x, y, inner.w, (avail_h - shortcut_h).max(80.0 * u));
 
     if shown.page.has_slots() {
-        draw_slots(canvas, theme, text, shown, pictures, body, hits);
+        draw_slots(canvas, theme, text, shown, pictures, live_pads, body, hits);
     } else if shown.page == Page::Controls
         && let Some(ed) = ctrl_editor
     {
@@ -1463,6 +1437,27 @@ fn draw_full(
         }
     } else {
         draw_rows(canvas, theme, text, shown, body, hits);
+    }
+
+    if show_shortcuts {
+        let sbar = Rect::new(inner.x, body.y + body.h + 4.0 * u, inner.w, 24.0 * u);
+        canvas.rounded(sbar, 6.0 * u, c.raised.alpha(160));
+        let line_txt: String = shown
+            .shortcuts
+            .iter()
+            .take(4)
+            .map(|(k, v)| format!("{k}: {v}"))
+            .collect::<Vec<_>>()
+            .join("    |    ");
+        let fit = text.fit(&line_txt, 11.5 * u, Face::Regular, sbar.w - 16.0 * u);
+        text.draw_centred(
+            canvas,
+            (sbar.x + sbar.w / 2.0, sbar.y + sbar.h * 0.68),
+            &fit,
+            11.5 * u,
+            Face::Regular,
+            c.dim,
+        );
     }
 
     // Bottom status / hint line
@@ -1533,25 +1528,51 @@ fn draw_rows(
     canvas.unclip();
 }
 
-/// The ten slots, each with its thumbnail, timestamp, and hover/delete button.
+/// Returns face button names (`south`, `north`, `west`, `east`) tailored to the plugged-in gamepad.
+fn pad_button_labels(
+    pads: &[PadSnapshot],
+) -> (&'static str, &'static str, &'static str, &'static str) {
+    let Some(name) = pads.first().map(|p| p.name.to_ascii_lowercase()) else {
+        return ("A", "Y", "X", "B");
+    };
+    if name.contains("dualshock")
+        || name.contains("dualsense")
+        || name.contains("playstation")
+        || name.contains("sony")
+        || name.contains("ps4")
+        || name.contains("ps5")
+    {
+        ("Cross", "Triangle", "Square", "Circle")
+    } else if name.contains("nintendo") || name.contains("switch") || name.contains("joy-con") {
+        ("B", "X", "Y", "A")
+    } else {
+        ("A", "Y", "X", "B")
+    }
+}
+
+/// The ten slots, each with its thumbnail, timestamp, and direct Save / Load / Delete buttons
+/// showing PromptFont controller button indicators on the active slot.
+#[allow(clippy::too_many_arguments)]
 fn draw_slots(
     canvas: &mut Canvas<'_>,
     theme: &Theme,
     text: &mut Text,
     shown: &Shown,
     pictures: &[Option<Image>],
+    live_pads: &[PadSnapshot],
     area: Rect,
     hits: &mut Vec<(Rect, MenuHit)>,
 ) {
+    let _ = live_pads;
     let (c, t, s) = (&theme.colours, &theme.types, &theme.sizes);
     let u = theme.unit(canvas.size());
     let columns = theme.places.slots.max(1);
     let rows = shown.slots.len().div_ceil(columns).max(1);
     let gap = s.gap * u * 0.75;
     let cell_w = (area.w - gap * (columns - 1) as f32) / columns as f32;
-    let label_h = t.detail.size * u * 3.3;
-    let cell_h = ((area.h - gap * (rows - 1) as f32) / rows as f32).min(cell_w * 0.75 + label_h);
-    let picture_h = (cell_h - label_h).max(24.0 * u);
+    let footer_h = 54.0 * u;
+    let cell_h = ((area.h - gap * (rows - 1) as f32) / rows as f32).min(cell_w * 0.72 + footer_h);
+    let picture_h = (cell_h - footer_h).max(28.0 * u);
     for (n, slot) in shown.slots.iter().enumerate() {
         let (col, row) = (n % columns, n / columns);
         let cell = Rect::new(
@@ -1584,37 +1605,91 @@ fn draw_slots(
             }
         }
         let name = format!("Slot {}", slot.slot);
-        let line = cell.y + picture_h + t.detail.size * u * 1.1;
-        let x = cell.x + 10.0 * u;
-        text.draw(canvas, (x, line), &name, t.detail.size * u, t.button.face, c.text);
-        if slot.used {
-            let when = text.fit(&slot.when, t.detail.size * u, t.detail.face, cell.w - 44.0 * u);
-            let y = line + t.detail.size * u * 1.25;
-            text.draw(canvas, (x, y), &when, t.detail.size * u, t.detail.face, c.dim);
+        let line = cell.y + picture_h + 15.0 * u;
+        let x = cell.x + 8.0 * u;
+        text.draw(canvas, (x, line), &name, 12.5 * u, Face::Bold, c.text);
+        let status = if slot.used { slot.when.as_str() } else { "Empty" };
+        let sw = text.width(status, 11.0 * u, Face::Regular);
+        let sfit = text.fit(status, 11.0 * u, Face::Regular, (cell.w - 64.0 * u).max(20.0 * u));
+        text.draw(
+            canvas,
+            (cell.x + cell.w - 8.0 * u - sw.min((cell.w - 64.0 * u).max(20.0 * u)), line),
+            &sfit,
+            11.0 * u,
+            Face::Regular,
+            c.dim,
+        );
 
-            // Small Delete badge in bottom-right of used slot card
-            let del_w = 24.0 * u;
-            let del_h = 20.0 * u;
-            let del_r = Rect::new(
-                cell.x + cell.w - del_w - 6.0 * u,
-                cell.y + cell.h - del_h - 6.0 * u,
-                del_w,
-                del_h,
-            );
-            canvas.rounded(del_r, 5.0 * u, c.danger.alpha(45));
+        // Cell background selects the slot without accidentally overwriting or loading.
+        hits.push((cell, MenuHit::Item(n)));
+
+        // Direct Save, Load, and Delete action buttons inside the slot card.
+        let btn_h = 24.0 * u;
+        let btn_y = cell.y + cell.h - btn_h - 6.0 * u;
+        let btn_gap = 5.0 * u;
+        let del_w = if slot.used { 24.0 * u } else { 0.0 };
+        let avail_w = cell.w - 16.0 * u - if slot.used { del_w + btn_gap } else { 0.0 };
+        let save_w = ((avail_w - btn_gap) / 2.0).max(28.0 * u);
+        let load_w = save_w;
+
+        let draw_btn_with_glyph = |canvas: &mut Canvas<'_>,
+                                   text: &mut Text,
+                                   r: Rect,
+                                   glyph: Option<&str>,
+                                   label: &str,
+                                   fg: Rgba| {
+            let ty = r.y + r.h * 0.68;
+            if let Some(g) = glyph {
+                let gw = text.width(g, 12.5 * u, Face::Prompts);
+                let lw = text.width(label, 11.0 * u, Face::Bold);
+                let total = gw + 3.0 * u + lw;
+                if total <= r.w - 4.0 * u {
+                    let sx = r.x + (r.w - total) / 2.0;
+                    text.draw(canvas, (sx, ty + 0.5 * u), g, 12.5 * u, Face::Prompts, fg);
+                    text.draw(canvas, (sx + gw + 3.0 * u, ty), label, 11.0 * u, Face::Bold, fg);
+                    return;
+                }
+            }
+            text.draw_centred(canvas, (r.x + r.w / 2.0, ty), label, 11.5 * u, Face::Bold, fg);
+        };
+
+        let save_r = Rect::new(x, btn_y, save_w, btn_h);
+        canvas.rounded(save_r, 6.0 * u, c.accent);
+        draw_btn_with_glyph(canvas, text, save_r, chosen.then_some(prompt::A), "Save", c.on_accent);
+        hits.push((save_r, MenuHit::SlotSave(slot.slot)));
+
+        let load_r = Rect::new(save_r.x + save_w + btn_gap, btn_y, load_w, btn_h);
+        let load_bg = if slot.used { c.panel } else { c.panel.alpha(110) };
+        let load_fg = if slot.used { c.text } else { c.dim.alpha(120) };
+        canvas.rounded(load_r, 6.0 * u, load_bg);
+        if slot.used {
+            canvas.outline(load_r, 6.0 * u, 1.0 * u, c.accent.alpha(140));
+            hits.push((load_r, MenuHit::SlotLoad(slot.slot)));
+        }
+        draw_btn_with_glyph(
+            canvas,
+            text,
+            load_r,
+            (chosen && slot.used).then_some(prompt::Y),
+            "Load",
+            load_fg,
+        );
+
+        if slot.used {
+            let del_r = Rect::new(load_r.x + load_w + btn_gap, btn_y, del_w, btn_h);
+            canvas.rounded(del_r, 6.0 * u, c.danger.alpha(45));
+            let (dg, df) = if chosen { (prompt::X, Face::Prompts) } else { ("x", Face::Bold) };
             text.draw_centred(
                 canvas,
-                (del_r.x + del_r.w / 2.0, del_r.y + del_r.h * 0.72),
-                "x",
-                12.0 * u,
-                Face::Bold,
+                (del_r.x + del_r.w / 2.0, del_r.y + del_r.h * 0.70),
+                dg,
+                12.5 * u,
+                df,
                 c.danger,
             );
-            hits.push((cell, MenuHit::Item(n)));
             hits.push((del_r, MenuHit::SlotDelete(slot.slot)));
-        } else {
-            hits.push((cell, MenuHit::Item(n)));
         }
+
         if chosen {
             canvas.outline(cell, s.radius * u, s.line * u * 1.5, c.accent);
         }
@@ -1681,6 +1756,7 @@ mod tests {
             hint: "A  Choose".into(),
             see_through: false,
             pending_reset: Vec::new(),
+            shortcuts: Vec::new(),
         };
         let size = (960, 720);
         let mut pixels = vec![0u8; 960 * 720 * 4];

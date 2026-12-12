@@ -60,6 +60,14 @@ pub enum Hit {
     RestoreGeneralDefaults,
     /// Restore all gamepad settings to defaults (opens confirm dialog).
     RestoreGamepadDefaults,
+    /// Empty titlebar background (drag window / double-click to maximize).
+    TitleBarDrag,
+    /// Minimize window button (client-side decorations).
+    WinMinimize,
+    /// Maximize / restore window button (client-side decorations).
+    WinMaximize,
+    /// Close window button (client-side decorations).
+    WinClose,
 }
 
 /// Draw state and click hit-map of the Settings screen.
@@ -121,6 +129,7 @@ impl SetupView {
         let bar = Rect::new(0.0, 0.0, size.0, 62.0 * u);
         canvas.fill(bar, c.panel);
         canvas.fill(Rect::new(0.0, bar.h - 1.0, bar.w, 1.0), c.high);
+        self.hits.push((bar, Hit::TitleBarDrag));
         let gap = s.gap * u;
         let by = bar.y + bar.h / 2.0 + 7.0 * u;
         let head_icon = match setup.page {
@@ -130,9 +139,27 @@ impl SetupView {
         text.draw(canvas, (gap * 1.3, by), head_icon, 22.0 * u, Face::Icons, c.accent);
         text.draw(canvas, (gap * 1.3 + 30.0 * u, by), &setup.title(), 22.0 * u, Face::Bold, c.text);
 
+        // Client-side window buttons (hidden in fullscreen and on Android).
+        let right_edge = if !setup.facts.is_fullscreen && !setup.facts.android {
+            let ([min_r, max_r, close_r], next_right) = crate::draw::draw_window_controls(
+                canvas,
+                text,
+                bar,
+                u,
+                setup.facts.is_maximized,
+                c,
+            );
+            self.hits.push((min_r, Hit::WinMinimize));
+            self.hits.push((max_r, Hit::WinMaximize));
+            self.hits.push((close_r, Hit::WinClose));
+            next_right
+        } else {
+            bar.w - gap * 1.2
+        };
+
         let back_label = if matches!(setup.page, Page::Main) { "Back to Library" } else { "Back" };
         let bw = text.width(back_label, 14.5 * u, Face::Bold) + 46.0 * u;
-        let back_r = Rect::new(bar.w - gap * 1.2 - bw, bar.y + 13.0 * u, bw, 36.0 * u);
+        let back_r = Rect::new(right_edge - bw, bar.y + 13.0 * u, bw, 36.0 * u);
         canvas.rounded(back_r, 9.0 * u, c.raised);
         text.draw(
             canvas,
@@ -353,6 +380,25 @@ impl SetupView {
                 txt_col,
             );
             self.hits.push((r, Hit::Category(cat)));
+        }
+
+        // Single main-menu "Restore Settings" button at the bottom of the sidebar (with confirm nag).
+        let rst_h = 36.0 * u;
+        let last_cat_y = area.y + pad + Category::ALL.len() as f32 * (row_h + 4.0 * u);
+        if area.y + area.h - pad - rst_h > last_cat_y + 8.0 * u {
+            let rr =
+                Rect::new(area.x + pad, area.y + area.h - pad - rst_h, area.w - pad * 2.0, rst_h);
+            canvas.rounded(rr, 8.0 * u, c.danger.alpha(28));
+            canvas.outline(rr, 8.0 * u, 1.0 * u, c.danger.alpha(95));
+            text.draw_centred(
+                canvas,
+                (rr.x + rr.w / 2.0, rr.y + rr.h * 0.65),
+                "Restore Defaults",
+                13.0 * u,
+                Face::Bold,
+                c.danger,
+            );
+            self.hits.push((rr, Hit::RestoreGeneralDefaults));
         }
     }
 
@@ -805,6 +851,7 @@ impl SetupView {
         // Top Chromium-style auto-update status bar
         let banner = Rect::new(area.x + pad, y, area.w - pad * 2.0, 44.0 * u);
         canvas.rounded(banner, 9.0 * u, c.raised);
+        let warn_col = Rgba::hex(0xd99b26);
         let (icon, status_text, status_col) = match &setup.facts.core_snapshot.phase {
             crate::cores::UpdatePhase::Checking => {
                 (ui::REFRESH, "Checking emuforge.org for core updates...".into(), c.accent)
@@ -814,17 +861,24 @@ impl SetupView {
                 format!("Updating {current} ({} of {total})...", done + 1),
                 c.accent,
             ),
-            crate::cores::UpdatePhase::UpToDate { count } if *count > 0 => (
-                ui::CHECK_CIRCLE,
-                format!("All {count} installed cores are up to date (auto-updates on boot)"),
-                ok_col,
+            crate::cores::UpdatePhase::UpToDate { count } if *count > 0 => {
+                (ui::CHECK_CIRCLE, format!("All {count} installed cores are up to date"), ok_col)
+            }
+            crate::cores::UpdatePhase::NeedsAttention { installed, issues } => (
+                ui::WARNING,
+                if *issues == 1 {
+                    format!("{installed} installed, 1 core unavailable or failed")
+                } else {
+                    format!("{installed} installed, {issues} cores unavailable or failed")
+                },
+                warn_col,
             ),
             crate::cores::UpdatePhase::Offline(why) => {
                 (ui::WARNING, format!("Offline ({why}) - installed cores still run"), c.dim)
             }
             _ => (
                 ui::CPU,
-                "Cores download automatically for your detected ROM collections".into(),
+                "Cores download automatically for your detected game folders".into(),
                 c.text,
             ),
         };
@@ -862,7 +916,7 @@ impl SetupView {
         text.draw(
             canvas,
             (area.x + pad, y + 12.0 * u),
-            "EMUFORGE CORES (CHANNEL CAN BE SWITCHED AFTER DOWNLOAD)",
+            "EMULATOR CORES",
             12.0 * u,
             Face::Bold,
             c.dim,
@@ -933,12 +987,14 @@ impl SetupView {
                 (Some(ui::CHECK_CIRCLE), format!("{} {tag}", found.name), ok_col)
             } else if core_state.is_some_and(|s| s.updating) {
                 (Some(ui::CLOUD_DOWN), "Downloading...".into(), c.accent)
+            } else if let Some(err) = core_state.and_then(|s| s.error.as_deref()) {
+                (Some(ui::WARNING), err.to_owned(), warn_col)
             } else if let Some(id) = emu_id {
                 let owned = setup.facts.owned_systems.contains(&i);
                 let txt = if owned {
-                    format!("{id} (queued)")
+                    format!("{id} (waiting to download)")
                 } else {
-                    format!("{id} (downloads when ROMs detected)")
+                    format!("{id} (downloads when games are found)")
                 };
                 (None, txt, c.dim)
             } else {
@@ -995,12 +1051,12 @@ impl SetupView {
         y += 26.0 * u;
         let lines = [
             format!(
-                "Version {}  -  Dynamic forge-c cores ({} loaded)",
+                "Version {}  -  {} emulator cores loaded",
                 env!("CARGO_PKG_VERSION"),
                 crate::cores::all_loaded().len()
             ),
-            "Need help or found a bug? Bring a GitHub account and your AI agent (Google Gemini or Anthropic Claude) with emuforge/harness to fix bugs and improve compatibility directly.".into(),
-            "All game files stay strictly on your machine and are never modified or uploaded.".into(),
+            "Need help or found a bug? Report it on GitHub or contribute fixes using emuforge/harness.".into(),
+            "All game files stay on your machine and are never modified or uploaded.".into(),
         ];
         for line in lines {
             for wrapped in text.wrap(&line, 14.0 * u, Face::Regular, area.w - pad * 2.0, 2) {
@@ -1038,32 +1094,6 @@ impl SetupView {
             );
             self.hits.push((r, Hit::OpenUrl(url)));
             bx += bw + 10.0 * u;
-        }
-        y += 46.0 * u;
-
-        // Quick Restore Defaults buttons for General Settings & Gamepad Settings
-        let mut rx = area.x + pad;
-        for (label, hit) in [
-            ("Restore General Settings to Defaults", Hit::RestoreGeneralDefaults),
-            ("Restore Gamepad Settings to Defaults", Hit::RestoreGamepadDefaults),
-        ] {
-            let bw = text.width(label, 12.5 * u, Face::Bold) + 22.0 * u;
-            if rx + bw > area.x + area.w - pad {
-                break;
-            }
-            let r = Rect::new(rx, y, bw, 32.0 * u);
-            canvas.rounded(r, 7.0 * u, c.danger.alpha(30));
-            canvas.outline(r, 7.0 * u, 1.0 * u, c.danger.alpha(110));
-            text.draw_centred(
-                canvas,
-                (r.x + r.w / 2.0, r.y + r.h * 0.66),
-                label,
-                12.5 * u,
-                Face::Bold,
-                c.danger,
-            );
-            self.hits.push((r, hit));
-            rx += bw + 10.0 * u;
         }
         y += 46.0 * u;
 

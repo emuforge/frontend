@@ -527,32 +527,19 @@ pub fn draw(
     let hw_col = if live_pad.is_some() { LIVE_OK } else { c.dim };
     text.draw(canvas, (bx, by), &hw_fit, 12.0 * u, Face::Regular, hw_col);
 
-    // Restore All Gamepad Defaults button on far right, plus active console/port Defaults next to it
-    let all_w = 148.0 * u;
+    // Single Restore Controls to Defaults button on far right (opens confirmation dialog)
+    let all_w = 136.0 * u;
     let all_r = Rect::new(bar.x + bar.w - all_w - 6.0 * u, bar.y + 4.0 * u, all_w, bar.h - 8.0 * u);
     canvas.rounded(all_r, 6.0 * u, c.danger.alpha(35));
     text.draw_centred(
         canvas,
         (all_r.x + all_r.w / 2.0, by),
-        "Restore All Defaults",
+        "Restore Defaults",
         12.0 * u,
         Face::Bold,
         c.danger,
     );
     hits.push((all_r, CtrlHit::RestoreAllGamepadDefaults));
-
-    let rst_w = 88.0 * u;
-    let rst_r = Rect::new(all_r.x - rst_w - 6.0 * u, bar.y + 4.0 * u, rst_w, bar.h - 8.0 * u);
-    canvas.rounded(rst_r, 6.0 * u, c.raised);
-    text.draw_centred(
-        canvas,
-        (rst_r.x + rst_r.w / 2.0, by),
-        "Reset Pad",
-        12.0 * u,
-        Face::Bold,
-        c.dim,
-    );
-    hits.push((rst_r, CtrlHit::ResetDefaults));
     y += bar_h + 8.0 * u;
 
     // --- Capture / Status Banner ---
@@ -698,7 +685,9 @@ fn draw_gui_mode(
     // Bottom Strip: Live Analog Stick / Trigger Gauges OR Compact Clickable Binding Summary
     let foot = Rect::new(body.x, stage.y + stage.h + 10.0 * u, body.w, bottom_h);
     if has_gauges {
-        draw_analog_gauges_strip(canvas, text, theme, u, foot, port, live_pad, editor, spec, hits);
+        draw_analog_gauges_strip(
+            canvas, text, theme, u, foot, port, live_pad, editor, spec, true, hits,
+        );
     } else {
         draw_binding_legend_strip(canvas, text, theme, u, foot, live_pad, editor, spec, hits);
     }
@@ -801,7 +790,19 @@ fn draw_gamepad_mode(
     if gauge_h > 0.0 {
         let gbox =
             Rect::new(mid_col.x, diagram_box.y + diagram_box.h + 8.0 * u, mid_col.w, gauge_h);
-        draw_analog_gauges_strip(canvas, text, theme, u, gbox, port, live_pad, editor, spec, hits);
+        draw_analog_gauges_strip(
+            canvas,
+            text,
+            theme,
+            u,
+            gbox,
+            port,
+            live_pad,
+            editor,
+            spec,
+            sidebar_focus,
+            hits,
+        );
     }
 
     // Bottom Gamepad Controls Prompt Bar
@@ -937,6 +938,7 @@ fn draw_analog_gauges_strip(
     live_pad: Option<&PadSnapshot>,
     editor: &ControllerEditor,
     spec: &ControllerSpec,
+    sidebar_focus: bool,
     hits: &mut Vec<(Rect, CtrlHit)>,
 ) {
     let c = &theme.colours;
@@ -1001,29 +1003,29 @@ fn draw_analog_gauges_strip(
             if sy + row_h > area.y + area.h {
                 break;
             }
+            let row_r = Rect::new(x - 4.0 * u, sy, rem_w + 8.0 * u, 26.0 * u);
+            let focused = !sidebar_focus && editor.tuning_focus == Some(which);
+            if focused {
+                canvas.rounded(row_r, 6.0 * u, c.high);
+                canvas.outline(row_r, 6.0 * u, 1.5 * u, c.accent);
+            }
             let by = sy + 18.0 * u;
-            text.draw(canvas, (x, by), lbl, 11.5 * u, Face::Bold, c.dim);
+            text.draw(
+                canvas,
+                (x, by),
+                lbl,
+                11.5 * u,
+                Face::Bold,
+                if focused { c.text } else { c.dim },
+            );
             let btn_w = 22.0 * u;
             let plus = Rect::new(x + rem_w - btn_w, sy + 2.0 * u, btn_w, 22.0 * u);
             let minus = Rect::new(plus.x - btn_w - 38.0 * u, sy + 2.0 * u, btn_w, 22.0 * u);
-            canvas.rounded(minus, 5.0 * u, c.raised);
-            canvas.rounded(plus, 5.0 * u, c.raised);
-            text.draw_centred(
-                canvas,
-                (minus.x + btn_w / 2.0, by),
-                "-",
-                13.0 * u,
-                Face::Bold,
-                c.text,
-            );
-            text.draw_centred(
-                canvas,
-                (plus.x + btn_w / 2.0, by),
-                "+",
-                13.0 * u,
-                Face::Bold,
-                c.text,
-            );
+            canvas.rounded(minus, 5.0 * u, if focused { c.accent } else { c.raised });
+            canvas.rounded(plus, 5.0 * u, if focused { c.accent } else { c.raised });
+            let bfg = if focused { c.on_accent } else { c.text };
+            text.draw_centred(canvas, (minus.x + btn_w / 2.0, by), "-", 13.0 * u, Face::Bold, bfg);
+            text.draw_centred(canvas, (plus.x + btn_w / 2.0, by), "+", 13.0 * u, Face::Bold, bfg);
             text.draw_centred(
                 canvas,
                 ((minus.x + btn_w + plus.x) / 2.0, by),
@@ -1265,7 +1267,7 @@ fn draw_group_column(
                 break;
             }
             let r = Rect::new(card.x + 7.0 * u, ry, card.w - 14.0 * u, row_h);
-            let focused = !sidebar_focus && idx == editor.focused;
+            let focused = !sidebar_focus && editor.tuning_focus.is_none() && idx == editor.focused;
             let pressed = live_pad.is_some_and(|p| editor.is_hotspot_pressed(idx, p));
             let listening =
                 matches!(editor.capture, Some(Capture::Single(i) | Capture::Wizard(i)) if i == idx);
@@ -1367,7 +1369,7 @@ fn draw_compact_center_groups(
             cw,
             ch,
         );
-        let focused = !sidebar_focus && idx == editor.focused;
+        let focused = !sidebar_focus && editor.tuning_focus.is_none() && idx == editor.focused;
         let pressed = live_pad.is_some_and(|p| editor.is_hotspot_pressed(idx, p));
         let listening =
             matches!(editor.capture, Some(Capture::Single(i) | Capture::Wizard(i)) if i == idx);
@@ -1474,7 +1476,7 @@ fn draw_hotkeys_tab(
     text.draw(
         canvas,
         (top_card.x + 14.0 * u, top_card.y + 20.0 * u),
-        "GAMEPAD COMBOS & HOTKEY MODIFIER  (RetroArch-compatible)",
+        "GAMEPAD COMBOS & HOTKEY MODIFIER",
         11.5 * u,
         Face::Bold,
         c.dim,
@@ -1538,23 +1540,23 @@ fn draw_hotkeys_tab(
         Face::Bold,
         c.dim,
     );
-    let rst_w = 104.0 * u;
+    let rst_w = 124.0 * u;
     let rst_r = Rect::new(
         bot_card.x + bot_card.w - rst_w - 10.0 * u,
         bot_card.y + 5.0 * u,
         rst_w,
         22.0 * u,
     );
-    canvas.rounded(rst_r, 6.0 * u, c.raised);
+    canvas.rounded(rst_r, 6.0 * u, c.danger.alpha(30));
     text.draw_centred(
         canvas,
         (rst_r.x + rst_r.w / 2.0, rst_r.y + 15.0 * u),
-        "Reset Hotkeys",
+        "Restore Defaults",
         11.5 * u,
         Face::Bold,
-        c.dim,
+        c.danger,
     );
-    hits.push((rst_r, CtrlHit::ResetHotkeys));
+    hits.push((rst_r, CtrlHit::RestoreAllGamepadDefaults));
 
     let a_row_h =
         ((bot_card.h - 34.0 * u) / HotkeyAction::ALL.len() as f32).clamp(21.0 * u, 28.0 * u);

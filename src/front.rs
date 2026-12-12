@@ -7,6 +7,7 @@ use std::time::Instant;
 
 use forge_app::shell::{
     Button, Ended, Flow, Game, GameMenu, InputSource, PadSnapshot, PickedFolder, Point, View,
+    WindowCommand,
 };
 use forge_app::standalone::Waker;
 
@@ -39,6 +40,7 @@ pub struct Front {
     last_loaded_cores: usize,
     restart_required: Vec<String>,
     wants_quit_for_restart: bool,
+    window_cmd: Option<WindowCommand>,
 }
 
 impl Front {
@@ -72,6 +74,7 @@ impl Front {
             last_loaded_cores,
             restart_required: Vec::new(),
             wants_quit_for_restart: false,
+            window_cmd: None,
         }
     }
 
@@ -123,6 +126,8 @@ impl Front {
         Facts {
             data: self.data.clone(),
             android: self.android,
+            is_fullscreen: self.home.is_fullscreen,
+            is_maximized: self.home.is_maximized,
             counts,
             owned_systems,
             regvault_today,
@@ -255,7 +260,14 @@ impl Front {
                     let _ = crate::report::remove_pending(&self.data, idx);
                     let url = crate::report::github_issue_url(&rep);
                     let msg = match crate::report::open_browser(&url) {
-                        Ok(()) => format!("Opened GitHub issue for {}", rep.game_title),
+                        Ok(()) => match rep.kind {
+                            crate::report::ReportKind::Compatibility => {
+                                format!("Opened compatibility report for {}", rep.game_title)
+                            }
+                            crate::report::ReportKind::Bug => {
+                                format!("Opened bug report for {}", rep.game_title)
+                            }
+                        },
                         Err(e) => format!("Could not open browser: {e}"),
                     };
                     self.home.pending_reports = crate::report::load_pending(&self.data).len();
@@ -441,6 +453,26 @@ impl View for Front {
                 setup.ask_restore_gamepad_defaults();
                 Effect::None
             }
+            Hit::TitleBarDrag => {
+                if how == Point::DoubleClick {
+                    self.window_cmd = Some(WindowCommand::ToggleMaximize);
+                } else if how == Point::Click {
+                    self.window_cmd = Some(WindowCommand::DragMove);
+                }
+                return Flow::Stay;
+            }
+            Hit::WinMinimize => {
+                self.window_cmd = Some(WindowCommand::Minimize);
+                return Flow::Stay;
+            }
+            Hit::WinMaximize => {
+                self.window_cmd = Some(WindowCommand::ToggleMaximize);
+                return Flow::Stay;
+            }
+            Hit::WinClose => {
+                self.window_cmd = Some(WindowCommand::Close);
+                return Flow::Stay;
+            }
         };
         if !matches!(hit, Hit::Row(_, Part::Row)) {
             self.view.follow();
@@ -552,9 +584,30 @@ impl View for Front {
 
     fn fullscreen_changed(&mut self, on: bool) {
         self.home.is_fullscreen = on;
+        if let Some(setup) = &mut self.setup {
+            setup.facts.is_fullscreen = on;
+        }
         if self.settings.fullscreen != on {
             self.settings.fullscreen = on;
             self.keep();
+        }
+        self.changed = true;
+    }
+
+    fn custom_decorations(&self) -> bool {
+        !self.android
+    }
+
+    fn window_command(&mut self) -> Option<WindowCommand> {
+        self.window_cmd.take().or_else(|| self.home.window_cmd.take())
+    }
+
+    fn maximized_changed(&mut self, maximized: bool) {
+        if self.home.is_maximized != maximized {
+            self.home.is_maximized = maximized;
+            if let Some(setup) = &mut self.setup {
+                setup.facts.is_maximized = maximized;
+            }
             self.changed = true;
         }
     }
