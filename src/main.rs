@@ -24,7 +24,8 @@ The home screen: every game in your ROM folders, auto-discovered by console fold
                           show it (in ~/.local/share)
   --version               says the version of the front end and of each core
 
-Systems: nes, snes, md (Mega Drive, Mega CD and 32X), n64, xbox, and those of libretro cores.
+Systems: nes, snes, md, n64, xbox, gb, gba, nds, sms, sg1000, lynx, wonderswan, ngp, neogeo,
+         pcengine, vectrex, atari2600, colecovision, intellivision, odyssey2, and libretro cores.
 On the home screen: arrows or W A S D move, Enter plays, C chooses a version, Ctrl+F or / searches,
 Tab changes the view, 1 and 2 go through the systems, Page Up and Page Down go a page, Space opens
 the settings (the folders of games, the view, the usual version's region, fullscreen and online
@@ -50,8 +51,8 @@ fn main() -> ExitCode {
 
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     if args.first().is_some_and(|arg| arg == "--play") {
-        // The libretro cores of the settings play too.
         if let Some(data) = forge_app::files::default_data_dir("emuforge") {
+            frontend::cores::load_installed(&data);
             frontend::libretro::start(&data, Settings::read(&data).libretro.as_deref());
         }
         let Some(at) = args.get(1).and_then(|s| system(&s.to_string_lossy())) else {
@@ -100,6 +101,9 @@ fn main() -> ExitCode {
                 return ExitCode::SUCCESS;
             }
             "--version" => {
+                if let Some(ref d) = data {
+                    frontend::cores::load_installed(d);
+                }
                 for line in frontend::versions() {
                     println!("{line}");
                 }
@@ -163,6 +167,8 @@ fn main() -> ExitCode {
         new |= settings.libretro.as_ref() != Some(&folder);
         settings.libretro = Some(folder);
     }
+    // Load already-installed dynamic forge-c cores before scanning or adding libretro cores.
+    frontend::cores::load_installed(&data);
     // The systems are known once the libretro cores are: a folder can be for one of theirs.
     frontend::libretro::start(&data, settings.libretro.as_deref());
     for folder in rom_roots {

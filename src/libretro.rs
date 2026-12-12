@@ -66,10 +66,8 @@ impl Loadable {
 }
 
 /// A system of ours, by the `systemid` that libretro's `.info` files give it.
-const OURS: [(&str, &str); 14] = [
+const OURS: &[(&str, &str)] = &[
     ("nes", "nes"),
-    // The names that libretro's own `.info` files are known by for these systems (a guess, until a
-    // core of theirs is seen to give them).
     ("sg_1000", "sg1000"),
     ("master_system", "sms"),
     ("sega_master_system", "sms"),
@@ -83,6 +81,23 @@ const OURS: [(&str, &str); 14] = [
     ("nintendo_64", "n64"),
     ("n64", "n64"),
     ("xbox", "xbox"),
+    ("game_boy", "gb"),
+    ("game_boy_color", "gb"),
+    ("game_boy_advance", "gba"),
+    ("nintendo_ds", "nds"),
+    ("atari_lynx", "lynx"),
+    ("wonderswan", "wonderswan"),
+    ("neogeo_pocket", "ngp"),
+    ("neo_geo", "neogeo"),
+    ("pc_engine", "pcengine"),
+    ("supergrafx", "pcengine"),
+    ("vectrex", "vectrex"),
+    ("atari_2600", "atari2600"),
+    ("atari_5200", "atari2600"),
+    ("atari_7800", "atari2600"),
+    ("colecovision", "colecovision"),
+    ("intellivision", "intellivision"),
+    ("odyssey2", "odyssey2"),
 ];
 
 fn leak(text: String) -> &'static str {
@@ -97,8 +112,10 @@ pub fn join(systems: &mut Vec<System>, found: Vec<Found>) {
         let info = &loadable.found.info;
         // One of our own cores, built for libretro, names itself, and plays its own system.
         let ours = info.get("corename").and_then(|name| {
-            let linked = |player: &Player| matches!(player, Player::Linked(core) if core().emulator.name == name);
-            systems.iter().find(|s| s.cores.iter().any(linked)).map(|s| s.folder.to_owned())
+            let matches_emu = |player: &Player| {
+                matches!(player, Player::Dynamic(entry) if entry.emulator_id == name)
+            };
+            systems.iter().find(|s| s.cores.iter().any(matches_emu)).map(|s| s.folder.to_owned())
         });
         let id = info.get("systemid").map_or_else(|| loadable.found.name(), str::to_owned);
         let folder = ours.or_else(|| {
@@ -285,21 +302,22 @@ mod tests {
         );
         put(
             "pocket",
-            "systemid = \"game_boy\"\nsystemname = \"Game Boy\"\ndatabase = \"Nintendo - Game Boy|Nintendo - Game Boy Color\"\nsupported_extensions = \"gb|gbc\"\nfirmware_count = 1\nfirmware0_desc = \"boot\"\n",
+            "systemid = \"playstation\"\nsystemname = \"PlayStation\"\ndatabase = \"Sony - PlayStation\"\nsupported_extensions = \"cue|chd|bin\"\nfirmware_count = 1\nfirmware0_desc = \"bios\"\n",
         );
+        let nes = crate::cores::by_folder("nes").expect("nes");
         let mut systems = vec![System {
             folder: "nes",
             label: "NES",
             name: "NES",
             cores: vec![],
-            kind: Kind::Nes,
+            kind: Kind::Catalog(nes),
             desktop: forge_app::desktop::App { id: "x", icon: None, entry: None },
         }];
         join(&mut systems, Found::find(folder.path()));
         assert_eq!(systems.len(), 2);
         assert_eq!(systems[0].cores.len(), 1);
         assert_eq!(systems[0].kinds(), ["nes", "fds", "zip"]);
-        assert_eq!((systems[1].folder, systems[1].label), ("game_boy", "Game Boy"));
+        assert_eq!((systems[1].folder, systems[1].label), ("playstation", "PlayStation"));
         assert_eq!(
             systems[1].cores[0].note().as_deref(),
             Some("names files of the console's maker")

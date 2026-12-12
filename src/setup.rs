@@ -274,6 +274,14 @@ pub enum Effect {
     ScrapeSystem(Option<usize>),
     /// Launch Android's folder picker for this system.
     PickFolder(usize),
+    /// Toggle an already-installed core between Stable and Nightly channels.
+    SwitchCoreChannel(String),
+    /// Manually trigger a Chromium-style core update check.
+    CheckCoreUpdates,
+    /// File saved compatibility/bug report `idx` on GitHub and clear it from pending.
+    FilePendingReport(usize),
+    /// Open an external URL (GitHub issue, emuforge/harness docs) in the player's browser.
+    OpenUrl(String),
 }
 
 /// Clickable sub-part of a row.
@@ -304,6 +312,10 @@ pub struct Facts {
     pub regvault_today: u32,
     /// REG-Vault daily ceiling (1,000).
     pub regvault_limit: u32,
+    /// Snapshot of automatic dynamic core downloads & installed versions.
+    pub core_snapshot: crate::cores::UpdateSnapshot,
+    /// Saved compatibility/bug reports waiting to be filed on GitHub.
+    pub pending_reports: Vec<crate::report::PendingReport>,
 }
 
 /// **The settings screen state.**
@@ -1698,6 +1710,7 @@ mod tests {
             owned_systems: vec![0, 3],
             regvault_today: 0,
             regvault_limit: 1000,
+            ..Facts::default()
         }
     }
 

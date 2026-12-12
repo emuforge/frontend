@@ -35,6 +35,8 @@ pub struct Front {
     pick: Option<usize>,
     picking: Option<usize>,
     last_input: InputSource,
+    updater: crate::cores::CoreUpdater,
+    last_loaded_cores: usize,
 }
 
 impl Front {
@@ -45,6 +47,12 @@ impl Front {
         home.set_provider(settings.provider);
         home.set_regions(settings.regions.clone());
         home.is_fullscreen = settings.fullscreen;
+        home.ports = settings.port_tunings();
+        home.frontend_data = data.clone();
+        home.pending_reports = crate::report::load_pending(&data).len();
+        let updater = crate::cores::CoreUpdater::new(data.clone());
+        home.core_phase = updater.snapshot().phase;
+        let last_loaded_cores = crate::cores::all_loaded().len();
         Self {
             home,
             settings,
@@ -58,6 +66,28 @@ impl Front {
             pick: None,
             picking: None,
             last_input: InputSource::MouseKeyboard,
+            updater,
+            last_loaded_cores,
+        }
+    }
+
+    fn needed_emulators(&self) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .home
+            .library
+            .games
+            .iter()
+            .filter_map(|g| SYSTEMS.get(g.system).and_then(|s| s.emulator_id()))
+            .map(str::to_owned)
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    fn trigger_core_sync(&self) {
+        if !self.android {
+            self.updater.sync_async(self.needed_emulators(), self.settings.core_channels.clone());
         }
     }
 
@@ -77,6 +107,8 @@ impl Front {
         owned_systems.dedup();
         let regvault_today = self.home.meta.as_ref().map_or(0, Meta::regvault_today);
         let regvault_limit = self.home.meta.as_ref().map_or(1000, Meta::regvault_limit);
+        let core_snapshot = self.updater.snapshot();
+        let pending_reports = crate::report::load_pending(&self.data);
         Facts {
             data: self.data.clone(),
             android: self.android,
@@ -84,6 +116,8 @@ impl Front {
             owned_systems,
             regvault_today,
             regvault_limit,
+            core_snapshot,
+            pending_reports,
         }
     }
 
@@ -136,6 +170,7 @@ impl Front {
             Effect::Folders => {
                 let folders = places::folders(&self.settings, &self.data);
                 self.home.rescan(&folders);
+                self.trigger_core_sync();
                 let facts = self.facts();
                 if let Some(setup) = &mut self.setup {
                     setup.facts = facts;
@@ -150,7 +185,52 @@ impl Front {
             }
             Effect::Online => self.home.set_online(self.settings.online),
             Effect::Provider => self.home.set_provider(self.settings.provider),
-            Effect::Ports => {}
+            Effect::Ports => {
+                self.home.ports = self.settings.port_tunings();
+            }
+            Effect::SwitchCoreChannel(emu_id) => {
+                let next = self.settings.channel_for(&emu_id).toggle();
+                self.settings.core_channels.insert(emu_id.clone(), next);
+                self.updater.switch_channel_async(emu_id.clone(), next);
+                if let Some(setup) = &mut self.setup {
+                    setup.said = Some(format!("Switching {emu_id} to {} channel...", next.label()));
+                }
+            }
+            Effect::CheckCoreUpdates => {
+                self.trigger_core_sync();
+                if let Some(setup) = &mut self.setup {
+                    setup.said = Some("Checking emuforge.org for core updates...".into());
+                }
+                return;
+            }
+            Effect::FilePendingReport(idx) => {
+                let pending = crate::report::load_pending(&self.data);
+                if let Some(rep) = pending.get(idx).cloned() {
+                    let _ = crate::report::remove_pending(&self.data, idx);
+                    let url = crate::report::github_issue_url(&rep);
+                    let msg = match crate::report::open_browser(&url) {
+                        Ok(()) => format!("Opened GitHub issue for {}", rep.game_title),
+                        Err(e) => format!("Could not open browser: {e}"),
+                    };
+                    self.home.pending_reports = crate::report::load_pending(&self.data).len();
+                    let facts = self.facts();
+                    if let Some(setup) = &mut self.setup {
+                        setup.facts = facts;
+                        setup.said = Some(msg);
+                    }
+                }
+                return;
+            }
+            Effect::OpenUrl(url) => {
+                let msg = match crate::report::open_browser(&url) {
+                    Ok(()) => format!("Opened {url}"),
+                    Err(e) => format!("Visit {url} ({e})"),
+                };
+                if let Some(setup) = &mut self.setup {
+                    setup.said = Some(msg);
+                }
+                return;
+            }
             Effect::SaveCredentials => {
                 if let Some(setup) = &self.setup {
                     let mut creds = Credentials::read(&self.data);
@@ -192,6 +272,7 @@ impl Front {
             self.home.wants_rescan = false;
             let folders = places::folders(&self.settings, &self.data);
             self.home.rescan(&folders);
+            self.trigger_core_sync();
             self.home.say("Rescanned ROM folders");
         }
         if self.home.wants_add_rom_folder {
@@ -210,6 +291,8 @@ impl Front {
 
 impl View for Front {
     fn shown(&mut self, waker: Waker) {
+        self.updater.set_waker(waker.clone());
+        self.trigger_core_sync();
         self.home.shown(waker);
     }
 
@@ -296,6 +379,13 @@ impl View for Front {
                 settings.scheme = scheme;
                 Effect::Scheme
             }
+            Hit::SwitchCoreChannel(sys_idx) => SYSTEMS
+                .get(sys_idx)
+                .and_then(|s| s.emulator_id())
+                .map_or(Effect::None, |id| Effect::SwitchCoreChannel(id.to_owned())),
+            Hit::CheckCoreUpdates => Effect::CheckCoreUpdates,
+            Hit::FilePendingReport(idx) => Effect::FilePendingReport(idx),
+            Hit::OpenUrl(url) => Effect::OpenUrl(url.to_owned()),
         };
         if !matches!(hit, Hit::Row(_, Part::Row)) {
             self.view.follow();
@@ -316,6 +406,19 @@ impl View for Front {
 
     fn woken(&mut self) -> Flow {
         let flow = self.home.woken();
+        let snap = self.updater.snapshot();
+        if self.home.core_phase != snap.phase {
+            self.home.core_phase = snap.phase.clone();
+            self.changed = true;
+        }
+        let loaded_now = crate::cores::all_loaded().len();
+        if loaded_now != self.last_loaded_cores {
+            self.last_loaded_cores = loaded_now;
+            self.home.refresh_system_icons();
+            crate::controllers::invalidate_dynamic_specs();
+            self.view.clear_art();
+            self.changed = true;
+        }
         if self.setup.is_some() {
             let igdb_res = self.home.meta.as_mut().and_then(Meta::take_igdb_test);
             let facts = self.facts();
@@ -380,6 +483,7 @@ impl View for Front {
 
     fn ended(&mut self, ended: Ended) {
         self.home.ended(ended);
+        self.home.pending_reports = crate::report::load_pending(&self.data).len();
         self.changed = true;
     }
 

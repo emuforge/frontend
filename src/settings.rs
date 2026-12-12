@@ -24,8 +24,10 @@
 //! folder. When there is no `settings.txt`, they are read from there, and the first change writes
 //! them here. `folders.txt` is left as it was.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use crate::cores::Channel;
 use crate::home::Layout;
 use crate::meta::ProviderChoice;
 use crate::theme::ColorScheme;
@@ -128,6 +130,22 @@ impl PortConfig {
         }
     }
 
+    /// Converts this port's settings into [`forge_app::standalone::PortTuning`] for live play.
+    pub fn to_tuning(&self, _index: usize) -> forge_app::standalone::PortTuning {
+        let device_name = match self.device.as_str() {
+            "Auto" | "Keyboard" | "" => None,
+            other => Some(other.to_owned()),
+        };
+        forge_app::standalone::PortTuning {
+            connected: self.connected,
+            device_name,
+            deadzone: f32::from(self.deadzone) / 100.0,
+            range: 1.0,
+            rumble: self.rumble,
+            rumble_strength: f32::from(self.rumble_strength) / 100.0,
+        }
+    }
+
     fn text(&self) -> String {
         format!(
             "{}|{}|{}|{}|{}|{}",
@@ -196,6 +214,8 @@ pub struct Settings {
     pub libretro: Option<PathBuf>,
     /// Controller port configurations (Player 1 to Player 4).
     pub ports: [PortConfig; 4],
+    /// Post-download per-emulator channel preference (`stable` or `nightly`).
+    pub core_channels: HashMap<String, Channel>,
     /// The lines that this version does not know, kept as they are.
     other: Vec<String>,
 }
@@ -218,6 +238,7 @@ impl Default for Settings {
                 PortConfig::for_port(2),
                 PortConfig::for_port(3),
             ],
+            core_channels: HashMap::new(),
             other: Vec::new(),
         }
     }
@@ -276,6 +297,15 @@ impl Settings {
                     "port2" => settings.ports[1] = PortConfig::parse(value, 1),
                     "port3" => settings.ports[2] = PortConfig::parse(value, 2),
                     "port4" => settings.ports[3] = PortConfig::parse(value, 3),
+                    "core_channel" => {
+                        let Some((emu, chan)) = value.split_once([' ', '\t']) else {
+                            return false;
+                        };
+                        let Some(channel) = Channel::parse(chan) else {
+                            return false;
+                        };
+                        settings.core_channels.insert(emu.trim().to_owned(), channel);
+                    }
                     "roms" if !value.is_empty() => {
                         let place = Place::parse(value);
                         if !settings.rom_roots.contains(&place) {
@@ -328,6 +358,11 @@ impl Settings {
         if let Some(folder) = &self.libretro {
             text.push_str(&format!("libretro = {}\n", folder.display()));
         }
+        let mut channels: Vec<(&String, &Channel)> = self.core_channels.iter().collect();
+        channels.sort_by(|a, b| a.0.cmp(b.0));
+        for (emu, ch) in channels {
+            text.push_str(&format!("core_channel = {emu} {}\n", ch.as_str()));
+        }
         for line in &self.other {
             text.push_str(line);
             text.push('\n');
@@ -345,6 +380,21 @@ impl Settings {
         let new = data.join(format!("{FILE}.new"));
         std::fs::write(&new, self.text())?;
         std::fs::rename(new, data.join(FILE))
+    }
+
+    /// Converts all 4 port configurations to [`forge_app::standalone::PortTuning`].
+    pub fn port_tunings(&self) -> [forge_app::standalone::PortTuning; 4] {
+        [
+            self.ports[0].to_tuning(0),
+            self.ports[1].to_tuning(1),
+            self.ports[2].to_tuning(2),
+            self.ports[3].to_tuning(3),
+        ]
+    }
+
+    /// Preferred release channel for an emulator (defaults to `Stable`).
+    pub fn channel_for(&self, emulator_id: &str) -> Channel {
+        self.core_channels.get(emulator_id).copied().unwrap_or(Channel::Stable)
     }
 
     /// Adds a root ROM folder for automatic ES-DE/No-Intro subfolder discovery.

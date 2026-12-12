@@ -245,6 +245,14 @@ pub struct Home {
     pub is_fullscreen: bool,
     /// What providers know of the games, and their pictures, once it is opened.
     pub meta: Option<Meta>,
+    /// Live 4-port controller tuning passed to `Game::with_ports`.
+    pub ports: [forge_app::standalone::PortTuning; 4],
+    /// Frontend data directory (used by in-game pause menu for pending reports and controls).
+    pub frontend_data: PathBuf,
+    /// Latest Chromium-style dynamic core auto-update phase.
+    pub core_phase: crate::cores::UpdatePhase,
+    /// Number of saved compatibility/bug reports waiting to be filed on GitHub.
+    pub pending_reports: usize,
 }
 
 impl Home {
@@ -252,10 +260,11 @@ impl Home {
     pub fn new(library: Library, empty: Vec<String>, touch: bool, data: Option<PathBuf>) -> Self {
         let logos = Logos {
             name: Image::png(crate::NAME_LOGO),
-            systems: SYSTEMS.iter().map(|s| s.desktop.icon.and_then(Image::png)).collect(),
+            systems: SYSTEMS.iter().map(|s| s.icon_png().and_then(|b| Image::png(&b))).collect(),
         };
         let regions: Vec<String> = groups::USUAL_REGIONS.iter().map(|&r| r.to_owned()).collect();
         let groups = groups::group_by(&library.games, &regions);
+        let frontend_data = data.clone().unwrap_or_default();
         Self {
             library,
             groups,
@@ -295,7 +304,23 @@ impl Home {
             wants_fullscreen: false,
             is_fullscreen: false,
             meta: None,
+            ports: [
+                crate::settings::PortConfig::for_port(0).to_tuning(0),
+                crate::settings::PortConfig::for_port(1).to_tuning(1),
+                crate::settings::PortConfig::for_port(2).to_tuning(2),
+                crate::settings::PortConfig::for_port(3).to_tuning(3),
+            ],
+            frontend_data,
+            core_phase: crate::cores::UpdatePhase::Idle,
+            pending_reports: 0,
         }
+    }
+
+    /// Reloads dynamic system icons after newly downloaded `forge-c` cores register.
+    pub fn refresh_system_icons(&mut self) {
+        self.logos.systems =
+            SYSTEMS.iter().map(|s| s.icon_png().and_then(|b| Image::png(&b))).collect();
+        self.changed = true;
     }
 
     /// How games are shown.
@@ -690,7 +715,12 @@ impl Home {
             args.push("--control".into());
         }
         log::info!(target: "app", "{}: {}", core.emulator.name, play.path.display());
-        self.game = Some(Game { core, args });
+        self.in_game.set_context(crate::game_menu::MenuContext {
+            system_idx: Some(play.system),
+            frontend_data: self.frontend_data.clone(),
+            android: self.data.is_some(),
+        });
+        self.game = Some(Game::new(core, args).with_ports(self.ports.clone()));
         self.play = Some(play);
         Flow::Stay
     }
@@ -1226,16 +1256,53 @@ impl Home {
             let at = (bar.w - width - 22.0 * u, baseline);
             self.text.draw(canvas, at, &status, size, Face::Regular, c.dim);
         } else {
+            let mut rx = bar.w - 22.0 * u;
             let view_tag = self.layout.label();
             let width = self.text.width(view_tag, 13.0 * u, Face::Bold);
-            self.text.draw(
-                canvas,
-                (bar.w - width - 22.0 * u, baseline),
-                view_tag,
-                13.0 * u,
-                Face::Bold,
-                c.dim,
-            );
+            rx -= width;
+            self.text.draw(canvas, (rx, baseline), view_tag, 13.0 * u, Face::Bold, c.dim);
+
+            // Chromium-style automatic core update status & green checkmark
+            let core_badge: Option<(Option<&'static str>, String, Rgba)> = match &self.core_phase {
+                crate::cores::UpdatePhase::Checking => {
+                    Some((Some(ui::REFRESH), "Checking cores...".into(), c.accent))
+                }
+                crate::cores::UpdatePhase::Updating { current, done, total } => Some((
+                    Some(ui::CLOUD_DOWN),
+                    format!("Updating {current} ({}/{total})...", done + 1),
+                    c.accent,
+                )),
+                crate::cores::UpdatePhase::UpToDate { count } if *count > 0 => {
+                    Some((Some(ui::CHECK_CIRCLE), "Cores up to date".into(), Rgba::hex(0x34c759)))
+                }
+                _ => None,
+            };
+            if let Some((icon, label, col)) = core_badge {
+                let lw = self.text.width(&label, 12.5 * u, Face::Bold);
+                let iw =
+                    icon.map_or(0.0, |ic| self.text.width(ic, 14.0 * u, Face::Icons) + 5.0 * u);
+                rx -= lw + iw + 18.0 * u;
+                if rx > max_x * 0.85 {
+                    let mut bx = rx;
+                    if let Some(ic) = icon {
+                        self.text.draw(canvas, (bx, baseline), ic, 14.0 * u, Face::Icons, col);
+                        bx += iw;
+                    }
+                    self.text.draw(canvas, (bx, baseline), &label, 12.5 * u, Face::Bold, col);
+                }
+            }
+            if self.pending_reports > 0 {
+                let lbl = if self.pending_reports == 1 {
+                    "1 pending report".into()
+                } else {
+                    format!("{} pending reports", self.pending_reports)
+                };
+                let lw = self.text.width(&lbl, 12.5 * u, Face::Bold);
+                rx -= lw + 16.0 * u;
+                if rx > max_x * 0.75 {
+                    self.text.draw(canvas, (rx, baseline), &lbl, 12.5 * u, Face::Bold, c.accent);
+                }
+            }
         }
     }
 
@@ -1268,7 +1335,7 @@ impl Home {
         let sub_fit = self.text.fit(sub, 15.0 * u, Face::Regular, card.w - 48.0 * u);
         self.text.draw_centred(canvas, (cx, y), &sub_fit, 15.0 * u, Face::Regular, c.dim);
         y += 22.0 * u;
-        let sub2 = "Supports ES-DE shortnames (nes, snes, megadrive, n64, sms, sg-1000, xbox) & No-Intro names.";
+        let sub2 = "Supports ES-DE shortnames (nes, snes, md, gb, gba, nds, n64, xbox, ...) & No-Intro names.";
         let sub2_fit = self.text.fit(sub2, 13.5 * u, Face::Regular, card.w - 48.0 * u);
         self.text.draw_centred(canvas, (cx, y), &sub2_fit, 13.5 * u, Face::Regular, c.dim);
         y += 34.0 * u;

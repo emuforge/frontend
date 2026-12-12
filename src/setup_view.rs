@@ -46,6 +46,14 @@ pub enum Hit {
     PickLayout(Layout),
     /// Appearance -> pick color scheme directly.
     PickScheme(ColorScheme),
+    /// Cores -> switch an already-installed system's core between Stable and Nightly.
+    SwitchCoreChannel(usize),
+    /// Cores -> check for updates now.
+    CheckCoreUpdates,
+    /// About -> file a saved compatibility/bug report on GitHub.
+    FilePendingReport(usize),
+    /// About -> open a GitHub / help URL in the player's browser.
+    OpenUrl(&'static str),
 }
 
 /// Draw state and click hit-map of the Settings screen.
@@ -69,6 +77,11 @@ impl SetupView {
     pub fn scroll(&mut self, by: f32) {
         self.scrolled = (self.scrolled + by).max(0.0);
         self.follow = false;
+    }
+
+    /// Clears cached controller diagrams (e.g. after hot-swapping a core).
+    pub fn clear_art(&mut self) {
+        self.art.clear();
     }
 
     /// Returns the topmost hit target at `at`.
@@ -161,8 +174,8 @@ impl SetupView {
                 Category::Appearance => {
                     self.draw_appearance(canvas, text, theme, u, main, setup, settings);
                 }
-                Category::Cores => self.draw_cores(canvas, text, theme, u, main, settings),
-                Category::About => self.draw_about(canvas, text, theme, u, main),
+                Category::Cores => self.draw_cores(canvas, text, theme, u, main, setup, settings),
+                Category::About => self.draw_about(canvas, text, theme, u, main, setup),
             }
         } else {
             // Focused sub-page (Folders, Browser, Regions)
@@ -708,91 +721,318 @@ impl SetupView {
         self.draw_rows(canvas, text, theme, u, rows_area, &rows, setup.shown_chosen());
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn draw_cores(
-        &self,
+        &mut self,
         canvas: &mut Canvas<'_>,
         text: &mut Text,
         theme: &Theme,
         u: f32,
         area: Rect,
+        setup: &Setup,
         settings: &Settings,
     ) {
         let c = &theme.colours;
+        let ok_col = Rgba::hex(0x34c759);
         canvas.rounded(area, 12.0 * u, c.panel);
         canvas.outline(area, 12.0 * u, 1.0 * u, c.high);
         let pad = 18.0 * u;
-        let mut y = area.y + 28.0 * u;
-        text.draw(canvas, (area.x + pad, y), "INSTALLED CORES", 13.0 * u, Face::Bold, c.dim);
-        y += 14.0 * u;
-        for (i, sys) in SYSTEMS.iter().enumerate() {
-            let row = Rect::new(area.x + pad, y, area.w - pad * 2.0, 40.0 * u);
-            if row.y + row.h > area.y + area.h - 54.0 * u {
+        let mut y = area.y + 16.0 * u;
+
+        // Top Chromium-style auto-update status bar
+        let banner = Rect::new(area.x + pad, y, area.w - pad * 2.0, 44.0 * u);
+        canvas.rounded(banner, 9.0 * u, c.raised);
+        let (icon, status_text, status_col) = match &setup.facts.core_snapshot.phase {
+            crate::cores::UpdatePhase::Checking => {
+                (ui::REFRESH, "Checking emuforge.org for core updates...".into(), c.accent)
+            }
+            crate::cores::UpdatePhase::Updating { current, done, total } => (
+                ui::CLOUD_DOWN,
+                format!("Updating {current} ({} of {total})...", done + 1),
+                c.accent,
+            ),
+            crate::cores::UpdatePhase::UpToDate { count } if *count > 0 => (
+                ui::CHECK_CIRCLE,
+                format!("All {count} installed cores are up to date (auto-updates on boot)"),
+                ok_col,
+            ),
+            crate::cores::UpdatePhase::Offline(why) => {
+                (ui::WARNING, format!("Offline ({why}) - installed cores still run"), c.dim)
+            }
+            _ => (
+                ui::CPU,
+                "Cores download automatically for your detected ROM collections".into(),
+                c.text,
+            ),
+        };
+        let bby = banner.y + banner.h * 0.64;
+        text.draw(canvas, (banner.x + 12.0 * u, bby), icon, 17.0 * u, Face::Icons, status_col);
+        let btn_w = 108.0 * u;
+        let fit = text.fit(
+            &status_text,
+            13.5 * u,
+            Face::Bold,
+            (banner.w - btn_w - 48.0 * u).max(80.0 * u),
+        );
+        text.draw(canvas, (banner.x + 36.0 * u, bby), &fit, 13.5 * u, Face::Bold, status_col);
+
+        if !setup.facts.android {
+            let chk_r = Rect::new(
+                banner.x + banner.w - btn_w - 6.0 * u,
+                banner.y + 6.0 * u,
+                btn_w,
+                banner.h - 12.0 * u,
+            );
+            canvas.rounded(chk_r, 7.0 * u, c.accent);
+            text.draw_centred(
+                canvas,
+                (chk_r.x + chk_r.w / 2.0, chk_r.y + chk_r.h * 0.66),
+                "Check Now",
+                12.5 * u,
+                Face::Bold,
+                c.on_accent,
+            );
+            self.hits.push((chk_r, Hit::CheckCoreUpdates));
+        }
+
+        y += banner.h + 14.0 * u;
+        text.draw(
+            canvas,
+            (area.x + pad, y + 12.0 * u),
+            "EMUFORGE CORES (CHANNEL CAN BE SWITCHED AFTER DOWNLOAD)",
+            12.0 * u,
+            Face::Bold,
+            c.dim,
+        );
+        y += 22.0 * u;
+
+        let list_bottom = area.y + area.h - 42.0 * u;
+        let row_h = 38.0 * u;
+        // Prioritize installed or owned systems first so the player's systems are always visible.
+        let mut order: Vec<usize> = (0..SYSTEMS.len()).collect();
+        order.sort_by_key(|&i| {
+            let installed = SYSTEMS[i].cores.first().is_some_and(|p| p.is_installed());
+            let owned = setup.facts.owned_systems.contains(&i);
+            (!installed, !owned, i)
+        });
+
+        for (shown_idx, i) in order.into_iter().enumerate() {
+            let row = Rect::new(area.x + pad, y, area.w - pad * 2.0, row_h);
+            if row.y + row.h > list_bottom {
                 break;
             }
-            if i % 2 == 0 {
+            let sys = &SYSTEMS[i];
+            if shown_idx.is_multiple_of(2) {
                 canvas.rounded(row, 8.0 * u, c.raised.alpha(120));
             }
-            let by = row.y + 26.0 * u;
+            let by = row.y + 24.0 * u;
             canvas.circle((row.x + 14.0 * u, row.y + row.h / 2.0), 5.0 * u, c.system(i));
-            text.draw(canvas, (row.x + 28.0 * u, by), sys.name, 14.5 * u, Face::Bold, c.text);
-            let names: Vec<String> = sys.cores.iter().map(|p| p.name()).collect();
-            let right = names.join("  ·  ");
-            let rw = text.width(&right, 13.5 * u, Face::Regular);
-            text.draw(
-                canvas,
-                (row.x + row.w - rw - 12.0 * u, by),
-                &right,
-                13.5 * u,
-                Face::Regular,
-                c.dim,
-            );
-            y += 42.0 * u;
+            let name_fit = text.fit(sys.name, 14.0 * u, Face::Bold, row.w * 0.38);
+            text.draw(canvas, (row.x + 28.0 * u, by), &name_fit, 14.0 * u, Face::Bold, c.text);
+
+            let emu_id = sys.emulator_id();
+            let loaded = emu_id.and_then(crate::cores::loaded);
+            let core_state = emu_id.and_then(|id| setup.facts.core_snapshot.cores.get(id));
+            let mut rx = row.x + row.w - 10.0 * u;
+
+            // Post-download Stable / Nightly channel toggle button (desktop only, once installed)
+            if let (Some(id), Some(_found)) = (emu_id, loaded)
+                && !setup.facts.android
+            {
+                let ch = settings.channel_for(id);
+                let ch_lbl = format!("{}  <>", ch.label());
+                let cw = 96.0 * u;
+                let cr = Rect::new(rx - cw, row.y + 5.0 * u, cw, row.h - 10.0 * u);
+                let bg = if ch == crate::cores::Channel::Nightly {
+                    Rgba::hex(0xd99b26).alpha(55)
+                } else {
+                    c.panel
+                };
+                canvas.rounded(cr, 6.0 * u, bg);
+                canvas.outline(cr, 6.0 * u, 1.0 * u, c.high);
+                text.draw_centred(
+                    canvas,
+                    (cr.x + cr.w / 2.0, by - 1.0 * u),
+                    &ch_lbl,
+                    12.0 * u,
+                    Face::Bold,
+                    c.text,
+                );
+                self.hits.push((cr, Hit::SwitchCoreChannel(i)));
+                rx = cr.x - 10.0 * u;
+            }
+
+            let (badge_icon, badge_txt, badge_col) = if let Some(found) = loaded {
+                let tag = core_state
+                    .and_then(|s| s.installed.as_ref())
+                    .map(|m| m.tag.clone())
+                    .unwrap_or_else(|| found.version.clone());
+                (Some(ui::CHECK_CIRCLE), format!("{} {tag}", found.name), ok_col)
+            } else if core_state.is_some_and(|s| s.updating) {
+                (Some(ui::CLOUD_DOWN), "Downloading...".into(), c.accent)
+            } else if let Some(id) = emu_id {
+                let owned = setup.facts.owned_systems.contains(&i);
+                let txt = if owned {
+                    format!("{id} (queued)")
+                } else {
+                    format!("{id} (downloads when ROMs detected)")
+                };
+                (None, txt, c.dim)
+            } else {
+                let names: Vec<String> = sys.cores.iter().map(|p| p.name()).collect();
+                (None, names.join(" / "), c.dim)
+            };
+
+            let bw = text.width(&badge_txt, 13.0 * u, Face::Regular);
+            let iw = badge_icon.map_or(0.0, |ic| text.width(ic, 14.0 * u, Face::Icons) + 5.0 * u);
+            let bx = (rx - bw - iw).max(row.x + row.w * 0.42);
+            if let Some(ic) = badge_icon {
+                text.draw(canvas, (bx, by), ic, 14.0 * u, Face::Icons, badge_col);
+            }
+            let bfit = text.fit(&badge_txt, 13.0 * u, Face::Regular, (rx - bx - iw).max(40.0 * u));
+            text.draw(canvas, (bx + iw, by), &bfit, 13.0 * u, Face::Regular, badge_col);
+            y += row_h + 4.0 * u;
         }
+
         let lr = settings
             .libretro
             .as_ref()
             .map(|p| format!("Libretro cores folder: {}", p.display()))
-            .unwrap_or_else(|| "Libretro cores folder: not set (pass --libretro DIR or add libretro = DIR in settings.txt)".into());
-        let fitted = text.fit(&lr, 13.0 * u, Face::Regular, area.w - pad * 2.0);
+            .unwrap_or_else(|| {
+                "Libretro cores folder: not set (pass --libretro DIR or add libretro = DIR in settings.txt)"
+                    .into()
+            });
+        let fitted = text.fit(&lr, 12.5 * u, Face::Regular, area.w - pad * 2.0);
         text.draw(
             canvas,
-            (area.x + pad, area.y + area.h - 20.0 * u),
+            (area.x + pad, area.y + area.h - 18.0 * u),
             &fitted,
-            13.0 * u,
+            12.5 * u,
             Face::Regular,
             c.dim,
         );
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn draw_about(
-        &self,
+        &mut self,
         canvas: &mut Canvas<'_>,
         text: &mut Text,
         theme: &Theme,
         u: f32,
         area: Rect,
+        setup: &Setup,
     ) {
         let c = &theme.colours;
         canvas.rounded(area, 12.0 * u, c.panel);
         canvas.outline(area, 12.0 * u, 1.0 * u, c.high);
         let pad = 22.0 * u;
-        let mut y = area.y + 38.0 * u;
+        let mut y = area.y + 36.0 * u;
         text.draw(canvas, (area.x + pad, y), "emuforge Frontend", 22.0 * u, Face::Bold, c.text);
-        y += 28.0 * u;
+        y += 26.0 * u;
         let lines = [
-            format!("Version {}", env!("CARGO_PKG_VERSION")),
-            "Manual-first metadata scraping: REG-Vault (1,000 calls/day default), IGDB (user Twitch OAuth2), Hasheous, and emuforge Hub.".into(),
-            "Fonts & Icons: Noto Sans (SIL OFL 1.1), PromptFont by Yukari \"Shinmera\" Hafner (SIL OFL 1.1), Phosphor Icons (MIT).".into(),
-            "Library database: SQLite (public domain).".into(),
+            format!(
+                "Version {}  -  Dynamic forge-c cores ({} loaded)",
+                env!("CARGO_PKG_VERSION"),
+                crate::cores::all_loaded().len()
+            ),
+            "Need help or found a bug? Bring a GitHub account and your AI agent (Google Gemini or Anthropic Claude) with emuforge/harness to fix bugs and improve compatibility directly.".into(),
             "All game files stay strictly on your machine and are never modified or uploaded.".into(),
         ];
         for line in lines {
-            for wrapped in text.wrap(&line, 14.5 * u, Face::Regular, area.w - pad * 2.0, 2) {
-                text.draw(canvas, (area.x + pad, y), &wrapped, 14.5 * u, Face::Regular, c.dim);
-                y += 22.0 * u;
+            for wrapped in text.wrap(&line, 14.0 * u, Face::Regular, area.w - pad * 2.0, 2) {
+                text.draw(canvas, (area.x + pad, y), &wrapped, 14.0 * u, Face::Regular, c.dim);
+                y += 20.0 * u;
             }
-            y += 8.0 * u;
+            y += 6.0 * u;
         }
+
+        // Action links: GitHub Bug / Help / Contribute
+        y += 4.0 * u;
+        let mut bx = area.x + pad;
+        for (label, url, accent) in [
+            ("Report Bug on GitHub", "https://github.com/emuforge/frontend/issues/new", true),
+            (
+                "Get Help & Contribute (emuforge/harness)",
+                "https://github.com/emuforge/harness",
+                false,
+            ),
+            ("emuforge.org", "https://emuforge.org", false),
+        ] {
+            let bw = text.width(label, 13.0 * u, Face::Bold) + 24.0 * u;
+            if bx + bw > area.x + area.w - pad {
+                break;
+            }
+            let r = Rect::new(bx, y, bw, 34.0 * u);
+            canvas.rounded(r, 8.0 * u, if accent { c.accent } else { c.raised });
+            text.draw_centred(
+                canvas,
+                (r.x + r.w / 2.0, r.y + r.h * 0.65),
+                label,
+                13.0 * u,
+                Face::Bold,
+                if accent { c.on_accent } else { c.text },
+            );
+            self.hits.push((r, Hit::OpenUrl(url)));
+            bx += bw + 10.0 * u;
+        }
+        y += 50.0 * u;
+
+        // Pending compatibility & bug reports saved during gameplay
+        if !setup.facts.pending_reports.is_empty() {
+            text.draw(
+                canvas,
+                (area.x + pad, y),
+                &format!("SAVED REPORTS TO FILE ON GITHUB ({})", setup.facts.pending_reports.len()),
+                12.5 * u,
+                Face::Bold,
+                c.accent,
+            );
+            y += 14.0 * u;
+            for (idx, rep) in setup.facts.pending_reports.iter().enumerate() {
+                let row = Rect::new(area.x + pad, y, area.w - pad * 2.0, 38.0 * u);
+                if row.y + row.h > area.y + area.h - 48.0 * u {
+                    break;
+                }
+                canvas.rounded(row, 8.0 * u, c.raised);
+                let title =
+                    format!("{} ({}) -> {}", rep.game_title, rep.emulator, rep.reported.label());
+                let fit = text.fit(&title, 13.5 * u, Face::Bold, row.w - 150.0 * u);
+                text.draw(
+                    canvas,
+                    (row.x + 12.0 * u, row.y + 24.0 * u),
+                    &fit,
+                    13.5 * u,
+                    Face::Bold,
+                    c.text,
+                );
+                let fw = 122.0 * u;
+                let fr =
+                    Rect::new(row.x + row.w - fw - 6.0 * u, row.y + 5.0 * u, fw, row.h - 10.0 * u);
+                canvas.rounded(fr, 6.0 * u, c.accent);
+                text.draw_centred(
+                    canvas,
+                    (fr.x + fr.w / 2.0, fr.y + fr.h * 0.66),
+                    "File on GitHub",
+                    12.5 * u,
+                    Face::Bold,
+                    c.on_accent,
+                );
+                self.hits.push((fr, Hit::FilePendingReport(idx)));
+                y += 42.0 * u;
+            }
+        }
+
+        let credits = "Fonts & Icons: Noto Sans (SIL OFL 1.1), PromptFont (SIL OFL 1.1), Phosphor Icons (MIT). SQLite (public domain).";
+        let fit = text.fit(credits, 12.5 * u, Face::Regular, area.w - pad * 2.0);
+        text.draw(
+            canvas,
+            (area.x + pad, area.y + area.h - 18.0 * u),
+            &fit,
+            12.5 * u,
+            Face::Regular,
+            c.dim,
+        );
     }
 
     fn draw_location(

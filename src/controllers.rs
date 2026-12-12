@@ -16,12 +16,15 @@
 //!   with RetroArch-compatible Hotkey Enable, Block Delay, 10 Menu/Quit combos, and per-action
 //!   gamepad + keyboard chords.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use forge_app::hotkeys::{Combo, HotkeyAction, Hotkeys, PadInput};
 use forge_app::shell::{Button, PAD_GUIDE, PAD_L3, PAD_R3, PadSnapshot};
 use forge_app::standalone::{Axis, Controls};
+use serde::Deserialize;
 
 use crate::SYSTEMS;
 
@@ -158,8 +161,10 @@ pub struct ControllerSpec {
     pub key: &'static str,
     /// Display name.
     pub title: &'static str,
-    /// Embedded PNG bytes.
+    /// Embedded fallback PNG bytes (empty when SVG-only).
     pub png: &'static [u8],
+    /// Dynamic or embedded SVG bytes rasterized via `resvg` at 800x520 when present.
+    pub svg: Option<&'static [u8]>,
     /// Interactive hotspots in wizard/navigation order.
     pub hotspots: &'static [Hotspot],
     /// Analog sticks (0, 1, or 2).
@@ -521,18 +526,227 @@ pub const SPEC_STANDARD: ControllerSpec = ControllerSpec {
     key: "standard",
     title: "Global Standard Pad",
     png: STANDARD_PNG,
+    svg: None,
     hotspots: &STD_HOTSPOTS,
     sticks: &STD_STICKS,
     triggers: &STD_TRIGGERS,
     axes: &[],
 };
 
+#[derive(Deserialize)]
+struct LayoutFile {
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    control: Vec<LayoutControl>,
+    #[serde(default)]
+    stick: Vec<LayoutStick>,
+    #[serde(default)]
+    trigger: Vec<LayoutTrigger>,
+}
+
+#[derive(Deserialize)]
+struct LayoutControl {
+    id: String,
+    label: String,
+    #[serde(default)]
+    group: String,
+    #[serde(default)]
+    default_pad: Option<String>,
+    x: f32,
+    y: f32,
+    #[serde(default)]
+    r: Option<f32>,
+    #[serde(default)]
+    w: Option<f32>,
+    #[serde(default)]
+    h: Option<f32>,
+    #[serde(default)]
+    analog: bool,
+}
+
+#[derive(Deserialize)]
+struct LayoutStick {
+    id: String,
+    label: String,
+    #[serde(default)]
+    x_axis: Vec<String>,
+    #[serde(default)]
+    y_axis: Vec<String>,
+    x: f32,
+    y: f32,
+    r: f32,
+    #[serde(default)]
+    gate: String,
+}
+
+#[derive(Deserialize)]
+struct LayoutTrigger {
+    id: String,
+    label: String,
+    #[serde(default)]
+    trigger_idx: usize,
+}
+
+fn leak_str(s: String) -> &'static str {
+    Box::leak(s.into_boxed_str())
+}
+
+fn leak_slice<T>(v: Vec<T>) -> &'static [T] {
+    Box::leak(v.into_boxed_slice())
+}
+
+fn parse_group(raw: &str) -> ControlGroup {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "dpad" | "d-pad" => ControlGroup::Dpad,
+        "left_stick" | "stick" => ControlGroup::LeftStick,
+        "right_stick" => ControlGroup::RightStick,
+        "shoulder" | "shoulders" | "trigger" | "triggers" => ControlGroup::Shoulders,
+        "center" | "system" | "console" | "keypad" => ControlGroup::Center,
+        _ => ControlGroup::Face,
+    }
+}
+
+fn infer_default_pad(id: &str) -> &'static str {
+    match id.trim().to_ascii_lowercase().as_str() {
+        "up" | "d_up" | "dpad_up" => "up",
+        "down" | "d_down" | "dpad_down" => "down",
+        "left" | "d_left" | "dpad_left" => "left",
+        "right" | "d_right" | "dpad_right" => "right",
+        "a" | "1" | "button 1" | "fire" | "b1" | "i" => "east",
+        "b" | "2" | "button 2" | "fire 2" | "b2" | "ii" => "south",
+        "x" | "c" | "3" | "button 3" | "b3" => "north",
+        "y" | "d" | "4" | "button 4" | "b4" => "west",
+        "l" | "l1" | "lb" | "white" | "opt1" => "l1",
+        "r" | "r1" | "rb" | "black" | "opt2" => "r1",
+        "z" | "l2" | "left_trigger" | "lt" => "l2",
+        "r2" | "right_trigger" | "rt" => "r2",
+        "start" | "pause" | "run" => "start",
+        "select" | "back" | "mode" | "coin" | "reset" | "option" => "select",
+        "left_thumb" | "l3" => "l3",
+        "right_thumb" | "r3" => "r3",
+        "stick_up" | "left_stick_up" => "left_up",
+        "stick_down" | "left_stick_down" => "left_down",
+        "stick_left" | "left_stick_left" => "left_left",
+        "stick_right" | "left_stick_right" => "left_right",
+        "c_up" | "right_stick_up" => "right_up",
+        "c_down" | "right_stick_down" => "right_down",
+        "c_left" | "right_stick_left" => "right_left",
+        "c_right" | "right_stick_right" => "right_right",
+        _ => "",
+    }
+}
+
+/// Parses a `forge-c` `<id>-layout.toml` and optional SVG bytes into a cached [`ControllerSpec`].
+pub fn parse_dynamic_spec(
+    folder: &str,
+    default_title: &str,
+    layout_toml: &str,
+    svg: Option<&[u8]>,
+    fallback_png: &'static [u8],
+) -> Option<&'static ControllerSpec> {
+    let parsed: LayoutFile = toml::from_str(layout_toml).ok()?;
+    if parsed.control.is_empty() {
+        return None;
+    }
+    let hotspots: Vec<Hotspot> = parsed
+        .control
+        .into_iter()
+        .map(|c| {
+            let r = c.r.unwrap_or_else(|| {
+                let dim = c.w.unwrap_or(0.05).max(c.h.unwrap_or(0.05));
+                (dim * 0.45).clamp(0.02, 0.08)
+            });
+            let default_pad = match c.default_pad {
+                Some(p) if !p.is_empty() => leak_str(p),
+                _ => infer_default_pad(&c.id),
+            };
+            Hotspot {
+                id: leak_str(c.id),
+                label: leak_str(c.label),
+                default_pad,
+                group: parse_group(&c.group),
+                x: c.x.clamp(0.0, 1.0),
+                y: c.y.clamp(0.0, 1.0),
+                r: r.clamp(0.015, 0.12),
+                analog: c.analog,
+            }
+        })
+        .collect();
+    let mut sticks = Vec::new();
+    let mut axes = Vec::new();
+    for s in parsed.stick {
+        let stick_idx = usize::from(s.id.eq_ignore_ascii_case("right"));
+        let gate = if s.gate.eq_ignore_ascii_case("octagon") {
+            StickGate::Octagon
+        } else {
+            StickGate::Circle
+        };
+        if s.x_axis.len() == 2 {
+            axes.push(Axis {
+                names: [leak_str(s.x_axis[0].clone()), leak_str(s.x_axis[1].clone())],
+                pad: if stick_idx == 0 { "left_x" } else { "right_x" },
+                keys: i16::MAX,
+            });
+        }
+        if s.y_axis.len() == 2 {
+            axes.push(Axis {
+                names: [leak_str(s.y_axis[0].clone()), leak_str(s.y_axis[1].clone())],
+                pad: if stick_idx == 0 { "left_y" } else { "right_y" },
+                keys: i16::MAX,
+            });
+        }
+        sticks.push(StickSpec {
+            label: leak_str(s.label),
+            stick_idx,
+            x: s.x.clamp(0.0, 1.0),
+            y: s.y.clamp(0.0, 1.0),
+            r: s.r.clamp(0.03, 0.16),
+            gate,
+        });
+    }
+    let triggers: Vec<TriggerSpec> = parsed
+        .trigger
+        .into_iter()
+        .map(|t| TriggerSpec {
+            id: leak_str(t.id),
+            label: leak_str(t.label),
+            trigger_idx: t.trigger_idx.min(1),
+        })
+        .collect();
+    let svg_static = svg.filter(|b| !b.is_empty()).map(|b| leak_slice(b.to_vec()));
+    let title = parsed.title.unwrap_or_else(|| format!("{default_title} Controller"));
+    let spec = Box::new(ControllerSpec {
+        key: leak_str(format!("{folder}-dyn")),
+        title: leak_str(title),
+        png: fallback_png,
+        svg: svg_static,
+        hotspots: leak_slice(hotspots),
+        sticks: leak_slice(sticks),
+        triggers: leak_slice(triggers),
+        axes: leak_slice(axes),
+    });
+    Some(Box::leak(spec))
+}
+
+static DYNAMIC_SPECS: Mutex<Option<HashMap<String, &'static ControllerSpec>>> = Mutex::new(None);
+
+/// Clears cached dynamic specs (called when a core is hot-swapped / updated).
+pub fn invalidate_dynamic_specs() {
+    if let Some(map) = DYNAMIC_SPECS.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
+        map.clear();
+    }
+}
+
 /// Returns the authentic controller layout spec for a console folder id (`"nes"`, `"snes"`, ...).
+/// Prefers the dynamic SVG + layout TOML embedded in the loaded `forge-c` core when available,
+/// falling back to built-in diagrams so the UI works even before cores finish downloading.
 pub fn spec_for_system(folder: &str) -> &'static ControllerSpec {
     static NES: ControllerSpec = ControllerSpec {
         key: "nes",
         title: "NES Controller",
         png: NES_PNG,
+        svg: None,
         hotspots: &NES_HOTSPOTS,
         sticks: &[],
         triggers: &[],
@@ -542,6 +756,7 @@ pub fn spec_for_system(folder: &str) -> &'static ControllerSpec {
         key: "snes",
         title: "Super NES Controller",
         png: SNES_PNG,
+        svg: None,
         hotspots: &SNES_HOTSPOTS,
         sticks: &[],
         triggers: &[],
@@ -551,6 +766,7 @@ pub fn spec_for_system(folder: &str) -> &'static ControllerSpec {
         key: "md",
         title: "Mega Drive 6-Button Pad",
         png: MD_PNG,
+        svg: None,
         hotspots: &MD_HOTSPOTS,
         sticks: &[],
         triggers: &[],
@@ -560,6 +776,7 @@ pub fn spec_for_system(folder: &str) -> &'static ControllerSpec {
         key: "n64",
         title: "Nintendo 64 Controller",
         png: N64_PNG,
+        svg: None,
         hotspots: &N64_HOTSPOTS,
         sticks: &N64_STICKS,
         triggers: &[],
@@ -569,6 +786,7 @@ pub fn spec_for_system(folder: &str) -> &'static ControllerSpec {
         key: "xbox",
         title: "Xbox Controller S",
         png: XBOX_PNG,
+        svg: None,
         hotspots: &XBOX_HOTSPOTS,
         sticks: &XBOX_STICKS,
         triggers: &XBOX_TRIGGERS,
@@ -578,6 +796,7 @@ pub fn spec_for_system(folder: &str) -> &'static ControllerSpec {
         key: "sms",
         title: "Master System Control Pad",
         png: SMS_PNG,
+        svg: None,
         hotspots: &SMS_HOTSPOTS,
         sticks: &[],
         triggers: &[],
@@ -587,12 +806,13 @@ pub fn spec_for_system(folder: &str) -> &'static ControllerSpec {
         key: "sg1000",
         title: "SG-1000 Control Pad",
         png: SG1000_PNG,
+        svg: None,
         hotspots: &SG1000_HOTSPOTS,
         sticks: &[],
         triggers: &[],
         axes: &[],
     };
-    match folder {
+    let fallback = match folder {
         "nes" => &NES,
         "snes" => &SNES,
         "md" => &MD,
@@ -601,7 +821,28 @@ pub fn spec_for_system(folder: &str) -> &'static ControllerSpec {
         "sms" => &SMS,
         "sg1000" => &SG1000,
         _ => &SPEC_STANDARD,
+    };
+    if let Some(entry) = crate::cores::by_folder(folder) {
+        let mut guard = DYNAMIC_SPECS.lock().unwrap_or_else(PoisonError::into_inner);
+        let map = guard.get_or_insert_with(HashMap::new);
+        if let Some(&cached) = map.get(folder) {
+            return cached;
+        }
+        if let Some(found) = crate::cores::loaded(entry.emulator_id)
+            && let Some(layout) = found.controller_layout.as_deref()
+            && let Some(spec) = parse_dynamic_spec(
+                folder,
+                entry.label,
+                layout,
+                found.controller_svg.as_deref().map(str::as_bytes),
+                fallback.png,
+            )
+        {
+            map.insert(folder.to_owned(), spec);
+            return spec;
+        }
     }
+    fallback
 }
 
 /// Minimum dominant-axis deflection (`0.0..=1.0`) required to consider a stick fully engaged.
@@ -916,6 +1157,38 @@ impl ControllerEditor {
             data_dir,
             android,
         }
+    }
+
+    /// Creates a controller editor locked to a single console (for the in-game pause menu).
+    pub fn for_in_game(
+        data_dir: PathBuf,
+        android: bool,
+        system_idx: usize,
+        core_name: &'static str,
+        buttons: &'static [forge_app::standalone::Button],
+        mode: ControlUiMode,
+    ) -> Self {
+        let mut ed = Self::new(data_dir, android, vec![system_idx], mode);
+        ed.scope = ControlScope::System(system_idx);
+        let spec = spec_for_system(SYSTEMS[system_idx].folder);
+        let defaults = Controls::new(core_name, buttons, spec.axes);
+        let dir = if android {
+            Some(ed.data_dir.join(core_name))
+        } else {
+            forge_app::files::default_data_dir(core_name)
+        };
+        if let Some(dir) = dir {
+            let path = dir.join("controls.txt");
+            let loaded = std::fs::read_to_string(&path)
+                .ok()
+                .and_then(|text| defaults.clone().read(&text).ok())
+                .unwrap_or(defaults);
+            ed.core_controls = Some(loaded);
+            ed.core_controls_path = Some(path);
+        } else {
+            ed.core_controls = Some(defaults);
+        }
+        ed
     }
 
     /// The console scopes visible in the scope selector strip.
@@ -1693,13 +1966,13 @@ mod tests {
                 );
             }
         }
-        // Verify every console hotspot ID exists in its real core's Controls::control_names()
+        // Verify loaded dynamic cores (if any) have hotspots matching Controls::control_names()
         for sys in SYSTEMS.iter() {
+            let Ok(core) = sys.cores[0].core() else { continue };
             let spec = spec_for_system(sys.folder);
             if spec.key == "standard" {
                 continue;
             }
-            let core = sys.cores[0].core().expect("linked core");
             let ctrl = Controls::new(core.emulator.name, core.emulator.buttons, spec.axes);
             let names = ctrl.control_names();
             for h in spec.hotspots {
@@ -1715,11 +1988,68 @@ mod tests {
     }
 
     #[test]
+    fn dynamic_toml_layout_parses_hotspots_and_sticks() {
+        let toml = r#"
+version = 1
+emulator = "at00emu"
+viewbox = [400, 260]
+
+[[control]]
+id = "up"
+label = "Up"
+group = "dpad"
+x = 0.415
+y = 0.408
+r = 0.036
+
+[[control]]
+id = "fire"
+label = "Fire"
+group = "face"
+x = 0.260
+y = 0.323
+r = 0.042
+
+[[stick]]
+id = "left"
+label = "5200 Stick"
+x_axis = ["stick_left", "stick_right"]
+y_axis = ["stick_down", "stick_up"]
+x = 0.415
+y = 0.569
+r = 0.115
+gate = "circle"
+"#;
+        let spec = parse_dynamic_spec("atari2600", "Atari", toml, None, STANDARD_PNG)
+            .expect("parsed layout");
+        assert_eq!(spec.hotspots.len(), 2);
+        assert_eq!(spec.hotspots[0].id, "up");
+        assert_eq!(spec.hotspots[1].group, ControlGroup::Face);
+        assert_eq!(spec.sticks.len(), 1);
+        assert_eq!(spec.axes.len(), 2);
+    }
+
+    #[test]
     fn guided_wizard_walks_every_button_and_saves_controls_txt() {
         let tmp = tempfile::tempdir().expect("tempdir");
-        let mut ed =
-            ControllerEditor::new(tmp.path().to_owned(), true, vec![0], ControlUiMode::Gui);
-        ed.set_scope(ControlScope::System(0)); // NES
+        static NES_BTNS: [forge_app::standalone::Button; 8] = [
+            forge_app::standalone::Button { name: "up", pad: "up" },
+            forge_app::standalone::Button { name: "down", pad: "down" },
+            forge_app::standalone::Button { name: "left", pad: "left" },
+            forge_app::standalone::Button { name: "right", pad: "right" },
+            forge_app::standalone::Button { name: "select", pad: "select" },
+            forge_app::standalone::Button { name: "start", pad: "start" },
+            forge_app::standalone::Button { name: "b", pad: "south" },
+            forge_app::standalone::Button { name: "a", pad: "east" },
+        ];
+        let mut ed = ControllerEditor::for_in_game(
+            tmp.path().to_owned(),
+            true,
+            0,
+            "nesemu",
+            &NES_BTNS,
+            ControlUiMode::Gui,
+        );
         ed.start_wizard();
         assert_eq!(ed.capture, Some(Capture::Wizard(0)));
         ed.handle_captured_pad("up");

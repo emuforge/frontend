@@ -20,63 +20,90 @@ pub struct System {
     pub label: &'static str,
     /// Its whole name.
     pub name: &'static str,
-    /// **The cores that play its games:** ours, linked in, first, and then libretro cores from the
-    /// player's folder of cores (desktop only). The first is the default.
+    /// **The cores that play its games:** our dynamic `forge-c` core first, and then libretro
+    /// cores from the player's folder of cores (desktop only). The first is the default.
     pub cores: Vec<Player>,
     /// How its games are known.
     pub kind: Kind,
-    /// What the desktop knows its emulator by: its name and its icon, which the home screen shows.
+    /// What the desktop knows its emulator by: its id (used for hub compatibility lookups) and
+    /// optional static icon. Dynamic cores also supply their PNG icon via `forge-c`.
     pub desktop: forge_app::desktop::App,
 }
 
 /// A core that plays a system's games.
 #[derive(Clone, Copy, Debug)]
 pub enum Player {
-    /// One of ours, linked into the app. A core can make itself when the app starts (n64emu
-    /// lists the GPUs for its settings), so it is asked for.
-    Linked(fn() -> Core),
+    /// One of our dynamic `forge-c` cores, loaded from `<data_dir>/cores/` (desktop) or
+    /// `nativeLibraryDir` (Android) and updated automatically from the hub manifest.
+    Dynamic(&'static crate::cores::CatalogEntry),
     /// A libretro core from the player's folder of cores, loaded when a game is played.
     #[cfg(not(target_os = "android"))]
     Libretro(&'static crate::libretro::Loadable),
 }
 
 impl Player {
-    /// Its name: the emulator's, or the libretro core's library's (`snes9x_libretro`).
+    /// Its name: the emulator's (`nesemu`), or the libretro core's library's (`snes9x_libretro`).
     pub fn name(&self) -> String {
         match self {
-            Self::Linked(core) => core().emulator.name.to_owned(),
+            Self::Dynamic(entry) => entry.emulator_id.to_owned(),
             #[cfg(not(target_os = "android"))]
             Self::Libretro(loadable) => format!("{}_libretro", loadable.found.name()),
+        }
+    }
+
+    /// Official emuforge emulator id if this is a dynamic `forge-c` core.
+    pub fn emulator_id(&self) -> Option<&'static str> {
+        match self {
+            Self::Dynamic(entry) => Some(entry.emulator_id),
+            #[cfg(not(target_os = "android"))]
+            Self::Libretro(_) => None,
+        }
+    }
+
+    /// Whether this core is currently loaded and ready to play on this machine.
+    pub fn is_installed(&self) -> bool {
+        match self {
+            Self::Dynamic(entry) => crate::cores::loaded(entry.emulator_id).is_some(),
+            #[cfg(not(target_os = "android"))]
+            Self::Libretro(_) => true,
         }
     }
 
     /// The ends of the names of the files that it plays.
     pub fn kinds(&self) -> Vec<&'static str> {
         match self {
-            Self::Linked(core) => kinds(core()),
+            Self::Dynamic(entry) => entry.extensions.to_vec(),
             #[cfg(not(target_os = "android"))]
             Self::Libretro(loadable) => loadable.kinds.clone(),
         }
     }
 
-    /// The core, as forge-app plays it. A libretro core is loaded the first time, to ask it
-    /// what it is.
+    /// The core, as forge-app plays it.
     ///
     /// # Errors
-    /// A libretro core cannot be loaded, in words for the player.
+    /// A dynamic core is not installed yet or cannot be loaded, in words for the player.
     pub fn core(&self) -> Result<Core, String> {
         match self {
-            Self::Linked(core) => Ok(core()),
+            Self::Dynamic(entry) => {
+                let found = crate::cores::loaded(entry.emulator_id).ok_or_else(|| {
+                    format!(
+                        "{} core is still downloading or not installed yet. Check Settings -> Cores.",
+                        entry.emulator_id
+                    )
+                })?;
+                found.core()
+            }
             #[cfg(not(target_os = "android"))]
             Self::Libretro(loadable) => loadable.found.core(),
         }
     }
 
-    /// What the player is told about it, besides its name, if anything: what a libretro core
-    /// needs.
+    /// What the player is told about it, besides its name, if anything.
     pub fn note(&self) -> Option<String> {
         match self {
-            Self::Linked(_) => None,
+            Self::Dynamic(entry) => (!self.is_installed()).then(|| {
+                format!("{} core not installed yet (downloads automatically)", entry.emulator_id)
+            }),
             #[cfg(not(target_os = "android"))]
             Self::Libretro(loadable) => loadable.note(),
         }
@@ -85,10 +112,11 @@ impl Player {
 
 impl Player {
     /// Where it keeps its data, when that is not where its own app keeps it: a libretro core's
-    /// is in the front end's data folder.
+    /// is in the front end's data folder; an emuforge dynamic core shares its standalone app's
+    /// data folder on desktop (and `<frontend_data>/<emu>` on Android).
     pub fn data_dir(&self) -> Option<std::path::PathBuf> {
         match self {
-            Self::Linked(_) => None,
+            Self::Dynamic(_) => None,
             #[cfg(not(target_os = "android"))]
             Self::Libretro(_) => crate::libretro::data_of(&self.name()),
         }
@@ -136,6 +164,22 @@ impl System {
             }
         }
         all
+    }
+
+    /// Official emuforge emulator id if this system has a dynamic `forge-c` core.
+    pub fn emulator_id(&self) -> Option<&'static str> {
+        self.cores.iter().find_map(Player::emulator_id)
+    }
+
+    /// PNG icon bytes from the dynamically loaded `forge-c` core, or the static fallback.
+    pub fn icon_png(&self) -> Option<Vec<u8>> {
+        if let Some(id) = self.emulator_id()
+            && let Some(found) = crate::cores::loaded(id)
+            && let Some(bytes) = found.icon_png.as_deref()
+        {
+            return Some(bytes.to_vec());
+        }
+        self.desktop.icon.map(|b| b.to_vec())
     }
 }
 

@@ -1,14 +1,10 @@
 //! **What a game is**, from its file alone: our own id, as the emulator's lab has it, the hashes
 //! that other catalogs key games by, and what the game says of itself.
 //!
-//! - **A cartridge** is hashed. Our id is the SHA-1 of its data without what a dumper added, by
-//!   the core's own function, as its lab does. Other catalogs key the whole file (the one in a
-//!   ZIP, not the ZIP) or its data, so both are hashed: CRC32, MD5, SHA-1 and SHA-256.
-//! - **A disc** is not hashed: the same disc is many kinds of image, each with another hash, and
-//!   reading all of it is slow. It is known by what is written at its start: mdemu's id (where
-//!   its tracks are, and its first sectors) and the Mega CD's header, or the Xbox's certificate.
-//!
-//! Every function only reads, and reads a file once.
+//! When the system's dynamic `forge-c` core is installed, [`identify`] delegates canonical game
+//! identification (`emuforge_identify`) directly to the core so the frontend links zero emulator
+//! crates. When a core has not been downloaded yet, lightweight header-aware fallback hashing
+//! identifies cartridges immediately so the library populates without waiting.
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -20,7 +16,7 @@ use sha2::Sha256;
 /// What a file was found to be.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Identity {
-    /// Our own id: the SHA-1 of a cartridge's data, mdemu's id of a disc, or an Xbox title's id.
+    /// Our own id: the SHA-1 of a cartridge's data, disc id, or Xbox title id.
     pub id: String,
     /// The hashes of the whole game file, for cartridges.
     pub file: Option<Hashes>,
@@ -71,36 +67,10 @@ fn hex(bytes: &[u8]) -> String {
 /// How a system's games are identified.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
-    /// NES: an iNES file, without its 16 bytes of header.
-    Nes,
-    /// SG-1000 and SC-3000: the whole file, as sgemu's lab has it (`sgemu_core::lab::identify`).
-    Sg1000,
-    /// Master System and Game Gear: the whole file, as msemu's lab has it
-    /// (`msemu_core::lab::identify`). A `.gg` file and a `.sms` one are both read.
-    MasterSystem,
-    /// SNES: without a copier's 512 bytes.
-    Snes,
-    /// Mega Drive, 32X and Mega CD: cartridges without a copier's header, and discs.
-    MegaDrive,
-    /// Nintendo 64: the ROM in its own byte order.
-    N64,
-    /// Xbox: the disc's certificate.
-    Xbox,
+    /// An official emuforge system backed by a dynamic `forge-c` core.
+    Catalog(&'static crate::cores::CatalogEntry),
     /// A system that only libretro cores play: the whole file, which is its id.
     Other,
-}
-
-/// The files that each kind reads whole as cartridges (a ZIP may have one of them).
-fn cartridges(kind: Kind) -> &'static [&'static str] {
-    match kind {
-        Kind::Nes => &["nes"],
-        Kind::Sg1000 => &["sg", "sc"],
-        Kind::MasterSystem => &["gg", "sms"],
-        Kind::Snes => &["sfc", "smc"],
-        Kind::MegaDrive => &["md", "gen", "smd", "bin", "32x"],
-        Kind::N64 => &["z64", "n64", "v64"],
-        Kind::Xbox | Kind::Other => &[],
-    }
 }
 
 /// **What the game in `path` is.**
@@ -109,47 +79,215 @@ fn cartridges(kind: Kind) -> &'static [&'static str] {
 /// The file cannot be read, or is not a game of this kind.
 pub fn identify(kind: Kind, path: &Path) -> Result<Identity, String> {
     match kind {
-        Kind::Xbox => xbox(path),
         Kind::Other => whole_file(path),
-        Kind::MegaDrive if is_disc(path) => mega_cd(path),
-        _ => cartridge(kind, path),
+        Kind::Catalog(entry) => identify_catalog(entry, path),
     }
+}
+
+fn identify_catalog(entry: &crate::cores::CatalogEntry, path: &Path) -> Result<Identity, String> {
+    // 1. Ask the dynamically loaded `forge-c` core first for canonical game id + metadata.
+    let core_id =
+        crate::cores::loaded(entry.emulator_id).and_then(|found| found.identify(path).ok());
+
+    // For disc-based systems (Xbox, Mega CD, PC Engine CD), avoid hashing gigabyte images.
+    if entry.folder == "xbox" || is_disc(path) {
+        if let Some(id) = core_id {
+            let mut identity = Identity {
+                id: id.id,
+                label: id.label,
+                serial: id.serial,
+                region: id.region,
+                version: id.version,
+                ..Identity::default()
+            };
+            if entry.folder == "md" && identity.label.is_none() {
+                try_mega_cd_header(path, &mut identity);
+            }
+            return Ok(identity);
+        }
+        // Fallback before the core finishes downloading: lightweight disc fingerprint.
+        return fallback_disc(entry.folder, path);
+    }
+
+    // 2. Cartridge systems: read the file once to compute standard hashes (CRC32/MD5/SHA1/SHA256)
+    //    for metadata providers (REG-Vault, Hasheous, No-Intro) and merge with core_id if present.
+    let exts: Vec<&str> = entry
+        .extensions
+        .iter()
+        .copied()
+        .filter(|&e| !matches!(e, "zip" | "cue" | "chd" | "m3u"))
+        .collect();
+    let file = forge_app::files::read_game(path, &exts)?;
+    let data = strip_header(entry.folder, &file)?;
+    let whole = Hashes::of(&file);
+    let hashed = (data != file).then(|| Hashes::of(&data));
+
+    let id = core_id
+        .as_ref()
+        .filter(|c| !c.id.is_empty())
+        .map(|c| c.id.clone())
+        .unwrap_or_else(|| hashed.as_ref().unwrap_or(&whole).sha1.clone());
+
+    let mut identity = Identity {
+        id,
+        file: Some(whole),
+        data: hashed,
+        label: core_id.as_ref().and_then(|c| c.label.clone()),
+        serial: core_id.as_ref().and_then(|c| c.serial.clone()),
+        region: core_id.as_ref().and_then(|c| c.region.clone()),
+        version: core_id.as_ref().and_then(|c| c.version.clone()),
+    };
+
+    match entry.folder {
+        "md" if identity.label.is_none() => sega_header(&data, &mut identity),
+        "n64" if identity.label.is_none() => n64_header(&data, &mut identity),
+        _ => {}
+    }
+
+    Ok(identity)
 }
 
 fn is_disc(path: &Path) -> bool {
     let end = path.extension().unwrap_or_default();
-    ["cue", "chd"].iter().any(|kind| end.eq_ignore_ascii_case(kind))
+    ["cue", "chd", "iso", "xiso", "xbe", "m3u"].iter().any(|kind| end.eq_ignore_ascii_case(kind))
         || forge_disc::Disc::is_in_zip(path)
 }
 
-fn cartridge(kind: Kind, path: &Path) -> Result<Identity, String> {
-    let file = forge_app::files::read_game(path, cartridges(kind))?;
-    let data: Vec<u8> = match kind {
-        Kind::Nes => file.get(16..).ok_or("there is no game in it")?.to_vec(),
-        Kind::Sg1000 | Kind::MasterSystem => file.clone(),
-        Kind::Snes => snesemu_core::cartridge::without_copier(&file).to_vec(),
-        Kind::MegaDrive => mdemu_core::cartridge_data(&file),
-        Kind::N64 => n64_cart::Rom::from_file(file.clone()).map_err(|why| why.0)?.data().to_vec(),
-        Kind::Xbox | Kind::Other => unreachable!("not a cartridge of ours"),
-    };
-    let whole = Hashes::of(&file);
-    let hashed = (data != file).then(|| Hashes::of(&data));
-    let id = match kind {
-        Kind::Sg1000 => sgemu_core::lab::identify(&data),
-        Kind::MasterSystem => msemu_core::lab::identify(&data),
-        _ => hashed.as_ref().unwrap_or(&whole).sha1.clone(),
-    };
-    let mut identity = Identity { id, file: Some(whole), data: hashed, ..Identity::default() };
-    match kind {
-        Kind::MegaDrive => sega_header(&data, &mut identity),
-        Kind::N64 => n64_header(&data, &mut identity),
-        _ => {}
+/// Strips standard dumper/copier headers so fallback hashes match No-Intro and core lab IDs.
+fn strip_header(folder: &str, file: &[u8]) -> Result<Vec<u8>, String> {
+    match folder {
+        "nes" => {
+            if file.starts_with(b"NES\x1a") {
+                Ok(file.get(16..).ok_or("there is no game in it")?.to_vec())
+            } else if file.len() >= 16 && (file.starts_with(b"FDS\x1a") || file.len() >= 65500) {
+                Ok(file.to_vec())
+            } else {
+                Err("there is no game in it".into())
+            }
+        }
+        "snes" => {
+            if file.len() % 1024 == 512 {
+                Ok(file[512..].to_vec())
+            } else {
+                Ok(file.to_vec())
+            }
+        }
+        "md" => {
+            // Super Magic Drive (.smd) interleaved 512-byte header format.
+            if file.len() >= 512 + 16384
+                && file.len() % 16384 == 512
+                && file.get(8) == Some(&0xaa)
+                && file.get(9) == Some(&0xbb)
+            {
+                let mut out = Vec::with_capacity(file.len() - 512);
+                for chunk in file[512..].as_chunks::<16384>().0 {
+                    let (odd, even) = chunk.split_at(8192);
+                    for i in 0..8192 {
+                        out.push(even[i]);
+                        out.push(odd[i]);
+                    }
+                }
+                Ok(out)
+            } else {
+                Ok(file.to_vec())
+            }
+        }
+        "n64" => Ok(normalize_n64(file)),
+        "lynx" => {
+            if file.starts_with(b"LYNX") && file.len() > 64 {
+                Ok(file[64..].to_vec())
+            } else {
+                Ok(file.to_vec())
+            }
+        }
+        "pcengine" => {
+            if file.len() % 1024 == 512 {
+                Ok(file[512..].to_vec())
+            } else {
+                Ok(file.to_vec())
+            }
+        }
+        "atari2600" => {
+            // Atari 7800 .a78 has a 128-byte header starting with "\x01ATARI7800".
+            if file.len() > 128 && file.get(1..10) == Some(b"ATARI7800") {
+                Ok(file[128..].to_vec())
+            } else {
+                Ok(file.to_vec())
+            }
+        }
+        _ => Ok(file.to_vec()),
     }
-    Ok(identity)
+}
+
+/// Converts .v64 (byte-swapped) and .n64 (word-swapped) ROMs into canonical big-endian .z64 order.
+fn normalize_n64(file: &[u8]) -> Vec<u8> {
+    if file.len() < 4 {
+        return file.to_vec();
+    }
+    match &file[..4] {
+        // Byte-swapped (.v64): swap every 2 bytes
+        [0x37, 0x80, 0x40, 0x12] => {
+            let mut out = file.to_vec();
+            for pair in out.as_chunks_mut::<2>().0 {
+                pair.swap(0, 1);
+            }
+            out
+        }
+        // Little-endian (.n64): reverse every 4 bytes
+        [0x40, 0x12, 0x37, 0x80] => {
+            let mut out = file.to_vec();
+            for word in out.as_chunks_mut::<4>().0 {
+                word.reverse();
+            }
+            out
+        }
+        _ => file.to_vec(),
+    }
+}
+
+/// Lightweight fallback disc identification before the core finishes downloading.
+fn fallback_disc(folder: &str, path: &Path) -> Result<Identity, String> {
+    if folder == "md" {
+        let mut identity = Identity::default();
+        if let Ok(mut disc) = forge_disc::Disc::open_start(path) {
+            let mut buf = Vec::new();
+            for track in disc.tracks() {
+                buf.extend_from_slice(&track.start.to_le_bytes());
+                buf.extend_from_slice(&track.end.to_le_bytes());
+            }
+            let mut raw = [0u8; forge_disc::SECTOR];
+            if disc.read(0, &mut raw).is_ok() {
+                let sector = &raw[16..16 + 2048];
+                buf.extend_from_slice(sector);
+                sega_header(sector, &mut identity);
+            }
+            identity.id = hex(&Sha1::digest(&buf));
+            return Ok(identity);
+        }
+    }
+    // Hash first 64 KiB + file size so scanning stays instantaneous on large disc images.
+    let mut head = Vec::new();
+    let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    if let Ok(mut file) = forge_disc::opened::open(path) {
+        use std::io::Read;
+        let _ = file.by_ref().take(65536).read_to_end(&mut head);
+    }
+    head.extend_from_slice(&size.to_le_bytes());
+    let id = hex(&Sha1::digest(&head));
+    Ok(Identity { id, ..Identity::default() })
+}
+
+fn try_mega_cd_header(path: &Path, identity: &mut Identity) {
+    if let Ok(mut disc) = forge_disc::Disc::open_start(path) {
+        let mut raw = [0u8; forge_disc::SECTOR];
+        if disc.read(0, &mut raw).is_ok() {
+            sega_header(&raw[16..16 + 2048], identity);
+        }
+    }
 }
 
 /// A game of a system that only libretro cores play: the whole file's hashes, and its SHA-1 as
-/// its id. A ZIP is not looked in, as the system's kinds of file are the core's.
+/// its id.
 fn whole_file(path: &Path) -> Result<Identity, String> {
     if path.extension().is_some_and(|end| end.eq_ignore_ascii_case("zip")) {
         return Err("a game in a ZIP of this system is not identified".into());
@@ -161,18 +299,6 @@ fn whole_file(path: &Path) -> Result<Identity, String> {
     let file = std::fs::read(path).map_err(|e| e.to_string())?;
     let whole = Hashes::of(&file);
     Ok(Identity { id: whole.sha1.clone(), file: Some(whole), ..Identity::default() })
-}
-
-fn mega_cd(path: &Path) -> Result<Identity, String> {
-    let mut disc = mdemu_disc::Disc(forge_disc::Disc::open_start(path)?);
-    let data = mdemu_disc::disc_data(&mut disc);
-    let mut identity = Identity { id: hex(&Sha1::digest(&data)), ..Identity::default() };
-    // The first sector's data is after where the tracks are: 14 bytes for each.
-    let tracks = disc.0.tracks().len() * 14;
-    if let Some(first) = data.get(tracks..tracks + 2048) {
-        sega_header(first, &mut identity);
-    }
-    Ok(identity)
 }
 
 /// The header of a Mega Drive cartridge or Mega CD disc, at 0x100: the overseas title (or the
@@ -208,27 +334,6 @@ fn clean(bytes: &[u8]) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
-fn xbox(path: &Path) -> Result<Identity, String> {
-    // A disc image is opened as forge opens a game: one in a folder that Android's picker gave is
-    // read through its grant.
-    xb_formats::block::set_opener(forge_disc::opened::open);
-    let info = xb_core::disc_info(path)?;
-    let region = [(1, "NA"), (2, "JP"), (4, "EU")]
-        .iter()
-        .filter(|(bit, _)| info.region & bit != 0)
-        .map(|(_, name)| *name)
-        .collect::<Vec<_>>()
-        .join(", ");
-    Ok(Identity {
-        id: format!("{:08x}", info.title_id),
-        label: clean(info.title.as_bytes()).or(Some(info.title)),
-        serial: Some(format!("{:08X}", info.title_id)),
-        region: (!region.is_empty()).then_some(region),
-        version: Some(format!("{}", info.version)),
-        ..Identity::default()
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -253,7 +358,8 @@ mod tests {
         file.resize(16, 0);
         file.extend([7u8; 32]);
         std::fs::write(&path, &file).expect("a file");
-        let identity = identify(Kind::Nes, &path).expect("a game");
+        let nes = crate::cores::by_folder("nes").expect("nes catalog entry");
+        let identity = identify(Kind::Catalog(nes), &path).expect("a game");
         assert_eq!(identity.id, hex(&Sha1::digest([7u8; 32])));
         assert_eq!(identity.file.expect("the file's").sha1, hex(&Sha1::digest(&file)));
         assert!(identity.data.is_some());

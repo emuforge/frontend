@@ -21,6 +21,8 @@ pub mod browse;
 pub mod cards;
 pub mod controllers;
 pub mod controllers_view;
+pub mod core_settings;
+pub mod cores;
 pub mod draw;
 pub mod front;
 pub mod game_menu;
@@ -35,6 +37,8 @@ pub mod libretro;
 pub mod meta;
 pub mod meta_ui;
 pub mod places;
+pub mod report;
+pub mod saves;
 pub mod settings;
 pub mod setup;
 pub mod setup_view;
@@ -81,46 +85,19 @@ impl Systems {
     }
 }
 
-/// The systems that the cores linked into the app play.
+/// The systems supported by emuforge's dynamic `forge-c` cores (zero static emulator crates).
 fn linked() -> Vec<System> {
-    let system = |folder, label, name, core, kind, desktop| System {
-        folder,
-        label,
-        name,
-        cores: vec![Player::Linked(core)],
-        kind,
-        desktop,
-    };
-    vec![
-        system("nes", "NES", "NES", || nesemu::CORE, Kind::Nes, nesemu::DESKTOP),
-        system(
-            "sg1000",
-            "SG-1000",
-            "SG-1000 and SC-3000",
-            || sgemu::CORE,
-            Kind::Sg1000,
-            sgemu::DESKTOP,
-        ),
-        system(
-            "sms",
-            "Master System",
-            "Master System and Game Gear",
-            || msemu::CORE,
-            Kind::MasterSystem,
-            msemu::DESKTOP,
-        ),
-        system("snes", "SNES", "Super NES", || snesemu::CORE, Kind::Snes, snesemu::DESKTOP),
-        system(
-            "md",
-            "Mega Drive",
-            "Mega Drive, Mega CD and 32X",
-            || mdemu::CORE,
-            Kind::MegaDrive,
-            mdemu::DESKTOP,
-        ),
-        system("n64", "N64", "Nintendo 64", n64emu::core, Kind::N64, n64emu::DESKTOP),
-        system("xbox", "Xbox", "Xbox", || xbemu::CORE, Kind::Xbox, xbemu::DESKTOP),
-    ]
+    crate::cores::CATALOG
+        .iter()
+        .map(|entry| System {
+            folder: entry.folder,
+            label: entry.label,
+            name: entry.name,
+            cores: vec![Player::Dynamic(entry)],
+            kind: Kind::Catalog(entry),
+            desktop: forge_app::desktop::App { id: entry.emulator_id, icon: None, entry: None },
+        })
+        .collect()
 }
 
 /// What the desktop knows the front end by: its id, its icon and its desktop entry.
@@ -138,9 +115,8 @@ pub fn system(folder: &str) -> Option<usize> {
     SYSTEMS.iter().position(|system| system.folder == folder)
 }
 
-/// The version of the front end, and of each core in it.
+/// The version of the front end, and of each installed dynamic core.
 pub fn versions() -> Vec<String> {
-    // A build that was told its commit says it, as each core does (`EMUFORGE_BUILD_COMMIT`).
     let commit = option_env!("EMUFORGE_BUILD_COMMIT").filter(|c| !c.is_empty());
     let mut all = vec![format!(
         "emuforge front end {}{}",
@@ -149,18 +125,23 @@ pub fn versions() -> Vec<String> {
     )];
     for system in SYSTEMS.iter() {
         for player in &system.cores {
-            let Player::Linked(core) = player else {
-                all.push(format!("{} (libretro, {})", player.name(), system.folder));
-                continue;
-            };
-            let emulator = core().emulator;
-            let commit = emulator.commit.filter(|c| !c.is_empty()).map(|c| format!(" ({c})"));
-            all.push(format!(
-                "{} {}{}",
-                emulator.name,
-                emulator.version,
-                commit.unwrap_or_default()
-            ));
+            match player {
+                Player::Dynamic(entry) => {
+                    if let Some(found) = cores::loaded(entry.emulator_id) {
+                        let commit = found
+                            .commit
+                            .as_deref()
+                            .filter(|c| !c.is_empty())
+                            .map(|c| format!(" ({c})"))
+                            .unwrap_or_default();
+                        all.push(format!("{} {}{}", found.name, found.version, commit));
+                    }
+                }
+                #[cfg(not(target_os = "android"))]
+                Player::Libretro(_) => {
+                    all.push(format!("{} (libretro, {})", player.name(), system.folder));
+                }
+            }
         }
     }
     all
@@ -200,10 +181,12 @@ mod android {
     #[unsafe(no_mangle)]
     fn android_main(app: AndroidApp) {
         let Some(mut activity) = Activity::new(app, log::LevelFilter::Info) else { return };
+        let home = activity.home().to_owned();
+        // Load bundled arm64-v8a forge-c cores from the APK's nativeLibraryDir.
+        crate::cores::load_installed(&home);
         for line in crate::versions() {
             log::info!(target: "app", "{line}");
         }
-        let home = activity.home().to_owned();
         for system in SYSTEMS.iter() {
             let _ = std::fs::create_dir_all(home.join("games").join(system.folder));
         }

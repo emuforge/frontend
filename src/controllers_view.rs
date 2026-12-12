@@ -69,21 +69,222 @@ pub enum CtrlHit {
     ResetHotkeys,
 }
 
-/// Cached decoded PNG images for the 8 controller diagrams.
+/// Cached decoded PNG / rasterized SVG images for controller diagrams.
 #[derive(Default)]
 pub struct ControllerArt {
     cache: HashMap<&'static str, Image>,
 }
 
+/// Rasterizes a `forge-c` 400x260 controller SVG into an 800x520 straight-RGBA [`Image`].
+pub fn rasterize_svg(svg: &[u8], width: u32, height: u32) -> Option<Image> {
+    let opt = resvg::usvg::Options::default();
+    let tree = resvg::usvg::Tree::from_data(svg, &opt).ok()?;
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(width, height)?;
+    let size = tree.size();
+    let sx = width as f32 / size.width().max(1.0);
+    let sy = height as f32 / size.height().max(1.0);
+    let transform = resvg::tiny_skia::Transform::from_scale(sx, sy);
+    resvg::render(&tree, transform, &mut pixmap.as_mut());
+    // Convert tiny-skia premultiplied RGBA8888 to straight RGBA for Canvas::image.
+    let mut rgba = pixmap.take();
+    for px in rgba.as_chunks_mut::<4>().0 {
+        let a = u16::from(px[3]);
+        if a > 0 && a < 255 {
+            px[0] = ((u16::from(px[0]) * 255 + a / 2) / a).min(255) as u8;
+            px[1] = ((u16::from(px[1]) * 255 + a / 2) / a).min(255) as u8;
+            px[2] = ((u16::from(px[2]) * 255 + a / 2) / a).min(255) as u8;
+        }
+    }
+    Some(Image::new(rgba, (width, height)))
+}
+
 impl ControllerArt {
-    /// Returns the decoded [`Image`] for `spec`, decoding once on first use.
+    /// Returns the decoded/rasterized [`Image`] for `spec`, caching it on first use.
     pub fn get(&mut self, spec: &ControllerSpec) -> Option<&Image> {
-        if !self.cache.contains_key(spec.key)
-            && let Some(img) = Image::png(spec.png)
-        {
-            self.cache.insert(spec.key, img);
+        if !self.cache.contains_key(spec.key) {
+            let img = spec
+                .svg
+                .and_then(|svg| rasterize_svg(svg, 800, 520))
+                .or_else(|| (!spec.png.is_empty()).then(|| Image::png(spec.png)).flatten());
+            if let Some(img) = img {
+                self.cache.insert(spec.key, img);
+            }
         }
         self.cache.get(spec.key)
+    }
+
+    /// Clears cached controller renders (e.g. after hot-swapping a core).
+    pub fn clear(&mut self) {
+        self.cache.clear();
+    }
+}
+
+/// Draws a scoped single-console Controller Setup directly inside the in-game pause menu.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_scoped(
+    canvas: &mut Canvas<'_>,
+    text: &mut Text,
+    theme: &Theme,
+    u: f32,
+    area: Rect,
+    live_pads: &[PadSnapshot],
+    editor: &ControllerEditor,
+    art: &mut ControllerArt,
+    hits: &mut Vec<(Rect, CtrlHit)>,
+) {
+    let c = &theme.colours;
+    let mut y = area.y;
+    let bar_h = 34.0 * u;
+
+    // Header strip: Controller title + Mode toggle + Map All Buttons + Defaults
+    let spec = editor.spec();
+    text.draw(
+        canvas,
+        (area.x + 4.0 * u, y + bar_h * 0.65),
+        spec.title,
+        15.0 * u,
+        Face::Bold,
+        c.text,
+    );
+
+    let mut rx = area.x + area.w;
+
+    // Reset Defaults
+    let rst_w = 88.0 * u;
+    let rst_r = Rect::new(rx - rst_w, y, rst_w, bar_h);
+    canvas.rounded(rst_r, 7.0 * u, c.raised);
+    text.draw_centred(
+        canvas,
+        (rst_r.x + rst_r.w / 2.0, rst_r.y + rst_r.h * 0.65),
+        "Defaults",
+        12.5 * u,
+        Face::Bold,
+        c.dim,
+    );
+    hits.push((rst_r, CtrlHit::ResetDefaults));
+    rx = rst_r.x - 8.0 * u;
+
+    // Map All Buttons CTA
+    let wiz_lbl = "Map All Buttons";
+    let wiz_w = text.width(wiz_lbl, 13.0 * u, Face::Bold) + 34.0 * u;
+    let wiz_r = Rect::new(rx - wiz_w, y, wiz_w, bar_h);
+    let wiz_on = matches!(editor.capture, Some(Capture::Wizard(_)));
+    canvas.rounded(wiz_r, 8.0 * u, if wiz_on { LIVE_OK } else { c.accent });
+    let wiz_fg = if wiz_on { Rgba::hex(0x0b1017) } else { c.on_accent };
+    let iw = text.draw(
+        canvas,
+        (wiz_r.x + 10.0 * u, wiz_r.y + wiz_r.h * 0.65),
+        ui::SPARKLE,
+        14.0 * u,
+        Face::Icons,
+        wiz_fg,
+    );
+    text.draw(
+        canvas,
+        (wiz_r.x + 10.0 * u + iw + 5.0 * u, wiz_r.y + wiz_r.h * 0.65),
+        wiz_lbl,
+        13.0 * u,
+        Face::Bold,
+        wiz_fg,
+    );
+    hits.push((wiz_r, CtrlHit::StartWizard));
+    rx = wiz_r.x - 8.0 * u;
+
+    // GUI / Pad Mode Toggle
+    for (mode, label) in [(ControlUiMode::Gamepad, "Pad"), (ControlUiMode::Gui, "GUI")] {
+        let mw = text.width(label, 12.5 * u, Face::Bold) + 20.0 * u;
+        let mr = Rect::new(rx - mw, y, mw, bar_h);
+        let on = editor.mode == mode;
+        canvas.rounded(mr, 7.0 * u, if on { c.high } else { c.panel });
+        if on {
+            canvas.outline(mr, 7.0 * u, 1.5 * u, c.accent);
+        }
+        text.draw_centred(
+            canvas,
+            (mr.x + mr.w / 2.0, mr.y + mr.h * 0.65),
+            label,
+            12.5 * u,
+            Face::Bold,
+            if on { c.text } else { c.dim },
+        );
+        hits.push((mr, CtrlHit::Mode(mode)));
+        rx = mr.x - 4.0 * u;
+    }
+
+    y += bar_h + 8.0 * u;
+
+    // Capture / Status banner if present
+    let now = Instant::now();
+    let analog_prog = editor.analog.progress(now);
+    let wait_center = editor.analog.waiting_for_center();
+    if let Some(note) = &editor.note {
+        let nh = 30.0 * u;
+        let nr = Rect::new(area.x, y, area.w, nh);
+        let capturing = editor.capture.is_some();
+        let (bg, border, txt_col, banner_txt) = if capturing && let Some(prog) = analog_prog {
+            let pct = (prog.progress * 100.0).round() as u8;
+            let msg =
+                format!("Holding {}... ({pct}%) - keep steady to lock", pretty_pad(prog.token));
+            (c.accent.alpha(30), NEON_PRESS, c.text, msg)
+        } else if capturing && let Some(stick_name) = wait_center {
+            let msg = format!("Release {stick_name} to center...  |  {note}");
+            (LIVE_WARN.alpha(40), LIVE_WARN, LIVE_WARN, msg)
+        } else if capturing {
+            (c.accent.alpha(42), c.accent, c.accent, note.clone())
+        } else {
+            (c.raised, c.raised, c.text, note.clone())
+        };
+        canvas.rounded(nr, 7.0 * u, bg);
+        if capturing && let Some(prog) = analog_prog {
+            let max_w = (nr.w - 84.0 * u).max(1.0);
+            let fill_w = (max_w * prog.progress).max(6.0 * u);
+            canvas.rounded(Rect::new(nr.x, nr.y, fill_w, nr.h), 7.0 * u, NEON_PRESS.alpha(95));
+        }
+        if capturing {
+            canvas.outline(nr, 7.0 * u, 1.5 * u, border);
+        }
+        let fit = text.fit(
+            &banner_txt,
+            13.0 * u,
+            Face::Bold,
+            nr.w - (if capturing { 96.0 } else { 20.0 }) * u,
+        );
+        text.draw(
+            canvas,
+            (nr.x + 12.0 * u, nr.y + nr.h * 0.67),
+            &fit,
+            13.0 * u,
+            Face::Bold,
+            txt_col,
+        );
+        if capturing {
+            let cancel = Rect::new(nr.x + nr.w - 76.0 * u, nr.y + 4.0 * u, 68.0 * u, nh - 8.0 * u);
+            canvas.rounded(cancel, 5.0 * u, c.panel);
+            text.draw_centred(
+                canvas,
+                (cancel.x + cancel.w / 2.0, cancel.y + cancel.h * 0.68),
+                "Cancel",
+                12.0 * u,
+                Face::Bold,
+                c.text,
+            );
+            hits.push((cancel, CtrlHit::CancelCapture));
+        }
+        y += nh + 8.0 * u;
+    }
+
+    let port = PortConfig::for_port(0);
+    let live_pad = live_pads.first();
+    let body = Rect::new(area.x, y, area.w, (area.y + area.h - y).max(160.0 * u));
+    match editor.mode {
+        ControlUiMode::Gui => {
+            draw_gui_mode(canvas, text, theme, u, body, &port, live_pad, editor, art, hits);
+        }
+        ControlUiMode::Gamepad => {
+            draw_gamepad_mode(
+                canvas, text, theme, u, body, &port, live_pad, editor, art, false, hits,
+            );
+        }
     }
 }
 
@@ -1403,5 +1604,17 @@ fn draw_hotkeys_tab(
         hits.push((pad_r, CtrlHit::CaptureHotkeyPad(act)));
 
         ay += a_row_h;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rasterizes_controller_svg_to_800x520_rgba() {
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 260"><rect x="20" y="20" width="360" height="220" rx="20" fill="#2b2f36"/><circle cx="300" cy="130" r="24" fill="#d93838"/></svg>"##;
+        let img = rasterize_svg(svg, 800, 520).expect("rasterized svg");
+        assert!((img.shape() - (800.0 / 520.0)).abs() < 0.01);
     }
 }

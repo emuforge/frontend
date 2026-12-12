@@ -178,9 +178,15 @@ pub fn match_system_folder(dir_name: &str) -> Option<&'static str> {
         // Original Xbox
         "xbox" | "ogxbox" | "microsoft xbox" => "xbox",
 
-        // Future / libretro emuforge cores (standard ES-DE + No-Intro names)
-        "gb" | "gameboy" | "game boy" | "nintendo game boy" => "gb",
-        "gbc" | "gameboycolor" | "game boy color" | "nintendo game boy color" => "gbc",
+        // All emuforge handheld, arcade, and classic console systems (standard ES-DE + No-Intro names)
+        "gb"
+        | "gameboy"
+        | "game boy"
+        | "nintendo game boy"
+        | "gbc"
+        | "gameboycolor"
+        | "game boy color"
+        | "nintendo game boy color" => "gb",
         "gba" | "gameboyadvance" | "game boy advance" | "nintendo game boy advance" => "gba",
         "nds" | "ds" | "nintendods" | "nintendo ds" | "nintendo nintendo ds" => "nds",
         "psx" | "ps1" | "playstation" | "sony playstation" => "psx",
@@ -192,17 +198,32 @@ pub fn match_system_folder(dir_name: &str) -> Option<&'static str> {
         | "tgcd"
         | "turbografx16"
         | "turbografx 16"
+        | "supergrafx"
         | "nec pc engine turbografx 16"
-        | "nec pc engine cd turbografx cd" => "pcengine",
+        | "nec pc engine cd turbografx cd"
+        | "nec pc engine supergrafx" => "pcengine",
         "neogeo" | "neo geo" | "snk neo geo" | "neogeocd" | "snk neo geo cd" => "neogeo",
-        "ngp" | "ngpc" | "snk neogeo pocket" | "snk neogeo pocket color" => "ngpc",
+        "ngp"
+        | "ngpc"
+        | "neogeopocket"
+        | "neogeo pocket"
+        | "snk neogeo pocket"
+        | "snk neogeo pocket color" => "ngp",
         "lynx" | "atarilynx" | "atari lynx" | "atari atari lynx" => "lynx",
-        "wonderswan" | "ws" | "bandai wonderswan" => "wonderswan",
-        "wonderswancolor" | "wsc" | "bandai wonderswan color" => "wonderswancolor",
+        "wonderswan"
+        | "ws"
+        | "bandai wonderswan"
+        | "wonderswancolor"
+        | "wsc"
+        | "bandai wonderswan color" => "wonderswan",
         "colecovision" | "coleco" | "cv" | "coleco colecovision" => "colecovision",
-        "atari2600" | "a2600" | "2600" | "atari atari 2600" => "atari2600",
+        "atari2600" | "a2600" | "2600" | "atari 2600" | "atari atari 2600" | "atari5200"
+        | "a5200" | "5200" | "atari 5200" | "atari atari 5200" | "atari7800" | "a7800" | "7800"
+        | "atari 7800" | "atari atari 7800" => "atari2600",
         "intellivision" | "intv" | "mattel intellivision" => "intellivision",
-        "odyssey2" | "o2" | "videopac" | "magnavox odyssey 2" => "odyssey2",
+        "odyssey2" | "o2" | "videopac" | "magnavox odyssey 2" | "philips videopac g7000" => {
+            "odyssey2"
+        }
         "vectrex" | "gce vectrex" => "vectrex",
         _ => return None,
     };

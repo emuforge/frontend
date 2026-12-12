@@ -1,0 +1,1031 @@
+//! **Dynamic `forge-c` core catalog, registry, and Chromium-style auto-updater.**
+//!
+//! Desktop `emuforge` links zero emulator crates at compile time. Instead:
+//! - [`CATALOG`] lists all 20 emuforge systems and their file extensions so ROM folder discovery
+//!   works immediately before any core is downloaded.
+//! - [`CoreRegistry`] loads installed `forge-c` shared libraries from `<data_dir>/cores/` (or
+//!   from the APK's `nativeLibraryDir` on Android) and hot-swaps newly downloaded builds at
+//!   runtime without restarting the app.
+//! - [`CoreUpdater`] runs automatically on boot and whenever ROM collections are detected, reading
+//!   `https://emuforge.org/hub/api/v1/manifest.json`, downloading Stable builds (falling back to
+//!   Nightly when no Stable exists yet), verifying SHA-256 checksums, and keeping installed cores
+//!   up to date. Post-download, players can switch any installed system between Stable and Nightly.
+
+use std::collections::HashMap;
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
+
+use forge_app::standalone::Waker;
+use forge_c::host::Found;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+/// Default hub manifest endpoint served by `emuforge.org`.
+pub const DEFAULT_MANIFEST_URL: &str = "https://emuforge.org/hub/api/v1/manifest.json";
+
+/// Release channel for an installed core.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Channel {
+    /// Versioned stable release (default whenever available).
+    #[default]
+    Stable,
+    /// Latest development build from `main`.
+    Nightly,
+}
+
+impl Channel {
+    /// Short display label.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Stable => "Stable",
+            Self::Nightly => "Nightly",
+        }
+    }
+
+    /// Lowercase key stored in settings/manifests.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Stable => "stable",
+            Self::Nightly => "nightly",
+        }
+    }
+
+    /// Parses `"stable"` or `"nightly"`.
+    #[must_use]
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "stable" => Some(Self::Stable),
+            "nightly" => Some(Self::Nightly),
+            _ => None,
+        }
+    }
+
+    /// Flips between Stable and Nightly.
+    #[must_use]
+    pub const fn toggle(self) -> Self {
+        match self {
+            Self::Stable => Self::Nightly,
+            Self::Nightly => Self::Stable,
+        }
+    }
+}
+
+/// Static catalog descriptor for one official emuforge system.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CatalogEntry {
+    /// Canonical folder id (matches ES-DE / `places.rs` / `forge-c` `system_id`).
+    pub folder: &'static str,
+    /// Short tab / badge label.
+    pub label: &'static str,
+    /// Full console name.
+    pub name: &'static str,
+    /// Official emuforge emulator repository & core id (`"nesemu"`, `"xbemu"`, ...).
+    pub emulator_id: &'static str,
+    /// Supported game file extensions (lowercase, without dot) for immediate ROM scanning.
+    pub extensions: &'static [&'static str],
+    /// Whether the console has a built-in screen (handheld).
+    pub own_screen: bool,
+}
+
+/// Looks up a catalog entry by its canonical folder id (`"nes"`, `"md"`, `"xbox"`, ...).
+#[must_use]
+pub fn by_folder(folder: &str) -> Option<&'static CatalogEntry> {
+    CATALOG.iter().find(|e| e.folder == folder)
+}
+
+/// Looks up a catalog entry by its emulator id (`"nesemu"`, `"xbemu"`, ...).
+#[must_use]
+pub fn by_emulator(emulator_id: &str) -> Option<&'static CatalogEntry> {
+    CATALOG.iter().find(|e| e.emulator_id == emulator_id)
+}
+
+/// Complete catalog of all 20 emuforge systems.
+pub const CATALOG: &[CatalogEntry] = &[
+    CatalogEntry {
+        folder: "nes",
+        label: "NES",
+        name: "NES / Famicom",
+        emulator_id: "nesemu",
+        extensions: &["nes", "fds", "qd", "zip"],
+        own_screen: false,
+    },
+    CatalogEntry {
+        folder: "snes",
+        label: "SNES",
+        name: "Super Nintendo",
+        emulator_id: "snesemu",
+        extensions: &["sfc", "smc", "zip"],
+        own_screen: false,
+    },
+    CatalogEntry {
+        folder: "md",
+        label: "Mega Drive",
+        name: "Mega Drive, Mega CD & 32X",
+        emulator_id: "mdemu",
+        extensions: &["md", "gen", "smd", "bin", "32x", "cue", "chd", "m3u", "zip"],
+        own_screen: false,
+    },
+    CatalogEntry {
+        folder: "n64",
+        label: "N64",
+        name: "Nintendo 64",
+        emulator_id: "n64emu",
+        extensions: &["z64", "n64", "v64", "zip"],
+        own_screen: false,
+    },
+    CatalogEntry {
+        folder: "xbox",
+        label: "Xbox",
+        name: "Xbox",
+        emulator_id: "xbemu",
+        extensions: &["iso", "xiso", "xbe"],
+        own_screen: false,
+    },
+    CatalogEntry {
+        folder: "gb",
+        label: "Game Boy",
+        name: "Game Boy & Game Boy Color",
+        emulator_id: "gbemu",
+        extensions: &["gb", "gbc", "sgb", "zip"],
+        own_screen: true,
+    },
+    CatalogEntry {
+        folder: "gba",
+        label: "GBA",
+        name: "Game Boy Advance",
+        emulator_id: "gbaemu",
+        extensions: &["gba", "zip"],
+        own_screen: true,
+    },
+    CatalogEntry {
+        folder: "nds",
+        label: "Nintendo DS",
+        name: "Nintendo DS",
+        emulator_id: "dsemu",
+        extensions: &["nds", "zip"],
+        own_screen: true,
+    },
+    CatalogEntry {
+        folder: "sms",
+        label: "Master System",
+        name: "Master System & Game Gear",
+        emulator_id: "msemu",
+        extensions: &["sms", "gg", "zip"],
+        own_screen: false,
+    },
+    CatalogEntry {
+        folder: "sg1000",
+        label: "SG-1000",
+        name: "SG-1000 & SC-3000",
+        emulator_id: "sgemu",
+        extensions: &["sg", "sc", "zip"],
+        own_screen: false,
+    },
+    CatalogEntry {
+        folder: "pcengine",
+        label: "PC Engine",
+        name: "PC Engine / TurboGrafx-16",
+        emulator_id: "pcemu",
+        extensions: &["pce", "sgx", "cue", "chd", "m3u", "zip"],
+        own_screen: false,
+    },
+    CatalogEntry {
+        folder: "neogeo",
+        label: "Neo Geo",
+        name: "Neo Geo AES / MVS / CD",
+        emulator_id: "ngemu",
+        extensions: &["neo", "cue", "chd", "zip"],
+        own_screen: false,
+    },
+    CatalogEntry {
+        folder: "ngp",
+        label: "Neo Geo Pocket",
+        name: "Neo Geo Pocket & Color",
+        emulator_id: "ngpemu",
+        extensions: &["ngp", "ngc", "npc", "zip"],
+        own_screen: true,
+    },
+    CatalogEntry {
+        folder: "wonderswan",
+        label: "WonderSwan",
+        name: "WonderSwan & Color",
+        emulator_id: "wsemu",
+        extensions: &["ws", "wsc", "zip"],
+        own_screen: true,
+    },
+    CatalogEntry {
+        folder: "lynx",
+        label: "Atari Lynx",
+        name: "Atari Lynx",
+        emulator_id: "lynxemu",
+        extensions: &["lnx", "lyx", "o", "zip"],
+        own_screen: true,
+    },
+    CatalogEntry {
+        folder: "atari2600",
+        label: "Atari",
+        name: "Atari 2600 / 5200 / 7800",
+        emulator_id: "at00emu",
+        extensions: &["a26", "a52", "a78", "bin", "rom", "zip"],
+        own_screen: false,
+    },
+    CatalogEntry {
+        folder: "colecovision",
+        label: "ColecoVision",
+        name: "ColecoVision",
+        emulator_id: "cvemu",
+        extensions: &["col", "rom", "bin", "zip"],
+        own_screen: false,
+    },
+    CatalogEntry {
+        folder: "intellivision",
+        label: "Intellivision",
+        name: "Intellivision",
+        emulator_id: "ivemu",
+        extensions: &["int", "bin", "rom", "zip"],
+        own_screen: false,
+    },
+    CatalogEntry {
+        folder: "odyssey2",
+        label: "Odyssey 2",
+        name: "Odyssey 2 / Videopac",
+        emulator_id: "odemu",
+        extensions: &["bin", "rom", "zip"],
+        own_screen: false,
+    },
+    CatalogEntry {
+        folder: "vectrex",
+        label: "Vectrex",
+        name: "Vectrex",
+        emulator_id: "vexemu",
+        extensions: &["vec", "bin", "gam", "zip"],
+        own_screen: true,
+    },
+];
+
+/// Looks up a catalog entry by canonical system folder id.
+#[must_use]
+pub fn catalog_by_folder(folder: &str) -> Option<&'static CatalogEntry> {
+    CATALOG.iter().find(|e| e.folder == folder)
+}
+
+/// Looks up a catalog entry by official emulator id (`"nesemu"`, `"xbemu"`, ...).
+#[must_use]
+pub fn catalog_by_emulator(emulator_id: &str) -> Option<&'static CatalogEntry> {
+    CATALOG.iter().find(|e| e.emulator_id == emulator_id)
+}
+
+/// Metadata written alongside an installed dynamic core (`<data_dir>/cores/<id>/installed.json`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstalledMeta {
+    /// Emulator id (`"nesemu"`).
+    pub emulator: String,
+    /// Active release channel (`stable` or `nightly`).
+    pub channel: Channel,
+    /// Installed release tag or commit (`"0.0.1"`, `"abc1234"`).
+    pub tag: String,
+    /// Release date (`YYYY-MM-DD`).
+    pub date: String,
+    /// Lowercase SHA-256 hex of the downloaded archive, if verified.
+    #[serde(default)]
+    pub sha256: Option<String>,
+    /// Extracted shared library filename inside `<data_dir>/cores/<id>/`.
+    pub library: String,
+}
+
+/// Live runtime state of one official emulator core (installed vs downloading vs up to date).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CoreState {
+    /// Installed metadata, if present on disk.
+    pub installed: Option<InstalledMeta>,
+    /// Latest available stable tag from the hub manifest, if any.
+    pub latest_stable: Option<String>,
+    /// Latest available nightly tag from the hub manifest, if any.
+    pub latest_nightly: Option<String>,
+    /// Whether the installed build matches the latest tag on its active channel.
+    pub up_to_date: bool,
+    /// Whether this core is currently downloading / updating.
+    pub updating: bool,
+    /// Last error message for this core, if an update failed.
+    pub error: Option<String>,
+}
+
+/// Overall Chromium-style update status shown in the UI header & Settings -> Cores.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum UpdatePhase {
+    /// No update check has run yet.
+    #[default]
+    Idle,
+    /// Checking `emuforge.org/hub/api/v1/manifest.json`.
+    Checking,
+    /// Downloading and installing cores for detected systems.
+    Updating {
+        /// Core currently being downloaded.
+        current: String,
+        /// Number of cores completed so far in this pass.
+        done: usize,
+        /// Total cores queued in this pass.
+        total: usize,
+    },
+    /// Every needed core is installed and current (green checkmark).
+    UpToDate {
+        /// Count of installed & verified cores.
+        count: usize,
+    },
+    /// Offline or manifest unreachable; already-installed cores continue working.
+    Offline(String),
+}
+
+/// Snapshot of the updater's overall status and per-emulator states.
+#[derive(Clone, Debug, Default)]
+pub struct UpdateSnapshot {
+    /// Overall phase.
+    pub phase: UpdatePhase,
+    /// Per-emulator state keyed by `emulator_id`.
+    pub cores: HashMap<String, CoreState>,
+}
+
+// --- Process-wide dynamic `forge-c` core registry ---
+
+static REGISTRY: OnceLock<RwLock<HashMap<String, &'static Found>>> = OnceLock::new();
+
+fn registry() -> &'static RwLock<HashMap<String, &'static Found>> {
+    REGISTRY.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+/// Returns the loaded `forge-c` core for `emulator_id`, if installed and probed.
+#[must_use]
+pub fn loaded(emulator_id: &str) -> Option<&'static Found> {
+    registry().read().unwrap_or_else(PoisonError::into_inner).get(emulator_id).copied()
+}
+
+/// Lists all currently loaded `forge-c` cores.
+#[must_use]
+pub fn all_loaded() -> Vec<&'static Found> {
+    let guard = registry().read().unwrap_or_else(PoisonError::into_inner);
+    let mut out: Vec<&'static Found> = guard.values().copied().collect();
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
+}
+
+/// Registers (or hot-swaps) a probed `forge-c` core into the global registry.
+pub fn register(found: Found) -> &'static Found {
+    let name = found.name.clone();
+    let leaked: &'static Found = Box::leak(Box::new(found));
+    registry().write().unwrap_or_else(PoisonError::into_inner).insert(name, leaked);
+    leaked
+}
+
+/// Folder where dynamic cores live inside `data_dir`.
+#[must_use]
+pub fn cores_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join("cores")
+}
+
+/// Loads all already-installed `forge-c` cores from `<data_dir>/cores/` (and optional extra
+/// directories such as a local dev build dir or Android's `nativeLibraryDir`).
+pub fn load_installed(data_dir: &Path) -> usize {
+    let mut count = 0;
+    let dir = cores_dir(data_dir);
+    for found in Found::find(&dir) {
+        log::info!(
+            target: "core",
+            "loaded forge-c core {} {} ({})",
+            found.name,
+            found.version,
+            found.library.display()
+        );
+        register(found);
+        count += 1;
+    }
+    // Optional developer override directory (`EMUFORGE_CORES_DIR`) for local core testing.
+    if let Ok(extra) = std::env::var("EMUFORGE_CORES_DIR") {
+        for part in std::env::split_paths(&extra) {
+            for found in Found::find(&part) {
+                log::info!(
+                    target: "core",
+                    "loaded forge-c core {} {} from EMUFORGE_CORES_DIR ({})",
+                    found.name,
+                    found.version,
+                    found.library.display()
+                );
+                register(found);
+                count += 1;
+            }
+        }
+    }
+    #[cfg(target_os = "android")]
+    {
+        // On Android, pre-built arm64-v8a cores are bundled directly in the APK's nativeLibraryDir.
+        for entry in CATALOG {
+            for candidate in [
+                format!("lib{}_libretro_android.so", entry.emulator_id),
+                format!("lib{}_core.so", entry.emulator_id),
+            ] {
+                if let Ok(found) = Found::probe(Path::new(&candidate)) {
+                    log::info!(target: "core", "loaded bundled Android core {}", found.name);
+                    register(found);
+                    count += 1;
+                    break;
+                }
+            }
+        }
+    }
+    count
+}
+
+/// Reads `installed.json` for `emulator_id` if present on disk.
+#[must_use]
+pub fn read_installed_meta(data_dir: &Path, emulator_id: &str) -> Option<InstalledMeta> {
+    let path = cores_dir(data_dir).join(emulator_id).join("installed.json");
+    let text = std::fs::read_to_string(path).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+// --- Hub manifest schema ---
+
+/// Top-level hub release manifest (`https://emuforge.org/hub/api/v1/manifest.json`).
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Manifest {
+    /// Schema version (currently `1`).
+    #[serde(default)]
+    pub schema: u32,
+    /// UTC timestamp when the hub generated the manifest.
+    #[serde(default)]
+    pub generated: String,
+    /// All emulators published on emuforge.
+    #[serde(default)]
+    pub emulators: Vec<ManifestEmulator>,
+}
+
+/// One emulator entry inside [`Manifest`].
+#[derive(Clone, Debug, Deserialize)]
+pub struct ManifestEmulator {
+    /// Emulator id (`"nesemu"`).
+    pub id: String,
+    /// System slug.
+    #[serde(default)]
+    pub system: String,
+    /// Channels (`stable`, `nightly`).
+    #[serde(default)]
+    pub channels: ManifestChannels,
+}
+
+/// Stable and Nightly channels of one emulator.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct ManifestChannels {
+    /// Latest versioned release, or `None`.
+    pub stable: Option<ManifestRelease>,
+    /// Latest passing development pre-release, or `None`.
+    pub nightly: Option<ManifestRelease>,
+}
+
+/// One release channel snapshot.
+#[derive(Clone, Debug, Deserialize)]
+pub struct ManifestRelease {
+    /// Release tag (`"0.0.1"` or 7-char commit).
+    pub tag: String,
+    /// Release date (`YYYY-MM-DD`).
+    #[serde(default)]
+    pub date: String,
+    /// Downloadable assets.
+    #[serde(default)]
+    pub assets: Vec<ManifestAsset>,
+}
+
+/// One downloadable file in a release.
+#[derive(Clone, Debug, Deserialize)]
+pub struct ManifestAsset {
+    /// Filename.
+    pub file: String,
+    /// HTTPS download URL.
+    pub url: String,
+    /// Asset kind (`"core"`, `"standalone"`, `"wasm"`, `"frontend"`).
+    #[serde(default)]
+    pub kind: String,
+    /// Supported capabilities (`"emuforge-c"`, `"libretro"`, ...).
+    #[serde(default)]
+    pub capabilities: Vec<String>,
+    /// Platform key (`"linux-x86_64"`, `"macos-universal"`, `"windows-x86_64"`, ...).
+    #[serde(default)]
+    pub platform: String,
+    /// Lowercase SHA-256 hex digest, when available.
+    #[serde(default)]
+    pub sha256: Option<String>,
+}
+
+/// Platform preference list for the current host OS and CPU architecture.
+#[must_use]
+pub fn current_platforms() -> &'static [&'static str] {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        &["linux-x86_64"]
+    }
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    {
+        &["linux-arm64"]
+    }
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        &["macos-arm64", "macos-universal"]
+    }
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    {
+        &["macos-x86_64", "macos-universal"]
+    }
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    {
+        &["windows-x86_64"]
+    }
+    #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
+    {
+        &["windows-arm64", "windows-x86_64"]
+    }
+    #[cfg(target_os = "android")]
+    {
+        &["android-arm64"]
+    }
+    #[cfg(not(any(
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "aarch64"),
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(target_os = "macos", target_arch = "x86_64"),
+        all(target_os = "windows", target_arch = "x86_64"),
+        all(target_os = "windows", target_arch = "aarch64"),
+        target_os = "android",
+    )))]
+    {
+        &[]
+    }
+}
+
+/// Picks the best `forge-c` core asset for `platforms` from `release`.
+#[must_use]
+pub fn pick_core_asset<'a>(
+    release: &'a ManifestRelease,
+    platforms: &[&str],
+) -> Option<&'a ManifestAsset> {
+    for &plat in platforms {
+        if let Some(asset) = release.assets.iter().find(|a| {
+            a.platform == plat
+                && a.kind == "core"
+                && a.capabilities.iter().any(|c| c == "emuforge-c")
+        }) {
+            return Some(asset);
+        }
+    }
+    None
+}
+
+/// Chooses the effective channel and release for an emulator:
+/// - Honors `preferred` (Stable by default).
+/// - Falls back from Stable to Nightly automatically when no Stable release exists yet.
+#[must_use]
+pub fn resolve_channel<'a>(
+    channels: &'a ManifestChannels,
+    preferred: Channel,
+    platforms: &[&str],
+) -> Option<(Channel, &'a ManifestRelease, &'a ManifestAsset)> {
+    let try_ch = |ch: Channel| -> Option<(Channel, &'a ManifestRelease, &'a ManifestAsset)> {
+        let rel = match ch {
+            Channel::Stable => channels.stable.as_ref()?,
+            Channel::Nightly => channels.nightly.as_ref()?,
+        };
+        let asset = pick_core_asset(rel, platforms)?;
+        Some((ch, rel, asset))
+    };
+    match preferred {
+        Channel::Stable => try_ch(Channel::Stable).or_else(|| try_ch(Channel::Nightly)),
+        Channel::Nightly => try_ch(Channel::Nightly).or_else(|| try_ch(Channel::Stable)),
+    }
+}
+
+/// Background worker implementing Chromium-style automatic core downloads and updates.
+pub struct CoreUpdater {
+    data_dir: PathBuf,
+    state: Arc<Mutex<UpdateSnapshot>>,
+    waker: Arc<Mutex<Option<Waker>>>,
+    manifest_url: String,
+}
+
+impl CoreUpdater {
+    /// Creates an updater for `data_dir` and seeds initial state from installed `installed.json` files.
+    #[must_use]
+    pub fn new(data_dir: PathBuf) -> Self {
+        let mut cores = HashMap::new();
+        let mut installed_count = 0;
+        for entry in CATALOG {
+            let installed = read_installed_meta(&data_dir, entry.emulator_id);
+            let has_loaded = loaded(entry.emulator_id).is_some();
+            if installed.is_some() || has_loaded {
+                installed_count += 1;
+            }
+            cores.insert(
+                entry.emulator_id.to_owned(),
+                CoreState { installed, up_to_date: has_loaded, ..CoreState::default() },
+            );
+        }
+        let phase = if installed_count > 0 {
+            UpdatePhase::UpToDate { count: installed_count }
+        } else {
+            UpdatePhase::Idle
+        };
+        let manifest_url = std::env::var("EMUFORGE_MANIFEST_URL")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| DEFAULT_MANIFEST_URL.to_owned());
+        Self {
+            data_dir,
+            state: Arc::new(Mutex::new(UpdateSnapshot { phase, cores })),
+            waker: Arc::new(Mutex::new(None)),
+            manifest_url,
+        }
+    }
+
+    /// Attaches the UI waker so background progress refreshes the screen smoothly.
+    pub fn set_waker(&self, waker: Waker) {
+        *self.waker.lock().unwrap_or_else(PoisonError::into_inner) = Some(waker);
+    }
+
+    /// Current update snapshot for rendering progress indicators and checkmarks.
+    #[must_use]
+    pub fn snapshot(&self) -> UpdateSnapshot {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// Triggers an automatic background sync for `needed_emulators` (detected ROM collections +
+    /// already installed cores), honoring saved per-core channel preferences (`Stable` default).
+    pub fn sync_async(
+        &self,
+        needed_emulators: Vec<String>,
+        channel_overrides: HashMap<String, Channel>,
+    ) {
+        #[cfg(target_os = "android")]
+        {
+            let _ = (needed_emulators, channel_overrides);
+            return;
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let data_dir = self.data_dir.clone();
+            let state = Arc::clone(&self.state);
+            let waker = Arc::clone(&self.waker);
+            let url = self.manifest_url.clone();
+            std::thread::spawn(move || {
+                run_sync(&data_dir, &url, &state, &waker, needed_emulators, channel_overrides);
+            });
+        }
+    }
+
+    /// Switches an already-installed emulator to `channel` (`Stable` or `Nightly`) and immediately
+    /// fetches & hot-swaps that build in the background.
+    pub fn switch_channel_async(&self, emulator_id: String, channel: Channel) {
+        let mut overrides = HashMap::new();
+        overrides.insert(emulator_id.clone(), channel);
+        self.sync_async(vec![emulator_id], overrides);
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn wake(waker: &Arc<Mutex<Option<Waker>>>) {
+    if let Some(w) = waker.lock().unwrap_or_else(PoisonError::into_inner).as_ref() {
+        w.wake();
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn run_sync(
+    data_dir: &Path,
+    manifest_url: &str,
+    state: &Arc<Mutex<UpdateSnapshot>>,
+    waker: &Arc<Mutex<Option<Waker>>>,
+    mut targets: Vec<String>,
+    channel_overrides: HashMap<String, Channel>,
+) {
+    // Always keep already-installed cores up to date on boot (Chromium style).
+    for entry in CATALOG {
+        let id = entry.emulator_id;
+        if (read_installed_meta(data_dir, id).is_some() || loaded(id).is_some())
+            && !targets.iter().any(|t| t == id)
+        {
+            targets.push(id.to_owned());
+        }
+    }
+    targets.sort();
+    targets.dedup();
+    if targets.is_empty() {
+        return;
+    }
+
+    {
+        let mut snap = state.lock().unwrap_or_else(PoisonError::into_inner);
+        snap.phase = UpdatePhase::Checking;
+    }
+    wake(waker);
+
+    let manifest = match fetch_manifest(manifest_url) {
+        Ok(m) => m,
+        Err(why) => {
+            log::warn!(target: "core", "manifest check failed: {why}");
+            let mut snap = state.lock().unwrap_or_else(PoisonError::into_inner);
+            snap.phase = UpdatePhase::Offline(why);
+            wake(waker);
+            return;
+        }
+    };
+
+    let platforms = current_platforms();
+    // Record latest tags in snapshot and compute which cores actually need downloading.
+    let mut work: Vec<(String, Channel, ManifestRelease, ManifestAsset)> = Vec::new();
+    {
+        let mut snap = state.lock().unwrap_or_else(PoisonError::into_inner);
+        for emu in &manifest.emulators {
+            let entry = snap.cores.entry(emu.id.clone()).or_default();
+            entry.latest_stable = emu.channels.stable.as_ref().map(|r| r.tag.clone());
+            entry.latest_nightly = emu.channels.nightly.as_ref().map(|r| r.tag.clone());
+            entry.error = None;
+            if !targets.iter().any(|t| t == &emu.id) {
+                continue;
+            }
+            let installed = read_installed_meta(data_dir, &emu.id);
+            let preferred = channel_overrides
+                .get(&emu.id)
+                .copied()
+                .or_else(|| installed.as_ref().map(|m| m.channel))
+                .unwrap_or(Channel::Stable);
+            let Some((resolved_ch, rel, asset)) =
+                resolve_channel(&emu.channels, preferred, platforms)
+            else {
+                continue;
+            };
+            let is_current = loaded(&emu.id).is_some()
+                && installed.as_ref().is_some_and(|m| {
+                    m.channel == resolved_ch
+                        && m.tag == rel.tag
+                        && (asset.sha256.is_none() || m.sha256 == asset.sha256)
+                });
+            if is_current {
+                entry.up_to_date = true;
+                entry.installed = installed;
+            } else {
+                entry.up_to_date = false;
+                entry.updating = true;
+                work.push((emu.id.clone(), resolved_ch, rel.clone(), asset.clone()));
+            }
+        }
+    }
+    wake(waker);
+
+    let total = work.len();
+    for (idx, (id, channel, release, asset)) in work.into_iter().enumerate() {
+        {
+            let mut snap = state.lock().unwrap_or_else(PoisonError::into_inner);
+            snap.phase = UpdatePhase::Updating { current: id.clone(), done: idx, total };
+        }
+        wake(waker);
+
+        let result = download_and_install(data_dir, &id, channel, &release, &asset);
+        {
+            let mut snap = state.lock().unwrap_or_else(PoisonError::into_inner);
+            let entry = snap.cores.entry(id.clone()).or_default();
+            entry.updating = false;
+            match result {
+                Ok(meta) => {
+                    entry.installed = Some(meta);
+                    entry.up_to_date = true;
+                    entry.error = None;
+                }
+                Err(why) => {
+                    log::warn!(target: "core", "failed to update {id}: {why}");
+                    entry.error = Some(why);
+                }
+            }
+        }
+        wake(waker);
+    }
+
+    let installed_count = all_loaded().len();
+    {
+        let mut snap = state.lock().unwrap_or_else(PoisonError::into_inner);
+        snap.phase = UpdatePhase::UpToDate { count: installed_count };
+    }
+    wake(waker);
+}
+
+#[cfg(not(target_os = "android"))]
+fn fetch_manifest(url: &str) -> Result<Manifest, String> {
+    let agent = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(15)))
+        .build()
+        .new_agent();
+    let mut resp = agent
+        .get(url)
+        .header("User-Agent", "emuforge-frontend/0.1")
+        .call()
+        .map_err(|e| format!("GET {url}: {e}"))?;
+    let body = resp.body_mut().read_to_string().map_err(|e| e.to_string())?;
+    serde_json::from_str(&body).map_err(|e| format!("invalid manifest JSON: {e}"))
+}
+
+#[cfg(not(target_os = "android"))]
+fn download_and_install(
+    data_dir: &Path,
+    emulator_id: &str,
+    channel: Channel,
+    release: &ManifestRelease,
+    asset: &ManifestAsset,
+) -> Result<InstalledMeta, String> {
+    log::info!(
+        target: "core",
+        "downloading {} ({} {}) from {}",
+        emulator_id,
+        channel.as_str(),
+        release.tag,
+        asset.url
+    );
+    let agent = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(120)))
+        .build()
+        .new_agent();
+    let mut resp = agent
+        .get(&asset.url)
+        .header("User-Agent", "emuforge-frontend/0.1")
+        .call()
+        .map_err(|e| format!("download failed: {e}"))?;
+    let bytes = resp
+        .body_mut()
+        .with_config()
+        .limit(128 * 1024 * 1024)
+        .read_to_vec()
+        .map_err(|e| format!("read failed: {e}"))?;
+
+    let actual_sha = sha256_hex(&bytes);
+    if let Some(expected) = &asset.sha256
+        && !expected.eq_ignore_ascii_case(&actual_sha)
+    {
+        return Err(format!(
+            "SHA-256 mismatch for {} (expected {expected}, got {actual_sha})",
+            asset.file
+        ));
+    }
+
+    let archive = forge_zip::Archive::open(&bytes)
+        .map_err(|e| format!("invalid zip archive {}: {e}", asset.file))?;
+    let ext = std::env::consts::DLL_EXTENSION;
+    let entry_name = archive
+        .entries()
+        .iter()
+        .find(|e| Path::new(e.name()).extension().is_some_and(|x| x.eq_ignore_ascii_case(ext)))
+        .map(|e| e.name().to_owned())
+        .ok_or_else(|| format!("no .{ext} core library found inside {}", asset.file))?;
+    let lib_bytes = archive
+        .read_by_name(&entry_name, 256 << 20)
+        .map_err(|e| format!("failed to extract {entry_name}: {e}"))?;
+
+    let dir = cores_dir(data_dir).join(emulator_id);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let lib_name =
+        format!("{emulator_id}_{}_{}.{ext}", channel.as_str(), sanitize_tag(&release.tag));
+    let tmp_path = dir.join(format!("{lib_name}.tmp"));
+    let final_path = dir.join(&lib_name);
+    std::fs::write(&tmp_path, &lib_bytes).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp_path, &final_path).map_err(|e| e.to_string())?;
+
+    // Probe the freshly extracted library to guarantee it is valid `forge-c` before activating it.
+    let found = Found::probe(&final_path)?;
+    register(found);
+
+    // Clean up older versioned library files for this core when possible (Windows may keep active
+    // DLLs locked until restart, which is safely ignored).
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for old in entries.flatten() {
+            let p = old.path();
+            if p != final_path && p.extension().is_some_and(|x| x.eq_ignore_ascii_case(ext)) {
+                let _ = std::fs::remove_file(p);
+            }
+        }
+    }
+
+    let meta = InstalledMeta {
+        emulator: emulator_id.to_owned(),
+        channel,
+        tag: release.tag.clone(),
+        date: release.date.clone(),
+        sha256: Some(actual_sha),
+        library: lib_name,
+    };
+    let meta_json = serde_json::to_string_pretty(&meta).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join("installed.json"), meta_json).map_err(|e| e.to_string())?;
+    log::info!(
+        target: "core",
+        "installed {} ({} {})",
+        emulator_id,
+        channel.as_str(),
+        release.tag
+    );
+    Ok(meta)
+}
+
+fn sanitize_tag(tag: &str) -> String {
+    tag.chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '_' })
+        .collect()
+}
+
+/// Lowercase SHA-256 hex digest of `bytes`.
+#[must_use]
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    digest.iter().fold(String::with_capacity(64), |mut out, b| {
+        let _ = write!(out, "{b:02x}");
+        out
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn catalog_covers_all_twenty_emuforge_systems_uniquely() {
+        assert_eq!(CATALOG.len(), 20);
+        let mut folders = std::collections::HashSet::new();
+        let mut emus = std::collections::HashSet::new();
+        for entry in CATALOG {
+            assert!(folders.insert(entry.folder), "duplicate folder {}", entry.folder);
+            assert!(emus.insert(entry.emulator_id), "duplicate emulator {}", entry.emulator_id);
+            assert!(!entry.extensions.is_empty());
+        }
+    }
+
+    #[test]
+    fn resolve_channel_prefers_stable_and_falls_back_to_nightly() {
+        let json = serde_json::json!({
+            "stable": null,
+            "nightly": {
+                "tag": "abc1234",
+                "date": "2026-12-12",
+                "assets": [
+                    {
+                        "file": "nesemu-abc1234-x86_64-linux-libretro.zip",
+                        "url": "https://example.invalid/nes.zip",
+                        "kind": "core",
+                        "capabilities": ["emuforge-c", "libretro"],
+                        "platform": "linux-x86_64",
+                        "sha256": "deadbeef"
+                    }
+                ]
+            }
+        });
+        let channels: ManifestChannels = serde_json::from_value(json).unwrap();
+        let (ch, rel, asset) =
+            resolve_channel(&channels, Channel::Stable, &["linux-x86_64"]).unwrap();
+        assert_eq!(ch, Channel::Nightly);
+        assert_eq!(rel.tag, "abc1234");
+        assert_eq!(asset.file, "nesemu-abc1234-x86_64-linux-libretro.zip");
+    }
+
+    #[test]
+    fn resolve_channel_uses_stable_when_present() {
+        let json = serde_json::json!({
+            "stable": {
+                "tag": "0.0.1",
+                "date": "2026-12-12",
+                "assets": [
+                    {
+                        "file": "xbemu-0.0.1-x86_64-linux-core.zip",
+                        "url": "https://example.invalid/xb-stable.zip",
+                        "kind": "core",
+                        "capabilities": ["emuforge-c"],
+                        "platform": "linux-x86_64"
+                    }
+                ]
+            },
+            "nightly": {
+                "tag": "def5678",
+                "date": "2026-12-12",
+                "assets": [
+                    {
+                        "file": "xbemu-def5678-x86_64-linux-core.zip",
+                        "url": "https://example.invalid/xb-nightly.zip",
+                        "kind": "core",
+                        "capabilities": ["emuforge-c"],
+                        "platform": "linux-x86_64"
+                    }
+                ]
+            }
+        });
+        let channels: ManifestChannels = serde_json::from_value(json).unwrap();
+        let (ch, rel, _) = resolve_channel(&channels, Channel::Stable, &["linux-x86_64"]).unwrap();
+        assert_eq!(ch, Channel::Stable);
+        assert_eq!(rel.tag, "0.0.1");
+        let (ch2, rel2, _) =
+            resolve_channel(&channels, Channel::Nightly, &["linux-x86_64"]).unwrap();
+        assert_eq!(ch2, Channel::Nightly);
+        assert_eq!(rel2.tag, "def5678");
+    }
+}
