@@ -20,7 +20,7 @@ permissions:
 
 env:
   CARGO_NET_RETRY: 10
-  FORGE_REV: 110799e6e9c6a8b05a1ca07a2208221e03e758e3
+  FORGE_REV: 0e02f7282b2703a35189bf5a229d23d7a3c4223b
 
 jobs:
   label:
@@ -91,7 +91,7 @@ jobs:
   macos-package:
     name: macOS / universal
     needs: label
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

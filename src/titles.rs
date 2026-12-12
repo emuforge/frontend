@@ -24,10 +24,10 @@ pub struct Title {
 
 /// Each system's list, by the system's folder.
 const LISTS: [(&str, &str); 4] = [
-    ("nes", include_str!("../../nesemu/apps/nesemu-lab/games.tsv")),
-    ("snes", include_str!("../../snesemu/apps/snesemu-lab/games.tsv")),
-    ("md", include_str!("../../mdemu/apps/mdemu-lab/games.tsv")),
-    ("n64", include_str!("../../n64emu/apps/n64emu-lab/games.tsv")),
+    ("nes", include_str!("../assets/titles/nes.tsv")),
+    ("snes", include_str!("../assets/titles/snes.tsv")),
+    ("md", include_str!("../assets/titles/md.tsv")),
+    ("n64", include_str!("../assets/titles/n64.tsv")),
 ];
 
 type Lists = HashMap<&'static str, HashMap<&'static str, Title>>;
