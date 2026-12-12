@@ -37,6 +37,8 @@ pub struct Front {
     last_input: InputSource,
     updater: crate::cores::CoreUpdater,
     last_loaded_cores: usize,
+    restart_required: Vec<String>,
+    wants_quit_for_restart: bool,
 }
 
 impl Front {
@@ -68,6 +70,15 @@ impl Front {
             last_input: InputSource::MouseKeyboard,
             updater,
             last_loaded_cores,
+            restart_required: Vec::new(),
+            wants_quit_for_restart: false,
+        }
+    }
+
+    fn note_restart_required(&mut self, setting: impl Into<String>) {
+        let name = setting.into();
+        if !self.restart_required.contains(&name) {
+            self.restart_required.push(name);
         }
     }
 
@@ -118,6 +129,7 @@ impl Front {
             regvault_limit,
             core_snapshot,
             pending_reports,
+            restart_required: self.restart_required.clone(),
         }
     }
 
@@ -192,9 +204,43 @@ impl Front {
                 let next = self.settings.channel_for(&emu_id).toggle();
                 self.settings.core_channels.insert(emu_id.clone(), next);
                 self.updater.switch_channel_async(emu_id.clone(), next);
+                self.note_restart_required(format!("{emu_id} channel ({})", next.label()));
+                let facts = self.facts();
                 if let Some(setup) = &mut self.setup {
-                    setup.said = Some(format!("Switching {emu_id} to {} channel...", next.label()));
+                    setup.facts = facts;
+                    setup.said = Some(format!(
+                        "Switching {emu_id} to {} channel (restart recommended)...",
+                        next.label()
+                    ));
                 }
+            }
+            Effect::RestoreGeneralDefaults => {
+                self.home.set_layout(self.settings.view);
+                self.home.set_scheme(self.settings.scheme);
+                self.home.set_regions(self.settings.regions.clone());
+                self.home.set_online(self.settings.online);
+                self.home.set_provider(self.settings.provider);
+                self.home.is_fullscreen = self.settings.fullscreen;
+                self.fullscreen = Some(self.settings.fullscreen);
+                self.trigger_core_sync();
+            }
+            Effect::RestoreGamepadDefaults => {
+                self.home.ports = self.settings.port_tunings();
+            }
+            Effect::RestartApp => {
+                self.keep();
+                #[cfg(not(target_os = "android"))]
+                if let Ok(exe) = std::env::current_exe() {
+                    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+                    if let Err(e) = std::process::Command::new(exe).args(args).spawn() {
+                        if let Some(setup) = &mut self.setup {
+                            setup.said = Some(format!("Could not relaunch automatically: {e}"));
+                        }
+                        return;
+                    }
+                }
+                self.wants_quit_for_restart = true;
+                return;
             }
             Effect::CheckCoreUpdates => {
                 self.trigger_core_sync();
@@ -386,13 +432,22 @@ impl View for Front {
             Hit::CheckCoreUpdates => Effect::CheckCoreUpdates,
             Hit::FilePendingReport(idx) => Effect::FilePendingReport(idx),
             Hit::OpenUrl(url) => Effect::OpenUrl(url.to_owned()),
+            Hit::RestartApp => Effect::RestartApp,
+            Hit::RestoreGeneralDefaults => {
+                setup.ask_restore_general_defaults();
+                Effect::None
+            }
+            Hit::RestoreGamepadDefaults => {
+                setup.ask_restore_gamepad_defaults();
+                Effect::None
+            }
         };
         if !matches!(hit, Hit::Row(_, Part::Row)) {
             self.view.follow();
         }
         self.apply(effect);
         self.changed = true;
-        Flow::Stay
+        if self.wants_quit_for_restart { Flow::Leave } else { Flow::Stay }
     }
 
     fn scroll(&mut self, by: f64) -> Flow {

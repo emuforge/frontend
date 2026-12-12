@@ -57,6 +57,8 @@ pub enum CtrlHit {
     Tuning(u8, i8),
     /// Reset active console / port defaults.
     ResetDefaults,
+    /// Restore all gamepad ports, hotkeys, and active console bindings to defaults (asks confirm).
+    RestoreAllGamepadDefaults,
     /// Hotkey top setting rows (`0..=4`).
     HotkeyMeta(usize, isize),
     /// Capture Hotkey Enable button from gamepad.
@@ -149,17 +151,17 @@ pub fn draw_scoped(
 
     let mut rx = area.x + area.w;
 
-    // Reset Defaults
-    let rst_w = 88.0 * u;
+    // Restore Defaults button on right
+    let rst_w = 128.0 * u;
     let rst_r = Rect::new(rx - rst_w, y, rst_w, bar_h);
     canvas.rounded(rst_r, 7.0 * u, c.raised);
     text.draw_centred(
         canvas,
         (rst_r.x + rst_r.w / 2.0, rst_r.y + rst_r.h * 0.65),
-        "Defaults",
+        "Restore Defaults",
         12.5 * u,
         Face::Bold,
-        c.dim,
+        c.text,
     );
     hits.push((rst_r, CtrlHit::ResetDefaults));
     rx = rst_r.x - 8.0 * u;
@@ -525,15 +527,28 @@ pub fn draw(
     let hw_col = if live_pad.is_some() { LIVE_OK } else { c.dim };
     text.draw(canvas, (bx, by), &hw_fit, 12.0 * u, Face::Regular, hw_col);
 
-    // Reset Defaults button on right
+    // Restore All Gamepad Defaults button on far right, plus active console/port Defaults next to it
+    let all_w = 148.0 * u;
+    let all_r = Rect::new(bar.x + bar.w - all_w - 6.0 * u, bar.y + 4.0 * u, all_w, bar.h - 8.0 * u);
+    canvas.rounded(all_r, 6.0 * u, c.danger.alpha(35));
+    text.draw_centred(
+        canvas,
+        (all_r.x + all_r.w / 2.0, by),
+        "Restore All Defaults",
+        12.0 * u,
+        Face::Bold,
+        c.danger,
+    );
+    hits.push((all_r, CtrlHit::RestoreAllGamepadDefaults));
+
     let rst_w = 88.0 * u;
-    let rst_r = Rect::new(bar.x + bar.w - rst_w - 6.0 * u, bar.y + 4.0 * u, rst_w, bar.h - 8.0 * u);
+    let rst_r = Rect::new(all_r.x - rst_w - 6.0 * u, bar.y + 4.0 * u, rst_w, bar.h - 8.0 * u);
     canvas.rounded(rst_r, 6.0 * u, c.raised);
     text.draw_centred(
         canvas,
         (rst_r.x + rst_r.w / 2.0, by),
-        "Defaults",
-        12.5 * u,
+        "Reset Pad",
+        12.0 * u,
         Face::Bold,
         c.dim,
     );

@@ -54,6 +54,12 @@ pub enum Hit {
     FilePendingReport(usize),
     /// About -> open a GitHub / help URL in the player's browser.
     OpenUrl(&'static str),
+    /// Restart the app now to apply settings that require a restart.
+    RestartApp,
+    /// Restore general settings to defaults (opens confirm dialog).
+    RestoreGeneralDefaults,
+    /// Restore all gamepad settings to defaults (opens confirm dialog).
+    RestoreGamepadDefaults,
 }
 
 /// Draw state and click hit-map of the Settings screen.
@@ -152,11 +158,68 @@ impl SetupView {
         if matches!(setup.page, Page::Main) {
             let side_w = (206.0 * u).min(body.w * 0.27);
             let side = Rect::new(gap, body.y + gap, side_w, body.h - gap * 2.0);
+            let mut main_top = body.y + gap;
+            let main_x = side.x + side.w + gap;
+            let main_w = (body.w - side.w - gap * 3.0).max(200.0 * u);
+
+            // Prominent "Restart Required to Apply" section whenever any restart-only setting flipped.
+            if !setup.facts.restart_required.is_empty() {
+                let warn = Rgba::hex(0xd99b26);
+                let bh = 44.0 * u;
+                let banner = Rect::new(main_x, main_top, main_w, bh);
+                canvas.rounded(banner, 10.0 * u, warn.alpha(38));
+                canvas.outline(banner, 10.0 * u, 1.5 * u, warn);
+                let btn_w = 148.0 * u;
+                let msg = format!(
+                    "Restart required to apply: {}",
+                    setup.facts.restart_required.join(", ")
+                );
+                let fit = text.fit(
+                    &msg,
+                    13.5 * u,
+                    Face::Bold,
+                    (banner.w - btn_w - 44.0 * u).max(80.0 * u),
+                );
+                text.draw(
+                    canvas,
+                    (banner.x + 12.0 * u, banner.y + banner.h * 0.64),
+                    ui::WARNING,
+                    16.0 * u,
+                    Face::Icons,
+                    warn,
+                );
+                text.draw(
+                    canvas,
+                    (banner.x + 34.0 * u, banner.y + banner.h * 0.64),
+                    &fit,
+                    13.5 * u,
+                    Face::Bold,
+                    warn,
+                );
+                let btn = Rect::new(
+                    banner.x + banner.w - btn_w - 6.0 * u,
+                    banner.y + 6.0 * u,
+                    btn_w,
+                    banner.h - 12.0 * u,
+                );
+                canvas.rounded(btn, 7.0 * u, warn);
+                text.draw_centred(
+                    canvas,
+                    (btn.x + btn.w / 2.0, btn.y + btn.h * 0.66),
+                    if setup.facts.android { "Close to Restart" } else { "Restart App Now" },
+                    12.5 * u,
+                    Face::Bold,
+                    Rgba::hex(0x0b1017),
+                );
+                self.hits.push((btn, Hit::RestartApp));
+                main_top += bh + 10.0 * u;
+            }
+
             let main = Rect::new(
-                side.x + side.w + gap,
-                body.y + gap,
-                (body.w - side.w - gap * 3.0).max(200.0 * u),
-                body.h - gap * 2.0,
+                main_x,
+                main_top,
+                main_w,
+                (body.y + body.h - gap - main_top).max(160.0 * u),
             );
             self.draw_sidebar(canvas, text, theme, u, side, setup.category, setup.sidebar_focus);
             match setup.category {
@@ -976,7 +1039,33 @@ impl SetupView {
             self.hits.push((r, Hit::OpenUrl(url)));
             bx += bw + 10.0 * u;
         }
-        y += 50.0 * u;
+        y += 46.0 * u;
+
+        // Quick Restore Defaults buttons for General Settings & Gamepad Settings
+        let mut rx = area.x + pad;
+        for (label, hit) in [
+            ("Restore General Settings to Defaults", Hit::RestoreGeneralDefaults),
+            ("Restore Gamepad Settings to Defaults", Hit::RestoreGamepadDefaults),
+        ] {
+            let bw = text.width(label, 12.5 * u, Face::Bold) + 22.0 * u;
+            if rx + bw > area.x + area.w - pad {
+                break;
+            }
+            let r = Rect::new(rx, y, bw, 32.0 * u);
+            canvas.rounded(r, 7.0 * u, c.danger.alpha(30));
+            canvas.outline(r, 7.0 * u, 1.0 * u, c.danger.alpha(110));
+            text.draw_centred(
+                canvas,
+                (r.x + r.w / 2.0, r.y + r.h * 0.66),
+                label,
+                12.5 * u,
+                Face::Bold,
+                c.danger,
+            );
+            self.hits.push((r, hit));
+            rx += bw + 10.0 * u;
+        }
+        y += 46.0 * u;
 
         // Pending compatibility & bug reports saved during gameplay
         if !setup.facts.pending_reports.is_empty() {
@@ -1267,8 +1356,8 @@ impl SetupView {
         let bw = (w - pad * 2.0 - 12.0 * u) / 2.0;
         let by = panel.y + h - 54.0 * u;
         for (i, (label, yes, bg)) in [
-            ("Keep", false, if !confirm.yes { c.accent } else { c.raised }),
-            ("Remove", true, if confirm.yes { c.danger } else { c.raised }),
+            (confirm.no_label, false, if !confirm.yes { c.accent } else { c.raised }),
+            (confirm.yes_label, true, if confirm.yes { c.danger } else { c.raised }),
         ]
         .into_iter()
         .enumerate()

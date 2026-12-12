@@ -78,6 +78,10 @@ pub enum Ask {
     Quit,
     /// Delete a save state slot.
     DeleteSlot(usize),
+    /// Restore every setting in this category back to defaults.
+    RestoreCategoryDefaults(SettingCategory),
+    /// Restore all core and app settings back to defaults.
+    RestoreAllSettings,
     /// Save compatibility/bug report for later vs file now on GitHub.
     ReportAction(ReportKind, CompatStage),
 }
@@ -89,6 +93,10 @@ impl Ask {
             Self::HardReset => "Power cycle the console?".into(),
             Self::Quit => "Quit the game?".into(),
             Self::DeleteSlot(slot) => format!("Delete save state in Slot {slot}?"),
+            Self::RestoreCategoryDefaults(cat) => {
+                format!("Restore {} settings to defaults?", cat.label())
+            }
+            Self::RestoreAllSettings => "Restore all settings to defaults?".into(),
             Self::ReportAction(ReportKind::Compatibility, stage) => {
                 format!("Update compatibility to {}?", stage.label())
             }
@@ -99,6 +107,9 @@ impl Ask {
     fn buttons(self) -> (&'static str, &'static str) {
         match self {
             Self::ReportAction(_, _) => ("Save & Keep Playing", "File Now on GitHub"),
+            Self::RestoreCategoryDefaults(_) | Self::RestoreAllSettings => {
+                ("Cancel", "Restore Defaults")
+            }
             _ => ("No", "Yes"),
         }
     }
@@ -109,6 +120,8 @@ impl Ask {
 pub enum Does {
     /// The game goes on.
     Resume,
+    /// Restart the game immediately to apply pending at-reset settings.
+    ApplyRestart,
     /// Another page opens.
     Open(Page),
     /// It asks first.
@@ -204,6 +217,8 @@ pub struct Shown {
     pub hint: String,
     /// Whether to use a lighter translucent backdrop so live video changes are visible.
     pub see_through: bool,
+    /// Names of changed settings that require a game restart to take effect.
+    pub pending_reset: Vec<String>,
 }
 
 /// Context passed from [`crate::home::Home`] when a game launches so the pause menu knows the
@@ -225,6 +240,7 @@ enum MenuHit {
     SlotMode(Page),
     SlotDelete(usize),
     Ctrl(CtrlHit),
+    ApplyRestart,
     Back,
 }
 
@@ -256,6 +272,8 @@ pub struct InGame {
     compat_rx: Option<mpsc::Receiver<CompatStage>>,
     /// Set when analog capture saves `controls.txt` during `pads()` so controls reload cleanly.
     needs_reload_controls: bool,
+    /// Setting names changed during this session that require a restart to apply.
+    pending_reset: Vec<String>,
 }
 
 impl Default for InGame {
@@ -320,6 +338,7 @@ impl InGame {
             current_compat: None,
             compat_rx: None,
             needs_reload_controls: false,
+            pending_reset: Vec::new(),
         }
     }
 
@@ -329,6 +348,7 @@ impl InGame {
         self.ctrl_editor = None;
         self.current_compat = None;
         self.compat_rx = None;
+        self.pending_reset.clear();
     }
 
     fn core_data_dir(&self, game: &dyn Control) -> PathBuf {
@@ -466,10 +486,22 @@ impl InGame {
                 let dir = self.core_data_dir(game);
                 let key = self.game_id_key(game);
                 let overrides = core_settings::read_game_overrides(&dir, &key);
-                let mut rows: Vec<Row> = core_settings::in_category(emu_name, &settings, cat)
-                    .into_iter()
-                    .map(|s| setting_row(s, overrides.contains_key(s.name)))
-                    .collect();
+                let mut rows: Vec<Row> = Vec::new();
+                if !self.pending_reset.is_empty() {
+                    rows.push(
+                        Row::new("Restart Game to Apply Settings", Does::ApplyRestart)
+                            .value("Restart now")
+                            .detail(format!(
+                                "Pending restart for: {}",
+                                self.pending_reset.join(", ")
+                            )),
+                    );
+                }
+                rows.extend(
+                    core_settings::in_category(emu_name, &settings, cat)
+                        .into_iter()
+                        .map(|s| setting_row(s, overrides.contains_key(s.name))),
+                );
                 rows.push(
                     Row::new("Save Category for This Game", Does::SaveGameOverrides)
                         .detail("Persist these values only for this game (per-game override)"),
@@ -481,6 +513,20 @@ impl InGame {
                             .detail("Revert this game back to the core's global defaults"),
                     );
                 }
+                rows.push(
+                    Row::new(
+                        format!("Restore {} to Defaults", cat.label()),
+                        Does::Ask(Ask::RestoreCategoryDefaults(cat)),
+                    )
+                    .detail("Reset settings in this category back to default values"),
+                );
+                rows.push(
+                    Row::new(
+                        "Restore All Settings to Defaults",
+                        Does::Ask(Ask::RestoreAllSettings),
+                    )
+                    .detail("Reset all core and display settings back to factory defaults"),
+                );
                 rows
             }
             Page::GameSaves => {
@@ -583,6 +629,7 @@ impl InGame {
             said: self.said.clone(),
             hint: hint.into(),
             see_through: self.page == Page::Settings(SettingCategory::Video),
+            pending_reset: self.pending_reset.clone(),
         }
     }
 
@@ -628,13 +675,32 @@ impl InGame {
         MenuFlow::Stay
     }
 
-    /// Changes a setting by one step.
-    fn step(game: &mut dyn Control, index: usize, up: bool, wrap: bool) {
+    /// Changes a setting by one step, recording it if it requires a game restart.
+    fn step(&mut self, game: &mut dyn Control, index: usize, up: bool, wrap: bool) {
         let settings = game.session().settings();
         let Some(setting) = settings.iter().find(|s| s.index == index) else { return };
         let value = setting.values.step(setting.value, up, wrap);
         if value != setting.value || matches!(setting.values, Values::Toggle) {
+            let name = setting.name.to_owned();
+            let at_reset = setting.at_reset;
             game.set(index, value);
+            if at_reset && !self.pending_reset.contains(&name) {
+                self.pending_reset.push(name);
+            }
+        }
+    }
+
+    fn apply_restart(&mut self, game: &mut dyn Control) -> MenuFlow {
+        match game.reset(true) {
+            Ok(_) => {
+                self.pending_reset.clear();
+                game.say("Restarted game to apply settings");
+                MenuFlow::Resume
+            }
+            Err(why) => {
+                self.said = format!("Could not restart: {why}");
+                MenuFlow::Stay
+            }
         }
     }
 
@@ -672,6 +738,7 @@ impl InGame {
         let Some(row) = rows.get(self.chosen) else { return MenuFlow::Stay };
         match row.does {
             Does::Resume => MenuFlow::Resume,
+            Does::ApplyRestart => self.apply_restart(game),
             Does::Open(page) => {
                 self.open_page(page, game);
                 MenuFlow::Stay
@@ -681,7 +748,7 @@ impl InGame {
                 MenuFlow::Stay
             }
             Does::Setting(index) => {
-                Self::step(game, index, true, true);
+                self.step(game, index, true, true);
                 MenuFlow::Stay
             }
             Does::SaveGameOverrides => {
@@ -873,7 +940,10 @@ impl InGame {
                     return MenuFlow::Stay;
                 }
                 match game.reset(false) {
-                    Ok(_) => MenuFlow::Resume,
+                    Ok(_) => {
+                        self.pending_reset.clear();
+                        MenuFlow::Resume
+                    }
                     Err(why) => {
                         self.said = format!("Not reset: {why}");
                         MenuFlow::Stay
@@ -885,12 +955,63 @@ impl InGame {
                     return MenuFlow::Stay;
                 }
                 match game.reset(true) {
-                    Ok(_) => MenuFlow::Resume,
+                    Ok(_) => {
+                        self.pending_reset.clear();
+                        MenuFlow::Resume
+                    }
                     Err(why) => {
                         self.said = format!("Not reset: {why}");
                         MenuFlow::Stay
                     }
                 }
+            }
+            Ask::RestoreCategoryDefaults(cat) => {
+                if !yes {
+                    return MenuFlow::Stay;
+                }
+                let emu = game.session().emulator().name;
+                let settings = forge_app::control::settings_of(game);
+                let to_reset: Vec<(usize, String, i32, bool)> =
+                    core_settings::in_category(emu, &settings, cat)
+                        .into_iter()
+                        .filter(|s| s.value != s.default)
+                        .map(|s| (s.index, s.name.to_owned(), s.default, s.at_reset))
+                        .collect();
+                let count = to_reset.len();
+                for (idx, name, def, at_reset) in to_reset {
+                    game.set(idx, def);
+                    if at_reset && !self.pending_reset.contains(&name) {
+                        self.pending_reset.push(name);
+                    }
+                }
+                self.said = if count == 0 {
+                    format!("{} settings are already at defaults", cat.label())
+                } else {
+                    format!("Restored {count} {} setting(s) to defaults", cat.label())
+                };
+                MenuFlow::Stay
+            }
+            Ask::RestoreAllSettings => {
+                if !yes {
+                    return MenuFlow::Stay;
+                }
+                let settings = forge_app::control::settings_of(game);
+                let to_reset: Vec<(usize, String, i32, bool)> = settings
+                    .iter()
+                    .filter(|s| s.value != s.default)
+                    .map(|s| (s.index, s.name.to_owned(), s.default, s.at_reset))
+                    .collect();
+                for (idx, name, def, at_reset) in to_reset {
+                    game.set(idx, def);
+                    if at_reset && !self.pending_reset.contains(&name) {
+                        self.pending_reset.push(name);
+                    }
+                }
+                let dir = self.core_data_dir(game);
+                let key = self.game_id_key(game);
+                let _ = core_settings::clear_all_game_overrides(&dir, &key);
+                self.said = "Restored all settings to defaults".into();
+                MenuFlow::Stay
             }
             Ask::Quit => {
                 if !yes {
@@ -1054,7 +1175,7 @@ impl GameMenu for InGame {
                 if let Some(Does::Setting(index)) =
                     self.rows(self.page, game).get(self.chosen).map(|r| r.does)
                 {
-                    Self::step(game, index, button == Button::Right, false);
+                    self.step(game, index, button == Button::Right, false);
                 }
             }
             Button::South => return self.choose(game),
@@ -1079,6 +1200,7 @@ impl GameMenu for InGame {
         }
         match hit {
             MenuHit::Back => self.back(game),
+            MenuHit::ApplyRestart => self.apply_restart(game),
             MenuHit::SlotMode(mode) => {
                 self.page = mode;
                 self.said.clear();
@@ -1252,6 +1374,43 @@ fn draw_full(
     let about = text.fit(&shown.about, t.detail.size * u, t.detail.face, inner.w);
     text.draw(canvas, (inner.x, y), &about, t.detail.size * u, t.detail.face, about_colour);
     y += gap * 0.85;
+
+    // Prominent "Restart to Apply Settings" banner when any at-reset setting has been changed.
+    if !shown.pending_reset.is_empty() && !shown.page.has_slots() && shown.page != Page::Controls {
+        let warn = Rgba::hex(0xd99b26);
+        let bh = 42.0 * u;
+        let banner = Rect::new(inner.x, y, inner.w, bh);
+        canvas.rounded(banner, 9.0 * u, warn.alpha(38));
+        canvas.outline(banner, 9.0 * u, 1.5 * u, warn);
+        let btn_w = 148.0 * u;
+        let msg = format!("Restart required to apply: {}", shown.pending_reset.join(", "));
+        let fit = text.fit(&msg, 13.0 * u, Face::Bold, (banner.w - btn_w - 28.0 * u).max(80.0 * u));
+        text.draw(
+            canvas,
+            (banner.x + 12.0 * u, banner.y + banner.h * 0.64),
+            &fit,
+            13.0 * u,
+            Face::Bold,
+            warn,
+        );
+        let btn = Rect::new(
+            banner.x + banner.w - btn_w - 6.0 * u,
+            banner.y + 6.0 * u,
+            btn_w,
+            banner.h - 12.0 * u,
+        );
+        canvas.rounded(btn, 7.0 * u, warn);
+        text.draw_centred(
+            canvas,
+            (btn.x + btn.w / 2.0, btn.y + btn.h * 0.66),
+            "Restart Game Now",
+            12.5 * u,
+            Face::Bold,
+            Rgba::hex(0x0b1017),
+        );
+        hits.push((btn, MenuHit::ApplyRestart));
+        y += bh + gap * 0.6;
+    }
 
     // Mode switch bar for Save States
     if shown.page.has_slots() {
@@ -1521,6 +1680,7 @@ mod tests {
             said: String::new(),
             hint: "A  Choose".into(),
             see_through: false,
+            pending_reset: Vec::new(),
         };
         let size = (960, 720);
         let mut pixels = vec![0u8; 960 * 720 * 4];

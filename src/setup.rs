@@ -165,10 +165,11 @@ enum Act {
     Provider,
     Online,
     ScrapeSystem(Option<usize>),
-    // Appearance
+    // Appearance & General Reset
     View,
     Scheme,
     Fullscreen,
+    RestoreGeneralDefaults,
 }
 
 /// A row of a list-based page or category.
@@ -224,18 +225,33 @@ impl Row {
     }
 }
 
-/// Confirmation dialog before removing a folder.
+/// What a confirmation dialog performs if accepted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ConfirmAction {
+    /// Remove a root ROM folder (`None`) or per-system override folder (`Some(sys)`).
+    RemoveFolder(Option<usize>, Place),
+    /// Restore general frontend settings (view, scheme, regions, fullscreen, online, provider,
+    /// core channels) back to defaults while preserving ROM folders.
+    RestoreGeneralDefaults,
+    /// Restore all 4 controller ports, hotkeys, and active console controls back to defaults.
+    RestoreGamepadDefaults,
+}
+
+/// Confirmation dialog before destructive or reset actions.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Confirm {
     /// Question text.
     pub question: String,
     /// Explanation.
     pub detail: String,
-    /// Whether "Remove" is highlighted instead of "Keep".
+    /// Label for the left (cancel) button.
+    pub no_label: &'static str,
+    /// Label for the right (confirm) button.
+    pub yes_label: &'static str,
+    /// Whether the confirm button is highlighted instead of cancel.
     pub yes: bool,
-    /// `None` = removing a root ROM folder; `Some(sys)` = removing a per-system override folder.
-    system: Option<usize>,
-    place: Place,
+    /// Action executed when confirmed.
+    action: ConfirmAction,
 }
 
 /// Side effect returned to [`crate::front::Front`] after a user action.
@@ -282,6 +298,12 @@ pub enum Effect {
     FilePendingReport(usize),
     /// Open an external URL (GitHub issue, emuforge/harness docs) in the player's browser.
     OpenUrl(String),
+    /// Restore general frontend settings to defaults and apply live.
+    RestoreGeneralDefaults,
+    /// Restore all gamepad ports and hotkeys to defaults and apply live.
+    RestoreGamepadDefaults,
+    /// Restart the frontend application to apply settings that require a restart.
+    RestartApp,
 }
 
 /// Clickable sub-part of a row.
@@ -316,6 +338,8 @@ pub struct Facts {
     pub core_snapshot: crate::cores::UpdateSnapshot,
     /// Saved compatibility/bug reports waiting to be filed on GitHub.
     pub pending_reports: Vec<crate::report::PendingReport>,
+    /// Names of changed frontend settings that require restarting the app to take full effect.
+    pub restart_required: Vec<String>,
 }
 
 /// **The settings screen state.**
@@ -622,6 +646,12 @@ impl Setup {
                     .detail("Also toggled anytime with F11 or Alt+Enter"),
             );
         }
+        rows.push(Row::heading("RESET"));
+        rows.push(
+            Row::new("Restore General Settings to Defaults", Kind::Action, Act::RestoreGeneralDefaults)
+                .icon(ui::REFRESH)
+                .detail("Resets layout, color scheme, regions, online provider, and core channels (keeps ROM folders)"),
+        );
         rows
     }
 
@@ -883,6 +913,10 @@ impl Setup {
                 };
                 self.controller_editor.reset_console_defaults();
                 self.reset_port(port_idx, settings)
+            }
+            CtrlHit::RestoreAllGamepadDefaults => {
+                self.ask_restore_gamepad_defaults();
+                Effect::None
             }
             CtrlHit::HotkeyMeta(row, _dir) => {
                 self.controller_editor.activate_hotkey_row(row);
@@ -1433,17 +1467,45 @@ impl Setup {
         }
     }
 
-    /// Answers a removal confirmation dialog.
+    /// Answers a confirmation dialog.
     pub fn answer(&mut self, yes: bool, settings: &mut Settings) -> Effect {
         let Some(confirm) = self.confirm.take() else { return Effect::None };
         if !yes {
             return Effect::None;
         }
-        let removed = match confirm.system {
-            Some(sys) => settings.remove_folder(SYSTEMS[sys].folder, &confirm.place),
-            None => settings.remove_rom_root(&confirm.place),
-        };
-        if removed { Effect::Folders } else { Effect::None }
+        match confirm.action {
+            ConfirmAction::RemoveFolder(system, place) => {
+                let removed = match system {
+                    Some(sys) => settings.remove_folder(SYSTEMS[sys].folder, &place),
+                    None => settings.remove_rom_root(&place),
+                };
+                if removed { Effect::Folders } else { Effect::None }
+            }
+            ConfirmAction::RestoreGeneralDefaults => {
+                let def = Settings::default();
+                settings.view = def.view;
+                settings.scheme = def.scheme;
+                settings.regions = def.regions;
+                settings.fullscreen = def.fullscreen;
+                settings.online = def.online;
+                settings.provider = def.provider;
+                settings.core_channels.clear();
+                self.said = Some("Restored general settings to defaults".into());
+                Effect::RestoreGeneralDefaults
+            }
+            ConfirmAction::RestoreGamepadDefaults => {
+                for i in 0..settings.ports.len() {
+                    settings.ports[i] = PortConfig::for_port(i);
+                }
+                self.controller_editor.hotkeys = forge_app::hotkeys::Hotkeys::default();
+                self.controller_editor.save_hotkeys();
+                self.controller_editor.reset_console_defaults();
+                self.controller_editor.note =
+                    Some("All gamepad ports, hotkeys, and bindings restored to defaults".into());
+                self.said = Some("Restored all gamepad settings to defaults".into());
+                Effect::RestoreGamepadDefaults
+            }
+        }
     }
 
     /// Adds a root ROM folder, returning to Library settings.
@@ -1488,9 +1550,10 @@ impl Setup {
         self.confirm = Some(Confirm {
             question: format!("Remove \"{}\"?", crate::places::name(&place)),
             detail: "Your game files will not be deleted from disk.".into(),
+            no_label: "Keep",
+            yes_label: "Remove",
             yes: false,
-            system: Some(system),
-            place,
+            action: ConfirmAction::RemoveFolder(Some(system), place),
         });
     }
 
@@ -1498,9 +1561,34 @@ impl Setup {
         self.confirm = Some(Confirm {
             question: format!("Remove ROM folder \"{}\"?", crate::places::name(&place)),
             detail: "Your game files will not be deleted from disk.".into(),
+            no_label: "Keep",
+            yes_label: "Remove",
             yes: false,
-            system: None,
-            place,
+            action: ConfirmAction::RemoveFolder(None, place),
+        });
+    }
+
+    /// Prompts to restore general frontend settings back to defaults (ROM folders are kept).
+    pub fn ask_restore_general_defaults(&mut self) {
+        self.confirm = Some(Confirm {
+            question: "Restore general settings to defaults?".into(),
+            detail: "Resets layout, theme, region priority, provider, and core channels. Your ROM folders are kept.".into(),
+            no_label: "Cancel",
+            yes_label: "Restore Defaults",
+            yes: false,
+            action: ConfirmAction::RestoreGeneralDefaults,
+        });
+    }
+
+    /// Prompts to restore all 4 gamepad ports, hotkeys, and active console bindings to defaults.
+    pub fn ask_restore_gamepad_defaults(&mut self) {
+        self.confirm = Some(Confirm {
+            question: "Restore all gamepad settings to defaults?".into(),
+            detail: "Resets all 4 controller ports, hotkeys, and active console mappings.".into(),
+            no_label: "Cancel",
+            yes_label: "Restore Defaults",
+            yes: false,
+            action: ConfirmAction::RestoreGamepadDefaults,
         });
     }
 
@@ -1576,6 +1664,10 @@ impl Setup {
                 }
                 settings.fullscreen = next;
                 Effect::Fullscreen
+            }
+            Act::RestoreGeneralDefaults if dir == 0 => {
+                self.ask_restore_general_defaults();
+                Effect::None
             }
             Act::Online => {
                 let next = match dir {
@@ -1775,5 +1867,33 @@ mod tests {
         setup.press(Button::Right, &mut settings);
         assert_eq!(setup.press(Button::South, &mut settings), Effect::Folders);
         assert!(settings.folders_of("snes").is_empty());
+    }
+
+    #[test]
+    fn restore_general_and_gamepad_defaults_require_confirm_and_preserve_roms() {
+        let mut settings = Settings::default();
+        settings.add_rom_root(Place::Path(PathBuf::from("/roms")));
+        settings.view = Layout::Showcase;
+        settings.scheme = ColorScheme::Oled;
+        settings.online = false;
+        settings.core_channels.insert("nesemu".into(), crate::cores::Channel::Nightly);
+        settings.ports[0].deadzone = 35;
+        settings.ports[1].connected = true;
+
+        let mut setup = Setup::new(facts());
+        setup.ask_restore_general_defaults();
+        assert!(setup.confirm.is_some());
+        assert_eq!(setup.answer(true, &mut settings), Effect::RestoreGeneralDefaults);
+        assert_eq!(settings.view, Layout::List);
+        assert_eq!(settings.scheme, ColorScheme::Dark);
+        assert!(settings.online);
+        assert!(settings.core_channels.is_empty());
+        assert_eq!(settings.rom_roots.len(), 1, "ROM folders must be preserved");
+
+        setup.ask_restore_gamepad_defaults();
+        assert!(setup.confirm.is_some());
+        assert_eq!(setup.answer(true, &mut settings), Effect::RestoreGamepadDefaults);
+        assert_eq!(settings.ports[0].deadzone, 15);
+        assert!(!settings.ports[1].connected);
     }
 }
