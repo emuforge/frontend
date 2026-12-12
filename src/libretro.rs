@@ -272,8 +272,10 @@ mod tests {
     #[test]
     fn a_core_joins_a_system_of_ours_or_is_one_of_its_own() {
         let folder = tempfile::tempdir().expect("a folder");
+        let ext = std::env::consts::DLL_EXTENSION;
         let put = |name: &str, info: &str| {
-            std::fs::write(folder.path().join(format!("{name}_libretro.so")), "").expect("a file");
+            std::fs::write(folder.path().join(format!("{name}_libretro.{ext}")), "")
+                .expect("a file");
             std::fs::write(folder.path().join(format!("{name}_libretro.info")), info)
                 .expect("a file");
         };
