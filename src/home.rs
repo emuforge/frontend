@@ -215,6 +215,7 @@ fn short_system_code(folder: &str) -> &'static str {
         "gba" => "GBA",
         "nds" => "DS",
         "xbox" => "XBOX",
+        "psx" => "PS1",
         "pcengine" => "PCE",
         "neogeo" => "NG",
         "ngp" => "NGP",

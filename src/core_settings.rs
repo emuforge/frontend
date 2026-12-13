@@ -3,7 +3,7 @@
 //! Per emuforge Commandment 5, cores expose one flat list of settings as data without embedding UI
 //! categories. This module owns the player-friendly grouping (`Video`, `Audio`, `System`,
 //! `Enhancements`, `Input & Accessories`), short help descriptions, and 3-tier settings
-//! inheritance (`Global App` -> `Per-Core` -> `Per-Game Override`) across all 20 emulators.
+//! inheritance (`Global App` -> `Per-Core` -> `Per-Game Override`) across all 21 emulators.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -95,7 +95,7 @@ pub fn read_game_overrides(core_data_dir: &Path, game_id: &str) -> BTreeMap<Stri
 
 /// Maps any core or app setting id into a [`SettingCategory`] and helpful player description.
 ///
-/// Explicit entries cover every setting across all 20 emuforge emulators; unknown future settings
+/// Explicit entries cover every setting across all 21 emuforge emulators; unknown future settings
 /// fall back gracefully by keyword matching so new emulator options always land in a sensible tab.
 #[must_use]
 pub fn classify(
@@ -112,28 +112,30 @@ pub fn classify(
         "volume" => SettingCategory::Audio,
         "rumble" => SettingCategory::Input,
 
-        // Video & display settings across all 20 cores
+        // Video & display settings across all 21 cores
         "render_scale" | "widescreen" | "fxaa" | "anti_aliasing" | "anisotropy" | "tex_filter"
         | "dots" | "palette" | "shades" | "mono_palette" | "f18a_palette" | "overscan"
-        | "crop_overscan" | "hide_left_bar" | "ntsc_filter" | "hires_blend" | "interlace_mode"
-        | "color_correction" | "colour_correction" | "monochrome_colours" | "frame_blending"
-        | "lcd_ghosting" | "dark_filter" | "phosphor" | "frame_mix" | "gg_extended"
-        | "glasses_3d" | "one_eye" | "tv_type" | "av_pack" | "pal60" | "screen_layout"
-        | "screen_rotation" | "screen_gap" | "swap_screens" | "rotation" | "overlay"
-        | "vector_glow" | "vector_width" | "line_width" | "brightness" | "bg_layers"
-        | "vi_filter" | "vi_aa" => SettingCategory::Video,
+        | "crop_overscan" | "hide_left_bar" | "ntsc_filter" | "ntsc_blend" | "hires_blend"
+        | "interlace_mode" | "color_correction" | "colour_correction" | "monochrome_colours"
+        | "frame_blending" | "lcd_ghosting" | "dark_filter" | "phosphor" | "frame_mix"
+        | "gg_extended" | "glasses_3d" | "one_eye" | "tv_type" | "av_pack" | "pal60"
+        | "screen_layout" | "screen_rotation" | "screen_gap" | "swap_screens" | "rotation"
+        | "overlay" | "vector_glow" | "vector_width" | "line_width" | "brightness"
+        | "bg_layers" | "vi_filter" | "vi_aa" => SettingCategory::Video,
 
-        // Audio settings across all 20 cores
+        // Audio settings across all 21 cores
         "audio_enhance" | "audio_filter" | "audio_lowpass" | "audio_high_pass" | "audio_hum"
         | "audio_stereo" | "audio_output" | "audio_mode" | "audio_channels" | "audio_dsp"
         | "sound_output" | "fm_chip" | "fm_sound" | "fm_volume" | "psg_volume" | "cdda_volume"
         | "adpcm_volume" | "hrtf" | "md_plus" | "msu1" => SettingCategory::Audio,
 
-        // Enhancements / Extras across all 20 cores
+        // Enhancements / Extras across all 21 cores
         "cpu_overclock" | "cpu_speed" | "no_sprite_limit" | "hd_packs" | "hd_textures"
-        | "turbo_rate" | "turbo_i" | "turbo_ii" | "button_macros" | "fds_fast_load"
-        | "cd_speed" | "disc_speed" | "f18a_enhanced" | "force_60hz" | "hiscores"
-        | "cache_shaders" | "performance" | "fast_forward" => SettingCategory::Enhancements,
+        | "turbo_rate" | "turbo_i" | "turbo_ii" | "turbo_cross" | "turbo_circle"
+        | "button_macros" | "fds_fast_load" | "cd_speed" | "disc_speed" | "f18a_enhanced"
+        | "force_60hz" | "hiscores" | "cache_shaders" | "performance" | "fast_forward" => {
+            SettingCategory::Enhancements
+        }
 
         // Input & Accessories
         "controllers"
@@ -141,6 +143,7 @@ pub fn classify(
         | "port_2"
         | "port_a"
         | "port_b"
+        | "analog_mode"
         | "multitap"
         | "zapper_crosshair"
         | "phaser_crosshair"
@@ -224,7 +227,9 @@ fn description_for(_emulator: &str, id: &str) -> &'static str {
         "overscan" | "crop_overscan" | "hide_left_bar" => {
             "Trim TV overscan borders or blanking bars around the active picture."
         }
-        "ntsc_filter" | "hires_blend" => "Simulate composite NTSC color blending and artifacting.",
+        "ntsc_filter" | "ntsc_blend" | "hires_blend" => {
+            "Simulate composite NTSC color blending and artifacting."
+        }
         "color_correction" | "colour_correction" => {
             "Adjust handheld LCD color gamut to match real hardware screens."
         }
@@ -250,6 +255,10 @@ fn description_for(_emulator: &str, id: &str) -> &'static str {
         "cpu" => "Choose how the console's processor is emulated.",
         "gpu" => "Choose which graphics card renders the game.",
         "hrtf" => "Enable 3D positional audio for headphones.",
+        "analog_mode" => {
+            "Choose DualShock analog stick mode (Auto lets games switch, or force Analog/Digital)."
+        }
+        "turbo_cross" | "turbo_circle" => "Autofire rate for holding the Cross or Circle button.",
         "cache_shaders" => "Store compiled shaders on disk to reduce stuttering.",
         _ => "",
     }
@@ -359,6 +368,14 @@ mod tests {
         assert_eq!(classify("nesemu", "hd_packs", false).0, SettingCategory::Enhancements);
         assert_eq!(classify("mdemu", "port_1", true).0, SettingCategory::Input);
         assert_eq!(classify("dsemu", "screen_layout", false).0, SettingCategory::Video);
+        assert_eq!(classify("ps1emu", "ntsc_blend", false).0, SettingCategory::Video);
+        assert_eq!(classify("ps1emu", "analog_mode", false).0, SettingCategory::Input);
+        assert_eq!(classify("ps1emu", "turbo_cross", false).0, SettingCategory::Enhancements);
+        assert_eq!(classify("ps1emu", "turbo_circle", true).0, SettingCategory::Input);
+        assert!(!description("ntsc_blend").is_empty());
+        assert!(!description("analog_mode").is_empty());
+        assert!(!description("turbo_cross").is_empty());
+        assert!(!description("turbo_circle").is_empty());
     }
 
     #[test]

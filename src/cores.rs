@@ -1,7 +1,7 @@
 //! **Dynamic `forge-c` core catalog, registry, and Chromium-style auto-updater.**
 //!
 //! Desktop `emuforge` links zero emulator crates at compile time. Instead:
-//! - [`CATALOG`] lists all 20 emuforge systems and their file extensions so ROM folder discovery
+//! - [`CATALOG`] lists all 21 emuforge systems and their file extensions so ROM folder discovery
 //!   works immediately before any core is downloaded.
 //! - [`CoreRegistry`] loads installed `forge-c` shared libraries from `<data_dir>/cores/` (or
 //!   from the APK's `nativeLibraryDir` on Android) and hot-swaps newly downloaded builds at
@@ -113,6 +113,7 @@ pub fn bundled_icon(emulator_id: &str) -> Option<&'static [u8]> {
         "mdemu" => include_bytes!("../assets/systems/mdemu.png"),
         "n64emu" => include_bytes!("../assets/systems/n64emu.png"),
         "xbemu" => include_bytes!("../assets/systems/xbemu.png"),
+        "ps1emu" => include_bytes!("../assets/systems/ps1emu.png"),
         "gbemu" => include_bytes!("../assets/systems/gbemu.png"),
         "gbaemu" => include_bytes!("../assets/systems/gbaemu.png"),
         "dsemu" => include_bytes!("../assets/systems/dsemu.png"),
@@ -132,7 +133,7 @@ pub fn bundled_icon(emulator_id: &str) -> Option<&'static [u8]> {
     })
 }
 
-/// Complete catalog of all 20 emuforge systems.
+/// Complete catalog of all 21 emuforge systems.
 pub const CATALOG: &[CatalogEntry] = &[
     CatalogEntry {
         folder: "nes",
@@ -172,6 +173,14 @@ pub const CATALOG: &[CatalogEntry] = &[
         name: "Xbox",
         emulator_id: "xbemu",
         extensions: &["iso", "xiso", "xbe"],
+        own_screen: false,
+    },
+    CatalogEntry {
+        folder: "psx",
+        label: "PlayStation",
+        name: "PlayStation",
+        emulator_id: "ps1emu",
+        extensions: &["cue", "chd", "m3u", "exe", "zip"],
         own_screen: false,
     },
     CatalogEntry {
@@ -1074,8 +1083,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn catalog_covers_all_twenty_emuforge_systems_uniquely() {
-        assert_eq!(CATALOG.len(), 20);
+    fn catalog_covers_all_emuforge_systems_uniquely() {
+        assert_eq!(CATALOG.len(), 21);
         let mut folders = std::collections::HashSet::new();
         let mut emus = std::collections::HashSet::new();
         for entry in CATALOG {

@@ -24,7 +24,7 @@ The home screen: every game in your ROM folders, auto-discovered by console fold
                           show it (in ~/.local/share)
   --version               says the version of the front end and of each core
 
-Systems: nes, snes, md, n64, xbox, gb, gba, nds, sms, sg1000, lynx, wonderswan, ngp, neogeo,
+Systems: nes, snes, md, n64, xbox, psx, gb, gba, nds, sms, sg1000, lynx, wonderswan, ngp, neogeo,
          pcengine, vectrex, atari2600, colecovision, intellivision, odyssey2, and libretro cores.
 On the home screen: arrows or W A S D move, Enter plays, C chooses a version, Ctrl+F or / searches,
 Tab changes the view, 1 and 2 go through the systems, Page Up and Page Down go a page, Space opens

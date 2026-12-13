@@ -2750,7 +2750,7 @@ impl SetupView {
         let box_pad = if mobile { 12.0 * u } else { 14.0 * u };
         let inner_w = (area.w - box_pad * 2.0).max(160.0 * u);
 
-        // Responsive column count for the 20 emulator theme tiles inside Box 2.
+        // Responsive column count for the 21 emulator theme tiles inside Box 2.
         let emu_cols: usize = if inner_w >= 540.0 * u {
             4
         } else if inner_w >= 360.0 * u {
@@ -3036,7 +3036,7 @@ impl SetupView {
 
         y += mode_box_h + 16.0 * u;
 
-        // 3. Box 2: Emulator Themes (all 20 official emuforge emulators)
+        // 3. Box 2: Emulator Themes (all 21 official emuforge emulators)
         let emu_box = Rect::new(area.x, y, area.w, emu_box_h);
         canvas.rounded(emu_box, 14.0 * u, c.panel);
         canvas.outline(emu_box, 14.0 * u, 1.0 * u, c.high);

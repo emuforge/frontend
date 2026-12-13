@@ -81,6 +81,8 @@ const OURS: &[(&str, &str)] = &[
     ("nintendo_64", "n64"),
     ("n64", "n64"),
     ("xbox", "xbox"),
+    ("playstation", "psx"),
+    ("psx", "psx"),
     ("game_boy", "gb"),
     ("game_boy_color", "gb"),
     ("game_boy_advance", "gba"),
@@ -302,7 +304,7 @@ mod tests {
         );
         put(
             "pocket",
-            "systemid = \"playstation\"\nsystemname = \"PlayStation\"\ndatabase = \"Sony - PlayStation\"\nsupported_extensions = \"cue|chd|bin\"\nfirmware_count = 1\nfirmware0_desc = \"bios\"\n",
+            "systemid = \"panasonic_3do\"\nsystemname = \"3DO\"\ndatabase = \"The 3DO Company - 3DO\"\nsupported_extensions = \"cue|chd|bin\"\nfirmware_count = 1\nfirmware0_desc = \"bios\"\n",
         );
         let nes = crate::cores::by_folder("nes").expect("nes");
         let mut systems = vec![System {
@@ -317,7 +319,7 @@ mod tests {
         assert_eq!(systems.len(), 2);
         assert_eq!(systems[0].cores.len(), 1);
         assert_eq!(systems[0].kinds(), ["nes", "fds", "zip"]);
-        assert_eq!((systems[1].folder, systems[1].label), ("playstation", "PlayStation"));
+        assert_eq!((systems[1].folder, systems[1].label), ("panasonic_3do", "3DO"));
         assert_eq!(
             systems[1].cores[0].note().as_deref(),
             Some("names files of the console's maker")

@@ -4,7 +4,7 @@
 //! Supports:
 //! - Automatic OS dark/light detection on initial launch with explicit user override (`Dark`,
 //!   `Light`, or `Custom` hard override).
-//! - All 20 official emuforge emulator color schemes derived from their website logo palettes,
+//! - All 21 official emuforge emulator color schemes derived from their website logo palettes,
 //!   automatically adapted to the active `Dark` or `Light` mode with WCAG AA contrast.
 //! - Optional live dynamic theming ("Use emulator theme when selected", off by default) that
 //!   adapts the UI to the currently selected console tab on the Home screen.
@@ -209,7 +209,7 @@ impl Theme {
 
 /// Top-level theme mode override. Exactly one of the three is always active.
 ///
-/// - `Dark` and `Light` set the base polarity for both the default emuforge theme and all 20
+/// - `Dark` and `Light` set the base polarity for both the default emuforge theme and all 21
 ///   emulator themes.
 /// - `Custom` is a hard override that always applies the user's [`CustomTheme`] palette.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -580,7 +580,7 @@ fn cached_look(id: &str, svg: &str) -> Option<&'static Look> {
     None
 }
 
-/// All 20 official emuforge emulators, keyed solely off their `<id>-text.svg` logos via
+/// All 21 official emuforge emulators, keyed solely off their `<id>-text.svg` logos via
 /// [`forge_theme`].
 pub const EMULATOR_THEMES: &[EmulatorPalette] = &[
     EmulatorPalette {
@@ -612,6 +612,12 @@ pub const EMULATOR_THEMES: &[EmulatorPalette] = &[
         folder: "xbox",
         label: "Xbox",
         svg: include_str!("../assets/systems/xbemu-text.svg"),
+    },
+    EmulatorPalette {
+        id: "ps1emu",
+        folder: "psx",
+        label: "PlayStation",
+        svg: include_str!("../assets/systems/ps1emu-text.svg"),
     },
     EmulatorPalette {
         id: "gbemu",
@@ -876,8 +882,8 @@ mod tests {
     }
 
     #[test]
-    fn all_twenty_emulator_themes_stay_readable_in_dark_and_light() {
-        assert_eq!(EMULATOR_THEMES.len(), 20);
+    fn all_emulator_themes_stay_readable_in_dark_and_light() {
+        assert_eq!(EMULATOR_THEMES.len(), 21);
         for pal in EMULATOR_THEMES {
             assert!(
                 Look::of(pal.svg).is_some(),
