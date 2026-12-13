@@ -6,7 +6,7 @@
 use forge_app::shell::{DisplayMetrics, DragPhase};
 use forge_app::touch_controls::{
     ScreenPlacement, TouchLayout, TouchMode, TouchOrientation, ViewportLayout,
-    compute_viewport_for, console_theme, render_rgba,
+    compute_viewport_for, console_theme, render_rgba, render_rgba_over,
 };
 
 use crate::SYSTEMS;
@@ -20,7 +20,9 @@ use crate::settings::Settings;
 use crate::setup::{
     Category, ControllerTab, IgdbField, Kind, MobileCtrlTab, Page, Part, Row, Setup,
 };
-use crate::theme::{ColorScheme, Theme, Type};
+use crate::theme::{
+    CustomSlot, DARK, EMULATOR_THEMES, LIGHT, Theme, ThemeMode, Type, format_hex, hsv_to_rgb,
+};
 
 /// What can be clicked or tapped on the settings screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,8 +87,22 @@ pub enum Hit {
     MobileGamepadResetAll,
     /// Appearance -> pick layout preset directly.
     PickLayout(Layout),
-    /// Appearance -> pick color scheme directly.
-    PickScheme(ColorScheme),
+    /// Appearance -> select base theme mode (`Dark`, `Light`, or `Custom`).
+    PickThemeMode(ThemeMode),
+    /// Appearance -> select or toggle an emulator theme (index into [`EMULATOR_THEMES`]).
+    PickEmulatorTheme(usize),
+    /// Appearance -> clear static emulator theme back to default emuforge Light/Dark.
+    ClearEmulatorTheme,
+    /// Appearance -> toggle live "Use emulator theme when selected".
+    ToggleDynamicTheme,
+    /// Appearance -> toggle desktop fullscreen mode.
+    ToggleFullscreen,
+    /// Custom theme editor -> select which UI element color slot to edit.
+    CustomThemeSlot(CustomSlot),
+    /// Custom theme editor -> reset custom colors from Dark (`true`) or Light (`false`) base.
+    CustomThemeSeed(bool),
+    /// Custom theme editor -> return to Appearance screen.
+    CustomThemeClose,
     /// Cores -> switch an already-installed system's core between Stable and Nightly.
     SwitchCoreChannel(usize),
     /// Cores -> check for updates now.
@@ -122,7 +138,19 @@ enum BezelEdge {
 enum TouchDrag {
     Control { idx: usize, ox: f32, oy: f32 },
     Screen { ox: f32, oy: f32 },
+    ScreenResize { corner: crate::mobile::ScreenCorner, anchor: (f32, f32) },
     Bezel { edge: BezelEdge, grab_offset: f32 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CustomDrag {
+    Wheel,
+    Value,
+}
+
+struct WheelCache {
+    diameter: u32,
+    image: Image,
 }
 
 /// Draw state and click hit-map of the Settings screen.
@@ -156,6 +184,10 @@ pub struct SetupView {
     touch_dragging: Option<TouchDrag>,
     touch_rgba: Vec<u8>,
     system_icons: Vec<Option<Image>>,
+    wheel_rect: Rect,
+    val_slider_rect: Rect,
+    custom_dragging: Option<CustomDrag>,
+    wheel_cache: Option<WheelCache>,
 }
 
 impl SetupView {
@@ -163,6 +195,112 @@ impl SetupView {
         if self.system_icons.len() != SYSTEMS.len() {
             self.system_icons =
                 SYSTEMS.iter().map(|s| s.icon_png().and_then(|b| Image::png(&b))).collect();
+        }
+    }
+
+    fn ensure_wheel_image(&mut self, diameter: u32) -> &Image {
+        let d = diameter.clamp(80, 360);
+        let rebuild = self.wheel_cache.as_ref().is_none_or(|c| c.diameter != d);
+        if rebuild {
+            let mut rgba = vec![0u8; (d * d * 4) as usize];
+            let half = d as f32 * 0.5;
+            let radius = (half - 1.0).max(1.0);
+            for py in 0..d {
+                let dy = py as f32 + 0.5 - half;
+                let row_base = (py * d * 4) as usize;
+                for px in 0..d {
+                    let dx = px as f32 + 0.5 - half;
+                    let dist = dx.hypot(dy);
+                    if dist <= radius + 1.0 {
+                        let sat = (dist / radius).min(1.0);
+                        let hue = dy.atan2(dx).to_degrees().rem_euclid(360.0);
+                        let col = hsv_to_rgb(hue, sat, 1.0);
+                        let cov = (radius + 0.5 - dist).clamp(0.0, 1.0);
+                        let a = (cov * 255.0).round() as u8;
+                        let off = row_base + (px * 4) as usize;
+                        rgba[off] = col.0;
+                        rgba[off + 1] = col.1;
+                        rgba[off + 2] = col.2;
+                        rgba[off + 3] = a;
+                    }
+                }
+            }
+            self.wheel_cache = Some(WheelCache { diameter: d, image: Image::new(rgba, (d, d)) });
+        }
+        &self.wheel_cache.as_ref().expect("wheel cache populated").image
+    }
+
+    /// Direct 1:1 pointer drag handler for the Custom Theme HSV color wheel and brightness slider.
+    /// Returns `true` when the pointer was captured by the wheel or slider.
+    pub fn handle_custom_theme_drag(
+        &mut self,
+        phase: DragPhase,
+        at: (f64, f64),
+        setup: &mut Setup,
+        settings: &mut Settings,
+    ) -> bool {
+        if setup.category != Category::Appearance || !setup.custom_theme_open {
+            self.custom_dragging = None;
+            return false;
+        }
+        let pt = (at.0 as f32, at.1 as f32);
+        let apply_wheel = |wheel: Rect, setup: &mut Setup, settings: &mut Settings| {
+            let cx = wheel.x + wheel.w * 0.5;
+            let cy = wheel.y + wheel.h * 0.5;
+            let r = (wheel.w.min(wheel.h) * 0.5).max(1.0);
+            let dx = pt.0 - cx;
+            let dy = pt.1 - cy;
+            let h = dy.atan2(dx).to_degrees().rem_euclid(360.0);
+            let s = (dx.hypot(dy) / r).clamp(0.0, 1.0);
+            let v = setup.custom_hsv.2;
+            setup.custom_hsv = (h, s, v);
+            settings.theme.custom.set(setup.custom_theme_slot, hsv_to_rgb(h, s, v));
+            settings.theme.mode = Some(ThemeMode::Custom);
+        };
+        let apply_val = |bar: Rect, setup: &mut Setup, settings: &mut Settings| {
+            let v = ((pt.0 - bar.x) / bar.w.max(1.0)).clamp(0.0, 1.0);
+            let (h, s, _) = setup.custom_hsv;
+            setup.custom_hsv = (h, s, v);
+            settings.theme.custom.set(setup.custom_theme_slot, hsv_to_rgb(h, s, v));
+            settings.theme.mode = Some(ThemeMode::Custom);
+        };
+        match phase {
+            DragPhase::Start => {
+                let w = self.wheel_rect;
+                if w.w > 1.0 && w.h > 1.0 {
+                    let cx = w.x + w.w * 0.5;
+                    let cy = w.y + w.h * 0.5;
+                    let r = w.w.min(w.h) * 0.5;
+                    if (pt.0 - cx).hypot(pt.1 - cy) <= r + (12.0 * self.last_u.max(1.0)) {
+                        self.custom_dragging = Some(CustomDrag::Wheel);
+                        apply_wheel(w, setup, settings);
+                        return true;
+                    }
+                }
+                let b = self.val_slider_rect;
+                if b.w > 1.0 && b.h > 1.0 {
+                    let slop = 14.0 * self.last_u.max(1.0);
+                    let hit = Rect::new(b.x - slop, b.y - slop, b.w + slop * 2.0, b.h + slop * 2.0);
+                    if hit.contains(pt) {
+                        self.custom_dragging = Some(CustomDrag::Value);
+                        apply_val(b, setup, settings);
+                        return true;
+                    }
+                }
+                false
+            }
+            DragPhase::Move => match self.custom_dragging {
+                Some(CustomDrag::Wheel) => {
+                    apply_wheel(self.wheel_rect, setup, settings);
+                    true
+                }
+                Some(CustomDrag::Value) => {
+                    apply_val(self.val_slider_rect, setup, settings);
+                    true
+                }
+                None => false,
+            },
+            DragPhase::End => self.custom_dragging.take().is_some(),
         }
     }
 
@@ -208,7 +346,17 @@ impl SetupView {
                         Some(TouchDrag::Control { idx, ox: local.0 - cx, oy: local.1 - cy });
                     return true;
                 }
-                // 2. In Bezel mode, dragging the bezel trim bar or empty bezel surface resizes it.
+                // 2. Corner resize handles on the game screen box let the player drag-resize it directly.
+                let corner_slop = (22.0 * u_px).max(24.0);
+                if let Some((corner, anchor)) =
+                    crate::mobile::hit_screen_corner(local, vp.game_rect, corner_slop)
+                {
+                    setup.touch_selected = Some("screen".into());
+                    setup.touch_orient = vp.orientation;
+                    self.touch_dragging = Some(TouchDrag::ScreenResize { corner, anchor });
+                    return true;
+                }
+                // 3. In Bezel mode, dragging the bezel trim bar or empty bezel surface resizes it.
                 if setup.touch_layout.mode == TouchMode::Bezel {
                     let edge_slop = (24.0 * u_px).max(26.0);
                     match vp.orientation {
@@ -293,6 +441,12 @@ impl SetupView {
                             vp.orientation,
                             Some(ScreenPlacement { x: nx, y: ny, scale }),
                         );
+                    }
+                    TouchDrag::ScreenResize { corner, anchor } => {
+                        let local = (pt.0 - rect.x, pt.1 - rect.y);
+                        let placed =
+                            crate::mobile::resize_screen_from_corner(&vp, corner, anchor, local);
+                        setup.touch_layout.set_screen(vp.orientation, Some(placed));
                     }
                     TouchDrag::Bezel { edge, grab_offset } => {
                         let local = (pt.0 - rect.x, pt.1 - rect.y);
@@ -452,11 +606,14 @@ impl SetupView {
         let (c, s) = (&theme.colours, &theme.sizes);
         let size = canvas.size();
         let u = theme.unit(size);
+        self.last_u = u;
         self.hits.clear();
         self.touch_sys_strip = Rect::new(0.0, 0.0, 0.0, 0.0);
         self.gamepad_scope_strip = Rect::new(0.0, 0.0, 0.0, 0.0);
         self.touch_preview_rect = Rect::new(0.0, 0.0, 0.0, 0.0);
         self.touch_preview_vp = None;
+        self.wheel_rect = Rect::new(0.0, 0.0, 0.0, 0.0);
+        self.val_slider_rect = Rect::new(0.0, 0.0, 0.0, 0.0);
         canvas.clear(c.background);
 
         if setup.category == Category::Controllers && setup.touch_fullscreen {
@@ -698,6 +855,8 @@ impl SetupView {
         self.gamepad_scope_strip = Rect::new(0.0, 0.0, 0.0, 0.0);
         self.touch_preview_rect = Rect::new(0.0, 0.0, 0.0, 0.0);
         self.touch_preview_vp = None;
+        self.wheel_rect = Rect::new(0.0, 0.0, 0.0, 0.0);
+        self.val_slider_rect = Rect::new(0.0, 0.0, 0.0, 0.0);
         canvas.clear(c.background);
 
         if setup.category == Category::Controllers && setup.touch_fullscreen {
@@ -821,7 +980,7 @@ impl SetupView {
                     self.draw_mobile_controllers(canvas, text, theme, fm, main, setup);
                 }
                 Category::Appearance => {
-                    self.draw_mobile_appearance(canvas, text, theme, u, main, settings);
+                    self.draw_mobile_appearance(canvas, text, theme, u, main, setup, settings);
                 }
                 Category::Cores => {
                     self.draw_mobile_cores(canvas, text, theme, u, main, setup, settings);
@@ -965,7 +1124,7 @@ impl SetupView {
                     self.draw_mobile_controllers(canvas, text, theme, fm, main, setup);
                 }
                 Category::Appearance => {
-                    self.draw_mobile_appearance(canvas, text, theme, u, main, settings);
+                    self.draw_mobile_appearance(canvas, text, theme, u, main, setup, settings);
                 }
                 Category::Cores => {
                     self.draw_mobile_cores(canvas, text, theme, u, main, setup, settings);
@@ -1273,6 +1432,12 @@ impl SetupView {
             setup.touch_selected.as_deref(),
         );
         canvas.blit_rgba((prect.x as i32, prect.y as i32), &self.touch_rgba, (pw_u, ph_u));
+        crate::mobile::draw_screen_handles(
+            canvas,
+            gr,
+            vp.unit,
+            setup.touch_selected.as_deref() == Some("screen"),
+        );
         self.touch_preview_rect = prect;
         self.touch_preview_vp = Some(vp);
 
@@ -1428,10 +1593,15 @@ impl SetupView {
 
         // 4. Selected hint + Size -/+ row
         let sel_txt = match setup.touch_selected.as_deref() {
-            Some("screen") => "Screen".to_owned(),
+            Some("screen") => {
+                let pct = (setup.touch_layout.screen(setup.touch_orient).map_or(1.0, |s| s.scale)
+                    * 100.0)
+                    .round() as i32;
+                format!("Screen ({pct}%)")
+            }
             Some("bezel") => "Bezel deck".to_owned(),
             Some(id) => format!("Button: {id}"),
-            None => "Drag screen/buttons".to_owned(),
+            None => "Drag screen, corners, or buttons".to_owned(),
         };
         let sfit = text.fit(&sel_txt, 11.5 * u, Face::Bold, ctrl_area.w);
         text.draw(
@@ -2025,6 +2195,12 @@ impl SetupView {
             setup.touch_selected.as_deref(),
         );
         canvas.blit_rgba((prect.x as i32, prect.y as i32), &self.touch_rgba, (pw_u, ph_u));
+        crate::mobile::draw_screen_handles(
+            canvas,
+            gr,
+            vp.unit,
+            setup.touch_selected.as_deref() == Some("screen"),
+        );
         self.touch_preview_rect = prect;
         self.touch_preview_vp = Some(vp);
 
@@ -2034,10 +2210,15 @@ impl SetupView {
         let btn_s = 38.0 * u;
         let mut bx = area.x;
         let sel_txt = match setup.touch_selected.as_deref() {
-            Some("screen") => "Screen selected".to_owned(),
+            Some("screen") => {
+                let pct = (setup.touch_layout.screen(setup.touch_orient).map_or(1.0, |s| s.scale)
+                    * 100.0)
+                    .round() as i32;
+                format!("Screen {pct}% (drag corners)")
+            }
             Some("bezel") => "Bezel deck".to_owned(),
             Some(id) => format!("Button: {id}"),
-            None => "Drag screen, bezel, or buttons".to_owned(),
+            None => "Drag screen, corners, or buttons".to_owned(),
         };
         let right_controls_w = if setup.touch_layout.mode == TouchMode::Overlay {
             btn_s * 4.0 + 90.0 * u
@@ -2179,7 +2360,8 @@ impl SetupView {
         canvas.fill(full, Rgba::hex(0x07090d));
         canvas.fill(gr, Rgba(22, 30, 44, 255));
         canvas.outline(gr, 2.0, 1.5, Rgba(ct.accent[0], ct.accent[1], ct.accent[2], 160));
-        let lbl = format!("{}  -  Drag controls to reposition", SYSTEMS[setup.touch_system].label);
+        let lbl =
+            format!("{}  -  Drag screen, corners, or controls", SYSTEMS[setup.touch_system].label);
         let lfit = text.fit(&lbl, 14.0 * u, Face::Bold, (gr.w - 20.0 * u).max(60.0));
         text.draw_centred(
             canvas,
@@ -2190,18 +2372,19 @@ impl SetupView {
             c.dim,
         );
 
-        let needed = w as usize * h as usize * 4;
-        if self.touch_rgba.len() != needed {
-            self.touch_rgba.resize(needed, 0);
-        }
-        render_rgba(
-            &mut self.touch_rgba,
+        render_rgba_over(
+            canvas.pixels_mut(),
             &setup.touch_layout,
             &vp,
             None,
             setup.touch_selected.as_deref(),
         );
-        canvas.blit_rgba((0, 0), &self.touch_rgba, (w, h));
+        crate::mobile::draw_screen_handles(
+            canvas,
+            gr,
+            u,
+            setup.touch_selected.as_deref() == Some("screen"),
+        );
         self.touch_preview_rect = full;
         self.touch_preview_vp = Some(vp);
 
@@ -2539,125 +2722,517 @@ impl SetupView {
         theme: &Theme,
         u: f32,
         area: Rect,
+        setup: &Setup,
         settings: &Settings,
     ) {
+        if setup.custom_theme_open {
+            self.draw_custom_theme_editor(canvas, text, theme, u, area, setup, settings);
+        } else {
+            self.draw_appearance_body(canvas, text, theme, u, area, setup, settings, true);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_appearance_body(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        text: &mut Text,
+        theme: &Theme,
+        u: f32,
+        area: Rect,
+        setup: &Setup,
+        settings: &Settings,
+        mobile: bool,
+    ) {
+        self.ensure_system_icons();
         let c = &theme.colours;
         let gap = 10.0 * u;
-        let layout_h = 84.0 * u;
-        let scheme_h = 74.0 * u;
-        let restore_h = 48.0 * u;
-        let whole = 26.0 * u
+        let box_pad = if mobile { 12.0 * u } else { 14.0 * u };
+        let inner_w = (area.w - box_pad * 2.0).max(160.0 * u);
+
+        // Responsive column count for the 20 emulator theme tiles inside Box 2.
+        let emu_cols: usize = if inner_w >= 540.0 * u {
+            4
+        } else if inner_w >= 360.0 * u {
+            3
+        } else {
+            2
+        };
+        let emu_rows = EMULATOR_THEMES.len().div_ceil(emu_cols);
+
+        // Compute total vertical height for smooth scrolling.
+        let layout_h = 80.0 * u;
+        let mode_card_h = if mobile { 84.0 * u } else { 82.0 * u };
+        let dyn_row_h = if mobile { 58.0 * u } else { 52.0 * u };
+        let mode_box_h =
+            box_pad + 24.0 * u + mode_card_h + 12.0 * u + 1.0 + 10.0 * u + dyn_row_h + box_pad;
+        let emu_tile_h = if mobile { 66.0 * u } else { 62.0 * u };
+        let emu_gap = 8.0 * u;
+        let emu_grid_h =
+            emu_rows as f32 * emu_tile_h + (emu_rows.saturating_sub(1) as f32) * emu_gap;
+        let emu_box_h = box_pad + 26.0 * u + emu_grid_h + box_pad;
+        let fullscreen_h = if !mobile && !setup.facts.android { 54.0 * u + 14.0 * u } else { 0.0 };
+        let restore_h = 46.0 * u;
+        let whole = 24.0 * u
             + layout_h
-            + 24.0 * u
-            + 26.0 * u
-            + scheme_h * 2.0
-            + gap
-            + 24.0 * u
+            + 18.0 * u
+            + mode_box_h
+            + 16.0 * u
+            + emu_box_h
+            + 16.0 * u
+            + fullscreen_h
             + restore_h
             + 16.0 * u;
+
         self.max_scroll = (whole - area.h).max(0.0);
         self.scrolled = self.scrolled.clamp(0.0, self.max_scroll);
         canvas.clip(area);
         let mut y = area.y - (self.scrolled + self.scroll_over.offset);
+        let clip_top = area.y;
+        let clip_bot = area.y + area.h;
 
-        // Library View (Grid vs List)
+        // 1. Collection / Library View Preset
         text.draw(
             canvas,
-            (area.x + 4.0 * u, y + 16.0 * u),
-            "LIBRARY VIEW",
+            (area.x + 4.0 * u, y + 15.0 * u),
+            if mobile { "LIBRARY VIEW" } else { "COLLECTION VIEW PRESET" },
             12.0 * u,
             Face::Bold,
             c.dim,
         );
-        y += 26.0 * u;
-        let half_w = (area.w - gap) * 0.5;
-        for (i, &layout) in [Layout::Tiles, Layout::List].iter().enumerate() {
-            let r = Rect::new(area.x + i as f32 * (half_w + gap), y, half_w, layout_h);
-            let active = if layout == Layout::Tiles {
-                settings.view != Layout::List
-            } else {
-                settings.view == Layout::List
-            };
-            canvas.rounded(r, 14.0 * u, if active { c.raised } else { c.panel });
+        y += 24.0 * u;
+        if mobile {
+            let half_w = (area.w - gap) * 0.5;
+            for (i, &layout) in [Layout::Tiles, Layout::List].iter().enumerate() {
+                let r = Rect::new(area.x + i as f32 * (half_w + gap), y, half_w, layout_h);
+                let active = if layout == Layout::Tiles {
+                    settings.view != Layout::List
+                } else {
+                    settings.view == Layout::List
+                };
+                canvas.rounded(r, 14.0 * u, if active { c.raised } else { c.panel });
+                canvas.outline(
+                    r,
+                    14.0 * u,
+                    if active { 2.0 * u } else { 1.0 * u },
+                    if active { c.accent } else { c.high },
+                );
+                text.draw_centred(
+                    canvas,
+                    (r.x + r.w * 0.5, r.y + 36.0 * u),
+                    layout.icon(),
+                    24.0 * u,
+                    Face::Icons,
+                    if active { c.accent } else { c.dim },
+                );
+                let label = if layout == Layout::Tiles { "Box Art Grid" } else { "List View" };
+                text.draw_centred(
+                    canvas,
+                    (r.x + r.w * 0.5, r.y + 64.0 * u),
+                    label,
+                    13.0 * u,
+                    Face::Bold,
+                    if active { c.text } else { c.dim },
+                );
+                if r.y + r.h > clip_top && r.y < clip_bot {
+                    self.hits.push((r, Hit::PickLayout(layout)));
+                }
+            }
+        } else {
+            let card_w = (area.w - gap * 3.0) / 4.0;
+            for (i, &layout) in Layout::ALL.iter().enumerate() {
+                let r = Rect::new(area.x + i as f32 * (card_w + gap), y, card_w, layout_h);
+                let active = settings.view == layout;
+                canvas.rounded(r, 12.0 * u, if active { c.raised } else { c.panel });
+                canvas.outline(
+                    r,
+                    12.0 * u,
+                    if active { 2.0 * u } else { 1.0 * u },
+                    if active { c.accent } else { c.high },
+                );
+                text.draw_centred(
+                    canvas,
+                    (r.x + r.w * 0.5, r.y + 38.0 * u),
+                    layout.icon(),
+                    25.0 * u,
+                    Face::Icons,
+                    if active { c.accent } else { c.dim },
+                );
+                let lbl = text.fit(layout.label(), 13.0 * u, Face::Bold, r.w - 12.0 * u);
+                text.draw_centred(
+                    canvas,
+                    (r.x + r.w * 0.5, r.y + 66.0 * u),
+                    &lbl,
+                    13.0 * u,
+                    Face::Bold,
+                    if active { c.text } else { c.dim },
+                );
+                if r.y + r.h > clip_top && r.y < clip_bot {
+                    self.hits.push((r, Hit::PickLayout(layout)));
+                }
+            }
+        }
+        y += layout_h + 18.0 * u;
+
+        // 2. Box 1: Theme Mode (Dark / Light / Custom) + "Use emulator theme when selected" toggle
+        let effective_mode = settings.theme.effective_mode(self.display.dark_mode);
+        let is_dark = effective_mode != ThemeMode::Light;
+        let is_custom = effective_mode == ThemeMode::Custom;
+
+        let mode_box = Rect::new(area.x, y, area.w, mode_box_h);
+        canvas.rounded(mode_box, 14.0 * u, c.panel);
+        canvas.outline(mode_box, 14.0 * u, 1.0 * u, c.high);
+
+        let mut my = mode_box.y + box_pad;
+        text.draw(
+            canvas,
+            (mode_box.x + box_pad, my + 14.0 * u),
+            "THEME MODE",
+            12.0 * u,
+            Face::Bold,
+            c.dim,
+        );
+        if settings.theme.mode.is_none() {
+            let badge = "Auto (OS)";
+            let bw = text.width(badge, 11.0 * u, Face::Bold) + 14.0 * u;
+            let br = Rect::new(mode_box.x + mode_box.w - box_pad - bw, my, bw, 20.0 * u);
+            canvas.rounded(br, 10.0 * u, c.raised);
+            text.draw_centred(
+                canvas,
+                (br.x + br.w * 0.5, br.y + 14.0 * u),
+                badge,
+                11.0 * u,
+                Face::Bold,
+                c.dim,
+            );
+        }
+        my += 24.0 * u;
+
+        let mode_gap = 8.0 * u;
+        let mode_w = (inner_w - mode_gap * 2.0) / 3.0;
+        let custom_preview = settings.theme.custom.to_theme();
+        for (i, &mode) in ThemeMode::ALL.iter().enumerate() {
+            let r = Rect::new(
+                mode_box.x + box_pad + i as f32 * (mode_w + mode_gap),
+                my,
+                mode_w,
+                mode_card_h,
+            );
+            let active = effective_mode == mode;
+            canvas.rounded(r, 12.0 * u, if active { c.raised } else { c.background });
             canvas.outline(
                 r,
-                14.0 * u,
+                12.0 * u,
                 if active { 2.0 * u } else { 1.0 * u },
                 if active { c.accent } else { c.high },
             );
+            let sw_cols = match mode {
+                ThemeMode::Dark => {
+                    [DARK.colours.background, DARK.colours.panel, DARK.colours.accent]
+                }
+                ThemeMode::Light => {
+                    [LIGHT.colours.background, LIGHT.colours.panel, LIGHT.colours.accent]
+                }
+                ThemeMode::Custom => [
+                    custom_preview.colours.background,
+                    custom_preview.colours.panel,
+                    custom_preview.colours.accent,
+                ],
+            };
+            let sy = r.y + 24.0 * u;
+            let sr = 9.5 * u;
+            let step = (sr * 2.25).min(r.w * 0.24);
+            let cx = r.x + r.w * 0.5;
+            for (si, &scol) in sw_cols.iter().enumerate() {
+                let sx = cx + (si as f32 - 1.0) * step;
+                canvas.circle((sx, sy), sr, scol);
+                canvas.ring((sx, sy), sr, 1.0 * u, c.high);
+            }
+            let lbl = text.fit(mode.label(), 13.5 * u, Face::Bold, r.w - 10.0 * u);
             text.draw_centred(
                 canvas,
-                (r.x + r.w * 0.5, r.y + 38.0 * u),
-                layout.icon(),
-                26.0 * u,
-                Face::Icons,
-                if active { c.accent } else { c.dim },
-            );
-            let label = if layout == Layout::Tiles { "Box Art Grid" } else { "List View" };
-            text.draw_centred(
-                canvas,
-                (r.x + r.w * 0.5, r.y + 66.0 * u),
-                label,
+                (cx, r.y + 54.0 * u),
+                &lbl,
                 13.5 * u,
                 Face::Bold,
                 if active { c.text } else { c.dim },
             );
-            if r.y + r.h > area.y && r.y < area.y + area.h {
-                self.hits.push((r, Hit::PickLayout(layout)));
+            let sub = match mode {
+                ThemeMode::Dark => "Dark base",
+                ThemeMode::Light => "Light base",
+                ThemeMode::Custom => "Edit colors",
+            };
+            let sub_fit = text.fit(sub, 10.5 * u, Face::Regular, r.w - 8.0 * u);
+            text.draw_centred(
+                canvas,
+                (cx, r.y + 71.0 * u),
+                &sub_fit,
+                10.5 * u,
+                Face::Regular,
+                if active && mode == ThemeMode::Custom { c.accent } else { c.dim },
+            );
+            if r.y + r.h > clip_top && r.y < clip_bot {
+                self.hits.push((r, Hit::PickThemeMode(mode)));
             }
         }
-        y += layout_h + 24.0 * u;
+        my += mode_card_h + 12.0 * u;
 
-        // Color Scheme (2x2 touch cards)
+        // Divider + "Use emulator theme when selected" toggle inside Box 1
+        canvas.fill(Rect::new(mode_box.x + box_pad, my, inner_w, 1.0), c.high);
+        my += 11.0 * u;
+
+        let dyn_r = Rect::new(mode_box.x + box_pad, my, inner_w, dyn_row_h);
+        canvas.rounded(dyn_r, 10.0 * u, c.background);
+        let sw_w = 46.0 * u;
+        let sw_h = 26.0 * u;
+        let sw_r = Rect::new(
+            dyn_r.x + dyn_r.w - sw_w - 10.0 * u,
+            dyn_r.y + (dyn_r.h - sw_h) * 0.5,
+            sw_w,
+            sw_h,
+        );
+        let dyn_on = settings.theme.dynamic_emulator;
+        let sw_col =
+            if dyn_on { if is_custom { c.accent.alpha(120) } else { c.accent } } else { c.raised };
+        canvas.rounded(sw_r, sw_h * 0.5, sw_col);
+        canvas.outline(sw_r, sw_h * 0.5, 1.0 * u, if dyn_on { sw_col } else { c.high });
+        let knob_r = (sw_h - 6.0 * u) * 0.5;
+        let knob_x =
+            if dyn_on { sw_r.x + sw_r.w - knob_r - 3.0 * u } else { sw_r.x + knob_r + 3.0 * u };
+        canvas.circle(
+            (knob_x, sw_r.y + sw_r.h * 0.5),
+            knob_r,
+            if dyn_on { c.on_accent } else { c.text },
+        );
+
+        let text_max = (sw_r.x - dyn_r.x - 18.0 * u).max(80.0 * u);
+        let dyn_title =
+            text.fit("Use emulator theme when selected", 13.5 * u, Face::Bold, text_max);
         text.draw(
             canvas,
-            (area.x + 4.0 * u, y + 16.0 * u),
-            "COLOR THEME",
+            (dyn_r.x + 12.0 * u, dyn_r.y + dyn_r.h * 0.43),
+            &dyn_title,
+            13.5 * u,
+            Face::Bold,
+            if is_custom { c.dim } else { c.text },
+        );
+        let dyn_sub = if is_custom {
+            "Overridden while Custom theme is active"
+        } else {
+            "Changes theme live when selecting systems on Home"
+        };
+        let dyn_sub_fit = text.fit(dyn_sub, 11.5 * u, Face::Regular, text_max);
+        text.draw(
+            canvas,
+            (dyn_r.x + 12.0 * u, dyn_r.y + dyn_r.h * 0.78),
+            &dyn_sub_fit,
+            11.5 * u,
+            Face::Regular,
+            c.dim,
+        );
+        if dyn_r.y + dyn_r.h > clip_top && dyn_r.y < clip_bot {
+            self.hits.push((dyn_r, Hit::ToggleDynamicTheme));
+        }
+
+        y += mode_box_h + 16.0 * u;
+
+        // 3. Box 2: Emulator Themes (all 20 official emuforge emulators)
+        let emu_box = Rect::new(area.x, y, area.w, emu_box_h);
+        canvas.rounded(emu_box, 14.0 * u, c.panel);
+        canvas.outline(emu_box, 14.0 * u, 1.0 * u, c.high);
+
+        let mut ey = emu_box.y + box_pad;
+        text.draw(
+            canvas,
+            (emu_box.x + box_pad, ey + 14.0 * u),
+            "EMULATOR THEMES",
             12.0 * u,
             Face::Bold,
             c.dim,
         );
-        y += 26.0 * u;
-        for (i, &scheme) in ColorScheme::ALL.iter().enumerate() {
-            let col = i % 2;
-            let row = i / 2;
-            let r = Rect::new(
-                area.x + col as f32 * (half_w + gap),
-                y + row as f32 * (scheme_h + gap),
-                half_w,
-                scheme_h,
+        if is_custom {
+            let note = "Overridden by Custom";
+            let nw = text.width(note, 11.0 * u, Face::Regular);
+            text.draw(
+                canvas,
+                (emu_box.x + emu_box.w - box_pad - nw, ey + 14.0 * u),
+                note,
+                11.0 * u,
+                Face::Regular,
+                c.dim,
             );
-            let st = scheme.theme();
-            let active = settings.scheme == scheme;
-            canvas.rounded(r, 14.0 * u, c.panel);
-            canvas.outline(
-                r,
-                14.0 * u,
-                if active { 2.0 * u } else { 1.0 * u },
-                if active { c.accent } else { c.high },
-            );
-            let sy = r.y + 26.0 * u;
-            canvas.circle((r.x + r.w * 0.32, sy), 11.0 * u, st.colours.background);
-            canvas.ring((r.x + r.w * 0.32, sy), 11.0 * u, 1.0 * u, c.high);
-            canvas.circle((r.x + r.w * 0.50, sy), 11.0 * u, st.colours.panel);
-            canvas.ring((r.x + r.w * 0.50, sy), 11.0 * u, 1.0 * u, c.high);
-            canvas.circle((r.x + r.w * 0.68, sy), 11.0 * u, st.colours.accent);
-            let lbl = text.fit(scheme.label(), 13.0 * u, Face::Bold, r.w - 16.0 * u);
+        } else if settings.theme.emulator.is_some() {
+            let clr = "Default";
+            let cw = text.width(clr, 11.5 * u, Face::Bold) + 18.0 * u;
+            let cr = Rect::new(emu_box.x + emu_box.w - box_pad - cw, ey - 1.0 * u, cw, 22.0 * u);
+            canvas.rounded(cr, 11.0 * u, c.raised);
+            canvas.outline(cr, 11.0 * u, 1.0 * u, c.high);
             text.draw_centred(
                 canvas,
-                (r.x + r.w * 0.5, r.y + 58.0 * u),
-                &lbl,
-                13.0 * u,
+                (cr.x + cr.w * 0.5, cr.y + 15.0 * u),
+                clr,
+                11.5 * u,
                 Face::Bold,
-                if active { c.text } else { c.dim },
+                c.text,
             );
-            if r.y + r.h > area.y && r.y < area.y + area.h {
-                self.hits.push((r, Hit::PickScheme(scheme)));
+            if cr.y + cr.h > clip_top && cr.y < clip_bot {
+                self.hits.push((cr, Hit::ClearEmulatorTheme));
+            }
+        } else {
+            let note = "Default (emuforge)";
+            let nw = text.width(note, 11.0 * u, Face::Regular);
+            text.draw(
+                canvas,
+                (emu_box.x + emu_box.w - box_pad - nw, ey + 14.0 * u),
+                note,
+                11.0 * u,
+                Face::Regular,
+                c.dim,
+            );
+        }
+        ey += 26.0 * u;
+
+        let tile_w = (inner_w - emu_gap * (emu_cols.saturating_sub(1) as f32)) / emu_cols as f32;
+        for (idx, pal) in EMULATOR_THEMES.iter().enumerate() {
+            let col = idx % emu_cols;
+            let row = idx / emu_cols;
+            let r = Rect::new(
+                emu_box.x + box_pad + col as f32 * (tile_w + emu_gap),
+                ey + row as f32 * (emu_tile_h + emu_gap),
+                tile_w,
+                emu_tile_h,
+            );
+            if r.y + r.h < clip_top - 4.0 * u || r.y > clip_bot + 4.0 * u {
+                continue;
+            }
+            let selected = settings.theme.emulator.as_deref() == Some(pal.id);
+            let active = selected && !is_custom;
+            let pal_theme = pal.theme(is_dark);
+
+            canvas.rounded(r, 11.0 * u, if active { c.raised } else { c.background });
+            canvas.outline(
+                r,
+                11.0 * u,
+                if active { 2.0 * u } else { 1.0 * u },
+                if active {
+                    c.accent
+                } else if selected {
+                    c.dim
+                } else {
+                    c.high
+                },
+            );
+
+            // Top row: console icon + emulator label
+            let pad_x = 9.0 * u;
+            let icon_s = 20.0 * u;
+            let mut label_x = r.x + pad_x;
+            if let Some(sys_idx) = SYSTEMS.iter().position(|s| s.folder == pal.folder)
+                && let Some(Some(img)) = self.system_icons.get(sys_idx)
+            {
+                let ir = Rect::new(r.x + pad_x, r.y + 8.0 * u, icon_s, icon_s);
+                canvas.image(ir, img, 1.0);
+                label_x += icon_s + 6.0 * u;
+            }
+            let lbl_max = (r.x + r.w - pad_x - label_x).max(32.0 * u);
+            let lbl = text.fit(pal.label, 12.5 * u, Face::Bold, lbl_max);
+            text.draw(
+                canvas,
+                (label_x, r.y + 23.0 * u),
+                &lbl,
+                12.5 * u,
+                Face::Bold,
+                if active {
+                    c.text
+                } else if is_custom {
+                    c.dim
+                } else {
+                    c.text
+                },
+            );
+
+            // Bottom row: 3 Dark/Light-adapted swatches + subtle active check
+            let sy = r.y + r.h - 16.0 * u;
+            let sr = 7.5 * u;
+            let swatches =
+                [pal_theme.colours.background, pal_theme.colours.panel, pal_theme.colours.accent];
+            for (si, &scol) in swatches.iter().enumerate() {
+                let sx = r.x + pad_x + sr + si as f32 * (sr * 2.35);
+                canvas.circle((sx, sy), sr, scol);
+                canvas.ring((sx, sy), sr, 1.0 * u, c.high);
+            }
+            if active {
+                text.draw(
+                    canvas,
+                    (r.x + r.w - 22.0 * u, sy + 5.0 * u),
+                    ui::CHECK_CIRCLE,
+                    14.0 * u,
+                    Face::Icons,
+                    c.accent,
+                );
+            }
+            if r.y + r.h > clip_top && r.y < clip_bot {
+                self.hits.push((r, Hit::PickEmulatorTheme(idx)));
             }
         }
-        y += scheme_h * 2.0 + gap + 24.0 * u;
 
-        // Restore General Defaults button
+        y += emu_box_h + 16.0 * u;
+
+        // 4. Desktop Fullscreen toggle
+        if !mobile && !setup.facts.android {
+            let fs_r = Rect::new(area.x, y, area.w, 54.0 * u);
+            canvas.rounded(fs_r, 12.0 * u, c.panel);
+            canvas.outline(fs_r, 12.0 * u, 1.0 * u, c.high);
+            text.draw(
+                canvas,
+                (fs_r.x + 14.0 * u, fs_r.y + 33.0 * u),
+                ui::MONITOR,
+                18.0 * u,
+                Face::Icons,
+                c.accent,
+            );
+            text.draw(
+                canvas,
+                (fs_r.x + 42.0 * u, fs_r.y + 26.0 * u),
+                "Fullscreen",
+                14.0 * u,
+                Face::Bold,
+                c.text,
+            );
+            text.draw(
+                canvas,
+                (fs_r.x + 42.0 * u, fs_r.y + 44.0 * u),
+                "Fill your entire screen (F11 or Alt+Enter also toggles)",
+                11.5 * u,
+                Face::Regular,
+                c.dim,
+            );
+            let sw_w = 46.0 * u;
+            let sw_h = 26.0 * u;
+            let sw_r = Rect::new(
+                fs_r.x + fs_r.w - sw_w - 14.0 * u,
+                fs_r.y + (fs_r.h - sw_h) * 0.5,
+                sw_w,
+                sw_h,
+            );
+            let on = settings.fullscreen;
+            canvas.rounded(sw_r, sw_h * 0.5, if on { c.accent } else { c.raised });
+            canvas.outline(sw_r, sw_h * 0.5, 1.0 * u, if on { c.accent } else { c.high });
+            let knob_r = (sw_h - 6.0 * u) * 0.5;
+            let knob_x =
+                if on { sw_r.x + sw_r.w - knob_r - 3.0 * u } else { sw_r.x + knob_r + 3.0 * u };
+            canvas.circle(
+                (knob_x, sw_r.y + sw_r.h * 0.5),
+                knob_r,
+                if on { c.on_accent } else { c.text },
+            );
+            if fs_r.y + fs_r.h > clip_top && fs_r.y < clip_bot {
+                self.hits.push((fs_r, Hit::ToggleFullscreen));
+            }
+            y += 54.0 * u + 14.0 * u;
+        }
+
+        // 5. Restore Default Settings button
         let rest = Rect::new(area.x, y, area.w, restore_h);
         canvas.rounded(rest, 12.0 * u, c.danger.alpha(28));
         canvas.outline(rest, 12.0 * u, 1.2 * u, c.danger.alpha(140));
@@ -2669,9 +3244,355 @@ impl SetupView {
             Face::Bold,
             c.danger,
         );
-        if rest.y + rest.h > area.y && rest.y < area.y + area.h {
+        if rest.y + rest.h > clip_top && rest.y < clip_bot {
             self.hits.push((rest, Hit::RestoreGeneralDefaults));
         }
+        canvas.unclip();
+    }
+
+    /// Interactive Custom Theme color-wheel editor shared across desktop and mobile.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_custom_theme_editor(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        text: &mut Text,
+        theme: &Theme,
+        u: f32,
+        area: Rect,
+        setup: &Setup,
+        settings: &Settings,
+    ) {
+        let c = &theme.colours;
+        let pad = 12.0 * u;
+        let gap = 10.0 * u;
+        let wide = area.w >= 620.0 * u;
+
+        let slot = setup.custom_theme_slot;
+        let (h, s, v) = setup.custom_hsv;
+        let active_col = settings.theme.custom.get(slot);
+        let active_hex = format_hex(active_col);
+
+        let header_h = 44.0 * u;
+        let wheel_diam_f = if wide {
+            ((area.w * 0.42 - pad * 2.0).min(area.h - header_h - 140.0 * u))
+                .clamp(150.0 * u, 250.0 * u)
+        } else {
+            (area.w * 0.58).clamp(150.0 * u, 220.0 * u)
+        };
+        let slider_h = 26.0 * u;
+        let slot_h = if wide { 56.0 * u } else { 58.0 * u };
+        let preview_h = 104.0 * u;
+
+        let left_h =
+            pad + wheel_diam_f + 16.0 * u + 20.0 * u + slider_h + 16.0 * u + 44.0 * u + pad;
+        let right_h = pad + 22.0 * u + slot_h * 3.0 + gap * 2.0 + 16.0 * u + preview_h + pad;
+        let whole = if wide {
+            header_h + gap + left_h.max(right_h) + 12.0 * u
+        } else {
+            header_h + gap + left_h + gap + right_h + 16.0 * u
+        };
+
+        self.max_scroll = (whole - area.h).max(0.0);
+        self.scrolled = self.scrolled.clamp(0.0, self.max_scroll);
+        canvas.clip(area);
+        let clip_top = area.y;
+        let clip_bot = area.y + area.h;
+        let top_y = area.y - (self.scrolled + self.scroll_over.offset);
+
+        // Header bar: active slot badge + Dark Base / Light Base / Done buttons
+        let hdr = Rect::new(area.x, top_y, area.w, header_h);
+        canvas.rounded(hdr, 12.0 * u, c.panel);
+        canvas.outline(hdr, 12.0 * u, 1.0 * u, c.high);
+
+        let btn_h = 30.0 * u;
+        let by = hdr.y + (hdr.h - btn_h) * 0.5;
+        let done_w = 66.0 * u;
+        let seed_w = if wide { 90.0 * u } else { 78.0 * u };
+        let done_r = Rect::new(hdr.x + hdr.w - done_w - 8.0 * u, by, done_w, btn_h);
+        let light_r = Rect::new(done_r.x - seed_w - 6.0 * u, by, seed_w, btn_h);
+        let dark_r = Rect::new(light_r.x - seed_w - 6.0 * u, by, seed_w, btn_h);
+
+        let title_max = (dark_r.x - hdr.x - 18.0 * u).max(40.0 * u);
+        if title_max >= 80.0 * u {
+            let head_lbl = text.fit(
+                &format!("{}  {}", slot.label(), active_hex),
+                13.5 * u,
+                Face::Bold,
+                title_max - 22.0 * u,
+            );
+            canvas.circle((hdr.x + 18.0 * u, hdr.y + hdr.h * 0.5), 8.0 * u, active_col);
+            canvas.ring((hdr.x + 18.0 * u, hdr.y + hdr.h * 0.5), 8.0 * u, 1.2 * u, c.high);
+            text.draw(
+                canvas,
+                (hdr.x + 32.0 * u, hdr.y + hdr.h * 0.5 + 5.0 * u),
+                &head_lbl,
+                13.5 * u,
+                Face::Bold,
+                c.text,
+            );
+        }
+
+        for (r, lbl, dark_seed) in [(dark_r, "Dark Base", true), (light_r, "Light Base", false)] {
+            canvas.rounded(r, 8.0 * u, c.raised);
+            canvas.outline(r, 8.0 * u, 1.0 * u, c.high);
+            let fit = text.fit(lbl, 11.5 * u, Face::Bold, r.w - 8.0 * u);
+            text.draw_centred(
+                canvas,
+                (r.x + r.w * 0.5, r.y + r.h * 0.5 + 4.0 * u),
+                &fit,
+                11.5 * u,
+                Face::Bold,
+                c.text,
+            );
+            if r.y + r.h > clip_top && r.y < clip_bot {
+                self.hits.push((r, Hit::CustomThemeSeed(dark_seed)));
+            }
+        }
+        canvas.rounded(done_r, 8.0 * u, c.accent);
+        text.draw_centred(
+            canvas,
+            (done_r.x + done_r.w * 0.5, done_r.y + done_r.h * 0.5 + 4.5 * u),
+            "Done",
+            12.5 * u,
+            Face::Bold,
+            c.on_accent,
+        );
+        if done_r.y + done_r.h > clip_top && done_r.y < clip_bot {
+            self.hits.push((done_r, Hit::CustomThemeClose));
+        }
+
+        // Compute Wheel + Slider panel rect and Slots + Preview panel rect.
+        let body_y = hdr.y + hdr.h + gap;
+        let (wheel_panel, slots_panel) = if wide {
+            let lw = (area.w * 0.43).clamp(240.0 * u, 360.0 * u);
+            let rw = area.w - lw - gap;
+            let ph = left_h.max(right_h);
+            (Rect::new(area.x, body_y, lw, ph), Rect::new(area.x + lw + gap, body_y, rw, ph))
+        } else {
+            (
+                Rect::new(area.x, body_y, area.w, left_h),
+                Rect::new(area.x, body_y + left_h + gap, area.w, right_h),
+            )
+        };
+
+        // --- Panel A: Cached Interactive HSV Color Wheel + Brightness Slider ---
+        canvas.rounded(wheel_panel, 14.0 * u, c.panel);
+        canvas.outline(wheel_panel, 14.0 * u, 1.0 * u, c.high);
+
+        let wheel_x = wheel_panel.x + (wheel_panel.w - wheel_diam_f) * 0.5;
+        let wheel_y = wheel_panel.y + pad;
+        let wheel_r = Rect::new(wheel_x, wheel_y, wheel_diam_f, wheel_diam_f);
+        let wheel_cx = wheel_r.x + wheel_r.w * 0.5;
+        let wheel_cy = wheel_r.y + wheel_r.h * 0.5;
+        let wheel_rad = wheel_r.w * 0.5;
+
+        let wheel_px = wheel_diam_f.round().clamp(80.0, 360.0) as u32;
+        let wheel_img = self.ensure_wheel_image(wheel_px);
+        canvas.image(wheel_r, wheel_img, 1.0);
+
+        // Apply HSV brightness visually over the cached full-value wheel (capped so hues stay visible at v=0).
+        let dim_alpha = ((1.0 - v).clamp(0.0, 1.0) * 215.0).round() as u8;
+        if dim_alpha > 0 {
+            canvas.circle(
+                (wheel_cx, wheel_cy),
+                (wheel_rad - 0.5).max(1.0),
+                Rgba(0, 0, 0, dim_alpha),
+            );
+        }
+        canvas.ring((wheel_cx, wheel_cy), wheel_rad, 1.5 * u, c.high);
+
+        // Reticle at picked (h, s)
+        let rad_ang = h.to_radians();
+        let rx = wheel_cx + rad_ang.cos() * (s.clamp(0.0, 1.0) * (wheel_rad - 2.0));
+        let ry = wheel_cy + rad_ang.sin() * (s.clamp(0.0, 1.0) * (wheel_rad - 2.0));
+        canvas.circle((rx, ry), 9.0 * u, active_col);
+        canvas.ring((rx, ry), 9.5 * u, 2.2 * u, Rgba::hex(0xffffff));
+        canvas.ring((rx, ry), 11.2 * u, 1.4 * u, Rgba::hex(0x000000));
+
+        if wheel_r.y + wheel_r.h > clip_top && wheel_r.y < clip_bot {
+            self.wheel_rect = wheel_r;
+        }
+
+        // Brightness (Value) gradient slider
+        let mut wy = wheel_r.y + wheel_r.h + 14.0 * u;
+        let bx = wheel_panel.x + pad;
+        let bw = (wheel_panel.w - pad * 2.0).max(80.0 * u);
+        text.draw(canvas, (bx, wy + 13.0 * u), "BRIGHTNESS", 11.5 * u, Face::Bold, c.dim);
+        let pct = format!("{}%", (v * 100.0).round() as u32);
+        let pw = text.width(&pct, 11.5 * u, Face::Bold);
+        text.draw(canvas, (bx + bw - pw, wy + 13.0 * u), &pct, 11.5 * u, Face::Bold, c.text);
+        wy += 20.0 * u;
+
+        let bar = Rect::new(bx, wy, bw, slider_h);
+        let full_col = hsv_to_rgb(h, s, 1.0);
+        let half_h = bar.h * 0.5;
+        canvas.circle((bar.x + half_h, bar.y + half_h), half_h, Rgba::hex(0x000000));
+        canvas.circle((bar.x + bar.w - half_h, bar.y + half_h), half_h, full_col);
+        if bar.w > bar.h {
+            let mid = Rect::new(bar.x + half_h, bar.y, bar.w - bar.h, bar.h);
+            canvas.fill(mid, Rgba::hex(0x000000));
+            canvas.fade_h(mid, full_col, false);
+        }
+        canvas.outline(bar, half_h, 1.4 * u, c.high);
+        let thumb_x = bar.x + v.clamp(0.0, 1.0) * bar.w;
+        let thumb_y = bar.y + half_h;
+        canvas.circle((thumb_x, thumb_y), half_h + 2.0 * u, active_col);
+        canvas.ring((thumb_x, thumb_y), half_h + 2.5 * u, 2.2 * u, Rgba::hex(0xffffff));
+        canvas.ring((thumb_x, thumb_y), half_h + 4.0 * u, 1.3 * u, Rgba::hex(0x000000));
+
+        if bar.y + bar.h > clip_top && bar.y < clip_bot {
+            self.val_slider_rect = bar;
+        }
+
+        // Active color summary strip
+        wy += slider_h + 16.0 * u;
+        let info_r = Rect::new(bx, wy, bw, 42.0 * u);
+        canvas.rounded(info_r, 10.0 * u, c.background);
+        canvas.outline(info_r, 10.0 * u, 1.0 * u, c.high);
+        let sw_box = Rect::new(info_r.x + 8.0 * u, info_r.y + 7.0 * u, 42.0 * u, 28.0 * u);
+        canvas.rounded(sw_box, 7.0 * u, active_col);
+        canvas.outline(sw_box, 7.0 * u, 1.0 * u, c.high);
+        let slot_fit =
+            text.fit(slot.label(), 13.0 * u, Face::Bold, (info_r.w - 130.0 * u).max(50.0 * u));
+        text.draw(
+            canvas,
+            (sw_box.x + sw_box.w + 10.0 * u, info_r.y + 26.0 * u),
+            &slot_fit,
+            13.0 * u,
+            Face::Bold,
+            c.text,
+        );
+        let hw = text.width(&active_hex, 13.0 * u, Face::Bold);
+        text.draw(
+            canvas,
+            (info_r.x + info_r.w - hw - 12.0 * u, info_r.y + 26.0 * u),
+            &active_hex,
+            13.0 * u,
+            Face::Bold,
+            c.dim,
+        );
+
+        // --- Panel B: 9 Settable Elements (3x3 Grid) + Live Mini Theme Preview ---
+        canvas.rounded(slots_panel, 14.0 * u, c.panel);
+        canvas.outline(slots_panel, 14.0 * u, 1.0 * u, c.high);
+
+        let mut sy = slots_panel.y + pad;
+        let sx0 = slots_panel.x + pad;
+        let sw_inner = (slots_panel.w - pad * 2.0).max(120.0 * u);
+        text.draw(canvas, (sx0, sy + 14.0 * u), "UI ELEMENTS", 12.0 * u, Face::Bold, c.dim);
+        sy += 22.0 * u;
+
+        let cell_w = (sw_inner - gap * 2.0) / 3.0;
+        for (i, &s_kind) in CustomSlot::ALL.iter().enumerate() {
+            let col_i = i % 3;
+            let row_i = i / 3;
+            let r = Rect::new(
+                sx0 + col_i as f32 * (cell_w + gap),
+                sy + row_i as f32 * (slot_h + gap),
+                cell_w,
+                slot_h,
+            );
+            let active = s_kind == slot;
+            let scol = settings.theme.custom.get(s_kind);
+            canvas.rounded(r, 10.0 * u, if active { c.raised } else { c.background });
+            canvas.outline(
+                r,
+                10.0 * u,
+                if active { 2.0 * u } else { 1.0 * u },
+                if active { c.accent } else { c.high },
+            );
+            let dot_r = 9.0 * u;
+            canvas.circle((r.x + 15.0 * u, r.y + r.h * 0.5), dot_r, scol);
+            canvas.ring((r.x + 15.0 * u, r.y + r.h * 0.5), dot_r, 1.0 * u, c.high);
+            let tx = r.x + 30.0 * u;
+            let tmax = (r.x + r.w - tx - 6.0 * u).max(24.0 * u);
+            let lbl = text.fit(s_kind.label(), 12.0 * u, Face::Bold, tmax);
+            text.draw(
+                canvas,
+                (tx, r.y + r.h * 0.44),
+                &lbl,
+                12.0 * u,
+                Face::Bold,
+                if active { c.text } else { c.dim },
+            );
+            let hex = format_hex(scol);
+            let hfit = text.fit(&hex, 10.5 * u, Face::Regular, tmax);
+            text.draw(canvas, (tx, r.y + r.h * 0.78), &hfit, 10.5 * u, Face::Regular, c.dim);
+            if r.y + r.h > clip_top && r.y < clip_bot {
+                self.hits.push((r, Hit::CustomThemeSlot(s_kind)));
+            }
+        }
+
+        // Live Mini Theme Preview Card
+        sy += slot_h * 3.0 + gap * 2.0 + 16.0 * u;
+        let pv_theme = settings.theme.custom.to_theme();
+        let pc = &pv_theme.colours;
+        let pv = Rect::new(sx0, sy, sw_inner, preview_h);
+        canvas.rounded(pv, 12.0 * u, pc.background);
+        canvas.outline(pv, 12.0 * u, 1.2 * u, pc.high);
+
+        let inner_pv = pv.inset(10.0 * u);
+        canvas.rounded(inner_pv, 9.0 * u, pc.panel);
+        canvas.outline(inner_pv, 9.0 * u, 1.0 * u, pc.high);
+        text.draw(
+            canvas,
+            (inner_pv.x + 12.0 * u, inner_pv.y + 22.0 * u),
+            "Live Preview",
+            14.0 * u,
+            Face::Bold,
+            pc.text,
+        );
+        let sub_pv = text.fit(
+            "Panels, buttons, accents, and text update live",
+            11.5 * u,
+            Face::Regular,
+            (inner_pv.w - 24.0 * u).max(60.0 * u),
+        );
+        text.draw(
+            canvas,
+            (inner_pv.x + 12.0 * u, inner_pv.y + 40.0 * u),
+            &sub_pv,
+            11.5 * u,
+            Face::Regular,
+            pc.dim,
+        );
+        let chip_y = inner_pv.y + inner_pv.h - 32.0 * u;
+        let chip_h = 24.0 * u;
+        let b1 = Rect::new(inner_pv.x + 12.0 * u, chip_y, 76.0 * u, chip_h);
+        canvas.rounded(b1, 7.0 * u, pc.accent);
+        text.draw_centred(
+            canvas,
+            (b1.x + b1.w * 0.5, b1.y + 16.0 * u),
+            "Primary",
+            11.5 * u,
+            Face::Bold,
+            pc.on_accent,
+        );
+        let b2 = Rect::new(b1.x + b1.w + 8.0 * u, chip_y, 76.0 * u, chip_h);
+        canvas.rounded(b2, 7.0 * u, pc.raised);
+        canvas.outline(b2, 7.0 * u, 1.0 * u, pc.high);
+        text.draw_centred(
+            canvas,
+            (b2.x + b2.w * 0.5, b2.y + 16.0 * u),
+            "Button",
+            11.5 * u,
+            Face::Bold,
+            pc.text,
+        );
+        let b3 = Rect::new(b2.x + b2.w + 8.0 * u, chip_y, 76.0 * u, chip_h);
+        if b3.x + b3.w <= inner_pv.x + inner_pv.w - 8.0 * u {
+            canvas.rounded(b3, 7.0 * u, pc.danger.alpha(34));
+            canvas.outline(b3, 7.0 * u, 1.0 * u, pc.danger);
+            text.draw_centred(
+                canvas,
+                (b3.x + b3.w * 0.5, b3.y + 16.0 * u),
+                "Danger",
+                11.5 * u,
+                Face::Bold,
+                pc.danger,
+            );
+        }
+
         canvas.unclip();
     }
 
@@ -3826,98 +4747,11 @@ impl SetupView {
         setup: &Setup,
         settings: &Settings,
     ) {
-        let c = &theme.colours;
-        let mut y = area.y;
-
-        // Collection Layout visual cards
-        text.draw(
-            canvas,
-            (area.x + 4.0 * u, y + 16.0 * u),
-            "COLLECTION VIEW PRESET",
-            12.5 * u,
-            Face::Bold,
-            c.dim,
-        );
-        y += 26.0 * u;
-        let gap = 10.0 * u;
-        let card_w = (area.w - gap * 3.0) / 4.0;
-        let card_h = 84.0 * u;
-        for (i, &layout) in Layout::ALL.iter().enumerate() {
-            let r = Rect::new(area.x + i as f32 * (card_w + gap), y, card_w, card_h);
-            let active = settings.view == layout;
-            canvas.rounded(r, 12.0 * u, if active { c.raised } else { c.panel });
-            canvas.outline(
-                r,
-                12.0 * u,
-                if active { 2.0 * u } else { 1.0 * u },
-                if active { c.accent } else { c.high },
-            );
-            text.draw_centred(
-                canvas,
-                (r.x + r.w / 2.0, r.y + 40.0 * u),
-                layout.icon(),
-                26.0 * u,
-                Face::Icons,
-                if active { c.accent } else { c.dim },
-            );
-            let lbl = text.fit(layout.label(), 13.0 * u, Face::Bold, r.w - 12.0 * u);
-            text.draw_centred(
-                canvas,
-                (r.x + r.w / 2.0, r.y + 68.0 * u),
-                &lbl,
-                13.0 * u,
-                Face::Bold,
-                if active { c.text } else { c.dim },
-            );
-            self.hits.push((r, Hit::PickLayout(layout)));
+        if setup.custom_theme_open {
+            self.draw_custom_theme_editor(canvas, text, theme, u, area, setup, settings);
+        } else {
+            self.draw_appearance_body(canvas, text, theme, u, area, setup, settings, false);
         }
-        y += card_h + 22.0 * u;
-
-        // Color Scheme swatch cards
-        text.draw(
-            canvas,
-            (area.x + 4.0 * u, y + 16.0 * u),
-            "COLOR SCHEME",
-            12.5 * u,
-            Face::Bold,
-            c.dim,
-        );
-        y += 26.0 * u;
-        let sw_h = 74.0 * u;
-        for (i, &scheme) in ColorScheme::ALL.iter().enumerate() {
-            let r = Rect::new(area.x + i as f32 * (card_w + gap), y, card_w, sw_h);
-            let st = scheme.theme();
-            let active = settings.scheme == scheme;
-            canvas.rounded(r, 12.0 * u, c.panel);
-            canvas.outline(
-                r,
-                12.0 * u,
-                if active { 2.0 * u } else { 1.0 * u },
-                if active { c.accent } else { c.high },
-            );
-            // Three swatch circles: background, panel, accent
-            let sy = r.y + 26.0 * u;
-            canvas.circle((r.x + r.w * 0.30, sy), 11.0 * u, st.colours.background);
-            canvas.ring((r.x + r.w * 0.30, sy), 11.0 * u, 1.0 * u, c.high);
-            canvas.circle((r.x + r.w * 0.50, sy), 11.0 * u, st.colours.panel);
-            canvas.ring((r.x + r.w * 0.50, sy), 11.0 * u, 1.0 * u, c.high);
-            canvas.circle((r.x + r.w * 0.70, sy), 11.0 * u, st.colours.accent);
-            let lbl = text.fit(scheme.label(), 13.0 * u, Face::Bold, r.w - 12.0 * u);
-            text.draw_centred(
-                canvas,
-                (r.x + r.w / 2.0, r.y + 58.0 * u),
-                &lbl,
-                13.0 * u,
-                Face::Bold,
-                if active { c.text } else { c.dim },
-            );
-            self.hits.push((r, Hit::PickScheme(scheme)));
-        }
-        y += sw_h + 18.0 * u;
-
-        let rows_area = Rect::new(area.x, y, area.w, (area.y + area.h - y).max(80.0 * u));
-        let rows = setup.rows(settings);
-        self.draw_rows(canvas, text, theme, u, rows_area, &rows, setup.shown_chosen());
     }
 
     #[allow(clippy::too_many_arguments)]

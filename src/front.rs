@@ -18,6 +18,7 @@ use crate::meta::{Meta, ProviderChoice, creds::Credentials};
 use crate::settings::{Place, Settings};
 use crate::setup::{Category, Effect, Facts, MobileCtrlTab, Part, Setup};
 use crate::setup_view::{Hit, SetupView};
+use crate::theme::{CustomTheme, DARK, EMULATOR_THEMES, LIGHT, ThemeMode};
 use crate::{SYSTEMS, places};
 
 /// What an in-flight Android SAF folder picker is selecting.
@@ -57,7 +58,7 @@ impl Front {
     /// Creates the combined view with persisted settings applied to the home screen.
     pub fn new(mut home: Home, settings: Settings, data: PathBuf, android: bool) -> Self {
         home.set_layout(settings.view);
-        home.set_scheme(settings.scheme);
+        home.set_theme_spec(settings.theme.clone());
         home.set_provider(settings.provider);
         home.set_regions(settings.regions.clone());
         home.set_favorites(settings.favorites.clone());
@@ -69,7 +70,8 @@ impl Front {
         let updater = crate::cores::CoreUpdater::new(data.clone());
         home.core_phase = updater.snapshot().phase;
         let last_loaded_cores = crate::cores::all_loaded().len();
-        let display = DisplayMetrics { scale: 1.0, insets: [0.0; 4], touch: android };
+        let display =
+            DisplayMetrics { scale: 1.0, insets: [0.0; 4], touch: android, dark_mode: None };
         let mut view = SetupView::default();
         view.display = display;
         home.display = display;
@@ -125,7 +127,7 @@ impl Front {
     fn facts(&self) -> Facts {
         let folders = places::folders(&self.settings, &self.data);
         let games = &self.home.library.games;
-        let counts = folders
+        let counts: Vec<(PathBuf, usize)> = folders
             .iter()
             .map(|(system, root)| {
                 let count =
@@ -133,6 +135,43 @@ impl Front {
                 (root.clone(), count.count())
             })
             .collect();
+        let count_of = |p: &std::path::Path| -> usize {
+            counts.iter().find(|(r, _)| r == p).map_or(0, |(_, c)| *c)
+        };
+        let rom_root_summaries: Vec<(Place, String, String)> = self
+            .settings
+            .rom_roots
+            .iter()
+            .map(|place| {
+                let label = places::name(place);
+                let summary = if let Some(root_path) = places::root(place) {
+                    let discovered = places::discover_in_root(&root_path);
+                    let total: usize =
+                        discovered.iter().map(|(_, sub)| count_of(sub.as_path())).sum();
+                    let games_str = match total {
+                        0 => "no games".to_owned(),
+                        1 => "1 game".to_owned(),
+                        n => format!("{n} games"),
+                    };
+                    format!("{} systems  -  {games_str}", discovered.len())
+                } else {
+                    "Game folder".to_owned()
+                };
+                (place.clone(), label, summary)
+            })
+            .collect();
+        let place_names: Vec<(Place, String)> = self
+            .settings
+            .folders
+            .iter()
+            .map(|f| (f.place.clone(), places::name(&f.place)))
+            .collect();
+        let mut system_counts = vec![0usize; SYSTEMS.len()];
+        for g in games {
+            if let Some(slot) = system_counts.get_mut(g.system) {
+                *slot += 1;
+            }
+        }
         let mut owned_systems: Vec<usize> = games.iter().map(|g| g.system).collect();
         owned_systems.sort_unstable();
         owned_systems.dedup();
@@ -146,6 +185,9 @@ impl Front {
             is_fullscreen: self.home.is_fullscreen,
             is_maximized: self.home.is_maximized,
             counts,
+            rom_root_summaries,
+            place_names,
+            system_counts,
             owned_systems,
             regvault_today,
             regvault_limit,
@@ -245,7 +287,7 @@ impl Front {
                 }
             }
             Effect::View => self.home.set_layout(self.settings.view),
-            Effect::Scheme => self.home.set_scheme(self.settings.scheme),
+            Effect::Scheme => self.home.set_theme_spec(self.settings.theme.clone()),
             Effect::Regions => self.home.set_regions(self.settings.regions.clone()),
             Effect::SearchLimit => {
                 self.home.search_limit_to_tab = self.settings.search_limit_to_tab;
@@ -275,7 +317,7 @@ impl Front {
             }
             Effect::RestoreGeneralDefaults => {
                 self.home.set_layout(self.settings.view);
-                self.home.set_scheme(self.settings.scheme);
+                self.home.set_theme_spec(self.settings.theme.clone());
                 self.home.set_regions(self.settings.regions.clone());
                 self.home.set_online(self.settings.online);
                 self.home.set_provider(self.settings.provider);
@@ -422,11 +464,11 @@ impl View for Front {
 
     fn draw(&mut self, rgba: &mut [u8], size: (u32, u32)) {
         self.changed = false;
-        let theme = self.settings.scheme.theme();
+        let theme = self.home.active_theme();
         match &self.setup {
             Some(setup) => {
                 let mut canvas = Canvas::new(rgba, size);
-                self.view.draw(&mut canvas, &mut self.text, theme, setup, &self.settings);
+                self.view.draw(&mut canvas, &mut self.text, &theme, setup, &self.settings);
             }
             None => self.home.draw(rgba, size),
         }
@@ -579,9 +621,70 @@ impl View for Front {
                 settings.view = layout;
                 Effect::View
             }
-            Hit::PickScheme(scheme) => {
-                settings.scheme = scheme;
+            Hit::PickThemeMode(mode) => {
+                settings.theme.mode = Some(mode);
+                if mode == ThemeMode::Custom {
+                    setup.custom_theme_open = true;
+                    setup.sync_custom_hsv(&settings.theme.custom);
+                } else {
+                    setup.custom_theme_open = false;
+                }
                 Effect::Scheme
+            }
+            Hit::PickEmulatorTheme(idx) => {
+                if let Some(pal) = EMULATOR_THEMES.get(idx) {
+                    let was_selected = settings.theme.emulator.as_deref() == Some(pal.id);
+                    if settings.theme.mode == Some(ThemeMode::Custom) {
+                        let base = if self.display.dark_mode == Some(false) {
+                            ThemeMode::Light
+                        } else {
+                            ThemeMode::Dark
+                        };
+                        settings.theme.mode = Some(base);
+                        settings.theme.emulator = Some(pal.id.to_owned());
+                    } else if was_selected {
+                        settings.theme.emulator = None;
+                    } else {
+                        settings.theme.emulator = Some(pal.id.to_owned());
+                    }
+                    Effect::Scheme
+                } else {
+                    Effect::None
+                }
+            }
+            Hit::ClearEmulatorTheme => {
+                settings.theme.emulator = None;
+                if settings.theme.mode == Some(ThemeMode::Custom) {
+                    let base = if self.display.dark_mode == Some(false) {
+                        ThemeMode::Light
+                    } else {
+                        ThemeMode::Dark
+                    };
+                    settings.theme.mode = Some(base);
+                }
+                Effect::Scheme
+            }
+            Hit::ToggleDynamicTheme => {
+                settings.theme.dynamic_emulator = !settings.theme.dynamic_emulator;
+                Effect::Scheme
+            }
+            Hit::ToggleFullscreen => {
+                settings.fullscreen = !settings.fullscreen;
+                Effect::Fullscreen
+            }
+            Hit::CustomThemeSlot(slot) => {
+                setup.custom_theme_slot = slot;
+                setup.sync_custom_hsv(&settings.theme.custom);
+                Effect::None
+            }
+            Hit::CustomThemeSeed(dark) => {
+                settings.theme.custom = CustomTheme::from_theme(if dark { &DARK } else { &LIGHT });
+                setup.sync_custom_hsv(&settings.theme.custom);
+                Effect::Scheme
+            }
+            Hit::CustomThemeClose => {
+                setup.custom_theme_open = false;
+                Effect::None
             }
             Hit::SwitchCoreChannel(sys_idx) => SYSTEMS
                 .get(sys_idx)
@@ -661,6 +764,14 @@ impl View for Front {
             self.changed = true;
             return true;
         }
+        if self.view.handle_custom_theme_drag(phase, at, setup, &mut self.settings) {
+            self.home.set_theme_spec(self.settings.theme.clone());
+            if phase == DragPhase::End {
+                self.keep();
+            }
+            self.changed = true;
+            return true;
+        }
         false
     }
 
@@ -695,12 +806,22 @@ impl View for Front {
         if let Some(res) = self.home.meta.as_mut().and_then(Meta::take_igdb_test) {
             self.handle_igdb_test(res);
         }
-        if self.setup.is_some() && !self.view.is_animating() {
-            let facts = self.facts();
-            if let Some(setup) = &mut self.setup {
-                setup.facts = facts;
+        if let Some(setup) = &mut self.setup {
+            let regvault_today = self.home.meta.as_ref().map_or(0, Meta::regvault_today);
+            let regvault_limit = self.home.meta.as_ref().map_or(1000, Meta::regvault_limit);
+            if setup.facts.regvault_today != regvault_today
+                || setup.facts.regvault_limit != regvault_limit
+            {
+                setup.facts.regvault_today = regvault_today;
+                setup.facts.regvault_limit = regvault_limit;
+                self.changed = true;
             }
-            self.changed = true;
+            if setup.facts.core_snapshot.phase != snap.phase
+                || setup.facts.core_snapshot.cores.len() != snap.cores.len()
+            {
+                setup.facts.core_snapshot = snap;
+                self.changed = true;
+            }
         }
         flow
     }
@@ -998,6 +1119,82 @@ mod tests {
                 .as_ref()
                 .is_some_and(|(ok, msg)| { *ok && msg.contains("set as default provider") }),
             "status should confirm IGDB became the default provider"
+        );
+    }
+
+    #[test]
+    fn os_theme_dynamic_emulator_theme_and_custom_color_wheel_work_together() {
+        let data = tempfile::tempdir().expect("a folder");
+        let root = tempfile::tempdir().expect("a root");
+        let nes_dir = root.path().join("nes");
+        std::fs::create_dir_all(&nes_dir).expect("nes dir");
+        let mut rom = b"NES\x1a".to_vec();
+        rom.resize(16 + 64, 1);
+        std::fs::write(nes_dir.join("Demo.nes"), &rom).expect("rom");
+
+        let mut settings = Settings::read(data.path());
+        settings.add_rom_root(Place::Path(root.path().to_owned()));
+        let library =
+            Library::in_memory(&places::folders(&settings, data.path())).expect("library");
+        let home = Home::new(library, Vec::new(), false, None);
+        let mut front = Front::new(home, settings, data.path().to_owned(), false);
+
+        // 1. OS light/dark detection works automatically before user override.
+        front.display_metrics(DisplayMetrics {
+            scale: 1.0,
+            insets: [0.0; 4],
+            touch: false,
+            dark_mode: Some(false),
+        });
+        assert_eq!(front.home.active_theme().name, "light");
+        front.display_metrics(DisplayMetrics {
+            scale: 1.0,
+            insets: [0.0; 4],
+            touch: false,
+            dark_mode: Some(true),
+        });
+        assert_eq!(front.home.active_theme().name, "dark");
+
+        // 2. Enabling "Use emulator theme when selected" switches live when selecting NES tab.
+        front.settings.theme.dynamic_emulator = true;
+        front.apply(Effect::Scheme);
+        assert_eq!(front.home.active_theme().name, "dark");
+        // Tabs are [All, NES]; R1 moves to NES.
+        front.press(Button::R1);
+        assert_eq!(front.home.active_theme().name, "nesemu");
+
+        // 3. Selecting Custom opens the color wheel editor and hard-overrides dynamic themes.
+        front.open_settings(Some(Category::Appearance));
+        let mut pixels = vec![0u8; 1024 * 720 * 4];
+        front.draw(&mut pixels, (1024, 720));
+        let custom_hit = front
+            .view
+            .hits
+            .iter()
+            .find(|(_, h)| *h == Hit::PickThemeMode(ThemeMode::Custom))
+            .map(|(r, _)| (f64::from(r.x + r.w * 0.5), f64::from(r.y + r.h * 0.5)))
+            .expect("Custom mode button rendered");
+        front.point(custom_hit, Point::Click);
+        assert!(front.setup.as_ref().expect("setup").custom_theme_open);
+        assert_eq!(front.home.active_theme().name, "custom");
+
+        // 4. Draw custom theme editor and drag the color wheel to update accent live.
+        front.draw(&mut pixels, (1024, 720));
+        let before = front.settings.theme.custom.accent;
+        // Click near right rim of wheel (pure red hue ~0 deg)
+        let setup_view_hits_exist =
+            front.view.hits.iter().any(|(_, h)| *h == Hit::CustomThemeClose);
+        assert!(setup_view_hits_exist, "Custom theme Done button rendered");
+        // Drag near center-right of left panel where wheel is positioned.
+        assert!(
+            front.drag(DragPhase::Start, (360.0, 220.0))
+                || front.drag(DragPhase::Start, (390.0, 240.0))
+        );
+        front.drag(DragPhase::End, (390.0, 240.0));
+        assert_ne!(front.settings.theme.custom.accent, before, "color wheel updated custom color");
+        assert_eq!(
+            Settings::read(data.path()).theme.custom.accent,
+            front.settings.theme.custom.accent
         );
     }
 }

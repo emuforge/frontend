@@ -57,6 +57,12 @@ impl Rect {
     }
 }
 
+/// Exact division by 255 for `v` in `0..=65025` (avoids hardware divide in inner pixel loops).
+#[inline(always)]
+fn div255(v: u32) -> u8 {
+    ((v + 1 + (v >> 8)) >> 8) as u8
+}
+
 /// The window's pixels, four bytes each, and what is drawn in them.
 pub struct Canvas<'a> {
     pixels: &'a mut [u8],
@@ -93,21 +99,21 @@ impl<'a> Canvas<'a> {
         self.clip = (0, 0, self.width, self.height);
     }
 
-    /// Fills all of it.
+    /// Fills all of it with an opaque colour.
     pub fn clear(&mut self, color: Rgba) {
-        for pixel in self.pixels.as_chunks_mut::<4>().0 {
-            *pixel = [color.0, color.1, color.2, 255];
-        }
+        self.pixels.as_chunks_mut::<4>().0.fill([color.0, color.1, color.2, 255]);
     }
 
-    /// Puts `color` on a pixel, as much as `cover` (0 to 1) says.
-    #[inline]
-    fn blend(&mut self, x: i32, y: i32, color: Rgba, cover: f32) {
-        let (x0, y0, x1, y1) = self.clip;
-        if x < x0 || y < y0 || x >= x1 || y >= y1 {
-            return;
-        }
-        let a = (f32::from(color.3) * cover.clamp(0.0, 1.0)) as u32;
+    /// Fills all of it verbatim with `color`, preserving its alpha channel (fast scrim clear for
+    /// translucent overlays such as the in-game pause menu).
+    pub fn clear_rgba(&mut self, color: Rgba) {
+        self.pixels.as_chunks_mut::<4>().0.fill([color.0, color.1, color.2, color.3]);
+    }
+
+    /// Blends `color` with integer effective alpha `a` (`0..=255`) onto `(x, y)` known to be in
+    /// clip bounds.
+    #[inline(always)]
+    fn blend_alpha_unchecked(&mut self, x: i32, y: i32, color: Rgba, a: u32) {
         if a == 0 {
             return;
         }
@@ -119,30 +125,103 @@ impl<'a> Canvas<'a> {
         }
         let below = u32::from(pixel[3]);
         if below == 255 {
-            for (old, new) in pixel.iter_mut().zip([color.0, color.1, color.2]) {
-                *old = ((u32::from(*old) * (255 - a) + u32::from(new) * a) / 255) as u8;
-            }
+            let inv = 255 - a;
+            pixel[0] = div255(u32::from(pixel[0]) * inv + u32::from(color.0) * a);
+            pixel[1] = div255(u32::from(pixel[1]) * inv + u32::from(color.1) * a);
+            pixel[2] = div255(u32::from(pixel[2]) * inv + u32::from(color.2) * a);
             return;
         }
-        // Over pixels that are seen through, such as a menu's over a game: both are kept, as
-        // far as each covers.
-        let under = below * (255 - a) / 255;
-        let all = a + under;
-        for (old, new) in pixel[..3].iter_mut().zip([color.0, color.1, color.2]) {
-            *old = ((u32::from(*old) * under + u32::from(new) * a) / all.max(1)) as u8;
+        if below == 0 {
+            pixel.copy_from_slice(&[color.0, color.1, color.2, a as u8]);
+            return;
         }
-        pixel[3] = all as u8;
+        let under = u32::from(div255(below * (255 - a)));
+        let all = (a + under).max(1);
+        pixel[0] = ((u32::from(pixel[0]) * under + u32::from(color.0) * a) / all) as u8;
+        pixel[1] = ((u32::from(pixel[1]) * under + u32::from(color.1) * a) / all) as u8;
+        pixel[2] = ((u32::from(pixel[2]) * under + u32::from(color.2) * a) / all) as u8;
+        pixel[3] = all.min(255) as u8;
+    }
+
+    /// Blends a contiguous horizontal span `x0..x1` on row `y` with integer effective alpha `a`.
+    #[inline(always)]
+    fn blend_span_alpha(&mut self, y: i32, x0: i32, x1: i32, color: Rgba, a: u32) {
+        if x0 >= x1 || a == 0 {
+            return;
+        }
+        let row = (y * self.width * 4) as usize;
+        let start = row + (x0 * 4) as usize;
+        let end = row + (x1 * 4) as usize;
+        if a >= 255 {
+            self.pixels[start..end].as_chunks_mut::<4>().0.fill([color.0, color.1, color.2, 255]);
+            return;
+        }
+        let inv = 255 - a;
+        let sr = u32::from(color.0) * a;
+        let sg = u32::from(color.1) * a;
+        let sb = u32::from(color.2) * a;
+        for pixel in self.pixels[start..end].as_chunks_mut::<4>().0 {
+            let below = u32::from(pixel[3]);
+            if below == 255 {
+                pixel[0] = div255(u32::from(pixel[0]) * inv + sr);
+                pixel[1] = div255(u32::from(pixel[1]) * inv + sg);
+                pixel[2] = div255(u32::from(pixel[2]) * inv + sb);
+            } else if below == 0 {
+                *pixel = [color.0, color.1, color.2, a as u8];
+            } else {
+                let under = u32::from(div255(below * inv));
+                let all = (a + under).max(1);
+                pixel[0] = ((u32::from(pixel[0]) * under + sr) / all) as u8;
+                pixel[1] = ((u32::from(pixel[1]) * under + sg) / all) as u8;
+                pixel[2] = ((u32::from(pixel[2]) * under + sb) / all) as u8;
+                pixel[3] = all.min(255) as u8;
+            }
+        }
     }
 
     /// Fills a rectangle, with soft edges where it is not on whole pixels.
     pub fn fill(&mut self, rect: Rect, color: Rgba) {
-        self.rounded(rect, 0.0, color);
+        if color.3 == 0 || rect.w <= 0.0 || rect.h <= 0.0 {
+            return;
+        }
+        let (cx0, cy0, cx1, cy1) = self.clip;
+        let x0 = (rect.x.floor() as i32).max(cx0);
+        let y0 = (rect.y.floor() as i32).max(cy0);
+        let x1 = ((rect.x + rect.w).ceil() as i32).min(cx1);
+        let y1 = ((rect.y + rect.h).ceil() as i32).min(cy1);
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        let full_x0 = (rect.x.ceil() as i32).clamp(x0, x1);
+        let full_x1 = ((rect.x + rect.w).floor() as i32).clamp(full_x0, x1);
+        let base_a = f32::from(color.3);
+        for y in y0..y1 {
+            let py = y as f32 + 0.5;
+            let cover_y = (py + 0.5 - rect.y).min(rect.y + rect.h - (py - 0.5)).clamp(0.0, 1.0);
+            if cover_y <= 0.0 {
+                continue;
+            }
+            let row_a = (base_a * cover_y) as u32;
+            if full_x0 < full_x1 {
+                self.blend_span_alpha(y, full_x0, full_x1, color, row_a);
+            }
+            for x in x0..full_x0 {
+                let px = x as f32 + 0.5;
+                let cover_x = (px + 0.5 - rect.x).min(rect.x + rect.w - (px - 0.5)).clamp(0.0, 1.0);
+                self.blend_alpha_unchecked(x, y, color, (base_a * cover_x * cover_y) as u32);
+            }
+            for x in full_x1..x1 {
+                let px = x as f32 + 0.5;
+                let cover_x = (px + 0.5 - rect.x).min(rect.x + rect.w - (px - 0.5)).clamp(0.0, 1.0);
+                self.blend_alpha_unchecked(x, y, color, (base_a * cover_x * cover_y) as u32);
+            }
+        }
     }
 
     /// Draws a horizontal alpha gradient fading `color` from opaque to transparent (`opaque_left`)
     /// or transparent to opaque (`!opaque_left`), used to soften overflowing scrollable strips.
     pub fn fade_h(&mut self, rect: Rect, color: Rgba, opaque_left: bool) {
-        if rect.w <= 0.5 || rect.h <= 0.5 {
+        if color.3 == 0 || rect.w <= 0.5 || rect.h <= 0.5 {
             return;
         }
         let (x0, y0) = (rect.x.floor() as i32, rect.y.floor() as i32);
@@ -152,66 +231,269 @@ impl<'a> Canvas<'a> {
         let x_end = x1.min(cx1);
         let y_start = y0.max(cy0);
         let y_end = y1.min(cy1);
-        for x in x_start..x_end {
+        if x_start >= x_end || y_start >= y_end {
+            return;
+        }
+        let base_a = f32::from(color.3);
+        let span = (x_end - x_start) as usize;
+        let mut stack_alphas = [0u32; 256];
+        let mut heap_alphas = Vec::new();
+        let alphas: &mut [u32] = if span <= stack_alphas.len() {
+            &mut stack_alphas[..span]
+        } else {
+            heap_alphas.resize(span, 0);
+            &mut heap_alphas
+        };
+        for (i, a_out) in alphas.iter_mut().enumerate() {
+            let x = x_start + i as i32;
             let t = ((x as f32 + 0.5 - rect.x) / rect.w).clamp(0.0, 1.0);
             let s = if opaque_left { 1.0 - t } else { t };
-            // Smooth cubic ease so the fade blends gently into the background.
             let cover = s * s * (3.0 - 2.0 * s);
-            for y in y_start..y_end {
-                self.blend(x, y, color, cover);
+            *a_out = (base_a * cover) as u32;
+        }
+        // Row-major traversal keeps every write sequential in CPU cache.
+        for y in y_start..y_end {
+            for (i, &a) in alphas.iter().enumerate() {
+                if a > 0 {
+                    self.blend_alpha_unchecked(x_start + i as i32, y, color, a);
+                }
             }
         }
     }
 
     /// Fills a rectangle with corners rounded by `radius`.
     pub fn rounded(&mut self, rect: Rect, radius: f32, color: Rgba) {
+        if color.3 == 0 || rect.w <= 0.0 || rect.h <= 0.0 {
+            return;
+        }
         let radius = radius.min(rect.w / 2.0).min(rect.h / 2.0).max(0.0);
-        let (x0, y0) = (rect.x.floor() as i32, rect.y.floor() as i32);
-        let (x1, y1) = ((rect.x + rect.w).ceil() as i32, (rect.y + rect.h).ceil() as i32);
+        if radius <= 0.0 {
+            self.fill(rect, color);
+            return;
+        }
         let (cx0, cy0, cx1, cy1) = self.clip;
-        for y in y0.max(cy0)..y1.min(cy1) {
+        let x0 = (rect.x.floor() as i32).max(cx0);
+        let y0 = (rect.y.floor() as i32).max(cy0);
+        let x1 = ((rect.x + rect.w).ceil() as i32).min(cx1);
+        let y1 = ((rect.y + rect.h).ceil() as i32).min(cy1);
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        let left_r = rect.x + radius;
+        let right_r = rect.x + rect.w - radius;
+        let top_r = rect.y + radius;
+        let bot_r = rect.y + rect.h - radius;
+        let full_x0 = (rect.x.ceil() as i32).clamp(x0, x1);
+        let full_x1 = ((rect.x + rect.w).floor() as i32).clamp(full_x0, x1);
+        let mid_x0 = (left_r.ceil() as i32).clamp(full_x0, full_x1);
+        let mid_x1 = (right_r.floor() as i32).clamp(mid_x0, full_x1);
+        let base_a = f32::from(color.3);
+        let r_outer = radius + 0.5;
+        let r_outer_sq = r_outer * r_outer;
+
+        for y in y0..y1 {
             let py = y as f32 + 0.5;
             let cover_y = (py + 0.5 - rect.y).min(rect.y + rect.h - (py - 0.5)).clamp(0.0, 1.0);
-            for x in x0.max(cx0)..x1.min(cx1) {
+            if cover_y <= 0.0 {
+                continue;
+            }
+            let dy = (top_r - py).max(py - bot_r).max(0.0);
+            if dy <= 0.0 {
+                // Interior flat band: full horizontal span needs zero corner math!
+                let row_a = (base_a * cover_y) as u32;
+                if full_x0 < full_x1 {
+                    self.blend_span_alpha(y, full_x0, full_x1, color, row_a);
+                }
+                for x in x0..full_x0 {
+                    let px = x as f32 + 0.5;
+                    let cx = (px + 0.5 - rect.x).min(rect.x + rect.w - (px - 0.5)).clamp(0.0, 1.0);
+                    self.blend_alpha_unchecked(x, y, color, (base_a * cx * cover_y) as u32);
+                }
+                for x in full_x1..x1 {
+                    let px = x as f32 + 0.5;
+                    let cx = (px + 0.5 - rect.x).min(rect.x + rect.w - (px - 0.5)).clamp(0.0, 1.0);
+                    self.blend_alpha_unchecked(x, y, color, (base_a * cx * cover_y) as u32);
+                }
+                continue;
+            }
+            // Corner row: middle flat span between left & right corners needs zero sqrt!
+            if mid_x0 < mid_x1 {
+                self.blend_span_alpha(y, mid_x0, mid_x1, color, (base_a * cover_y) as u32);
+            }
+            let dy_sq = dy * dy;
+            for x in x0..mid_x0 {
                 let px = x as f32 + 0.5;
                 let cover_x = (px + 0.5 - rect.x).min(rect.x + rect.w - (px - 0.5)).clamp(0.0, 1.0);
                 let mut cover = cover_x * cover_y;
-                if radius > 0.0 {
-                    // How far into a corner's square the pixel is, from the corner's centre.
-                    let dx = (rect.x + radius - px).max(px - (rect.x + rect.w - radius)).max(0.0);
-                    let dy = (rect.y + radius - py).max(py - (rect.y + rect.h - radius)).max(0.0);
-                    if dx > 0.0 && dy > 0.0 {
-                        cover *= (radius + 0.5 - dx.hypot(dy)).clamp(0.0, 1.0);
+                let dx = (left_r - px).max(0.0);
+                if dx > 0.0 {
+                    let d_sq = dx * dx + dy_sq;
+                    if d_sq >= r_outer_sq {
+                        continue;
                     }
+                    cover *= (r_outer - d_sq.sqrt()).clamp(0.0, 1.0);
                 }
-                self.blend(x, y, color, cover);
+                self.blend_alpha_unchecked(x, y, color, (base_a * cover) as u32);
+            }
+            for x in mid_x1..x1 {
+                let px = x as f32 + 0.5;
+                let cover_x = (px + 0.5 - rect.x).min(rect.x + rect.w - (px - 0.5)).clamp(0.0, 1.0);
+                let mut cover = cover_x * cover_y;
+                let dx = (px - right_r).max(0.0);
+                if dx > 0.0 {
+                    let d_sq = dx * dx + dy_sq;
+                    if d_sq >= r_outer_sq {
+                        continue;
+                    }
+                    cover *= (r_outer - d_sq.sqrt()).clamp(0.0, 1.0);
+                }
+                self.blend_alpha_unchecked(x, y, color, (base_a * cover) as u32);
             }
         }
     }
 
     /// A line around a rectangle with rounded corners, `width` thick, inside it.
     pub fn outline(&mut self, rect: Rect, radius: f32, width: f32, color: Rgba) {
+        if color.3 == 0 || rect.w <= 0.0 || rect.h <= 0.0 || width <= 0.0 {
+            return;
+        }
         let radius = radius.min(rect.w / 2.0).min(rect.h / 2.0).max(0.0);
         let inner = rect.inset(width);
         let inner_radius = (radius - width).max(0.0);
-        let (x0, y0) = (rect.x.floor() as i32, rect.y.floor() as i32);
-        let (x1, y1) = ((rect.x + rect.w).ceil() as i32, (rect.y + rect.h).ceil() as i32);
-        let inside = |r: &Rect, radius: f32, px: f32, py: f32| -> f32 {
-            let cx = (px + 0.5 - r.x).min(r.x + r.w - (px - 0.5)).clamp(0.0, 1.0);
-            let cy = (py + 0.5 - r.y).min(r.y + r.h - (py - 0.5)).clamp(0.0, 1.0);
+        let (cx0, cy0, cx1, cy1) = self.clip;
+        let x0 = (rect.x.floor() as i32).max(cx0);
+        let y0 = (rect.y.floor() as i32).max(cy0);
+        let x1 = ((rect.x + rect.w).ceil() as i32).min(cx1);
+        let y1 = ((rect.y + rect.h).ceil() as i32).min(cy1);
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        // Partition into 4 small corner squares + 4 straight-edge spans + hollow interior.
+        // Only the 4 corner squares run rounded-corner SDF math; straight edges use fast spans.
+        let corner_reach = radius.max(width) + 1.0;
+        let mid_x0 = ((rect.x + corner_reach).ceil() as i32).clamp(x0, x1);
+        let mid_x1 = ((rect.x + rect.w - corner_reach).floor() as i32).clamp(mid_x0, x1);
+        let mid_y0 = ((rect.y + corner_reach).ceil() as i32).clamp(y0, y1);
+        let mid_y1 = ((rect.y + rect.h - corner_reach).floor() as i32).clamp(mid_y0, y1);
+        let base_a = f32::from(color.3);
+
+        let edge_cov = |pos: f32, start: f32, len: f32| -> f32 {
+            if len <= 0.0 {
+                0.0
+            } else {
+                (pos + 0.5 - start).min(start + len - (pos - 0.5)).clamp(0.0, 1.0)
+            }
+        };
+        let inside = |r: &Rect, rad: f32, px: f32, py: f32| -> f32 {
+            let cx = edge_cov(px, r.x, r.w);
+            let cy = edge_cov(py, r.y, r.h);
             let mut cover = cx * cy;
-            let dx = (r.x + radius - px).max(px - (r.x + r.w - radius)).max(0.0);
-            let dy = (r.y + radius - py).max(py - (r.y + r.h - radius)).max(0.0);
-            if radius > 0.0 && dx > 0.0 && dy > 0.0 {
-                cover *= (radius + 0.5 - dx.hypot(dy)).clamp(0.0, 1.0);
+            if rad > 0.0 && cover > 0.0 {
+                let dx = (r.x + rad - px).max(px - (r.x + r.w - rad)).max(0.0);
+                let dy = (r.y + rad - py).max(py - (r.y + r.h - rad)).max(0.0);
+                if dx > 0.0 && dy > 0.0 {
+                    cover *= (rad + 0.5 - (dx * dx + dy * dy).sqrt()).clamp(0.0, 1.0);
+                }
             }
             cover
         };
-        for y in y0..y1 {
-            for x in x0..x1 {
-                let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
-                let cover = inside(&rect, radius, px, py) - inside(&inner, inner_radius, px, py);
-                self.blend(x, y, color, cover);
+
+        // 1. Top and bottom bands: 4 corner squares + fast horizontal straight-edge spans.
+        for &(band_y0, band_y1) in &[(y0, mid_y0), (mid_y1, y1)] {
+            for y in band_y0..band_y1 {
+                let py = y as f32 + 0.5;
+                if mid_x0 < mid_x1 {
+                    let cy_out = edge_cov(py, rect.y, rect.h);
+                    let cy_in = edge_cov(py, inner.y, inner.h);
+                    let cov = cy_out - cy_in;
+                    if cov > 0.0 {
+                        self.blend_span_alpha(y, mid_x0, mid_x1, color, (base_a * cov) as u32);
+                    }
+                }
+                for x in x0..mid_x0 {
+                    let px = x as f32 + 0.5;
+                    let cover =
+                        inside(&rect, radius, px, py) - inside(&inner, inner_radius, px, py);
+                    if cover > 0.0 {
+                        self.blend_alpha_unchecked(x, y, color, (base_a * cover) as u32);
+                    }
+                }
+                for x in mid_x1..x1 {
+                    let px = x as f32 + 0.5;
+                    let cover =
+                        inside(&rect, radius, px, py) - inside(&inner, inner_radius, px, py);
+                    if cover > 0.0 {
+                        self.blend_alpha_unchecked(x, y, color, (base_a * cover) as u32);
+                    }
+                }
+            }
+        }
+
+        // 2. Straight vertical middle band: only `width`-thick left & right columns (skip hollow interior).
+        if mid_y0 < mid_y1 {
+            let left_end = if inner.w > 0.0 {
+                ((inner.x + 1.0).ceil() as i32).clamp(x0, mid_x0)
+            } else {
+                mid_x0
+            };
+            let right_start = if inner.w > 0.0 {
+                ((inner.x + inner.w - 1.0).floor() as i32).clamp(mid_x1, x1)
+            } else {
+                mid_x1
+            };
+            let mut left_alphas = [0u32; 32];
+            let mut right_alphas = [0u32; 32];
+            let left_len = (left_end - x0).max(0) as usize;
+            let right_len = (x1 - right_start).max(0) as usize;
+            let use_left_lut = left_len <= left_alphas.len();
+            let use_right_lut = right_len <= right_alphas.len();
+            if use_left_lut {
+                for (i, out) in left_alphas[..left_len].iter_mut().enumerate() {
+                    let px = (x0 + i as i32) as f32 + 0.5;
+                    let cov =
+                        (edge_cov(px, rect.x, rect.w) - edge_cov(px, inner.x, inner.w)).max(0.0);
+                    *out = (base_a * cov) as u32;
+                }
+            }
+            if use_right_lut {
+                for (i, out) in right_alphas[..right_len].iter_mut().enumerate() {
+                    let px = (right_start + i as i32) as f32 + 0.5;
+                    let cov =
+                        (edge_cov(px, rect.x, rect.w) - edge_cov(px, inner.x, inner.w)).max(0.0);
+                    *out = (base_a * cov) as u32;
+                }
+            }
+            for y in mid_y0..mid_y1 {
+                if use_left_lut {
+                    for (i, &a) in left_alphas[..left_len].iter().enumerate() {
+                        if a > 0 {
+                            self.blend_alpha_unchecked(x0 + i as i32, y, color, a);
+                        }
+                    }
+                } else {
+                    for x in x0..left_end {
+                        let px = x as f32 + 0.5;
+                        let cov = edge_cov(px, rect.x, rect.w) - edge_cov(px, inner.x, inner.w);
+                        if cov > 0.0 {
+                            self.blend_alpha_unchecked(x, y, color, (base_a * cov) as u32);
+                        }
+                    }
+                }
+                if use_right_lut {
+                    for (i, &a) in right_alphas[..right_len].iter().enumerate() {
+                        if a > 0 {
+                            self.blend_alpha_unchecked(right_start + i as i32, y, color, a);
+                        }
+                    }
+                } else {
+                    for x in right_start..x1 {
+                        let px = x as f32 + 0.5;
+                        let cov = edge_cov(px, rect.x, rect.w) - edge_cov(px, inner.x, inner.w);
+                        if cov > 0.0 {
+                            self.blend_alpha_unchecked(x, y, color, (base_a * cov) as u32);
+                        }
+                    }
+                }
             }
         }
     }
@@ -221,11 +503,14 @@ impl<'a> Canvas<'a> {
 pub struct Image {
     /// Its sizes, each half of the one before, down to a few pixels: width, height and RGBA.
     levels: Vec<(u32, u32, Vec<u8>)>,
+    /// True when every pixel has alpha 255 (enables zero-blend fast path for cover art).
+    opaque: bool,
 }
 
 impl Image {
     /// A picture of `size`, with four bytes for each pixel.
     pub fn new(rgba: Vec<u8>, (width, height): (u32, u32)) -> Self {
+        let opaque = rgba.as_chunks::<4>().0.iter().all(|px| px[3] == 255);
         let mut levels = vec![(width, height, rgba)];
         while let Some((w, h, pixels)) = levels.last()
             && *w >= 16
@@ -246,7 +531,7 @@ impl Image {
             }
             levels.push((nw, nh, half));
         }
-        Self { levels }
+        Self { levels, opaque }
     }
 
     /// A PNG's picture.
@@ -264,6 +549,10 @@ impl Image {
 impl Canvas<'_> {
     /// Draws a picture over `rect`, smoothly, and as opaque as `alpha` (0 to 1) says.
     pub fn image(&mut self, rect: Rect, image: &Image, alpha: f32) {
+        let alpha_u32 = (alpha.clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
+        if alpha_u32 == 0 || rect.w <= 0.0 || rect.h <= 0.0 {
+            return;
+        }
         // The smallest copy that is still as large as the place.
         let (w, h, pixels) = image
             .levels
@@ -272,26 +561,119 @@ impl Canvas<'_> {
             .find(|(w, h, _)| *w as f32 >= rect.w && *h as f32 >= rect.h)
             .unwrap_or(&image.levels[0]);
         let (w, h) = (*w as i32, *h as i32);
-        let (x0, y0) = (rect.x.floor() as i32, rect.y.floor() as i32);
-        let (x1, y1) = ((rect.x + rect.w).ceil() as i32, (rect.y + rect.h).ceil() as i32);
+        if w <= 0 || h <= 0 {
+            return;
+        }
+        let (cx0, cy0, cx1, cy1) = self.clip;
+        let x0 = (rect.x.floor() as i32).max(cx0);
+        let y0 = (rect.y.floor() as i32).max(cy0);
+        let x1 = ((rect.x + rect.w).ceil() as i32).min(cx1);
+        let y1 = ((rect.y + rect.h).ceil() as i32).min(cy1);
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        // Precompute horizontal bilinear coordinates once for all rows (fixed-point 0..=256).
+        let span = (x1 - x0) as usize;
+        let mut stack_x = [(0usize, 0usize, 0u32); 1024];
+        let mut heap_x = Vec::new();
+        let x_table: &mut [(usize, usize, u32)] = if span <= stack_x.len() {
+            &mut stack_x[..span]
+        } else {
+            heap_x.resize(span, (0, 0, 0));
+            &mut heap_x
+        };
+        for (i, slot) in x_table.iter_mut().enumerate() {
+            let x = x0 + i as i32;
+            let sx =
+                ((x as f32 + 0.5 - rect.x) / rect.w * w as f32 - 0.5).clamp(0.0, (w - 1) as f32);
+            let ix = sx as i32;
+            let fx = ((sx - ix as f32) * 256.0 + 0.5) as u32;
+            let jx = (ix + 1).min(w - 1);
+            *slot = ((ix as usize) * 4, (jx as usize) * 4, fx.min(256));
+        }
+        let src_stride = (w as usize) * 4;
+        let dst_stride = (self.width as usize) * 4;
+        let fast_opaque = image.opaque && alpha_u32 >= 255;
         for y in y0..y1 {
             let sy =
                 ((y as f32 + 0.5 - rect.y) / rect.h * h as f32 - 0.5).clamp(0.0, (h - 1) as f32);
-            for x in x0..x1 {
-                let sx = ((x as f32 + 0.5 - rect.x) / rect.w * w as f32 - 0.5)
-                    .clamp(0.0, (w - 1) as f32);
-                let (ix, iy) = (sx as i32, sy as i32);
-                let (fx, fy) = (sx - ix as f32, sy - iy as f32);
-                let (jx, jy) = ((ix + 1).min(w - 1), (iy + 1).min(h - 1));
-                let px =
-                    |x: i32, y: i32, c: usize| f32::from(pixels[((y * w + x) * 4) as usize + c]);
-                let mix = |c: usize| {
-                    let top = px(ix, iy, c) * (1.0 - fx) + px(jx, iy, c) * fx;
-                    let bottom = px(ix, jy, c) * (1.0 - fx) + px(jx, jy, c) * fx;
-                    top * (1.0 - fy) + bottom * fy
-                };
-                let color = Rgba(mix(0) as u8, mix(1) as u8, mix(2) as u8, 255);
-                self.blend(x, y, color, mix(3) / 255.0 * alpha);
+            let iy = sy as i32;
+            let fy = (((sy - iy as f32) * 256.0 + 0.5) as u32).min(256);
+            let jy = (iy + 1).min(h - 1);
+            let inv_fy = 256 - fy;
+            let row0 = &pixels[iy as usize * src_stride..(iy as usize + 1) * src_stride];
+            let row1 = &pixels[jy as usize * src_stride..(jy as usize + 1) * src_stride];
+            let dst_row = y as usize * dst_stride;
+            if fast_opaque {
+                for (i, &(ix4, jx4, fx)) in x_table.iter().enumerate() {
+                    let inv_fx = 256 - fx;
+                    let w00 = inv_fx * inv_fy;
+                    let w10 = fx * inv_fy;
+                    let w01 = inv_fx * fy;
+                    let w11 = fx * fy;
+                    let r = ((u32::from(row0[ix4]) * w00
+                        + u32::from(row0[jx4]) * w10
+                        + u32::from(row1[ix4]) * w01
+                        + u32::from(row1[jx4]) * w11
+                        + 32768)
+                        >> 16) as u8;
+                    let g = ((u32::from(row0[ix4 + 1]) * w00
+                        + u32::from(row0[jx4 + 1]) * w10
+                        + u32::from(row1[ix4 + 1]) * w01
+                        + u32::from(row1[jx4 + 1]) * w11
+                        + 32768)
+                        >> 16) as u8;
+                    let b = ((u32::from(row0[ix4 + 2]) * w00
+                        + u32::from(row0[jx4 + 2]) * w10
+                        + u32::from(row1[ix4 + 2]) * w01
+                        + u32::from(row1[jx4 + 2]) * w11
+                        + 32768)
+                        >> 16) as u8;
+                    let di = dst_row + (x0 as usize + i) * 4;
+                    self.pixels[di..di + 4].copy_from_slice(&[r, g, b, 255]);
+                }
+                continue;
+            }
+            for (i, &(ix4, jx4, fx)) in x_table.iter().enumerate() {
+                let inv_fx = 256 - fx;
+                let w00 = inv_fx * inv_fy;
+                let w10 = fx * inv_fy;
+                let w01 = inv_fx * fy;
+                let w11 = fx * fy;
+                let sa = (u32::from(row0[ix4 + 3]) * w00
+                    + u32::from(row0[jx4 + 3]) * w10
+                    + u32::from(row1[ix4 + 3]) * w01
+                    + u32::from(row1[jx4 + 3]) * w11
+                    + 32768)
+                    >> 16;
+                let a = if alpha_u32 >= 255 { sa } else { u32::from(div255(sa * alpha_u32)) };
+                if a == 0 {
+                    continue;
+                }
+                let r = ((u32::from(row0[ix4]) * w00
+                    + u32::from(row0[jx4]) * w10
+                    + u32::from(row1[ix4]) * w01
+                    + u32::from(row1[jx4]) * w11
+                    + 32768)
+                    >> 16) as u8;
+                let g = ((u32::from(row0[ix4 + 1]) * w00
+                    + u32::from(row0[jx4 + 1]) * w10
+                    + u32::from(row1[ix4 + 1]) * w01
+                    + u32::from(row1[jx4 + 1]) * w11
+                    + 32768)
+                    >> 16) as u8;
+                let b = ((u32::from(row0[ix4 + 2]) * w00
+                    + u32::from(row0[jx4 + 2]) * w10
+                    + u32::from(row1[ix4 + 2]) * w01
+                    + u32::from(row1[jx4 + 2]) * w11
+                    + 32768)
+                    >> 16) as u8;
+                let di = dst_row + (x0 as usize + i) * 4;
+                if a >= 255 {
+                    self.pixels[di..di + 4].copy_from_slice(&[r, g, b, 255]);
+                } else {
+                    self.blend_alpha_unchecked(x0 + i as i32, y, Rgba(r, g, b, 255), a);
+                }
             }
         }
     }
@@ -312,31 +694,34 @@ impl Canvas<'_> {
         let y0 = oy.max(cy0);
         let x1 = (ox + bw as i32).min(cx1);
         let y1 = (oy + bh as i32).min(cy1);
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
         let dst_w = self.width as usize;
         let src_w = bw as usize;
         for y in y0..y1 {
             let sy = (y - oy) as usize;
             let dy = y as usize;
+            let srow = sy * src_w;
+            let drow = dy * dst_w;
             for x in x0..x1 {
                 let sx = (x - ox) as usize;
-                let si = (sy * src_w + sx) * 4;
+                let si = (srow + sx) * 4;
                 let a = u32::from(rgba[si + 3]);
                 if a == 0 {
                     continue;
                 }
-                let di = (dy * dst_w + x as usize) * 4;
+                let di = (drow + x as usize) * 4;
                 if a == 255 {
                     self.pixels[di..di + 4].copy_from_slice(&rgba[si..si + 4]);
                 } else {
                     let inv = 255 - a;
                     self.pixels[di] =
-                        ((u32::from(rgba[si]) * a + u32::from(self.pixels[di]) * inv) / 255) as u8;
-                    self.pixels[di + 1] = ((u32::from(rgba[si + 1]) * a
-                        + u32::from(self.pixels[di + 1]) * inv)
-                        / 255) as u8;
-                    self.pixels[di + 2] = ((u32::from(rgba[si + 2]) * a
-                        + u32::from(self.pixels[di + 2]) * inv)
-                        / 255) as u8;
+                        div255(u32::from(rgba[si]) * a + u32::from(self.pixels[di]) * inv);
+                    self.pixels[di + 1] =
+                        div255(u32::from(rgba[si + 1]) * a + u32::from(self.pixels[di + 1]) * inv);
+                    self.pixels[di + 2] =
+                        div255(u32::from(rgba[si + 2]) * a + u32::from(self.pixels[di + 2]) * inv);
                     self.pixels[di + 3] = 255;
                 }
             }
@@ -345,7 +730,7 @@ impl Canvas<'_> {
 
     /// Fills an anti-aliased circle centred at `(cx, cy)` with radius `r`.
     pub fn circle(&mut self, (cx, cy): (f32, f32), r: f32, color: Rgba) {
-        if r <= 0.0 {
+        if r <= 0.0 || color.3 == 0 {
             return;
         }
         let (cx0, cy0, cx1, cy1) = self.clip;
@@ -353,14 +738,46 @@ impl Canvas<'_> {
         let y0 = ((cy - r - 1.0).floor() as i32).max(cy0);
         let x1 = ((cx + r + 1.0).ceil() as i32).min(cx1);
         let y1 = ((cy + r + 1.0).ceil() as i32).min(cy1);
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        let r_inner = (r - 0.5).max(0.0);
+        let r_inner_sq = r_inner * r_inner;
+        let r_outer = r + 0.5;
+        let r_outer_sq = r_outer * r_outer;
+        let base_a = f32::from(color.3);
+        let col_a = u32::from(color.3);
         for y in y0..y1 {
             let dy = y as f32 + 0.5 - cy;
-            for x in x0..x1 {
+            let dy_sq = dy * dy;
+            if dy_sq >= r_outer_sq {
+                continue;
+            }
+            let (full_x0, full_x1) = if dy_sq < r_inner_sq {
+                let hw = (r_inner_sq - dy_sq).sqrt();
+                let fx0 = ((cx - hw).ceil() as i32).clamp(x0, x1);
+                let fx1 = ((cx + hw).floor() as i32).clamp(fx0, x1);
+                if fx0 < fx1 {
+                    self.blend_span_alpha(y, fx0, fx1, color, col_a);
+                }
+                (fx0, fx1)
+            } else {
+                (x1, x1)
+            };
+            for x in x0..full_x0 {
                 let dx = x as f32 + 0.5 - cx;
-                let dist = dx.hypot(dy);
-                let cover = (r + 0.5 - dist).clamp(0.0, 1.0);
-                if cover > 0.0 {
-                    self.blend(x, y, color, cover);
+                let d_sq = dx * dx + dy_sq;
+                if d_sq < r_outer_sq {
+                    let cover = (r_outer - d_sq.sqrt()).clamp(0.0, 1.0);
+                    self.blend_alpha_unchecked(x, y, color, (base_a * cover) as u32);
+                }
+            }
+            for x in full_x1..x1 {
+                let dx = x as f32 + 0.5 - cx;
+                let d_sq = dx * dx + dy_sq;
+                if d_sq < r_outer_sq {
+                    let cover = (r_outer - d_sq.sqrt()).clamp(0.0, 1.0);
+                    self.blend_alpha_unchecked(x, y, color, (base_a * cover) as u32);
                 }
             }
         }
@@ -369,24 +786,66 @@ impl Canvas<'_> {
     /// Draws an anti-aliased circular outline centred at `(cx, cy)` with radius `r` and width
     /// `thickness`.
     pub fn ring(&mut self, (cx, cy): (f32, f32), r: f32, thickness: f32, color: Rgba) {
-        if r <= 0.0 || thickness <= 0.0 {
+        if r <= 0.0 || thickness <= 0.0 || color.3 == 0 {
             return;
         }
         let half = thickness * 0.5;
+        let reach = half + 0.5;
         let (cx0, cy0, cx1, cy1) = self.clip;
-        let outer = r + half + 1.0;
-        let x0 = ((cx - outer).floor() as i32).max(cx0);
-        let y0 = ((cy - outer).floor() as i32).max(cy0);
-        let x1 = ((cx + outer).ceil() as i32).min(cx1);
-        let y1 = ((cy + outer).ceil() as i32).min(cy1);
+        let outer = r + reach;
+        let outer_sq = outer * outer;
+        let hole = (r - reach).max(0.0);
+        let hole_sq = hole * hole;
+        let x0 = ((cx - outer - 0.5).floor() as i32).max(cx0);
+        let y0 = ((cy - outer - 0.5).floor() as i32).max(cy0);
+        let x1 = ((cx + outer + 0.5).ceil() as i32).min(cx1);
+        let y1 = ((cy + outer + 0.5).ceil() as i32).min(cy1);
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        let base_a = f32::from(color.3);
         for y in y0..y1 {
             let dy = y as f32 + 0.5 - cy;
-            for x in x0..x1 {
+            let dy_sq = dy * dy;
+            if dy_sq >= outer_sq {
+                continue;
+            }
+            let (skip_x0, skip_x1) = if dy_sq < hole_sq {
+                let hw = (hole_sq - dy_sq).sqrt();
+                let sx0 = ((cx - hw).ceil() as i32).clamp(x0, x1);
+                let sx1 = ((cx + hw).floor() as i32).clamp(sx0, x1);
+                (sx0, sx1)
+            } else {
+                (x1, x1)
+            };
+            for x in x0..skip_x0 {
                 let dx = x as f32 + 0.5 - cx;
-                let dist = (dx.hypot(dy) - r).abs();
-                let cover = (half + 0.5 - dist).clamp(0.0, 1.0);
-                if cover > 0.0 {
-                    self.blend(x, y, color, cover);
+                let d_sq = dx * dx + dy_sq;
+                if d_sq < outer_sq {
+                    let dist = (d_sq.sqrt() - r).abs();
+                    if dist < reach {
+                        self.blend_alpha_unchecked(
+                            x,
+                            y,
+                            color,
+                            (base_a * (reach - dist).clamp(0.0, 1.0)) as u32,
+                        );
+                    }
+                }
+            }
+            for x in skip_x1..x1 {
+                let dx = x as f32 + 0.5 - cx;
+                let d_sq = dx * dx + dy_sq;
+                if d_sq < outer_sq {
+                    let dist = (d_sq.sqrt() - r).abs();
+                    if dist < reach {
+                        self.blend_alpha_unchecked(
+                            x,
+                            y,
+                            color,
+                            (base_a * (reach - dist).clamp(0.0, 1.0)) as u32,
+                        );
+                    }
                 }
             }
         }
@@ -476,18 +935,38 @@ impl Text {
 
     /// `text`, cut to `width` pixels with "…" when it is wider.
     pub fn fit(&self, text: &str, size: f32, face: Face, width: f32) -> String {
-        if self.width(text, size, face) <= width {
-            return text.to_owned();
+        if width <= 0.0 || text.is_empty() {
+            return String::new();
         }
-        let mut cut: String = text.to_owned();
-        while !cut.is_empty() {
-            cut.pop();
-            let tried = format!("{}…", cut.trim_end());
-            if self.width(&tried, size, face) <= width {
-                return tried;
+        let font = self.font(face).as_scaled(PxScale::from(size));
+        let ell_id = font.glyph_id('…');
+        let ell_w = font.h_advance(ell_id);
+        let mut total = 0.0f32;
+        let mut before = None;
+        let mut best_end: Option<usize> = None;
+        for (idx, c) in text.char_indices() {
+            let id = font.glyph_id(c);
+            if let Some(prev) = before {
+                total += font.kern(prev, id);
+            }
+            total += font.h_advance(id);
+            before = Some(id);
+            let end = idx + c.len_utf8();
+            if total + font.kern(id, ell_id) + ell_w <= width {
+                best_end = Some(end);
             }
         }
-        String::new()
+        if total <= width {
+            return text.to_owned();
+        }
+        let Some(end) = best_end else {
+            return if ell_w <= width { "…".to_owned() } else { String::new() };
+        };
+        let trimmed = text[..end].trim_end();
+        let mut out = String::with_capacity(trimmed.len() + '…'.len_utf8());
+        out.push_str(trimmed);
+        out.push('…');
+        out
     }
 
     /// `text` broken into lines no wider than `width`, at most `lines` of them; the last one is
@@ -534,17 +1013,16 @@ impl Text {
     ) -> f32 {
         let y = if face == Face::Icons { y + size * 0.175 } else { y };
         let scale = PxScale::from(size);
+        let font = self.font(face).clone();
+        let scaled = font.as_scaled(scale);
         let mut pen = x;
         let mut before = None;
         let key = (size * 4.0).round() as u32;
         for c in text.chars() {
-            let (id, advance, kern) = {
-                let font = self.font(face).as_scaled(scale);
-                let id = font.glyph_id(c);
-                (id, font.h_advance(id), before.map_or(0.0, |b| font.kern(b, id)))
-            };
+            let id = scaled.glyph_id(c);
+            let advance = scaled.h_advance(id);
+            let kern = before.map_or(0.0, |b| scaled.kern(b, id));
             pen += kern;
-            let font = self.font(face).clone();
             let glyph = self.glyphs.entry((face, id, key)).or_insert_with(|| {
                 let outline = font.outline_glyph(id.with_scale(scale))?;
                 let bounds = outline.px_bounds();
@@ -557,12 +1035,31 @@ impl Text {
                 });
                 Some(Glyph { left: bounds.min.x as i32, top: bounds.min.y as i32, width, cover })
             });
-            if let Some(glyph) = glyph {
+            if let Some(glyph) = glyph
+                && glyph.width > 0
+            {
                 let (ox, oy) = (pen.round() as i32 + glyph.left, y.round() as i32 + glyph.top);
-                for (at, &c) in glyph.cover.iter().enumerate() {
-                    if c > 0 {
-                        let (gx, gy) = (at as u32 % glyph.width, at as u32 / glyph.width);
-                        canvas.blend(ox + gx as i32, oy + gy as i32, color, f32::from(c) / 255.0);
+                let gw = glyph.width as i32;
+                let gh = (glyph.cover.len() as u32 / glyph.width) as i32;
+                let (cx0, cy0, cx1, cy1) = canvas.clip;
+                let gx0 = (cx0 - ox).max(0);
+                let gy0 = (cy0 - oy).max(0);
+                let gx1 = (cx1 - ox).min(gw);
+                let gy1 = (cy1 - oy).min(gh);
+                let color_a = u32::from(color.3);
+                for gy in gy0..gy1 {
+                    let row = gy as usize * glyph.width as usize;
+                    let dy = oy + gy;
+                    for gx in gx0..gx1 {
+                        let c = glyph.cover[row + gx as usize];
+                        if c > 0 {
+                            let a = if color_a == 255 {
+                                u32::from(c)
+                            } else {
+                                u32::from(div255(color_a * u32::from(c)))
+                            };
+                            canvas.blend_alpha_unchecked(ox + gx, dy, color, a);
+                        }
                     }
                 }
             }

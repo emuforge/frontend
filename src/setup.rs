@@ -6,7 +6,9 @@
 use std::path::{Path, PathBuf};
 
 use forge_app::shell::{Button, PadSnapshot};
-use forge_app::touch_controls::{ScreenPlacement, TouchLayout, TouchMode, TouchOrientation};
+use forge_app::touch_controls::{
+    ScreenPlacement, TouchLayout, TouchMode, TouchOrientation, default_bezel_ratio,
+};
 
 use crate::SYSTEMS;
 use crate::browse::{self, Browser, Chosen};
@@ -16,6 +18,7 @@ use crate::icons::ui;
 use crate::meta::ProviderChoice;
 use crate::meta::creds::Credentials;
 use crate::settings::{Place, PortConfig, Settings, region_name};
+use crate::theme::{CustomSlot, CustomTheme, ThemeMode, rgb_to_hsv};
 
 /// Left-sidebar categories of the Settings screen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -180,6 +183,7 @@ enum Act {
     // Appearance
     View,
     Scheme,
+    DynamicTheme,
     Fullscreen,
 }
 
@@ -347,6 +351,12 @@ pub struct Facts {
     pub is_maximized: bool,
     /// Game count per configured folder path.
     pub counts: Vec<(PathBuf, usize)>,
+    /// Precomputed `(place, display_name, summary)` for each configured root ROM folder.
+    pub rom_root_summaries: Vec<(Place, String, String)>,
+    /// Precomputed `(place, display_name)` for explicit per-system folders (avoids per-frame JNI).
+    pub place_names: Vec<(Place, String)>,
+    /// Precomputed total game count per system index in [`SYSTEMS`].
+    pub system_counts: Vec<usize>,
     /// Systems that currently have at least one game in the library.
     pub owned_systems: Vec<usize>,
     /// REG-Vault requests made today (UTC).
@@ -409,6 +419,12 @@ pub struct Setup {
     pub touch_selected: Option<String>,
     /// Whether the user opened 1:1 fullscreen touch layout editing mode.
     pub touch_fullscreen: bool,
+    /// Whether the Custom Theme color wheel editor is open inside Appearance.
+    pub custom_theme_open: bool,
+    /// Active UI color slot currently edited by the color wheel.
+    pub custom_theme_slot: CustomSlot,
+    /// Active HSV (`hue` in 0..360, `sat` in 0..=1, `val` in 0..=1) for the selected custom slot.
+    pub custom_hsv: (f32, f32, f32),
     main_chosen: usize,
     holding: Option<String>,
 }
@@ -471,6 +487,9 @@ impl Setup {
             touch_orient: TouchOrientation::Portrait,
             touch_selected: None,
             touch_fullscreen: false,
+            custom_theme_open: false,
+            custom_theme_slot: CustomSlot::Accent,
+            custom_hsv: rgb_to_hsv(CustomTheme::default().get(CustomSlot::Accent)),
             main_chosen: 1,
             holding: None,
         }
@@ -484,12 +503,18 @@ impl Setup {
         self.page = Page::BrowseRoot(Box::new(browser));
     }
 
+    /// Synchronizes [`Self::custom_hsv`] from the selected slot of `custom`.
+    pub fn sync_custom_hsv(&mut self, custom: &CustomTheme) {
+        self.custom_hsv = rgb_to_hsv(custom.get(self.custom_theme_slot));
+    }
+
     /// Switches sidebar category cleanly.
     pub fn set_category(&mut self, cat: Category, settings: &Settings) {
         self.page = Page::Main;
         self.category = cat;
         self.igdb_focus = None;
         self.touch_fullscreen = false;
+        self.custom_theme_open = false;
         self.confirm = None;
         self.said = None;
         self.controller_editor.capture = None;
@@ -530,20 +555,20 @@ impl Setup {
         if sel == "screen" {
             let mut sc = self.touch_layout.screen(self.touch_orient).unwrap_or(ScreenPlacement {
                 x: 0.5,
-                y: 0.35,
+                y: match self.touch_orient {
+                    TouchOrientation::Portrait => 0.22,
+                    TouchOrientation::Landscape => 0.5,
+                },
                 scale: 1.0,
             });
-            let next = (sc.scale + delta * 0.5).clamp(0.35, 1.0);
+            let next = (sc.scale + delta * 0.5).clamp(0.25, 1.0);
             sc.scale = (next * 20.0).round() / 20.0;
             self.touch_layout.set_screen(self.touch_orient, Some(sc));
             self.save_touch_layout();
             return;
         }
         if sel == "bezel" {
-            let default_r = match self.touch_orient {
-                TouchOrientation::Portrait => 0.45,
-                TouchOrientation::Landscape => 0.215,
-            };
+            let default_r = default_bezel_ratio(&self.touch_layout.system, self.touch_orient);
             let cur = self.touch_layout.bezel_ratio(self.touch_orient).unwrap_or(default_r);
             let next = cur + delta * 0.25;
             self.touch_layout.set_bezel_ratio(self.touch_orient, Some(next));
@@ -584,6 +609,9 @@ impl Setup {
     /// Page title shown in the top bar.
     pub fn title(&self) -> String {
         match &self.page {
+            Page::Main if self.category == Category::Appearance && self.custom_theme_open => {
+                "Custom Theme".into()
+            }
             Page::Main => "Settings".into(),
             Page::BrowseRoot(_) => "Choose ROMs Root Folder".into(),
             Page::Folders(system) => format!("{}  -  Override Folders", SYSTEMS[*system].label),
@@ -636,15 +664,13 @@ impl Setup {
     fn library_rows(&self, settings: &Settings) -> Vec<Row> {
         let mut rows = vec![Row::heading("GAME FOLDERS")];
         for place in &settings.rom_roots {
-            let label = crate::places::name(place);
-            let summary = if let Some(root_path) = crate::places::root(place) {
-                let discovered = crate::places::discover_in_root(&root_path);
-                let total_games: usize =
-                    discovered.iter().map(|(_, sub)| self.count(Some(sub.as_path()))).sum();
-                format!("{} systems  -  {}", discovered.len(), count_text(total_games))
-            } else {
-                "Game folder".into()
-            };
+            let (label, summary) = self
+                .facts
+                .rom_root_summaries
+                .iter()
+                .find(|(p, _, _)| p == place)
+                .map(|(_, l, s)| (l.clone(), s.clone()))
+                .unwrap_or_else(|| (crate::places::name(place), "Game folder".into()));
             rows.push(
                 Row::new(label, Kind::Folder, Act::RomRoot(place.clone()))
                     .icon(ui::FOLDER_OPEN)
@@ -683,20 +709,7 @@ impl Setup {
         rows.push(Row::heading("PER-SYSTEM FOLDERS"));
         for (at, system) in SYSTEMS.iter().enumerate() {
             let added = settings.folders_of(system.folder);
-            let mut games = self.count(Some(&self.facts.data.join("games").join(system.folder)));
-            for place in &added {
-                let root = crate::places::root(place);
-                games += self.count(root.as_deref());
-            }
-            for rom_root in &settings.rom_roots {
-                if let Some(rp) = crate::places::root(rom_root) {
-                    for (sys_idx, sub) in crate::places::discover_in_root(&rp) {
-                        if sys_idx == at {
-                            games += self.count(Some(&sub));
-                        }
-                    }
-                }
-            }
+            let games = self.facts.system_counts.get(at).copied().unwrap_or(0);
             let summary = match added.len() {
                 0 => count_text(games),
                 1 => format!("1 folder  -  {}", count_text(games)),
@@ -750,16 +763,27 @@ impl Setup {
     }
 
     fn appearance_rows(&self, settings: &Settings) -> Vec<Row> {
+        let mode_label = match settings.theme.mode {
+            Some(m) => m.label().to_owned(),
+            None => "Auto (OS)".to_owned(),
+        };
         let mut rows = vec![
             Row::heading("LAYOUT & THEME"),
             Row::new("Collection View", Kind::Choice, Act::View)
                 .icon(settings.view.icon())
                 .value(settings.view.label())
                 .detail("Choose how your games are arranged on the home screen"),
-            Row::new("Color Scheme", Kind::Choice, Act::Scheme)
+            Row::new("Theme Mode", Kind::Choice, Act::Scheme)
                 .icon(ui::PALETTE)
-                .value(settings.scheme.label())
-                .detail("Change the app's color palette"),
+                .value(mode_label)
+                .detail("Choose Dark, Light, or Custom (hard override)"),
+            Row::new(
+                "Use Emulator Theme When Selected",
+                Kind::Switch(settings.theme.dynamic_emulator),
+                Act::DynamicTheme,
+            )
+            .icon(ui::SPARKLE)
+            .detail("Change the theme live when selecting different systems on Home"),
         ];
         if !self.facts.android {
             rows.push(Row::heading("WINDOW"));
@@ -776,7 +800,13 @@ impl Setup {
         let mut rows = Vec::new();
         for place in settings.folders_of(SYSTEMS[system].folder) {
             let root = crate::places::root(place);
-            let label = crate::places::name(place);
+            let label = self
+                .facts
+                .place_names
+                .iter()
+                .find(|(p, _)| p == place)
+                .map(|(_, n)| n.clone())
+                .unwrap_or_else(|| crate::places::name(place));
             rows.push(
                 Row::new(label, Kind::Folder, Act::Folder(place.clone()))
                     .icon(ui::FOLDER_OPEN)
@@ -1184,6 +1214,10 @@ impl Setup {
                 match button {
                     Button::Start => return Effect::Close,
                     Button::East => {
+                        if self.category == Category::Appearance && self.custom_theme_open {
+                            self.custom_theme_open = false;
+                            return Effect::None;
+                        }
                         if !self.sidebar_focus {
                             self.sidebar_focus = true;
                             return Effect::None;
@@ -1626,6 +1660,10 @@ impl Setup {
             self.touch_fullscreen = false;
             return Effect::None;
         }
+        if self.custom_theme_open {
+            self.custom_theme_open = false;
+            return Effect::None;
+        }
         if self.igdb_focus.take().is_some() {
             return Effect::None;
         }
@@ -1696,12 +1734,13 @@ impl Setup {
             ConfirmAction::RestoreGeneralDefaults => {
                 let def = Settings::default();
                 settings.view = def.view;
-                settings.scheme = def.scheme;
+                settings.theme = def.theme;
                 settings.regions = def.regions;
                 settings.fullscreen = def.fullscreen;
                 settings.online = def.online;
                 settings.provider = def.provider;
                 settings.core_channels.clear();
+                self.custom_theme_open = false;
                 self.said = Some("Restored general settings to defaults".into());
                 Effect::RestoreGeneralDefaults
             }
@@ -1877,7 +1916,25 @@ impl Setup {
             }
             Act::Scheme => {
                 let step = if dir == 0 { 1 } else { dir };
-                settings.scheme = settings.scheme.step(step);
+                let cur = settings.theme.mode.unwrap_or(ThemeMode::Dark);
+                let next = cur.step(step);
+                settings.theme.mode = Some(next);
+                if next == ThemeMode::Custom {
+                    self.custom_theme_open = true;
+                    self.sync_custom_hsv(&settings.theme.custom);
+                }
+                Effect::Scheme
+            }
+            Act::DynamicTheme => {
+                let next = match dir {
+                    -1 => false,
+                    1 => true,
+                    _ => !settings.theme.dynamic_emulator,
+                };
+                if next == settings.theme.dynamic_emulator {
+                    return Effect::None;
+                }
+                settings.theme.dynamic_emulator = next;
                 Effect::Scheme
             }
             Act::Fullscreen => {
@@ -1951,8 +2008,19 @@ fn first_choosable(rows: &[Row]) -> usize {
 }
 
 fn browser_rows_root(browser: &Browser) -> Vec<Row> {
-    let discovered =
-        browser.at.as_deref().map(|p| crate::places::discover_in_root(p).len()).unwrap_or(0);
+    let discovered = browser
+        .rows
+        .iter()
+        .filter(|row| {
+            matches!(
+                row,
+                browse::Row::Folder { name, .. }
+                    if crate::places::match_system_folder(name)
+                        .and_then(crate::system)
+                        .is_some()
+            )
+        })
+        .count();
     browser
         .rows
         .iter()
@@ -2015,7 +2083,7 @@ fn browser_rows(browser: &Browser) -> Vec<Row> {
 mod tests {
     use super::*;
     use crate::home::Layout;
-    use crate::theme::ColorScheme;
+    use crate::theme::ThemeMode;
 
     fn facts() -> Facts {
         Facts {
@@ -2044,11 +2112,11 @@ mod tests {
         assert_eq!(settings.view, Layout::Tiles);
         setup.press(Button::Down, &mut settings);
         assert_eq!(setup.press(Button::South, &mut settings), Effect::Scheme);
-        assert_eq!(settings.scheme, ColorScheme::Oled);
+        assert_eq!(settings.theme.mode, Some(ThemeMode::Light));
         // Left returns cleanly to sidebar without mutating settings
         assert_eq!(setup.press(Button::Left, &mut settings), Effect::None);
         assert!(setup.sidebar_focus);
-        assert_eq!(settings.scheme, ColorScheme::Oled);
+        assert_eq!(settings.theme.mode, Some(ThemeMode::Light));
     }
 
     #[test]
@@ -2097,7 +2165,9 @@ mod tests {
         let mut settings = Settings::default();
         settings.add_rom_root(Place::Path(PathBuf::from("/roms")));
         settings.view = Layout::Showcase;
-        settings.scheme = ColorScheme::Oled;
+        settings.theme.mode = Some(ThemeMode::Light);
+        settings.theme.emulator = Some("nesemu".into());
+        settings.theme.dynamic_emulator = true;
         settings.online = false;
         settings.core_channels.insert("nesemu".into(), crate::cores::Channel::Nightly);
         settings.ports[0].deadzone = 35;
@@ -2108,7 +2178,9 @@ mod tests {
         assert!(setup.confirm.is_some());
         assert_eq!(setup.answer(true, &mut settings), Effect::RestoreGeneralDefaults);
         assert_eq!(settings.view, Layout::List);
-        assert_eq!(settings.scheme, ColorScheme::Dark);
+        assert_eq!(settings.theme.mode, None);
+        assert_eq!(settings.theme.emulator, None);
+        assert!(!settings.theme.dynamic_emulator);
         assert!(settings.online);
         assert!(settings.core_channels.is_empty());
         assert_eq!(settings.rom_roots.len(), 1, "ROM folders must be preserved");

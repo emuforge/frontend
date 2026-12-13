@@ -25,7 +25,7 @@ use crate::meta_ui::{
     self, ContextAction, ContextHit, ContextMenu, EDIT_FIELDS, EditHit, EditModal, QuotaBarHit,
     ResearchHit, ResearchModal,
 };
-use crate::theme::{ColorScheme, DARK, Theme};
+use crate::theme::{DARK, Theme, ThemeSpec};
 
 /// How long the bottom bar says something.
 const SAID: Duration = Duration::from_secs(6);
@@ -268,7 +268,8 @@ pub struct Home {
     groups: Vec<Group>,
     text: Text,
     logos: Logos,
-    theme: &'static Theme,
+    theme_spec: ThemeSpec,
+    theme: Theme,
     provider: ProviderChoice,
     tab: usize,
     tabs_moved: f32,
@@ -377,7 +378,8 @@ impl Home {
             groups,
             text: Text::new(),
             logos,
-            theme: &DARK,
+            theme_spec: ThemeSpec::default(),
+            theme: DARK,
             provider: ProviderChoice::RegVault,
             tab: 0,
             tabs_moved: 0.0,
@@ -424,7 +426,7 @@ impl Home {
             frontend_data,
             core_phase: crate::cores::UpdatePhase::Idle,
             pending_reports: 0,
-            display: DisplayMetrics { scale: 1.0, insets: [0.0; 4], touch },
+            display: DisplayMetrics { scale: 1.0, insets: [0.0; 4], touch, dark_mode: None },
             mobile_tab_strip: Rect::new(0.0, 0.0, 0.0, 0.0),
             tabs_max_scroll: 0.0,
             games_max_top: 0.0,
@@ -477,10 +479,32 @@ impl Home {
         self.select(chosen);
     }
 
-    /// Sets the active color scheme.
-    pub fn set_scheme(&mut self, scheme: ColorScheme) {
-        self.theme = scheme.theme();
-        self.changed = true;
+    /// Updates the theme specification and resolves the active theme (including live per-system
+    /// dynamic theming when enabled).
+    pub fn set_theme_spec(&mut self, spec: ThemeSpec) {
+        self.theme_spec = spec;
+        self.refresh_theme();
+    }
+
+    /// Re-resolves the active theme from [`Self::theme_spec`], OS dark/light preference, and the
+    /// currently selected Home tab.
+    pub fn refresh_theme(&mut self) {
+        let active_folder = match self.active_tab() {
+            TabKind::System(s) => SYSTEMS.get(s).map(|sys| sys.folder),
+            TabKind::All | TabKind::Favorites => None,
+        };
+        let next = self.theme_spec.resolve(self.display.dark_mode, active_folder);
+        if self.theme != next {
+            self.theme = next;
+            self.in_game.set_theme(next);
+            self.changed = true;
+        }
+    }
+
+    /// The currently resolved theme for drawing Home and Settings.
+    #[must_use]
+    pub fn active_theme(&self) -> Theme {
+        self.theme
     }
 
     /// Sets the active online metadata provider.
@@ -503,6 +527,7 @@ impl Home {
             self.tabs_follow = true;
             self.landed_favorites = true;
         }
+        self.refresh_theme();
         self.changed = true;
     }
 
@@ -560,6 +585,7 @@ impl Home {
             .position(|&g| self.entry(self.groups[g].chosen()).path == chosen_path)
             .unwrap_or(0);
         self.select(new_at.min(vis.len().saturating_sub(1)));
+        self.refresh_theme();
         self.changed = true;
     }
 
@@ -579,6 +605,7 @@ impl Home {
         if self.chosen >= count {
             self.chosen = count.saturating_sub(1);
         }
+        self.refresh_theme();
     }
 
     /// Turns online lookups on or off at once.
@@ -927,6 +954,7 @@ impl Home {
         self.tab = tab.min(max_tab);
         self.tabs_follow = true;
         self.top = 0.0;
+        self.refresh_theme();
         let at = path.and_then(|path| {
             self.visible().iter().position(|&g| self.entry(self.groups[g].chosen()).path == path)
         });
@@ -1127,7 +1155,7 @@ impl Home {
             self.draw_mobile(canvas, fm);
             return;
         }
-        let theme = self.theme;
+        let theme = &{ self.theme };
         let c = &theme.colours;
         let size = canvas.size();
         let u = Self::unit(size);
@@ -1258,7 +1286,7 @@ impl Home {
 
     /// Touch-first responsive layout for phones and small/touch screens (portrait & landscape).
     fn draw_mobile(&mut self, canvas: &mut Canvas<'_>, fm: crate::mobile::FrameMetrics) {
-        let theme = self.theme;
+        let theme = &{ self.theme };
         let c = &theme.colours;
         let size = fm.size;
         let safe = fm.safe;
@@ -1564,7 +1592,7 @@ impl Home {
 
     fn draw_mobile_landscape_systems(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
         self.mobile_tab_strip = area;
-        let c = &self.theme.colours;
+        let c = self.theme.colours;
         let fav_col = Rgba::hex(0xd99b26);
         let tab_kinds = self.tabs();
         let active_idx = self.tab.min(tab_kinds.len().saturating_sub(1));
@@ -1660,7 +1688,7 @@ impl Home {
     }
 
     fn draw_mobile_systems(&mut self, canvas: &mut Canvas<'_>, strip: Rect, u: f32) {
-        let c = &self.theme.colours;
+        let c = self.theme.colours;
         let pad = 12.0 * u;
         let fav_col = Rgba::hex(0xd99b26);
         let tab_kinds = self.tabs();
@@ -1887,7 +1915,7 @@ impl Home {
     }
 
     fn draw_mobile_search_scope(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
-        let c = &self.theme.colours;
+        let c = self.theme.colours;
         let checked = self.search_limit_to_tab;
         let tab_name = self.active_tab_label();
         let label = if self.active_tab() == TabKind::All {
@@ -1938,7 +1966,7 @@ impl Home {
     }
 
     fn draw_mobile_search_bar(&mut self, canvas: &mut Canvas<'_>, bar: Rect, u: f32) {
-        let c = &self.theme.colours;
+        let c = self.theme.colours;
         canvas.rounded(bar, 12.0 * u, c.raised);
         if self.search.open {
             canvas.outline(bar, 12.0 * u, 2.0 * u, c.accent);
@@ -1984,7 +2012,7 @@ impl Home {
     }
 
     fn draw_mobile_keyboard(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
-        let c = &self.theme.colours;
+        let c = self.theme.colours;
         let pad = 6.0 * u;
         let rows = keyboard();
         let row_h = ((area.h - pad * 2.0) / rows.len() as f32).min(48.0 * u);
@@ -2027,7 +2055,7 @@ impl Home {
         area: Rect,
         fm: crate::mobile::FrameMetrics,
     ) {
-        let c = &self.theme.colours;
+        let c = self.theme.colours;
         let u = fm.u;
         let pad = 16.0 * u;
         let card_w = (area.w - pad * 2.0).min(460.0 * u);
@@ -2127,7 +2155,7 @@ impl Home {
         area: Rect,
         fm: crate::mobile::FrameMetrics,
     ) {
-        let c = &self.theme.colours;
+        let c = self.theme.colours;
         let u = fm.u;
         let visible = self.visible();
         let cols = fm.grid_columns().max(1);
@@ -2221,7 +2249,7 @@ impl Home {
     }
 
     fn draw_mobile_list(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
-        let c = &self.theme.colours;
+        let c = self.theme.colours;
         let visible = self.visible();
         let pad = 12.0 * u;
         let gap = 8.0 * u;
@@ -2323,7 +2351,7 @@ impl Home {
     /// Draws a mobile cover card: real box art when scraped, or a clean icon-only console card
     /// (without redundant title text inside the box, since the title is shown outside on mobile).
     fn draw_mobile_art(&mut self, canvas: &mut Canvas<'_>, card: Rect, game: &Entry, u: f32) {
-        let theme = self.theme;
+        let theme = &{ self.theme };
         let c = &theme.colours;
         let cards = theme.cards;
         let (facts, picture) = self.facts_of(game);
@@ -2374,7 +2402,7 @@ impl Home {
         facts: Option<&meta::Facts>,
         u: f32,
     ) {
-        let c = &self.theme.colours;
+        let c = self.theme.colours;
         let Some(facts) = facts else {
             self.detail_max_scroll = 0.0;
             self.detail_scroll = 0.0;
@@ -2463,7 +2491,7 @@ impl Home {
         canvas: &mut Canvas<'_>,
         fm: crate::mobile::FrameMetrics,
     ) {
-        let c = &self.theme.colours;
+        let c = self.theme.colours;
         let u = fm.u;
         let Some(group) = self.chosen_group().cloned() else {
             self.info_overlay = None;
@@ -2776,7 +2804,7 @@ impl Home {
     }
 
     fn draw_mobile_versions(&mut self, canvas: &mut Canvas<'_>, fm: crate::mobile::FrameMetrics) {
-        let c = &self.theme.colours;
+        let c = self.theme.colours;
         let u = fm.u;
         let Some(group) = self.chosen_group().cloned() else { return };
         let full = Rect::new(0.0, 0.0, fm.size.0, fm.size.1);
@@ -2828,7 +2856,7 @@ impl Home {
     }
 
     fn draw_tabs(&mut self, canvas: &mut Canvas<'_>, bar: Rect, u: f32) {
-        let c = &self.theme.colours;
+        let c = self.theme.colours;
         // Empty titlebar background drags or double-clicks to maximize (underneath all buttons).
         self.hits.push((bar, Hit::TitleBarDrag));
 
@@ -2851,7 +2879,7 @@ impl Home {
                 bar,
                 u,
                 self.is_maximized,
-                c,
+                &c,
             );
             self.hits.push((min_r, Hit::WinMinimize));
             self.hits.push((max_r, Hit::WinMaximize));
@@ -2896,7 +2924,7 @@ impl Home {
     }
 
     fn draw_systems(&mut self, canvas: &mut Canvas<'_>, strip: Rect, u: f32, baseline: f32) {
-        let c = &self.theme.colours;
+        let c = self.theme.colours;
         let fav_col = Rgba::hex(0xd99b26);
         let fav_count = self.favorite_count();
         let tab_kinds = self.tabs();
@@ -3069,7 +3097,7 @@ impl Home {
     }
 
     fn draw_search_bar(&mut self, canvas: &mut Canvas<'_>, bar: Rect, u: f32) {
-        let c = &self.theme.colours;
+        let c = self.theme.colours;
         canvas.rounded(bar, 10.0 * u, if self.search.open { c.raised } else { c.panel });
         if self.search.open {
             canvas.outline(bar, 10.0 * u, 2.0 * u, c.accent);
@@ -3134,7 +3162,7 @@ impl Home {
     }
 
     fn draw_keyboard(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
-        let c = &self.theme.colours;
+        let c = self.theme.colours;
         canvas.fill(area, c.panel);
         let width = (area.w - 48.0 * u).min(900.0 * u);
         let unit = width / 13.0;
@@ -3165,7 +3193,7 @@ impl Home {
     }
 
     fn draw_bottom(&mut self, canvas: &mut Canvas<'_>, bar: Rect, u: f32) {
-        let c = &self.theme.colours;
+        let c = self.theme.colours;
         canvas.fill(bar, c.panel);
         let baseline = bar.y + bar.h / 2.0 + 5.5 * u;
         let size = 14.0 * u;
@@ -3329,7 +3357,7 @@ impl Home {
     }
 
     fn draw_empty(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
-        let c = &self.theme.colours;
+        let c = self.theme.colours;
         let card_w = (area.w * 0.62).clamp(480.0 * u, 680.0 * u).min(area.w - 40.0 * u);
         let card_h = 310.0 * u;
         let card = Rect::new(
@@ -3513,7 +3541,7 @@ impl Home {
     }
 
     fn draw_quit_confirm(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32, yes: bool) {
-        let c = &self.theme.colours;
+        let c = self.theme.colours;
         canvas.fill(area, c.shade);
         self.hits.push((area, Hit::QuitOutside));
         let w = (460.0 * u).min(area.w - 32.0 * u);
@@ -3574,7 +3602,7 @@ impl Home {
     }
 
     fn draw_start_menu(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
-        let c = &self.theme.colours;
+        let c = self.theme.colours;
         let items = self.start_menu_items();
         let chosen = self.start_menu.unwrap_or(0).min(items.len().saturating_sub(1));
         canvas.fill(area, c.shade);
@@ -3688,7 +3716,7 @@ impl Home {
     }
 
     fn draw_info_overlay(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
-        let c = &self.theme.colours;
+        let c = self.theme.colours;
         let Some(group) = self.chosen_group().cloned() else {
             self.info_overlay = None;
             return;
@@ -3738,7 +3766,7 @@ impl Home {
                 (ix, y),
                 (iw, panel.y + panel.h - 140.0 * u),
                 facts,
-                self.theme,
+                &self.theme,
                 u,
             );
             if end > y {
@@ -3847,7 +3875,7 @@ impl Home {
     }
 
     fn draw_list(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
-        let c = &self.theme.colours;
+        let c = self.theme.colours;
         let shown = self.visible();
         let list = Rect::new(area.x + 16.0 * u, area.y + 6.0 * u, area.w * 0.41, area.h - 12.0 * u);
         let row_h = 56.0 * u;
@@ -3904,7 +3932,7 @@ impl Home {
     }
 
     fn draw_card(&mut self, canvas: &mut Canvas<'_>, card: Rect, game: &Entry, u: f32, big: bool) {
-        let theme = self.theme;
+        let theme = &{ self.theme };
         let c = &theme.colours;
         let cards = theme.cards;
         let display = self.display_name(game);
@@ -3963,7 +3991,7 @@ impl Home {
     }
 
     fn draw_details(&mut self, canvas: &mut Canvas<'_>, panel: Rect, u: f32) {
-        let theme = self.theme;
+        let theme = &{ self.theme };
         let c = &theme.colours;
         let details = theme.details;
         canvas.rounded(panel, theme.sizes.panel_radius * u, c.panel);
@@ -4085,7 +4113,7 @@ impl Home {
     }
 
     fn draw_tiles(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
-        let theme = self.theme;
+        let theme = &{ self.theme };
         let c = &theme.colours;
         let shown = self.visible();
         let inner = area.inset(16.0 * u);
@@ -4138,7 +4166,7 @@ impl Home {
 
     /// Showcase preset: hero banner for the focused game on top + horizontal cover carousel below.
     fn draw_showcase(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
-        let theme = self.theme;
+        let theme = &{ self.theme };
         let c = &theme.colours;
         let shown = self.visible();
         let inner = area.inset(16.0 * u);
@@ -4272,7 +4300,7 @@ impl Home {
 
     /// Compact desktop table preset: Title, System, Year, Publisher, Stage, Size.
     fn draw_compact(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
-        let c = &self.theme.colours;
+        let c = self.theme.colours;
         let shown = self.visible();
         let inner = area.inset(16.0 * u);
         canvas.rounded(inner, 12.0 * u, c.panel);
@@ -4379,7 +4407,7 @@ impl Home {
     }
 
     fn draw_versions(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
-        let c = &self.theme.colours;
+        let c = self.theme.colours;
         let Some(group) = self.chosen_group().cloned() else { return };
         let chosen = self.versions.unwrap_or(0);
         canvas.fill(area, c.shade);
@@ -5179,6 +5207,7 @@ impl View for Home {
             self.display = metrics;
             self.touch = metrics.touch;
             self.in_game.display_metrics(metrics);
+            self.refresh_theme();
             self.changed = true;
         }
     }
@@ -5546,6 +5575,7 @@ mod tests {
             scale: 2.0,
             insets: [0.0, 48.0, 0.0, 48.0],
             touch: true,
+            dark_mode: Some(true),
         });
         screen.set_layout(Layout::Tiles);
         let mut pixels = vec![0u8; 800 * 1600 * 4];

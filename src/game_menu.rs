@@ -23,8 +23,8 @@ use forge_app::shell::{
     Button, DisplayMetrics, DragPhase, GameMenu, InputSource, MenuFlow, PadSnapshot, Point,
 };
 use forge_app::touch_controls::{
-    ScreenPlacement, TouchLayout, TouchMode, TouchOrientation, ViewportLayout,
-    compute_viewport_for, console_theme, render_rgba,
+    ScreenPlacement, TouchLayout, TouchMode, TouchOrientation, ViewportLayout, canonical_system,
+    compute_viewport_for, console_theme, render_rgba, render_rgba_over,
 };
 use forge_menu::{SLOTS, Values};
 
@@ -37,7 +37,7 @@ use crate::mobile::{FrameMetrics, Overscroll};
 use crate::report::{self, CompatStage, PendingReport, ReportKind};
 use crate::saves::{self, SaveBackup};
 use crate::setup::MobileCtrlTab;
-use crate::theme::{THEME, Theme};
+use crate::theme::{DARK, THEME, Theme};
 
 /// A page of the in-game pause menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -279,12 +279,14 @@ enum InGameBezelEdge {
 enum InGameTouchDrag {
     Control { idx: usize, ox: f32, oy: f32 },
     Screen { ox: f32, oy: f32 },
+    ScreenResize { corner: crate::mobile::ScreenCorner, anchor: (f32, f32) },
     Bezel { edge: InGameBezelEdge, grab_offset: f32 },
 }
 
 /// The menu over a game.
 pub struct InGame {
     ctx: MenuContext,
+    theme: Theme,
     display: DisplayMetrics,
     last_fm: Option<FrameMetrics>,
     page: Page,
@@ -378,6 +380,7 @@ impl InGame {
     pub fn new() -> Self {
         Self {
             ctx: MenuContext::default(),
+            theme: DARK,
             display: DisplayMetrics::default(),
             last_fm: None,
             page: Page::Main,
@@ -416,6 +419,14 @@ impl InGame {
         }
     }
 
+    /// Applies the active frontend theme to the in-game pause menu.
+    pub fn set_theme(&mut self, theme: Theme) {
+        if self.theme != theme {
+            self.theme = theme;
+            self.changed = true;
+        }
+    }
+
     fn is_mobile(&self) -> bool {
         self.last_fm.map_or(self.display.touch || self.ctx.android, |fm| fm.mobile)
     }
@@ -436,9 +447,9 @@ impl InGame {
     }
 
     fn ensure_touch_layout(&mut self, game: &dyn Control) {
-        let emu = game.session().emulator().name;
-        if self.touch_layout.as_ref().is_none_or(|l| l.system != emu) {
-            self.touch_layout = Some(TouchLayout::read(&self.ctx.frontend_data, emu));
+        let sys = canonical_system(game.session().emulator().name);
+        if self.touch_layout.as_ref().is_none_or(|l| l.system != sys) {
+            self.touch_layout = Some(TouchLayout::read(&self.ctx.frontend_data, sys));
         }
     }
 
@@ -1311,7 +1322,6 @@ impl InGame {
         game: &dyn Control,
     ) {
         let c = &theme.colours;
-        let size = fm.size;
         let safe = fm.safe;
         let u = fm.u;
         self.hits.clear();
@@ -1326,10 +1336,10 @@ impl InGame {
 
         // Lighter scrim on Video settings so scaling/shader tweaks are visible live behind the sheet.
         let shade = if shown.see_through { c.shade.alpha(105) } else { c.shade.alpha(192) };
-        canvas.fill(Rect::new(0.0, 0.0, size.0, size.1), shade);
+        canvas.clear_rgba(shade);
 
         if fm.portrait {
-            self.draw_mobile_portrait(canvas, theme, fm, shown, game);
+            self.draw_mobile_portrait(canvas, theme, fm, shown);
         } else {
             self.draw_mobile_landscape(canvas, theme, fm, shown, game);
         }
@@ -1369,7 +1379,6 @@ impl InGame {
         theme: &Theme,
         fm: FrameMetrics,
         shown: &Shown,
-        game: &dyn Control,
     ) {
         let c = &theme.colours;
         let safe = fm.safe;
@@ -1491,7 +1500,7 @@ impl InGame {
         let body =
             Rect::new(inner_x, cur_y, inner_w, (panel.y + panel.h - pad - cur_y).max(80.0 * u));
         match shown.page {
-            Page::Main => self.draw_mobile_main_portrait(canvas, theme, u, body, shown, game),
+            Page::Main => self.draw_mobile_main_portrait(canvas, theme, u, body, shown),
             Page::SaveStates => self.draw_mobile_slots(canvas, theme, u, body, shown, 2),
             Page::Controls => self.draw_mobile_controls(canvas, theme, fm, body),
             _ => self.draw_mobile_rows(canvas, theme, u, body, shown, true),
@@ -1745,10 +1754,14 @@ impl InGame {
         u: f32,
         area: Rect,
         shown: &Shown,
-        game: &dyn Control,
     ) {
         let c = &theme.colours;
-        let used_slots = game.session().slots().iter().filter(|s| s.saved.is_some()).count();
+        let slot_sub = shown
+            .rows
+            .iter()
+            .find(|r| r.does == Does::Open(Page::SaveStates))
+            .map(|r| r.value.trim_end_matches(" used").to_owned())
+            .unwrap_or_else(|| format!("0 / {SLOTS}"));
 
         // Top 2x2 Quick Action hero grid (always 1 tap away in Portrait).
         let qgap = 8.0 * u;
@@ -1758,7 +1771,7 @@ impl InGame {
             (
                 ui::DATABASE,
                 "Save States",
-                format!("{used_slots} / {SLOTS}"),
+                slot_sub,
                 MenuHit::OpenPage(Page::SaveStates),
                 Does::Open(Page::SaveStates),
             ),
@@ -2301,6 +2314,12 @@ impl InGame {
         }
         render_rgba(&mut self.touch_rgba, &layout, &vp, None, self.touch_selected.as_deref());
         canvas.blit_rgba((prect.x as i32, prect.y as i32), &self.touch_rgba, (pw_u, ph_u));
+        crate::mobile::draw_screen_handles(
+            canvas,
+            gr,
+            vp.unit,
+            self.touch_selected.as_deref() == Some("screen"),
+        );
         self.touch_preview_rect = prect;
         self.touch_preview_vp = Some(vp);
 
@@ -2395,7 +2414,10 @@ impl InGame {
         };
 
         let size_lbl = match self.touch_selected.as_deref() {
-            Some("screen") => "Screen Size".to_owned(),
+            Some("screen") => {
+                let pct = (layout.screen(orient).map_or(1.0, |s| s.scale) * 100.0).round() as i32;
+                format!("Screen Size ({pct}%)")
+            }
             Some("bezel") => "Bezel (Drag Edge)".to_owned(),
             Some(id) => format!("Size: {id}"),
             None => "Button Size".to_owned(),
@@ -2470,11 +2492,11 @@ impl InGame {
         let ct = console_theme(&layout.system);
         let vp = compute_viewport_for(size, self.display.insets, ct.aspect, &layout);
 
-        // Render live 1:1 touch layout directly into the canvas buffer (zero second-buffer copy
-        // or 2.6M-pixel software alpha blend, so dragging runs at crisp 60 fps!).
-        render_rgba(canvas.pixels_mut(), &layout, &vp, None, self.touch_selected.as_deref());
+        // Render live 1:1 touch layout directly into the already-zeroed canvas buffer (no second
+        // buffer copy, no double 10MB zero-fill, so dragging runs at crisp 60 fps!).
+        render_rgba_over(canvas.pixels_mut(), &layout, &vp, None, self.touch_selected.as_deref());
 
-        // Highlight game screen bounds so the player sees exactly where the screen can be dragged.
+        // Highlight game screen bounds & corner resize handles so the player sees it can be moved and resized.
         let gr = Rect::new(vp.game_rect[0], vp.game_rect[1], vp.game_rect[2], vp.game_rect[3]);
         let screen_sel = self.touch_selected.as_deref() == Some("screen");
         canvas.outline(
@@ -2483,6 +2505,7 @@ impl InGame {
             if screen_sel { 2.5 * u } else { 1.5 * u },
             if screen_sel { Rgba::hex(0xffffff) } else { c.accent.alpha(180) },
         );
+        crate::mobile::draw_screen_handles(canvas, gr, u, screen_sel);
 
         self.touch_preview_rect = Rect::new(0.0, 0.0, fm.size.0, fm.size.1);
         self.touch_preview_vp = Some(vp);
@@ -2930,16 +2953,26 @@ impl GameMenu for InGame {
         let fm =
             FrameMetrics::compute((size.0 as f32, size.1 as f32), self.display, self.ctx.android);
         self.last_fm = Some(fm);
-        let shown = self.shown(game);
+        let theme = self.theme;
         let mut canvas = Canvas::new(rgba, size);
+        // Fast-path fullscreen 1:1 touch layout editing: skip building `shown()` / core settings
+        // on every drag move so button repositioning runs at locked 60 fps.
+        if fm.mobile && self.page == Page::Controls && self.touch_fullscreen {
+            self.hits.clear();
+            self.touch_preview_rect = Rect::new(0.0, 0.0, 0.0, 0.0);
+            self.touch_preview_vp = None;
+            self.draw_mobile_touch_fullscreen(&mut canvas, &theme, fm);
+            return;
+        }
+        let shown = self.shown(game);
         if fm.mobile {
-            self.draw_mobile(&mut canvas, THEME, fm, &shown, game);
+            self.draw_mobile(&mut canvas, &theme, fm, &shown, game);
             return;
         }
         let mut hits = Vec::new();
         draw_full(
             &mut canvas,
-            THEME,
+            &theme,
             &mut self.text,
             &shown,
             &self.pictures,
@@ -3239,7 +3272,10 @@ impl GameMenu for InGame {
                         Some("screen") => {
                             let cur = layout.screen(orient).unwrap_or(ScreenPlacement {
                                 x: 0.5,
-                                y: 0.5,
+                                y: match orient {
+                                    TouchOrientation::Portrait => 0.22,
+                                    TouchOrientation::Landscape => 0.5,
+                                },
                                 scale: 1.0,
                             });
                             layout.set_screen(
@@ -3247,7 +3283,7 @@ impl GameMenu for InGame {
                                 Some(ScreenPlacement {
                                     x: cur.x,
                                     y: cur.y,
-                                    scale: (cur.scale + step).clamp(0.45, 1.0),
+                                    scale: (cur.scale + step).clamp(0.25, 1.0),
                                 }),
                             );
                             self.said = "Adjusted game screen size".into();
@@ -3395,7 +3431,17 @@ impl GameMenu for InGame {
                     self.changed = true;
                     return true;
                 }
-                // 2. Bezel surface / trim edge resize in Bezel mode.
+                // 2. Corner resize handles on the game screen box let the player drag-resize it directly.
+                let corner_slop = (22.0 * u_px).max(24.0);
+                if let Some((corner, anchor)) =
+                    crate::mobile::hit_screen_corner(local, vp.game_rect, corner_slop)
+                {
+                    self.touch_selected = Some("screen".into());
+                    self.touch_dragging = Some(InGameTouchDrag::ScreenResize { corner, anchor });
+                    self.changed = true;
+                    return true;
+                }
+                // 3. Bezel surface / trim edge resize in Bezel mode.
                 if layout.mode == TouchMode::Bezel {
                     let edge_slop = (24.0 * u_px).max(26.0);
                     match vp.orientation {
@@ -3466,13 +3512,18 @@ impl GameMenu for InGame {
                     InGameTouchDrag::Screen { ox, oy } => {
                         let cx = local.0 - ox;
                         let cy = local.1 - oy;
-                        let nx = ((cx - vp.safe[0]) / vp.safe[2].max(1.0)).clamp(0.05, 0.95);
-                        let ny = ((cy - vp.safe[1]) / vp.safe[3].max(1.0)).clamp(0.05, 0.95);
+                        let nx = ((cx - vp.safe[0]) / vp.safe[2].max(1.0)).clamp(0.0, 1.0);
+                        let ny = ((cy - vp.safe[1]) / vp.safe[3].max(1.0)).clamp(0.0, 1.0);
                         let scale = layout.screen(vp.orientation).map_or(1.0, |s| s.scale);
                         layout.set_screen(
                             vp.orientation,
                             Some(ScreenPlacement { x: nx, y: ny, scale }),
                         );
+                    }
+                    InGameTouchDrag::ScreenResize { corner, anchor } => {
+                        let placed =
+                            crate::mobile::resize_screen_from_corner(&vp, corner, anchor, local);
+                        layout.set_screen(vp.orientation, Some(placed));
                     }
                     InGameTouchDrag::Bezel { edge, grab_offset } => {
                         let ratio = match edge {
@@ -3608,7 +3659,7 @@ fn draw_full(
 
     // Lighter backdrop on Video settings so the player can preview scaling/shader changes live.
     let shade = if shown.see_through { c.shade.alpha(110) } else { c.shade };
-    canvas.fill(Rect::new(0.0, 0.0, size.0, size.1), shade);
+    canvas.clear_rgba(shade);
 
     let wide = if shown.page.has_slots() || shown.page == Page::Controls {
         theme.places.column.max(880.0)

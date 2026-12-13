@@ -30,7 +30,9 @@ use std::path::{Path, PathBuf};
 use crate::cores::Channel;
 use crate::home::Layout;
 use crate::meta::ProviderChoice;
-use crate::theme::ColorScheme;
+use crate::theme::{
+    CustomSlot, CustomTheme, ThemeMode, ThemeSpec, emulator_theme_by_id, format_hex, parse_hex,
+};
 
 /// The settings' file, in the data folder.
 pub const FILE: &str = "settings.txt";
@@ -200,8 +202,9 @@ pub struct Settings {
     pub folders: Vec<Folder>,
     /// How games are shown when the app starts.
     pub view: Layout,
-    /// Built-in color scheme.
-    pub scheme: ColorScheme,
+    /// Theme configuration (Dark/Light/Custom override, optional emulator theme, dynamic mode,
+    /// and custom color palette).
+    pub theme: ThemeSpec,
     /// The order of regions for a game's usual version, by [`REGIONS`]' names.
     pub regions: Vec<String>,
     /// Fullscreen, on the desktop.
@@ -230,7 +233,7 @@ impl Default for Settings {
             rom_roots: Vec::new(),
             folders: Vec::new(),
             view: Layout::List,
-            scheme: ColorScheme::Dark,
+            theme: ThemeSpec::default(),
             regions: crate::groups::USUAL_REGIONS.iter().map(|&r| r.to_owned()).collect(),
             fullscreen: false,
             online: true,
@@ -278,10 +281,35 @@ impl Settings {
                         Some(layout) => settings.view = layout,
                         None => return false,
                     },
-                    "scheme" => match ColorScheme::parse(value) {
-                        Some(scheme) => settings.scheme = scheme,
+                    "scheme" => match ThemeMode::parse(value) {
+                        Some(mode) => settings.theme.mode = Some(mode),
                         None => return false,
                     },
+                    "theme_mode" => match ThemeMode::parse(value) {
+                        Some(mode) => settings.theme.mode = Some(mode),
+                        None => return false,
+                    },
+                    "emulator_theme" => {
+                        if value.is_empty() || value.eq_ignore_ascii_case("none") {
+                            settings.theme.emulator = None;
+                        } else if let Some(pal) = emulator_theme_by_id(value) {
+                            settings.theme.emulator = Some(pal.id.to_owned());
+                        } else {
+                            return false;
+                        }
+                    }
+                    "dynamic_emulator_theme" => {
+                        settings.theme.dynamic_emulator = value == "on" || value == "true";
+                    }
+                    k if k.starts_with("custom_theme.") => {
+                        let slot_name = &k["custom_theme.".len()..];
+                        let (Some(slot), Some(color)) =
+                            (CustomSlot::parse(slot_name), parse_hex(value))
+                        else {
+                            return false;
+                        };
+                        settings.theme.custom.set_raw(slot, color);
+                    }
                     "provider" => match ProviderChoice::parse(value) {
                         Some(provider) => settings.provider = provider,
                         None => return false,
@@ -354,7 +382,25 @@ impl Settings {
              a line it does not know is kept.\n",
         );
         text.push_str(&format!("view = {}\n", self.view.key()));
-        text.push_str(&format!("scheme = {}\n", self.scheme.key()));
+        if let Some(mode) = self.theme.mode {
+            text.push_str(&format!("theme_mode = {}\n", mode.key()));
+        }
+        if let Some(emu) = &self.theme.emulator {
+            text.push_str(&format!("emulator_theme = {emu}\n"));
+        }
+        if self.theme.dynamic_emulator {
+            text.push_str("dynamic_emulator_theme = on\n");
+        }
+        if self.theme.custom != CustomTheme::default() || self.theme.mode == Some(ThemeMode::Custom)
+        {
+            for slot in CustomSlot::ALL {
+                text.push_str(&format!(
+                    "custom_theme.{} = {}\n",
+                    slot.key(),
+                    format_hex(self.theme.custom.get(slot))
+                ));
+            }
+        }
         text.push_str(&format!("provider = {}\n", self.provider.name()));
         text.push_str(&format!("regions = {}\n", self.regions.join(", ")));
         text.push_str(&format!("fullscreen = {}\n", on_off(self.fullscreen)));
