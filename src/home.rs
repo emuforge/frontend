@@ -1145,7 +1145,8 @@ impl Home {
         let mut content = Rect::new(0.0, top_bar, size.0, size.1 - top_bar - bottom_bar);
 
         // Show the scrape progress / REG-Vault quota strip ONLY while actively scraping.
-        let active_progress = self.meta.as_ref().and_then(Meta::progress).filter(|p| p.active).cloned();
+        let active_progress =
+            self.meta.as_ref().and_then(Meta::progress).filter(|p| p.active).cloned();
         if let Some(progress) = active_progress {
             let qh = 40.0 * u;
             let qbar = Rect::new(16.0 * u, content.y + 4.0 * u, size.0 - 32.0 * u, qh);
@@ -1308,7 +1309,12 @@ impl Home {
             for (bar_idx, icon, hit, lit) in [
                 (2usize, ui::GEAR, Hit::Settings, false),
                 (1usize, view_icon, Hit::ViewCycle, false),
-                (0usize, ui::SEARCH, Hit::Search, self.search.open || !self.search.query.is_empty()),
+                (
+                    0usize,
+                    ui::SEARCH,
+                    Hit::Search,
+                    self.search.open || !self.search.query.is_empty(),
+                ),
             ] {
                 let r = Rect::new(rx - btn_s, btn_y, btn_s, btn_s);
                 canvas.rounded(r, 12.0 * u, if lit { c.accent } else { c.raised });
@@ -1351,7 +1357,12 @@ impl Home {
             let bx = safe.x + (rail_w - btn_s) * 0.5;
             let mut ry = safe.y + 8.0 * u;
             for (bar_idx, icon, hit, lit) in [
-                (0usize, ui::SEARCH, Hit::Search, self.search.open || !self.search.query.is_empty()),
+                (
+                    0usize,
+                    ui::SEARCH,
+                    Hit::Search,
+                    self.search.open || !self.search.query.is_empty(),
+                ),
                 (1usize, view_icon, Hit::ViewCycle, false),
                 (2usize, ui::GEAR, Hit::Settings, false),
             ] {
@@ -1377,19 +1388,16 @@ impl Home {
 
             // Vertical system icon rail below the 3 action buttons.
             if !self.library.games.is_empty() {
-                let rail_tabs = Rect::new(
-                    safe.x,
-                    ry,
-                    rail_w,
-                    (safe.y + safe.h - ry - 6.0 * u).max(40.0 * u),
-                );
+                let rail_tabs =
+                    Rect::new(safe.x, ry, rail_w, (safe.y + safe.h - ry - 6.0 * u).max(40.0 * u));
                 self.draw_mobile_landscape_systems(canvas, rail_tabs, u);
             }
             (rail_right, (safe.x + safe.w - rail_right).max(120.0 * u), safe.y)
         };
 
         // Compact mobile scrape progress strip (only while actively scraping).
-        let active_progress = self.meta.as_ref().and_then(Meta::progress).filter(|p| p.active).cloned();
+        let active_progress =
+            self.meta.as_ref().and_then(Meta::progress).filter(|p| p.active).cloned();
         if let Some(progress) = active_progress {
             let qh = 40.0 * u;
             let qbar = Rect::new(content_x + pad, cur_y + 4.0 * u, content_w - pad * 2.0, qh);
@@ -1407,7 +1415,12 @@ impl Home {
             } else {
                 format!("Scraping {}...", progress.label)
             };
-            let mfit = self.text.fit(&msg, 13.0 * u, Face::Bold, (cancel_r.x - qbar.x - 24.0 * u).max(60.0 * u));
+            let mfit = self.text.fit(
+                &msg,
+                13.0 * u,
+                Face::Bold,
+                (cancel_r.x - qbar.x - 24.0 * u).max(60.0 * u),
+            );
             self.text.draw(
                 canvas,
                 (qbar.x + 12.0 * u, qbar.y + qbar.h * 0.5 + 4.5 * u),
@@ -1670,7 +1683,9 @@ impl Home {
                     String::new(), // Star icon alone when unselected
                     false,
                 ),
-                TabKind::All => (kind, format!("All  {}", self.groups.len()), "All".to_owned(), false),
+                TabKind::All => {
+                    (kind, format!("All  {}", self.groups.len()), "All".to_owned(), false)
+                }
                 TabKind::System(s) => {
                     let count = self.groups.iter().filter(|g| g.system == s).count();
                     let full = format!("{}  {count}", SYSTEMS[s].label);
@@ -1682,7 +1697,10 @@ impl Home {
             .collect();
 
         let view_w = (strip.w - pad * 2.0).max(40.0 * u);
-        let chip_width = |text: &Text, at: usize, (kind, full, short, has_img): &(TabKind, String, String, bool), compact: bool| {
+        let chip_width = |text: &Text,
+                          at: usize,
+                          (kind, full, short, has_img): &(TabKind, String, String, bool),
+                          compact: bool| {
             let selected = at == active_idx;
             match kind {
                 TabKind::Favorites => {
@@ -1778,7 +1796,14 @@ impl Home {
                         );
                     } else {
                         let tx = pill.x + 11.0 * u;
-                        self.text.draw(canvas, (tx, baseline), ui::STAR, 16.0 * u, Face::Icons, star_col);
+                        self.text.draw(
+                            canvas,
+                            (tx, baseline),
+                            ui::STAR,
+                            16.0 * u,
+                            Face::Icons,
+                            star_col,
+                        );
                         self.text.draw(
                             canvas,
                             (tx + icon + 4.0 * u, baseline),
@@ -1923,10 +1948,18 @@ impl Home {
         x += self.text.draw(canvas, (x, baseline), ui::SEARCH, 17.0 * u, Face::Icons, c.dim)
             + 8.0 * u;
         let close_w = 40.0 * u;
-        let close_r = Rect::new(bar.x + bar.w - close_w - 4.0 * u, bar.y + 3.0 * u, close_w, bar.h - 6.0 * u);
+        let close_r =
+            Rect::new(bar.x + bar.w - close_w - 4.0 * u, bar.y + 3.0 * u, close_w, bar.h - 6.0 * u);
         let max_q = (close_r.x - x - 12.0 * u).max(40.0 * u);
         if self.search.query.is_empty() {
-            self.text.draw(canvas, (x, baseline), "Search games...", 15.0 * u, Face::Regular, c.dim);
+            self.text.draw(
+                canvas,
+                (x, baseline),
+                "Search games...",
+                15.0 * u,
+                Face::Regular,
+                c.dim,
+            );
         } else {
             let q = self.text.fit(&self.search.query, 15.5 * u, Face::Regular, max_q);
             let qw = self.text.draw(canvas, (x, baseline), &q, 15.5 * u, Face::Regular, c.text);
@@ -1988,7 +2021,12 @@ impl Home {
         }
     }
 
-    fn draw_mobile_empty(&mut self, canvas: &mut Canvas<'_>, area: Rect, fm: crate::mobile::FrameMetrics) {
+    fn draw_mobile_empty(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        area: Rect,
+        fm: crate::mobile::FrameMetrics,
+    ) {
         let c = &self.theme.colours;
         let u = fm.u;
         let pad = 16.0 * u;
@@ -2007,7 +2045,14 @@ impl Home {
         let mut y = card.y + 48.0 * u;
         self.text.draw_centred(canvas, (cx, y), ui::FOLDER_OPEN, 36.0 * u, Face::Icons, c.accent);
         y += 38.0 * u;
-        self.text.draw_centred(canvas, (cx, y), "Welcome to emuforge", 22.0 * u, Face::Bold, c.text);
+        self.text.draw_centred(
+            canvas,
+            (cx, y),
+            "Welcome to emuforge",
+            22.0 * u,
+            Face::Bold,
+            c.text,
+        );
         y += 26.0 * u;
         for line in self.text.wrap(
             "Choose your ROMs folder to scan your games automatically by console subfolder.",
@@ -2076,7 +2121,12 @@ impl Home {
         }
     }
 
-    fn draw_mobile_tiles(&mut self, canvas: &mut Canvas<'_>, area: Rect, fm: crate::mobile::FrameMetrics) {
+    fn draw_mobile_tiles(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        area: Rect,
+        fm: crate::mobile::FrameMetrics,
+    ) {
         let c = &self.theme.colours;
         let u = fm.u;
         let visible = self.visible();
@@ -2205,7 +2255,8 @@ impl Home {
 
             // Cover thumbnail on left.
             let thumb_s = 54.0 * u;
-            let thumb = Rect::new(card.x + 9.0 * u, card.y + (card.h - thumb_s) * 0.5, thumb_s, thumb_s);
+            let thumb =
+                Rect::new(card.x + 9.0 * u, card.y + (card.h - thumb_s) * 0.5, thumb_s, thumb_s);
             self.draw_mobile_art(canvas, thumb, &game, u * 0.7);
 
             // Quick-play circular button on right.
@@ -2230,7 +2281,14 @@ impl Home {
             let mut tx = thumb.x + thumb.w + 12.0 * u;
             let mut tw = (play_r.x - tx - 10.0 * u).max(60.0 * u);
             if is_fav {
-                self.text.draw(canvas, (tx, card.y + 30.0 * u), ui::STAR, 14.5 * u, Face::Icons, Rgba::hex(0xf5b942));
+                self.text.draw(
+                    canvas,
+                    (tx, card.y + 30.0 * u),
+                    ui::STAR,
+                    14.5 * u,
+                    Face::Icons,
+                    Rgba::hex(0xf5b942),
+                );
                 tx += 19.0 * u;
                 tw = (tw - 19.0 * u).max(40.0 * u);
             }
@@ -2239,13 +2297,24 @@ impl Home {
             let under_x = thumb.x + thumb.w + 12.0 * u;
             let under_w = (play_r.x - under_x - 10.0 * u).max(60.0 * u);
             let under = self.text.fit(&under_raw, 12.5 * u, Face::Regular, under_w);
-            self.text.draw(canvas, (under_x, card.y + 52.0 * u), &under, 12.5 * u, Face::Regular, c.dim);
+            self.text.draw(
+                canvas,
+                (under_x, card.y + 52.0 * u),
+                &under,
+                12.5 * u,
+                Face::Regular,
+                c.dim,
+            );
 
             let y0 = card.y.max(area.y);
             let y1 = (card.y + card.h).min(area.y + area.h);
             if y1 > y0 {
-                self.hits.push((Rect::new(card.x, y0, play_r.x - card.x, y1 - y0), Hit::Game(line)));
-                self.hits.push((Rect::new(play_r.x, y0, card.x + card.w - play_r.x, y1 - y0), Hit::GamePlay(line)));
+                self.hits
+                    .push((Rect::new(card.x, y0, play_r.x - card.x, y1 - y0), Hit::Game(line)));
+                self.hits.push((
+                    Rect::new(play_r.x, y0, card.x + card.w - play_r.x, y1 - y0),
+                    Hit::GamePlay(line),
+                ));
             }
         }
         canvas.unclip();
@@ -2312,11 +2381,7 @@ impl Home {
             return;
         };
         let meta_lines = cards::lines(facts, false);
-        let desc = facts
-            .description
-            .as_ref()
-            .map(|d| d.value.trim())
-            .filter(|s| !s.is_empty());
+        let desc = facts.description.as_ref().map(|d| d.value.trim()).filter(|s| !s.is_empty());
         let credit = cards::credit(facts);
         if meta_lines.is_empty() && desc.is_none() {
             self.detail_max_scroll = 0.0;
@@ -2393,7 +2458,11 @@ impl Home {
         canvas.unclip();
     }
 
-    fn draw_mobile_detail_sheet(&mut self, canvas: &mut Canvas<'_>, fm: crate::mobile::FrameMetrics) {
+    fn draw_mobile_detail_sheet(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        fm: crate::mobile::FrameMetrics,
+    ) {
         let c = &self.theme.colours;
         let u = fm.u;
         let Some(group) = self.chosen_group().cloned() else {
@@ -2414,7 +2483,9 @@ impl Home {
         let secondary: Vec<(usize, &str, &str)> = btns
             .iter()
             .enumerate()
-            .filter(|(_, (_, _, b))| !matches!(b, InfoBtn::Play | InfoBtn::Favorite | InfoBtn::Close))
+            .filter(|(_, (_, _, b))| {
+                !matches!(b, InfoBtn::Play | InfoBtn::Favorite | InfoBtn::Close)
+            })
             .map(|(i, (ic, lb, _))| (i, *ic, *lb))
             .collect();
         let play_idx = btns.iter().position(|(_, _, b)| *b == InfoBtn::Play).unwrap_or(0);
@@ -2428,17 +2499,17 @@ impl Home {
                 f.description.as_ref().is_some_and(|d| !d.value.trim().is_empty())
                     || !cards::lines(f, false).is_empty()
             });
-            let target_h = if has_body {
-                (safe.h * 0.72).clamp(430.0 * u, 560.0 * u)
-            } else {
-                318.0 * u
-            };
+            let target_h =
+                if has_body { (safe.h * 0.72).clamp(430.0 * u, 560.0 * u) } else { 318.0 * u };
             let sheet_h = target_h.min(safe.h - 24.0 * u);
             let sheet_y = safe.y + safe.h - sheet_h;
             // Extend background fill cleanly to bottom edge of screen.
             let bg_rect = Rect::new(0.0, sheet_y, fm.size.0, fm.size.1 - sheet_y);
             canvas.rounded(bg_rect, 22.0 * u, c.panel);
-            canvas.fill(Rect::new(0.0, sheet_y + 22.0 * u, fm.size.0, fm.size.1 - sheet_y - 22.0 * u), c.panel);
+            canvas.fill(
+                Rect::new(0.0, sheet_y + 22.0 * u, fm.size.0, fm.size.1 - sheet_y - 22.0 * u),
+                c.panel,
+            );
             self.hits.push((bg_rect, Hit::InfoPanel));
 
             // Drag handle pill.
@@ -2450,7 +2521,8 @@ impl Home {
 
             // Top-right Close and Favorite Star buttons.
             let close_s = 38.0 * u;
-            let close_r = Rect::new(safe.x + safe.w - pad - close_s, sheet_y + 14.0 * u, close_s, close_s);
+            let close_r =
+                Rect::new(safe.x + safe.w - pad - close_s, sheet_y + 14.0 * u, close_s, close_s);
             canvas.rounded(close_r, close_s * 0.5, c.raised);
             self.text.draw_centred(
                 canvas,
@@ -2520,7 +2592,8 @@ impl Home {
             let sec_y = safe.y + safe.h - pad - sec_h;
             let play_y = sec_y - 10.0 * u - play_h;
             if play_y > desc_y + 20.0 * u {
-                let body = Rect::new(safe.x + pad, desc_y, safe.w - pad * 2.0, play_y - desc_y - 10.0 * u);
+                let body =
+                    Rect::new(safe.x + pad, desc_y, safe.w - pad * 2.0, play_y - desc_y - 10.0 * u);
                 self.draw_mobile_detail_body(canvas, body, facts.as_ref(), u);
             } else {
                 self.detail_max_scroll = 0.0;
@@ -2588,7 +2661,8 @@ impl Home {
             self.hits.push((panel, Hit::InfoPanel));
 
             let close_s = 36.0 * u;
-            let close_r = Rect::new(panel.x + panel.w - pad - close_s, panel.y + 12.0 * u, close_s, close_s);
+            let close_r =
+                Rect::new(panel.x + panel.w - pad - close_s, panel.y + 12.0 * u, close_s, close_s);
             canvas.rounded(close_r, close_s * 0.5, c.raised);
             self.text.draw_centred(
                 canvas,
@@ -2641,7 +2715,12 @@ impl Home {
                 ty += 23.0 * u;
             }
             let file = game.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            let file_fit = self.text.fit(&format!("{file} ({})", bytes(game.size)), 12.5 * u, Face::Regular, iw);
+            let file_fit = self.text.fit(
+                &format!("{file} ({})", bytes(game.size)),
+                12.5 * u,
+                Face::Regular,
+                iw,
+            );
             self.text.draw(canvas, (ix, ty + 4.0 * u), &file_fit, 12.5 * u, Face::Regular, c.dim);
 
             let sec_h = 40.0 * u;
@@ -2735,7 +2814,14 @@ impl Home {
             let label = entry.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
             let fit = self.text.fit(&label, 14.0 * u, Face::Bold, r.w - 24.0 * u);
             let fg = if active { c.on_accent } else { c.text };
-            self.text.draw(canvas, (r.x + 12.0 * u, r.y + r.h * 0.5 + 5.0 * u), &fit, 14.0 * u, Face::Bold, fg);
+            self.text.draw(
+                canvas,
+                (r.x + 12.0 * u, r.y + r.h * 0.5 + 5.0 * u),
+                &fit,
+                14.0 * u,
+                Face::Bold,
+                fg,
+            );
             self.hits.push((r, Hit::Version(line)));
             y += row_h + 8.0 * u;
         }
@@ -2920,9 +3006,23 @@ impl Home {
                     );
                 } else {
                     let tx = x + 12.0 * u;
-                    self.text.draw(canvas, (tx, baseline), ui::STAR, 17.0 * u, Face::Icons, star_col);
+                    self.text.draw(
+                        canvas,
+                        (tx, baseline),
+                        ui::STAR,
+                        17.0 * u,
+                        Face::Icons,
+                        star_col,
+                    );
                     let ink = if at == self.tab { Rgba::hex(0xffffff) } else { c.dim };
-                    self.text.draw(canvas, (tx + icon + 2.0 * u, baseline), full, 15.0 * u, Face::Bold, ink);
+                    self.text.draw(
+                        canvas,
+                        (tx + icon + 2.0 * u, baseline),
+                        full,
+                        15.0 * u,
+                        Face::Bold,
+                        ink,
+                    );
                 }
             } else {
                 let label = if compact && at != self.tab {
@@ -4611,8 +4711,8 @@ impl View for Home {
             let tabs = self.tabs().len().max(1);
             let n = if self.display.touch || self.touch { 3 } else { 4 };
             let cur = idx.min(n - 1);
-            let vertical_rail =
-                (self.display.touch || self.touch) && self.mobile_tab_strip.h > self.mobile_tab_strip.w;
+            let vertical_rail = (self.display.touch || self.touch)
+                && self.mobile_tab_strip.h > self.mobile_tab_strip.w;
             match button {
                 Button::Up if vertical_rail => self.focus = FocusZone::TopBar((cur + n - 1) % n),
                 Button::Down if vertical_rail => self.focus = FocusZone::TopBar((cur + 1) % n),
@@ -4630,8 +4730,11 @@ impl View for Home {
                         0 => self.open_search(true),
                         1 => {
                             if self.display.touch || self.touch {
-                                let next =
-                                    if self.layout == Layout::List { Layout::Tiles } else { Layout::List };
+                                let next = if self.layout == Layout::List {
+                                    Layout::Tiles
+                                } else {
+                                    Layout::List
+                                };
                                 self.set_layout(next);
                             } else {
                                 self.set_layout(self.layout.step(1));
@@ -4901,7 +5004,8 @@ impl View for Home {
             }
             Hit::ViewCycle => {
                 if self.display.touch || self.touch {
-                    let next = if self.layout == Layout::List { Layout::Tiles } else { Layout::List };
+                    let next =
+                        if self.layout == Layout::List { Layout::Tiles } else { Layout::List };
                     self.set_layout(next);
                 } else {
                     self.set_layout(self.layout.step(1));
@@ -5438,7 +5542,11 @@ mod tests {
         }
         let library = Library::in_memory(&[(0, nes_dir)]).expect("library");
         let mut screen = Home::new(library, Vec::new(), true, None);
-        screen.display_metrics(DisplayMetrics { scale: 2.0, insets: [0.0, 48.0, 0.0, 48.0], touch: true });
+        screen.display_metrics(DisplayMetrics {
+            scale: 2.0,
+            insets: [0.0, 48.0, 0.0, 48.0],
+            touch: true,
+        });
         screen.set_layout(Layout::Tiles);
         let mut pixels = vec![0u8; 800 * 1600 * 4];
         screen.draw(&mut pixels, (800, 1600));
@@ -5452,7 +5560,10 @@ mod tests {
         // Vertical drag scrolls the detail description, never the background game grid.
         let top_before = screen.top;
         screen.scroll(120.0);
-        assert_eq!(screen.top, top_before, "background game grid must not scroll while detail sheet is open");
+        assert_eq!(
+            screen.top, top_before,
+            "background game grid must not scroll while detail sheet is open"
+        );
         assert_eq!(screen.detail_scroll, 120.0, "detail description scrolls vertically");
 
         // Horizontal drag must not scroll the background system tab strip.
@@ -5462,7 +5573,10 @@ mod tests {
             f64::from(screen.mobile_tab_strip.y + 10.0),
         );
         screen.scroll_x(strip_pt, 80.0);
-        assert_eq!(screen.tabs_moved, tabs_before, "system tabs must not scroll behind detail sheet");
+        assert_eq!(
+            screen.tabs_moved, tabs_before,
+            "system tabs must not scroll behind detail sheet"
+        );
 
         // Tapping inside the detail sheet body never switches chosen game to a card behind it.
         let chosen_before = screen.chosen;

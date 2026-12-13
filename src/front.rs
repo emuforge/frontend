@@ -993,9 +993,10 @@ mod tests {
         assert_eq!(Settings::read(data.path()).provider, ProviderChoice::Igdb);
         let setup = front.setup.as_ref().expect("settings open");
         assert!(
-            setup.igdb_status.as_ref().is_some_and(|(ok, msg)| {
-                *ok && msg.contains("set as default provider")
-            }),
+            setup
+                .igdb_status
+                .as_ref()
+                .is_some_and(|(ok, msg)| { *ok && msg.contains("set as default provider") }),
             "status should confirm IGDB became the default provider"
         );
     }

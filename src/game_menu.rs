@@ -23,8 +23,8 @@ use forge_app::shell::{
     Button, DisplayMetrics, DragPhase, GameMenu, InputSource, MenuFlow, PadSnapshot, Point,
 };
 use forge_app::touch_controls::{
-    ScreenPlacement, TouchLayout, TouchMode, TouchOrientation, ViewportLayout, compute_viewport_for,
-    console_theme, render_rgba,
+    ScreenPlacement, TouchLayout, TouchMode, TouchOrientation, ViewportLayout,
+    compute_viewport_for, console_theme, render_rgba,
 };
 use forge_menu::{SLOTS, Values};
 
@@ -1288,9 +1288,10 @@ impl InGame {
             Does::ApplyRestart => ui::REFRESH,
             Does::Open(p) => Self::page_icon(p),
             Does::Screenshot => ui::IMAGE,
-            Does::CreateSaveBackup | Does::RestoreSaveBackup(_) | Does::ExportSave | Does::ImportSave(_) => {
-                ui::FOLDER
-            }
+            Does::CreateSaveBackup
+            | Does::RestoreSaveBackup(_)
+            | Does::ExportSave
+            | Does::ImportSave(_) => ui::FOLDER,
             Does::Setting(_) => ui::SLIDERS,
             Does::ReportStage(_) | Does::ReportBug => ui::INFO,
             Does::OpenHelp => ui::LINK,
@@ -1381,7 +1382,8 @@ impl InGame {
             (safe.w - 16.0 * u).max(200.0 * u),
             (safe.h - 16.0 * u).max(200.0 * u),
         );
-        let panel_bg = if shown.see_through { c.background.alpha(228) } else { c.background.alpha(246) };
+        let panel_bg =
+            if shown.see_through { c.background.alpha(228) } else { c.background.alpha(246) };
         canvas.rounded(panel, 18.0 * u, panel_bg);
         canvas.outline(panel, 18.0 * u, 1.0 * u, c.high);
 
@@ -1411,7 +1413,14 @@ impl InGame {
             let tx = resume_r.x + 14.0 * u;
             let by = resume_r.y + resume_r.h * 0.5 + 5.0 * u;
             self.text.draw(canvas, (tx, by), ui::PLAY, 14.5 * u, Face::Icons, c.on_accent);
-            self.text.draw(canvas, (tx + 20.0 * u, by), "Resume", 14.0 * u, Face::Bold, c.on_accent);
+            self.text.draw(
+                canvas,
+                (tx + 20.0 * u, by),
+                "Resume",
+                14.0 * u,
+                Face::Bold,
+                c.on_accent,
+            );
         } else {
             self.text.draw_centred(
                 canvas,
@@ -1465,11 +1474,22 @@ impl InGame {
         let inner_w = panel.w - pad * 2.0;
 
         // Pending restart banner when an at-reset core setting changed.
-        if !shown.pending_reset.is_empty() && !shown.page.has_slots() && shown.page != Page::Controls {
-            cur_y = self.draw_mobile_restart_banner(canvas, u, inner_x, cur_y, inner_w, &shown.pending_reset);
+        if !shown.pending_reset.is_empty()
+            && !shown.page.has_slots()
+            && shown.page != Page::Controls
+        {
+            cur_y = self.draw_mobile_restart_banner(
+                canvas,
+                u,
+                inner_x,
+                cur_y,
+                inner_w,
+                &shown.pending_reset,
+            );
         }
 
-        let body = Rect::new(inner_x, cur_y, inner_w, (panel.y + panel.h - pad - cur_y).max(80.0 * u));
+        let body =
+            Rect::new(inner_x, cur_y, inner_w, (panel.y + panel.h - pad - cur_y).max(80.0 * u));
         match shown.page {
             Page::Main => self.draw_mobile_main_portrait(canvas, theme, u, body, shown, game),
             Page::SaveStates => self.draw_mobile_slots(canvas, theme, u, body, shown, 2),
@@ -1493,7 +1513,12 @@ impl InGame {
         let gap = 10.0 * u;
 
         let side_w = (safe.w * 0.28).clamp(186.0 * u, 224.0 * u);
-        let side = Rect::new(safe.x + 6.0 * u, safe.y + 6.0 * u, side_w, (safe.h - 12.0 * u).max(160.0 * u));
+        let side = Rect::new(
+            safe.x + 6.0 * u,
+            safe.y + 6.0 * u,
+            side_w,
+            (safe.h - 12.0 * u).max(160.0 * u),
+        );
         let pane_x = side.x + side.w + gap;
         let pane_w = (safe.x + safe.w - 6.0 * u - pane_x).max(200.0 * u);
         let pane = Rect::new(pane_x, side.y, pane_w, side.h);
@@ -1521,7 +1546,14 @@ impl InGame {
         let r_txt_w = self.text.width("Resume", 13.5 * u, Face::Bold) + 20.0 * u;
         let rx0 = res_r.x + (res_r.w - r_txt_w) * 0.5;
         self.text.draw(canvas, (rx0, r_mid), ui::PLAY, 14.0 * u, Face::Icons, c.on_accent);
-        self.text.draw(canvas, (rx0 + 20.0 * u, r_mid), "Resume", 13.5 * u, Face::Bold, c.on_accent);
+        self.text.draw(
+            canvas,
+            (rx0 + 20.0 * u, r_mid),
+            "Resume",
+            13.5 * u,
+            Face::Bold,
+            c.on_accent,
+        );
         self.hits.push((res_r, MenuHit::Resume));
         sy += res_h + 10.0 * u;
 
@@ -1553,7 +1585,8 @@ impl InGame {
         let pages = self.sidebar_pages(game);
         let list_h = (util_y - 8.0 * u - sy).max(40.0 * u);
         let item_gap = 4.0 * u;
-        let item_h = ((list_h - item_gap * (pages.len().saturating_sub(1) as f32)) / pages.len().max(1) as f32)
+        let item_h = ((list_h - item_gap * (pages.len().saturating_sub(1) as f32))
+            / pages.len().max(1) as f32)
             .clamp(30.0 * u, 40.0 * u);
         let used_slots = game.session().slots().iter().filter(|s| s.saved.is_some()).count();
 
@@ -1571,15 +1604,18 @@ impl InGame {
             }
             let fg = if active { c.on_accent } else { c.text };
             let by = r.y + r.h * 0.5 + 4.5 * u;
-            self.text.draw(canvas, (r.x + 10.0 * u, by), Self::page_icon(pg), 14.5 * u, Face::Icons, fg);
-            let badge = if pg == Page::SaveStates {
-                Some(format!("{used_slots}/{SLOTS}"))
-            } else {
-                None
-            };
-            let badge_w = badge
-                .as_ref()
-                .map_or(0.0, |b| self.text.width(b, 11.0 * u, Face::Bold) + 8.0 * u);
+            self.text.draw(
+                canvas,
+                (r.x + 10.0 * u, by),
+                Self::page_icon(pg),
+                14.5 * u,
+                Face::Icons,
+                fg,
+            );
+            let badge =
+                if pg == Page::SaveStates { Some(format!("{used_slots}/{SLOTS}")) } else { None };
+            let badge_w =
+                badge.as_ref().map_or(0.0, |b| self.text.width(b, 11.0 * u, Face::Bold) + 8.0 * u);
             let lfit = self.text.fit(
                 Self::sidebar_label(pg),
                 12.5 * u,
@@ -1603,11 +1639,8 @@ impl InGame {
         canvas.unclip();
 
         // Right Content Pane.
-        let content_bg = if shown.see_through {
-            c.background.alpha(224)
-        } else {
-            c.background.alpha(246)
-        };
+        let content_bg =
+            if shown.see_through { c.background.alpha(224) } else { c.background.alpha(246) };
         canvas.rounded(pane, 16.0 * u, content_bg);
         canvas.outline(pane, 16.0 * u, 1.0 * u, c.high);
 
@@ -1621,7 +1654,14 @@ impl InGame {
                 Page::Main => "Quick Actions",
                 other => other.title(),
             };
-            self.text.draw(canvas, (cx + 2.0 * u, cy + 17.0 * u), hdr_txt, 16.0 * u, Face::Bold, c.text);
+            self.text.draw(
+                canvas,
+                (cx + 2.0 * u, cy + 17.0 * u),
+                hdr_txt,
+                16.0 * u,
+                Face::Bold,
+                c.text,
+            );
             if shown.page == Page::SaveStates {
                 let sum = format!("{used_slots} of {SLOTS} slots used");
                 let sw_txt = self.text.width(&sum, 12.0 * u, Face::Regular);
@@ -1637,7 +1677,10 @@ impl InGame {
             cy += 26.0 * u;
         }
 
-        if !shown.pending_reset.is_empty() && !shown.page.has_slots() && shown.page != Page::Controls {
+        if !shown.pending_reset.is_empty()
+            && !shown.page.has_slots()
+            && shown.page != Page::Controls
+        {
             cy = self.draw_mobile_restart_banner(canvas, u, cx, cy, cw, &shown.pending_reset);
         }
 
@@ -1666,7 +1709,8 @@ impl InGame {
         canvas.outline(banner, 10.0 * u, 1.5 * u, warn);
         let btn_w = 114.0 * u;
         let msg = format!("Restart to apply: {}", pending.join(", "));
-        let fit = self.text.fit(&msg, 12.0 * u, Face::Bold, (banner.w - btn_w - 20.0 * u).max(60.0 * u));
+        let fit =
+            self.text.fit(&msg, 12.0 * u, Face::Bold, (banner.w - btn_w - 20.0 * u).max(60.0 * u));
         self.text.draw(
             canvas,
             (banner.x + 10.0 * u, banner.y + banner.h * 0.5 + 4.5 * u),
@@ -1675,7 +1719,12 @@ impl InGame {
             Face::Bold,
             warn,
         );
-        let btn = Rect::new(banner.x + banner.w - btn_w - 5.0 * u, banner.y + 5.0 * u, btn_w, bh - 10.0 * u);
+        let btn = Rect::new(
+            banner.x + banner.w - btn_w - 5.0 * u,
+            banner.y + 5.0 * u,
+            btn_w,
+            bh - 10.0 * u,
+        );
         canvas.rounded(btn, 8.0 * u, warn);
         self.text.draw_centred(
             canvas,
@@ -1706,9 +1755,27 @@ impl InGame {
         let qh = 62.0 * u;
         let qw = (area.w - qgap) * 0.5;
         let quick = [
-            (ui::DATABASE, "Save States", format!("{used_slots} / {SLOTS}"), MenuHit::OpenPage(Page::SaveStates), Does::Open(Page::SaveStates)),
-            (ui::CONTROLLER, "Controls", "Touch & Pad".into(), MenuHit::OpenPage(Page::Controls), Does::Open(Page::Controls)),
-            (ui::FOLDER, "Game Saves", "SRAM / Backup".into(), MenuHit::OpenPage(Page::GameSaves), Does::Open(Page::GameSaves)),
+            (
+                ui::DATABASE,
+                "Save States",
+                format!("{used_slots} / {SLOTS}"),
+                MenuHit::OpenPage(Page::SaveStates),
+                Does::Open(Page::SaveStates),
+            ),
+            (
+                ui::CONTROLLER,
+                "Controls",
+                "Touch & Pad".into(),
+                MenuHit::OpenPage(Page::Controls),
+                Does::Open(Page::Controls),
+            ),
+            (
+                ui::FOLDER,
+                "Game Saves",
+                "SRAM / Backup".into(),
+                MenuHit::OpenPage(Page::GameSaves),
+                Does::Open(Page::GameSaves),
+            ),
             (ui::IMAGE, "Screenshot", "Save PNG".into(), MenuHit::Screenshot, Does::Screenshot),
         ];
         for (i, (icon, title, sub, hit, does)) in quick.iter().enumerate() {
@@ -1728,7 +1795,14 @@ impl InGame {
                 if focused { 2.0 * u } else { 1.0 * u },
                 if focused { c.accent } else { c.high },
             );
-            self.text.draw(canvas, (r.x + 12.0 * u, r.y + r.h * 0.5 + 6.0 * u), icon, 20.0 * u, Face::Icons, c.accent);
+            self.text.draw(
+                canvas,
+                (r.x + 12.0 * u, r.y + r.h * 0.5 + 6.0 * u),
+                icon,
+                20.0 * u,
+                Face::Icons,
+                c.accent,
+            );
             let tx = r.x + 40.0 * u;
             let tw = (r.w - 48.0 * u).max(40.0 * u);
             let tfit = self.text.fit(title, 13.5 * u, Face::Bold, tw);
@@ -1841,11 +1915,32 @@ impl InGame {
                 let lbl_col = if danger { c.danger } else { c.text };
                 let lfit = self.text.fit(&row.label, 14.5 * u, Face::Bold, max_tw);
                 if row.detail.is_empty() {
-                    self.text.draw(canvas, (tx, r.y + r.h * 0.5 + 5.0 * u), &lfit, 14.5 * u, Face::Bold, lbl_col);
+                    self.text.draw(
+                        canvas,
+                        (tx, r.y + r.h * 0.5 + 5.0 * u),
+                        &lfit,
+                        14.5 * u,
+                        Face::Bold,
+                        lbl_col,
+                    );
                 } else {
-                    self.text.draw(canvas, (tx, r.y + 24.0 * u), &lfit, 14.5 * u, Face::Bold, lbl_col);
+                    self.text.draw(
+                        canvas,
+                        (tx, r.y + 24.0 * u),
+                        &lfit,
+                        14.5 * u,
+                        Face::Bold,
+                        lbl_col,
+                    );
                     let dfit = self.text.fit(&row.detail, 11.5 * u, Face::Regular, max_tw);
-                    self.text.draw(canvas, (tx, r.y + 43.0 * u), &dfit, 11.5 * u, Face::Regular, c.dim);
+                    self.text.draw(
+                        canvas,
+                        (tx, r.y + 43.0 * u),
+                        &dfit,
+                        11.5 * u,
+                        Face::Regular,
+                        c.dim,
+                    );
                 }
 
                 let mut rx = r.x + r.w - 12.0 * u;
@@ -1950,7 +2045,8 @@ impl InGame {
                 } else {
                     (shot.w, shot.w / shape)
                 };
-                let fitted = Rect::new(shot.x + (shot.w - w) * 0.5, shot.y + (shot.h - h) * 0.5, w, h);
+                let fitted =
+                    Rect::new(shot.x + (shot.w - w) * 0.5, shot.y + (shot.h - h) * 0.5, w, h);
                 canvas.image(fitted, pic, 1.0);
             } else {
                 self.text.draw_centred(
@@ -1980,7 +2076,8 @@ impl InGame {
             // Corner delete button when slot is used.
             if slot.used {
                 let del_s = 24.0 * u;
-                let del_r = Rect::new(shot.x + shot.w - del_s - 4.0 * u, shot.y + 4.0 * u, del_s, del_s);
+                let del_r =
+                    Rect::new(shot.x + shot.w - del_s - 4.0 * u, shot.y + 4.0 * u, del_s, del_s);
                 canvas.rounded(del_r, 7.0 * u, c.danger.alpha(190));
                 self.text.draw_centred(
                     canvas,
@@ -1993,14 +2090,24 @@ impl InGame {
                 let y0 = del_r.y.max(area.y);
                 let y1 = (del_r.y + del_r.h).min(area.y + area.h);
                 if y1 > y0 {
-                    self.hits.push((Rect::new(del_r.x, y0, del_r.w, y1 - y0), MenuHit::SlotDelete(slot.slot)));
+                    self.hits.push((
+                        Rect::new(del_r.x, y0, del_r.w, y1 - y0),
+                        MenuHit::SlotDelete(slot.slot),
+                    ));
                 }
             }
 
             // Timestamp line.
             let meta_y = shot.y + shot.h + 17.0 * u;
             let wfit = self.text.fit(&slot.when, 11.5 * u, Face::Regular, shot.w);
-            self.text.draw(canvas, (shot.x + 2.0 * u, meta_y), &wfit, 11.5 * u, Face::Regular, c.dim);
+            self.text.draw(
+                canvas,
+                (shot.x + 2.0 * u, meta_y),
+                &wfit,
+                11.5 * u,
+                Face::Regular,
+                c.dim,
+            );
 
             // Action row: Save + Load buttons.
             let btn_y = cell.y + cell.h - 36.0 * u - pad;
@@ -2022,10 +2129,17 @@ impl InGame {
             let sy0 = save_r.y.max(area.y);
             let sy1 = (save_r.y + save_r.h).min(area.y + area.h);
             if sy1 > sy0 {
-                self.hits.push((Rect::new(save_r.x, sy0, save_r.w, sy1 - sy0), MenuHit::SlotSave(slot.slot)));
+                self.hits.push((
+                    Rect::new(save_r.x, sy0, save_r.w, sy1 - sy0),
+                    MenuHit::SlotSave(slot.slot),
+                ));
             }
 
-            canvas.rounded(load_r, 8.0 * u, if slot.used { c.raised } else { c.background.alpha(120) });
+            canvas.rounded(
+                load_r,
+                8.0 * u,
+                if slot.used { c.raised } else { c.background.alpha(120) },
+            );
             if slot.used {
                 canvas.outline(load_r, 8.0 * u, 1.0 * u, c.accent.alpha(150));
             }
@@ -2038,7 +2152,10 @@ impl InGame {
                 if slot.used { c.text } else { c.dim.alpha(110) },
             );
             if slot.used && sy1 > sy0 {
-                self.hits.push((Rect::new(load_r.x, sy0, load_r.w, sy1 - sy0), MenuHit::SlotLoad(slot.slot)));
+                self.hits.push((
+                    Rect::new(load_r.x, sy0, load_r.w, sy1 - sy0),
+                    MenuHit::SlotLoad(slot.slot),
+                ));
             }
         }
         canvas.unclip();
@@ -2103,7 +2220,12 @@ impl InGame {
         );
         self.hits.push((right_r, MenuHit::MobileCtrlTab(MobileCtrlTab::Gamepad)));
 
-        let body = Rect::new(area.x, area.y + seg_h + 10.0 * u, area.w, (area.h - seg_h - 10.0 * u).max(80.0 * u));
+        let body = Rect::new(
+            area.x,
+            area.y + seg_h + 10.0 * u,
+            area.w,
+            (area.h - seg_h - 10.0 * u).max(80.0 * u),
+        );
         match active_tab {
             MobileCtrlTab::Touch => self.draw_mobile_controls_touch(canvas, theme, fm, body),
             MobileCtrlTab::Gamepad => self.draw_mobile_controls_gamepad(canvas, theme, fm, body),
@@ -2120,7 +2242,8 @@ impl InGame {
         let c = &theme.colours;
         let u = fm.u;
         let Some(layout) = self.touch_layout.clone() else { return };
-        let orient = if fm.portrait { TouchOrientation::Portrait } else { TouchOrientation::Landscape };
+        let orient =
+            if fm.portrait { TouchOrientation::Portrait } else { TouchOrientation::Landscape };
 
         // Split into preview + controls stack (top/bottom in Portrait, left/right in Landscape).
         let (prev_space, ctrl_space) = if fm.portrait {
@@ -2157,7 +2280,8 @@ impl InGame {
             pw_u as f32,
             ph_u as f32,
         );
-        let frame = Rect::new(prect.x - 3.0 * u, prect.y - 3.0 * u, prect.w + 6.0 * u, prect.h + 6.0 * u);
+        let frame =
+            Rect::new(prect.x - 3.0 * u, prect.y - 3.0 * u, prect.w + 6.0 * u, prect.h + 6.0 * u);
         canvas.rounded(frame, 12.0 * u, Rgba::hex(0x0b0e14));
         canvas.outline(frame, 12.0 * u, 1.2 * u, c.high);
         let ct = console_theme(&layout.system);
@@ -2175,13 +2299,7 @@ impl InGame {
         if self.touch_rgba.len() != needed {
             self.touch_rgba.resize(needed, 0);
         }
-        render_rgba(
-            &mut self.touch_rgba,
-            &layout,
-            &vp,
-            None,
-            self.touch_selected.as_deref(),
-        );
+        render_rgba(&mut self.touch_rgba, &layout, &vp, None, self.touch_selected.as_deref());
         canvas.blit_rgba((prect.x as i32, prect.y as i32), &self.touch_rgba, (pw_u, ph_u));
         self.touch_preview_rect = prect;
         self.touch_preview_vp = Some(vp);
@@ -2210,7 +2328,9 @@ impl InGame {
         self.hits.push((en_r, MenuHit::TouchEnabled));
 
         let mx0 = en_r.x + en_r.w + gap;
-        for (i, (mode, lbl)) in [(TouchMode::Overlay, "Overlay"), (TouchMode::Bezel, "Bezel")].iter().enumerate() {
+        for (i, (mode, lbl)) in
+            [(TouchMode::Overlay, "Overlay"), (TouchMode::Bezel, "Bezel")].iter().enumerate()
+        {
             let r = Rect::new(mx0 + i as f32 * (mode_w + gap), cy, mode_w, bh);
             let on = layout.enabled && layout.mode == *mode;
             canvas.rounded(r, 9.0 * u, if on { c.accent } else { c.raised });
@@ -2236,14 +2356,40 @@ impl InGame {
             let bs = 38.0 * u;
             let mr = Rect::new(ctrl_space.x, y, bs, bh);
             let pr = Rect::new(ctrl_space.x + ctrl_space.w - bs, y, bs, bh);
-            let mid = Rect::new(ctrl_space.x + bs + 6.0 * u, y, (ctrl_space.w - bs * 2.0 - 12.0 * u).max(40.0), bh);
+            let mid = Rect::new(
+                ctrl_space.x + bs + 6.0 * u,
+                y,
+                (ctrl_space.w - bs * 2.0 - 12.0 * u).max(40.0),
+                bh,
+            );
             canvas.rounded(mr, 9.0 * u, c.raised);
             canvas.rounded(pr, 9.0 * u, c.raised);
             canvas.rounded(mid, 9.0 * u, c.panel);
-            this.text.draw_centred(canvas, (mr.x + mr.w * 0.5, mr.y + mr.h * 0.5 + 5.0 * u), "-", 16.0 * u, Face::Bold, c.text);
-            this.text.draw_centred(canvas, (pr.x + pr.w * 0.5, pr.y + pr.h * 0.5 + 5.0 * u), "+", 16.0 * u, Face::Bold, c.text);
+            this.text.draw_centred(
+                canvas,
+                (mr.x + mr.w * 0.5, mr.y + mr.h * 0.5 + 5.0 * u),
+                "-",
+                16.0 * u,
+                Face::Bold,
+                c.text,
+            );
+            this.text.draw_centred(
+                canvas,
+                (pr.x + pr.w * 0.5, pr.y + pr.h * 0.5 + 5.0 * u),
+                "+",
+                16.0 * u,
+                Face::Bold,
+                c.text,
+            );
             let lfit = this.text.fit(lbl, 12.0 * u, Face::Bold, (mid.w - 8.0 * u).max(30.0));
-            this.text.draw_centred(canvas, (mid.x + mid.w * 0.5, mid.y + mid.h * 0.5 + 4.5 * u), &lfit, 12.0 * u, Face::Bold, c.text);
+            this.text.draw_centred(
+                canvas,
+                (mid.x + mid.w * 0.5, mid.y + mid.h * 0.5 + 4.5 * u),
+                &lfit,
+                12.0 * u,
+                Face::Bold,
+                c.text,
+            );
             this.hits.push((mr, minus_hit));
             this.hits.push((pr, plus_hit));
         };
@@ -2292,10 +2438,18 @@ impl InGame {
         self.hits.push((rst, MenuHit::TouchReset));
         cy += bh + 10.0 * u;
 
-        let tip = "Drag screen, bezel edge, or buttons directly above. Changes apply live on Resume.";
+        let tip =
+            "Drag screen, bezel edge, or buttons directly above. Changes apply live on Resume.";
         for line in self.text.wrap(tip, 11.5 * u, Face::Regular, ctrl_space.w, 2) {
             if cy + 14.0 * u <= ctrl_space.y + ctrl_space.h {
-                self.text.draw(canvas, (ctrl_space.x + 2.0 * u, cy + 8.0 * u), &line, 11.5 * u, Face::Regular, c.dim);
+                self.text.draw(
+                    canvas,
+                    (ctrl_space.x + 2.0 * u, cy + 8.0 * u),
+                    &line,
+                    11.5 * u,
+                    Face::Regular,
+                    c.dim,
+                );
                 cy += 15.0 * u;
             }
         }
@@ -2318,13 +2472,7 @@ impl InGame {
 
         // Render live 1:1 touch layout directly into the canvas buffer (zero second-buffer copy
         // or 2.6M-pixel software alpha blend, so dragging runs at crisp 60 fps!).
-        render_rgba(
-            canvas.pixels_mut(),
-            &layout,
-            &vp,
-            None,
-            self.touch_selected.as_deref(),
-        );
+        render_rgba(canvas.pixels_mut(), &layout, &vp, None, self.touch_selected.as_deref());
 
         // Highlight game screen bounds so the player sees exactly where the screen can be dragged.
         let gr = Rect::new(vp.game_rect[0], vp.game_rect[1], vp.game_rect[2], vp.game_rect[3]);
@@ -2352,24 +2500,46 @@ impl InGame {
         let mut bx = bar.x + pad;
 
         let mode_lbl = if layout.mode == TouchMode::Overlay { "Overlay" } else { "Bezel" };
-        let next_mode = if layout.mode == TouchMode::Overlay { TouchMode::Bezel } else { TouchMode::Overlay };
+        let next_mode =
+            if layout.mode == TouchMode::Overlay { TouchMode::Bezel } else { TouchMode::Overlay };
         let mode_w = 72.0 * u;
         let mode_r = Rect::new(bx, by, mode_w, bh);
         canvas.rounded(mode_r, 9.0 * u, c.raised);
-        self.text.draw_centred(canvas, (mode_r.x + mode_r.w * 0.5, mode_r.y + mode_r.h * 0.5 + 4.5 * u), mode_lbl, 12.0 * u, Face::Bold, c.text);
+        self.text.draw_centred(
+            canvas,
+            (mode_r.x + mode_r.w * 0.5, mode_r.y + mode_r.h * 0.5 + 4.5 * u),
+            mode_lbl,
+            12.0 * u,
+            Face::Bold,
+            c.text,
+        );
         self.hits.push((mode_r, MenuHit::TouchMode(next_mode)));
         bx += mode_w + 5.0 * u;
 
         let sq = 32.0 * u;
         let sm = Rect::new(bx, by, sq, bh);
         canvas.rounded(sm, 8.0 * u, c.raised);
-        self.text.draw_centred(canvas, (sm.x + sm.w * 0.5, sm.y + sm.h * 0.5 + 5.0 * u), "-", 16.0 * u, Face::Bold, c.text);
+        self.text.draw_centred(
+            canvas,
+            (sm.x + sm.w * 0.5, sm.y + sm.h * 0.5 + 5.0 * u),
+            "-",
+            16.0 * u,
+            Face::Bold,
+            c.text,
+        );
         self.hits.push((sm, MenuHit::TouchScale(-1)));
         bx += sq + 4.0 * u;
 
         let sp = Rect::new(bx, by, sq, bh);
         canvas.rounded(sp, 8.0 * u, c.raised);
-        self.text.draw_centred(canvas, (sp.x + sp.w * 0.5, sp.y + sp.h * 0.5 + 5.0 * u), "+", 16.0 * u, Face::Bold, c.text);
+        self.text.draw_centred(
+            canvas,
+            (sp.x + sp.w * 0.5, sp.y + sp.h * 0.5 + 5.0 * u),
+            "+",
+            16.0 * u,
+            Face::Bold,
+            c.text,
+        );
         self.hits.push((sp, MenuHit::TouchScale(1)));
         bx += sq + 6.0 * u;
 
@@ -2387,15 +2557,36 @@ impl InGame {
                 None => "Drag any item",
             };
             let lfit = self.text.fit(lbl, 11.5 * u, Face::Regular, sel_space);
-            self.text.draw_centred(canvas, (bx + sel_space * 0.5, by + bh * 0.5 + 4.0 * u), &lfit, 11.5 * u, Face::Regular, c.dim);
+            self.text.draw_centred(
+                canvas,
+                (bx + sel_space * 0.5, by + bh * 0.5 + 4.0 * u),
+                &lfit,
+                11.5 * u,
+                Face::Regular,
+                c.dim,
+            );
         }
 
         canvas.rounded(rst_r, 9.0 * u, c.danger.alpha(42));
-        self.text.draw_centred(canvas, (rst_r.x + rst_r.w * 0.5, rst_r.y + rst_r.h * 0.5 + 4.5 * u), "Reset", 11.5 * u, Face::Bold, c.danger);
+        self.text.draw_centred(
+            canvas,
+            (rst_r.x + rst_r.w * 0.5, rst_r.y + rst_r.h * 0.5 + 4.5 * u),
+            "Reset",
+            11.5 * u,
+            Face::Bold,
+            c.danger,
+        );
         self.hits.push((rst_r, MenuHit::TouchReset));
 
         canvas.rounded(done_r, 9.0 * u, c.accent);
-        self.text.draw_centred(canvas, (done_r.x + done_r.w * 0.5, done_r.y + done_r.h * 0.5 + 4.5 * u), "Done", 12.5 * u, Face::Bold, c.on_accent);
+        self.text.draw_centred(
+            canvas,
+            (done_r.x + done_r.w * 0.5, done_r.y + done_r.h * 0.5 + 4.5 * u),
+            "Done",
+            12.5 * u,
+            Face::Bold,
+            c.on_accent,
+        );
         self.hits.push((done_r, MenuHit::TouchFullscreen(false)));
     }
 
@@ -2421,7 +2612,12 @@ impl InGame {
             let top_h = 186.0 * u;
             (
                 Rect::new(area.x, area.y, area.w, top_h),
-                Rect::new(area.x, area.y + top_h + 10.0 * u, area.w, (area.h - top_h - 10.0 * u).max(60.0 * u)),
+                Rect::new(
+                    area.x,
+                    area.y + top_h + 10.0 * u,
+                    area.w,
+                    (area.h - top_h - 10.0 * u).max(60.0 * u),
+                ),
             )
         } else {
             let lw = (area.w * 0.44).clamp(170.0 * u, 250.0 * u);
@@ -2440,28 +2636,72 @@ impl InGame {
             canvas.rounded(banner, 10.0 * u, c.accent.alpha(36));
             canvas.outline(banner, 10.0 * u, 1.5 * u, c.accent);
             let cancel_w = 72.0 * u;
-            let cancel_r = Rect::new(banner.x + banner.w - cancel_w - 4.0 * u, banner.y + 4.0 * u, cancel_w, act_h - 8.0 * u);
+            let cancel_r = Rect::new(
+                banner.x + banner.w - cancel_w - 4.0 * u,
+                banner.y + 4.0 * u,
+                cancel_w,
+                act_h - 8.0 * u,
+            );
             let label = spec.hotspots.get(ci).map_or("control", |h| h.label);
-            let pfit = self.text.fit(&format!("Press {label}..."), 12.0 * u, Face::Bold, (cancel_r.x - banner.x - 14.0 * u).max(40.0));
-            self.text.draw(canvas, (banner.x + 10.0 * u, banner.y + banner.h * 0.5 + 4.5 * u), &pfit, 12.0 * u, Face::Bold, c.text);
+            let pfit = self.text.fit(
+                &format!("Press {label}..."),
+                12.0 * u,
+                Face::Bold,
+                (cancel_r.x - banner.x - 14.0 * u).max(40.0),
+            );
+            self.text.draw(
+                canvas,
+                (banner.x + 10.0 * u, banner.y + banner.h * 0.5 + 4.5 * u),
+                &pfit,
+                12.0 * u,
+                Face::Bold,
+                c.text,
+            );
             canvas.rounded(cancel_r, 8.0 * u, c.raised);
-            self.text.draw_centred(canvas, (cancel_r.x + cancel_r.w * 0.5, cancel_r.y + cancel_r.h * 0.5 + 4.0 * u), "Cancel", 11.5 * u, Face::Bold, c.text);
+            self.text.draw_centred(
+                canvas,
+                (cancel_r.x + cancel_r.w * 0.5, cancel_r.y + cancel_r.h * 0.5 + 4.0 * u),
+                "Cancel",
+                11.5 * u,
+                Face::Bold,
+                c.text,
+            );
             self.hits.push((cancel_r, MenuHit::MobileGamepadCancelCapture));
         } else {
             let rst_w = 76.0 * u;
-            let wiz_r = Rect::new(left_col.x, act_y, (left_col.w - rst_w - 6.0 * u).max(80.0 * u), act_h);
+            let wiz_r =
+                Rect::new(left_col.x, act_y, (left_col.w - rst_w - 6.0 * u).max(80.0 * u), act_h);
             canvas.rounded(wiz_r, 10.0 * u, c.accent);
-            self.text.draw_centred(canvas, (wiz_r.x + wiz_r.w * 0.5, wiz_r.y + wiz_r.h * 0.5 + 4.5 * u), "Map All (Wizard)", 12.5 * u, Face::Bold, c.on_accent);
+            self.text.draw_centred(
+                canvas,
+                (wiz_r.x + wiz_r.w * 0.5, wiz_r.y + wiz_r.h * 0.5 + 4.5 * u),
+                "Map All (Wizard)",
+                12.5 * u,
+                Face::Bold,
+                c.on_accent,
+            );
             self.hits.push((wiz_r, MenuHit::MobileGamepadWizard));
 
             let rst_r = Rect::new(wiz_r.x + wiz_r.w + 6.0 * u, act_y, rst_w, act_h);
             canvas.rounded(rst_r, 10.0 * u, c.raised);
-            self.text.draw_centred(canvas, (rst_r.x + rst_r.w * 0.5, rst_r.y + rst_r.h * 0.5 + 4.5 * u), "Reset", 12.5 * u, Face::Bold, c.danger);
+            self.text.draw_centred(
+                canvas,
+                (rst_r.x + rst_r.w * 0.5, rst_r.y + rst_r.h * 0.5 + 4.5 * u),
+                "Reset",
+                12.5 * u,
+                Face::Bold,
+                c.danger,
+            );
             self.hits.push((rst_r, MenuHit::MobileGamepadResetAll));
         }
 
         // Controller illustration PNG preview card with live hotspots.
-        let pcard = Rect::new(left_col.x, left_col.y, left_col.w, (act_y - left_col.y - 8.0 * u).max(60.0 * u));
+        let pcard = Rect::new(
+            left_col.x,
+            left_col.y,
+            left_col.w,
+            (act_y - left_col.y - 8.0 * u).max(60.0 * u),
+        );
         canvas.rounded(pcard, 12.0 * u, c.panel);
         canvas.outline(pcard, 12.0 * u, 1.0 * u, c.high);
         let pad_art = 8.0 * u;
@@ -2473,7 +2713,8 @@ impl InGame {
         } else {
             (max_aw, max_aw / art_aspect)
         };
-        let art_r = Rect::new(pcard.x + (pcard.w - aw) * 0.5, pcard.y + (pcard.h - ah) * 0.5, aw, ah);
+        let art_r =
+            Rect::new(pcard.x + (pcard.w - aw) * 0.5, pcard.y + (pcard.h - ah) * 0.5, aw, ah);
         if let Some(img) = self.ctrl_art.get(spec) {
             canvas.image(art_r, img, 1.0);
         }
@@ -2491,7 +2732,10 @@ impl InGame {
             } else if focused {
                 canvas.circle((hx, hy), hr * 1.15, c.accent.alpha(130));
             }
-            self.hits.push((Rect::new(hx - hr, hy - hr, hr * 2.0, hr * 2.0), MenuHit::MobileGamepadBind(idx)));
+            self.hits.push((
+                Rect::new(hx - hr, hy - hr, hr * 2.0, hr * 2.0),
+                MenuHit::MobileGamepadBind(idx),
+            ));
         }
 
         // Scrollable single-column binding list with rubber-band overscroll.
@@ -2527,9 +2771,18 @@ impl InGame {
                 let tx = r.x + if pressed { 24.0 * u } else { 12.0 * u };
                 let (pad_lbl, _) = ed.binding_labels(idx);
                 let val_txt = if pad_lbl.is_empty() { "Unbound".to_owned() } else { pad_lbl };
-                let vw = (self.text.width(&val_txt, 12.0 * u, Face::Bold) + 14.0 * u).min(r.w * 0.48);
-                let lfit = self.text.fit(hs.label, 13.5 * u, Face::Bold, (r.w - vw - 28.0 * u).max(50.0));
-                self.text.draw(canvas, (tx, r.y + r.h * 0.5 + 4.5 * u), &lfit, 13.5 * u, Face::Bold, c.text);
+                let vw =
+                    (self.text.width(&val_txt, 12.0 * u, Face::Bold) + 14.0 * u).min(r.w * 0.48);
+                let lfit =
+                    self.text.fit(hs.label, 13.5 * u, Face::Bold, (r.w - vw - 28.0 * u).max(50.0));
+                self.text.draw(
+                    canvas,
+                    (tx, r.y + r.h * 0.5 + 4.5 * u),
+                    &lfit,
+                    13.5 * u,
+                    Face::Bold,
+                    c.text,
+                );
 
                 let vr = Rect::new(r.x + r.w - vw - 8.0 * u, r.y + 8.0 * u, vw, r.h - 16.0 * u);
                 canvas.rounded(vr, 7.0 * u, c.background);
@@ -2545,7 +2798,8 @@ impl InGame {
                 let y0 = r.y.max(list_area.y);
                 let y1 = (r.y + r.h).min(list_area.y + list_area.h);
                 if y1 > y0 {
-                    self.hits.push((Rect::new(r.x, y0, r.w, y1 - y0), MenuHit::MobileGamepadBind(idx)));
+                    self.hits
+                        .push((Rect::new(r.x, y0, r.w, y1 - y0), MenuHit::MobileGamepadBind(idx)));
                 }
             }
             ry += row_h + row_gap;
@@ -2575,14 +2829,26 @@ impl InGame {
         let q = ask.question();
         let mut ty = card.y + 42.0 * u;
         for line in self.text.wrap(&q, 16.0 * u, Face::Bold, card.w - 32.0 * u, 2) {
-            self.text.draw_centred(canvas, (card.x + card.w * 0.5, ty), &line, 16.0 * u, Face::Bold, c.text);
+            self.text.draw_centred(
+                canvas,
+                (card.x + card.w * 0.5, ty),
+                &line,
+                16.0 * u,
+                Face::Bold,
+                c.text,
+            );
             ty += 22.0 * u;
         }
 
         let (left_lbl, right_lbl) = ask.buttons();
         let destructive = matches!(
             ask,
-            Ask::Quit | Ask::DeleteSlot(_) | Ask::SoftReset | Ask::HardReset | Ask::RestoreAllSettings | Ask::RestoreControls
+            Ask::Quit
+                | Ask::DeleteSlot(_)
+                | Ask::SoftReset
+                | Ask::HardReset
+                | Ask::RestoreAllSettings
+                | Ask::RestoreControls
         );
         let pad = 16.0 * u;
         let gap = 10.0 * u;
@@ -2594,7 +2860,10 @@ impl InGame {
             let r = Rect::new(card.x + pad + idx as f32 * (bw + gap), by, bw, bh);
             let chosen = (idx == 1) == yes;
             let (bg, fg) = if idx == 1 && destructive {
-                (if chosen { c.danger } else { c.danger.alpha(42) }, if chosen { Rgba::hex(0xffffff) } else { c.danger })
+                (
+                    if chosen { c.danger } else { c.danger.alpha(42) },
+                    if chosen { Rgba::hex(0xffffff) } else { c.danger },
+                )
             } else if chosen {
                 (c.accent, c.on_accent)
             } else {
@@ -2605,7 +2874,14 @@ impl InGame {
                 canvas.outline(r, 12.0 * u, 2.0 * u, Rgba::hex(0xffffff));
             }
             let fit = self.text.fit(lbl, 14.0 * u, Face::Bold, r.w - 14.0 * u);
-            self.text.draw_centred(canvas, (r.x + r.w * 0.5, r.y + r.h * 0.5 + 5.0 * u), &fit, 14.0 * u, Face::Bold, fg);
+            self.text.draw_centred(
+                canvas,
+                (r.x + r.w * 0.5, r.y + r.h * 0.5 + 5.0 * u),
+                &fit,
+                14.0 * u,
+                Face::Bold,
+                fg,
+            );
             self.hits.push((r, MenuHit::Item(idx)));
         }
     }
@@ -2651,11 +2927,8 @@ impl GameMenu for InGame {
             self.ensure_ctrl_editor(game);
             self.ensure_touch_layout(game);
         }
-        let fm = FrameMetrics::compute(
-            (size.0 as f32, size.1 as f32),
-            self.display,
-            self.ctx.android,
-        );
+        let fm =
+            FrameMetrics::compute((size.0 as f32, size.1 as f32), self.display, self.ctx.android);
         self.last_fm = Some(fm);
         let shown = self.shown(game);
         let mut canvas = Canvas::new(rgba, size);
@@ -2819,11 +3092,8 @@ impl GameMenu for InGame {
             return MenuFlow::Stay;
         }
 
-        let columns = if mobile {
-            if mobile_land { 3 } else { 2 }
-        } else {
-            THEME.places.slots as isize
-        };
+        let columns =
+            if mobile { if mobile_land { 3 } else { 2 } } else { THEME.places.slots as isize };
         let grid = self.page.has_slots();
         match button {
             Button::Up => self.move_by(if grid { -columns } else { -1 }, game),
@@ -2950,7 +3220,8 @@ impl GameMenu for InGame {
                 self.ensure_touch_layout(game);
                 if let Some(layout) = &mut self.touch_layout {
                     layout.opacity = (layout.opacity + delta as f32 * 0.1).clamp(0.15, 1.0);
-                    self.said = format!("Overlay opacity: {}%", (layout.opacity * 100.0).round() as i32);
+                    self.said =
+                        format!("Overlay opacity: {}%", (layout.opacity * 100.0).round() as i32);
                 }
                 self.save_touch_layout();
                 MenuFlow::Stay
@@ -3108,9 +3379,7 @@ impl GameMenu for InGame {
                 if !rect.contains(pt) {
                     return false;
                 }
-                if self.touch_fullscreen
-                    && self.hits.iter().rev().any(|(r, _)| r.contains(pt))
-                {
+                if self.touch_fullscreen && self.hits.iter().rev().any(|(r, _)| r.contains(pt)) {
                     return false;
                 }
                 let local = (pt.0 - rect.x, pt.1 - rect.y);
@@ -3121,11 +3390,8 @@ impl GameMenu for InGame {
                     let ctrl = &layout.controls(vp.orientation)[idx];
                     let (cx, cy, _, _) = TouchLayout::control_bounds(ctrl, &vp);
                     self.touch_selected = Some(ctrl.id.clone());
-                    self.touch_dragging = Some(InGameTouchDrag::Control {
-                        idx,
-                        ox: local.0 - cx,
-                        oy: local.1 - cy,
-                    });
+                    self.touch_dragging =
+                        Some(InGameTouchDrag::Control { idx, ox: local.0 - cx, oy: local.1 - cy });
                     self.changed = true;
                     return true;
                 }
@@ -3170,12 +3436,8 @@ impl GameMenu for InGame {
                     }
                 }
                 // 3. Game screen relocation.
-                let gr = Rect::new(
-                    vp.game_rect[0],
-                    vp.game_rect[1],
-                    vp.game_rect[2],
-                    vp.game_rect[3],
-                );
+                let gr =
+                    Rect::new(vp.game_rect[0], vp.game_rect[1], vp.game_rect[2], vp.game_rect[3]);
                 if gr.contains(local) {
                     self.touch_selected = Some("screen".into());
                     self.touch_dragging = Some(InGameTouchDrag::Screen {

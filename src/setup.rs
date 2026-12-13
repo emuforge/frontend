@@ -528,10 +528,11 @@ impl Setup {
             return;
         };
         if sel == "screen" {
-            let mut sc = self
-                .touch_layout
-                .screen(self.touch_orient)
-                .unwrap_or(ScreenPlacement { x: 0.5, y: 0.35, scale: 1.0 });
+            let mut sc = self.touch_layout.screen(self.touch_orient).unwrap_or(ScreenPlacement {
+                x: 0.5,
+                y: 0.35,
+                scale: 1.0,
+            });
             let next = (sc.scale + delta * 0.5).clamp(0.35, 1.0);
             sc.scale = (next * 20.0).round() / 20.0;
             self.touch_layout.set_screen(self.touch_orient, Some(sc));
@@ -549,11 +550,8 @@ impl Setup {
             self.save_touch_layout();
             return;
         }
-        if let Some(ctrl) = self
-            .touch_layout
-            .controls_mut(self.touch_orient)
-            .iter_mut()
-            .find(|c| c.id == sel)
+        if let Some(ctrl) =
+            self.touch_layout.controls_mut(self.touch_orient).iter_mut().find(|c| c.id == sel)
         {
             let next = (ctrl.scale + delta).clamp(0.55, 1.75);
             ctrl.scale = (next * 20.0).round() / 20.0;
