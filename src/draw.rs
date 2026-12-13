@@ -139,6 +139,30 @@ impl<'a> Canvas<'a> {
         self.rounded(rect, 0.0, color);
     }
 
+    /// Draws a horizontal alpha gradient fading `color` from opaque to transparent (`opaque_left`)
+    /// or transparent to opaque (`!opaque_left`), used to soften overflowing scrollable strips.
+    pub fn fade_h(&mut self, rect: Rect, color: Rgba, opaque_left: bool) {
+        if rect.w <= 0.5 || rect.h <= 0.5 {
+            return;
+        }
+        let (x0, y0) = (rect.x.floor() as i32, rect.y.floor() as i32);
+        let (x1, y1) = ((rect.x + rect.w).ceil() as i32, (rect.y + rect.h).ceil() as i32);
+        let (cx0, cy0, cx1, cy1) = self.clip;
+        let x_start = x0.max(cx0);
+        let x_end = x1.min(cx1);
+        let y_start = y0.max(cy0);
+        let y_end = y1.min(cy1);
+        for x in x_start..x_end {
+            let t = ((x as f32 + 0.5 - rect.x) / rect.w).clamp(0.0, 1.0);
+            let s = if opaque_left { 1.0 - t } else { t };
+            // Smooth cubic ease so the fade blends gently into the background.
+            let cover = s * s * (3.0 - 2.0 * s);
+            for y in y_start..y_end {
+                self.blend(x, y, color, cover);
+            }
+        }
+    }
+
     /// Fills a rectangle with corners rounded by `radius`.
     pub fn rounded(&mut self, rect: Rect, radius: f32, color: Rgba) {
         let radius = radius.min(rect.w / 2.0).min(rect.h / 2.0).max(0.0);
@@ -268,6 +292,53 @@ impl Canvas<'_> {
                 };
                 let color = Rgba(mix(0) as u8, mix(1) as u8, mix(2) as u8, 255);
                 self.blend(x, y, color, mix(3) / 255.0 * alpha);
+            }
+        }
+    }
+
+    /// Direct mutable access to the underlying RGBA pixel buffer.
+    pub fn pixels_mut(&mut self) -> &mut [u8] {
+        self.pixels
+    }
+
+    /// Alpha-blends a raw top-left RGBA buffer of size `(bw, bh)` directly onto `(ox, oy)`
+    /// without building mipmaps (ideal for live interactive touch-controller previews).
+    pub fn blit_rgba(&mut self, (ox, oy): (i32, i32), rgba: &[u8], (bw, bh): (u32, u32)) {
+        if bw == 0 || bh == 0 || rgba.len() < bw as usize * bh as usize * 4 {
+            return;
+        }
+        let (cx0, cy0, cx1, cy1) = self.clip;
+        let x0 = ox.max(cx0);
+        let y0 = oy.max(cy0);
+        let x1 = (ox + bw as i32).min(cx1);
+        let y1 = (oy + bh as i32).min(cy1);
+        let dst_w = self.width as usize;
+        let src_w = bw as usize;
+        for y in y0..y1 {
+            let sy = (y - oy) as usize;
+            let dy = y as usize;
+            for x in x0..x1 {
+                let sx = (x - ox) as usize;
+                let si = (sy * src_w + sx) * 4;
+                let a = u32::from(rgba[si + 3]);
+                if a == 0 {
+                    continue;
+                }
+                let di = (dy * dst_w + x as usize) * 4;
+                if a == 255 {
+                    self.pixels[di..di + 4].copy_from_slice(&rgba[si..si + 4]);
+                } else {
+                    let inv = 255 - a;
+                    self.pixels[di] =
+                        ((u32::from(rgba[si]) * a + u32::from(self.pixels[di]) * inv) / 255) as u8;
+                    self.pixels[di + 1] = ((u32::from(rgba[si + 1]) * a
+                        + u32::from(self.pixels[di + 1]) * inv)
+                        / 255) as u8;
+                    self.pixels[di + 2] = ((u32::from(rgba[si + 2]) * a
+                        + u32::from(self.pixels[di + 2]) * inv)
+                        / 255) as u8;
+                    self.pixels[di + 3] = 255;
+                }
             }
         }
     }

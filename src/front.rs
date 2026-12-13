@@ -6,19 +6,28 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use forge_app::shell::{
-    Button, Ended, Flow, Game, GameMenu, InputSource, PadSnapshot, PickedFolder, Point, View,
-    WindowCommand,
+    Button, DisplayMetrics, DragPhase, Ended, Flow, Game, GameMenu, InputSource, PadSnapshot,
+    PickedFolder, Point, View, WindowCommand,
 };
 use forge_app::standalone::Waker;
 
 use crate::controllers::ControlUiMode;
 use crate::draw::{Canvas, Text};
 use crate::home::Home;
-use crate::meta::{Meta, creds::Credentials};
+use crate::meta::{Meta, ProviderChoice, creds::Credentials};
 use crate::settings::{Place, Settings};
-use crate::setup::{Category, Effect, Facts, Part, Setup};
+use crate::setup::{Category, Effect, Facts, MobileCtrlTab, Part, Setup};
 use crate::setup_view::{Hit, SetupView};
 use crate::{SYSTEMS, places};
+
+/// What an in-flight Android SAF folder picker is selecting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PickTarget {
+    /// A root ROM folder containing per-system subfolders.
+    RomRoot,
+    /// An explicit override folder for one console.
+    System(usize),
+}
 
 /// The home screen, and the settings.
 pub struct Front {
@@ -28,13 +37,14 @@ pub struct Front {
     pub settings: Settings,
     data: PathBuf,
     android: bool,
+    display: DisplayMetrics,
     setup: Option<Setup>,
     view: SetupView,
     text: Text,
     changed: bool,
     fullscreen: Option<bool>,
-    pick: Option<usize>,
-    picking: Option<usize>,
+    pick: Option<PickTarget>,
+    picking: Option<PickTarget>,
     last_input: InputSource,
     updater: crate::cores::CoreUpdater,
     last_loaded_cores: usize,
@@ -50,6 +60,8 @@ impl Front {
         home.set_scheme(settings.scheme);
         home.set_provider(settings.provider);
         home.set_regions(settings.regions.clone());
+        home.set_favorites(settings.favorites.clone());
+        home.search_limit_to_tab = settings.search_limit_to_tab;
         home.is_fullscreen = settings.fullscreen;
         home.ports = settings.port_tunings();
         home.frontend_data = data.clone();
@@ -57,13 +69,18 @@ impl Front {
         let updater = crate::cores::CoreUpdater::new(data.clone());
         home.core_phase = updater.snapshot().phase;
         let last_loaded_cores = crate::cores::all_loaded().len();
+        let display = DisplayMetrics { scale: 1.0, insets: [0.0; 4], touch: android };
+        let mut view = SetupView::default();
+        view.display = display;
+        home.display = display;
         Self {
             home,
             settings,
             data,
             android,
+            display,
             setup: None,
-            view: SetupView::default(),
+            view,
             text: Text::new(),
             changed: true,
             fullscreen: None,
@@ -152,10 +169,17 @@ impl Front {
         }
         self.setup = Some(setup);
         self.view = SetupView::default();
+        self.view.display = self.display;
         self.changed = true;
     }
 
     fn open_add_rom_root(&mut self) {
+        self.home.wants_add_rom_folder = false;
+        if self.android {
+            self.pick = Some(PickTarget::RomRoot);
+            self.changed = true;
+            return;
+        }
         self.open_settings(Some(Category::Library));
         if let Some(setup) = &mut self.setup {
             setup.open_browse_root();
@@ -172,6 +196,29 @@ impl Front {
         }
     }
 
+    fn handle_igdb_test(&mut self, res: Result<String, String>) {
+        let res = match res {
+            Ok(msg) => {
+                let switched = self.settings.provider != ProviderChoice::Igdb;
+                self.settings.provider = ProviderChoice::Igdb;
+                self.home.set_provider(ProviderChoice::Igdb);
+                if switched {
+                    self.keep();
+                    Ok(format!("{msg}; set as default provider"))
+                } else {
+                    Ok(msg)
+                }
+            }
+            Err(err) => Err(err),
+        };
+        if let Some(setup) = &mut self.setup {
+            setup.apply_igdb_test(res);
+        } else if let Ok(msg) = res {
+            self.home.say(msg);
+        }
+        self.changed = true;
+    }
+
     fn apply(&mut self, effect: Effect) {
         self.changed = true;
         match effect {
@@ -180,8 +227,12 @@ impl Front {
                 self.setup = None;
                 return;
             }
+            Effect::PickRomRoot => {
+                self.pick = Some(PickTarget::RomRoot);
+                return;
+            }
             Effect::PickFolder(system) => {
-                self.pick = Some(system);
+                self.pick = Some(PickTarget::System(system));
                 return;
             }
             Effect::Folders => {
@@ -196,6 +247,9 @@ impl Front {
             Effect::View => self.home.set_layout(self.settings.view),
             Effect::Scheme => self.home.set_scheme(self.settings.scheme),
             Effect::Regions => self.home.set_regions(self.settings.regions.clone()),
+            Effect::SearchLimit => {
+                self.home.search_limit_to_tab = self.settings.search_limit_to_tab;
+            }
             Effect::Fullscreen => {
                 self.home.is_fullscreen = self.settings.fullscreen;
                 self.fullscreen = Some(self.settings.fullscreen);
@@ -343,6 +397,14 @@ impl Front {
             self.settings.view = self.home.layout();
             self.keep();
         }
+        if self.home.search_limit_to_tab != self.settings.search_limit_to_tab {
+            self.settings.search_limit_to_tab = self.home.search_limit_to_tab;
+            self.keep();
+        }
+        if self.home.take_favorites_changed() {
+            self.settings.favorites = self.home.favorites().to_vec();
+            self.keep();
+        }
         flow
     }
 }
@@ -428,7 +490,91 @@ impl View for Front {
                 Effect::None
             }
             Hit::IgdbTest => setup.trigger_igdb_test(),
+            Hit::IgdbKey(ch) => {
+                if ch == '\r' {
+                    setup.igdb_focus = None;
+                } else {
+                    let mut buf = [0u8; 4];
+                    setup.text(ch.encode_utf8(&mut buf));
+                }
+                Effect::None
+            }
             Hit::Ctrl(ch) => setup.apply_ctrl_hit(ch, how == Point::RightClick, settings),
+            Hit::MobileCtrlTab(tab) => {
+                if tab == MobileCtrlTab::Gamepad && setup.live_pads.is_empty() {
+                    setup.said = Some("No gamepad detected (connect via Bluetooth or USB)".into());
+                } else {
+                    setup.mobile_ctrl_tab = tab;
+                    setup.said = None;
+                }
+                Effect::None
+            }
+            Hit::TouchSystem(sys_idx) => {
+                setup.set_touch_system(sys_idx);
+                Effect::None
+            }
+            Hit::TouchMode(mode) => {
+                setup.touch_layout.enabled = true;
+                setup.set_touch_mode(mode);
+                Effect::None
+            }
+            Hit::TouchEnabled => {
+                setup.touch_layout.enabled = !setup.touch_layout.enabled;
+                setup.save_touch_layout();
+                setup.said = Some(if setup.touch_layout.enabled {
+                    format!("Touch controls enabled for {}", SYSTEMS[setup.touch_system].label)
+                } else {
+                    format!("Touch controls disabled for {}", SYSTEMS[setup.touch_system].label)
+                });
+                Effect::None
+            }
+            Hit::TouchOrient(orient) => {
+                setup.touch_orient = orient;
+                setup.touch_selected = None;
+                Effect::None
+            }
+            Hit::TouchScale(delta) => {
+                setup.step_touch_selected_scale(f32::from(delta) * 0.10);
+                Effect::None
+            }
+            Hit::TouchOpacity(delta) => {
+                setup.step_touch_opacity(f32::from(delta) * 0.05);
+                Effect::None
+            }
+            Hit::TouchReset => {
+                setup.reset_touch_orientation();
+                Effect::None
+            }
+            Hit::TouchFullscreen(on) => {
+                setup.touch_fullscreen = on;
+                setup.said = None;
+                Effect::None
+            }
+            Hit::MobileGamepadScope(scope) => {
+                setup.controller_editor.set_scope(scope);
+                Effect::None
+            }
+            Hit::MobileGamepadPort(tab) => {
+                setup.controller_tab = tab;
+                Effect::None
+            }
+            Hit::MobileGamepadBind(idx) => {
+                setup.controller_editor.focused = idx;
+                setup.controller_editor.start_bind(idx);
+                Effect::None
+            }
+            Hit::MobileGamepadCancelCapture => {
+                setup.controller_editor.cancel_capture(Some("Binding cancelled"));
+                Effect::None
+            }
+            Hit::MobileGamepadWizard => {
+                setup.controller_editor.start_wizard();
+                Effect::None
+            }
+            Hit::MobileGamepadResetAll => {
+                setup.controller_editor.reset_console_defaults();
+                Effect::None
+            }
             Hit::PickLayout(layout) => {
                 settings.view = layout;
                 Effect::View
@@ -491,7 +637,47 @@ impl View for Front {
         Flow::Stay
     }
 
+    fn scroll_x(&mut self, origin: (f64, f64), by: f64) -> Flow {
+        if self.setup.is_none() {
+            return self.home.scroll_x(origin, by);
+        }
+        if self.view.scroll_x(origin, by as f32) {
+            self.changed = true;
+        }
+        Flow::Stay
+    }
+
+    fn scroll_end(&mut self) {
+        if self.setup.is_none() {
+            self.home.scroll_end();
+        } else if self.view.scroll_end() {
+            self.changed = true;
+        }
+    }
+
+    fn drag(&mut self, phase: DragPhase, at: (f64, f64)) -> bool {
+        let Some(setup) = &mut self.setup else { return false };
+        if self.view.handle_touch_drag(phase, at, setup) {
+            self.changed = true;
+            return true;
+        }
+        false
+    }
+
+    fn display_metrics(&mut self, metrics: DisplayMetrics) {
+        if self.display != metrics {
+            self.display = metrics;
+            self.view.display = metrics;
+            self.home.display_metrics(metrics);
+            self.changed = true;
+        }
+    }
+
     fn woken(&mut self) -> Flow {
+        let now = Instant::now();
+        if self.setup.is_some() && self.view.tick(now) {
+            self.changed = true;
+        }
         let flow = self.home.woken();
         let snap = self.updater.snapshot();
         if self.home.core_phase != snap.phase {
@@ -506,14 +692,13 @@ impl View for Front {
             self.view.clear_art();
             self.changed = true;
         }
-        if self.setup.is_some() {
-            let igdb_res = self.home.meta.as_mut().and_then(Meta::take_igdb_test);
+        if let Some(res) = self.home.meta.as_mut().and_then(Meta::take_igdb_test) {
+            self.handle_igdb_test(res);
+        }
+        if self.setup.is_some() && !self.view.is_animating() {
             let facts = self.facts();
             if let Some(setup) = &mut self.setup {
                 setup.facts = facts;
-                if let Some(res) = igdb_res {
-                    setup.apply_igdb_test(res);
-                }
             }
             self.changed = true;
         }
@@ -521,7 +706,9 @@ impl View for Front {
     }
 
     fn next(&self) -> Option<Instant> {
-        self.home.next()
+        let home = self.home.next();
+        let setup_anim = self.setup.as_ref().and_then(|_| self.view.next_frame());
+        [home, setup_anim].into_iter().flatten().min()
     }
 
     fn close(&mut self) -> Flow {
@@ -618,11 +805,37 @@ impl View for Front {
     }
 
     fn picked_folder(&mut self, folder: Option<PickedFolder>) {
-        let (Some(system), Some(folder)) = (self.picking.take(), folder) else { return };
-        log::info!(target: "app", "picked {} ({}) for {}", folder.name, folder.tree, SYSTEMS[system].folder);
-        let Some(setup) = &mut self.setup else { return };
-        let effect = setup.add(system, Place::Tree(folder.tree), &mut self.settings);
-        self.apply(effect);
+        let (Some(target), Some(folder)) = (self.picking.take(), folder) else { return };
+        match target {
+            PickTarget::RomRoot => {
+                log::info!(target: "app", "picked {} ({}) as ROMs root", folder.name, folder.tree);
+                if let Some(setup) = &mut self.setup {
+                    let effect = setup.add_rom_root(Place::Tree(folder.tree), &mut self.settings);
+                    self.apply(effect);
+                } else {
+                    let added = self.settings.add_rom_root(Place::Tree(folder.tree));
+                    if added {
+                        self.apply(Effect::Folders);
+                        self.home.say(format!("Added ROM folder: {}", folder.name));
+                    } else {
+                        self.home.say("That ROM folder is already added");
+                        self.changed = true;
+                    }
+                }
+            }
+            PickTarget::System(system) => {
+                log::info!(
+                    target: "app",
+                    "picked {} ({}) for {}",
+                    folder.name,
+                    folder.tree,
+                    SYSTEMS[system].folder
+                );
+                let Some(setup) = &mut self.setup else { return };
+                let effect = setup.add(system, Place::Tree(folder.tree), &mut self.settings);
+                self.apply(effect);
+            }
+        }
     }
 
     fn wants_pads(&self) -> bool {
@@ -644,6 +857,9 @@ impl View for Front {
     }
 
     fn lock_gamepad_nav(&self) -> bool {
+        if self.android || self.display.touch {
+            return false;
+        }
         self.setup.as_ref().is_some_and(|s| {
             s.category == Category::Controllers
                 && !s.sidebar_focus
@@ -673,6 +889,15 @@ impl View for Front {
 
     fn input_source(&mut self, source: InputSource) {
         self.last_input = source;
+        if source == InputSource::Gamepad
+            && let Some(setup) = &mut self.setup
+            && setup.category == Category::Controllers
+            && !setup.live_pads.is_empty()
+            && !setup.touch_fullscreen
+        {
+            setup.mobile_ctrl_tab = MobileCtrlTab::Gamepad;
+            self.changed = true;
+        }
     }
 }
 
@@ -707,5 +932,71 @@ mod tests {
         assert_eq!(kept.rom_roots, [Place::Path(root.path().to_owned())]);
         front.press(Button::Start);
         assert!(front.setup.is_none(), "Start closes settings");
+    }
+
+    #[test]
+    fn android_add_rom_folder_uses_system_folder_picker_and_persists_tree() {
+        let data = tempfile::tempdir().expect("a folder");
+        let settings = Settings::read(data.path());
+        let library =
+            Library::in_memory(&places::folders(&settings, data.path())).expect("a library");
+        let home = Home::new(library, Vec::new(), true, None);
+        let mut front = Front::new(home, settings, data.path().to_owned(), true);
+
+        // From empty Welcome screen on Android, Add ROM Folder opens SAF picker directly.
+        front.press(Button::South);
+        assert!(front.setup.is_none(), "Android Welcome CTA launches SAF picker directly");
+        assert!(front.pick_folder(), "Android SAF folder picker requested");
+        front.picked_folder(Some(PickedFolder {
+            tree: "content://com.android.externalstorage.documents/tree/primary%3ARoms".into(),
+            name: "Roms".into(),
+        }));
+        let kept = Settings::read(data.path());
+        assert_eq!(
+            kept.rom_roots,
+            [Place::Tree(
+                "content://com.android.externalstorage.documents/tree/primary%3ARoms".into()
+            )]
+        );
+
+        // From Settings -> Library -> Add ROM Folder on Android, also requests SAF picker.
+        front.open_settings(Some(Category::Library));
+        let setup = front.setup.as_mut().expect("settings open");
+        let rows = setup.rows(&front.settings);
+        let add_row =
+            rows.iter().position(|r| r.label == "Add ROM Folder").expect("Add ROM Folder row");
+        let effect = setup.point(add_row, Part::Row, &mut front.settings);
+        assert_eq!(effect, Effect::PickRomRoot);
+        front.apply(effect);
+        assert!(front.pick_folder(), "Settings Add ROM Folder triggers Android SAF picker");
+    }
+
+    #[test]
+    fn successful_igdb_test_sets_igdb_as_default_provider_and_persists() {
+        let data = tempfile::tempdir().expect("a folder");
+        let settings = Settings::read(data.path());
+        assert_eq!(settings.provider, ProviderChoice::RegVault);
+        let library =
+            Library::in_memory(&places::folders(&settings, data.path())).expect("a library");
+        let home = Home::new(library, Vec::new(), false, None);
+        let mut front = Front::new(home, settings, data.path().to_owned(), false);
+        front.open_settings(Some(Category::Metadata));
+
+        // A failed connection test must not switch the active provider.
+        front.handle_igdb_test(Err("Invalid Twitch Client ID or Client Secret".into()));
+        assert_eq!(front.settings.provider, ProviderChoice::RegVault);
+        assert_eq!(Settings::read(data.path()).provider, ProviderChoice::RegVault);
+
+        // A successful connection test switches the default provider to IGDB and persists it.
+        front.handle_igdb_test(Ok("Connected to IGDB (token valid for ~60 days)".into()));
+        assert_eq!(front.settings.provider, ProviderChoice::Igdb);
+        assert_eq!(Settings::read(data.path()).provider, ProviderChoice::Igdb);
+        let setup = front.setup.as_ref().expect("settings open");
+        assert!(
+            setup.igdb_status.as_ref().is_some_and(|(ok, msg)| {
+                *ok && msg.contains("set as default provider")
+            }),
+            "status should confirm IGDB became the default provider"
+        );
     }
 }

@@ -19,16 +19,24 @@ use std::time::Instant;
 
 use forge_app::control::{Control, Target};
 use forge_app::session::SettingNow;
-use forge_app::shell::{Button, GameMenu, InputSource, MenuFlow, PadSnapshot, Point};
+use forge_app::shell::{
+    Button, DisplayMetrics, DragPhase, GameMenu, InputSource, MenuFlow, PadSnapshot, Point,
+};
+use forge_app::touch_controls::{
+    ScreenPlacement, TouchLayout, TouchMode, TouchOrientation, ViewportLayout, compute_viewport_for,
+    console_theme, render_rgba,
+};
 use forge_menu::{SLOTS, Values};
 
-use crate::controllers::{ControlUiMode, ControllerEditor};
+use crate::controllers::{Capture, ControlUiMode, ControllerEditor};
 use crate::controllers_view::{self, ControllerArt, CtrlHit};
 use crate::core_settings::{self, SettingCategory};
 use crate::draw::{Canvas, Face, Image, Rect, Rgba, Text};
-use crate::icons::prompt;
+use crate::icons::{prompt, ui};
+use crate::mobile::{FrameMetrics, Overscroll};
 use crate::report::{self, CompatStage, PendingReport, ReportKind};
 use crate::saves::{self, SaveBackup};
+use crate::setup::MobileCtrlTab;
 use crate::theme::{THEME, Theme};
 
 /// A page of the in-game pause menu.
@@ -243,13 +251,45 @@ enum MenuHit {
     Ctrl(CtrlHit),
     ApplyRestart,
     Back,
+    Resume,
+    OpenPage(Page),
+    Screenshot,
+    Ask(Ask),
+    MobileCtrlTab(MobileCtrlTab),
+    TouchEnabled,
+    TouchMode(TouchMode),
+    TouchOpacity(i32),
+    TouchScale(i32),
+    TouchFullscreen(bool),
+    TouchReset,
+    MobileGamepadBind(usize),
+    MobileGamepadWizard,
+    MobileGamepadCancelCapture,
+    MobileGamepadResetAll,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum InGameBezelEdge {
+    PortraitDeck,
+    LandscapeLeft,
+    LandscapeRight,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum InGameTouchDrag {
+    Control { idx: usize, ox: f32, oy: f32 },
+    Screen { ox: f32, oy: f32 },
+    Bezel { edge: InGameBezelEdge, grab_offset: f32 },
 }
 
 /// The menu over a game.
 pub struct InGame {
     ctx: MenuContext,
+    display: DisplayMetrics,
+    last_fm: Option<FrameMetrics>,
     page: Page,
     chosen: usize,
+    sidebar_focus: bool,
     asking: Option<(Ask, bool)>,
     said: String,
     changed: bool,
@@ -257,8 +297,23 @@ pub struct InGame {
     pictures: Vec<Option<Image>>,
     /// Clickable targets from the last draw.
     hits: Vec<(Rect, MenuHit)>,
-    /// How far a drag or the wheel has gone, in pixels, for the next row.
+    /// How far a drag or the wheel has gone, in pixels, for desktop row stepping.
     scrolled: f64,
+    /// Smooth pixel scroll position for mobile pause menu views.
+    mobile_scroll: f32,
+    mobile_max_scroll: f32,
+    mobile_follow: bool,
+    scroll_over: Overscroll,
+    /// Active sub-tab on mobile in-game Controls page (Touch Controls vs Gamepad).
+    mobile_ctrl_tab: MobileCtrlTab,
+    /// Loaded touch layout for the running console (edited in-place on mobile).
+    touch_layout: Option<TouchLayout>,
+    touch_rgba: Vec<u8>,
+    touch_preview_rect: Rect,
+    touch_preview_vp: Option<ViewportLayout>,
+    touch_dragging: Option<InGameTouchDrag>,
+    touch_selected: Option<String>,
+    touch_fullscreen: bool,
     text: Text,
     /// Scoped interactive controller editor (created lazily when Controls opens).
     ctrl_editor: Option<ControllerEditor>,
@@ -323,14 +378,29 @@ impl InGame {
     pub fn new() -> Self {
         Self {
             ctx: MenuContext::default(),
+            display: DisplayMetrics::default(),
+            last_fm: None,
             page: Page::Main,
             chosen: 0,
+            sidebar_focus: false,
             asking: None,
             said: String::new(),
             changed: true,
             pictures: Vec::new(),
             hits: Vec::new(),
             scrolled: 0.0,
+            mobile_scroll: 0.0,
+            mobile_max_scroll: 0.0,
+            mobile_follow: true,
+            scroll_over: Overscroll::default(),
+            mobile_ctrl_tab: MobileCtrlTab::Touch,
+            touch_layout: None,
+            touch_rgba: Vec::new(),
+            touch_preview_rect: Rect::new(0.0, 0.0, 0.0, 0.0),
+            touch_preview_vp: None,
+            touch_dragging: None,
+            touch_selected: None,
+            touch_fullscreen: false,
             text: Text::new(),
             ctrl_editor: None,
             ctrl_art: ControllerArt::default(),
@@ -343,6 +413,60 @@ impl InGame {
             needs_reload_controls: false,
             pending_reset: Vec::new(),
             shortcuts: Vec::new(),
+        }
+    }
+
+    fn is_mobile(&self) -> bool {
+        self.last_fm.map_or(self.display.touch || self.ctx.android, |fm| fm.mobile)
+    }
+
+    fn is_mobile_landscape(&self) -> bool {
+        self.last_fm.is_some_and(|fm| fm.mobile && !fm.portrait)
+    }
+
+    fn sidebar_pages(&self, game: &dyn Control) -> Vec<Page> {
+        let settings = forge_app::control::settings_of(game);
+        let emu_name = game.session().emulator().name;
+        let mut pages = vec![Page::Main, Page::SaveStates, Page::GameSaves, Page::Controls];
+        for cat in core_settings::present_categories(emu_name, &settings) {
+            pages.push(Page::Settings(cat));
+        }
+        pages.push(Page::Report);
+        pages
+    }
+
+    fn ensure_touch_layout(&mut self, game: &dyn Control) {
+        let emu = game.session().emulator().name;
+        if self.touch_layout.as_ref().is_none_or(|l| l.system != emu) {
+            self.touch_layout = Some(TouchLayout::read(&self.ctx.frontend_data, emu));
+        }
+    }
+
+    fn save_touch_layout(&mut self) {
+        if let Some(layout) = &self.touch_layout
+            && !self.ctx.frontend_data.as_os_str().is_empty()
+            && let Err(e) = layout.write(&self.ctx.frontend_data)
+        {
+            self.said = format!("Could not save touch layout: {e}");
+        }
+    }
+
+    fn take_screenshot(&mut self, game: &mut dyn Control) {
+        let path = game.screenshot_file();
+        let (size, rgba) = game.picture();
+        if size.0 == 0 || size.1 == 0 {
+            self.said = "No picture frame available yet".into();
+        } else {
+            if let Some(parent) = path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            match forge_app::files::write_png(&path, size, &rgba) {
+                Ok(()) => {
+                    game.say("Screenshot saved");
+                    self.said = "Screenshot saved".into();
+                }
+                Err(e) => self.said = format!("Screenshot failed: {e}"),
+            }
         }
     }
 
@@ -453,6 +577,81 @@ impl InGame {
                 let used_slots =
                     game.session().slots().iter().filter(|s| s.saved.is_some()).count();
                 let slot_badge = format!("{used_slots} / {SLOTS} used");
+                if self.is_mobile_landscape() {
+                    // Landscape Quick Menu: settings categories & Report are in the left sidebar,
+                    // so keep the right pane strictly focused on quick actions in exact visual order.
+                    return vec![
+                        Row::new("Resume", Does::Resume).detail("Return to the game"),
+                        Row::new("Save States", Does::Open(Page::SaveStates))
+                            .value(slot_badge)
+                            .detail("Save your place or load a saved slot"),
+                        Row::new("Take Screenshot", Does::Screenshot)
+                            .detail("Save a PNG image of the current screen"),
+                        Row::new("Controls", Does::Open(Page::Controls))
+                            .detail("Touch controls and gamepad bindings"),
+                        Row::new(
+                            "Restore Settings to Defaults",
+                            Does::Ask(Ask::RestoreAllSettings),
+                        )
+                        .detail("Reset all emulator and video settings back to defaults"),
+                        Row::new("Soft Reset", Does::Ask(Ask::SoftReset))
+                            .detail("Restart the game as if pressing Reset on the console"),
+                        Row::new("Power Cycle", Does::Ask(Ask::HardReset))
+                            .detail("Turn the console off and back on"),
+                        Row::new("Quit Game", Does::Ask(Ask::Quit))
+                            .detail("Close the game and return to your library"),
+                    ];
+                }
+                if self.is_mobile() {
+                    // Portrait Main page: exact top-to-bottom visual order matching Header (Resume)
+                    // -> 2x2 Quick Action grid (Save States, Controls, Game Saves, Screenshot)
+                    // -> scrollable settings & system actions list below (zero gamepad jumps!).
+                    let mut rows = vec![
+                        Row::new("Resume", Does::Resume).detail("Return to the game"),
+                        Row::new("Save States", Does::Open(Page::SaveStates))
+                            .value(slot_badge)
+                            .detail("Save your place or load a saved slot"),
+                        Row::new("Controls", Does::Open(Page::Controls))
+                            .detail("Touch controls and gamepad bindings"),
+                        Row::new("Game Saves", Does::Open(Page::GameSaves))
+                            .detail("Back up, restore, import, or export in-game save files"),
+                        Row::new("Take Screenshot", Does::Screenshot)
+                            .detail("Save a PNG image of the current screen"),
+                    ];
+                    let cats = core_settings::present_categories(emu_name, &settings);
+                    for cat in cats {
+                        let count = core_settings::in_category(emu_name, &settings, cat).len();
+                        rows.push(
+                            Row::new(cat.label(), Does::Open(Page::Settings(cat)))
+                                .value(format!("{count}"))
+                                .detail(cat.summary()),
+                        );
+                    }
+                    rows.push(
+                        Row::new("Report Compatibility / Bug", Does::Open(Page::Report))
+                            .detail("Report how this game runs or file a bug on GitHub"),
+                    );
+                    rows.push(
+                        Row::new(
+                            "Restore Settings to Defaults",
+                            Does::Ask(Ask::RestoreAllSettings),
+                        )
+                        .detail("Reset all emulator and video settings back to defaults"),
+                    );
+                    rows.push(
+                        Row::new("Soft Reset", Does::Ask(Ask::SoftReset))
+                            .detail("Restart the game as if pressing Reset on the console"),
+                    );
+                    rows.push(
+                        Row::new("Power Cycle", Does::Ask(Ask::HardReset))
+                            .detail("Turn the console off and back on"),
+                    );
+                    rows.push(
+                        Row::new("Quit Game", Does::Ask(Ask::Quit))
+                            .detail("Close the game and return to your library"),
+                    );
+                    return rows;
+                }
                 let mut rows = vec![
                     Row::new("Resume", Does::Resume).detail("Return to the game"),
                     Row::new("Save States", Does::Open(Page::SaveStates))
@@ -650,6 +849,9 @@ impl InGame {
     fn open_page(&mut self, page: Page, game: &dyn Control) {
         self.page = page;
         self.chosen = if page.has_slots() { game.slot() } else { 0 };
+        self.mobile_scroll = 0.0;
+        self.mobile_follow = true;
+        self.scroll_over.reset();
         self.said.clear();
         if page.has_slots() {
             self.read_pictures(game);
@@ -657,6 +859,7 @@ impl InGame {
             self.refresh_saves(game);
         } else if page == Page::Controls {
             self.ensure_ctrl_editor(game);
+            self.ensure_touch_layout(game);
         } else if page == Page::Report {
             self.start_compat_lookup(game);
         }
@@ -1054,23 +1257,1391 @@ impl InGame {
             game.reload_controls();
         }
     }
+
+    /// Icon glyph for an in-game pause menu page.
+    fn page_icon(page: Page) -> &'static str {
+        match page {
+            Page::Main => ui::PLAY,
+            Page::SaveStates => ui::DATABASE,
+            Page::GameSaves => ui::FOLDER,
+            Page::Controls => ui::CONTROLLER,
+            Page::Settings(SettingCategory::Video) => ui::MONITOR,
+            Page::Settings(SettingCategory::Audio) => ui::SLIDERS,
+            Page::Settings(SettingCategory::System) => ui::CPU,
+            Page::Settings(SettingCategory::Enhancements) => ui::SPARKLE,
+            Page::Settings(SettingCategory::Input) => ui::CONTROLLER,
+            Page::Report => ui::INFO,
+        }
+    }
+
+    fn sidebar_label(page: Page) -> &'static str {
+        match page {
+            Page::Main => "Quick Menu",
+            Page::Report => "Report",
+            other => other.title(),
+        }
+    }
+
+    fn does_icon(does: Does) -> &'static str {
+        match does {
+            Does::Resume => ui::PLAY,
+            Does::ApplyRestart => ui::REFRESH,
+            Does::Open(p) => Self::page_icon(p),
+            Does::Screenshot => ui::IMAGE,
+            Does::CreateSaveBackup | Does::RestoreSaveBackup(_) | Does::ExportSave | Does::ImportSave(_) => {
+                ui::FOLDER
+            }
+            Does::Setting(_) => ui::SLIDERS,
+            Does::ReportStage(_) | Does::ReportBug => ui::INFO,
+            Does::OpenHelp => ui::LINK,
+            Does::Ask(Ask::Quit) => ui::CLOSE,
+            Does::Ask(_) => ui::REFRESH,
+            Does::Nothing => ui::INFO,
+        }
+    }
+
+    /// Touch- and gamepad-friendly mobile in-game pause menu (Portrait & Landscape).
+    fn draw_mobile(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        theme: &Theme,
+        fm: FrameMetrics,
+        shown: &Shown,
+        game: &dyn Control,
+    ) {
+        let c = &theme.colours;
+        let size = fm.size;
+        let safe = fm.safe;
+        let u = fm.u;
+        self.hits.clear();
+        self.touch_preview_rect = Rect::new(0.0, 0.0, 0.0, 0.0);
+        self.touch_preview_vp = None;
+
+        // Fullscreen 1:1 touch layout editor directly over the live paused game frame!
+        if self.page == Page::Controls && self.touch_fullscreen {
+            self.draw_mobile_touch_fullscreen(canvas, theme, fm);
+            return;
+        }
+
+        // Lighter scrim on Video settings so scaling/shader tweaks are visible live behind the sheet.
+        let shade = if shown.see_through { c.shade.alpha(105) } else { c.shade.alpha(192) };
+        canvas.fill(Rect::new(0.0, 0.0, size.0, size.1), shade);
+
+        if fm.portrait {
+            self.draw_mobile_portrait(canvas, theme, fm, shown, game);
+        } else {
+            self.draw_mobile_landscape(canvas, theme, fm, shown, game);
+        }
+
+        // Floating feedback toast (above bottom safe edge).
+        if !shown.said.is_empty() && shown.asking.is_none() {
+            let toast_h = 36.0 * u;
+            let max_w = (safe.w - 24.0 * u).min(420.0 * u);
+            let fit = self.text.fit(&shown.said, 13.0 * u, Face::Bold, max_w - 24.0 * u);
+            let tw = (self.text.width(&fit, 13.0 * u, Face::Bold) + 24.0 * u).min(max_w);
+            let tr = Rect::new(
+                safe.x + (safe.w - tw) * 0.5,
+                safe.y + safe.h - toast_h - 10.0 * u,
+                tw,
+                toast_h,
+            );
+            canvas.rounded(tr, 18.0 * u, c.accent);
+            self.text.draw_centred(
+                canvas,
+                (tr.x + tr.w * 0.5, tr.y + tr.h * 0.5 + 4.5 * u),
+                &fit,
+                13.0 * u,
+                Face::Bold,
+                c.on_accent,
+            );
+        }
+
+        if let Some((ask, yes)) = shown.asking {
+            self.hits.clear();
+            self.draw_mobile_confirm(canvas, theme, fm, ask, yes);
+        }
+    }
+
+    fn draw_mobile_portrait(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        theme: &Theme,
+        fm: FrameMetrics,
+        shown: &Shown,
+        game: &dyn Control,
+    ) {
+        let c = &theme.colours;
+        let safe = fm.safe;
+        let u = fm.u;
+        let pad = 12.0 * u;
+
+        let panel = Rect::new(
+            safe.x + 8.0 * u,
+            safe.y + 8.0 * u,
+            (safe.w - 16.0 * u).max(200.0 * u),
+            (safe.h - 16.0 * u).max(200.0 * u),
+        );
+        let panel_bg = if shown.see_through { c.background.alpha(228) } else { c.background.alpha(246) };
+        canvas.rounded(panel, 18.0 * u, panel_bg);
+        canvas.outline(panel, 18.0 * u, 1.0 * u, c.high);
+
+        // Header bar inside sheet.
+        let hdr_h = 58.0 * u;
+        let hdr = Rect::new(panel.x, panel.y, panel.w, hdr_h);
+        canvas.rounded(Rect::new(hdr.x, hdr.y, hdr.w, hdr.h), 18.0 * u, c.panel);
+        canvas.fill(Rect::new(hdr.x, hdr.y + hdr.h - 18.0 * u, hdr.w, 18.0 * u), c.panel);
+        canvas.fill(Rect::new(hdr.x, hdr.y + hdr.h - 1.0, hdr.w, 1.0), c.high);
+
+        let resume_w = if shown.page == Page::Main { 104.0 * u } else { 42.0 * u };
+        let resume_h = 40.0 * u;
+        let resume_r = Rect::new(
+            hdr.x + hdr.w - pad - resume_w,
+            hdr.y + (hdr.h - resume_h) * 0.5,
+            resume_w,
+            resume_h,
+        );
+        // Highlight header Resume button when gamepad focus is on the Resume row (Main portrait).
+        let resume_focused = shown.page == Page::Main
+            && shown.rows.get(shown.chosen).is_some_and(|r| r.does == Does::Resume);
+        canvas.rounded(resume_r, 12.0 * u, c.accent);
+        if resume_focused {
+            canvas.outline(resume_r, 12.0 * u, 2.2 * u, Rgba::hex(0xffffff));
+        }
+        if shown.page == Page::Main {
+            let tx = resume_r.x + 14.0 * u;
+            let by = resume_r.y + resume_r.h * 0.5 + 5.0 * u;
+            self.text.draw(canvas, (tx, by), ui::PLAY, 14.5 * u, Face::Icons, c.on_accent);
+            self.text.draw(canvas, (tx + 20.0 * u, by), "Resume", 14.0 * u, Face::Bold, c.on_accent);
+        } else {
+            self.text.draw_centred(
+                canvas,
+                (resume_r.x + resume_r.w * 0.5 + 1.0 * u, resume_r.y + resume_r.h * 0.5 + 5.5 * u),
+                ui::PLAY,
+                16.0 * u,
+                Face::Icons,
+                c.on_accent,
+            );
+        }
+        self.hits.push((resume_r, MenuHit::Resume));
+
+        let mut hx = hdr.x + pad;
+        if shown.page != Page::Main {
+            let back_s = 40.0 * u;
+            let back_r = Rect::new(hx, hdr.y + (hdr.h - back_s) * 0.5, back_s, back_s);
+            canvas.rounded(back_r, 11.0 * u, c.raised);
+            self.text.draw_centred(
+                canvas,
+                (back_r.x + back_r.w * 0.5, back_r.y + back_r.h * 0.5 + 5.5 * u),
+                ui::ARROW_LEFT,
+                17.0 * u,
+                Face::Icons,
+                c.text,
+            );
+            self.hits.push((back_r, MenuHit::Back));
+            hx += back_s + 10.0 * u;
+        }
+
+        let title_w = (resume_r.x - hx - 10.0 * u).max(60.0 * u);
+        if shown.page == Page::Main {
+            let tfit = self.text.fit(&shown.game, 16.5 * u, Face::Bold, title_w);
+            self.text.draw(canvas, (hx, hdr.y + 25.0 * u), &tfit, 16.5 * u, Face::Bold, c.text);
+            let sub_col = if shown.stopped { c.danger } else { c.dim };
+            let sfit = self.text.fit(&shown.about, 11.5 * u, Face::Regular, title_w);
+            self.text.draw(canvas, (hx, hdr.y + 44.0 * u), &sfit, 11.5 * u, Face::Regular, sub_col);
+        } else {
+            let tfit = self.text.fit(shown.page.title(), 17.5 * u, Face::Bold, title_w);
+            self.text.draw(
+                canvas,
+                (hx, hdr.y + hdr.h * 0.5 + 6.0 * u),
+                &tfit,
+                17.5 * u,
+                Face::Bold,
+                c.text,
+            );
+        }
+
+        let mut cur_y = hdr.y + hdr.h + 10.0 * u;
+        let inner_x = panel.x + pad;
+        let inner_w = panel.w - pad * 2.0;
+
+        // Pending restart banner when an at-reset core setting changed.
+        if !shown.pending_reset.is_empty() && !shown.page.has_slots() && shown.page != Page::Controls {
+            cur_y = self.draw_mobile_restart_banner(canvas, u, inner_x, cur_y, inner_w, &shown.pending_reset);
+        }
+
+        let body = Rect::new(inner_x, cur_y, inner_w, (panel.y + panel.h - pad - cur_y).max(80.0 * u));
+        match shown.page {
+            Page::Main => self.draw_mobile_main_portrait(canvas, theme, u, body, shown, game),
+            Page::SaveStates => self.draw_mobile_slots(canvas, theme, u, body, shown, 2),
+            Page::Controls => self.draw_mobile_controls(canvas, theme, fm, body),
+            _ => self.draw_mobile_rows(canvas, theme, u, body, shown, true),
+        }
+    }
+
+    fn draw_mobile_landscape(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        theme: &Theme,
+        fm: FrameMetrics,
+        shown: &Shown,
+        game: &dyn Control,
+    ) {
+        let c = &theme.colours;
+        let safe = fm.safe;
+        let u = fm.u;
+        let pad = 10.0 * u;
+        let gap = 10.0 * u;
+
+        let side_w = (safe.w * 0.28).clamp(186.0 * u, 224.0 * u);
+        let side = Rect::new(safe.x + 6.0 * u, safe.y + 6.0 * u, side_w, (safe.h - 12.0 * u).max(160.0 * u));
+        let pane_x = side.x + side.w + gap;
+        let pane_w = (safe.x + safe.w - 6.0 * u - pane_x).max(200.0 * u);
+        let pane = Rect::new(pane_x, side.y, pane_w, side.h);
+
+        let panel_bg = if shown.see_through { c.panel.alpha(228) } else { c.panel.alpha(248) };
+        canvas.rounded(side, 16.0 * u, panel_bg);
+        canvas.outline(side, 16.0 * u, 1.0 * u, c.high);
+
+        // Sidebar header: Game Title + Emulator + Full-width Resume button.
+        let mut sy = side.y + pad;
+        let sx = side.x + pad;
+        let sw = side.w - pad * 2.0;
+
+        let gfit = self.text.fit(&shown.game, 14.5 * u, Face::Bold, sw);
+        self.text.draw(canvas, (sx, sy + 15.0 * u), &gfit, 14.5 * u, Face::Bold, c.text);
+        let sub_col = if shown.stopped { c.danger } else { c.dim };
+        let afit = self.text.fit(&shown.about, 11.0 * u, Face::Regular, sw);
+        self.text.draw(canvas, (sx, sy + 30.0 * u), &afit, 11.0 * u, Face::Regular, sub_col);
+        sy += 38.0 * u;
+
+        let res_h = 38.0 * u;
+        let res_r = Rect::new(sx, sy, sw, res_h);
+        canvas.rounded(res_r, 11.0 * u, c.accent);
+        let r_mid = res_r.y + res_r.h * 0.5 + 4.5 * u;
+        let r_txt_w = self.text.width("Resume", 13.5 * u, Face::Bold) + 20.0 * u;
+        let rx0 = res_r.x + (res_r.w - r_txt_w) * 0.5;
+        self.text.draw(canvas, (rx0, r_mid), ui::PLAY, 14.0 * u, Face::Icons, c.on_accent);
+        self.text.draw(canvas, (rx0 + 20.0 * u, r_mid), "Resume", 13.5 * u, Face::Bold, c.on_accent);
+        self.hits.push((res_r, MenuHit::Resume));
+        sy += res_h + 10.0 * u;
+
+        // Bottom pinned quick utility bar (Screenshot | Reset | Quit).
+        let util_h = 36.0 * u;
+        let util_y = side.y + side.h - pad - util_h;
+        let ugap = 6.0 * u;
+        let uw = (sw - ugap * 2.0) / 3.0;
+        let utils = [
+            (ui::IMAGE, c.raised, c.text, MenuHit::Screenshot),
+            (ui::REFRESH, c.raised, c.text, MenuHit::Ask(Ask::SoftReset)),
+            (ui::CLOSE, c.danger.alpha(38), c.danger, MenuHit::Ask(Ask::Quit)),
+        ];
+        for (i, &(icon, bg, fg, hit)) in utils.iter().enumerate() {
+            let ur = Rect::new(sx + i as f32 * (uw + ugap), util_y, uw, util_h);
+            canvas.rounded(ur, 10.0 * u, bg);
+            self.text.draw_centred(
+                canvas,
+                (ur.x + ur.w * 0.5, ur.y + ur.h * 0.5 + 5.5 * u),
+                icon,
+                16.0 * u,
+                Face::Icons,
+                fg,
+            );
+            self.hits.push((ur, hit));
+        }
+
+        // Vertical page list between Resume and Utility bar.
+        let pages = self.sidebar_pages(game);
+        let list_h = (util_y - 8.0 * u - sy).max(40.0 * u);
+        let item_gap = 4.0 * u;
+        let item_h = ((list_h - item_gap * (pages.len().saturating_sub(1) as f32)) / pages.len().max(1) as f32)
+            .clamp(30.0 * u, 40.0 * u);
+        let used_slots = game.session().slots().iter().filter(|s| s.saved.is_some()).count();
+
+        let nav_clip = Rect::new(sx, sy, sw, list_h);
+        canvas.clip(nav_clip);
+        for (idx, &pg) in pages.iter().enumerate() {
+            let r = Rect::new(sx, sy + idx as f32 * (item_h + item_gap), sw, item_h);
+            if r.y + r.h > nav_clip.y + nav_clip.h + 2.0 {
+                break;
+            }
+            let active = pg == shown.page;
+            canvas.rounded(r, 10.0 * u, if active { c.accent } else { c.raised.alpha(160) });
+            if active && self.sidebar_focus {
+                canvas.outline(r, 10.0 * u, 2.2 * u, Rgba::hex(0xffffff));
+            }
+            let fg = if active { c.on_accent } else { c.text };
+            let by = r.y + r.h * 0.5 + 4.5 * u;
+            self.text.draw(canvas, (r.x + 10.0 * u, by), Self::page_icon(pg), 14.5 * u, Face::Icons, fg);
+            let badge = if pg == Page::SaveStates {
+                Some(format!("{used_slots}/{SLOTS}"))
+            } else {
+                None
+            };
+            let badge_w = badge
+                .as_ref()
+                .map_or(0.0, |b| self.text.width(b, 11.0 * u, Face::Bold) + 8.0 * u);
+            let lfit = self.text.fit(
+                Self::sidebar_label(pg),
+                12.5 * u,
+                Face::Bold,
+                (r.w - 34.0 * u - badge_w).max(40.0 * u),
+            );
+            self.text.draw(canvas, (r.x + 30.0 * u, by), &lfit, 12.5 * u, Face::Bold, fg);
+            if let Some(b) = badge {
+                let bw = self.text.width(&b, 11.0 * u, Face::Bold);
+                self.text.draw(
+                    canvas,
+                    (r.x + r.w - bw - 8.0 * u, by),
+                    &b,
+                    11.0 * u,
+                    Face::Bold,
+                    if active { c.on_accent } else { c.dim },
+                );
+            }
+            self.hits.push((r, MenuHit::OpenPage(pg)));
+        }
+        canvas.unclip();
+
+        // Right Content Pane.
+        let content_bg = if shown.see_through {
+            c.background.alpha(224)
+        } else {
+            c.background.alpha(246)
+        };
+        canvas.rounded(pane, 16.0 * u, content_bg);
+        canvas.outline(pane, 16.0 * u, 1.0 * u, c.high);
+
+        let mut cy = pane.y + pad;
+        let cx = pane.x + pad;
+        let cw = pane.w - pad * 2.0;
+
+        // Compact pane title row (only when not on Controls so Controls gets maximum height).
+        if shown.page != Page::Controls {
+            let hdr_txt = match shown.page {
+                Page::Main => "Quick Actions",
+                other => other.title(),
+            };
+            self.text.draw(canvas, (cx + 2.0 * u, cy + 17.0 * u), hdr_txt, 16.0 * u, Face::Bold, c.text);
+            if shown.page == Page::SaveStates {
+                let sum = format!("{used_slots} of {SLOTS} slots used");
+                let sw_txt = self.text.width(&sum, 12.0 * u, Face::Regular);
+                self.text.draw(
+                    canvas,
+                    (cx + cw - sw_txt - 2.0 * u, cy + 16.0 * u),
+                    &sum,
+                    12.0 * u,
+                    Face::Regular,
+                    c.dim,
+                );
+            }
+            cy += 26.0 * u;
+        }
+
+        if !shown.pending_reset.is_empty() && !shown.page.has_slots() && shown.page != Page::Controls {
+            cy = self.draw_mobile_restart_banner(canvas, u, cx, cy, cw, &shown.pending_reset);
+        }
+
+        let body = Rect::new(cx, cy, cw, (pane.y + pane.h - pad - cy).max(80.0 * u));
+        match shown.page {
+            Page::SaveStates => self.draw_mobile_slots(canvas, theme, u, body, shown, 3),
+            Page::Controls => self.draw_mobile_controls(canvas, theme, fm, body),
+            _ => self.draw_mobile_rows(canvas, theme, u, body, shown, !self.sidebar_focus),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_mobile_restart_banner(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        u: f32,
+        x: f32,
+        y: f32,
+        w: f32,
+        pending: &[String],
+    ) -> f32 {
+        let warn = Rgba::hex(0xd99b26);
+        let bh = 42.0 * u;
+        let banner = Rect::new(x, y, w, bh);
+        canvas.rounded(banner, 10.0 * u, warn.alpha(36));
+        canvas.outline(banner, 10.0 * u, 1.5 * u, warn);
+        let btn_w = 114.0 * u;
+        let msg = format!("Restart to apply: {}", pending.join(", "));
+        let fit = self.text.fit(&msg, 12.0 * u, Face::Bold, (banner.w - btn_w - 20.0 * u).max(60.0 * u));
+        self.text.draw(
+            canvas,
+            (banner.x + 10.0 * u, banner.y + banner.h * 0.5 + 4.5 * u),
+            &fit,
+            12.0 * u,
+            Face::Bold,
+            warn,
+        );
+        let btn = Rect::new(banner.x + banner.w - btn_w - 5.0 * u, banner.y + 5.0 * u, btn_w, bh - 10.0 * u);
+        canvas.rounded(btn, 8.0 * u, warn);
+        self.text.draw_centred(
+            canvas,
+            (btn.x + btn.w * 0.5, btn.y + btn.h * 0.5 + 4.5 * u),
+            "Restart Now",
+            12.0 * u,
+            Face::Bold,
+            Rgba::hex(0x0b1017),
+        );
+        self.hits.push((btn, MenuHit::ApplyRestart));
+        y + bh + 8.0 * u
+    }
+
+    fn draw_mobile_main_portrait(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        theme: &Theme,
+        u: f32,
+        area: Rect,
+        shown: &Shown,
+        game: &dyn Control,
+    ) {
+        let c = &theme.colours;
+        let used_slots = game.session().slots().iter().filter(|s| s.saved.is_some()).count();
+
+        // Top 2x2 Quick Action hero grid (always 1 tap away in Portrait).
+        let qgap = 8.0 * u;
+        let qh = 62.0 * u;
+        let qw = (area.w - qgap) * 0.5;
+        let quick = [
+            (ui::DATABASE, "Save States", format!("{used_slots} / {SLOTS}"), MenuHit::OpenPage(Page::SaveStates), Does::Open(Page::SaveStates)),
+            (ui::CONTROLLER, "Controls", "Touch & Pad".into(), MenuHit::OpenPage(Page::Controls), Does::Open(Page::Controls)),
+            (ui::FOLDER, "Game Saves", "SRAM / Backup".into(), MenuHit::OpenPage(Page::GameSaves), Does::Open(Page::GameSaves)),
+            (ui::IMAGE, "Screenshot", "Save PNG".into(), MenuHit::Screenshot, Does::Screenshot),
+        ];
+        for (i, (icon, title, sub, hit, does)) in quick.iter().enumerate() {
+            let col = i % 2;
+            let row = i / 2;
+            let r = Rect::new(
+                area.x + col as f32 * (qw + qgap),
+                area.y + row as f32 * (qh + qgap),
+                qw,
+                qh,
+            );
+            let focused = shown.rows.get(shown.chosen).is_some_and(|rw| rw.does == *does);
+            canvas.rounded(r, 13.0 * u, if focused { c.raised } else { c.panel });
+            canvas.outline(
+                r,
+                13.0 * u,
+                if focused { 2.0 * u } else { 1.0 * u },
+                if focused { c.accent } else { c.high },
+            );
+            self.text.draw(canvas, (r.x + 12.0 * u, r.y + r.h * 0.5 + 6.0 * u), icon, 20.0 * u, Face::Icons, c.accent);
+            let tx = r.x + 40.0 * u;
+            let tw = (r.w - 48.0 * u).max(40.0 * u);
+            let tfit = self.text.fit(title, 13.5 * u, Face::Bold, tw);
+            self.text.draw(canvas, (tx, r.y + 26.0 * u), &tfit, 13.5 * u, Face::Bold, c.text);
+            let sfit = self.text.fit(sub, 11.5 * u, Face::Regular, tw);
+            self.text.draw(canvas, (tx, r.y + 46.0 * u), &sfit, 11.5 * u, Face::Regular, c.dim);
+            self.hits.push((r, *hit));
+        }
+
+        let list_y = area.y + qh * 2.0 + qgap + 12.0 * u;
+        let list_area = Rect::new(area.x, list_y, area.w, (area.y + area.h - list_y).max(60.0 * u));
+        // Skip rows already represented by the header Resume pill and 2x2 Quick Action hero tiles.
+        let keep = |d: Does| {
+            !matches!(
+                d,
+                Does::Resume
+                    | Does::Open(Page::SaveStates | Page::Controls | Page::GameSaves)
+                    | Does::Screenshot
+            )
+        };
+        self.draw_mobile_rows_filtered(canvas, theme, u, list_area, shown, true, keep);
+    }
+
+    fn draw_mobile_rows(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        theme: &Theme,
+        u: f32,
+        area: Rect,
+        shown: &Shown,
+        show_focus: bool,
+    ) {
+        self.draw_mobile_rows_filtered(canvas, theme, u, area, shown, show_focus, |_| true);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_mobile_rows_filtered(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        theme: &Theme,
+        u: f32,
+        area: Rect,
+        shown: &Shown,
+        show_focus: bool,
+        keep: impl Fn(Does) -> bool,
+    ) {
+        let c = &theme.colours;
+        let row_h = 56.0 * u;
+        let gap = 7.0 * u;
+        let step = row_h + gap;
+        let visible_rows: Vec<(usize, &Row)> =
+            shown.rows.iter().enumerate().filter(|(_, r)| keep(r.does)).collect();
+        let whole = visible_rows.len() as f32 * step;
+        self.mobile_max_scroll = (whole - area.h).max(0.0);
+        if self.mobile_follow
+            && let Some(vis_pos) = visible_rows.iter().position(|(idx, _)| *idx == shown.chosen)
+        {
+            let target = vis_pos as f32 * step;
+            if target < self.mobile_scroll {
+                self.mobile_scroll = target;
+            } else if target + row_h > self.mobile_scroll + area.h {
+                self.mobile_scroll = target + row_h - area.h;
+            }
+            self.mobile_follow = false;
+        }
+        self.mobile_scroll = self.mobile_scroll.clamp(0.0, self.mobile_max_scroll);
+
+        canvas.clip(area);
+        let mut y = area.y - (self.mobile_scroll + self.scroll_over.offset);
+        for (idx, row) in visible_rows {
+            let r = Rect::new(area.x, y, area.w, row_h);
+            if r.y + r.h >= area.y && r.y <= area.y + area.h {
+                let focused = show_focus && idx == shown.chosen;
+                let danger = matches!(row.does, Does::Ask(Ask::Quit));
+                let bg = if danger {
+                    if focused { c.danger.alpha(62) } else { c.danger.alpha(30) }
+                } else if focused {
+                    c.raised
+                } else {
+                    c.panel
+                };
+                canvas.rounded(r, 12.0 * u, bg);
+                if focused {
+                    canvas.outline(r, 12.0 * u, 2.0 * u, if danger { c.danger } else { c.accent });
+                } else if danger {
+                    canvas.outline(r, 12.0 * u, 1.0 * u, c.danger.alpha(120));
+                }
+
+                let icon_col = if danger { c.danger } else { c.accent };
+                let icon = Self::does_icon(row.does);
+                self.text.draw(
+                    canvas,
+                    (r.x + 14.0 * u, r.y + r.h * 0.5 + 6.0 * u),
+                    icon,
+                    17.0 * u,
+                    Face::Icons,
+                    icon_col,
+                );
+
+                let tx = r.x + 42.0 * u;
+                let has_chevron = matches!(row.does, Does::Open(_));
+                let val_w = if row.value.is_empty() {
+                    0.0
+                } else {
+                    (self.text.width(&row.value, 12.5 * u, Face::Bold) + 18.0 * u).min(r.w * 0.42)
+                };
+                let right_reserve = val_w + if has_chevron { 24.0 * u } else { 12.0 * u };
+                let max_tw = (r.x + r.w - right_reserve - tx - 8.0 * u).max(60.0 * u);
+
+                let lbl_col = if danger { c.danger } else { c.text };
+                let lfit = self.text.fit(&row.label, 14.5 * u, Face::Bold, max_tw);
+                if row.detail.is_empty() {
+                    self.text.draw(canvas, (tx, r.y + r.h * 0.5 + 5.0 * u), &lfit, 14.5 * u, Face::Bold, lbl_col);
+                } else {
+                    self.text.draw(canvas, (tx, r.y + 24.0 * u), &lfit, 14.5 * u, Face::Bold, lbl_col);
+                    let dfit = self.text.fit(&row.detail, 11.5 * u, Face::Regular, max_tw);
+                    self.text.draw(canvas, (tx, r.y + 43.0 * u), &dfit, 11.5 * u, Face::Regular, c.dim);
+                }
+
+                let mut rx = r.x + r.w - 12.0 * u;
+                if has_chevron {
+                    self.text.draw(
+                        canvas,
+                        (rx - 14.0 * u, r.y + r.h * 0.5 + 5.5 * u),
+                        ui::CARET_RIGHT,
+                        15.0 * u,
+                        Face::Icons,
+                        c.dim,
+                    );
+                    rx -= 20.0 * u;
+                }
+                if !row.value.is_empty() {
+                    let pill = Rect::new(rx - val_w, r.y + 11.0 * u, val_w, r.h - 22.0 * u);
+                    canvas.rounded(pill, 8.0 * u, c.background);
+                    let vfit = self.text.fit(&row.value, 12.0 * u, Face::Bold, pill.w - 10.0 * u);
+                    self.text.draw_centred(
+                        canvas,
+                        (pill.x + pill.w * 0.5, pill.y + pill.h * 0.5 + 4.0 * u),
+                        &vfit,
+                        12.0 * u,
+                        Face::Bold,
+                        c.accent,
+                    );
+                }
+
+                let y0 = r.y.max(area.y);
+                let y1 = (r.y + r.h).min(area.y + area.h);
+                if y1 > y0 {
+                    self.hits.push((Rect::new(r.x, y0, r.w, y1 - y0), MenuHit::Item(idx)));
+                }
+            }
+            y += step;
+        }
+        canvas.unclip();
+    }
+
+    fn draw_mobile_slots(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        theme: &Theme,
+        u: f32,
+        area: Rect,
+        shown: &Shown,
+        cols: usize,
+    ) {
+        let c = &theme.colours;
+        let gap = 10.0 * u;
+        let cell_w = ((area.w - gap * (cols as f32 - 1.0)) / cols as f32).max(110.0 * u);
+        let shot_h = (cell_w * 0.58).clamp(68.0 * u, 116.0 * u);
+        let cell_h = shot_h + 72.0 * u;
+        let step_y = cell_h + gap;
+        let total_rows = shown.slots.len().div_ceil(cols);
+        let whole_h = total_rows as f32 * step_y;
+        self.mobile_max_scroll = (whole_h - area.h).max(0.0);
+
+        if self.mobile_follow && !shown.slots.is_empty() {
+            let row = shown.chosen / cols;
+            let target = row as f32 * step_y;
+            if target < self.mobile_scroll {
+                self.mobile_scroll = target;
+            } else if target + cell_h > self.mobile_scroll + area.h {
+                self.mobile_scroll = target + cell_h - area.h;
+            }
+            self.mobile_follow = false;
+        }
+        self.mobile_scroll = self.mobile_scroll.clamp(0.0, self.mobile_max_scroll);
+
+        canvas.clip(area);
+        let scroll_vis = self.mobile_scroll + self.scroll_over.offset;
+        for (i, slot) in shown.slots.iter().enumerate() {
+            let col = i % cols;
+            let row = i / cols;
+            let cell = Rect::new(
+                area.x + col as f32 * (cell_w + gap),
+                area.y + row as f32 * step_y - scroll_vis,
+                cell_w,
+                cell_h,
+            );
+            if cell.y + cell.h < area.y || cell.y > area.y + area.h {
+                continue;
+            }
+            let chosen = !self.sidebar_focus && i == shown.chosen;
+            canvas.rounded(cell, 12.0 * u, if chosen { c.raised } else { c.panel });
+            canvas.outline(
+                cell,
+                12.0 * u,
+                if chosen { 2.2 * u } else { 1.0 * u },
+                if chosen { c.accent } else { c.high },
+            );
+
+            // Screenshot preview box.
+            let pad = 7.0 * u;
+            let shot = Rect::new(cell.x + pad, cell.y + pad, cell.w - pad * 2.0, shot_h);
+            canvas.rounded(shot, 8.0 * u, c.background);
+            if let Some(Some(pic)) = self.pictures.get(slot.slot) {
+                let shape = pic.shape().max(0.1);
+                let (w, h) = if shot.w / shot.h > shape {
+                    (shot.h * shape, shot.h)
+                } else {
+                    (shot.w, shot.w / shape)
+                };
+                let fitted = Rect::new(shot.x + (shot.w - w) * 0.5, shot.y + (shot.h - h) * 0.5, w, h);
+                canvas.image(fitted, pic, 1.0);
+            } else {
+                self.text.draw_centred(
+                    canvas,
+                    (shot.x + shot.w * 0.5, shot.y + shot.h * 0.5 + 4.5 * u),
+                    "Empty",
+                    12.5 * u,
+                    Face::Regular,
+                    c.dim,
+                );
+            }
+
+            // Corner slot pill badge.
+            let badge_txt = format!("Slot {}", slot.slot);
+            let bw = self.text.width(&badge_txt, 10.5 * u, Face::Bold) + 12.0 * u;
+            let badge = Rect::new(shot.x + 5.0 * u, shot.y + 5.0 * u, bw, 19.0 * u);
+            canvas.rounded(badge, 6.0 * u, Rgba(12, 16, 24, 215));
+            self.text.draw_centred(
+                canvas,
+                (badge.x + badge.w * 0.5, badge.y + badge.h * 0.5 + 3.5 * u),
+                &badge_txt,
+                10.5 * u,
+                Face::Bold,
+                c.text,
+            );
+
+            // Corner delete button when slot is used.
+            if slot.used {
+                let del_s = 24.0 * u;
+                let del_r = Rect::new(shot.x + shot.w - del_s - 4.0 * u, shot.y + 4.0 * u, del_s, del_s);
+                canvas.rounded(del_r, 7.0 * u, c.danger.alpha(190));
+                self.text.draw_centred(
+                    canvas,
+                    (del_r.x + del_r.w * 0.5, del_r.y + del_r.h * 0.5 + 4.5 * u),
+                    ui::TRASH,
+                    12.5 * u,
+                    Face::Icons,
+                    Rgba::hex(0xffffff),
+                );
+                let y0 = del_r.y.max(area.y);
+                let y1 = (del_r.y + del_r.h).min(area.y + area.h);
+                if y1 > y0 {
+                    self.hits.push((Rect::new(del_r.x, y0, del_r.w, y1 - y0), MenuHit::SlotDelete(slot.slot)));
+                }
+            }
+
+            // Timestamp line.
+            let meta_y = shot.y + shot.h + 17.0 * u;
+            let wfit = self.text.fit(&slot.when, 11.5 * u, Face::Regular, shot.w);
+            self.text.draw(canvas, (shot.x + 2.0 * u, meta_y), &wfit, 11.5 * u, Face::Regular, c.dim);
+
+            // Action row: Save + Load buttons.
+            let btn_y = cell.y + cell.h - 36.0 * u - pad;
+            let btn_h = 34.0 * u;
+            let bgap = 6.0 * u;
+            let half_w = (shot.w - bgap) * 0.5;
+            let save_r = Rect::new(shot.x, btn_y, half_w, btn_h);
+            let load_r = Rect::new(shot.x + half_w + bgap, btn_y, half_w, btn_h);
+
+            canvas.rounded(save_r, 8.0 * u, c.accent);
+            self.text.draw_centred(
+                canvas,
+                (save_r.x + save_r.w * 0.5, save_r.y + save_r.h * 0.5 + 4.5 * u),
+                "Save",
+                12.5 * u,
+                Face::Bold,
+                c.on_accent,
+            );
+            let sy0 = save_r.y.max(area.y);
+            let sy1 = (save_r.y + save_r.h).min(area.y + area.h);
+            if sy1 > sy0 {
+                self.hits.push((Rect::new(save_r.x, sy0, save_r.w, sy1 - sy0), MenuHit::SlotSave(slot.slot)));
+            }
+
+            canvas.rounded(load_r, 8.0 * u, if slot.used { c.raised } else { c.background.alpha(120) });
+            if slot.used {
+                canvas.outline(load_r, 8.0 * u, 1.0 * u, c.accent.alpha(150));
+            }
+            self.text.draw_centred(
+                canvas,
+                (load_r.x + load_r.w * 0.5, load_r.y + load_r.h * 0.5 + 4.5 * u),
+                "Load",
+                12.5 * u,
+                Face::Bold,
+                if slot.used { c.text } else { c.dim.alpha(110) },
+            );
+            if slot.used && sy1 > sy0 {
+                self.hits.push((Rect::new(load_r.x, sy0, load_r.w, sy1 - sy0), MenuHit::SlotLoad(slot.slot)));
+            }
+        }
+        canvas.unclip();
+    }
+
+    fn draw_mobile_controls(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        theme: &Theme,
+        fm: FrameMetrics,
+        area: Rect,
+    ) {
+        let c = &theme.colours;
+        let u = fm.u;
+        let has_pad = !self.live_pads.is_empty();
+        let active_tab = if has_pad { self.mobile_ctrl_tab } else { MobileCtrlTab::Touch };
+
+        // 50/50 split bar: Touch Controls | Gamepad (grayed out if no physical gamepad detected).
+        let seg_h = if fm.portrait { 42.0 * u } else { 34.0 * u };
+        let gap = 8.0 * u;
+        let half_w = (area.w - gap) * 0.5;
+        let left_r = Rect::new(area.x, area.y, half_w, seg_h);
+        let right_r = Rect::new(area.x + half_w + gap, area.y, half_w, seg_h);
+
+        let touch_on = active_tab == MobileCtrlTab::Touch;
+        canvas.rounded(left_r, 11.0 * u, if touch_on { c.accent } else { c.raised });
+        self.text.draw_centred(
+            canvas,
+            (left_r.x + left_r.w * 0.5, left_r.y + left_r.h * 0.5 + 4.5 * u),
+            "Touch Controls",
+            13.5 * u,
+            Face::Bold,
+            if touch_on { c.on_accent } else { c.text },
+        );
+        self.hits.push((left_r, MenuHit::MobileCtrlTab(MobileCtrlTab::Touch)));
+
+        let pad_on = active_tab == MobileCtrlTab::Gamepad;
+        let rbg = if !has_pad {
+            c.panel.alpha(140)
+        } else if pad_on {
+            c.accent
+        } else {
+            c.raised
+        };
+        let rfg = if !has_pad {
+            c.dim.alpha(140)
+        } else if pad_on {
+            c.on_accent
+        } else {
+            c.text
+        };
+        canvas.rounded(right_r, 11.0 * u, rbg);
+        let pad_lbl = if has_pad { "Gamepad" } else { "Gamepad (None)" };
+        let pfit = self.text.fit(pad_lbl, 13.5 * u, Face::Bold, right_r.w - 14.0 * u);
+        self.text.draw_centred(
+            canvas,
+            (right_r.x + right_r.w * 0.5, right_r.y + right_r.h * 0.5 + 4.5 * u),
+            &pfit,
+            13.5 * u,
+            Face::Bold,
+            rfg,
+        );
+        self.hits.push((right_r, MenuHit::MobileCtrlTab(MobileCtrlTab::Gamepad)));
+
+        let body = Rect::new(area.x, area.y + seg_h + 10.0 * u, area.w, (area.h - seg_h - 10.0 * u).max(80.0 * u));
+        match active_tab {
+            MobileCtrlTab::Touch => self.draw_mobile_controls_touch(canvas, theme, fm, body),
+            MobileCtrlTab::Gamepad => self.draw_mobile_controls_gamepad(canvas, theme, fm, body),
+        }
+    }
+
+    fn draw_mobile_controls_touch(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        theme: &Theme,
+        fm: FrameMetrics,
+        area: Rect,
+    ) {
+        let c = &theme.colours;
+        let u = fm.u;
+        let Some(layout) = self.touch_layout.clone() else { return };
+        let orient = if fm.portrait { TouchOrientation::Portrait } else { TouchOrientation::Landscape };
+
+        // Split into preview + controls stack (top/bottom in Portrait, left/right in Landscape).
+        let (prev_space, ctrl_space) = if fm.portrait {
+            let ctrl_h = 204.0 * u;
+            let ph = (area.h - ctrl_h - 10.0 * u).max(110.0 * u);
+            (
+                Rect::new(area.x, area.y, area.w, ph),
+                Rect::new(area.x, area.y + ph + 10.0 * u, area.w, area.h - ph - 10.0 * u),
+            )
+        } else {
+            let cw = (area.w * 0.44).clamp(180.0 * u, 250.0 * u);
+            let pw = (area.w - cw - 10.0 * u).max(120.0 * u);
+            (
+                Rect::new(area.x, area.y, pw, area.h),
+                Rect::new(area.x + pw + 10.0 * u, area.y, cw, area.h),
+            )
+        };
+
+        // Live WYSIWYG touch layout mini preview.
+        let phone_aspect = match orient {
+            TouchOrientation::Portrait => 9.0 / 17.5,
+            TouchOrientation::Landscape => 17.5 / 9.0,
+        };
+        let (pw, ph) = if prev_space.w / prev_space.h > phone_aspect {
+            (prev_space.h * phone_aspect, prev_space.h)
+        } else {
+            (prev_space.w, prev_space.w / phone_aspect)
+        };
+        let pw_u = pw.round().max(64.0) as u32;
+        let ph_u = ph.round().max(64.0) as u32;
+        let prect = Rect::new(
+            (prev_space.x + (prev_space.w - pw_u as f32) * 0.5).round(),
+            (prev_space.y + (prev_space.h - ph_u as f32) * 0.5).round(),
+            pw_u as f32,
+            ph_u as f32,
+        );
+        let frame = Rect::new(prect.x - 3.0 * u, prect.y - 3.0 * u, prect.w + 6.0 * u, prect.h + 6.0 * u);
+        canvas.rounded(frame, 12.0 * u, Rgba::hex(0x0b0e14));
+        canvas.outline(frame, 12.0 * u, 1.2 * u, c.high);
+        let ct = console_theme(&layout.system);
+        let vp = compute_viewport_for((pw_u, ph_u), [0.0; 4], ct.aspect, &layout);
+        let gr = Rect::new(
+            prect.x + vp.game_rect[0],
+            prect.y + vp.game_rect[1],
+            vp.game_rect[2],
+            vp.game_rect[3],
+        );
+        canvas.fill(prect, Rgba::hex(0x07090d));
+        canvas.fill(gr, Rgba(22, 30, 44, 255));
+        canvas.outline(gr, 2.0, 1.0, Rgba(ct.accent[0], ct.accent[1], ct.accent[2], 140));
+        let needed = pw_u as usize * ph_u as usize * 4;
+        if self.touch_rgba.len() != needed {
+            self.touch_rgba.resize(needed, 0);
+        }
+        render_rgba(
+            &mut self.touch_rgba,
+            &layout,
+            &vp,
+            None,
+            self.touch_selected.as_deref(),
+        );
+        canvas.blit_rgba((prect.x as i32, prect.y as i32), &self.touch_rgba, (pw_u, ph_u));
+        self.touch_preview_rect = prect;
+        self.touch_preview_vp = Some(vp);
+
+        // Controls stack: Enabled On/Off + Overlay/Bezel + Size -/+ + Opacity -/+ + 1:1 + Reset.
+        let mut cy = ctrl_space.y;
+        let bh = if fm.portrait { 34.0 * u } else { 32.0 * u };
+        let gap = 6.0 * u;
+        let en_w = (ctrl_space.w * 0.34).clamp(76.0 * u, 96.0 * u);
+        let mode_w = ((ctrl_space.w - en_w - gap * 2.0) * 0.5).max(52.0 * u);
+
+        // Hard On/Off toggle (useful for Nintendo DS touch play or controller-only setups).
+        let en_r = Rect::new(ctrl_space.x, cy, en_w, bh);
+        let en_bg = if layout.enabled { Rgba::hex(0x2f8f50) } else { c.danger.alpha(65) };
+        canvas.rounded(en_r, 9.0 * u, en_bg);
+        let en_lbl = if layout.enabled { "Touch: On" } else { "Touch: Off" };
+        let en_fit = self.text.fit(en_lbl, 11.5 * u, Face::Bold, en_r.w - 8.0 * u);
+        self.text.draw_centred(
+            canvas,
+            (en_r.x + en_r.w * 0.5, en_r.y + en_r.h * 0.5 + 4.0 * u),
+            &en_fit,
+            11.5 * u,
+            Face::Bold,
+            Rgba::hex(0xffffff),
+        );
+        self.hits.push((en_r, MenuHit::TouchEnabled));
+
+        let mx0 = en_r.x + en_r.w + gap;
+        for (i, (mode, lbl)) in [(TouchMode::Overlay, "Overlay"), (TouchMode::Bezel, "Bezel")].iter().enumerate() {
+            let r = Rect::new(mx0 + i as f32 * (mode_w + gap), cy, mode_w, bh);
+            let on = layout.enabled && layout.mode == *mode;
+            canvas.rounded(r, 9.0 * u, if on { c.accent } else { c.raised });
+            let mfit = self.text.fit(lbl, 12.0 * u, Face::Bold, r.w - 8.0 * u);
+            self.text.draw_centred(
+                canvas,
+                (r.x + r.w * 0.5, r.y + r.h * 0.5 + 4.0 * u),
+                &mfit,
+                12.0 * u,
+                Face::Bold,
+                if on { c.on_accent } else { c.text },
+            );
+            self.hits.push((r, MenuHit::TouchMode(*mode)));
+        }
+        cy += bh + 7.0 * u;
+
+        let stepper = |this: &mut Self,
+                       canvas: &mut Canvas<'_>,
+                       y: f32,
+                       lbl: &str,
+                       minus_hit: MenuHit,
+                       plus_hit: MenuHit| {
+            let bs = 38.0 * u;
+            let mr = Rect::new(ctrl_space.x, y, bs, bh);
+            let pr = Rect::new(ctrl_space.x + ctrl_space.w - bs, y, bs, bh);
+            let mid = Rect::new(ctrl_space.x + bs + 6.0 * u, y, (ctrl_space.w - bs * 2.0 - 12.0 * u).max(40.0), bh);
+            canvas.rounded(mr, 9.0 * u, c.raised);
+            canvas.rounded(pr, 9.0 * u, c.raised);
+            canvas.rounded(mid, 9.0 * u, c.panel);
+            this.text.draw_centred(canvas, (mr.x + mr.w * 0.5, mr.y + mr.h * 0.5 + 5.0 * u), "-", 16.0 * u, Face::Bold, c.text);
+            this.text.draw_centred(canvas, (pr.x + pr.w * 0.5, pr.y + pr.h * 0.5 + 5.0 * u), "+", 16.0 * u, Face::Bold, c.text);
+            let lfit = this.text.fit(lbl, 12.0 * u, Face::Bold, (mid.w - 8.0 * u).max(30.0));
+            this.text.draw_centred(canvas, (mid.x + mid.w * 0.5, mid.y + mid.h * 0.5 + 4.5 * u), &lfit, 12.0 * u, Face::Bold, c.text);
+            this.hits.push((mr, minus_hit));
+            this.hits.push((pr, plus_hit));
+        };
+
+        let size_lbl = match self.touch_selected.as_deref() {
+            Some("screen") => "Screen Size".to_owned(),
+            Some("bezel") => "Bezel (Drag Edge)".to_owned(),
+            Some(id) => format!("Size: {id}"),
+            None => "Button Size".to_owned(),
+        };
+        stepper(self, canvas, cy, &size_lbl, MenuHit::TouchScale(-1), MenuHit::TouchScale(1));
+        cy += bh + 7.0 * u;
+
+        if layout.mode == TouchMode::Overlay {
+            let op_lbl = format!("Opacity {}%", (layout.opacity * 100.0).round() as i32);
+            stepper(self, canvas, cy, &op_lbl, MenuHit::TouchOpacity(-1), MenuHit::TouchOpacity(1));
+            cy += bh + 7.0 * u;
+        }
+
+        // Fullscreen 1:1 editor + Reset row
+        let rst_w = 80.0 * u;
+        let fs_r = Rect::new(ctrl_space.x, cy, (ctrl_space.w - rst_w - 6.0 * u).max(90.0 * u), bh);
+        canvas.rounded(fs_r, 10.0 * u, c.accent);
+        let ffit = self.text.fit("Edit 1:1 Over Game", 12.5 * u, Face::Bold, fs_r.w - 10.0 * u);
+        self.text.draw_centred(
+            canvas,
+            (fs_r.x + fs_r.w * 0.5, fs_r.y + fs_r.h * 0.5 + 4.5 * u),
+            &ffit,
+            12.5 * u,
+            Face::Bold,
+            c.on_accent,
+        );
+        self.hits.push((fs_r, MenuHit::TouchFullscreen(true)));
+
+        let rst = Rect::new(fs_r.x + fs_r.w + 6.0 * u, cy, rst_w, bh);
+        canvas.rounded(rst, 10.0 * u, c.danger.alpha(34));
+        canvas.outline(rst, 10.0 * u, 1.0 * u, c.danger.alpha(120));
+        self.text.draw_centred(
+            canvas,
+            (rst.x + rst.w * 0.5, rst.y + rst.h * 0.5 + 4.5 * u),
+            "Reset",
+            12.5 * u,
+            Face::Bold,
+            c.danger,
+        );
+        self.hits.push((rst, MenuHit::TouchReset));
+        cy += bh + 10.0 * u;
+
+        let tip = "Drag screen, bezel edge, or buttons directly above. Changes apply live on Resume.";
+        for line in self.text.wrap(tip, 11.5 * u, Face::Regular, ctrl_space.w, 2) {
+            if cy + 14.0 * u <= ctrl_space.y + ctrl_space.h {
+                self.text.draw(canvas, (ctrl_space.x + 2.0 * u, cy + 8.0 * u), &line, 11.5 * u, Face::Regular, c.dim);
+                cy += 15.0 * u;
+            }
+        }
+    }
+
+    /// 1:1 fullscreen touch control editor drawn right over the live paused game frame.
+    fn draw_mobile_touch_fullscreen(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        theme: &Theme,
+        fm: FrameMetrics,
+    ) {
+        let c = &theme.colours;
+        let u = fm.u;
+        let safe = fm.safe;
+        let Some(layout) = self.touch_layout.clone() else { return };
+        let size = (fm.size.0.round().max(1.0) as u32, fm.size.1.round().max(1.0) as u32);
+        let ct = console_theme(&layout.system);
+        let vp = compute_viewport_for(size, self.display.insets, ct.aspect, &layout);
+
+        // Render live 1:1 touch layout directly into the canvas buffer (zero second-buffer copy
+        // or 2.6M-pixel software alpha blend, so dragging runs at crisp 60 fps!).
+        render_rgba(
+            canvas.pixels_mut(),
+            &layout,
+            &vp,
+            None,
+            self.touch_selected.as_deref(),
+        );
+
+        // Highlight game screen bounds so the player sees exactly where the screen can be dragged.
+        let gr = Rect::new(vp.game_rect[0], vp.game_rect[1], vp.game_rect[2], vp.game_rect[3]);
+        let screen_sel = self.touch_selected.as_deref() == Some("screen");
+        canvas.outline(
+            gr,
+            4.0 * u,
+            if screen_sel { 2.5 * u } else { 1.5 * u },
+            if screen_sel { Rgba::hex(0xffffff) } else { c.accent.alpha(180) },
+        );
+
+        self.touch_preview_rect = Rect::new(0.0, 0.0, fm.size.0, fm.size.1);
+        self.touch_preview_vp = Some(vp);
+
+        // Compact floating toolbar at top safe edge: Mode | Size -/+ | Reset | Done.
+        let bar_h = 44.0 * u;
+        let bar_w = (safe.w - 16.0 * u).min(460.0 * u);
+        let bar = Rect::new(safe.x + (safe.w - bar_w) * 0.5, safe.y + 6.0 * u, bar_w, bar_h);
+        canvas.rounded(bar, 14.0 * u, Rgba(15, 19, 27, 232));
+        canvas.outline(bar, 14.0 * u, 1.2 * u, c.high);
+
+        let pad = 6.0 * u;
+        let bh = bar.h - pad * 2.0;
+        let by = bar.y + pad;
+        let mut bx = bar.x + pad;
+
+        let mode_lbl = if layout.mode == TouchMode::Overlay { "Overlay" } else { "Bezel" };
+        let next_mode = if layout.mode == TouchMode::Overlay { TouchMode::Bezel } else { TouchMode::Overlay };
+        let mode_w = 72.0 * u;
+        let mode_r = Rect::new(bx, by, mode_w, bh);
+        canvas.rounded(mode_r, 9.0 * u, c.raised);
+        self.text.draw_centred(canvas, (mode_r.x + mode_r.w * 0.5, mode_r.y + mode_r.h * 0.5 + 4.5 * u), mode_lbl, 12.0 * u, Face::Bold, c.text);
+        self.hits.push((mode_r, MenuHit::TouchMode(next_mode)));
+        bx += mode_w + 5.0 * u;
+
+        let sq = 32.0 * u;
+        let sm = Rect::new(bx, by, sq, bh);
+        canvas.rounded(sm, 8.0 * u, c.raised);
+        self.text.draw_centred(canvas, (sm.x + sm.w * 0.5, sm.y + sm.h * 0.5 + 5.0 * u), "-", 16.0 * u, Face::Bold, c.text);
+        self.hits.push((sm, MenuHit::TouchScale(-1)));
+        bx += sq + 4.0 * u;
+
+        let sp = Rect::new(bx, by, sq, bh);
+        canvas.rounded(sp, 8.0 * u, c.raised);
+        self.text.draw_centred(canvas, (sp.x + sp.w * 0.5, sp.y + sp.h * 0.5 + 5.0 * u), "+", 16.0 * u, Face::Bold, c.text);
+        self.hits.push((sp, MenuHit::TouchScale(1)));
+        bx += sq + 6.0 * u;
+
+        let done_w = 66.0 * u;
+        let rst_w = 60.0 * u;
+        let done_r = Rect::new(bar.x + bar.w - pad - done_w, by, done_w, bh);
+        let rst_r = Rect::new(done_r.x - 5.0 * u - rst_w, by, rst_w, bh);
+
+        let sel_space = (rst_r.x - bx - 6.0 * u).max(0.0);
+        if sel_space >= 44.0 * u {
+            let lbl = match self.touch_selected.as_deref() {
+                Some("screen") => "Screen",
+                Some("bezel") => "Bezel",
+                Some(id) => id,
+                None => "Drag any item",
+            };
+            let lfit = self.text.fit(lbl, 11.5 * u, Face::Regular, sel_space);
+            self.text.draw_centred(canvas, (bx + sel_space * 0.5, by + bh * 0.5 + 4.0 * u), &lfit, 11.5 * u, Face::Regular, c.dim);
+        }
+
+        canvas.rounded(rst_r, 9.0 * u, c.danger.alpha(42));
+        self.text.draw_centred(canvas, (rst_r.x + rst_r.w * 0.5, rst_r.y + rst_r.h * 0.5 + 4.5 * u), "Reset", 11.5 * u, Face::Bold, c.danger);
+        self.hits.push((rst_r, MenuHit::TouchReset));
+
+        canvas.rounded(done_r, 9.0 * u, c.accent);
+        self.text.draw_centred(canvas, (done_r.x + done_r.w * 0.5, done_r.y + done_r.h * 0.5 + 4.5 * u), "Done", 12.5 * u, Face::Bold, c.on_accent);
+        self.hits.push((done_r, MenuHit::TouchFullscreen(false)));
+    }
+
+    fn draw_mobile_controls_gamepad(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        theme: &Theme,
+        fm: FrameMetrics,
+        area: Rect,
+    ) {
+        let c = &theme.colours;
+        let u = fm.u;
+        let Some(ed) = self.ctrl_editor.as_ref() else { return };
+        let spec = ed.spec();
+        let live_pad = self.live_pads.first();
+        let cap_idx = match ed.capture {
+            Some(Capture::Single(i) | Capture::Wizard(i)) => Some(i),
+            _ => None,
+        };
+        let active_idx = cap_idx.unwrap_or(ed.focused);
+
+        let (left_col, list_area) = if fm.portrait {
+            let top_h = 186.0 * u;
+            (
+                Rect::new(area.x, area.y, area.w, top_h),
+                Rect::new(area.x, area.y + top_h + 10.0 * u, area.w, (area.h - top_h - 10.0 * u).max(60.0 * u)),
+            )
+        } else {
+            let lw = (area.w * 0.44).clamp(170.0 * u, 250.0 * u);
+            let rw = (area.w - lw - 10.0 * u).max(150.0 * u);
+            (
+                Rect::new(area.x, area.y, lw, area.h),
+                Rect::new(area.x + lw + 10.0 * u, area.y, rw, area.h),
+            )
+        };
+
+        // Action row (Wizard + Reset or active Capture banner) at bottom of `left_col`.
+        let act_h = 36.0 * u;
+        let act_y = left_col.y + left_col.h - act_h;
+        if let Some(ci) = cap_idx {
+            let banner = Rect::new(left_col.x, act_y, left_col.w, act_h);
+            canvas.rounded(banner, 10.0 * u, c.accent.alpha(36));
+            canvas.outline(banner, 10.0 * u, 1.5 * u, c.accent);
+            let cancel_w = 72.0 * u;
+            let cancel_r = Rect::new(banner.x + banner.w - cancel_w - 4.0 * u, banner.y + 4.0 * u, cancel_w, act_h - 8.0 * u);
+            let label = spec.hotspots.get(ci).map_or("control", |h| h.label);
+            let pfit = self.text.fit(&format!("Press {label}..."), 12.0 * u, Face::Bold, (cancel_r.x - banner.x - 14.0 * u).max(40.0));
+            self.text.draw(canvas, (banner.x + 10.0 * u, banner.y + banner.h * 0.5 + 4.5 * u), &pfit, 12.0 * u, Face::Bold, c.text);
+            canvas.rounded(cancel_r, 8.0 * u, c.raised);
+            self.text.draw_centred(canvas, (cancel_r.x + cancel_r.w * 0.5, cancel_r.y + cancel_r.h * 0.5 + 4.0 * u), "Cancel", 11.5 * u, Face::Bold, c.text);
+            self.hits.push((cancel_r, MenuHit::MobileGamepadCancelCapture));
+        } else {
+            let rst_w = 76.0 * u;
+            let wiz_r = Rect::new(left_col.x, act_y, (left_col.w - rst_w - 6.0 * u).max(80.0 * u), act_h);
+            canvas.rounded(wiz_r, 10.0 * u, c.accent);
+            self.text.draw_centred(canvas, (wiz_r.x + wiz_r.w * 0.5, wiz_r.y + wiz_r.h * 0.5 + 4.5 * u), "Map All (Wizard)", 12.5 * u, Face::Bold, c.on_accent);
+            self.hits.push((wiz_r, MenuHit::MobileGamepadWizard));
+
+            let rst_r = Rect::new(wiz_r.x + wiz_r.w + 6.0 * u, act_y, rst_w, act_h);
+            canvas.rounded(rst_r, 10.0 * u, c.raised);
+            self.text.draw_centred(canvas, (rst_r.x + rst_r.w * 0.5, rst_r.y + rst_r.h * 0.5 + 4.5 * u), "Reset", 12.5 * u, Face::Bold, c.danger);
+            self.hits.push((rst_r, MenuHit::MobileGamepadResetAll));
+        }
+
+        // Controller illustration PNG preview card with live hotspots.
+        let pcard = Rect::new(left_col.x, left_col.y, left_col.w, (act_y - left_col.y - 8.0 * u).max(60.0 * u));
+        canvas.rounded(pcard, 12.0 * u, c.panel);
+        canvas.outline(pcard, 12.0 * u, 1.0 * u, c.high);
+        let pad_art = 8.0 * u;
+        let max_aw = (pcard.w - pad_art * 2.0).max(50.0);
+        let max_ah = (pcard.h - pad_art * 2.0).max(40.0);
+        let art_aspect = 400.0 / 260.0;
+        let (aw, ah) = if max_aw / max_ah > art_aspect {
+            (max_ah * art_aspect, max_ah)
+        } else {
+            (max_aw, max_aw / art_aspect)
+        };
+        let art_r = Rect::new(pcard.x + (pcard.w - aw) * 0.5, pcard.y + (pcard.h - ah) * 0.5, aw, ah);
+        if let Some(img) = self.ctrl_art.get(spec) {
+            canvas.image(art_r, img, 1.0);
+        }
+        for (idx, hs) in spec.hotspots.iter().enumerate() {
+            let hx = art_r.x + hs.x * art_r.w;
+            let hy = art_r.y + hs.y * art_r.h;
+            let hr = (hs.r * art_r.w).max(8.0 * u);
+            let focused = idx == active_idx && !self.sidebar_focus;
+            let pressed = live_pad.is_some_and(|p| ed.is_hotspot_pressed(idx, p));
+            if cap_idx == Some(idx) {
+                canvas.circle((hx, hy), hr * 1.35, c.accent.alpha(160));
+                canvas.ring((hx, hy), hr * 1.35, 2.0 * u, Rgba::hex(0xffffff));
+            } else if pressed {
+                canvas.circle((hx, hy), hr * 1.18, Rgba::hex(0x34c759).alpha(190));
+            } else if focused {
+                canvas.circle((hx, hy), hr * 1.15, c.accent.alpha(130));
+            }
+            self.hits.push((Rect::new(hx - hr, hy - hr, hr * 2.0, hr * 2.0), MenuHit::MobileGamepadBind(idx)));
+        }
+
+        // Scrollable single-column binding list with rubber-band overscroll.
+        let row_h = if fm.portrait { 50.0 * u } else { 44.0 * u };
+        let row_gap = 6.0 * u;
+        let whole_h = spec.hotspots.len() as f32 * (row_h + row_gap);
+        self.mobile_max_scroll = (whole_h - list_area.h).max(0.0);
+        if self.mobile_follow {
+            let target_y = active_idx as f32 * (row_h + row_gap);
+            if target_y < self.mobile_scroll {
+                self.mobile_scroll = target_y;
+            } else if target_y + row_h > self.mobile_scroll + list_area.h {
+                self.mobile_scroll = target_y + row_h - list_area.h;
+            }
+            self.mobile_follow = false;
+        }
+        self.mobile_scroll = self.mobile_scroll.clamp(0.0, self.mobile_max_scroll);
+
+        canvas.clip(list_area);
+        let mut ry = list_area.y - (self.mobile_scroll + self.scroll_over.offset);
+        for (idx, hs) in spec.hotspots.iter().enumerate() {
+            let r = Rect::new(list_area.x, ry, list_area.w, row_h);
+            if r.y + r.h >= list_area.y && r.y <= list_area.y + list_area.h {
+                let focused = idx == active_idx && !self.sidebar_focus;
+                let pressed = live_pad.is_some_and(|p| ed.is_hotspot_pressed(idx, p));
+                canvas.rounded(r, 10.0 * u, if focused { c.raised } else { c.panel });
+                if focused {
+                    canvas.outline(r, 10.0 * u, 2.0 * u, c.accent);
+                }
+                if pressed {
+                    canvas.circle((r.x + 12.0 * u, r.y + r.h * 0.5), 4.0 * u, Rgba::hex(0x34c759));
+                }
+                let tx = r.x + if pressed { 24.0 * u } else { 12.0 * u };
+                let (pad_lbl, _) = ed.binding_labels(idx);
+                let val_txt = if pad_lbl.is_empty() { "Unbound".to_owned() } else { pad_lbl };
+                let vw = (self.text.width(&val_txt, 12.0 * u, Face::Bold) + 14.0 * u).min(r.w * 0.48);
+                let lfit = self.text.fit(hs.label, 13.5 * u, Face::Bold, (r.w - vw - 28.0 * u).max(50.0));
+                self.text.draw(canvas, (tx, r.y + r.h * 0.5 + 4.5 * u), &lfit, 13.5 * u, Face::Bold, c.text);
+
+                let vr = Rect::new(r.x + r.w - vw - 8.0 * u, r.y + 8.0 * u, vw, r.h - 16.0 * u);
+                canvas.rounded(vr, 7.0 * u, c.background);
+                let vfit = self.text.fit(&val_txt, 11.5 * u, Face::Bold, vr.w - 8.0 * u);
+                self.text.draw_centred(
+                    canvas,
+                    (vr.x + vr.w * 0.5, vr.y + vr.h * 0.5 + 4.0 * u),
+                    &vfit,
+                    11.5 * u,
+                    Face::Bold,
+                    c.accent,
+                );
+                let y0 = r.y.max(list_area.y);
+                let y1 = (r.y + r.h).min(list_area.y + list_area.h);
+                if y1 > y0 {
+                    self.hits.push((Rect::new(r.x, y0, r.w, y1 - y0), MenuHit::MobileGamepadBind(idx)));
+                }
+            }
+            ry += row_h + row_gap;
+        }
+        canvas.unclip();
+    }
+
+    fn draw_mobile_confirm(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        theme: &Theme,
+        fm: FrameMetrics,
+        ask: Ask,
+        yes: bool,
+    ) {
+        let c = &theme.colours;
+        let u = fm.u;
+        let safe = fm.safe;
+        canvas.fill(Rect::new(0.0, 0.0, fm.size.0, fm.size.1), c.shade.alpha(200));
+
+        let w = (safe.w - 32.0 * u).min(380.0 * u);
+        let h = 166.0 * u;
+        let card = Rect::new(safe.x + (safe.w - w) * 0.5, safe.y + (safe.h - h) * 0.5, w, h);
+        canvas.rounded(card, 18.0 * u, c.panel);
+        canvas.outline(card, 18.0 * u, 1.5 * u, c.high);
+
+        let q = ask.question();
+        let mut ty = card.y + 42.0 * u;
+        for line in self.text.wrap(&q, 16.0 * u, Face::Bold, card.w - 32.0 * u, 2) {
+            self.text.draw_centred(canvas, (card.x + card.w * 0.5, ty), &line, 16.0 * u, Face::Bold, c.text);
+            ty += 22.0 * u;
+        }
+
+        let (left_lbl, right_lbl) = ask.buttons();
+        let destructive = matches!(
+            ask,
+            Ask::Quit | Ask::DeleteSlot(_) | Ask::SoftReset | Ask::HardReset | Ask::RestoreAllSettings | Ask::RestoreControls
+        );
+        let pad = 16.0 * u;
+        let gap = 10.0 * u;
+        let bw = (card.w - pad * 2.0 - gap) * 0.5;
+        let bh = 46.0 * u;
+        let by = card.y + card.h - pad - bh;
+
+        for (idx, lbl) in [left_lbl, right_lbl].into_iter().enumerate() {
+            let r = Rect::new(card.x + pad + idx as f32 * (bw + gap), by, bw, bh);
+            let chosen = (idx == 1) == yes;
+            let (bg, fg) = if idx == 1 && destructive {
+                (if chosen { c.danger } else { c.danger.alpha(42) }, if chosen { Rgba::hex(0xffffff) } else { c.danger })
+            } else if chosen {
+                (c.accent, c.on_accent)
+            } else {
+                (c.raised, c.text)
+            };
+            canvas.rounded(r, 12.0 * u, bg);
+            if chosen {
+                canvas.outline(r, 12.0 * u, 2.0 * u, Rgba::hex(0xffffff));
+            }
+            let fit = self.text.fit(lbl, 14.0 * u, Face::Bold, r.w - 14.0 * u);
+            self.text.draw_centred(canvas, (r.x + r.w * 0.5, r.y + r.h * 0.5 + 5.0 * u), &fit, 14.0 * u, Face::Bold, fg);
+            self.hits.push((r, MenuHit::Item(idx)));
+        }
+    }
 }
 
 impl GameMenu for InGame {
     fn open(&mut self, game: &mut dyn Control) {
         self.page = Page::Main;
         self.chosen = 0;
+        self.sidebar_focus = false;
         self.asking = None;
         self.said.clear();
         self.changed = true;
+        self.mobile_scroll = 0.0;
+        self.mobile_follow = true;
+        self.scroll_over.reset();
         self.ctrl_editor = None;
+        self.touch_layout = None;
+        self.touch_dragging = None;
+        self.touch_selected = None;
+        self.touch_fullscreen = false;
+        self.ensure_touch_layout(game);
         let hk = forge_app::hotkeys::Hotkeys::read(&self.ctx.frontend_data);
         self.shortcuts = crate::controllers::live_shortcut_summary(&hk);
         self.start_compat_lookup(game);
     }
 
     fn changed(&self) -> bool {
-        self.changed || self.compat_rx.is_some()
+        self.changed || self.compat_rx.is_some() || self.scroll_over.is_animating()
+    }
+
+    fn display_metrics(&mut self, metrics: DisplayMetrics) {
+        if self.display != metrics {
+            self.display = metrics;
+            self.changed = true;
+        }
     }
 
     fn draw(&mut self, rgba: &mut [u8], size: (u32, u32), game: &dyn Control) {
@@ -1078,9 +2649,20 @@ impl GameMenu for InGame {
         self.changed = false;
         if self.page == Page::Controls {
             self.ensure_ctrl_editor(game);
+            self.ensure_touch_layout(game);
         }
+        let fm = FrameMetrics::compute(
+            (size.0 as f32, size.1 as f32),
+            self.display,
+            self.ctx.android,
+        );
+        self.last_fm = Some(fm);
         let shown = self.shown(game);
         let mut canvas = Canvas::new(rgba, size);
+        if fm.mobile {
+            self.draw_mobile(&mut canvas, THEME, fm, &shown, game);
+            return;
+        }
         let mut hits = Vec::new();
         draw_full(
             &mut canvas,
@@ -1098,6 +2680,7 @@ impl GameMenu for InGame {
 
     fn press(&mut self, button: Button, game: &mut dyn Control) -> MenuFlow {
         self.changed = true;
+        self.mobile_follow = true;
         if let Some((ask, yes)) = self.asking {
             return match button {
                 Button::Left | Button::Right | Button::Up | Button::Down => {
@@ -1116,13 +2699,115 @@ impl GameMenu for InGame {
             self.needs_reload_controls = false;
             game.reload_controls();
         }
+        if button == Button::Start {
+            if self.touch_fullscreen {
+                self.touch_fullscreen = false;
+                return MenuFlow::Stay;
+            }
+            return MenuFlow::Resume;
+        }
+        if self.touch_fullscreen {
+            if button == Button::East {
+                self.touch_fullscreen = false;
+            }
+            return MenuFlow::Stay;
+        }
+
+        let mobile = self.is_mobile();
+        let mobile_land = self.is_mobile_landscape();
+
+        // Landscape mobile sidebar navigation (mirrors Landscape Settings).
+        if mobile_land {
+            let pages = self.sidebar_pages(game);
+            if matches!(button, Button::L1 | Button::R1) && !pages.is_empty() {
+                let cur = pages.iter().position(|&p| p == self.page).unwrap_or(0);
+                let next = if button == Button::L1 {
+                    (cur + pages.len() - 1) % pages.len()
+                } else {
+                    (cur + 1) % pages.len()
+                };
+                self.open_page(pages[next], game);
+                return MenuFlow::Stay;
+            }
+            if self.sidebar_focus {
+                match button {
+                    Button::Up if !pages.is_empty() => {
+                        let cur = pages.iter().position(|&p| p == self.page).unwrap_or(0);
+                        self.open_page(pages[(cur + pages.len() - 1) % pages.len()], game);
+                    }
+                    Button::Down if !pages.is_empty() => {
+                        let cur = pages.iter().position(|&p| p == self.page).unwrap_or(0);
+                        self.open_page(pages[(cur + 1) % pages.len()], game);
+                    }
+                    Button::Right | Button::South => {
+                        self.sidebar_focus = false;
+                    }
+                    Button::East => return MenuFlow::Resume,
+                    _ => {}
+                }
+                return MenuFlow::Stay;
+            }
+        }
+
         if self.page == Page::Controls {
             self.ensure_ctrl_editor(game);
+            self.ensure_touch_layout(game);
+            if mobile {
+                if button == Button::East {
+                    if mobile_land {
+                        self.sidebar_focus = true;
+                        return MenuFlow::Stay;
+                    }
+                    return self.back(game);
+                }
+                if matches!(button, Button::L2 | Button::R2) && !self.live_pads.is_empty() {
+                    self.mobile_ctrl_tab = match self.mobile_ctrl_tab {
+                        MobileCtrlTab::Touch => MobileCtrlTab::Gamepad,
+                        MobileCtrlTab::Gamepad => MobileCtrlTab::Touch,
+                    };
+                    self.mobile_scroll = 0.0;
+                    self.scroll_over.reset();
+                    return MenuFlow::Stay;
+                }
+                if self.mobile_ctrl_tab == MobileCtrlTab::Gamepad && !self.live_pads.is_empty() {
+                    if let Some(ed) = &mut self.ctrl_editor {
+                        let n = ed.spec().hotspots.len().max(1);
+                        match button {
+                            Button::Up => ed.focused = (ed.focused + n - 1) % n,
+                            Button::Down => ed.focused = (ed.focused + 1) % n,
+                            Button::South => {
+                                let idx = ed.focused.min(n - 1);
+                                ed.start_bind(idx);
+                            }
+                            Button::West => {
+                                let idx = ed.focused.min(n - 1);
+                                ed.reset_single(idx);
+                                game.reload_controls();
+                            }
+                            Button::North => ed.start_wizard(),
+                            Button::Left if mobile_land => self.sidebar_focus = true,
+                            _ => {}
+                        }
+                    }
+                    return MenuFlow::Stay;
+                }
+                match button {
+                    Button::South => {
+                        if let Some(layout) = &mut self.touch_layout {
+                            layout.mode = match layout.mode {
+                                TouchMode::Overlay => TouchMode::Bezel,
+                                TouchMode::Bezel => TouchMode::Overlay,
+                            };
+                        }
+                        self.save_touch_layout();
+                    }
+                    Button::Left if mobile_land => self.sidebar_focus = true,
+                    _ => {}
+                }
+                return MenuFlow::Stay;
+            }
             if button == Button::East {
                 return self.back(game);
-            }
-            if button == Button::Start {
-                return MenuFlow::Resume;
             }
             if let Some(ed) = &mut self.ctrl_editor {
                 let prev_note = ed.note.clone();
@@ -1133,14 +2818,24 @@ impl GameMenu for InGame {
             }
             return MenuFlow::Stay;
         }
-        let columns = THEME.places.slots as isize;
+
+        let columns = if mobile {
+            if mobile_land { 3 } else { 2 }
+        } else {
+            THEME.places.slots as isize
+        };
         let grid = self.page.has_slots();
         match button {
             Button::Up => self.move_by(if grid { -columns } else { -1 }, game),
             Button::Down => self.move_by(if grid { columns } else { 1 }, game),
-            Button::Left | Button::Right if grid => {
-                self.move_by(if button == Button::Left { -1 } else { 1 }, game);
+            Button::Left if grid => {
+                if mobile_land && (self.chosen as isize) % columns == 0 {
+                    self.sidebar_focus = true;
+                } else {
+                    self.move_by(-1, game);
+                }
             }
+            Button::Right if grid => self.move_by(1, game),
             Button::North if grid => {
                 return self.load_slot(self.chosen, game);
             }
@@ -1157,11 +2852,18 @@ impl GameMenu for InGame {
                     self.rows(self.page, game).get(self.chosen).map(|r| r.does)
                 {
                     self.step(game, index, button == Button::Right, false);
+                } else if mobile_land && button == Button::Left {
+                    self.sidebar_focus = true;
                 }
             }
             Button::South => return self.choose(game),
-            Button::East => return self.back(game),
-            Button::Start => return MenuFlow::Resume,
+            Button::East => {
+                if mobile_land {
+                    self.sidebar_focus = true;
+                    return MenuFlow::Stay;
+                }
+                return self.back(game);
+            }
             _ => {}
         }
         MenuFlow::Stay
@@ -1181,6 +2883,20 @@ impl GameMenu for InGame {
         }
         match hit {
             MenuHit::Back => self.back(game),
+            MenuHit::Resume => MenuFlow::Resume,
+            MenuHit::OpenPage(page) => {
+                self.sidebar_focus = false;
+                self.open_page(page, game);
+                MenuFlow::Stay
+            }
+            MenuHit::Screenshot => {
+                self.take_screenshot(game);
+                MenuFlow::Stay
+            }
+            MenuHit::Ask(ask) => {
+                self.asking = Some((ask, false));
+                MenuFlow::Stay
+            }
             MenuHit::ApplyRestart => self.apply_restart(game),
             MenuHit::SlotSave(slot) => self.save_slot(slot, game),
             MenuHit::SlotLoad(slot) => self.load_slot(slot, game),
@@ -1192,6 +2908,134 @@ impl GameMenu for InGame {
             }
             MenuHit::Ctrl(ch) => {
                 self.apply_ctrl_hit(ch, how == Point::RightClick, game);
+                MenuFlow::Stay
+            }
+            MenuHit::MobileCtrlTab(tab) => {
+                if tab == MobileCtrlTab::Touch || !self.live_pads.is_empty() {
+                    self.mobile_ctrl_tab = tab;
+                    self.mobile_scroll = 0.0;
+                    self.scroll_over.reset();
+                } else {
+                    self.said = "Connect a Bluetooth or USB gamepad to configure bindings".into();
+                }
+                MenuFlow::Stay
+            }
+            MenuHit::TouchEnabled => {
+                self.ensure_touch_layout(game);
+                if let Some(layout) = &mut self.touch_layout {
+                    layout.enabled = !layout.enabled;
+                    self.said = if layout.enabled {
+                        "Touch controls enabled for this system".into()
+                    } else {
+                        "Touch controls disabled for this system".into()
+                    };
+                }
+                self.save_touch_layout();
+                MenuFlow::Stay
+            }
+            MenuHit::TouchMode(mode) => {
+                self.ensure_touch_layout(game);
+                if let Some(layout) = &mut self.touch_layout {
+                    layout.enabled = true;
+                    layout.mode = mode;
+                }
+                self.save_touch_layout();
+                self.said = format!(
+                    "Touch controls: {} (applies on Resume)",
+                    if mode == TouchMode::Overlay { "Overlay" } else { "Bezel" }
+                );
+                MenuFlow::Stay
+            }
+            MenuHit::TouchOpacity(delta) => {
+                self.ensure_touch_layout(game);
+                if let Some(layout) = &mut self.touch_layout {
+                    layout.opacity = (layout.opacity + delta as f32 * 0.1).clamp(0.15, 1.0);
+                    self.said = format!("Overlay opacity: {}%", (layout.opacity * 100.0).round() as i32);
+                }
+                self.save_touch_layout();
+                MenuFlow::Stay
+            }
+            MenuHit::TouchScale(delta) => {
+                self.ensure_touch_layout(game);
+                let orient = if self.is_mobile_landscape() {
+                    TouchOrientation::Landscape
+                } else {
+                    TouchOrientation::Portrait
+                };
+                if let Some(layout) = &mut self.touch_layout {
+                    let step = delta as f32 * 0.08;
+                    match self.touch_selected.as_deref() {
+                        Some("screen") => {
+                            let cur = layout.screen(orient).unwrap_or(ScreenPlacement {
+                                x: 0.5,
+                                y: 0.5,
+                                scale: 1.0,
+                            });
+                            layout.set_screen(
+                                orient,
+                                Some(ScreenPlacement {
+                                    x: cur.x,
+                                    y: cur.y,
+                                    scale: (cur.scale + step).clamp(0.45, 1.0),
+                                }),
+                            );
+                            self.said = "Adjusted game screen size".into();
+                        }
+                        Some(id) if id != "bezel" => {
+                            if let Some(ctrl) =
+                                layout.controls_mut(orient).iter_mut().find(|c| c.id == id)
+                            {
+                                ctrl.scale = (ctrl.scale + step).clamp(0.60, 1.75);
+                                self.said = format!("Adjusted {id} size");
+                            }
+                        }
+                        _ => {
+                            for ctrl in layout.controls_mut(orient) {
+                                ctrl.scale = (ctrl.scale + step).clamp(0.65, 1.65);
+                            }
+                            self.said = "Adjusted touch button size".into();
+                        }
+                    }
+                }
+                self.save_touch_layout();
+                MenuFlow::Stay
+            }
+            MenuHit::TouchFullscreen(on) => {
+                self.touch_fullscreen = on;
+                self.touch_dragging = None;
+                MenuFlow::Stay
+            }
+            MenuHit::TouchReset => {
+                let emu = game.session().emulator().name;
+                self.touch_layout = Some(TouchLayout::default_for(emu));
+                self.touch_selected = None;
+                self.save_touch_layout();
+                self.said = "Reset touch layout to defaults".into();
+                MenuFlow::Stay
+            }
+            MenuHit::MobileGamepadBind(idx) => {
+                self.ensure_ctrl_editor(game);
+                if let Some(ed) = &mut self.ctrl_editor {
+                    ed.focused = idx;
+                    ed.start_bind(idx);
+                }
+                MenuFlow::Stay
+            }
+            MenuHit::MobileGamepadWizard => {
+                self.ensure_ctrl_editor(game);
+                if let Some(ed) = &mut self.ctrl_editor {
+                    ed.start_wizard();
+                }
+                MenuFlow::Stay
+            }
+            MenuHit::MobileGamepadCancelCapture => {
+                if let Some(ed) = &mut self.ctrl_editor {
+                    ed.cancel_capture(Some("Binding cancelled"));
+                }
+                MenuFlow::Stay
+            }
+            MenuHit::MobileGamepadResetAll => {
+                self.asking = Some((Ask::RestoreControls, false));
                 MenuFlow::Stay
             }
             MenuHit::Item(index) => {
@@ -1209,6 +3053,21 @@ impl GameMenu for InGame {
     }
 
     fn scroll(&mut self, by: f64, game: &mut dyn Control) -> MenuFlow {
+        if self.is_mobile() {
+            if self.asking.is_some() {
+                return MenuFlow::Stay;
+            }
+            let u = self.last_fm.map_or(1.0, |fm| fm.u);
+            self.mobile_follow = false;
+            self.scroll_over.apply(
+                &mut self.mobile_scroll,
+                self.mobile_max_scroll,
+                by as f32,
+                72.0 * u,
+            );
+            self.changed = true;
+            return MenuFlow::Stay;
+        }
         self.scrolled += by;
         let row = f64::from(THEME.sizes.row);
         while self.scrolled.abs() >= row {
@@ -1220,8 +3079,185 @@ impl GameMenu for InGame {
         MenuFlow::Stay
     }
 
+    fn scroll_end(&mut self) {
+        self.scroll_over.release();
+        if self.scroll_over.is_animating() {
+            self.changed = true;
+        }
+    }
+
+    fn drag(&mut self, phase: DragPhase, at: (f64, f64), _game: &mut dyn Control) -> bool {
+        if self.page != Page::Controls
+            || (!self.touch_fullscreen && self.mobile_ctrl_tab != MobileCtrlTab::Touch)
+        {
+            self.touch_dragging = None;
+            return false;
+        }
+        let Some(vp) = self.touch_preview_vp else {
+            self.touch_dragging = None;
+            return false;
+        };
+        let Some(layout) = &mut self.touch_layout else {
+            self.touch_dragging = None;
+            return false;
+        };
+        let rect = self.touch_preview_rect;
+        let pt = (at.0 as f32, at.1 as f32);
+        match phase {
+            DragPhase::Start => {
+                if !rect.contains(pt) {
+                    return false;
+                }
+                if self.touch_fullscreen
+                    && self.hits.iter().rev().any(|(r, _)| r.contains(pt))
+                {
+                    return false;
+                }
+                let local = (pt.0 - rect.x, pt.1 - rect.y);
+                let u_px = self.last_fm.map_or(1.0, |fm| fm.u);
+                let slop = (20.0 * u_px).max(24.0);
+                // 1. Controls take top priority.
+                if let Some(idx) = layout.hit_test(local, &vp, slop) {
+                    let ctrl = &layout.controls(vp.orientation)[idx];
+                    let (cx, cy, _, _) = TouchLayout::control_bounds(ctrl, &vp);
+                    self.touch_selected = Some(ctrl.id.clone());
+                    self.touch_dragging = Some(InGameTouchDrag::Control {
+                        idx,
+                        ox: local.0 - cx,
+                        oy: local.1 - cy,
+                    });
+                    self.changed = true;
+                    return true;
+                }
+                // 2. Bezel surface / trim edge resize in Bezel mode.
+                if layout.mode == TouchMode::Bezel {
+                    let edge_slop = (24.0 * u_px).max(26.0);
+                    match vp.orientation {
+                        TouchOrientation::Portrait => {
+                            let deck_y = vp.bezel_split[1];
+                            if local.1 >= deck_y - edge_slop {
+                                self.touch_selected = Some("bezel".into());
+                                self.touch_dragging = Some(InGameTouchDrag::Bezel {
+                                    edge: InGameBezelEdge::PortraitDeck,
+                                    grab_offset: local.1 - deck_y,
+                                });
+                                self.changed = true;
+                                return true;
+                            }
+                        }
+                        TouchOrientation::Landscape => {
+                            let left_x = vp.bezel_split[0];
+                            let right_x = vp.bezel_split[2];
+                            if local.0 <= left_x + edge_slop {
+                                self.touch_selected = Some("bezel".into());
+                                self.touch_dragging = Some(InGameTouchDrag::Bezel {
+                                    edge: InGameBezelEdge::LandscapeLeft,
+                                    grab_offset: local.0 - left_x,
+                                });
+                                self.changed = true;
+                                return true;
+                            }
+                            if local.0 >= right_x - edge_slop {
+                                self.touch_selected = Some("bezel".into());
+                                self.touch_dragging = Some(InGameTouchDrag::Bezel {
+                                    edge: InGameBezelEdge::LandscapeRight,
+                                    grab_offset: local.0 - right_x,
+                                });
+                                self.changed = true;
+                                return true;
+                            }
+                        }
+                    }
+                }
+                // 3. Game screen relocation.
+                let gr = Rect::new(
+                    vp.game_rect[0],
+                    vp.game_rect[1],
+                    vp.game_rect[2],
+                    vp.game_rect[3],
+                );
+                if gr.contains(local) {
+                    self.touch_selected = Some("screen".into());
+                    self.touch_dragging = Some(InGameTouchDrag::Screen {
+                        ox: local.0 - (gr.x + gr.w * 0.5),
+                        oy: local.1 - (gr.y + gr.h * 0.5),
+                    });
+                    self.changed = true;
+                    return true;
+                }
+                false
+            }
+            DragPhase::Move => {
+                let Some(drag) = self.touch_dragging else { return false };
+                let local = (pt.0 - rect.x, pt.1 - rect.y);
+                match drag {
+                    InGameTouchDrag::Control { idx, ox, oy } => {
+                        let cx = local.0 - ox;
+                        let cy = local.1 - oy;
+                        let nx = ((cx - vp.safe[0]) / vp.safe[2].max(1.0)).clamp(0.02, 0.98);
+                        let ny = ((cy - vp.safe[1]) / vp.safe[3].max(1.0)).clamp(0.02, 0.98);
+                        if let Some(ctrl) = layout.controls_mut(vp.orientation).get_mut(idx) {
+                            ctrl.x = nx;
+                            ctrl.y = ny;
+                        }
+                    }
+                    InGameTouchDrag::Screen { ox, oy } => {
+                        let cx = local.0 - ox;
+                        let cy = local.1 - oy;
+                        let nx = ((cx - vp.safe[0]) / vp.safe[2].max(1.0)).clamp(0.05, 0.95);
+                        let ny = ((cy - vp.safe[1]) / vp.safe[3].max(1.0)).clamp(0.05, 0.95);
+                        let scale = layout.screen(vp.orientation).map_or(1.0, |s| s.scale);
+                        layout.set_screen(
+                            vp.orientation,
+                            Some(ScreenPlacement { x: nx, y: ny, scale }),
+                        );
+                    }
+                    InGameTouchDrag::Bezel { edge, grab_offset } => {
+                        let ratio = match edge {
+                            InGameBezelEdge::PortraitDeck => {
+                                let target_y = local.1 - grab_offset;
+                                (vp.safe[1] + vp.safe[3] - target_y) / vp.safe[3].max(1.0)
+                            }
+                            InGameBezelEdge::LandscapeLeft => {
+                                let target_x = local.0 - grab_offset;
+                                (target_x - vp.safe[0]) / vp.safe[2].max(1.0)
+                            }
+                            InGameBezelEdge::LandscapeRight => {
+                                let target_x = local.0 - grab_offset;
+                                (vp.safe[0] + vp.safe[2] - target_x) / vp.safe[2].max(1.0)
+                            }
+                        };
+                        layout.set_bezel_ratio(vp.orientation, Some(ratio));
+                    }
+                }
+                self.changed = true;
+                true
+            }
+            DragPhase::End => {
+                if self.touch_dragging.take().is_some() {
+                    self.save_touch_layout();
+                    self.changed = true;
+                    return true;
+                }
+                false
+            }
+        }
+    }
+
+    fn next(&self) -> Option<Instant> {
+        self.scroll_over.next_frame()
+    }
+
+    fn tick(&mut self) -> bool {
+        if self.scroll_over.tick(Instant::now()) {
+            self.changed = true;
+            return true;
+        }
+        false
+    }
+
     fn wants_pads(&self) -> bool {
-        matches!(self.page, Page::Controls | Page::SaveStates)
+        self.is_mobile() || matches!(self.page, Page::Controls | Page::SaveStates)
     }
 
     fn pads(&mut self, pads: &[PadSnapshot]) {
@@ -1238,7 +3274,8 @@ impl GameMenu for InGame {
     }
 
     fn lock_gamepad_nav(&self) -> bool {
-        self.page == Page::Controls
+        !self.is_mobile()
+            && self.page == Page::Controls
             && self.ctrl_editor.as_ref().is_some_and(|e| e.mode == ControlUiMode::Gui)
     }
 

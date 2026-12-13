@@ -36,6 +36,7 @@ pub mod library;
 pub mod libretro;
 pub mod meta;
 pub mod meta_ui;
+pub mod mobile;
 pub mod places;
 pub mod report;
 pub mod saves;
@@ -95,7 +96,11 @@ fn linked() -> Vec<System> {
             name: entry.name,
             cores: vec![Player::Dynamic(entry)],
             kind: Kind::Catalog(entry),
-            desktop: forge_app::desktop::App { id: entry.emulator_id, icon: None, entry: None },
+            desktop: forge_app::desktop::App {
+                id: entry.emulator_id,
+                icon: crate::cores::bundled_icon(entry.emulator_id),
+                entry: None,
+            },
         })
         .collect()
 }
@@ -190,7 +195,11 @@ mod android {
         for system in SYSTEMS.iter() {
             let _ = std::fs::create_dir_all(home.join("games").join(system.folder));
         }
-        let settings = Settings::read(&home);
+        let mut settings = Settings::read(&home);
+        // On first Android launch (no saved settings yet), default to Box Art Grid for touch.
+        if !home.join("settings.txt").exists() {
+            settings.view = crate::home::Layout::Tiles;
+        }
         let folders = crate::places::folders(&settings, &home);
         let library = match Library::open(&home.join("library.sqlite"), &folders) {
             Ok(library) => library,

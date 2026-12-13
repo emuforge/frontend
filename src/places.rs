@@ -281,6 +281,7 @@ pub fn forget(place: &Place, settings: &Settings) {
     #[cfg(target_os = "android")]
     if let Place::Tree(tree) = place
         && !settings.folders.iter().any(|f| &f.place == place)
+        && !settings.rom_roots.iter().any(|r| r == place)
     {
         android::forget(tree);
     }

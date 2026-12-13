@@ -103,6 +103,35 @@ pub fn by_emulator(emulator_id: &str) -> Option<&'static CatalogEntry> {
     CATALOG.iter().find(|e| e.emulator_id == emulator_id)
 }
 
+/// Bundled fallback 256x256 PNG icon for an official emuforge emulator.
+/// Used whenever its dynamic `forge-c` core is not loaded yet (first launch, offline, or dev APK).
+#[must_use]
+pub fn bundled_icon(emulator_id: &str) -> Option<&'static [u8]> {
+    Some(match emulator_id {
+        "nesemu" => include_bytes!("../assets/systems/nesemu.png"),
+        "snesemu" => include_bytes!("../assets/systems/snesemu.png"),
+        "mdemu" => include_bytes!("../assets/systems/mdemu.png"),
+        "n64emu" => include_bytes!("../assets/systems/n64emu.png"),
+        "xbemu" => include_bytes!("../assets/systems/xbemu.png"),
+        "gbemu" => include_bytes!("../assets/systems/gbemu.png"),
+        "gbaemu" => include_bytes!("../assets/systems/gbaemu.png"),
+        "dsemu" => include_bytes!("../assets/systems/dsemu.png"),
+        "msemu" => include_bytes!("../assets/systems/msemu.png"),
+        "sgemu" => include_bytes!("../assets/systems/sgemu.png"),
+        "pcemu" => include_bytes!("../assets/systems/pcemu.png"),
+        "ngemu" => include_bytes!("../assets/systems/ngemu.png"),
+        "ngpemu" => include_bytes!("../assets/systems/ngpemu.png"),
+        "wsemu" => include_bytes!("../assets/systems/wsemu.png"),
+        "lynxemu" => include_bytes!("../assets/systems/lynxemu.png"),
+        "at00emu" => include_bytes!("../assets/systems/at00emu.png"),
+        "cvemu" => include_bytes!("../assets/systems/cvemu.png"),
+        "ivemu" => include_bytes!("../assets/systems/ivemu.png"),
+        "odemu" => include_bytes!("../assets/systems/odemu.png"),
+        "vexemu" => include_bytes!("../assets/systems/vexemu.png"),
+        _ => return None,
+    })
+}
+
 /// Complete catalog of all 20 emuforge systems.
 pub const CATALOG: &[CatalogEntry] = &[
     CatalogEntry {
@@ -586,9 +615,13 @@ pub fn current_platforms() -> &'static [&'static str] {
     {
         &["windows-arm64", "windows-x86_64"]
     }
-    #[cfg(target_os = "android")]
+    #[cfg(all(target_os = "android", target_arch = "aarch64"))]
     {
         &["android-arm64"]
+    }
+    #[cfg(all(target_os = "android", target_arch = "x86_64"))]
+    {
+        &["android-x86_64"]
     }
     #[cfg(not(any(
         all(target_os = "linux", target_arch = "x86_64"),
@@ -597,7 +630,8 @@ pub fn current_platforms() -> &'static [&'static str] {
         all(target_os = "macos", target_arch = "x86_64"),
         all(target_os = "windows", target_arch = "x86_64"),
         all(target_os = "windows", target_arch = "aarch64"),
-        target_os = "android",
+        all(target_os = "android", target_arch = "aarch64"),
+        all(target_os = "android", target_arch = "x86_64"),
     )))]
     {
         &[]
@@ -1172,5 +1206,18 @@ mod tests {
             pick_core_asset(&release, &["linux-arm64-musl"]).unwrap().file,
             "nesemu-abc1234-aarch64-linux-musl-libretro.zip"
         );
+    }
+
+    #[test]
+    fn every_catalog_system_has_a_bundled_png_icon() {
+        for entry in CATALOG {
+            let bytes = bundled_icon(entry.emulator_id)
+                .unwrap_or_else(|| panic!("missing bundled icon for {}", entry.emulator_id));
+            assert!(
+                forge_app::desktop::decode_png(bytes).is_some(),
+                "invalid PNG for {}",
+                entry.emulator_id
+            );
+        }
     }
 }

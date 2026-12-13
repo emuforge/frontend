@@ -216,6 +216,10 @@ pub struct Settings {
     pub ports: [PortConfig; 4],
     /// Post-download per-emulator channel preference (`stable` or `nightly`).
     pub core_channels: HashMap<String, Channel>,
+    /// Favorited game keys (`"<system_folder>:<canonical_name>"`) shown in the Favorites tab.
+    pub favorites: Vec<String>,
+    /// Whether Search filters only the active tab (`true`) or searches all systems (`false`, default).
+    pub search_limit_to_tab: bool,
     /// The lines that this version does not know, kept as they are.
     other: Vec<String>,
 }
@@ -239,6 +243,8 @@ impl Default for Settings {
                 PortConfig::for_port(3),
             ],
             core_channels: HashMap::new(),
+            favorites: Vec::new(),
+            search_limit_to_tab: false,
             other: Vec::new(),
         }
     }
@@ -291,6 +297,13 @@ impl Settings {
                         }
                     }
                     "fullscreen" => settings.fullscreen = value == "on",
+                    "search_limit_tab" => settings.search_limit_to_tab = value == "on",
+                    "favorite" if !value.is_empty() => {
+                        let key = value.to_owned();
+                        if !settings.favorites.contains(&key) {
+                            settings.favorites.push(key);
+                        }
+                    }
                     ONLINE => settings.online = value != "off",
                     "libretro" if !value.is_empty() => settings.libretro = Some(value.into()),
                     "port1" => settings.ports[0] = PortConfig::parse(value, 0),
@@ -345,7 +358,11 @@ impl Settings {
         text.push_str(&format!("provider = {}\n", self.provider.name()));
         text.push_str(&format!("regions = {}\n", self.regions.join(", ")));
         text.push_str(&format!("fullscreen = {}\n", on_off(self.fullscreen)));
+        text.push_str(&format!("search_limit_tab = {}\n", on_off(self.search_limit_to_tab)));
         text.push_str(&format!("{ONLINE} = {}\n", on_off(self.online)));
+        for fav in &self.favorites {
+            text.push_str(&format!("favorite = {fav}\n"));
+        }
         for (i, port) in self.ports.iter().enumerate() {
             text.push_str(&format!("port{} = {}\n", i + 1, port.text()));
         }
@@ -504,6 +521,8 @@ mod tests {
         settings.add_folder("snes", Place::Tree("content://x/tree/primary%3AGames".into()));
         settings.view = Layout::Tiles;
         settings.online = false;
+        settings.search_limit_to_tab = true;
+        settings.favorites.push("nes:metroid".into());
         settings.move_region("japan", -3);
         let mut text = settings.text();
         text.push_str("theme = dark\n");
@@ -511,6 +530,8 @@ mod tests {
         assert_eq!(again.folders, settings.folders);
         assert_eq!(again.view, Layout::Tiles);
         assert!(!again.online);
+        assert!(again.search_limit_to_tab);
+        assert_eq!(again.favorites, ["nes:metroid"]);
         assert_eq!(again.regions, ["japan", "world", "usa", "europe"]);
         assert!(again.text().contains("theme = dark\n"));
         assert_eq!(again.folders_of("snes").len(), 1);

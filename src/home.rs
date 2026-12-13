@@ -8,7 +8,9 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use forge_app::shell::{Button, Ended, Flow, Game, GameMenu, Point, View, WindowCommand};
+use forge_app::shell::{
+    Button, DisplayMetrics, Ended, Flow, Game, GameMenu, Point, View, WindowCommand,
+};
 use forge_app::standalone::Waker;
 
 use crate::SYSTEMS;
@@ -147,14 +149,18 @@ enum Hit {
     TabsBack,
     TabsOn,
     Game(usize),
+    GamePlay(usize),
     Versions,
     Version(usize),
     Key(usize, u32),
     Search,
+    SearchClose,
+    SearchLimitToggle,
     ViewCycle,
     FullscreenToggle,
     Settings,
     DetailPlay,
+    DetailFavorite,
     DetailScrape,
     DetailResearch,
     DetailEdit,
@@ -162,6 +168,7 @@ enum Hit {
     StartItem(usize),
     StartOutside,
     InfoAction(usize),
+    InfoPanel,
     InfoOutside,
     Quota(QuotaBarHit),
     Context(ContextHit),
@@ -187,10 +194,51 @@ enum StartAction {
     Quit,
 }
 
+/// What a tab at the top of the home screen filters by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TabKind {
+    Favorites,
+    All,
+    System(usize),
+}
+
+/// Compact badge code for unselected system pills when no core icon PNG is loaded yet.
+fn short_system_code(folder: &str) -> &'static str {
+    match folder {
+        "nes" => "NES",
+        "snes" => "SNES",
+        "md" => "MD",
+        "n64" => "N64",
+        "sms" => "SMS",
+        "sg1000" => "SG",
+        "gb" => "GB",
+        "gba" => "GBA",
+        "nds" => "DS",
+        "xbox" => "XBOX",
+        "pcengine" => "PCE",
+        "neogeo" => "NG",
+        "ngp" => "NGP",
+        "lynx" => "LYNX",
+        "wonderswan" => "WS",
+        "colecovision" => "CV",
+        "atari2600" => "2600",
+        "intellivision" => "INTV",
+        "odyssey2" => "O2",
+        "vectrex" => "VEX",
+        _ => "SYS",
+    }
+}
+
+/// Stable canonical key for persisting a favorited game across rescans and storage providers.
+pub fn favorite_key(system: usize, group_name: &str) -> String {
+    format!("{}:{}", SYSTEMS[system].folder, group_name.trim().to_ascii_lowercase())
+}
+
 /// Action buttons inside the Select Game Info overlay.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum InfoBtn {
     Play,
+    Favorite,
     Scrape,
     Research,
     Edit,
@@ -280,6 +328,38 @@ pub struct Home {
     pub core_phase: crate::cores::UpdatePhase,
     /// Number of saved compatibility/bug reports waiting to be filed on GitHub.
     pub pending_reports: usize,
+    /// Host display scale, safe-area insets, and primary touch mode.
+    pub display: DisplayMetrics,
+    /// Bounds of the mobile horizontal system-chip strip for swipe scrolling.
+    mobile_tab_strip: Rect,
+    /// Maximum horizontal scroll offset for the mobile system-chip strip.
+    tabs_max_scroll: f32,
+    /// Maximum row scroll offset for mobile games grid/list (for bottom-edge overscroll).
+    games_max_top: f32,
+    /// Rubber-band overscroll state for the mobile games grid/list.
+    games_over: crate::mobile::Overscroll,
+    /// Rubber-band overscroll state for the mobile system tab strip/rail.
+    tabs_over: crate::mobile::Overscroll,
+    /// Rubber-band overscroll state for the mobile detail sheet body.
+    detail_over: crate::mobile::Overscroll,
+    /// Last mobile UI unit scale `u` (for scaling rubber-band pull cap).
+    last_u: f32,
+    /// Whether the mobile system strip should auto-scroll to bring the selected tab into view.
+    tabs_follow: bool,
+    /// Physical pixels per scroll row/tile step for 1:1 finger drag scrolling.
+    scroll_step_px: f32,
+    /// Favorited game keys (`"<system_folder>:<canonical_name>"`).
+    favorites: Vec<String>,
+    /// Dirty flag read by `Front` to persist updated favorites to `settings.txt`.
+    favorites_changed: bool,
+    /// Whether initial tab selection has already landed on Favorites when present.
+    landed_favorites: bool,
+    /// Whether Search filters only the active tab (`true`) or searches all systems (`false`).
+    pub search_limit_to_tab: bool,
+    /// Vertical scroll offset inside the mobile game detail sheet's description/facts body.
+    detail_scroll: f32,
+    /// Maximum vertical scroll offset inside the mobile game detail sheet.
+    detail_max_scroll: f32,
 }
 
 impl Home {
@@ -344,7 +424,33 @@ impl Home {
             frontend_data,
             core_phase: crate::cores::UpdatePhase::Idle,
             pending_reports: 0,
+            display: DisplayMetrics { scale: 1.0, insets: [0.0; 4], touch },
+            mobile_tab_strip: Rect::new(0.0, 0.0, 0.0, 0.0),
+            tabs_max_scroll: 0.0,
+            games_max_top: 0.0,
+            games_over: crate::mobile::Overscroll::default(),
+            tabs_over: crate::mobile::Overscroll::default(),
+            detail_over: crate::mobile::Overscroll::default(),
+            last_u: 1.0,
+            tabs_follow: true,
+            scroll_step_px: 56.0,
+            favorites: Vec::new(),
+            favorites_changed: false,
+            landed_favorites: false,
+            search_limit_to_tab: false,
+            detail_scroll: 0.0,
+            detail_max_scroll: 0.0,
         }
+    }
+
+    fn has_modal(&self) -> bool {
+        self.info_overlay.is_some()
+            || self.versions.is_some()
+            || self.edit_modal.is_some()
+            || self.research_modal.is_some()
+            || self.start_menu.is_some()
+            || self.context.is_some()
+            || self.quit_confirm.is_some()
     }
 
     /// Reloads dynamic system icons after newly downloaded `forge-c` cores register.
@@ -389,6 +495,74 @@ impl Home {
         self.regroup();
     }
 
+    /// Loads persisted favorites and lands on the Favorites tab by default when non-empty.
+    pub fn set_favorites(&mut self, favorites: Vec<String>) {
+        self.favorites = favorites;
+        if !self.landed_favorites && self.favorite_count() > 0 {
+            self.tab = 0;
+            self.tabs_follow = true;
+            self.landed_favorites = true;
+        }
+        self.changed = true;
+    }
+
+    /// Current favorited game keys.
+    pub fn favorites(&self) -> &[String] {
+        &self.favorites
+    }
+
+    /// Returns `true` once after the player stars or unstars a game so `Front` persists it.
+    pub fn take_favorites_changed(&mut self) -> bool {
+        std::mem::take(&mut self.favorites_changed)
+    }
+
+    fn is_group_favorite(&self, group: &Group) -> bool {
+        let key = favorite_key(group.system, &group.plain);
+        self.favorites.iter().any(|k| k == &key)
+    }
+
+    fn favorite_count(&self) -> usize {
+        self.groups.iter().filter(|g| self.is_group_favorite(g)).count()
+    }
+
+    /// Stars or unstars the currently selected game while keeping the player on their current tab
+    /// (falling back to `All` only if they unstar the very last favorite while viewing Favorites).
+    pub fn toggle_favorite_chosen(&mut self) {
+        let Some(group) = self.chosen_group().cloned() else { return };
+        let prev_kind = self.active_tab();
+        let chosen_path = self.entry(group.chosen()).path.clone();
+        let key = favorite_key(group.system, &group.plain);
+        let added = if let Some(pos) = self.favorites.iter().position(|k| k == &key) {
+            self.favorites.remove(pos);
+            false
+        } else {
+            self.favorites.push(key);
+            true
+        };
+        self.favorites_changed = true;
+        let display = self.display_name(self.entry(group.chosen()));
+        self.say(if added {
+            format!("Added \"{display}\" to Favorites")
+        } else {
+            format!("Removed \"{display}\" from Favorites")
+        });
+        // Keep the user on the same logical tab across tab-list index shifts.
+        let tabs = self.tabs();
+        self.tab = tabs
+            .iter()
+            .position(|&t| t == prev_kind)
+            .or_else(|| tabs.iter().position(|&t| t == TabKind::All))
+            .unwrap_or(0);
+        self.tabs_follow = true;
+        let vis = self.visible();
+        let new_at = vis
+            .iter()
+            .position(|&g| self.entry(self.groups[g].chosen()).path == chosen_path)
+            .unwrap_or(0);
+        self.select(new_at.min(vis.len().saturating_sub(1)));
+        self.changed = true;
+    }
+
     /// **Lists the games in these folders** at once (`Library::rescan`).
     pub fn rescan(&mut self, folders: &[(usize, PathBuf)]) {
         let path = self.chosen_path();
@@ -396,6 +570,11 @@ impl Home {
             self.say(format!("The library: {e}"));
         }
         self.regroup_keeping(path);
+        if !self.landed_favorites && self.favorite_count() > 0 {
+            self.tab = 0;
+            self.tabs_follow = true;
+            self.landed_favorites = true;
+        }
         let count = self.visible().len();
         if self.chosen >= count {
             self.chosen = count.saturating_sub(1);
@@ -424,20 +603,61 @@ impl Home {
         all
     }
 
-    /// The system selected by the active tab, or `None` for "All".
+    /// All top-bar tabs in display order (`Favorites` first when non-empty, then `All`, then systems).
+    fn tabs(&self) -> Vec<TabKind> {
+        let mut out = Vec::new();
+        if self.favorite_count() > 0 {
+            out.push(TabKind::Favorites);
+        }
+        out.push(TabKind::All);
+        for s in self.systems() {
+            out.push(TabKind::System(s));
+        }
+        out
+    }
+
+    /// The logical kind of the currently active tab.
+    fn active_tab(&self) -> TabKind {
+        let tabs = self.tabs();
+        tabs.get(self.tab).copied().unwrap_or(TabKind::All)
+    }
+
+    /// Short display label for the active tab (used by the search scope checkbox).
+    fn active_tab_label(&self) -> &'static str {
+        match self.active_tab() {
+            TabKind::Favorites => "Favorites",
+            TabKind::All => "All",
+            TabKind::System(s) => SYSTEMS[s].label,
+        }
+    }
+
+    /// The system selected by the active tab, or `None` for "All" or "Favorites".
     fn active_tab_system(&self) -> Option<usize> {
-        let systems = self.systems();
-        self.tab.checked_sub(1).and_then(|at| systems.get(at).copied())
+        match self.active_tab() {
+            TabKind::System(s) => Some(s),
+            TabKind::Favorites | TabKind::All => None,
+        }
     }
 
     /// The games that are shown, by their places in `groups`.
     fn visible(&self) -> Vec<usize> {
-        let only = self.active_tab_system();
+        let searching = !self.search.query.trim().is_empty();
+        let tab = self.active_tab();
+        let filter_by_tab = !searching || self.search_limit_to_tab;
         let mut shown: Vec<usize> = (0..self.groups.len())
-            .filter(|&at| only.is_none_or(|s| self.groups[at].system == s))
+            .filter(|&at| {
+                if !filter_by_tab {
+                    return true;
+                }
+                match tab {
+                    TabKind::All => true,
+                    TabKind::Favorites => self.is_group_favorite(&self.groups[at]),
+                    TabKind::System(s) => self.groups[at].system == s,
+                }
+            })
             .filter(|&at| groups::matches(&self.groups[at].plain, &self.search.query))
             .collect();
-        if !self.search.query.is_empty() {
+        if searching {
             shown.sort_by_key(|&at| groups::closeness(&self.groups[at].plain, &self.search.query));
         }
         shown
@@ -703,7 +923,9 @@ impl Home {
 
     fn change_tab(&mut self, tab: usize) {
         let path = self.chosen_group().map(|g| self.entry(g.chosen()).path.clone());
-        self.tab = tab;
+        let max_tab = self.tabs().len().saturating_sub(1);
+        self.tab = tab.min(max_tab);
+        self.tabs_follow = true;
         self.top = 0.0;
         let at = path.and_then(|path| {
             self.visible().iter().position(|&g| self.entry(self.groups[g].chosen()).path == path)
@@ -900,19 +1122,30 @@ impl Home {
     }
 
     fn draw_all(&mut self, canvas: &mut Canvas<'_>) {
+        let fm = crate::mobile::FrameMetrics::compute(canvas.size(), self.display, self.touch);
+        if fm.mobile {
+            self.draw_mobile(canvas, fm);
+            return;
+        }
         let theme = self.theme;
         let c = &theme.colours;
         let size = canvas.size();
         let u = Self::unit(size);
         canvas.clear(c.background);
         self.hits.clear();
+        self.scroll_step_px = match self.layout {
+            Layout::List => 56.0 * u,
+            Layout::Tiles => 250.0 * u,
+            Layout::Showcase => 120.0 * u,
+            Layout::Compact => 36.0 * u,
+        };
         let top_bar = 62.0 * u;
         let bottom_bar = 44.0 * u;
         self.draw_tabs(canvas, Rect::new(0.0, 0.0, size.0, top_bar), u);
         let mut content = Rect::new(0.0, top_bar, size.0, size.1 - top_bar - bottom_bar);
 
         // Show the scrape progress / REG-Vault quota strip ONLY while actively scraping.
-        let active_progress = self.meta.as_ref().and_then(Meta::progress).cloned();
+        let active_progress = self.meta.as_ref().and_then(Meta::progress).filter(|p| p.active).cloned();
         if let Some(progress) = active_progress {
             let qh = 40.0 * u;
             let qbar = Rect::new(16.0 * u, content.y + 4.0 * u, size.0 - 32.0 * u, qh);
@@ -1022,6 +1255,1492 @@ impl Home {
         }
     }
 
+    /// Touch-first responsive layout for phones and small/touch screens (portrait & landscape).
+    fn draw_mobile(&mut self, canvas: &mut Canvas<'_>, fm: crate::mobile::FrameMetrics) {
+        let theme = self.theme;
+        let c = &theme.colours;
+        let size = fm.size;
+        let safe = fm.safe;
+        let u = fm.u;
+        self.last_u = u;
+        let pad = 12.0 * u;
+        canvas.clear(c.background);
+        self.hits.clear();
+
+        let view_icon = if self.layout == Layout::List { ui::GRID } else { ui::LIST };
+        let focused_bar = match self.focus {
+            FocusZone::TopBar(i) => Some(i),
+            _ => None,
+        };
+
+        // In Landscape, place menu actions & system filters in a compact left sidebar rail so
+        // 100% of vertical screen height goes to the game grid/list on the right.
+        let (content_x, content_w, mut cur_y) = if fm.portrait {
+            let header_h = 54.0 * u;
+            let header_bottom = safe.y + header_h;
+            canvas.fill(Rect::new(0.0, 0.0, size.0, header_bottom), c.panel);
+            canvas.fill(Rect::new(0.0, header_bottom - 1.0, size.0, 1.0), c.high);
+            let header = Rect::new(safe.x, safe.y, safe.w, header_h);
+            let baseline = header.y + header.h * 0.5 + 5.5 * u;
+
+            let lx = header.x + pad;
+            if let Some(name) = &self.logos.name {
+                let h = 24.0 * u;
+                canvas.image(
+                    Rect::new(lx, header.y + (header.h - h) * 0.5, h * name.shape(), h),
+                    name,
+                    1.0,
+                );
+            } else {
+                self.text.draw(
+                    canvas,
+                    (lx, baseline + 2.0 * u),
+                    "emuforge",
+                    20.0 * u,
+                    Face::Bold,
+                    c.text,
+                );
+            }
+
+            let btn_s = 42.0 * u;
+            let btn_y = header.y + (header.h - btn_s) * 0.5;
+            let mut rx = header.x + header.w - pad;
+            for (bar_idx, icon, hit, lit) in [
+                (2usize, ui::GEAR, Hit::Settings, false),
+                (1usize, view_icon, Hit::ViewCycle, false),
+                (0usize, ui::SEARCH, Hit::Search, self.search.open || !self.search.query.is_empty()),
+            ] {
+                let r = Rect::new(rx - btn_s, btn_y, btn_s, btn_s);
+                canvas.rounded(r, 12.0 * u, if lit { c.accent } else { c.raised });
+                if focused_bar == Some(bar_idx) {
+                    canvas.outline(r, 12.0 * u, 2.5 * u, c.accent);
+                }
+                let fg = if lit { c.on_accent } else { c.text };
+                self.text.draw_centred(
+                    canvas,
+                    (r.x + r.w * 0.5, r.y + r.h * 0.5 + 6.5 * u),
+                    icon,
+                    19.0 * u,
+                    Face::Icons,
+                    fg,
+                );
+                self.hits.push((r, hit));
+                rx = r.x - 8.0 * u;
+            }
+
+            let mut cy = header_bottom;
+            if !self.library.games.is_empty() {
+                let strip_h = 48.0 * u;
+                let strip = Rect::new(safe.x, cy, safe.w, strip_h);
+                self.mobile_tab_strip = strip;
+                self.draw_mobile_systems(canvas, strip, u);
+                cy += strip_h;
+            } else {
+                self.mobile_tab_strip = Rect::new(0.0, 0.0, 0.0, 0.0);
+            }
+            (safe.x, safe.w, cy)
+        } else {
+            // Landscape compact left sidebar rail (full height from top to bottom).
+            let rail_w = 68.0 * u;
+            let rail_right = safe.x + rail_w;
+            canvas.fill(Rect::new(0.0, 0.0, rail_right, size.1), c.panel);
+            canvas.fill(Rect::new(rail_right - 1.0, 0.0, 1.0, size.1), c.high);
+            self.mobile_tab_strip = Rect::new(0.0, 0.0, 0.0, 0.0);
+
+            let btn_s = 40.0 * u;
+            let bx = safe.x + (rail_w - btn_s) * 0.5;
+            let mut ry = safe.y + 8.0 * u;
+            for (bar_idx, icon, hit, lit) in [
+                (0usize, ui::SEARCH, Hit::Search, self.search.open || !self.search.query.is_empty()),
+                (1usize, view_icon, Hit::ViewCycle, false),
+                (2usize, ui::GEAR, Hit::Settings, false),
+            ] {
+                let r = Rect::new(bx, ry, btn_s, btn_s);
+                canvas.rounded(r, 11.0 * u, if lit { c.accent } else { c.raised });
+                if focused_bar == Some(bar_idx) {
+                    canvas.outline(r, 11.0 * u, 2.5 * u, c.accent);
+                }
+                let fg = if lit { c.on_accent } else { c.text };
+                self.text.draw_centred(
+                    canvas,
+                    (r.x + r.w * 0.5, r.y + r.h * 0.5 + 6.0 * u),
+                    icon,
+                    18.0 * u,
+                    Face::Icons,
+                    fg,
+                );
+                self.hits.push((r, hit));
+                ry += btn_s + 6.0 * u;
+            }
+            canvas.fill(Rect::new(safe.x + 10.0 * u, ry + 2.0 * u, rail_w - 20.0 * u, 1.0), c.high);
+            ry += 9.0 * u;
+
+            // Vertical system icon rail below the 3 action buttons.
+            if !self.library.games.is_empty() {
+                let rail_tabs = Rect::new(
+                    safe.x,
+                    ry,
+                    rail_w,
+                    (safe.y + safe.h - ry - 6.0 * u).max(40.0 * u),
+                );
+                self.draw_mobile_landscape_systems(canvas, rail_tabs, u);
+            }
+            (rail_right, (safe.x + safe.w - rail_right).max(120.0 * u), safe.y)
+        };
+
+        // Compact mobile scrape progress strip (only while actively scraping).
+        let active_progress = self.meta.as_ref().and_then(Meta::progress).filter(|p| p.active).cloned();
+        if let Some(progress) = active_progress {
+            let qh = 40.0 * u;
+            let qbar = Rect::new(content_x + pad, cur_y + 4.0 * u, content_w - pad * 2.0, qh);
+            canvas.rounded(qbar, 10.0 * u, c.panel);
+            canvas.outline(qbar, 10.0 * u, 1.0 * u, c.high);
+            let cancel_w = 72.0 * u;
+            let cancel_r = Rect::new(
+                qbar.x + qbar.w - cancel_w - 5.0 * u,
+                qbar.y + 5.0 * u,
+                cancel_w,
+                qbar.h - 10.0 * u,
+            );
+            let msg = if progress.total > 0 {
+                format!("Scraping {} ({}/{})", progress.label, progress.done, progress.total)
+            } else {
+                format!("Scraping {}...", progress.label)
+            };
+            let mfit = self.text.fit(&msg, 13.0 * u, Face::Bold, (cancel_r.x - qbar.x - 24.0 * u).max(60.0 * u));
+            self.text.draw(
+                canvas,
+                (qbar.x + 12.0 * u, qbar.y + qbar.h * 0.5 + 4.5 * u),
+                &mfit,
+                13.0 * u,
+                Face::Bold,
+                c.accent,
+            );
+            canvas.rounded(cancel_r, 8.0 * u, c.raised);
+            self.text.draw_centred(
+                canvas,
+                (cancel_r.x + cancel_r.w * 0.5, cancel_r.y + cancel_r.h * 0.5 + 4.5 * u),
+                "Cancel",
+                12.5 * u,
+                Face::Bold,
+                c.text,
+            );
+            self.hits.push((cancel_r, Hit::Quota(QuotaBarHit::CancelScrape)));
+            cur_y += qh + 8.0 * u;
+        }
+
+        // Search input bar + persistent scope checkbox when active.
+        if self.search.open || !self.search.query.is_empty() {
+            let sh = 46.0 * u;
+            let sbar = Rect::new(content_x + pad, cur_y + 4.0 * u, content_w - pad * 2.0, sh);
+            self.draw_mobile_search_bar(canvas, sbar, u);
+            cur_y += sh + 8.0 * u;
+
+            let scope_h = 34.0 * u;
+            let scope_r = Rect::new(content_x + pad, cur_y, content_w - pad * 2.0, scope_h);
+            self.draw_mobile_search_scope(canvas, scope_r, u);
+            cur_y += scope_h + 6.0 * u;
+        }
+
+        let safe_bottom = safe.y + safe.h;
+        let mut content_h = (safe_bottom - cur_y).max(60.0 * u);
+
+        // On-screen touch keyboard anchored above bottom gesture inset.
+        if self.search.keys.is_some() {
+            let kh = (4.0 * 48.0 * u + 16.0 * u).min(content_h * 0.55);
+            content_h = (content_h - kh).max(40.0 * u);
+            let keys_area = Rect::new(content_x, cur_y + content_h, content_w, kh);
+            canvas.fill(
+                Rect::new(content_x, keys_area.y, size.0 - content_x, size.1 - keys_area.y),
+                c.panel,
+            );
+            self.draw_mobile_keyboard(canvas, keys_area, u);
+        }
+
+        let content = Rect::new(content_x, cur_y, content_w, content_h);
+        if self.library.games.is_empty() {
+            self.draw_mobile_empty(canvas, content, fm);
+        } else if self.visible().is_empty() {
+            let words = format!("No game matches \"{}\"", self.search.query);
+            self.text.draw_centred(
+                canvas,
+                (content.x + content.w * 0.5, content.y + 64.0 * u),
+                &words,
+                16.0 * u,
+                Face::Regular,
+                c.dim,
+            );
+        } else if self.layout == Layout::List {
+            self.draw_mobile_list(canvas, content, u);
+        } else {
+            self.draw_mobile_tiles(canvas, content, fm);
+        }
+
+        // Floating status toast (clear of gesture pill).
+        if self.said.as_ref().is_some_and(|(_, at)| at.elapsed() >= SAID) {
+            self.said = None;
+        }
+        if let Some((said, _)) = &self.said {
+            let toast_h = 38.0 * u;
+            let max_w = (content_w - pad * 2.0).min(420.0 * u);
+            let fitted = self.text.fit(said, 13.5 * u, Face::Bold, max_w - 28.0 * u);
+            let tw = (self.text.width(&fitted, 13.5 * u, Face::Bold) + 28.0 * u).min(max_w);
+            let tr = Rect::new(
+                content_x + (content_w - tw) * 0.5,
+                safe_bottom - toast_h - 10.0 * u,
+                tw,
+                toast_h,
+            );
+            canvas.rounded(tr, 19.0 * u, c.accent);
+            self.text.draw_centred(
+                canvas,
+                (tr.x + tr.w * 0.5, tr.y + tr.h * 0.5 + 5.0 * u),
+                &fitted,
+                13.5 * u,
+                Face::Bold,
+                c.on_accent,
+            );
+        }
+
+        // Full-screen modals / bottom sheets.
+        let full = Rect::new(0.0, 0.0, size.0, size.1);
+        if self.start_menu.is_some() {
+            self.draw_start_menu(canvas, full, u);
+        }
+        if let Some(menu) = self.context.clone() {
+            let mut chits = Vec::new();
+            meta_ui::draw_context_menu(canvas, &mut self.text, theme, u, full, &menu, &mut chits);
+            for (r, h) in chits {
+                self.hits.push((r, Hit::Context(h)));
+            }
+        }
+        if self.info_overlay.is_some() {
+            self.draw_mobile_detail_sheet(canvas, fm);
+        }
+        if self.versions.is_some() {
+            self.draw_mobile_versions(canvas, fm);
+        }
+        if let Some(modal) = self.edit_modal.clone() {
+            self.hits.push((full, Hit::Edit(EditHit::Outside)));
+            let mut ehits = Vec::new();
+            meta_ui::draw_edit_modal(canvas, &mut self.text, theme, u, safe, &modal, &mut ehits);
+            for (r, h) in ehits {
+                self.hits.push((r, Hit::Edit(h)));
+            }
+        }
+        if let Some(modal) = self.research_modal.clone() {
+            self.hits.push((full, Hit::Research(ResearchHit::Outside)));
+            let mut rhits = Vec::new();
+            meta_ui::draw_research_modal(
+                canvas,
+                &mut self.text,
+                theme,
+                u,
+                safe,
+                &modal,
+                &mut rhits,
+            );
+            for (r, h) in rhits {
+                self.hits.push((r, Hit::Research(h)));
+            }
+        }
+        if let Some(yes) = self.quit_confirm {
+            self.draw_quit_confirm(canvas, full, u, yes);
+        }
+    }
+
+    fn draw_mobile_landscape_systems(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
+        self.mobile_tab_strip = area;
+        let c = &self.theme.colours;
+        let fav_col = Rgba::hex(0xd99b26);
+        let tab_kinds = self.tabs();
+        let active_idx = self.tab.min(tab_kinds.len().saturating_sub(1));
+        let btn_s = 40.0 * u;
+        let gap = 6.0 * u;
+        let step = btn_s + gap;
+        let whole = tab_kinds.len() as f32 * step - gap;
+        self.tabs_max_scroll = (whole - area.h).max(0.0);
+        if self.tabs_follow && self.tabs_max_scroll > 0.0 {
+            let start = active_idx as f32 * step;
+            if start < self.tabs_moved {
+                self.tabs_moved = start;
+            } else if start + btn_s > self.tabs_moved + area.h {
+                self.tabs_moved = start + btn_s - area.h;
+            }
+        }
+        self.tabs_moved = self.tabs_moved.clamp(0.0, self.tabs_max_scroll);
+
+        canvas.clip(area);
+        let bx = area.x + (area.w - btn_s) * 0.5;
+        let icon_s = 24.0 * u;
+        for (at, &kind) in tab_kinds.iter().enumerate() {
+            let y = area.y + at as f32 * step - (self.tabs_moved + self.tabs_over.offset);
+            let r = Rect::new(bx, y, btn_s, btn_s);
+            if r.y + r.h < area.y || r.y > area.y + area.h {
+                continue;
+            }
+            let selected = at == active_idx;
+            let bg = if selected {
+                match kind {
+                    TabKind::Favorites => fav_col,
+                    TabKind::All => c.all,
+                    TabKind::System(s) => c.system(s),
+                }
+            } else {
+                c.raised
+            };
+            canvas.rounded(r, 11.0 * u, bg);
+            let ink = if selected { Rgba::hex(0xffffff) } else { c.text };
+            match kind {
+                TabKind::Favorites => {
+                    self.text.draw_centred(
+                        canvas,
+                        (r.x + r.w * 0.5, r.y + r.h * 0.5 + 5.5 * u),
+                        ui::STAR,
+                        17.0 * u,
+                        Face::Icons,
+                        if selected { Rgba::hex(0xffffff) } else { fav_col },
+                    );
+                }
+                TabKind::All => {
+                    self.text.draw_centred(
+                        canvas,
+                        (r.x + r.w * 0.5, r.y + r.h * 0.5 + 4.5 * u),
+                        "All",
+                        12.5 * u,
+                        Face::Bold,
+                        ink,
+                    );
+                }
+                TabKind::System(s) => {
+                    if let Some(img) = self.logos.systems[s].as_ref() {
+                        canvas.image(
+                            Rect::new(
+                                r.x + (r.w - icon_s) * 0.5,
+                                r.y + (r.h - icon_s) * 0.5,
+                                icon_s,
+                                icon_s,
+                            ),
+                            img,
+                            1.0,
+                        );
+                    } else {
+                        let short = short_system_code(SYSTEMS[s].folder);
+                        self.text.draw_centred(
+                            canvas,
+                            (r.x + r.w * 0.5, r.y + r.h * 0.5 + 4.5 * u),
+                            short,
+                            11.5 * u,
+                            Face::Bold,
+                            ink,
+                        );
+                    }
+                }
+            }
+            let y0 = r.y.max(area.y);
+            let y1 = (r.y + r.h).min(area.y + area.h);
+            if y1 > y0 {
+                self.hits.push((Rect::new(area.x, y0, area.w, y1 - y0), Hit::Tab(at)));
+            }
+        }
+        canvas.unclip();
+    }
+
+    fn draw_mobile_systems(&mut self, canvas: &mut Canvas<'_>, strip: Rect, u: f32) {
+        let c = &self.theme.colours;
+        let pad = 12.0 * u;
+        let fav_col = Rgba::hex(0xd99b26);
+        let tab_kinds = self.tabs();
+        let active_idx = self.tab.min(tab_kinds.len().saturating_sub(1));
+        let fav_count = self.favorite_count();
+
+        let icon = 24.0 * u;
+        let gap = 8.0 * u;
+        let chip_h = 38.0 * u;
+        let chip_y = strip.y + (strip.h - chip_h) * 0.5;
+        let baseline = chip_y + chip_h * 0.5 + 5.0 * u;
+
+        // Build full (expanded) and compact (unselected) labels just like desktop.
+        let entries: Vec<(TabKind, String, String, bool)> = tab_kinds
+            .iter()
+            .map(|&kind| match kind {
+                TabKind::Favorites => (
+                    kind,
+                    format!("Favorites  {fav_count}"),
+                    String::new(), // Star icon alone when unselected
+                    false,
+                ),
+                TabKind::All => (kind, format!("All  {}", self.groups.len()), "All".to_owned(), false),
+                TabKind::System(s) => {
+                    let count = self.groups.iter().filter(|g| g.system == s).count();
+                    let full = format!("{}  {count}", SYSTEMS[s].label);
+                    let short = short_system_code(SYSTEMS[s].folder).to_owned();
+                    let has_img = self.logos.systems[s].is_some();
+                    (kind, full, short, has_img)
+                }
+            })
+            .collect();
+
+        let view_w = (strip.w - pad * 2.0).max(40.0 * u);
+        let chip_width = |text: &Text, at: usize, (kind, full, short, has_img): &(TabKind, String, String, bool), compact: bool| {
+            let selected = at == active_idx;
+            match kind {
+                TabKind::Favorites => {
+                    if compact && !selected {
+                        icon + 18.0 * u
+                    } else {
+                        icon + 6.0 * u + text.width(full, 13.5 * u, Face::Bold) + 22.0 * u
+                    }
+                }
+                TabKind::All => {
+                    let lbl = if compact && !selected { short.as_str() } else { full.as_str() };
+                    text.width(lbl, 13.5 * u, Face::Bold) + 24.0 * u
+                }
+                TabKind::System(_) => {
+                    if compact && !selected {
+                        if *has_img {
+                            icon + 18.0 * u
+                        } else {
+                            text.width(short, 13.0 * u, Face::Bold) + 20.0 * u
+                        }
+                    } else {
+                        text.width(full, 13.5 * u, Face::Bold)
+                            + 24.0 * u
+                            + if *has_img { icon + 6.0 * u } else { 0.0 }
+                    }
+                }
+            }
+        };
+
+        let full_total: f32 = entries
+            .iter()
+            .enumerate()
+            .map(|(at, e)| chip_width(&self.text, at, e, false) + gap)
+            .sum::<f32>()
+            - gap;
+        // Leverage icons / short codes and expand the selected tab whenever full names exceed width
+        // (matching desktop's compact-and-expand behavior).
+        let compact = full_total > view_w;
+        let widths: Vec<f32> = entries
+            .iter()
+            .enumerate()
+            .map(|(at, e)| chip_width(&self.text, at, e, compact))
+            .collect();
+        let starts: Vec<f32> =
+            widths.iter().scan(0.0, |x, w| Some(std::mem::replace(x, *x + w + gap))).collect();
+        let whole: f32 = widths.iter().map(|w| w + gap).sum::<f32>() - gap;
+        self.tabs_max_scroll = (whole - view_w).max(0.0);
+
+        if self.tabs_follow && self.tabs_max_scroll > 0.0 {
+            let start = starts[active_idx];
+            let width = widths[active_idx];
+            let margin = 28.0 * u;
+            if start < self.tabs_moved + margin {
+                self.tabs_moved = (start - margin).max(0.0);
+            } else if start + width > self.tabs_moved + view_w - margin {
+                self.tabs_moved = start + width - view_w + margin;
+            }
+        }
+        self.tabs_moved = self.tabs_moved.clamp(0.0, self.tabs_max_scroll);
+
+        let clip = Rect::new(strip.x + pad, strip.y, view_w, strip.h);
+        canvas.clip(clip);
+        for (at, ((kind, full, short, has_img), &w)) in entries.iter().zip(&widths).enumerate() {
+            let x = clip.x + starts[at] - (self.tabs_moved + self.tabs_over.offset);
+            let pill = Rect::new(x, chip_y, w, chip_h);
+            if pill.x + pill.w < clip.x || pill.x > clip.x + clip.w {
+                continue;
+            }
+            let selected = at == active_idx;
+            let bg = if selected {
+                match kind {
+                    TabKind::Favorites => fav_col,
+                    TabKind::All => c.all,
+                    TabKind::System(s) => c.system(*s),
+                }
+            } else {
+                c.raised
+            };
+            canvas.rounded(pill, 12.0 * u, bg);
+            let ink = if selected { Rgba::hex(0xffffff) } else { c.text };
+
+            match kind {
+                TabKind::Favorites => {
+                    let star_col = if selected { Rgba::hex(0xffffff) } else { fav_col };
+                    if compact && !selected {
+                        self.text.draw_centred(
+                            canvas,
+                            (pill.x + pill.w * 0.5, baseline),
+                            ui::STAR,
+                            16.5 * u,
+                            Face::Icons,
+                            star_col,
+                        );
+                    } else {
+                        let tx = pill.x + 11.0 * u;
+                        self.text.draw(canvas, (tx, baseline), ui::STAR, 16.0 * u, Face::Icons, star_col);
+                        self.text.draw(
+                            canvas,
+                            (tx + icon + 4.0 * u, baseline),
+                            full,
+                            13.5 * u,
+                            Face::Bold,
+                            ink,
+                        );
+                    }
+                }
+                TabKind::All => {
+                    let lbl = if compact && !selected { short.as_str() } else { full.as_str() };
+                    self.text.draw_centred(
+                        canvas,
+                        (pill.x + pill.w * 0.5, baseline),
+                        lbl,
+                        13.5 * u,
+                        Face::Bold,
+                        ink,
+                    );
+                }
+                TabKind::System(s) => {
+                    if compact && !selected && *has_img {
+                        if let Some(img) = self.logos.systems[*s].as_ref() {
+                            canvas.image(
+                                Rect::new(
+                                    pill.x + (pill.w - icon) * 0.5,
+                                    pill.y + (pill.h - icon) * 0.5,
+                                    icon,
+                                    icon,
+                                ),
+                                img,
+                                1.0,
+                            );
+                        }
+                    } else if compact && !selected {
+                        // Subtle colored dot accent + crisp short code when no icon PNG is loaded.
+                        self.text.draw_centred(
+                            canvas,
+                            (pill.x + pill.w * 0.5, baseline),
+                            short,
+                            13.0 * u,
+                            Face::Bold,
+                            ink,
+                        );
+                    } else {
+                        let mut tx = pill.x + 12.0 * u;
+                        if let Some(img) = self.logos.systems[*s].as_ref() {
+                            canvas.image(
+                                Rect::new(tx, pill.y + (pill.h - icon) * 0.5, icon, icon),
+                                img,
+                                1.0,
+                            );
+                            tx += icon + 6.0 * u;
+                        }
+                        self.text.draw(canvas, (tx, baseline), full, 13.5 * u, Face::Bold, ink);
+                    }
+                }
+            }
+
+            let x0 = pill.x.max(clip.x);
+            let x1 = (pill.x + pill.w).min(clip.x + clip.w);
+            if x1 > x0 {
+                self.hits.push((Rect::new(x0, strip.y, x1 - x0, strip.h), Hit::Tab(at)));
+            }
+        }
+
+        // Smooth edge fades whenever chips extend off-screen (eliminates harsh cutoffs).
+        let fade_w = 28.0 * u;
+        if self.tabs_moved > 1.0 {
+            canvas.fade_h(Rect::new(clip.x, strip.y, fade_w, strip.h), c.background, true);
+        }
+        if self.tabs_moved < self.tabs_max_scroll - 1.0 {
+            canvas.fade_h(
+                Rect::new(clip.x + clip.w - fade_w, strip.y, fade_w, strip.h),
+                c.background,
+                false,
+            );
+        }
+        canvas.unclip();
+    }
+
+    fn draw_mobile_search_scope(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
+        let c = &self.theme.colours;
+        let checked = self.search_limit_to_tab;
+        let tab_name = self.active_tab_label();
+        let label = if self.active_tab() == TabKind::All {
+            "Limit search to selected tab".to_owned()
+        } else {
+            format!("Limit search to {tab_name} only")
+        };
+        let box_s = 20.0 * u;
+        let box_y = area.y + (area.h - box_s) * 0.5;
+        let bx = area.x + 2.0 * u;
+        let box_r = Rect::new(bx, box_y, box_s, box_s);
+        canvas.rounded(box_r, 6.0 * u, if checked { c.accent } else { c.raised });
+        if !checked {
+            canvas.outline(box_r, 6.0 * u, 1.5 * u, c.high);
+        } else {
+            self.text.draw_centred(
+                canvas,
+                (box_r.x + box_r.w * 0.5, box_r.y + box_r.h * 0.5 + 4.5 * u),
+                ui::CHECK,
+                13.0 * u,
+                Face::Icons,
+                c.on_accent,
+            );
+        }
+        let baseline = area.y + area.h * 0.5 + 4.5 * u;
+        let found = self.visible().len();
+        let count = if found == 1 { "1 game".to_owned() } else { format!("{found} games") };
+        let cw = self.text.width(&count, 12.5 * u, Face::Regular);
+        let max_lw = (area.w - box_s - cw - 24.0 * u).max(80.0 * u);
+        let lfit = self.text.fit(&label, 13.0 * u, Face::Regular, max_lw);
+        self.text.draw(
+            canvas,
+            (bx + box_s + 8.0 * u, baseline),
+            &lfit,
+            13.0 * u,
+            Face::Regular,
+            if checked { c.text } else { c.dim },
+        );
+        self.text.draw(
+            canvas,
+            (area.x + area.w - cw - 2.0 * u, baseline),
+            &count,
+            12.5 * u,
+            Face::Regular,
+            c.dim,
+        );
+        self.hits.push((area, Hit::SearchLimitToggle));
+    }
+
+    fn draw_mobile_search_bar(&mut self, canvas: &mut Canvas<'_>, bar: Rect, u: f32) {
+        let c = &self.theme.colours;
+        canvas.rounded(bar, 12.0 * u, c.raised);
+        if self.search.open {
+            canvas.outline(bar, 12.0 * u, 2.0 * u, c.accent);
+        }
+        let baseline = bar.y + bar.h * 0.5 + 5.5 * u;
+        let mut x = bar.x + 14.0 * u;
+        x += self.text.draw(canvas, (x, baseline), ui::SEARCH, 17.0 * u, Face::Icons, c.dim)
+            + 8.0 * u;
+        let close_w = 40.0 * u;
+        let close_r = Rect::new(bar.x + bar.w - close_w - 4.0 * u, bar.y + 3.0 * u, close_w, bar.h - 6.0 * u);
+        let max_q = (close_r.x - x - 12.0 * u).max(40.0 * u);
+        if self.search.query.is_empty() {
+            self.text.draw(canvas, (x, baseline), "Search games...", 15.0 * u, Face::Regular, c.dim);
+        } else {
+            let q = self.text.fit(&self.search.query, 15.5 * u, Face::Regular, max_q);
+            let qw = self.text.draw(canvas, (x, baseline), &q, 15.5 * u, Face::Regular, c.text);
+            if self.search.open {
+                canvas.fill(
+                    Rect::new(x + qw + 2.0 * u, bar.y + 10.0 * u, 2.0 * u, bar.h - 20.0 * u),
+                    c.accent,
+                );
+            }
+        }
+        self.hits.push((Rect::new(bar.x, bar.y, close_r.x - bar.x, bar.h), Hit::Search));
+        canvas.rounded(close_r, 9.0 * u, c.panel);
+        self.text.draw_centred(
+            canvas,
+            (close_r.x + close_r.w * 0.5, close_r.y + close_r.h * 0.5 + 5.5 * u),
+            ui::CLOSE,
+            15.0 * u,
+            Face::Icons,
+            c.text,
+        );
+        self.hits.push((close_r, Hit::SearchClose));
+    }
+
+    fn draw_mobile_keyboard(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
+        let c = &self.theme.colours;
+        let pad = 6.0 * u;
+        let rows = keyboard();
+        let row_h = ((area.h - pad * 2.0) / rows.len() as f32).min(48.0 * u);
+        let inner_w = (area.w - pad * 2.0).min(720.0 * u);
+        let left = area.x + (area.w - inner_w) * 0.5;
+        let unit = inner_w / 13.0;
+        let gap = 4.0 * u;
+        for (row, keys) in rows.iter().enumerate() {
+            let y = area.y + pad + row as f32 * row_h;
+            let mut start = 0;
+            for &(key, span) in keys {
+                let x = left + start as f32 * unit + gap * 0.5;
+                let place = Rect::new(x, y + gap * 0.5, span as f32 * unit - gap, row_h - gap);
+                let is_done = key == Key::Done;
+                canvas.rounded(place, 8.0 * u, if is_done { c.accent } else { c.raised });
+                let label = match key {
+                    Key::Char(ch) => ch.to_string(),
+                    Key::Space => "Space".into(),
+                    Key::Delete => "Del".into(),
+                    Key::Done => "Done".into(),
+                };
+                let fg = if is_done { c.on_accent } else { c.text };
+                self.text.draw_centred(
+                    canvas,
+                    (place.x + place.w * 0.5, place.y + place.h * 0.5 + 6.0 * u),
+                    &label,
+                    16.0 * u,
+                    Face::Bold,
+                    fg,
+                );
+                self.hits.push((place, Hit::Key(row, start)));
+                start += span;
+            }
+        }
+    }
+
+    fn draw_mobile_empty(&mut self, canvas: &mut Canvas<'_>, area: Rect, fm: crate::mobile::FrameMetrics) {
+        let c = &self.theme.colours;
+        let u = fm.u;
+        let pad = 16.0 * u;
+        let card_w = (area.w - pad * 2.0).min(460.0 * u);
+        let stacked = fm.portrait || card_w < 380.0 * u;
+        let card_h = if stacked { 320.0 * u } else { 250.0 * u };
+        let card = Rect::new(
+            area.x + (area.w - card_w) * 0.5,
+            area.y + ((area.h - card_h) * 0.42).max(12.0 * u),
+            card_w,
+            card_h.min(area.h - 24.0 * u),
+        );
+        canvas.rounded(card, 18.0 * u, c.panel);
+        canvas.outline(card, 18.0 * u, 1.5 * u, c.high);
+        let cx = card.x + card.w * 0.5;
+        let mut y = card.y + 48.0 * u;
+        self.text.draw_centred(canvas, (cx, y), ui::FOLDER_OPEN, 36.0 * u, Face::Icons, c.accent);
+        y += 38.0 * u;
+        self.text.draw_centred(canvas, (cx, y), "Welcome to emuforge", 22.0 * u, Face::Bold, c.text);
+        y += 26.0 * u;
+        for line in self.text.wrap(
+            "Choose your ROMs folder to scan your games automatically by console subfolder.",
+            14.0 * u,
+            Face::Regular,
+            card.w - 36.0 * u,
+            2,
+        ) {
+            self.text.draw_centred(canvas, (cx, y), &line, 14.0 * u, Face::Regular, c.dim);
+            y += 20.0 * u;
+        }
+        y += 14.0 * u;
+        let btn_h = 48.0 * u;
+        if stacked {
+            let bw = card.w - 36.0 * u;
+            let bx = card.x + 18.0 * u;
+            let add_r = Rect::new(bx, y, bw, btn_h);
+            canvas.rounded(add_r, 12.0 * u, c.accent);
+            self.text.draw_centred(
+                canvas,
+                (add_r.x + add_r.w * 0.5, add_r.y + add_r.h * 0.5 + 5.5 * u),
+                "+ Add ROM Folder",
+                15.5 * u,
+                Face::Bold,
+                c.on_accent,
+            );
+            self.hits.push((add_r, Hit::EmptyAddFolder));
+
+            let set_r = Rect::new(bx, y + btn_h + 10.0 * u, bw, btn_h);
+            canvas.rounded(set_r, 12.0 * u, c.raised);
+            self.text.draw_centred(
+                canvas,
+                (set_r.x + set_r.w * 0.5, set_r.y + set_r.h * 0.5 + 5.5 * u),
+                "Open Settings",
+                15.0 * u,
+                Face::Bold,
+                c.text,
+            );
+            self.hits.push((set_r, Hit::Settings));
+        } else {
+            let gap = 12.0 * u;
+            let bw = (card.w - 36.0 * u - gap) * 0.5;
+            let add_r = Rect::new(card.x + 18.0 * u, y, bw, btn_h);
+            canvas.rounded(add_r, 12.0 * u, c.accent);
+            self.text.draw_centred(
+                canvas,
+                (add_r.x + add_r.w * 0.5, add_r.y + add_r.h * 0.5 + 5.5 * u),
+                "+ Add ROM Folder",
+                15.0 * u,
+                Face::Bold,
+                c.on_accent,
+            );
+            self.hits.push((add_r, Hit::EmptyAddFolder));
+
+            let set_r = Rect::new(add_r.x + bw + gap, y, bw, btn_h);
+            canvas.rounded(set_r, 12.0 * u, c.raised);
+            self.text.draw_centred(
+                canvas,
+                (set_r.x + set_r.w * 0.5, set_r.y + set_r.h * 0.5 + 5.5 * u),
+                "Settings",
+                15.0 * u,
+                Face::Bold,
+                c.text,
+            );
+            self.hits.push((set_r, Hit::Settings));
+        }
+    }
+
+    fn draw_mobile_tiles(&mut self, canvas: &mut Canvas<'_>, area: Rect, fm: crate::mobile::FrameMetrics) {
+        let c = &self.theme.colours;
+        let u = fm.u;
+        let visible = self.visible();
+        let cols = fm.grid_columns().max(1);
+        let pad = 12.0 * u;
+        let gap = 12.0 * u;
+        let tile_w = ((area.w - pad * 2.0 - (cols as f32 - 1.0) * gap) / cols as f32).max(96.0 * u);
+        let art_h = (tile_w * 1.15).round();
+        let label_h = 44.0 * u;
+        let step_y = art_h + label_h + gap;
+        self.scroll_step_px = step_y;
+
+        let total_rows = visible.len().div_ceil(cols);
+        let rows_fit = ((area.h - pad) / step_y).max(1.0);
+        self.seen = (rows_fit.ceil() as usize, cols);
+        let max_top = (total_rows as f32 - rows_fit).max(0.0);
+        self.games_max_top = max_top;
+        self.top = self.top.clamp(0.0, max_top);
+
+        canvas.clip(area);
+        let first_row = self.top.floor() as usize;
+        let offset_y = (self.top - first_row as f32) * step_y + self.games_over.offset;
+        let last_row = (first_row + rows_fit.ceil() as usize + 1).min(total_rows);
+
+        for row in first_row..last_row {
+            let y = area.y + pad + (row - first_row) as f32 * step_y - offset_y;
+            for col in 0..cols {
+                let line = row * cols + col;
+                let Some(&group_at) = visible.get(line) else { break };
+                let group = &self.groups[group_at];
+                let system = group.system;
+                let is_fav = self.is_group_favorite(group);
+                let game = self.entry(group.chosen()).clone();
+                let x = area.x + pad + col as f32 * (tile_w + gap);
+                let tile = Rect::new(x, y, tile_w, art_h + label_h);
+                let art = Rect::new(x, y, tile_w, art_h);
+                self.draw_mobile_art(canvas, art, &game, u);
+                if line == self.chosen && self.focus == FocusZone::Games {
+                    canvas.outline(art, self.theme.cards.radius * u, 2.5 * u, c.accent);
+                }
+
+                // System badge in top-left corner when showing multiple systems (All, Favorites, or global search).
+                let show_sys_badge = matches!(self.active_tab(), TabKind::All | TabKind::Favorites)
+                    || (!self.search.query.trim().is_empty() && !self.search_limit_to_tab);
+                if show_sys_badge {
+                    let sys_lbl = SYSTEMS[system].label;
+                    let bw = self.text.width(sys_lbl, 10.5 * u, Face::Bold) + 12.0 * u;
+                    let badge = Rect::new(art.x + 6.0 * u, art.y + 6.0 * u, bw, 20.0 * u);
+                    canvas.rounded(badge, 6.0 * u, c.system(system).alpha(230));
+                    self.text.draw_centred(
+                        canvas,
+                        (badge.x + badge.w * 0.5, badge.y + badge.h * 0.5 + 3.5 * u),
+                        sys_lbl,
+                        10.5 * u,
+                        Face::Bold,
+                        Rgba::hex(0xffffff),
+                    );
+                }
+                if is_fav {
+                    let bs = 22.0 * u;
+                    let star_r = Rect::new(art.x + art.w - bs - 6.0 * u, art.y + 6.0 * u, bs, bs);
+                    canvas.rounded(star_r, bs * 0.5, Rgba(15, 19, 27, 210));
+                    self.text.draw_centred(
+                        canvas,
+                        (star_r.x + star_r.w * 0.5, star_r.y + star_r.h * 0.5 + 4.5 * u),
+                        ui::STAR,
+                        13.0 * u,
+                        Face::Icons,
+                        Rgba::hex(0xf5b942),
+                    );
+                }
+
+                let name = self.display_name(&game);
+                let lines = self.text.wrap(&name, 13.0 * u, Face::Bold, tile_w - 4.0 * u, 2);
+                let mut ty = art.y + art.h + 18.0 * u;
+                for l in lines {
+                    self.text.draw(canvas, (x + 2.0 * u, ty), &l, 13.0 * u, Face::Bold, c.text);
+                    ty += 16.0 * u;
+                }
+                let hit_r = Rect::new(
+                    tile.x,
+                    tile.y.max(area.y),
+                    tile.w,
+                    (tile.y + tile.h).min(area.y + area.h) - tile.y.max(area.y),
+                );
+                if hit_r.h > 4.0 {
+                    self.hits.push((hit_r, Hit::Game(line)));
+                }
+            }
+        }
+        canvas.unclip();
+    }
+
+    fn draw_mobile_list(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
+        let c = &self.theme.colours;
+        let visible = self.visible();
+        let pad = 12.0 * u;
+        let gap = 8.0 * u;
+        let row_h = 72.0 * u;
+        let step = row_h + gap;
+        self.scroll_step_px = step;
+
+        let rows_fit = ((area.h - pad) / step).max(1.0);
+        self.seen = (rows_fit.ceil() as usize, 1);
+        let max_top = (visible.len() as f32 - rows_fit).max(0.0);
+        self.games_max_top = max_top;
+        self.top = self.top.clamp(0.0, max_top);
+
+        canvas.clip(area);
+        let first = self.top.floor() as usize;
+        let offset = (self.top - first as f32) * step + self.games_over.offset;
+        let last = (first + rows_fit.ceil() as usize + 1).min(visible.len());
+
+        for (line, &group_at) in visible.iter().enumerate().take(last).skip(first) {
+            let group = &self.groups[group_at];
+            let is_fav = self.is_group_favorite(group);
+            let game = self.entry(group.chosen()).clone();
+            let under_raw = self.under(group);
+            let y = area.y + pad + (line - first) as f32 * step - offset;
+            let card = Rect::new(area.x + pad, y, area.w - pad * 2.0, row_h);
+            let selected = line == self.chosen;
+            canvas.rounded(card, 12.0 * u, if selected { c.raised } else { c.panel });
+            if selected {
+                canvas.outline(card, 12.0 * u, 1.5 * u, c.accent.alpha(160));
+            }
+
+            // Cover thumbnail on left.
+            let thumb_s = 54.0 * u;
+            let thumb = Rect::new(card.x + 9.0 * u, card.y + (card.h - thumb_s) * 0.5, thumb_s, thumb_s);
+            self.draw_mobile_art(canvas, thumb, &game, u * 0.7);
+
+            // Quick-play circular button on right.
+            let play_s = 42.0 * u;
+            let play_r = Rect::new(
+                card.x + card.w - play_s - 12.0 * u,
+                card.y + (card.h - play_s) * 0.5,
+                play_s,
+                play_s,
+            );
+            canvas.rounded(play_r, play_s * 0.5, c.accent.alpha(42));
+            self.text.draw_centred(
+                canvas,
+                (play_r.x + play_r.w * 0.5 + 1.0 * u, play_r.y + play_r.h * 0.5 + 6.0 * u),
+                ui::PLAY,
+                17.0 * u,
+                Face::Icons,
+                c.accent,
+            );
+
+            // Title & subtitle in center.
+            let mut tx = thumb.x + thumb.w + 12.0 * u;
+            let mut tw = (play_r.x - tx - 10.0 * u).max(60.0 * u);
+            if is_fav {
+                self.text.draw(canvas, (tx, card.y + 30.0 * u), ui::STAR, 14.5 * u, Face::Icons, Rgba::hex(0xf5b942));
+                tx += 19.0 * u;
+                tw = (tw - 19.0 * u).max(40.0 * u);
+            }
+            let title = self.text.fit(&self.display_name(&game), 15.0 * u, Face::Bold, tw);
+            self.text.draw(canvas, (tx, card.y + 30.0 * u), &title, 15.0 * u, Face::Bold, c.text);
+            let under_x = thumb.x + thumb.w + 12.0 * u;
+            let under_w = (play_r.x - under_x - 10.0 * u).max(60.0 * u);
+            let under = self.text.fit(&under_raw, 12.5 * u, Face::Regular, under_w);
+            self.text.draw(canvas, (under_x, card.y + 52.0 * u), &under, 12.5 * u, Face::Regular, c.dim);
+
+            let y0 = card.y.max(area.y);
+            let y1 = (card.y + card.h).min(area.y + area.h);
+            if y1 > y0 {
+                self.hits.push((Rect::new(card.x, y0, play_r.x - card.x, y1 - y0), Hit::Game(line)));
+                self.hits.push((Rect::new(play_r.x, y0, card.x + card.w - play_r.x, y1 - y0), Hit::GamePlay(line)));
+            }
+        }
+        canvas.unclip();
+    }
+
+    /// Draws a mobile cover card: real box art when scraped, or a clean icon-only console card
+    /// (without redundant title text inside the box, since the title is shown outside on mobile).
+    fn draw_mobile_art(&mut self, canvas: &mut Canvas<'_>, card: Rect, game: &Entry, u: f32) {
+        let theme = self.theme;
+        let c = &theme.colours;
+        let cards = theme.cards;
+        let (facts, picture) = self.facts_of(game);
+        let stage = facts.as_ref().and_then(|f| f.stage.as_ref().map(|(s, _)| *s));
+        if let Some(image) = picture {
+            cards::picture(canvas, card, &image, theme, u);
+            if let Some(stage) = stage {
+                cards::stage(canvas, &mut self.text, card, stage, theme, u);
+            }
+            return;
+        }
+        let colour = c.system(game.system);
+        canvas.rounded(card, cards.radius * u, colour.alpha(cards.tint));
+        let band = (cards.band * u).clamp(3.0, 6.0 * u);
+        canvas.rounded(Rect::new(card.x, card.y, card.w, band), band / 2.0, colour);
+        if let Some(image) = &self.logos.systems[game.system] {
+            let side = (card.w.min(card.h) * 0.48).clamp(24.0 * u, 68.0 * u);
+            let place = Rect::new(
+                card.x + (card.w - side) * 0.5,
+                card.y + (card.h - side) * 0.5,
+                side,
+                side,
+            );
+            canvas.image(place, image, 1.0);
+        } else {
+            let short = short_system_code(SYSTEMS[game.system].folder);
+            self.text.draw_centred(
+                canvas,
+                (card.x + card.w * 0.5, card.y + card.h * 0.5 + 5.0 * u),
+                short,
+                (card.w * 0.22).clamp(11.0 * u, 18.0 * u),
+                Face::Bold,
+                c.text,
+            );
+        }
+        if let Some(stage) = stage
+            && card.w >= 90.0 * u
+        {
+            cards::stage(canvas, &mut self.text, card, stage, theme, u);
+        }
+    }
+
+    /// Draws the scrollable metadata facts + full description + source credit inside `body`.
+    fn draw_mobile_detail_body(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        body: Rect,
+        facts: Option<&meta::Facts>,
+        u: f32,
+    ) {
+        let c = &self.theme.colours;
+        let Some(facts) = facts else {
+            self.detail_max_scroll = 0.0;
+            self.detail_scroll = 0.0;
+            return;
+        };
+        let meta_lines = cards::lines(facts, false);
+        let desc = facts
+            .description
+            .as_ref()
+            .map(|d| d.value.trim())
+            .filter(|s| !s.is_empty());
+        let credit = cards::credit(facts);
+        if meta_lines.is_empty() && desc.is_none() {
+            self.detail_max_scroll = 0.0;
+            self.detail_scroll = 0.0;
+            return;
+        }
+
+        // Subtle top divider separating header from scrollable info body.
+        canvas.fill(Rect::new(body.x, body.y, body.w, 1.0 * u), c.high.alpha(110));
+        let inner = Rect::new(body.x, body.y + 8.0 * u, body.w, (body.h - 8.0 * u).max(1.0));
+        let bar_space = 10.0 * u;
+        let text_w = (inner.w - bar_space).max(80.0 * u);
+
+        // Pre-wrap description lines so we know exact total content height before clipping/clamping.
+        let meta_size = 13.0 * u;
+        let meta_h = 20.0 * u;
+        let desc_size = 14.0 * u;
+        let desc_h = 20.5 * u;
+        let credit_size = 12.0 * u;
+
+        let wrapped_desc: Vec<String> = desc
+            .map(|d| self.text.wrap(d, desc_size, Face::Regular, text_w, 120))
+            .unwrap_or_default();
+
+        let mut total_h = 4.0 * u;
+        if !meta_lines.is_empty() {
+            total_h += meta_lines.len() as f32 * meta_h + 8.0 * u;
+        }
+        if !wrapped_desc.is_empty() {
+            total_h += wrapped_desc.len() as f32 * desc_h + 8.0 * u;
+        }
+        if credit.is_some() {
+            total_h += 22.0 * u;
+        }
+        total_h += 8.0 * u;
+
+        self.detail_max_scroll = (total_h - inner.h).max(0.0);
+        self.detail_scroll = self.detail_scroll.clamp(0.0, self.detail_max_scroll);
+
+        canvas.clip(inner);
+        let mut y = inner.y + 16.0 * u - (self.detail_scroll + self.detail_over.offset);
+        for (k, v) in &meta_lines {
+            let key_txt = format!("{k}: ");
+            let kw = self.text.draw(canvas, (inner.x, y), &key_txt, meta_size, Face::Bold, c.dim);
+            let vfit = self.text.fit(v, meta_size, Face::Regular, (text_w - kw).max(40.0 * u));
+            self.text.draw(canvas, (inner.x + kw, y), &vfit, meta_size, Face::Regular, c.text);
+            y += meta_h;
+        }
+        if !meta_lines.is_empty() && !wrapped_desc.is_empty() {
+            y += 6.0 * u;
+        }
+        for line in &wrapped_desc {
+            if y >= inner.y - desc_h && y <= inner.y + inner.h + desc_h {
+                self.text.draw(canvas, (inner.x, y), line, desc_size, Face::Regular, c.text);
+            }
+            y += desc_h;
+        }
+        if let Some(cred) = credit {
+            y += 6.0 * u;
+            let cfit = self.text.fit(&cred, credit_size, Face::Regular, text_w);
+            self.text.draw(canvas, (inner.x, y), &cfit, credit_size, Face::Regular, c.dim);
+        }
+
+        // Draw a visible scrollbar indicator whenever the body overflows.
+        if self.detail_max_scroll > 1.0 {
+            let track_x = inner.x + inner.w - 4.0 * u;
+            let track_h = inner.h;
+            let thumb_h = ((inner.h / total_h) * track_h).clamp(24.0 * u, track_h * 0.85);
+            let frac = self.detail_scroll / self.detail_max_scroll;
+            let thumb_y = inner.y + frac * (track_h - thumb_h);
+            canvas.rounded(Rect::new(track_x, inner.y, 3.5 * u, track_h), 2.0 * u, c.raised);
+            canvas.rounded(Rect::new(track_x, thumb_y, 3.5 * u, thumb_h), 2.0 * u, c.dim);
+        }
+        canvas.unclip();
+    }
+
+    fn draw_mobile_detail_sheet(&mut self, canvas: &mut Canvas<'_>, fm: crate::mobile::FrameMetrics) {
+        let c = &self.theme.colours;
+        let u = fm.u;
+        let Some(group) = self.chosen_group().cloned() else {
+            self.info_overlay = None;
+            return;
+        };
+        let game = self.entry(group.chosen()).clone();
+        let display = self.display_name(&game);
+        let (facts, _) = self.facts_of(&game);
+        let full = Rect::new(0.0, 0.0, fm.size.0, fm.size.1);
+        canvas.fill(full, c.shade);
+        self.hits.push((full, Hit::InfoOutside));
+
+        let safe = fm.safe;
+        let pad = 16.0 * u;
+        let btns = self.info_overlay_buttons();
+        // Filter out Play, Favorite (shown as dedicated Star button in header), and Close (X button).
+        let secondary: Vec<(usize, &str, &str)> = btns
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, _, b))| !matches!(b, InfoBtn::Play | InfoBtn::Favorite | InfoBtn::Close))
+            .map(|(i, (ic, lb, _))| (i, *ic, *lb))
+            .collect();
+        let play_idx = btns.iter().position(|(_, _, b)| *b == InfoBtn::Play).unwrap_or(0);
+        let is_fav = self.is_group_favorite(&group);
+        let fav_col = Rgba::hex(0xf5b942);
+
+        if fm.portrait {
+            // Bottom sheet anchored cleanly above gesture inset; grow when description/facts exist
+            // so the user has comfortable space to read and scroll long descriptions.
+            let has_body = facts.as_ref().is_some_and(|f| {
+                f.description.as_ref().is_some_and(|d| !d.value.trim().is_empty())
+                    || !cards::lines(f, false).is_empty()
+            });
+            let target_h = if has_body {
+                (safe.h * 0.72).clamp(430.0 * u, 560.0 * u)
+            } else {
+                318.0 * u
+            };
+            let sheet_h = target_h.min(safe.h - 24.0 * u);
+            let sheet_y = safe.y + safe.h - sheet_h;
+            // Extend background fill cleanly to bottom edge of screen.
+            let bg_rect = Rect::new(0.0, sheet_y, fm.size.0, fm.size.1 - sheet_y);
+            canvas.rounded(bg_rect, 22.0 * u, c.panel);
+            canvas.fill(Rect::new(0.0, sheet_y + 22.0 * u, fm.size.0, fm.size.1 - sheet_y - 22.0 * u), c.panel);
+            self.hits.push((bg_rect, Hit::InfoPanel));
+
+            // Drag handle pill.
+            canvas.rounded(
+                Rect::new((fm.size.0 - 40.0 * u) * 0.5, sheet_y + 8.0 * u, 40.0 * u, 4.0 * u),
+                2.0 * u,
+                c.high,
+            );
+
+            // Top-right Close and Favorite Star buttons.
+            let close_s = 38.0 * u;
+            let close_r = Rect::new(safe.x + safe.w - pad - close_s, sheet_y + 14.0 * u, close_s, close_s);
+            canvas.rounded(close_r, close_s * 0.5, c.raised);
+            self.text.draw_centred(
+                canvas,
+                (close_r.x + close_r.w * 0.5, close_r.y + close_r.h * 0.5 + 5.5 * u),
+                ui::CLOSE,
+                15.0 * u,
+                Face::Icons,
+                c.text,
+            );
+            self.hits.push((close_r, Hit::InfoOutside));
+
+            let fav_r = Rect::new(close_r.x - close_s - 8.0 * u, close_r.y, close_s, close_s);
+            canvas.rounded(fav_r, close_s * 0.5, if is_fav { fav_col.alpha(48) } else { c.raised });
+            if is_fav {
+                canvas.outline(fav_r, close_s * 0.5, 1.5 * u, fav_col);
+            }
+            self.text.draw_centred(
+                canvas,
+                (fav_r.x + fav_r.w * 0.5, fav_r.y + fav_r.h * 0.5 + 5.5 * u),
+                ui::STAR,
+                17.0 * u,
+                Face::Icons,
+                if is_fav { fav_col } else { c.dim },
+            );
+            self.hits.push((fav_r, Hit::DetailFavorite));
+
+            // Top row: cover art + system badge + title + file info.
+            let top_y = sheet_y + 26.0 * u;
+            let art_w = 104.0 * u;
+            let art_h = 132.0 * u;
+            let art = Rect::new(safe.x + pad, top_y, art_w, art_h);
+            self.draw_mobile_art(canvas, art, &game, u * 0.85);
+
+            let ix = art.x + art.w + 14.0 * u;
+            let iw = (fav_r.x - ix - 8.0 * u).max(100.0 * u);
+            let sys = &SYSTEMS[game.system];
+            let pw = self.text.width(sys.label, 12.0 * u, Face::Bold) + 16.0 * u;
+            let pill = Rect::new(ix, top_y, pw, 22.0 * u);
+            canvas.rounded(pill, 7.0 * u, c.system(game.system));
+            self.text.draw_centred(
+                canvas,
+                (pill.x + pill.w * 0.5, pill.y + pill.h * 0.5 + 4.0 * u),
+                sys.label,
+                12.0 * u,
+                Face::Bold,
+                Rgba::hex(0xffffff),
+            );
+
+            let mut ty = pill.y + pill.h + 24.0 * u;
+            for line in self.text.wrap(&display, 18.0 * u, Face::Bold, iw, 2) {
+                self.text.draw(canvas, (ix, ty), &line, 18.0 * u, Face::Bold, c.text);
+                ty += 22.0 * u;
+            }
+            let file = game.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            let file_fit = self.text.fit(
+                &format!("{file} ({})", bytes(game.size)),
+                12.5 * u,
+                Face::Regular,
+                safe.x + safe.w - pad - ix,
+            );
+            self.text.draw(canvas, (ix, ty + 4.0 * u), &file_fit, 12.5 * u, Face::Regular, c.dim);
+
+            // Scrollable facts + full description between art row and fixed action buttons.
+            let desc_y = top_y + art_h + 14.0 * u;
+            let sec_h = 44.0 * u;
+            let play_h = 50.0 * u;
+            let sec_y = safe.y + safe.h - pad - sec_h;
+            let play_y = sec_y - 10.0 * u - play_h;
+            if play_y > desc_y + 20.0 * u {
+                let body = Rect::new(safe.x + pad, desc_y, safe.w - pad * 2.0, play_y - desc_y - 10.0 * u);
+                self.draw_mobile_detail_body(canvas, body, facts.as_ref(), u);
+            } else {
+                self.detail_max_scroll = 0.0;
+                self.detail_scroll = 0.0;
+            }
+
+            // Full-width Play primary button.
+            let focused_btn = self.info_overlay.unwrap_or(0);
+            let play_r = Rect::new(safe.x + pad, play_y, safe.w - pad * 2.0, play_h);
+            canvas.rounded(play_r, 14.0 * u, c.accent);
+            if focused_btn == play_idx {
+                canvas.outline(play_r, 14.0 * u, 2.5 * u, Rgba::hex(0xffffff));
+            }
+            self.text.draw_centred(
+                canvas,
+                (play_r.x + play_r.w * 0.5, play_r.y + play_r.h * 0.5 + 6.0 * u),
+                "Play Game",
+                16.5 * u,
+                Face::Bold,
+                c.on_accent,
+            );
+            self.hits.push((play_r, Hit::InfoAction(play_idx)));
+
+            // Secondary action row.
+            if !secondary.is_empty() {
+                let gap = 8.0 * u;
+                let bw = (safe.w - pad * 2.0 - gap * (secondary.len() as f32 - 1.0))
+                    / secondary.len() as f32;
+                for (col, (btn_idx, icon, label)) in secondary.iter().enumerate() {
+                    let r = Rect::new(safe.x + pad + col as f32 * (bw + gap), sec_y, bw, sec_h);
+                    canvas.rounded(r, 11.0 * u, c.raised);
+                    if focused_btn == *btn_idx {
+                        canvas.outline(r, 11.0 * u, 2.5 * u, c.accent);
+                    }
+                    let text_fit = self.text.fit(label, 12.5 * u, Face::Bold, bw - 12.0 * u);
+                    if bw > 82.0 * u {
+                        self.text.draw_centred(
+                            canvas,
+                            (r.x + r.w * 0.5, r.y + r.h * 0.5 + 4.5 * u),
+                            &text_fit,
+                            12.5 * u,
+                            Face::Bold,
+                            c.text,
+                        );
+                    } else {
+                        self.text.draw_centred(
+                            canvas,
+                            (r.x + r.w * 0.5, r.y + r.h * 0.5 + 5.5 * u),
+                            icon,
+                            16.0 * u,
+                            Face::Icons,
+                            c.text,
+                        );
+                    }
+                    self.hits.push((r, Hit::InfoAction(*btn_idx)));
+                }
+            }
+        } else {
+            // Landscape centered modal card inside safe area.
+            let w = (safe.w - 32.0 * u).min(640.0 * u);
+            let h = (safe.h - 20.0 * u).min(340.0 * u);
+            let panel = Rect::new(safe.x + (safe.w - w) * 0.5, safe.y + (safe.h - h) * 0.5, w, h);
+            canvas.rounded(panel, 18.0 * u, c.panel);
+            canvas.outline(panel, 18.0 * u, 1.5 * u, c.high);
+            self.hits.push((panel, Hit::InfoPanel));
+
+            let close_s = 36.0 * u;
+            let close_r = Rect::new(panel.x + panel.w - pad - close_s, panel.y + 12.0 * u, close_s, close_s);
+            canvas.rounded(close_r, close_s * 0.5, c.raised);
+            self.text.draw_centred(
+                canvas,
+                (close_r.x + close_r.w * 0.5, close_r.y + close_r.h * 0.5 + 5.5 * u),
+                ui::CLOSE,
+                15.0 * u,
+                Face::Icons,
+                c.text,
+            );
+            self.hits.push((close_r, Hit::InfoOutside));
+
+            let fav_r = Rect::new(close_r.x - close_s - 8.0 * u, close_r.y, close_s, close_s);
+            canvas.rounded(fav_r, close_s * 0.5, if is_fav { fav_col.alpha(48) } else { c.raised });
+            if is_fav {
+                canvas.outline(fav_r, close_s * 0.5, 1.5 * u, fav_col);
+            }
+            self.text.draw_centred(
+                canvas,
+                (fav_r.x + fav_r.w * 0.5, fav_r.y + fav_r.h * 0.5 + 5.5 * u),
+                ui::STAR,
+                16.0 * u,
+                Face::Icons,
+                if is_fav { fav_col } else { c.dim },
+            );
+            self.hits.push((fav_r, Hit::DetailFavorite));
+
+            let art_w = (w * 0.30).min(180.0 * u);
+            let art = Rect::new(panel.x + pad, panel.y + pad, art_w, h - pad * 2.0);
+            self.draw_mobile_art(canvas, art, &game, u * 0.9);
+
+            let ix = art.x + art.w + 16.0 * u;
+            let iw = (panel.x + panel.w - pad - ix).max(160.0 * u);
+            let sys = &SYSTEMS[game.system];
+            let pw = self.text.width(sys.name, 12.0 * u, Face::Bold) + 16.0 * u;
+            let pill = Rect::new(ix, panel.y + pad, pw.min(fav_r.x - ix - 8.0 * u), 22.0 * u);
+            canvas.rounded(pill, 7.0 * u, c.system(game.system));
+            let sfit = self.text.fit(sys.name, 12.0 * u, Face::Bold, pill.w - 10.0 * u);
+            self.text.draw_centred(
+                canvas,
+                (pill.x + pill.w * 0.5, pill.y + pill.h * 0.5 + 4.0 * u),
+                &sfit,
+                12.0 * u,
+                Face::Bold,
+                Rgba::hex(0xffffff),
+            );
+
+            let mut ty = pill.y + pill.h + 24.0 * u;
+            for line in self.text.wrap(&display, 19.0 * u, Face::Bold, iw, 2) {
+                self.text.draw(canvas, (ix, ty), &line, 19.0 * u, Face::Bold, c.text);
+                ty += 23.0 * u;
+            }
+            let file = game.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            let file_fit = self.text.fit(&format!("{file} ({})", bytes(game.size)), 12.5 * u, Face::Regular, iw);
+            self.text.draw(canvas, (ix, ty + 4.0 * u), &file_fit, 12.5 * u, Face::Regular, c.dim);
+
+            let sec_h = 40.0 * u;
+            let play_h = 46.0 * u;
+            let sec_y = panel.y + panel.h - pad - sec_h;
+            let play_y = sec_y - 8.0 * u - play_h;
+            let body_y = ty + 16.0 * u;
+            if play_y > body_y + 24.0 * u {
+                let body = Rect::new(ix, body_y, iw, play_y - body_y - 8.0 * u);
+                self.draw_mobile_detail_body(canvas, body, facts.as_ref(), u);
+            } else {
+                self.detail_max_scroll = 0.0;
+                self.detail_scroll = 0.0;
+            }
+            let focused_btn = self.info_overlay.unwrap_or(0);
+            let play_r = Rect::new(ix, play_y, iw, play_h);
+            canvas.rounded(play_r, 12.0 * u, c.accent);
+            if focused_btn == play_idx {
+                canvas.outline(play_r, 12.0 * u, 2.5 * u, Rgba::hex(0xffffff));
+            }
+            self.text.draw_centred(
+                canvas,
+                (play_r.x + play_r.w * 0.5, play_r.y + play_r.h * 0.5 + 5.5 * u),
+                "Play Game",
+                15.5 * u,
+                Face::Bold,
+                c.on_accent,
+            );
+            self.hits.push((play_r, Hit::InfoAction(play_idx)));
+
+            if !secondary.is_empty() {
+                let gap = 8.0 * u;
+                let bw = (iw - gap * (secondary.len() as f32 - 1.0)) / secondary.len() as f32;
+                for (col, (btn_idx, _, label)) in secondary.iter().enumerate() {
+                    let r = Rect::new(ix + col as f32 * (bw + gap), sec_y, bw, sec_h);
+                    canvas.rounded(r, 10.0 * u, c.raised);
+                    if focused_btn == *btn_idx {
+                        canvas.outline(r, 10.0 * u, 2.5 * u, c.accent);
+                    }
+                    let lf = self.text.fit(label, 12.5 * u, Face::Bold, bw - 8.0 * u);
+                    self.text.draw_centred(
+                        canvas,
+                        (r.x + r.w * 0.5, r.y + r.h * 0.5 + 4.5 * u),
+                        &lf,
+                        12.5 * u,
+                        Face::Bold,
+                        c.text,
+                    );
+                    self.hits.push((r, Hit::InfoAction(*btn_idx)));
+                }
+            }
+        }
+    }
+
+    fn draw_mobile_versions(&mut self, canvas: &mut Canvas<'_>, fm: crate::mobile::FrameMetrics) {
+        let c = &self.theme.colours;
+        let u = fm.u;
+        let Some(group) = self.chosen_group().cloned() else { return };
+        let full = Rect::new(0.0, 0.0, fm.size.0, fm.size.1);
+        canvas.fill(full, c.shade);
+        self.hits.push((full, Hit::Outside));
+
+        let safe = fm.safe;
+        let pad = 16.0 * u;
+        let row_h = 54.0 * u;
+        let w = (safe.w - pad * 2.0).min(480.0 * u);
+        let max_h = safe.h - 40.0 * u;
+        let h = (64.0 * u + group.versions.len() as f32 * (row_h + 8.0 * u) + pad).min(max_h);
+        let panel = Rect::new(safe.x + (safe.w - w) * 0.5, safe.y + (safe.h - h) * 0.5, w, h);
+        canvas.rounded(panel, 18.0 * u, c.panel);
+        canvas.outline(panel, 18.0 * u, 1.5 * u, c.high);
+        self.hits.push((panel, Hit::InfoPanel));
+
+        self.text.draw(
+            canvas,
+            (panel.x + pad, panel.y + 36.0 * u),
+            "Choose Version",
+            18.0 * u,
+            Face::Bold,
+            c.text,
+        );
+        let mut y = panel.y + 56.0 * u;
+        for (line, &entry_at) in group.versions.iter().enumerate() {
+            if y + row_h > panel.y + panel.h - pad {
+                break;
+            }
+            let entry = self.entry(entry_at);
+            let r = Rect::new(panel.x + pad, y, w - pad * 2.0, row_h);
+            let active = self.versions == Some(line);
+            canvas.rounded(r, 12.0 * u, if active { c.accent } else { c.raised });
+            let label = entry.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            let fit = self.text.fit(&label, 14.0 * u, Face::Bold, r.w - 24.0 * u);
+            let fg = if active { c.on_accent } else { c.text };
+            self.text.draw(canvas, (r.x + 12.0 * u, r.y + r.h * 0.5 + 5.0 * u), &fit, 14.0 * u, Face::Bold, fg);
+            self.hits.push((r, Hit::Version(line)));
+            y += row_h + 8.0 * u;
+        }
+    }
+
     fn draw_tabs(&mut self, canvas: &mut Canvas<'_>, bar: Rect, u: f32) {
         let c = &self.theme.colours;
         // Empty titlebar background drags or double-clicks to maximize (underneath all buttons).
@@ -1092,19 +2811,38 @@ impl Home {
 
     fn draw_systems(&mut self, canvas: &mut Canvas<'_>, strip: Rect, u: f32, baseline: f32) {
         let c = &self.theme.colours;
-        let mut tabs = vec![(format!("All  {}", self.groups.len()), "All".to_owned(), None)];
-        for system in self.systems() {
-            let count = self.groups.iter().filter(|g| g.system == system).count();
-            let label = SYSTEMS[system].label.to_owned();
-            tabs.push((format!("{label}  {count}"), label, Some(system)));
-        }
+        let fav_col = Rgba::hex(0xd99b26);
+        let fav_count = self.favorite_count();
+        let tab_kinds = self.tabs();
+        let tabs: Vec<(TabKind, String, String)> = tab_kinds
+            .iter()
+            .map(|&kind| match kind {
+                TabKind::Favorites => (kind, format!("Favorites  {fav_count}"), "Fav".to_owned()),
+                TabKind::All => (kind, format!("All  {}", self.groups.len()), "All".to_owned()),
+                TabKind::System(system) => {
+                    let count = self.groups.iter().filter(|g| g.system == system).count();
+                    let label = SYSTEMS[system].label.to_owned();
+                    (kind, format!("{label}  {count}"), label)
+                }
+            })
+            .collect();
         let icon = 22.0 * u;
         let gap = 6.0 * u;
         let width_of = |text: &Text,
                         at: usize,
-                        (full, short, system): &(String, String, Option<usize>),
+                        (kind, full, short): &(TabKind, String, String),
                         compact: bool| {
+            let system = match *kind {
+                TabKind::System(s) => Some(s),
+                _ => None,
+            };
             let image = system.and_then(|s| self.logos.systems[s].as_ref()).is_some();
+            if *kind == TabKind::Favorites {
+                if compact && at != self.tab {
+                    return icon + 18.0 * u;
+                }
+                return text.width(full, 15.0 * u, Face::Bold) + 26.0 * u + icon + 4.0 * u;
+            }
             let shown = if compact && at != self.tab {
                 if image {
                     return icon + 20.0 * u;
@@ -1150,36 +2888,63 @@ impl Home {
         let left = strip.x + if scrolls { arrow } else { 0.0 };
         let shown = Rect::new(left, strip.y, view, strip.h);
         canvas.clip(shown);
-        for (at, (full, short, system)) in tabs.iter().enumerate() {
+        for (at, (kind, full, short)) in tabs.iter().enumerate() {
             let x = left + starts[at] - self.tabs_moved;
             let pill = Rect::new(x, strip.y + 12.0 * u, widths[at], strip.h - 24.0 * u);
             if pill.x + pill.w < shown.x || pill.x > shown.x + shown.w {
                 continue;
             }
             if at == self.tab {
-                let colour = system.map_or(c.all, |s| c.system(s));
+                let colour = match *kind {
+                    TabKind::Favorites => fav_col,
+                    TabKind::All => c.all,
+                    TabKind::System(s) => c.system(s),
+                };
                 canvas.rounded(pill, 10.0 * u, colour);
             }
-            let image = system.and_then(|s| self.logos.systems[s].as_ref());
-            let label = if compact && at != self.tab {
-                if image.is_some() { None } else { Some(short) }
-            } else {
-                Some(full)
+            let system = match *kind {
+                TabKind::System(s) => Some(s),
+                _ => None,
             };
-            let mut tx = x + if label.is_none() { 10.0 * u } else { 13.0 * u };
-            if let Some(image) = image {
-                let place = Rect::new(
-                    tx - if label.is_none() { 0.0 } else { 3.0 * u },
-                    pill.y + (pill.h - icon) / 2.0,
-                    icon,
-                    icon,
-                );
-                canvas.image(place, image, 1.0);
-                tx += icon + 3.0 * u;
-            }
-            if let Some(label) = label {
-                let ink = if at == self.tab { Rgba::hex(0xffffff) } else { c.dim };
-                self.text.draw(canvas, (tx, baseline), label, 15.0 * u, Face::Bold, ink);
+            let image = system.and_then(|s| self.logos.systems[s].as_ref());
+            if *kind == TabKind::Favorites {
+                let star_col = if at == self.tab { Rgba::hex(0xffffff) } else { fav_col };
+                if compact && at != self.tab {
+                    self.text.draw_centred(
+                        canvas,
+                        (pill.x + pill.w * 0.5, baseline),
+                        ui::STAR,
+                        17.0 * u,
+                        Face::Icons,
+                        star_col,
+                    );
+                } else {
+                    let tx = x + 12.0 * u;
+                    self.text.draw(canvas, (tx, baseline), ui::STAR, 17.0 * u, Face::Icons, star_col);
+                    let ink = if at == self.tab { Rgba::hex(0xffffff) } else { c.dim };
+                    self.text.draw(canvas, (tx + icon + 2.0 * u, baseline), full, 15.0 * u, Face::Bold, ink);
+                }
+            } else {
+                let label = if compact && at != self.tab {
+                    if image.is_some() { None } else { Some(short) }
+                } else {
+                    Some(full)
+                };
+                let mut tx = x + if label.is_none() { 10.0 * u } else { 13.0 * u };
+                if let Some(image) = image {
+                    let place = Rect::new(
+                        tx - if label.is_none() { 0.0 } else { 3.0 * u },
+                        pill.y + (pill.h - icon) / 2.0,
+                        icon,
+                        icon,
+                    );
+                    canvas.image(place, image, 1.0);
+                    tx += icon + 3.0 * u;
+                }
+                if let Some(label) = label {
+                    let ink = if at == self.tab { Rgba::hex(0xffffff) } else { c.dim };
+                    self.text.draw(canvas, (tx, baseline), label, 15.0 * u, Face::Bold, ink);
+                }
             }
             let x0 = pill.x.max(shown.x);
             let x1 = (pill.x + pill.w).min(shown.x + shown.w);
@@ -1224,9 +2989,48 @@ impl Home {
         let found = self.visible().len();
         let count = if found == 1 { "1 game".to_owned() } else { format!("{found} games") };
         let width = self.text.width(&count, 15.0 * u, Face::Regular);
-        let at = (bar.x + bar.w - width - 16.0 * u, baseline);
-        self.text.draw(canvas, at, &count, 15.0 * u, Face::Regular, c.dim);
+        let count_x = bar.x + bar.w - width - 16.0 * u;
+        self.text.draw(canvas, (count_x, baseline), &count, 15.0 * u, Face::Regular, c.dim);
+
+        // Persistent search-scope checkbox pill ("Limit to <Tab>").
+        let scope_label = if self.active_tab() == TabKind::All {
+            "Limit to tab".to_owned()
+        } else {
+            format!("{} only", self.active_tab_label())
+        };
+        let box_s = 16.0 * u;
+        let lw = self.text.width(&scope_label, 13.5 * u, Face::Bold);
+        let pill_w = box_s + lw + 24.0 * u;
+        let pill_h = bar.h - 14.0 * u;
+        let pill = Rect::new(count_x - pill_w - 14.0 * u, bar.y + 7.0 * u, pill_w, pill_h);
         self.hits.push((bar, Hit::Search));
+        if pill.x > x + 16.0 * u {
+            let checked = self.search_limit_to_tab;
+            canvas.rounded(pill, 8.0 * u, if checked { c.accent.alpha(42) } else { c.panel });
+            let box_r = Rect::new(pill.x + 8.0 * u, pill.y + (pill.h - box_s) * 0.5, box_s, box_s);
+            canvas.rounded(box_r, 4.0 * u, if checked { c.accent } else { c.raised });
+            if !checked {
+                canvas.outline(box_r, 4.0 * u, 1.2 * u, c.high);
+            } else {
+                self.text.draw_centred(
+                    canvas,
+                    (box_r.x + box_r.w * 0.5, box_r.y + box_r.h * 0.5 + 3.5 * u),
+                    ui::CHECK,
+                    11.0 * u,
+                    Face::Icons,
+                    c.on_accent,
+                );
+            }
+            self.text.draw(
+                canvas,
+                (box_r.x + box_r.w + 7.0 * u, baseline - 0.5 * u),
+                &scope_label,
+                13.5 * u,
+                Face::Bold,
+                if checked { c.text } else { c.dim },
+            );
+            self.hits.push((pill, Hit::SearchLimitToggle));
+        }
     }
 
     fn draw_keyboard(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
@@ -1753,8 +3557,10 @@ impl Home {
         let has_versions = self
             .chosen_group()
             .is_some_and(|g| g.versions.len() > 1 || SYSTEMS[g.system].cores.len() > 1);
+        let is_fav = self.chosen_group().is_some_and(|g| self.is_group_favorite(g));
         let mut btns = vec![
             (ui::PLAY, "Play", InfoBtn::Play),
+            (ui::STAR, if is_fav { "Unfavorite" } else { "Favorite" }, InfoBtn::Favorite),
             (ui::CLOUD_DOWN, "Scrape", InfoBtn::Scrape),
             (ui::SEARCH, "Re-search", InfoBtn::Research),
             (ui::EDIT, "Edit", InfoBtn::Edit),
@@ -1771,6 +3577,7 @@ impl Home {
         self.changed = true;
         match btn {
             InfoBtn::Play => return self.play_version(None),
+            InfoBtn::Favorite => self.toggle_favorite_chosen(),
             InfoBtn::Scrape => self.scrape_chosen(),
             InfoBtn::Research => self.open_research_modal(),
             InfoBtn::Edit => self.open_edit_modal(),
@@ -2798,20 +4605,38 @@ impl View for Home {
         if self.search.keys.is_some() {
             return self.press_keyboard(button);
         }
-        // Top-right toolbar controller focus: 0=Search, 1=Layout, 2=Settings, 3=Fullscreen.
+        // Top-right / left-rail toolbar controller focus:
+        // Mobile has 3 buttons (0=Search, 1=Layout, 2=Settings); desktop adds 3=Fullscreen.
         if let FocusZone::TopBar(idx) = self.focus {
-            let tabs = self.systems().len() + 1;
+            let tabs = self.tabs().len().max(1);
+            let n = if self.display.touch || self.touch { 3 } else { 4 };
+            let cur = idx.min(n - 1);
+            let vertical_rail =
+                (self.display.touch || self.touch) && self.mobile_tab_strip.h > self.mobile_tab_strip.w;
             match button {
-                Button::Left => self.focus = FocusZone::TopBar((idx + 3) % 4),
-                Button::Right => self.focus = FocusZone::TopBar((idx + 1) % 4),
-                Button::Down | Button::East => self.focus = FocusZone::Games,
+                Button::Up if vertical_rail => self.focus = FocusZone::TopBar((cur + n - 1) % n),
+                Button::Down if vertical_rail => self.focus = FocusZone::TopBar((cur + 1) % n),
+                Button::Right | Button::East if vertical_rail => self.focus = FocusZone::Games,
+                Button::Left | Button::Up if !vertical_rail => {
+                    self.focus = FocusZone::TopBar((cur + n - 1) % n);
+                }
+                Button::Right if !vertical_rail => self.focus = FocusZone::TopBar((cur + 1) % n),
+                Button::Down | Button::East if !vertical_rail => self.focus = FocusZone::Games,
                 Button::L1 => self.change_tab((self.tab + tabs - 1) % tabs),
                 Button::R1 => self.change_tab((self.tab + 1) % tabs),
                 Button::South => {
                     self.focus = FocusZone::Games;
-                    match idx {
+                    match cur {
                         0 => self.open_search(true),
-                        1 => self.set_layout(self.layout.step(1)),
+                        1 => {
+                            if self.display.touch || self.touch {
+                                let next =
+                                    if self.layout == Layout::List { Layout::Tiles } else { Layout::List };
+                                self.set_layout(next);
+                            } else {
+                                self.set_layout(self.layout.step(1));
+                            }
+                        }
                         2 => self.wants_settings = true,
                         3 => self.wants_fullscreen = true,
                         _ => {}
@@ -2829,7 +4654,7 @@ impl View for Home {
 
         // Game Info / Details action buttons focus: 0=Play, 1=Scrape, 2=Re-search, 3=Edit.
         if let FocusZone::Details(idx) = self.focus {
-            let tabs = self.systems().len() + 1;
+            let tabs = self.tabs().len().max(1);
             match button {
                 Button::Left => {
                     if idx > 0 {
@@ -2897,23 +4722,29 @@ impl View for Home {
             Layout::Tiles => (1, columns as isize),
             Layout::Showcase => (1, 1),
         };
-        let tabs = self.systems().len() + 1;
+        let tabs = self.tabs().len().max(1);
         let at_top_row = match self.layout {
             Layout::Tiles => self.chosen < columns.max(1),
             Layout::List | Layout::Compact | Layout::Showcase => self.chosen == 0,
         };
+        let mobile = self.display.touch || self.touch;
         match button {
             Button::Up if at_top_row => self.focus = FocusZone::TopBar(0),
             Button::Up => self.move_by(-down),
-            Button::Down if self.layout == Layout::Showcase && self.chosen_group().is_some() => {
+            Button::Down
+                if !mobile && self.layout == Layout::Showcase && self.chosen_group().is_some() =>
+            {
                 self.focus = FocusZone::Details(0);
             }
             Button::Down => self.move_by(down),
-            Button::Right if self.layout == Layout::List && self.chosen_group().is_some() => {
+            Button::Right
+                if !mobile && self.layout == Layout::List && self.chosen_group().is_some() =>
+            {
                 self.focus = FocusZone::Details(0);
             }
             Button::Left if across > 0 => self.move_by(-across),
             Button::Right if across > 0 => self.move_by(across),
+            Button::Left if mobile => self.focus = FocusZone::TopBar(2),
             Button::Left | Button::L2 => self.move_by(-(rows as isize * down)),
             Button::Right | Button::R2 => self.move_by(rows as isize * down),
             Button::L1 => self.change_tab((self.tab + tabs - 1) % tabs),
@@ -2921,10 +4752,20 @@ impl View for Home {
             Button::Select => {
                 if self.chosen_group().is_some() {
                     self.info_overlay = Some(0);
+                    self.detail_scroll = 0.0;
+                    self.detail_max_scroll = 0.0;
                 }
             }
             Button::North => self.open_search(true),
-            Button::West => self.open_game_context((260.0, 220.0)),
+            Button::West => {
+                if mobile && self.chosen_group().is_some() {
+                    self.info_overlay = Some(0);
+                    self.detail_scroll = 0.0;
+                    self.detail_max_scroll = 0.0;
+                } else {
+                    self.open_game_context((260.0, 220.0));
+                }
+            }
             Button::Start => self.start_menu = Some(0),
             Button::South => return self.play_version(None),
             Button::East if self.search.open => self.delete(),
@@ -3050,9 +4891,22 @@ impl View for Home {
                 }
             }
             Hit::TabsBack => self.change_tab(self.tab.saturating_sub(1)),
-            Hit::TabsOn => self.change_tab((self.tab + 1).min(self.systems().len())),
-            Hit::Search => self.open_search(how == Point::Touch),
-            Hit::ViewCycle => self.set_layout(self.layout.step(1)),
+            Hit::TabsOn => self.change_tab((self.tab + 1).min(self.tabs().len().saturating_sub(1))),
+            Hit::Search => self.open_search(how == Point::Touch || self.display.touch),
+            Hit::SearchClose => self.close_search(true),
+            Hit::SearchLimitToggle => {
+                self.search_limit_to_tab = !self.search_limit_to_tab;
+                self.top = 0.0;
+                self.select(0);
+            }
+            Hit::ViewCycle => {
+                if self.display.touch || self.touch {
+                    let next = if self.layout == Layout::List { Layout::Tiles } else { Layout::List };
+                    self.set_layout(next);
+                } else {
+                    self.set_layout(self.layout.step(1));
+                }
+            }
             Hit::FullscreenToggle => self.wants_fullscreen = true,
             Hit::Settings => self.wants_settings = true,
             Hit::EmptyAddFolder => self.wants_add_rom_folder = true,
@@ -3063,13 +4917,20 @@ impl View for Home {
                     return self.run_start_action(act);
                 }
             }
-            Hit::InfoOutside => self.info_overlay = None,
+            Hit::InfoPanel => {}
+            Hit::InfoOutside => {
+                self.info_overlay = None;
+                self.detail_scroll = 0.0;
+                self.detail_max_scroll = 0.0;
+            }
             Hit::InfoAction(i) => {
                 let btns = self.info_overlay_buttons();
                 if let Some(&(_, _, btn)) = btns.get(i) {
                     return self.run_info_button(btn);
                 }
             }
+            Hit::DetailFavorite => self.toggle_favorite_chosen(),
+            _ if self.info_overlay.is_some() => {}
             Hit::DetailPlay => return self.play_version(None),
             Hit::DetailScrape => self.scrape_chosen(),
             Hit::DetailResearch => self.open_research_modal(),
@@ -3080,9 +4941,11 @@ impl View for Home {
                     self.scrape_system(sys, true);
                 }
                 QuotaBarHit::CancelScrape => {
-                    if let Some(meta) = &self.meta {
+                    if let Some(meta) = &mut self.meta {
                         meta.cancel_scrape();
+                        meta.clear_progress();
                     }
+                    self.say("Scrape cancelled");
                 }
                 QuotaBarHit::OpenMetaSettings => {
                     self.wants_meta_settings = true;
@@ -3094,11 +4957,19 @@ impl View for Home {
                 self.press_key(Self::key_at(row, unit).1);
             }
             Hit::Versions => self.open_versions(),
+            Hit::GamePlay(line) => {
+                self.select(line);
+                return self.play_version(None);
+            }
             Hit::Game(line) => {
                 let again = line == self.chosen;
                 self.select(line);
                 if how == Point::RightClick {
                     self.open_game_context(pos);
+                } else if how == Point::Touch && self.display.touch {
+                    self.info_overlay = Some(0);
+                    self.detail_scroll = 0.0;
+                    self.detail_max_scroll = 0.0;
                 } else if play || again {
                     return self.play_version(None);
                 }
@@ -3108,20 +4979,115 @@ impl View for Home {
     }
 
     fn scroll(&mut self, by: f64) -> Flow {
-        let row = match self.layout {
-            Layout::List => 56.0,
-            Layout::Tiles => 250.0,
-            Layout::Showcase => 120.0,
-            Layout::Compact => 36.0,
-        };
-        self.top = (self.top + by as f32 / row).max(0.0);
+        let u = self.last_u.max(1.0);
+        let elastic = self.display.touch || self.touch;
+        if self.info_overlay.is_some()
+            && self.versions.is_none()
+            && self.edit_modal.is_none()
+            && self.research_modal.is_none()
+            && self.quit_confirm.is_none()
+        {
+            if elastic {
+                self.detail_over.apply(
+                    &mut self.detail_scroll,
+                    self.detail_max_scroll,
+                    by as f32,
+                    64.0 * u,
+                );
+                self.changed = true;
+            } else if self.detail_max_scroll > 0.0 {
+                self.detail_scroll =
+                    (self.detail_scroll + by as f32).clamp(0.0, self.detail_max_scroll);
+                self.changed = true;
+            }
+            return Flow::Stay;
+        }
+        if self.has_modal() {
+            return Flow::Stay;
+        }
+        let step = self.scroll_step_px.max(24.0);
+        if elastic {
+            let mut pos_px = self.top * step;
+            let max_px = self.games_max_top * step;
+            self.games_over.apply(&mut pos_px, max_px, by as f32, 76.0 * u);
+            self.top = pos_px / step;
+        } else {
+            self.top = (self.top + by as f32 / step).max(0.0);
+        }
         self.changed = true;
         Flow::Stay
     }
 
+    fn scroll_x(&mut self, origin: (f64, f64), by: f64) -> Flow {
+        if self.has_modal() {
+            return Flow::Stay;
+        }
+        if self.mobile_tab_strip.contains((origin.0 as f32, origin.1 as f32)) {
+            self.tabs_follow = false;
+            let u = self.last_u.max(1.0);
+            if self.display.touch || self.touch {
+                self.tabs_over.apply(
+                    &mut self.tabs_moved,
+                    self.tabs_max_scroll,
+                    by as f32,
+                    56.0 * u,
+                );
+            } else {
+                self.tabs_moved = (self.tabs_moved + by as f32).clamp(0.0, self.tabs_max_scroll);
+            }
+            self.changed = true;
+        }
+        Flow::Stay
+    }
+
+    fn scroll_end(&mut self) {
+        self.games_over.release();
+        self.tabs_over.release();
+        self.detail_over.release();
+        if self.games_over.is_animating()
+            || self.tabs_over.is_animating()
+            || self.detail_over.is_animating()
+        {
+            self.changed = true;
+        }
+    }
+
+    fn close(&mut self) -> Flow {
+        if self.edit_modal.take().is_some()
+            || self.research_modal.take().is_some()
+            || self.versions.take().is_some()
+            || self.info_overlay.take().is_some()
+            || self.start_menu.take().is_some()
+            || self.context.take().is_some()
+        {
+            self.changed = true;
+            return Flow::Stay;
+        }
+        if self.search.open || !self.search.query.is_empty() {
+            self.close_search(true);
+            return Flow::Stay;
+        }
+        Flow::Leave
+    }
+
+    fn display_metrics(&mut self, metrics: DisplayMetrics) {
+        if self.display != metrics {
+            self.display = metrics;
+            self.touch = metrics.touch;
+            self.in_game.display_metrics(metrics);
+            self.changed = true;
+        }
+    }
+
     fn woken(&mut self) -> Flow {
+        let now = Instant::now();
+        if self.games_over.tick(now) | self.tabs_over.tick(now) | self.detail_over.tick(now) {
+            self.changed = true;
+        }
         let path = self.chosen_path();
         let mut regroup = self.library.take_found();
+        let mut notice = None;
+        let mut finished_note = None;
         if let Some(meta) = &mut self.meta {
             let (changed, grouped) = meta.take_found();
             self.changed |= changed;
@@ -3143,9 +5109,18 @@ impl View for Home {
                 }
                 self.changed = true;
             }
-            if let Some(notice) = meta.take_notice() {
-                self.say(notice);
+            notice = meta.take_notice();
+            if meta.progress().is_some_and(|p| !p.active) {
+                finished_note = meta.progress().and_then(|p| p.note.clone());
+                meta.clear_progress();
+                self.changed = true;
             }
+        }
+        if let Some(msg) = notice {
+            self.say(msg);
+        }
+        if let Some(msg) = finished_note {
+            self.say(msg);
         }
         if regroup {
             self.regroup_keeping(path);
@@ -3154,7 +5129,17 @@ impl View for Home {
     }
 
     fn next(&self) -> Option<Instant> {
-        self.said.as_ref().map(|(_, at)| *at + SAID).filter(|at| *at > Instant::now())
+        let now = Instant::now();
+        let said = self.said.as_ref().map(|(_, at)| *at + SAID).filter(|at| *at > now);
+        [
+            said,
+            self.games_over.next_frame(),
+            self.tabs_over.next_frame(),
+            self.detail_over.next_frame(),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     fn typing(&self) -> bool {
@@ -3404,5 +5389,94 @@ mod tests {
         assert_eq!(screen.press(Button::Right), Flow::Stay);
         assert_eq!(screen.quit_confirm, Some(true));
         assert_eq!(screen.press(Button::South), Flow::Leave);
+    }
+
+    #[test]
+    fn favorites_tab_lands_by_default_and_search_searches_all_unless_limited() {
+        let home = tempfile::tempdir().expect("a folder");
+        let nes_dir = home.path().join("nes");
+        let snes_dir = home.path().join("snes");
+        std::fs::create_dir_all(&nes_dir).expect("nes dir");
+        std::fs::create_dir_all(&snes_dir).expect("snes dir");
+        nes(&nes_dir, "Metroid");
+        std::fs::write(snes_dir.join("Chrono Trigger.sfc"), vec![0u8; 4096]).expect("snes");
+        let snes_sys = crate::system("snes").expect("snes system");
+        let library = Library::in_memory(&[(0, nes_dir), (snes_sys, snes_dir)]).expect("library");
+
+        let mut screen = Home::new(library, Vec::new(), true, None);
+        // Without favorites, lands on All.
+        assert_eq!(screen.active_tab(), TabKind::All);
+
+        // With favorites loaded, lands on Favorites tab first by default.
+        screen.set_favorites(vec![favorite_key(0, "Metroid")]);
+        assert_eq!(screen.active_tab(), TabKind::Favorites);
+        assert_eq!(screen.visible().len(), 1);
+
+        // Searching on Favorites searches ALL systems by default (finds SNES Chrono Trigger!).
+        screen.search.query = "chrono".into();
+        assert_eq!(screen.visible().len(), 1, "global search finds SNES game while on Favorites");
+
+        // Enabling persistent search_limit_to_tab limits search to Favorites only.
+        screen.search_limit_to_tab = true;
+        assert_eq!(screen.visible().len(), 0, "limited search restricts to active Favorites tab");
+
+        // Unstarring the last favorite on Favorites falls back cleanly to All.
+        screen.search.query.clear();
+        screen.toggle_favorite_chosen();
+        assert!(screen.take_favorites_changed());
+        assert_eq!(screen.active_tab(), TabKind::All);
+        assert_eq!(screen.visible().len(), 2);
+    }
+
+    #[test]
+    fn mobile_detail_sheet_blocks_background_scroll_and_clicks() {
+        let home = tempfile::tempdir().expect("a folder");
+        let nes_dir = home.path().join("nes");
+        std::fs::create_dir_all(&nes_dir).expect("nes dir");
+        for i in 0..8 {
+            nes(&nes_dir, &format!("Game {i}"));
+        }
+        let library = Library::in_memory(&[(0, nes_dir)]).expect("library");
+        let mut screen = Home::new(library, Vec::new(), true, None);
+        screen.display_metrics(DisplayMetrics { scale: 2.0, insets: [0.0, 48.0, 0.0, 48.0], touch: true });
+        screen.set_layout(Layout::Tiles);
+        let mut pixels = vec![0u8; 800 * 1600 * 4];
+        screen.draw(&mut pixels, (800, 1600));
+
+        // Open detail sheet for game 0.
+        screen.info_overlay = Some(0);
+        screen.detail_max_scroll = 240.0;
+        screen.draw(&mut pixels, (800, 1600));
+        screen.detail_max_scroll = 240.0;
+
+        // Vertical drag scrolls the detail description, never the background game grid.
+        let top_before = screen.top;
+        screen.scroll(120.0);
+        assert_eq!(screen.top, top_before, "background game grid must not scroll while detail sheet is open");
+        assert_eq!(screen.detail_scroll, 120.0, "detail description scrolls vertically");
+
+        // Horizontal drag must not scroll the background system tab strip.
+        let tabs_before = screen.tabs_moved;
+        let strip_pt = (
+            f64::from(screen.mobile_tab_strip.x + 20.0),
+            f64::from(screen.mobile_tab_strip.y + 10.0),
+        );
+        screen.scroll_x(strip_pt, 80.0);
+        assert_eq!(screen.tabs_moved, tabs_before, "system tabs must not scroll behind detail sheet");
+
+        // Tapping inside the detail sheet body never switches chosen game to a card behind it.
+        let chosen_before = screen.chosen;
+        let panel_rect = screen
+            .hits
+            .iter()
+            .find(|(_, h)| *h == Hit::InfoPanel)
+            .expect("detail sheet panel hit")
+            .0;
+        screen.point(
+            (f64::from(panel_rect.x + panel_rect.w * 0.5), f64::from(panel_rect.y + 100.0)),
+            Point::Touch,
+        );
+        assert_eq!(screen.chosen, chosen_before);
+        assert!(screen.info_overlay.is_some());
     }
 }

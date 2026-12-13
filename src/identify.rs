@@ -267,9 +267,12 @@ fn fallback_disc(folder: &str, path: &Path) -> Result<Identity, String> {
     }
     // Hash first 64 KiB + file size so scanning stays instantaneous on large disc images.
     let mut head = Vec::new();
-    let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    let mut size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
     if let Ok(mut file) = forge_disc::opened::open(path) {
         use std::io::Read;
+        if size == 0 {
+            size = file.metadata().map(|m| m.len()).unwrap_or(0);
+        }
         let _ = file.by_ref().take(65536).read_to_end(&mut head);
     }
     head.extend_from_slice(&size.to_le_bytes());
@@ -292,11 +295,13 @@ fn whole_file(path: &Path) -> Result<Identity, String> {
     if path.extension().is_some_and(|end| end.eq_ignore_ascii_case("zip")) {
         return Err("a game in a ZIP of this system is not identified".into());
     }
-    let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
+    let mut opened = forge_disc::opened::open(path).map_err(|e| e.to_string())?;
+    let size = opened.metadata().map_err(|e| e.to_string())?.len();
     if size > 256 << 20 {
         return Err("it is too large to be identified by its hashes".into());
     }
-    let file = std::fs::read(path).map_err(|e| e.to_string())?;
+    let mut file = Vec::with_capacity(size as usize);
+    std::io::Read::read_to_end(&mut opened, &mut file).map_err(|e| e.to_string())?;
     let whole = Hashes::of(&file);
     Ok(Identity { id: whole.sha1.clone(), file: Some(whole), ..Identity::default() })
 }

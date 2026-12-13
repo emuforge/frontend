@@ -6,6 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use forge_app::shell::{Button, PadSnapshot};
+use forge_app::touch_controls::{ScreenPlacement, TouchLayout, TouchMode, TouchOrientation};
 
 use crate::SYSTEMS;
 use crate::browse::{self, Browser, Chosen};
@@ -38,10 +39,10 @@ impl Category {
     /// All categories in sidebar order.
     pub const ALL: [Self; 6] = [
         Self::Library,
+        Self::Cores,
         Self::Metadata,
         Self::Controllers,
         Self::Appearance,
-        Self::Cores,
         Self::About,
     ];
 
@@ -74,6 +75,16 @@ impl Category {
         let at = Self::ALL.iter().position(|&c| c == self).unwrap_or(0) as isize;
         Self::ALL[(at + by).rem_euclid(Self::ALL.len() as isize) as usize]
     }
+}
+
+/// Active sub-tab in the mobile 50/50 Controllers settings view.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MobileCtrlTab {
+    /// Left 50% tab: per-system touch controls (Overlay / Bezel, drag-to-reposition).
+    #[default]
+    Touch,
+    /// Right 50% tab: physical gamepad button mapping (active only when a gamepad is detected).
+    Gamepad,
 }
 
 /// Which tab is active inside the Lichii-style Controllers category.
@@ -157,6 +168,7 @@ enum Act {
     System(usize),
     LookAgain,
     Regions,
+    SearchLimit,
     Folder(Place),
     AddFolder,
     Region(String),
@@ -268,6 +280,8 @@ pub enum Effect {
     Scheme,
     /// Persist and apply region priority change.
     Regions,
+    /// Persist and apply search scope preference.
+    SearchLimit,
     /// Persist and apply fullscreen change.
     Fullscreen,
     /// Persist and apply online lookups toggle.
@@ -287,6 +301,8 @@ pub enum Effect {
     SaveCredentials,
     /// Trigger manual batch scrape of `Option<usize>` system (`None` = all systems).
     ScrapeSystem(Option<usize>),
+    /// Launch Android's folder picker for a root ROMs folder.
+    PickRomRoot,
     /// Launch Android's folder picker for this system.
     PickFolder(usize),
     /// Toggle an already-installed core between Stable and Nightly channels.
@@ -381,6 +397,18 @@ pub struct Setup {
     pub controller_editor: ControllerEditor,
     /// Live connected physical gamepads from `forge-app::shell`.
     pub live_pads: Vec<PadSnapshot>,
+    /// Active 50/50 sub-tab in mobile Settings -> Controllers (`Touch` vs `Gamepad`).
+    pub mobile_ctrl_tab: MobileCtrlTab,
+    /// System index currently being edited in mobile Touch Controls setup.
+    pub touch_system: usize,
+    /// Loaded per-system touch layout (coordinate maps for portrait & landscape).
+    pub touch_layout: TouchLayout,
+    /// Orientation currently shown/edited in mobile Touch Controls setup.
+    pub touch_orient: TouchOrientation,
+    /// Selected touch control ID (for resize/drag feedback).
+    pub touch_selected: Option<String>,
+    /// Whether the user opened 1:1 fullscreen touch layout editing mode.
+    pub touch_fullscreen: bool,
     main_chosen: usize,
     holding: Option<String>,
 }
@@ -417,6 +445,9 @@ impl Setup {
             facts.owned_systems.clone(),
             mode,
         );
+        let touch_system = facts.owned_systems.first().copied().unwrap_or(0);
+        let touch_folder = SYSTEMS.get(touch_system).map_or("nes", |s| s.folder);
+        let touch_layout = TouchLayout::read(&facts.data, touch_folder);
         Self {
             page: Page::Main,
             category: Category::Library,
@@ -434,6 +465,12 @@ impl Setup {
             controller_tab: ControllerTab::Port(0),
             controller_editor,
             live_pads: Vec::new(),
+            mobile_ctrl_tab: MobileCtrlTab::Touch,
+            touch_system,
+            touch_layout,
+            touch_orient: TouchOrientation::Portrait,
+            touch_selected: None,
+            touch_fullscreen: false,
             main_chosen: 1,
             holding: None,
         }
@@ -452,10 +489,93 @@ impl Setup {
         self.page = Page::Main;
         self.category = cat;
         self.igdb_focus = None;
+        self.touch_fullscreen = false;
         self.confirm = None;
         self.said = None;
         self.controller_editor.capture = None;
         self.chosen = first_choosable(&self.rows(settings));
+    }
+
+    /// Switches which console's touch layout is being edited.
+    pub fn set_touch_system(&mut self, sys_idx: usize) {
+        let Some(sys) = SYSTEMS.get(sys_idx) else { return };
+        self.touch_system = sys_idx;
+        self.touch_layout = TouchLayout::read(&self.facts.data, sys.folder);
+        self.touch_selected = None;
+        self.said = None;
+    }
+
+    /// Switches between `Overlay` and `Bezel` touch modes and saves the coordinate map.
+    pub fn set_touch_mode(&mut self, mode: TouchMode) {
+        if self.touch_layout.mode != mode {
+            self.touch_layout.mode = mode;
+            self.save_touch_layout();
+            self.said = None;
+        }
+    }
+
+    /// Steps the Overlay opacity multiplier and saves the coordinate map.
+    pub fn step_touch_opacity(&mut self, delta: f32) {
+        let next = (self.touch_layout.opacity + delta).clamp(0.25, 0.95);
+        self.touch_layout.opacity = (next * 20.0).round() / 20.0;
+        self.save_touch_layout();
+    }
+
+    /// Steps the size scale of the currently selected touch control, screen, or bezel and saves.
+    pub fn step_touch_selected_scale(&mut self, delta: f32) {
+        let Some(sel) = self.touch_selected.clone() else {
+            self.said = Some("Tap a button, screen, or bezel first to resize it".into());
+            return;
+        };
+        if sel == "screen" {
+            let mut sc = self
+                .touch_layout
+                .screen(self.touch_orient)
+                .unwrap_or(ScreenPlacement { x: 0.5, y: 0.35, scale: 1.0 });
+            let next = (sc.scale + delta * 0.5).clamp(0.35, 1.0);
+            sc.scale = (next * 20.0).round() / 20.0;
+            self.touch_layout.set_screen(self.touch_orient, Some(sc));
+            self.save_touch_layout();
+            return;
+        }
+        if sel == "bezel" {
+            let default_r = match self.touch_orient {
+                TouchOrientation::Portrait => 0.45,
+                TouchOrientation::Landscape => 0.215,
+            };
+            let cur = self.touch_layout.bezel_ratio(self.touch_orient).unwrap_or(default_r);
+            let next = cur + delta * 0.25;
+            self.touch_layout.set_bezel_ratio(self.touch_orient, Some(next));
+            self.save_touch_layout();
+            return;
+        }
+        if let Some(ctrl) = self
+            .touch_layout
+            .controls_mut(self.touch_orient)
+            .iter_mut()
+            .find(|c| c.id == sel)
+        {
+            let next = (ctrl.scale + delta).clamp(0.55, 1.75);
+            ctrl.scale = (next * 20.0).round() / 20.0;
+            self.save_touch_layout();
+        }
+    }
+
+    /// Resets the current orientation's touch layout back to the real-controller default.
+    pub fn reset_touch_orientation(&mut self) {
+        self.touch_layout.reset_orientation(self.touch_orient);
+        self.touch_selected = None;
+        self.save_touch_layout();
+        self.said = Some(format!(
+            "Reset {} {} layout to default",
+            SYSTEMS[self.touch_system].label,
+            self.touch_orient.label()
+        ));
+    }
+
+    /// Persists the active system's touch coordinate map to `<data_dir>/touch/<system>.txt`.
+    pub fn save_touch_layout(&self) {
+        let _ = self.touch_layout.write(&self.facts.data);
     }
 
     fn count(&self, root: Option<&Path>) -> usize {
@@ -552,6 +672,15 @@ impl Setup {
                 .icon(ui::GLOBE)
                 .value(regions.join(", "))
                 .detail("Pick which region launches first when you have multiple copies"),
+        );
+        rows.push(
+            Row::new(
+                "Limit Search to Active Tab",
+                Kind::Switch(settings.search_limit_to_tab),
+                Act::SearchLimit,
+            )
+            .icon(ui::SEARCH)
+            .detail("Off searches every system at once; on limits search to the selected tab"),
         );
         rows.push(Row::heading("PER-SYSTEM FOLDERS"));
         for (at, system) in SYSTEMS.iter().enumerate() {
@@ -1133,6 +1262,67 @@ impl Setup {
     }
 
     fn press_controllers(&mut self, button: Button, settings: &mut Settings) -> Effect {
+        if self.facts.android {
+            if self.touch_fullscreen {
+                if matches!(button, Button::East | Button::Start) {
+                    self.touch_fullscreen = false;
+                }
+                return Effect::None;
+            }
+            if matches!(button, Button::L2 | Button::R2) && !self.live_pads.is_empty() {
+                self.mobile_ctrl_tab = match self.mobile_ctrl_tab {
+                    MobileCtrlTab::Touch => MobileCtrlTab::Gamepad,
+                    MobileCtrlTab::Gamepad => MobileCtrlTab::Touch,
+                };
+                return Effect::None;
+            }
+            if self.mobile_ctrl_tab == MobileCtrlTab::Gamepad && !self.live_pads.is_empty() {
+                let n = self.controller_editor.spec().hotspots.len().max(1);
+                match button {
+                    Button::Up => {
+                        self.controller_editor.focused =
+                            (self.controller_editor.focused + n - 1) % n;
+                    }
+                    Button::Down => {
+                        self.controller_editor.focused = (self.controller_editor.focused + 1) % n;
+                    }
+                    Button::South => {
+                        let idx = self.controller_editor.focused.min(n - 1);
+                        self.controller_editor.start_bind(idx);
+                    }
+                    Button::West => {
+                        let idx = self.controller_editor.focused.min(n - 1);
+                        self.controller_editor.reset_single(idx);
+                    }
+                    Button::North => self.controller_editor.start_wizard(),
+                    Button::L1 => self.controller_editor.step_scope(-1),
+                    Button::R1 => self.controller_editor.step_scope(1),
+                    Button::Left => self.sidebar_focus = true,
+                    _ => {}
+                }
+                return Effect::None;
+            }
+            match button {
+                Button::L1 => {
+                    let prev = (self.touch_system + SYSTEMS.len() - 1) % SYSTEMS.len();
+                    self.set_touch_system(prev);
+                }
+                Button::R1 => {
+                    let next = (self.touch_system + 1) % SYSTEMS.len();
+                    self.set_touch_system(next);
+                }
+                Button::South => {
+                    let next = match self.touch_layout.mode {
+                        TouchMode::Overlay => TouchMode::Bezel,
+                        TouchMode::Bezel => TouchMode::Overlay,
+                    };
+                    self.set_touch_mode(next);
+                }
+                Button::Left => self.sidebar_focus = true,
+                _ => {}
+            }
+            return Effect::None;
+        }
         match button {
             Button::L2 => {
                 let cur =
@@ -1431,8 +1621,20 @@ impl Setup {
 
     /// Clicks the top-right Back button.
     pub fn back_button(&mut self, settings: &mut Settings) -> Effect {
-        self.confirm = None;
-        self.igdb_focus = None;
+        if self.confirm.take().is_some() {
+            return Effect::None;
+        }
+        if self.touch_fullscreen {
+            self.touch_fullscreen = false;
+            return Effect::None;
+        }
+        if self.igdb_focus.take().is_some() {
+            return Effect::None;
+        }
+        if self.controller_editor.capture.is_some() {
+            self.controller_editor.cancel_capture(Some("Binding cancelled"));
+            return Effect::None;
+        }
         self.controller_editor.capture = None;
         match self.page {
             Page::Main => Effect::Close,
@@ -1486,7 +1688,12 @@ impl Setup {
                     Some(sys) => settings.remove_folder(SYSTEMS[sys].folder, &place),
                     None => settings.remove_rom_root(&place),
                 };
-                if removed { Effect::Folders } else { Effect::None }
+                if removed {
+                    crate::places::forget(&place, settings);
+                    Effect::Folders
+                } else {
+                    Effect::None
+                }
             }
             ConfirmAction::RestoreGeneralDefaults => {
                 let def = Settings::default();
@@ -1619,6 +1826,9 @@ impl Setup {
         match act {
             Act::None => Effect::None,
             Act::AddRomRoot if dir == 0 => {
+                if self.facts.android {
+                    return Effect::PickRomRoot;
+                }
                 self.open_browse_root();
                 Effect::None
             }
@@ -1637,6 +1847,18 @@ impl Setup {
             Act::Regions if dir == 0 => {
                 self.go(Page::Regions, settings);
                 Effect::None
+            }
+            Act::SearchLimit => {
+                let next = match dir {
+                    -1 => false,
+                    1 => true,
+                    _ => !settings.search_limit_to_tab,
+                };
+                if next == settings.search_limit_to_tab {
+                    return Effect::None;
+                }
+                settings.search_limit_to_tab = next;
+                Effect::SearchLimit
             }
             Act::AddFolder if dir == 0 => {
                 let Page::Folders(system) = self.page else { return Effect::None };

@@ -84,6 +84,8 @@ pub mod ui {
     pub const EXIT_FULLSCREEN: &str = "\u{e1ce}";
     /// Clipboard paste icon.
     pub const PASTE: &str = "\u{e198}";
+    /// Star / favorite icon.
+    pub const STAR: &str = "\u{e46a}";
 }
 
 /// PromptFont controller, keyboard, and mouse glyphs (`Face::Prompts`).

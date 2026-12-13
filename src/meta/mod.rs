@@ -384,8 +384,9 @@ impl Meta {
     }
 
     /// Cancels an in-progress batch scrape.
-    pub fn cancel_scrape(&self) {
+    pub fn cancel_scrape(&mut self) {
         self.cancel.store(true, Ordering::Release);
+        self.progress = None;
         let _ = self.to_worker.send(worker::Job::CancelScrape);
     }
 
