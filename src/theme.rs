@@ -10,7 +10,21 @@
 //!   adapts the UI to the currently selected console tab on the Home screen.
 //! - Full user-editable `CustomTheme` with HSV color-wheel helpers for every UI color slot.
 
+use std::sync::OnceLock;
+
+use forge_theme::{Colour, Look, Palette};
+
 use crate::draw::{Face, Rgba};
+
+#[inline]
+const fn to_rgba(c: Colour) -> Rgba {
+    Rgba(c.0[0], c.0[1], c.0[2], 255)
+}
+
+#[inline]
+const fn to_colour(c: Rgba) -> Colour {
+    Colour([c.0, c.1, c.2])
+}
 
 /// The colours.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -507,7 +521,8 @@ impl ThemeSpec {
     }
 }
 
-/// Website-matched color palette for one official emuforge emulator (from its `<id>-text.svg` logo).
+/// Website-matched emulator theme descriptor keyed directly off the emulator's `<id>-text.svg`
+/// logo via [`forge_theme::Look`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EmulatorPalette {
     /// Official emulator id (`"nesemu"`, `"snesemu"`, ...).
@@ -516,298 +531,177 @@ pub struct EmulatorPalette {
     pub folder: &'static str,
     /// Short display label shown in Appearance settings.
     pub label: &'static str,
-    /// Dark logo panel color (`--bg` on emuforge.org).
-    pub ground: Rgba,
-    /// Logo `emu` ink color (`--ink` on emuforge.org).
-    pub ink: Rgba,
-    /// Primary console letter color.
-    pub main: Rgba,
-    /// Secondary trim/panel color.
-    pub edge: Rgba,
-    /// Most saturated highlight / LED / button accent color.
-    pub hot: Rgba,
+    /// Bundled copy of `assets/logo/<id>-text.svg` (the single source of truth for colours).
+    pub svg: &'static str,
 }
 
 impl EmulatorPalette {
-    /// Builds either the Dark or Light [`Theme`] for this emulator with WCAG AA text readability.
+    /// Builds either the Dark or Light [`Theme`] for this emulator directly from its `-text.svg`
+    /// logo using [`forge_theme::Look`] (parsed once and cached).
     #[must_use]
     pub fn theme(self, dark: bool) -> Theme {
-        if dark { self.dark_theme() } else { self.light_theme() }
-    }
-
-    fn dark_theme(self) -> Theme {
-        let bg = self.ground;
-        let ink = self.ink;
-        let panel = mix(mix(bg, ink, 0.06), self.edge, 0.08);
-        let raised = mix(mix(bg, ink, 0.12), self.edge, 0.14);
-        let raw_high = mix(bg, self.edge, 0.44);
-        let high = if contrast(raw_high, panel) < 1.35 { mix(panel, ink, 0.22) } else { raw_high };
-        let dim = ensure_readable(mix(bg, ink, 0.65), panel, ink, 4.5);
-        // Pick the strongest vibrant console accent (matching website's `--hot` / `--main`).
-        let base_accent =
-            if strength(self.hot) >= strength(self.main) { self.hot } else { self.main };
-        let accent = ensure_readable(base_accent, panel, ink, 3.8);
-        let on_accent = best_ink_on(accent);
-        let all = mix(panel, ink, 0.34);
-        Theme {
-            name: self.id,
-            colours: Colours {
-                background: bg,
-                panel,
-                raised,
-                high,
-                text: ink,
-                dim,
-                accent,
-                on_accent,
-                danger: Rgba::hex(0xe04f47),
-                shade: Rgba(0, 0, 0, 165),
-                all,
-                systems: &SYSTEM_COLOURS,
-                stages: DARK.colours.stages,
-            },
-            ..DARK
-        }
-    }
-
-    fn light_theme(self) -> Theme {
-        let base_accent =
-            if strength(self.hot) >= strength(self.main) { self.hot } else { self.main };
-        // Subtly tint daylight surfaces with the emulator's signature color so each console feels
-        // distinct while keeping clean daylight contrast.
-        let bg = mix(Rgba::hex(0xf2f4f8), base_accent, 0.06);
-        let panel = mix(Rgba::hex(0xffffff), base_accent, 0.02);
-        let raised = mix(Rgba::hex(0xe4e9f0), base_accent, 0.10);
-        let high = mix(Rgba::hex(0xc6d0de), base_accent, 0.22);
-        let dark_ink = mix(Rgba::hex(0x141923), self.ground, 0.35);
-        let dim =
-            ensure_readable(mix(Rgba::hex(0x525e70), self.ground, 0.20), panel, dark_ink, 4.6);
-        let accent = ensure_readable(base_accent, panel, dark_ink, 4.5);
-        let on_accent = best_ink_on(accent);
-        let all = mix(Rgba::hex(0x526072), accent, 0.16);
-        Theme {
-            name: self.id,
-            colours: Colours {
-                background: bg,
-                panel,
-                raised,
-                high,
-                text: dark_ink,
-                dim,
-                accent,
-                on_accent,
-                danger: Rgba::hex(0xc83737),
-                shade: Rgba(15, 20, 30, 115),
-                all,
-                systems: &SYSTEM_COLOURS,
-                stages: DARK.colours.stages,
-            },
-            ..DARK
-        }
+        let Some(look) = cached_look(self.id, self.svg) else {
+            return if dark { DARK } else { LIGHT };
+        };
+        theme_from_palette(self.id, look.palette(dark), dark)
     }
 }
 
-/// All 20 official emuforge emulator color palettes (matching `emuforge.org` logo stylesheets).
+fn theme_from_palette(name: &'static str, p: Palette, dark: bool) -> Theme {
+    Theme {
+        name,
+        colours: Colours {
+            background: to_rgba(p.background),
+            panel: to_rgba(p.panel),
+            raised: to_rgba(p.raised),
+            high: to_rgba(p.high),
+            text: to_rgba(p.text),
+            dim: to_rgba(p.dim),
+            accent: to_rgba(p.accent),
+            on_accent: to_rgba(p.on_accent),
+            danger: to_rgba(p.danger),
+            shade: if dark { Rgba(0, 0, 0, 165) } else { Rgba(15, 20, 30, 115) },
+            all: to_rgba(p.all),
+            systems: &SYSTEM_COLOURS,
+            stages: DARK.colours.stages,
+        },
+        ..DARK
+    }
+}
+
+fn cached_look(id: &str, svg: &str) -> Option<&'static Look> {
+    static CACHE: OnceLock<Vec<(&'static str, Option<Look>)>> = OnceLock::new();
+    let table =
+        CACHE.get_or_init(|| EMULATOR_THEMES.iter().map(|e| (e.id, Look::of(e.svg))).collect());
+    if let Some((_, look)) = table.iter().find(|(k, _)| *k == id) {
+        return look.as_ref();
+    }
+    let _ = svg;
+    None
+}
+
+/// All 20 official emuforge emulators, keyed solely off their `<id>-text.svg` logos via
+/// [`forge_theme`].
 pub const EMULATOR_THEMES: &[EmulatorPalette] = &[
     EmulatorPalette {
         id: "nesemu",
         folder: "nes",
         label: "NES",
-        ground: Rgba::hex(0x08080a),
-        ink: Rgba::hex(0xf3f1ec),
-        main: Rgba::hex(0xd2d0cb),
-        edge: Rgba::hex(0x7c7a86),
-        hot: Rgba::hex(0xff2a36),
+        svg: include_str!("../assets/systems/nesemu-text.svg"),
     },
     EmulatorPalette {
         id: "snesemu",
         folder: "snes",
         label: "SNES",
-        ground: Rgba::hex(0x08080c),
-        ink: Rgba::hex(0xf3f1f6),
-        main: Rgba::hex(0xcdc8dc),
-        edge: Rgba::hex(0x8b86a3),
-        hot: Rgba::hex(0x7347e6),
+        svg: include_str!("../assets/systems/snesemu-text.svg"),
     },
     EmulatorPalette {
         id: "mdemu",
         folder: "md",
         label: "Mega Drive",
-        ground: Rgba::hex(0x050708),
-        ink: Rgba::hex(0xf6f0ea),
-        main: Rgba::hex(0x9aa3b4),
-        edge: Rgba::hex(0x41606f),
-        hot: Rgba::hex(0x4a82b5),
+        svg: include_str!("../assets/systems/mdemu-text.svg"),
     },
     EmulatorPalette {
         id: "n64emu",
         folder: "n64",
         label: "N64",
-        ground: Rgba::hex(0x08090b),
-        ink: Rgba::hex(0xf1f2f4),
-        main: Rgba::hex(0x5c606c),
-        edge: Rgba::hex(0xdadde2),
-        hot: Rgba::hex(0xf0303a),
+        svg: include_str!("../assets/systems/n64emu-text.svg"),
     },
     EmulatorPalette {
         id: "xbemu",
         folder: "xbox",
         label: "Xbox",
-        ground: Rgba::hex(0x050705),
-        ink: Rgba::hex(0xeef5e8),
-        main: Rgba::hex(0x8ce61c),
-        edge: Rgba::hex(0x3a6e18),
-        hot: Rgba::hex(0x8ce61c),
+        svg: include_str!("../assets/systems/xbemu-text.svg"),
     },
     EmulatorPalette {
         id: "gbemu",
         folder: "gb",
         label: "Game Boy",
-        ground: Rgba::hex(0x0c0c0e),
-        ink: Rgba::hex(0xf1f0f2),
-        main: Rgba::hex(0xcbc6cb),
-        edge: Rgba::hex(0x2c3618),
-        hot: Rgba::hex(0x9ca04c),
+        svg: include_str!("../assets/systems/gbemu-text.svg"),
     },
     EmulatorPalette {
         id: "gbaemu",
         folder: "gba",
         label: "GBA",
-        ground: Rgba::hex(0x090913),
-        ink: Rgba::hex(0xf0eff8),
-        main: Rgba::hex(0x5950b8),
-        edge: Rgba::hex(0xd4d5e3),
-        hot: Rgba::hex(0x6d63d6),
+        svg: include_str!("../assets/systems/gbaemu-text.svg"),
     },
     EmulatorPalette {
         id: "dsemu",
         folder: "nds",
         label: "Nintendo DS",
-        ground: Rgba::hex(0x090b0e),
-        ink: Rgba::hex(0xf0f4f8),
-        main: Rgba::hex(0xc6e2f7),
-        edge: Rgba::hex(0x6b8da8),
-        hot: Rgba::hex(0x2fd45b),
+        svg: include_str!("../assets/systems/dsemu-text.svg"),
     },
     EmulatorPalette {
         id: "msemu",
         folder: "sms",
         label: "Master System",
-        ground: Rgba::hex(0x0c0a0a),
-        ink: Rgba::hex(0xf3efec),
-        main: Rgba::hex(0xb04533),
-        edge: Rgba::hex(0x6c2f24),
-        hot: Rgba::hex(0xd4523b),
+        svg: include_str!("../assets/systems/msemu-text.svg"),
     },
     EmulatorPalette {
         id: "sgemu",
         folder: "sg1000",
         label: "SG-1000",
-        ground: Rgba::hex(0x08090d),
-        ink: Rgba::hex(0xf1f2f5),
-        main: Rgba::hex(0x0a52b6),
-        edge: Rgba::hex(0xd5d8df),
-        hot: Rgba::hex(0xf0441e),
+        svg: include_str!("../assets/systems/sgemu-text.svg"),
     },
     EmulatorPalette {
         id: "pcemu",
         folder: "pcengine",
         label: "PC Engine",
-        ground: Rgba::hex(0x0b0b0c),
-        ink: Rgba::hex(0xf2f2f0),
-        main: Rgba::hex(0xd9262b),
-        edge: Rgba::hex(0x5d5d60),
-        hot: Rgba::hex(0xd9262b),
+        svg: include_str!("../assets/systems/pcemu-text.svg"),
     },
     EmulatorPalette {
         id: "ngemu",
         folder: "neogeo",
         label: "Neo Geo",
-        ground: Rgba::hex(0x08090c),
-        ink: Rgba::hex(0xf4f1ea),
-        main: Rgba::hex(0xecc044),
-        edge: Rgba::hex(0x484f63),
-        hot: Rgba::hex(0xecc044),
+        svg: include_str!("../assets/systems/ngemu-text.svg"),
     },
     EmulatorPalette {
         id: "ngpemu",
         folder: "ngp",
         label: "Neo Geo Pocket",
-        ground: Rgba::hex(0x080b10),
-        ink: Rgba::hex(0xeef3f8),
-        main: Rgba::hex(0x6b98c4),
-        edge: Rgba::hex(0x171f2a),
-        hot: Rgba::hex(0xe84a3c),
+        svg: include_str!("../assets/systems/ngpemu-text.svg"),
     },
     EmulatorPalette {
         id: "wsemu",
         folder: "wonderswan",
         label: "WonderSwan",
-        ground: Rgba::hex(0x070b0f),
-        ink: Rgba::hex(0xedf4f7),
-        main: Rgba::hex(0x30b2d8),
-        edge: Rgba::hex(0x15212c),
-        hot: Rgba::hex(0x75eaff),
+        svg: include_str!("../assets/systems/wsemu-text.svg"),
     },
     EmulatorPalette {
         id: "lynxemu",
         folder: "lynx",
         label: "Atari Lynx",
-        ground: Rgba::hex(0x090a0c),
-        ink: Rgba::hex(0xf2efea),
-        main: Rgba::hex(0x727a85),
-        edge: Rgba::hex(0x262b32),
-        hot: Rgba::hex(0xf7941d),
+        svg: include_str!("../assets/systems/lynxemu-text.svg"),
     },
     EmulatorPalette {
         id: "at00emu",
         folder: "atari2600",
         label: "Atari 2600",
-        ground: Rgba::hex(0x0b0a09),
-        ink: Rgba::hex(0xf3f0ec),
-        main: Rgba::hex(0xeb7a23),
-        edge: Rgba::hex(0x262422),
-        hot: Rgba::hex(0xe8441b),
+        svg: include_str!("../assets/systems/at00emu-text.svg"),
     },
     EmulatorPalette {
         id: "cvemu",
         folder: "colecovision",
         label: "ColecoVision",
-        ground: Rgba::hex(0x0a0a0b),
-        ink: Rgba::hex(0xf1f1f3),
-        main: Rgba::hex(0x7e8288),
-        edge: Rgba::hex(0xd6d8db),
-        hot: Rgba::hex(0xe53935),
+        svg: include_str!("../assets/systems/cvemu-text.svg"),
     },
     EmulatorPalette {
         id: "ivemu",
         folder: "intellivision",
         label: "Intellivision",
-        ground: Rgba::hex(0x0d0b09),
-        ink: Rgba::hex(0xf3f0ea),
-        main: Rgba::hex(0xc9b07e),
-        edge: Rgba::hex(0x3b2b23),
-        hot: Rgba::hex(0xc9b07e),
+        svg: include_str!("../assets/systems/ivemu-text.svg"),
     },
     EmulatorPalette {
         id: "odemu",
         folder: "odyssey2",
         label: "Odyssey 2",
-        ground: Rgba::hex(0x0a0a0b),
-        ink: Rgba::hex(0xf1f1f3),
-        main: Rgba::hex(0xd8332b),
-        edge: Rgba::hex(0x242327),
-        hot: Rgba::hex(0xd8332b),
+        svg: include_str!("../assets/systems/odemu-text.svg"),
     },
     EmulatorPalette {
         id: "vexemu",
         folder: "vectrex",
         label: "Vectrex",
-        ground: Rgba::hex(0x080b12),
-        ink: Rgba::hex(0xedf4fb),
-        main: Rgba::hex(0x1e66cf),
-        edge: Rgba::hex(0x364052),
-        hot: Rgba::hex(0x3b8dff),
+        svg: include_str!("../assets/systems/vexemu-text.svg"),
     },
 ];
 
@@ -828,110 +722,42 @@ pub fn emulator_theme_by_folder(folder: &str) -> Option<&'static EmulatorPalette
 /// Formats `Rgba` as `#RRGGBB`.
 #[must_use]
 pub fn format_hex(c: Rgba) -> String {
-    format!("#{:02x}{:02x}{:02x}", c.0, c.1, c.2)
+    to_colour(c).format_hex()
 }
 
 /// Parses `#RRGGBB` or `RRGGBB` into an opaque [`Rgba`].
 #[must_use]
 pub fn parse_hex(text: &str) -> Option<Rgba> {
-    let hex = text.trim().strip_prefix('#').unwrap_or(text.trim());
-    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return None;
-    }
-    let val = u32::from_str_radix(hex, 16).ok()?;
-    Some(Rgba::hex(val))
+    Colour::parse_hex(text).map(to_rgba)
 }
 
 /// Converts RGB (`0..=255`) to HSV `(hue 0..360, sat 0..=1, val 0..=1)`.
 #[must_use]
 pub fn rgb_to_hsv(c: Rgba) -> (f32, f32, f32) {
-    let r = f32::from(c.0) / 255.0;
-    let g = f32::from(c.1) / 255.0;
-    let b = f32::from(c.2) / 255.0;
-    let max = r.max(g).max(b);
-    let min = r.min(g).min(b);
-    let d = max - min;
-    let h = if d <= 1e-6 {
-        0.0
-    } else if (max - r).abs() <= 1e-6 {
-        60.0 * (((g - b) / d).rem_euclid(6.0))
-    } else if (max - g).abs() <= 1e-6 {
-        60.0 * ((b - r) / d + 2.0)
-    } else {
-        60.0 * ((r - g) / d + 4.0)
-    };
-    let s = if max <= 1e-6 { 0.0 } else { d / max };
-    (h, s, max)
+    to_colour(c).to_hsv()
 }
 
 /// Converts HSV `(hue 0..360, sat 0..=1, val 0..=1)` to an opaque [`Rgba`].
 #[must_use]
 pub fn hsv_to_rgb(h: f32, s: f32, v: f32) -> Rgba {
-    let h = h.rem_euclid(360.0);
-    let s = s.clamp(0.0, 1.0);
-    let v = v.clamp(0.0, 1.0);
-    let c = v * s;
-    let x = c * (1.0 - ((h / 60.0) % 2.0 - 1.0).abs());
-    let m = v - c;
-    let (r, g, b) = if h < 60.0 {
-        (c, x, 0.0)
-    } else if h < 120.0 {
-        (x, c, 0.0)
-    } else if h < 180.0 {
-        (0.0, c, x)
-    } else if h < 240.0 {
-        (0.0, x, c)
-    } else if h < 300.0 {
-        (x, 0.0, c)
-    } else {
-        (c, 0.0, x)
-    };
-    Rgba(
-        ((r + m) * 255.0).round().clamp(0.0, 255.0) as u8,
-        ((g + m) * 255.0).round().clamp(0.0, 255.0) as u8,
-        ((b + m) * 255.0).round().clamp(0.0, 255.0) as u8,
-        255,
-    )
+    to_rgba(Colour::from_hsv(h, s, v))
 }
 
 fn mix(a: Rgba, b: Rgba, part: f64) -> Rgba {
-    let lerp = |x: u8, y: u8| {
-        f64::from(x).mul_add(1.0 - part, f64::from(y) * part).round().clamp(0.0, 255.0) as u8
-    };
-    Rgba(lerp(a.0, b.0), lerp(a.1, b.1), lerp(a.2, b.2), 255)
+    to_rgba(to_colour(a).mix(to_colour(b), part))
 }
 
 fn luminance(c: Rgba) -> f64 {
-    let ch = |v: u8| {
-        let s = f64::from(v) / 255.0;
-        if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
-    };
-    0.2126 * ch(c.0) + 0.7152 * ch(c.1) + 0.0722 * ch(c.2)
+    to_colour(c).luminance()
 }
 
+#[cfg(test)]
 fn contrast(a: Rgba, b: Rgba) -> f64 {
-    let (la, lb) = (luminance(a) + 0.05, luminance(b) + 0.05);
-    la.max(lb) / la.min(lb)
-}
-
-fn strength(c: Rgba) -> u8 {
-    c.0.max(c.1).max(c.2) - c.0.min(c.1).min(c.2)
-}
-
-fn ensure_readable(c: Rgba, ground: Rgba, toward: Rgba, min_ratio: f64) -> Rgba {
-    for step in 0..=16 {
-        let cand = mix(c, toward, f64::from(step) / 16.0);
-        if contrast(cand, ground) >= min_ratio {
-            return cand;
-        }
-    }
-    toward
+    to_colour(a).contrast(to_colour(b))
 }
 
 fn best_ink_on(bg: Rgba) -> Rgba {
-    let dark = Rgba::hex(0x05070a);
-    let light = Rgba::hex(0xffffff);
-    if contrast(light, bg) >= contrast(dark, bg) { light } else { dark }
+    to_rgba(to_colour(bg).best_ink_on())
 }
 
 /// The systems' colours of [`DARK`].
@@ -1053,6 +879,11 @@ mod tests {
     fn all_twenty_emulator_themes_stay_readable_in_dark_and_light() {
         assert_eq!(EMULATOR_THEMES.len(), 20);
         for pal in EMULATOR_THEMES {
+            assert!(
+                Look::of(pal.svg).is_some(),
+                "{}: bundled -text.svg must parse via forge_theme::Look::of",
+                pal.id
+            );
             for dark in [true, false] {
                 let t = pal.theme(dark);
                 let c = t.colours;
