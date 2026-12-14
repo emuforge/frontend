@@ -1192,6 +1192,24 @@ impl View for Front {
             self.changed = true;
         }
     }
+
+    fn inspect(&mut self, size: (u32, u32), out: &mut forge_app::ui_inspect::UiRecorder) {
+        let theme = self.home.active_theme();
+        match &self.setup {
+            Some(setup) => {
+                crate::inspect::inspect_setup(
+                    &mut self.view,
+                    &mut self.text,
+                    &theme,
+                    setup,
+                    &self.settings,
+                    size,
+                    out,
+                );
+            }
+            None => crate::inspect::inspect_home(&mut self.home, size, out),
+        }
+    }
 }
 
 fn open_local_folder(path: &std::path::Path) -> Result<(), String> {

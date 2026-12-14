@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 #[cfg(not(target_os = "android"))]
 const USAGE: &str = "\
-usage: emuforge [--roms FOLDER]... [--folder SYSTEM=FOLDER]... [--libretro FOLDER] [--fullscreen] [--data-dir FOLDER] [--control]
+usage: emuforge [--roms FOLDER]... [--folder SYSTEM=FOLDER]... [--libretro FOLDER] [--fullscreen] [--data-dir FOLDER] [--control] [--agent]
        emuforge --play SYSTEM GAME [the core's options]...
 
 The home screen: every game in your ROM folders, auto-discovered by console folder name.
@@ -19,6 +19,9 @@ The home screen: every game in your ROM folders, auto-discovered by console fold
   --data-dir FOLDER       where the library and settings.txt are kept
   --control               lets programs control each game through a Unix socket, as the
                           core's own --control does (in $XDG_RUNTIME_DIR/emuforge)
+  --agent                 headless NDJSON UI inspection and automation protocol on stdin/stdout
+                          (semantic element tree, ASCII real-estate layout, all 4 input methods,
+                          real game launch, and PNG capture)
   --play SYSTEM GAME      plays a game in a system's core, as its own program does
   --install-desktop       adds emuforge to the desktop's menu, with its icon, for its window to
                           show it (in ~/.local/share)
@@ -83,6 +86,7 @@ fn main() -> ExitCode {
     forge_app::desktop::set(frontend::DESKTOP);
     let mut fullscreen = false;
     let mut control = false;
+    let mut agent_mode = false;
     let mut data = forge_app::files::default_data_dir("emuforge");
     let mut rom_roots = Vec::new();
     let mut added = Vec::new();
@@ -112,6 +116,7 @@ fn main() -> ExitCode {
             }
             "--fullscreen" => fullscreen = true,
             "--control" => control = true,
+            "--agent" => agent_mode = true,
             "--install-desktop" => {
                 return match forge_app::desktop::install() {
                     Ok(written) => {
@@ -237,6 +242,16 @@ fn main() -> ExitCode {
     home.control = control;
     let fullscreen = mobile || fullscreen || settings.fullscreen;
     let mut front = Front::new(home, settings, data, mobile);
+    if agent_mode {
+        let mut host = forge_app::agent::AgentHost::new(&mut front);
+        return match host.run_stdio() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("emuforge: agent I/O error: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     match forge_app::shell::run("emuforge", fullscreen, &mut front) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

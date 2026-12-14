@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use ab_glyph::{Font, FontRef, GlyphId, PxScale, ScaleFont};
 use forge_app::ui_gpu::{UiCmd, UiFrame, UiGrad, UiTextureFormat, UiTextureUpload};
+use forge_app::ui_inspect::{InspectRect, UiRecorder, UiRegionKind};
 
 const BACKDROP_TEX_ID: u64 = 2;
 const BLIT_TEX_ID: u64 = 3;
@@ -39,6 +40,11 @@ fn rgba_arr(c: Rgba) -> [u8; 4] {
 #[inline]
 fn rect_arr(r: Rect) -> [f32; 4] {
     [r.x, r.y, r.w, r.h]
+}
+
+#[inline]
+pub(crate) fn to_inspect_rect(r: Rect) -> InspectRect {
+    InspectRect::new(r.x, r.y, r.w, r.h)
 }
 
 const CARET_BLINK_MS: u64 = 530;
@@ -172,6 +178,7 @@ fn div255(v: u32) -> u8 {
 enum Target<'a> {
     Cpu(&'a mut [u8]),
     Gpu(&'a mut UiFrame),
+    Inspect(&'a mut UiRecorder),
 }
 
 /// The window's drawing surface: either a CPU RGBA pixel buffer (software fallback & headless
@@ -199,10 +206,37 @@ impl<'a> Canvas<'a> {
         Self { target: Target::Gpu(frame), width, height, clip: (0, 0, width, height) }
     }
 
+    /// A zero-rasterization inspection canvas that records painted panels, text runs, and
+    /// semantic layout regions into `rec` for headless agent UI inspection.
+    pub fn inspecting(rec: &'a mut UiRecorder, (width, height): (u32, u32)) -> Self {
+        let (width, height) = (width as i32, height as i32);
+        Self { target: Target::Inspect(rec), width, height, clip: (0, 0, width, height) }
+    }
+
     /// Returns `true` when this canvas is recording commands for the GPU fast path.
     #[must_use]
     pub fn is_gpu(&self) -> bool {
         matches!(self.target, Target::Gpu(_))
+    }
+
+    /// Returns `true` when this canvas is running a semantic inspection pass.
+    #[must_use]
+    pub fn is_inspecting(&self) -> bool {
+        matches!(self.target, Target::Inspect(_))
+    }
+
+    /// Records a semantic layout region when inspecting (no-op during normal rendering).
+    pub fn push_region(&mut self, kind: UiRegionKind, id: &str, label: &str, rect: Rect) {
+        if let Target::Inspect(rec) = &mut self.target {
+            rec.push_region(kind, id, label, to_inspect_rect(rect));
+        }
+    }
+
+    /// Active clip rectangle as an [`InspectRect`].
+    #[must_use]
+    pub(crate) fn clip_inspect_rect(&self) -> InspectRect {
+        let (x0, y0, x1, y1) = self.clip;
+        InspectRect::new(x0 as f32, y0 as f32, (x1 - x0).max(0) as f32, (y1 - y0).max(0) as f32)
     }
 
     /// Its size.
@@ -251,6 +285,10 @@ impl<'a> Canvas<'a> {
                     });
                 }
             }
+            Target::Inspect(rec) => {
+                let full = InspectRect::new(0.0, 0.0, self.width as f32, self.height as f32);
+                rec.push_paint(full, [color.0, color.1, color.2, 255], full);
+            }
         }
     }
 
@@ -263,6 +301,10 @@ impl<'a> Canvas<'a> {
             }
             Target::Gpu(frame) => {
                 frame.clear = rgba_arr(color);
+            }
+            Target::Inspect(rec) => {
+                let full = InspectRect::new(0.0, 0.0, self.width as f32, self.height as f32);
+                rec.push_paint(full, rgba_arr(color), full);
             }
         }
     }
@@ -354,6 +396,16 @@ impl<'a> Canvas<'a> {
                 color1: c,
                 grad: UiGrad::Solid,
             });
+            return;
+        }
+        if matches!(self.target, Target::Inspect(_)) {
+            let clip = self.clip_inspect_rect();
+            if let Target::Inspect(rec) = &mut self.target {
+                rec.push_paint(to_inspect_rect(rect), rgba_arr(color), clip);
+            }
+            return;
+        }
+        if matches!(self.target, Target::Inspect(_)) {
             return;
         }
         let (cx0, cy0, cx1, cy1) = self.clip;
@@ -510,6 +562,13 @@ impl<'a> Canvas<'a> {
             });
             return;
         }
+        if matches!(self.target, Target::Inspect(_)) {
+            let clip = self.clip_inspect_rect();
+            if let Target::Inspect(rec) = &mut self.target {
+                rec.push_paint(to_inspect_rect(rect), rgba_arr(top.lerp(bottom, 0.5)), clip);
+            }
+            return;
+        }
         let (cx0, cy0, cx1, cy1) = self.clip;
         let x0 = (rect.x.floor() as i32).max(cx0);
         let x1 = ((rect.x + rect.w).ceil() as i32).min(cx1);
@@ -542,6 +601,13 @@ impl<'a> Canvas<'a> {
                 color1: rgba_arr(right),
                 grad: UiGrad::LinearH,
             });
+            return;
+        }
+        if matches!(self.target, Target::Inspect(_)) {
+            let clip = self.clip_inspect_rect();
+            if let Target::Inspect(rec) = &mut self.target {
+                rec.push_paint(to_inspect_rect(rect), rgba_arr(left.lerp(right, 0.5)), clip);
+            }
             return;
         }
         let (cx0, cy0, cx1, cy1) = self.clip;
@@ -589,6 +655,13 @@ impl<'a> Canvas<'a> {
                 color1: rgba_arr(bottom),
                 grad: UiGrad::LinearV,
             });
+            return;
+        }
+        if matches!(self.target, Target::Inspect(_)) {
+            let clip = self.clip_inspect_rect();
+            if let Target::Inspect(rec) = &mut self.target {
+                rec.push_paint(to_inspect_rect(rect), rgba_arr(top.lerp(bottom, 0.5)), clip);
+            }
             return;
         }
         let (cx0, cy0, cx1, cy1) = self.clip;
@@ -661,6 +734,13 @@ impl<'a> Canvas<'a> {
                 color1: rgba_arr(right),
                 grad: UiGrad::LinearH,
             });
+            return;
+        }
+        if matches!(self.target, Target::Inspect(_)) {
+            let clip = self.clip_inspect_rect();
+            if let Target::Inspect(rec) = &mut self.target {
+                rec.push_paint(to_inspect_rect(rect), rgba_arr(left.lerp(right, 0.5)), clip);
+            }
             return;
         }
         let (cx0, cy0, cx1, cy1) = self.clip;
@@ -834,6 +914,9 @@ impl<'a> Canvas<'a> {
             });
             return;
         }
+        if matches!(self.target, Target::Inspect(_)) {
+            return;
+        }
         let (cx0, cy0, cx1, cy1) = self.clip;
         let x0 = (rect.x.floor() as i32).max(cx0);
         let y0 = (rect.y.floor() as i32).max(cy0);
@@ -873,6 +956,13 @@ impl<'a> Canvas<'a> {
                 color1: c,
                 grad: UiGrad::Solid,
             });
+            return;
+        }
+        if matches!(self.target, Target::Inspect(_)) {
+            let clip = self.clip_inspect_rect();
+            if let Target::Inspect(rec) = &mut self.target {
+                rec.push_paint(to_inspect_rect(rect), rgba_arr(color), clip);
+            }
             return;
         }
         let cut = cut.min(rect.w * 0.45).min(rect.h * 0.45).max(0.0);
@@ -916,6 +1006,13 @@ impl<'a> Canvas<'a> {
                 color1: c,
                 grad: UiGrad::Solid,
             });
+            return;
+        }
+        if matches!(self.target, Target::Inspect(_)) {
+            let clip = self.clip_inspect_rect();
+            if let Target::Inspect(rec) = &mut self.target {
+                rec.push_paint(to_inspect_rect(rect), rgba_arr(color), clip);
+            }
             return;
         }
         let cut = cut.min(rect.w * 0.45).min(rect.h * 0.45).max(0.0);
@@ -998,9 +1095,19 @@ impl<'a> Canvas<'a> {
             });
             return;
         }
+        if matches!(self.target, Target::Inspect(_)) {
+            let clip = self.clip_inspect_rect();
+            if let Target::Inspect(rec) = &mut self.target {
+                rec.push_paint(to_inspect_rect(rect), rgba_arr(color), clip);
+            }
+            return;
+        }
         let radius = radius.min(rect.w / 2.0).min(rect.h / 2.0).max(0.0);
         if radius <= 0.0 {
             self.fill(rect, color);
+            return;
+        }
+        if matches!(self.target, Target::Inspect(_)) {
             return;
         }
         let (cx0, cy0, cx1, cy1) = self.clip;
@@ -1105,6 +1212,9 @@ impl<'a> Canvas<'a> {
         let radius = radius.min(rect.w / 2.0).min(rect.h / 2.0).max(0.0);
         let inner = rect.inset(width);
         let inner_radius = (radius - width).max(0.0);
+        if matches!(self.target, Target::Inspect(_)) {
+            return;
+        }
         let (cx0, cy0, cx1, cy1) = self.clip;
         let x0 = (rect.x.floor() as i32).max(cx0);
         let y0 = (rect.y.floor() as i32).max(cy0);
@@ -1534,6 +1644,9 @@ impl Canvas<'_> {
             });
             return;
         }
+        if matches!(self.target, Target::Inspect(_)) {
+            return;
+        }
         let (cx0, cy0, cx1, cy1) = self.clip;
         let x0 = (rect.x.floor() as i32).max(cx0);
         let y0 = (rect.y.floor() as i32).max(cy0);
@@ -1609,6 +1722,9 @@ impl Canvas<'_> {
                 tex_id,
                 mask: false,
             });
+            return;
+        }
+        if matches!(self.target, Target::Inspect(_)) {
             return;
         }
         let (cx0, cy0, cx1, cy1) = self.clip;
@@ -1806,11 +1922,13 @@ impl Canvas<'_> {
         }
     }
 
-    /// Direct mutable access to the underlying CPU RGBA pixel buffer (panics on GPU canvas).
+    /// Direct mutable access to the underlying CPU RGBA pixel buffer (panics on GPU/inspect canvas).
     pub fn pixels_mut(&mut self) -> &mut [u8] {
         match &mut self.target {
             Target::Cpu(pixels) => pixels,
-            Target::Gpu(_) => panic!("pixels_mut called on GPU recording Canvas"),
+            Target::Gpu(_) | Target::Inspect(_) => {
+                panic!("pixels_mut called on non-CPU Canvas")
+            }
         }
     }
 
@@ -1845,6 +1963,9 @@ impl Canvas<'_> {
                 tex_id,
                 mask: false,
             });
+            return;
+        }
+        if matches!(self.target, Target::Inspect(_)) {
             return;
         }
         let img_shape = image.shape().max(0.01);
@@ -1893,6 +2014,9 @@ impl Canvas<'_> {
     ) {
         let alpha_u32 = (alpha.clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
         if alpha_u32 == 0 || rect.w <= 0.0 || rect.h <= 0.0 {
+            return;
+        }
+        if matches!(self.target, Target::Inspect(_)) {
             return;
         }
         let radius = radius.min(rect.w * 0.5).min(rect.h * 0.5).max(0.0);
@@ -1944,6 +2068,9 @@ impl Canvas<'_> {
         } else {
             rect
         };
+        if matches!(self.target, Target::Inspect(_)) {
+            return;
+        }
         let (cx0, cy0, cx1, cy1) = self.clip;
         let x0 = (rect.x.floor() as i32).max(cx0);
         let y0 = (rect.y.floor() as i32).max(cy0);
@@ -2173,6 +2300,9 @@ impl Canvas<'_> {
         if bw == 0 || bh == 0 || rgba.len() < bw as usize * bh as usize * 4 {
             return;
         }
+        if matches!(self.target, Target::Inspect(_)) {
+            return;
+        }
         if let Target::Gpu(frame) = &mut self.target {
             frame.uploads.push(UiTextureUpload::Full {
                 id: BLIT_TEX_ID,
@@ -2247,6 +2377,17 @@ impl Canvas<'_> {
                 color1: c,
                 grad: UiGrad::Solid,
             });
+            return;
+        }
+        if matches!(self.target, Target::Inspect(_)) {
+            let clip = self.clip_inspect_rect();
+            if let Target::Inspect(rec) = &mut self.target {
+                rec.push_paint(
+                    InspectRect::new(cx - r, cy - r, r * 2.0, r * 2.0),
+                    rgba_arr(color),
+                    clip,
+                );
+            }
             return;
         }
         let (cx0, cy0, cx1, cy1) = self.clip;
@@ -2681,6 +2822,23 @@ impl Text {
         color: Rgba,
     ) -> f32 {
         let y = if face == Face::Icons { y + size * 0.175 } else { y };
+        if matches!(canvas.target, Target::Inspect(_)) {
+            let w = self.width(text, size, face);
+            let clip = canvas.clip_inspect_rect();
+            if let Target::Inspect(rec) = &mut canvas.target {
+                // Skip pure icon-font glyphs so icon codes do not show up as unreadable text lints.
+                if face != Face::Icons {
+                    rec.push_text(
+                        text,
+                        InspectRect::new(x, y - size * 0.82, w, size * 1.1),
+                        size,
+                        rgba_arr(color),
+                        clip,
+                    );
+                }
+            }
+            return w;
+        }
         let scale = PxScale::from(size);
         let font = self.font(face).clone();
         let scaled = font.as_scaled(scale);

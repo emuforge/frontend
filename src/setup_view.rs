@@ -219,6 +219,12 @@ pub struct SetupView {
 }
 
 impl SetupView {
+    /// Whether this view is currently rendering in mobile handheld layout.
+    #[must_use]
+    pub fn is_mobile_mode(&self) -> bool {
+        self.mobile_mode || self.display.touch
+    }
+
     fn ensure_system_icons(&mut self) {
         if self.system_icons.len() != SYSTEMS.len() {
             self.system_icons =
@@ -2686,7 +2692,7 @@ impl SetupView {
                 setup.touch_selected.as_deref(),
             );
             canvas.blit_rgba((0, 0), &self.touch_rgba, (bw, bh));
-        } else {
+        } else if !canvas.is_inspecting() {
             render_rgba_over(
                 canvas.pixels_mut(),
                 &setup.touch_layout,

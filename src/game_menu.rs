@@ -2772,7 +2772,15 @@ impl InGame {
 
         // Render live 1:1 touch layout directly into the already-zeroed canvas buffer (no second
         // buffer copy, no double 10MB zero-fill, so dragging runs at crisp 60 fps!).
-        render_rgba_over(canvas.pixels_mut(), &layout, &vp, None, self.touch_selected.as_deref());
+        if !canvas.is_inspecting() {
+            render_rgba_over(
+                canvas.pixels_mut(),
+                &layout,
+                &vp,
+                None,
+                self.touch_selected.as_deref(),
+            );
+        }
 
         // Highlight game screen bounds & corner resize handles so the player sees it can be moved and resized.
         let gr = Rect::new(vp.game_rect[0], vp.game_rect[1], vp.game_rect[2], vp.game_rect[3]);
@@ -3933,6 +3941,136 @@ impl GameMenu for InGame {
             self.sync_in_game_controls(game);
         }
         MenuFlow::Stay
+    }
+
+    fn inspect(
+        &mut self,
+        size: (u32, u32),
+        game: &dyn Control,
+        out: &mut forge_app::ui_inspect::UiRecorder,
+    ) {
+        use forge_app::ui_inspect::{
+            InspectRect, UiElementMeta, UiRegionKind, UiRole, UiStateSummary,
+        };
+        if self.page == Page::Controls {
+            self.ensure_ctrl_editor(game);
+            self.ensure_touch_layout(game);
+        }
+        let fm = FrameMetrics::compute(
+            (size.0 as f32, size.1 as f32),
+            self.display,
+            self.ctx.android || self.ctx.mobile_mode,
+        );
+        self.last_fm = Some(fm);
+        let theme = self.theme;
+        let shown = self.shown(game);
+        {
+            let mut canvas = Canvas::inspecting(out, size);
+            if fm.mobile && self.page == Page::Controls && self.touch_fullscreen {
+                self.hits.clear();
+                self.draw_mobile_touch_fullscreen(&mut canvas, &theme, fm);
+            } else if fm.mobile {
+                self.draw_mobile(&mut canvas, &theme, fm, &shown, game);
+            } else {
+                let mut hits = Vec::new();
+                draw_full(
+                    &mut canvas,
+                    &theme,
+                    &mut self.text,
+                    &shown,
+                    &self.pictures,
+                    self.ctrl_editor.as_ref(),
+                    &mut self.ctrl_art,
+                    &self.live_pads,
+                    &mut hits,
+                );
+                self.hits = hits;
+            }
+        }
+        let vp = InspectRect::new(0.0, 0.0, size.0 as f32, size.1 as f32);
+        let mut stack = vec!["in_game".into(), format!("menu:{}", self.page.title())];
+        if let Some((ask, _)) = self.asking {
+            stack.push(format!("confirm:{ask:?}"));
+        }
+        out.set_state(UiStateSummary {
+            mode: "in_game_menu".into(),
+            shell: Some(self.theme.style.key().into()),
+            layout: None,
+            mobile_mode: fm.mobile,
+            screen_stack: stack,
+            focus_zone: Some("in_game_menu".into()),
+            toast: (!self.said.is_empty()).then(|| self.said.clone()),
+            typing: false,
+            osk_open: false,
+            capturing_input: self.capturing_input(),
+            extra: serde_json::json!({
+                "page": self.page.title(),
+                "chosen": self.chosen,
+                "game": game.session().title(),
+                "emulator": game.session().emulator().name,
+            }),
+        });
+        out.push_region(UiRegionKind::GameMenu, "in_game_menu", self.page.title(), vp);
+        for &(rect, hit) in &self.hits {
+            let ir = crate::draw::to_inspect_rect(rect);
+            let mut m = UiElementMeta { pad_focusable: true, ..UiElementMeta::default() };
+            match hit {
+                MenuHit::Item(i) => {
+                    m.role = UiRole::MenuItem;
+                    m.label = shown
+                        .rows
+                        .get(i)
+                        .map_or_else(|| format!("Item {}", i + 1), |r| r.label.clone());
+                    m.value = shown.rows.get(i).and_then(|r| {
+                        (!r.value.is_empty()).then(|| r.value.clone())
+                    });
+                    m.focused = self.asking.is_none() && self.chosen == i;
+                }
+                MenuHit::Resume => {
+                    m.role = UiRole::Button;
+                    m.label = "Resume".into();
+                }
+                MenuHit::Back => {
+                    m.role = UiRole::Button;
+                    m.label = "Back".into();
+                }
+                MenuHit::OpenPage(p) => {
+                    m.role = UiRole::Tab;
+                    m.label = p.title().into();
+                    m.selected = self.page == p;
+                }
+                MenuHit::SlotSave(s) => {
+                    m.role = UiRole::Button;
+                    m.label = format!("Save Slot {s}");
+                }
+                MenuHit::SlotLoad(s) => {
+                    m.role = UiRole::Button;
+                    m.label = format!("Load Slot {s}");
+                }
+                MenuHit::SlotDelete(s) => {
+                    m.role = UiRole::Button;
+                    m.label = format!("Delete Slot {s}");
+                }
+                MenuHit::Screenshot => {
+                    m.role = UiRole::Button;
+                    m.label = "Screenshot".into();
+                }
+                MenuHit::Ask(ask) => {
+                    m.role = UiRole::Button;
+                    m.label = format!("{ask:?}");
+                }
+                MenuHit::ModalBackdrop => {
+                    m.role = UiRole::Backdrop;
+                    m.label = "Backdrop".into();
+                    m.pad_focusable = false;
+                }
+                other => {
+                    m.role = UiRole::Button;
+                    m.label = format!("{other:?}");
+                }
+            }
+            out.push_element(ir, vp, m);
+        }
     }
 
     fn input_source(&mut self, source: InputSource) {

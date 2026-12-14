@@ -1,0 +1,992 @@
+//! **Semantic UI inspection for emuforge's front end** across all four desktop shells (`DECK`,
+//! `KART`, `FOLIO`, `FORGE-01`), mobile handheld mode, categorized Settings (`SetupView`), modals,
+//! on-screen keyboard, and the in-game pause menu (`InGame`).
+//!
+//! Runs the exact active renderer into a zero-rasterization [`Canvas::inspecting`] pass (capturing
+//! every painted panel and text run automatically), then translates the resulting `hits` list into
+//! richly labeled [`UiElementMeta`] records and semantic [`UiRegionKind`] regions for
+//! `forge_app::agent::AgentHost`.
+
+use forge_app::ui_inspect::{
+    InspectRect, UiElementMeta, UiRecorder, UiRegionKind, UiRole, UiStateSummary,
+};
+use serde_json::json;
+
+use crate::SYSTEMS;
+use crate::draw::{Canvas, Text, to_inspect_rect};
+use crate::home::{FocusZone, Hit as HomeHit, Home, TabKind};
+use crate::meta_ui::{ArtHit, ContextHit, EditHit, QuotaBarHit, ResearchHit};
+use crate::settings::Settings;
+use crate::setup::{Category, Page as SetupPage, Part, Setup};
+use crate::setup_view::{Hit as SetupHit, SetupView};
+use crate::theme::Theme;
+
+/// Runs a full inspection pass on [`Home`] for the given physical window `size`.
+pub(crate) fn inspect_home(home: &mut Home, size: (u32, u32), out: &mut UiRecorder) {
+    {
+        let mut canvas = Canvas::inspecting(out, size);
+        home.draw_all(&mut canvas);
+    }
+
+    let vp = InspectRect::new(0.0, 0.0, size.0 as f32, size.1 as f32);
+    let mut stack = vec!["home".to_owned()];
+    if home.quit_confirm.is_some() {
+        stack.push("quit_confirm".into());
+    } else if home.art_modal.is_some() {
+        stack.push("art_modal".into());
+    } else if home.research_modal.is_some() {
+        stack.push("research_modal".into());
+    } else if home.edit_modal.is_some() {
+        stack.push("edit_modal".into());
+    } else if home.context.is_some() {
+        stack.push("context_menu".into());
+    } else if home.info_overlay.is_some() {
+        stack.push("game_info".into());
+    } else if home.start_menu.is_some() {
+        stack.push("start_menu".into());
+    } else if home.versions.is_some() {
+        stack.push("versions_modal".into());
+    } else if home.systems_sheet {
+        stack.push("systems_sheet".into());
+    } else if home.search.open {
+        stack.push("search".into());
+    }
+
+    let focus_zone = match home.focus {
+        FocusZone::Games => "games",
+        FocusZone::TopBar(_) => "top_bar",
+        FocusZone::Details(_) => "details",
+    };
+
+    let tabs = home.tabs();
+    let visible = home.visible();
+    let active_tab_label = tabs.get(home.tab).map(|t| tab_label(*t)).unwrap_or_default();
+
+    out.set_state(UiStateSummary {
+        mode: "frontend".into(),
+        shell: Some(home.theme.style.key().into()),
+        layout: Some(home.layout.key().into()),
+        mobile_mode: home.is_mobile_mode(),
+        screen_stack: stack,
+        focus_zone: Some(focus_zone.into()),
+        toast: home.said.as_ref().map(|(s, _)| s.clone()),
+        typing: home.typing_active(),
+        osk_open: home.search.keys.is_some(),
+        capturing_input: false,
+        extra: json!({
+            "active_tab": active_tab_label,
+            "visible_games": visible.len(),
+            "total_games": home.library.games.len(),
+            "search_query": home.search.query,
+        }),
+    });
+
+    // Derive semantic regions from hit clusters so every shell (DECK, KART, FOLIO, FORGE-01,
+    // mobile, and future contributor shells) reports accurate spatial structure automatically.
+    let mut tab_hull: Option<InspectRect> = None;
+    let mut top_hull: Option<InspectRect> = None;
+    let mut lib_hull: Option<InspectRect> = None;
+    let mut det_hull: Option<InspectRect> = None;
+    let mut bot_hull: Option<InspectRect> = None;
+    let mut modal_hull: Option<InspectRect> = None;
+
+    let vh = size.1 as f32;
+    for &(rect, hit) in &home.hits {
+        let ir = to_inspect_rect(rect);
+        match hit {
+            HomeHit::Tab(_) | HomeHit::TabStep(_) => expand(&mut tab_hull, ir),
+            HomeHit::Search
+            | HomeHit::ViewCycle
+            | HomeHit::HeroViewToggle
+            | HomeHit::SetLayout(_)
+            | HomeHit::StartMenu
+            | HomeHit::DetailActions
+            | HomeHit::FullscreenToggle
+            | HomeHit::Settings => {
+                if rect.y > vh * 0.6 {
+                    expand(&mut bot_hull, ir);
+                } else {
+                    expand(&mut top_hull, ir);
+                }
+            }
+            HomeHit::Game(_)
+            | HomeHit::GamePlay(_)
+            | HomeHit::CarouselStep(_)
+            | HomeHit::EmptyAddFolder => expand(&mut lib_hull, ir),
+            HomeHit::DetailPlay
+            | HomeHit::DetailFavorite
+            | HomeHit::DetailScrape
+            | HomeHit::DetailResearch
+            | HomeHit::DetailEdit
+            | HomeHit::Versions => expand(&mut det_hull, ir),
+            HomeHit::MobileLibraryTab | HomeHit::MobileSystemsSheet => expand(&mut bot_hull, ir),
+            HomeHit::Version(_)
+            | HomeHit::StartItem(_)
+            | HomeHit::InfoAction(_)
+            | HomeHit::InfoPanel
+            | HomeHit::Context(ContextHit::Item(_))
+            | HomeHit::Edit(_)
+            | HomeHit::Research(_)
+            | HomeHit::Art(_)
+            | HomeHit::QuitPanel
+            | HomeHit::QuitConfirm(_)
+            | HomeHit::MobileSystemPick(_) => expand(&mut modal_hull, ir),
+            _ => {}
+        }
+    }
+
+    if let Some(r) = top_hull {
+        out.push_region(UiRegionKind::TopBar, "top_bar", "Toolbar", r);
+    }
+    if let Some(r) = tab_hull {
+        out.push_region(UiRegionKind::TabStrip, "tabs", "Systems", r);
+    }
+    if let Some(r) = lib_hull {
+        out.push_region(UiRegionKind::Library, "library", "Game Library", r);
+    }
+    if let Some(r) = det_hull {
+        out.push_region(UiRegionKind::Details, "details", "Game Details", r);
+    }
+    if let Some(r) = bot_hull {
+        out.push_region(UiRegionKind::BottomBar, "bottom_bar", "Mobile Navigation", r);
+    }
+
+    let modal_open = home.quit_confirm.is_some()
+        || home.art_modal.is_some()
+        || home.research_modal.is_some()
+        || home.edit_modal.is_some()
+        || home.context.is_some()
+        || home.info_overlay.is_some()
+        || home.start_menu.is_some()
+        || home.versions.is_some()
+        || home.systems_sheet;
+
+    // Emit interactive elements in draw order so z-order and focus match real hit-testing.
+    let hits = home.hits.clone();
+    for (rect, hit) in hits {
+        let ir = to_inspect_rect(rect);
+        let meta = describe_home_hit(home, &tabs, &visible, hit, modal_open);
+        out.push_element(ir, vp, meta);
+    }
+
+    // Push modal region after underlying elements if a modal is open, so occlusion checks see it.
+    if modal_open && let Some(r) = modal_hull {
+        let label = out
+            .state_mut()
+            .screen_stack
+            .last()
+            .cloned()
+            .unwrap_or_else(|| "modal".into());
+        out.push_region(UiRegionKind::Modal, label.clone(), label, r);
+    }
+}
+
+/// Runs a full inspection pass on Settings ([`SetupView`] + [`Setup`]).
+pub(crate) fn inspect_setup(
+    view: &mut SetupView,
+    text: &mut Text,
+    theme: &Theme,
+    setup: &Setup,
+    settings: &Settings,
+    size: (u32, u32),
+    out: &mut UiRecorder,
+) {
+    {
+        let mut canvas = Canvas::inspecting(out, size);
+        view.draw(&mut canvas, text, theme, setup, settings);
+    }
+
+    let vp = InspectRect::new(0.0, 0.0, size.0 as f32, size.1 as f32);
+    let mut stack = vec!["home".into(), format!("setup:{}", setup.category.label())];
+    match &setup.page {
+        SetupPage::Main => {}
+        SetupPage::BrowseRoot(_) => stack.push("browse_rom_root".into()),
+        SetupPage::Folders(s) => stack.push(format!("folder:{}", SYSTEMS[*s].folder)),
+        SetupPage::Browse(s, _) => stack.push(format!("browse:{}", SYSTEMS[*s].folder)),
+        SetupPage::Regions => stack.push("regions".into()),
+    }
+    if setup.confirm.is_some() {
+        stack.push("confirm_dialog".into());
+    }
+
+    let rows = setup.rows(settings);
+    out.set_state(UiStateSummary {
+        mode: "frontend".into(),
+        shell: Some(theme.style.key().into()),
+        layout: Some(settings.view.key().into()),
+        mobile_mode: view.is_mobile_mode(),
+        screen_stack: stack,
+        focus_zone: Some(if setup.sidebar_focus { "sidebar".into() } else { "content".into() }),
+        toast: setup.said.clone(),
+        typing: setup.typing(),
+        osk_open: false,
+        capturing_input: setup.capturing_input(),
+        extra: json!({
+            "category": setup.category.label(),
+            "chosen": setup.chosen,
+            "row_count": rows.len(),
+        }),
+    });
+
+    let mut nav_hull: Option<InspectRect> = None;
+    let mut body_hull: Option<InspectRect> = None;
+    let mut top_hull: Option<InspectRect> = None;
+    let mut modal_hull: Option<InspectRect> = None;
+
+    for &(rect, hit) in &view.hits {
+        let ir = to_inspect_rect(rect);
+        match hit {
+            SetupHit::Category(_) => expand(&mut nav_hull, ir),
+            SetupHit::Back | SetupHit::RestartApp => expand(&mut top_hull, ir),
+            SetupHit::Answer(_) | SetupHit::Panel => expand(&mut modal_hull, ir),
+            SetupHit::Outside
+            | SetupHit::TitleBarDrag
+            | SetupHit::WinMinimize
+            | SetupHit::WinMaximize
+            | SetupHit::WinClose => {}
+            _ => expand(&mut body_hull, ir),
+        }
+    }
+
+    if let Some(r) = top_hull {
+        out.push_region(UiRegionKind::TopBar, "settings_top", "Settings Header", r);
+    }
+    if let Some(r) = nav_hull {
+        out.push_region(UiRegionKind::SettingsNav, "settings_nav", "Categories", r);
+    }
+    if let Some(r) = body_hull {
+        out.push_region(UiRegionKind::SettingsBody, "settings_body", setup.category.label(), r);
+    }
+
+    let confirm_open = setup.confirm.is_some();
+    for &(rect, hit) in &view.hits {
+        let ir = to_inspect_rect(rect);
+        let meta = describe_setup_hit(setup, settings, &rows, hit);
+        out.push_element(ir, vp, meta);
+    }
+
+    if confirm_open && let Some(r) = modal_hull {
+        out.push_region(UiRegionKind::Modal, "confirm_dialog", "Confirm", r);
+    }
+}
+
+fn describe_home_hit(
+    home: &Home,
+    tabs: &[TabKind],
+    visible: &[usize],
+    hit: HomeHit,
+    modal_open: bool,
+) -> UiElementMeta {
+    let mut m = UiElementMeta::default();
+    match hit {
+        HomeHit::TitleBarDrag => {
+            m.role = UiRole::WindowControl;
+            m.label = "Title bar".into();
+        }
+        HomeHit::WinMinimize => {
+            m.role = UiRole::WindowControl;
+            m.label = "Minimize".into();
+        }
+        HomeHit::WinMaximize => {
+            m.role = UiRole::WindowControl;
+            m.label = if home.is_maximized { "Restore" } else { "Maximize" }.into();
+        }
+        HomeHit::WinClose => {
+            m.role = UiRole::WindowControl;
+            m.label = "Close".into();
+        }
+        HomeHit::Tab(i) => {
+            m.role = UiRole::Tab;
+            m.group = Some("tab".into());
+            m.label = tabs.get(i).map(|t| tab_label(*t)).unwrap_or_else(|| format!("Tab {i}"));
+            m.selected = home.tab == i;
+            m.pad_focusable = true;
+        }
+        HomeHit::TabStep(d) => {
+            m.role = UiRole::Button;
+            m.label = if d < 0 { "Previous System" } else { "Next System" }.into();
+            m.pad_focusable = true;
+        }
+        HomeHit::Game(i) | HomeHit::GamePlay(i) => {
+            m.role = if matches!(home.layout, crate::home::Layout::List | crate::home::Layout::Compact) {
+                UiRole::Row
+            } else {
+                UiRole::Card
+            };
+            m.group = Some("game".into());
+            m.label = visible
+                .get(i)
+                .and_then(|&gi| home.groups.get(gi))
+                .map(|g| g.plain.clone())
+                .unwrap_or_else(|| format!("Game {i}"));
+            m.focused = !modal_open
+                && home.search.keys.is_none()
+                && matches!(home.focus, FocusZone::Games)
+                && home.chosen == i;
+            m.selected = home.chosen == i;
+            m.pad_focusable = true;
+        }
+        HomeHit::CarouselStep(d) => {
+            m.role = UiRole::Button;
+            m.label = if d < 0 { "Previous Game" } else { "Next Game" }.into();
+            m.pad_focusable = true;
+        }
+        HomeHit::Versions => {
+            m.role = UiRole::Button;
+            m.label = "Versions".into();
+            m.pad_focusable = true;
+        }
+        HomeHit::Version(i) => {
+            m.role = UiRole::MenuItem;
+            m.group = Some("version".into());
+            m.label = format!("Version {}", i + 1);
+            m.focused = home.versions == Some(i);
+            m.pad_focusable = true;
+        }
+        HomeHit::Key(row, col) => {
+            m.role = UiRole::Key;
+            m.group = Some("osk".into());
+            m.region = Some("osk".into());
+            m.label = osk_key_label(row, col);
+            m.focused = home.search.keys == Some((row, col));
+            m.pad_focusable = true;
+        }
+        HomeHit::Search => {
+            m.role = if home.search.open { UiRole::Input } else { UiRole::Button };
+            m.label = "Search".into();
+            m.value = (!home.search.query.is_empty()).then(|| home.search.query.clone());
+            m.focused = !modal_open
+                && (matches!(home.focus, FocusZone::TopBar(0))
+                    || (home.search.open && home.search.keys.is_none()));
+            m.pad_focusable = true;
+        }
+        HomeHit::SearchClose => {
+            m.role = UiRole::Button;
+            m.label = "Close Search".into();
+            m.pad_focusable = true;
+        }
+        HomeHit::SearchLimitToggle => {
+            m.role = UiRole::Toggle;
+            m.label = "Limit Search to Tab".into();
+            m.checked = Some(home.search_limit_to_tab);
+            m.pad_focusable = false;
+        }
+        HomeHit::ViewCycle => {
+            m.role = UiRole::Button;
+            m.label = "Switch View".into();
+            m.value = Some(home.layout.label().into());
+            m.focused = !modal_open && matches!(home.focus, FocusZone::TopBar(1));
+            m.pad_focusable = true;
+        }
+        HomeHit::HeroViewToggle => {
+            m.role = UiRole::Button;
+            m.label = "Toggle Hero View".into();
+            m.pad_focusable = true;
+        }
+        HomeHit::SetLayout(l) => {
+            m.role = UiRole::Tab;
+            m.label = l.label().into();
+            m.selected = home.layout == l;
+            m.pad_focusable = true;
+        }
+        HomeHit::StartMenu => {
+            m.role = UiRole::Button;
+            m.label = "Menu".into();
+            m.pad_focusable = true;
+        }
+        HomeHit::DetailActions => {
+            m.role = UiRole::Button;
+            m.label = "Game Actions".into();
+            m.pad_focusable = true;
+        }
+        HomeHit::Settings => {
+            m.role = UiRole::Button;
+            m.label = "Settings".into();
+            m.focused = !modal_open && matches!(home.focus, FocusZone::TopBar(2));
+            m.pad_focusable = true;
+        }
+        HomeHit::FullscreenToggle => {
+            m.role = UiRole::Toggle;
+            m.label = "Fullscreen".into();
+            m.checked = Some(home.is_fullscreen);
+            m.focused = !modal_open && matches!(home.focus, FocusZone::TopBar(3));
+            m.pad_focusable = true;
+        }
+        HomeHit::DetailPlay => {
+            m.role = UiRole::Button;
+            m.label = "Play".into();
+            m.focused = !modal_open && matches!(home.focus, FocusZone::Details(0));
+            m.pad_focusable = true;
+        }
+        HomeHit::DetailFavorite => {
+            m.role = UiRole::Toggle;
+            m.label = "Favorite".into();
+            m.pad_focusable = true;
+        }
+        HomeHit::DetailScrape => {
+            m.role = UiRole::Button;
+            m.label = "Scrape Metadata".into();
+            m.focused = !modal_open && matches!(home.focus, FocusZone::Details(1));
+            m.pad_focusable = true;
+        }
+        HomeHit::DetailResearch => {
+            m.role = UiRole::Button;
+            m.label = "Re-search Metadata".into();
+            m.focused = !modal_open && matches!(home.focus, FocusZone::Details(2));
+            m.pad_focusable = true;
+        }
+        HomeHit::DetailEdit => {
+            m.role = UiRole::Button;
+            m.label = "Edit Metadata".into();
+            m.focused = !modal_open && matches!(home.focus, FocusZone::Details(3));
+            m.pad_focusable = true;
+        }
+        HomeHit::EmptyAddFolder => {
+            m.role = UiRole::Button;
+            m.label = "Add ROM Folder".into();
+            m.focused = !modal_open && visible.is_empty();
+            m.pad_focusable = true;
+        }
+        HomeHit::StartItem(i) => {
+            m.role = UiRole::MenuItem;
+            m.group = Some("start_menu".into());
+            m.label = format!("Menu Item {}", i + 1);
+            m.focused = home.start_menu == Some(i);
+            m.pad_focusable = true;
+        }
+        HomeHit::InfoAction(i) => {
+            m.role = UiRole::Button;
+            m.group = Some("game_info".into());
+            m.label = format!("Info Action {}", i + 1);
+            m.focused = home.info_overlay == Some(i);
+            m.pad_focusable = true;
+        }
+        HomeHit::QuitConfirm(yes) => {
+            m.role = UiRole::Button;
+            m.group = Some("quit_confirm".into());
+            m.label = if yes { "Exit" } else { "Cancel" }.into();
+            m.focused = home.quit_confirm == Some(yes);
+            m.pad_focusable = true;
+        }
+        HomeHit::MobileLibraryTab => {
+            m.role = UiRole::Tab;
+            m.label = "Library".into();
+            m.selected = !home.systems_sheet;
+            m.pad_focusable = true;
+        }
+        HomeHit::MobileSystemsSheet => {
+            m.role = UiRole::Button;
+            m.label = "Systems".into();
+            m.selected = home.systems_sheet;
+            m.pad_focusable = true;
+        }
+        HomeHit::MobileSystemsClose => {
+            m.role = UiRole::Button;
+            m.label = "Close Systems".into();
+            m.pad_focusable = true;
+        }
+        HomeHit::MobileSystemPick(i) => {
+            m.role = UiRole::Row;
+            m.label = tabs.get(i).map(|t| tab_label(*t)).unwrap_or_else(|| format!("System {i}"));
+            m.selected = home.tab == i;
+            m.focused = home.systems_sheet && home.tab == i;
+            m.pad_focusable = true;
+        }
+        HomeHit::Quota(q) => {
+            m.role = UiRole::Button;
+            m.label = match q {
+                QuotaBarHit::ScrapeCurrent => "Scrape Current",
+                QuotaBarHit::CancelScrape => "Cancel Scrape",
+                QuotaBarHit::OpenMetaSettings => "Link IGDB",
+            }
+            .into();
+        }
+        HomeHit::Context(c) => match c {
+            ContextHit::Item(i) => {
+                m.role = UiRole::MenuItem;
+                m.label = format!("Context Action {}", i + 1);
+                m.focused = home.context.as_ref().is_some_and(|ctx| ctx.chosen == i);
+                m.pad_focusable = true;
+            }
+            ContextHit::Outside => {
+                m.role = UiRole::Backdrop;
+                m.label = "Backdrop".into();
+            }
+        },
+        HomeHit::Edit(e) => match e {
+            EditHit::Field(i) => {
+                m.role = UiRole::Input;
+                m.label = format!("Field {}", i + 1);
+                m.focused = home.edit_modal.as_ref().is_some_and(|ed| ed.field == i);
+                m.pad_focusable = true;
+            }
+            EditHit::Save => {
+                m.role = UiRole::Button;
+                m.label = "Save".into();
+                m.pad_focusable = true;
+            }
+            EditHit::ChangeArtwork => {
+                m.role = UiRole::Button;
+                m.label = "Change Artwork".into();
+                m.pad_focusable = true;
+            }
+            EditHit::Cancel => {
+                m.role = UiRole::Button;
+                m.label = "Cancel".into();
+                m.pad_focusable = true;
+            }
+            EditHit::Reset => {
+                m.role = UiRole::Button;
+                m.label = "Reset to Scraped".into();
+                m.pad_focusable = true;
+            }
+            EditHit::Outside => {
+                m.role = UiRole::Backdrop;
+                m.label = "Modal".into();
+            }
+        },
+        HomeHit::Research(r) => match r {
+            ResearchHit::QueryBox => {
+                m.role = UiRole::Input;
+                m.label = "Re-search Query".into();
+                m.pad_focusable = true;
+            }
+            ResearchHit::Provider(p) => {
+                m.role = UiRole::Tab;
+                m.label = format!("{p:?}");
+                m.pad_focusable = true;
+            }
+            ResearchHit::SearchNow => {
+                m.role = UiRole::Button;
+                m.label = "Search".into();
+                m.pad_focusable = true;
+            }
+            ResearchHit::Candidate(i) => {
+                m.role = UiRole::Row;
+                m.label = format!("Result {}", i + 1);
+                m.focused = home.research_modal.as_ref().is_some_and(|rm| rm.chosen == i);
+                m.pad_focusable = true;
+            }
+            ResearchHit::Close => {
+                m.role = UiRole::Button;
+                m.label = "Close".into();
+                m.pad_focusable = true;
+            }
+            ResearchHit::Outside => {
+                m.role = UiRole::Backdrop;
+                m.label = "Modal".into();
+            }
+        },
+        HomeHit::Art(a) => match a {
+            ArtHit::Tab(s) => {
+                m.role = UiRole::Tab;
+                m.label = format!("{s:?}");
+                m.pad_focusable = true;
+            }
+            ArtHit::MatchStep(d) => {
+                m.role = UiRole::Button;
+                m.label = if d < 0 { "Prev Match" } else { "Next Match" }.into();
+                m.pad_focusable = true;
+            }
+            ArtHit::Candidate(i) => {
+                m.role = UiRole::Card;
+                m.label = format!("Artwork {}", i + 1);
+                m.focused = home.art_modal.as_ref().is_some_and(|am| am.chosen == i);
+                m.pad_focusable = true;
+            }
+            ArtHit::ApplySelected => {
+                m.role = UiRole::Button;
+                m.label = "Apply Artwork".into();
+                m.pad_focusable = true;
+            }
+            ArtHit::LocalToggle => {
+                m.role = UiRole::Button;
+                m.label = "Import Local Image".into();
+                m.pad_focusable = true;
+            }
+            ArtHit::LocalInput => {
+                m.role = UiRole::Input;
+                m.label = "Local Image Path".into();
+                m.pad_focusable = true;
+            }
+            ArtHit::LocalApply => {
+                m.role = UiRole::Button;
+                m.label = "Apply Local Image".into();
+                m.pad_focusable = true;
+            }
+            ArtHit::Hide => {
+                m.role = UiRole::Button;
+                m.label = "Hide Artwork".into();
+                m.pad_focusable = true;
+            }
+            ArtHit::Reset => {
+                m.role = UiRole::Button;
+                m.label = "Reset Artwork".into();
+                m.pad_focusable = true;
+            }
+            ArtHit::Close => {
+                m.role = UiRole::Button;
+                m.label = "Close".into();
+                m.pad_focusable = true;
+            }
+            ArtHit::Outside => {
+                m.role = UiRole::Backdrop;
+                m.label = "Modal".into();
+            }
+        },
+        HomeHit::StartOutside
+        | HomeHit::InfoPanel
+        | HomeHit::InfoOutside
+        | HomeHit::QuitOutside
+        | HomeHit::QuitPanel
+        | HomeHit::Outside => {
+            m.role = UiRole::Backdrop;
+            m.label = "Backdrop".into();
+        }
+    }
+    m
+}
+
+fn describe_setup_hit(
+    setup: &Setup,
+    settings: &Settings,
+    rows: &[crate::setup::Row],
+    hit: SetupHit,
+) -> UiElementMeta {
+    let mut m = UiElementMeta::default();
+    match hit {
+        SetupHit::Category(cat) => {
+            m.role = UiRole::Tab;
+            m.group = Some("category".into());
+            m.label = cat.label().into();
+            m.selected = setup.category == cat;
+            m.focused = setup.sidebar_focus && setup.category == cat;
+            m.pad_focusable = true;
+        }
+        SetupHit::Row(idx, part) => {
+            m.role = UiRole::Row;
+            m.group = Some("settings_row".into());
+            if let Some(row) = rows.get(idx) {
+                m.label = row.label.clone();
+                if !row.value.is_empty() {
+                    m.value = Some(row.value.clone());
+                }
+            } else {
+                m.label = format!("Row {}", idx + 1);
+            }
+            if !matches!(part, Part::Row) {
+                m.label = format!("{} ({part:?})", m.label);
+            }
+            m.focused = !setup.sidebar_focus && setup.chosen == idx && matches!(part, Part::Row);
+            m.pad_focusable = true;
+        }
+        SetupHit::Back => {
+            m.role = UiRole::Button;
+            m.label = "Back".into();
+            m.pad_focusable = true;
+        }
+        SetupHit::Use => {
+            m.role = UiRole::Button;
+            m.label = "Use This Folder".into();
+            m.pad_focusable = true;
+        }
+        SetupHit::Places => {
+            m.role = UiRole::Button;
+            m.label = "Places".into();
+            m.pad_focusable = true;
+        }
+        SetupHit::Answer(yes) => {
+            m.role = UiRole::Button;
+            m.label = if yes { "Yes" } else { "No" }.into();
+            m.pad_focusable = true;
+        }
+        SetupHit::PickStyle(style) => {
+            m.role = UiRole::Card;
+            m.group = Some("style".into());
+            m.label = style.label().into();
+            m.selected = settings.theme.style == style;
+            m.pad_focusable = true;
+        }
+        SetupHit::PickLayout(layout) => {
+            m.role = UiRole::Choice;
+            m.label = layout.label().into();
+            m.selected = settings.view == layout;
+            m.pad_focusable = true;
+        }
+        SetupHit::PickThemeMode(mode) => {
+            m.role = UiRole::Choice;
+            m.label = format!("{mode:?}");
+            m.selected = settings.theme.mode == Some(mode);
+            m.pad_focusable = true;
+        }
+        SetupHit::ToggleAmbientHero => {
+            m.role = UiRole::Toggle;
+            m.label = "Ambient Hero Backdrops".into();
+            m.checked = Some(settings.theme.ambient_hero);
+            m.pad_focusable = true;
+        }
+        SetupHit::ToggleDynamicTheme => {
+            m.role = UiRole::Toggle;
+            m.label = "Dynamic System Theme".into();
+            m.checked = Some(settings.theme.dynamic_emulator);
+            m.pad_focusable = true;
+        }
+        SetupHit::ToggleFullscreen => {
+            m.role = UiRole::Toggle;
+            m.label = "Fullscreen".into();
+            m.checked = Some(settings.fullscreen);
+            m.pad_focusable = true;
+        }
+        SetupHit::ToggleMobileMode => {
+            m.role = UiRole::Toggle;
+            m.label = "Mobile Mode".into();
+            m.checked = Some(settings.mobile_mode);
+            m.pad_focusable = true;
+        }
+        SetupHit::TitleBarDrag => {
+            m.role = UiRole::WindowControl;
+            m.label = "Title bar".into();
+        }
+        SetupHit::WinMinimize => {
+            m.role = UiRole::WindowControl;
+            m.label = "Minimize".into();
+        }
+        SetupHit::WinMaximize => {
+            m.role = UiRole::WindowControl;
+            m.label = "Maximize".into();
+        }
+        SetupHit::WinClose => {
+            m.role = UiRole::WindowControl;
+            m.label = "Close".into();
+        }
+        SetupHit::Outside | SetupHit::Panel => {
+            m.role = UiRole::Backdrop;
+            m.label = "Backdrop".into();
+        }
+        SetupHit::IgdbKey(c) => {
+            m.role = UiRole::Key;
+            m.label = match c {
+                '\x08' => "Delete".into(),
+                '\x15' => "Clear".into(),
+                '\r' => "Done".into(),
+                other => other.to_string(),
+            };
+            m.pad_focusable = true;
+        }
+        other => {
+            m.role = UiRole::Button;
+            m.label = format!("{other:?}");
+            m.pad_focusable = matches!(
+                setup.category,
+                Category::Library | Category::Appearance | Category::Cores | Category::Metadata
+            );
+        }
+    }
+    m
+}
+
+fn osk_key_label(row: usize, col: u32) -> String {
+    match row {
+        0 => "ABCDEFGHIJKLM"
+            .chars()
+            .nth(col as usize)
+            .map_or_else(|| format!("Key {row}:{col}"), |c| c.to_string()),
+        1 => "NOPQRSTUVWXYZ"
+            .chars()
+            .nth(col as usize)
+            .map_or_else(|| format!("Key {row}:{col}"), |c| c.to_string()),
+        2 => "0123456789-'&"
+            .chars()
+            .nth(col as usize)
+            .map_or_else(|| format!("Key {row}:{col}"), |c| c.to_string()),
+        3 => match col {
+            0..=4 => "Space".into(),
+            5..=8 => "Del".into(),
+            _ => "Done".into(),
+        },
+        _ => format!("Key {row}:{col}"),
+    }
+}
+
+fn tab_label(tab: TabKind) -> String {
+    match tab {
+        TabKind::Favorites => "Favorites".into(),
+        TabKind::All => "All".into(),
+        TabKind::System(i) => SYSTEMS.get(i).map_or_else(|| format!("System {i}"), |s| s.label.into()),
+    }
+}
+
+fn expand(acc: &mut Option<InspectRect>, r: InspectRect) {
+    if r.w <= 0.0 || r.h <= 0.0 {
+        return;
+    }
+    *acc = Some(match *acc {
+        None => r,
+        Some(prev) => {
+            let x0 = prev.x.min(r.x);
+            let y0 = prev.y.min(r.y);
+            let x1 = prev.right().max(r.right());
+            let y1 = prev.bottom().max(r.bottom());
+            InspectRect::new(x0, y0, x1 - x0, y1 - y0)
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use forge_app::agent::AgentHost;
+    use serde_json::json;
+
+    use crate::front::Front;
+    use crate::home::Home;
+    use crate::library::Library;
+    use crate::places;
+    use crate::settings::{Place, Settings};
+    use crate::theme::UiStyle;
+
+    fn write_dummy_rom(dir: &std::path::Path, sub: &str, name: &str, magic: &[u8]) {
+        let folder = dir.join(sub);
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut bytes = magic.to_vec();
+        bytes.resize(64, name.len() as u8);
+        bytes.extend_from_slice(name.as_bytes());
+        std::fs::write(folder.join(name), bytes).unwrap();
+    }
+
+    fn make_front() -> (tempfile::TempDir, Front) {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("data");
+        let roms = tmp.path().join("roms");
+        std::fs::create_dir_all(&data).unwrap();
+        write_dummy_rom(&roms, "nes", "Super Mario Bros.nes", b"NES\x1a");
+        write_dummy_rom(&roms, "nes", "The Legend of Zelda.nes", b"NES\x1a");
+        write_dummy_rom(&roms, "nes", "Metroid.nes", b"NES\x1a");
+        write_dummy_rom(&roms, "nes", "Contra.nes", b"NES\x1a");
+        write_dummy_rom(&roms, "snes", "Super Metroid.sfc", b"SNES");
+        write_dummy_rom(&roms, "md", "Sonic the Hedgehog.md", b"SEGA");
+
+        let mut settings = Settings::default();
+        settings.online = false;
+        settings.add_rom_root(Place::Path(roms));
+        let folders = places::folders(&settings, &data);
+        let library = Library::open(&data.join("library.sqlite"), &folders).unwrap();
+        let home = Home::new(library, vec![], false, None);
+        let front = Front::new(home, settings, data, false);
+        (tmp, front)
+    }
+
+    #[test]
+    fn agent_drives_all_inputs_shells_mobile_matrix_and_png() {
+        let (tmp, mut front) = make_front();
+        let mut host = AgentHost::new(&mut front);
+
+        // 1. Initial layout snapshot sees games, focus, real-estate metrics, and ASCII grid.
+        let r = host.handle(&json!({ "cmd": "layout" }));
+        assert_eq!(r["ok"]["mode"], "frontend");
+        let ascii = r["ok"]["ascii_grid"].as_str().unwrap();
+        assert!(ascii.contains("VIEW: frontend"));
+        assert!(r["ok"]["real_estate"]["density"]["elements"].as_u64().unwrap() > 0);
+
+        // 2. Gamepad directional navigation returns a geometric FocusDelta.
+        let r = host.handle(&json!({ "cmd": "pad_press", "button": "right" }));
+        assert_eq!(r["ok"]["mode"], "frontend");
+        assert!(r["ok"]["focus_delta"]["direction_match"].is_string());
+
+        // 3. Keyboard search ('/' -> type_text -> filter -> Escape).
+        let r = host.handle(&json!({ "cmd": "key_press", "key": "/" }));
+        assert_eq!(r["ok"]["typing"], true);
+        let r = host.handle(&json!({ "cmd": "type_text", "text": "Zelda" }));
+        assert_eq!(r["ok"]["typing"], true);
+        let snap = host.handle(&json!({ "cmd": "snapshot" }));
+        assert_eq!(snap["ok"]["state"]["extra"]["visible_games"], 1);
+        let _ = host.handle(&json!({ "cmd": "key_press", "key": "Escape" }));
+
+        // 4. Gamepad North opens Search + On-Screen Keyboard (OSK).
+        let r = host.handle(&json!({ "cmd": "pad_press", "button": "north" }));
+        assert_eq!(r["ok"]["osk_open"], true);
+        let snap = host.handle(&json!({ "cmd": "snapshot" }));
+        assert!(
+            snap["ok"]["regions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|reg| reg["kind"] == "osk")
+        );
+        let _ = host.handle(&json!({ "cmd": "pad_press", "button": "east" }));
+
+        // 5. Mouse click_ref on Settings opens Settings, and all 4 shells inspect cleanly.
+        let snap = host.handle(&json!({ "cmd": "snapshot" }));
+        let settings_ref = snap["ok"]["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["label"] == "Settings")
+            .and_then(|e| e["id"].as_str())
+            .expect("Settings button in snapshot")
+            .to_owned();
+        let r = host.handle(&json!({ "cmd": "click_ref", "ref": settings_ref }));
+        assert!(
+            r["ok"]["screen_stack"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s.as_str().is_some_and(|v| v.starts_with("setup:")))
+        );
+        // Close Settings with East.
+        let _ = host.handle(&json!({ "cmd": "pad_press", "button": "east" }));
+
+        // Verify all 4 desktop UI shells + multi-viewport audit_matrix.
+        drop(host);
+        for style in UiStyle::ALL {
+            front.settings.theme.style = style;
+            front.home.set_theme_spec(front.settings.theme.clone());
+            let mut style_host = AgentHost::new(&mut front);
+            let snap = style_host.handle(&json!({ "cmd": "snapshot" }));
+            assert_eq!(snap["ok"]["state"]["shell"], style.key());
+            front_style_check(&mut style_host, style);
+        }
+
+        let mut host = AgentHost::new(&mut front);
+        // 6. Mobile portrait touch swipe + tap_ref + annotated PNG export.
+        let r = host.handle(&json!({ "cmd": "resize", "preset": "mobile-portrait", "grid": true }));
+        assert_eq!(r["ok"]["state"]["mobile_mode"], true);
+        let r = host.handle(&json!({
+            "cmd": "swipe",
+            "from": [195.0, 600.0],
+            "to": [195.0, 260.0],
+            "steps": 8
+        }));
+        assert_eq!(r["ok"]["swipe_gesture"], "vertical");
+
+        let raw_png = tmp.path().join("mobile_raw.png");
+        let ann_png = tmp.path().join("mobile_annotated.png");
+        let r1 = host.handle(&json!({
+            "cmd": "render_png",
+            "path": raw_png.to_str().unwrap(),
+            "annotate": false
+        }));
+        let r2 = host.handle(&json!({
+            "cmd": "render_png",
+            "path": ann_png.to_str().unwrap(),
+            "annotate": true
+        }));
+        assert!(raw_png.exists() && std::fs::metadata(&raw_png).unwrap().len() > 200);
+        assert!(ann_png.exists() && std::fs::metadata(&ann_png).unwrap().len() > 200);
+        assert_ne!(r1["ok"]["frame_hash"], r2["ok"]["frame_hash"]);
+    }
+
+    fn front_style_check(host: &mut AgentHost<'_>, style: UiStyle) {
+        // Resize to desktop-720p and run audit_matrix across desktop + handheld + mobile.
+        let _ = host.handle(&json!({ "cmd": "resize", "preset": "desktop-720p" }));
+        let r = host.handle(&json!({
+            "cmd": "audit_matrix",
+            "presets": ["desktop-1080p", "desktop-720p", "handheld-800p", "mobile-portrait"]
+        }));
+        assert_eq!(
+            r["ok"]["matrix"].as_array().unwrap().len(),
+            4,
+            "matrix failed for style {:?}",
+            style
+        );
+    }
+}

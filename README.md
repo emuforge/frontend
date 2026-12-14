@@ -212,6 +212,27 @@ them against one forge (the `[patch]` in `Cargo.toml`): a core's console, writte
 forge-app, is not the same as another's. A core that still builds against a forge a little
 newer than its own pin has survived the drift. `NOTES.md` says what was found on the way.
 
+### Headless agent UI interface (`--agent`)
+
+For rapid UI development and automated verification across all shells (`DECK`, `KART`, `FOLIO`,
+`FORGE-01`), Settings, mobile mode, and the in-game pause menu, run `emuforge --agent` with a
+dedicated `--data-dir`:
+
+```sh
+emuforge --data-dir /tmp/ui-check --roms /path/to/test-roms --agent
+```
+
+It speaks line-delimited JSON on stdin/stdout (`forge_app::agent::AgentHost` + `src/inspect.rs`):
+
+- Drives all four input methods (gamepad, keyboard, mouse, touch) plus real core launching and
+  in-game pause menu navigation without needing a display server.
+- Returns semantic element trees (`@e1..@eN`), ASCII spatial block layout grids, screen
+  real-estate coverage and dead zones, geometric gamepad directional focus deltas (`focus_delta`),
+  multi-viewport matrices (`audit_matrix`), and structural lints (`modal_cutoff`, `osk_collision`,
+  `small_touch_target`, `insets_collision`, `hit_overlap`, `text_clipped`, `low_contrast`).
+- Exposes `render_png` (both raw pixels and `annotate: true` debug overlays) whenever visual
+  inspection is needed.
+
 ## Licence
 
 **This build is GPL-3.0-only** (`COPYING`), because it links mdemu, which is GPL-3.0-only.

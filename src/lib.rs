@@ -33,6 +33,7 @@ pub mod groups;
 pub mod home;
 pub mod icons;
 pub mod identify;
+pub mod inspect;
 pub mod library;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub mod libretro;

@@ -1350,7 +1350,11 @@ impl Home {
         self.mobile_mode || self.touch || self.display.touch
     }
 
-    fn draw_all(&mut self, canvas: &mut Canvas<'_>) {
+    pub(crate) fn typing_active(&self) -> bool {
+        <Self as View>::typing(self)
+    }
+
+    pub(crate) fn draw_all(&mut self, canvas: &mut Canvas<'_>) {
         let fm = crate::mobile::FrameMetrics::compute(
             canvas.size(),
             self.display,
@@ -3002,6 +3006,12 @@ impl Home {
     }
 
     pub(crate) fn draw_search_bar(&mut self, canvas: &mut Canvas<'_>, bar: Rect, u: f32) {
+        canvas.push_region(
+            forge_app::ui_inspect::UiRegionKind::SearchBar,
+            "search_bar",
+            "Search",
+            bar,
+        );
         let c = self.theme.colours;
         canvas.rounded(bar, 10.0 * u, if self.search.open { c.raised } else { c.panel });
         if self.search.open {
@@ -3084,6 +3094,12 @@ impl Home {
     }
 
     pub(crate) fn draw_keyboard(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
+        canvas.push_region(
+            forge_app::ui_inspect::UiRegionKind::Osk,
+            "osk",
+            "On-Screen Keyboard",
+            area,
+        );
         let c = self.theme.colours;
         let light = crate::style::is_light(c.background);
         let pad_x = 16.0 * u;
@@ -5594,6 +5610,10 @@ impl View for Home {
 
     fn game_menu(&mut self) -> Option<&mut dyn GameMenu> {
         Some(&mut self.in_game)
+    }
+
+    fn inspect(&mut self, size: (u32, u32), out: &mut forge_app::ui_inspect::UiRecorder) {
+        crate::inspect::inspect_home(self, size, out);
     }
 }
 
