@@ -644,7 +644,14 @@ impl SetupView {
         self.touch_preview_vp = None;
         self.wheel_rect = Rect::new(0.0, 0.0, 0.0, 0.0);
         self.val_slider_rect = Rect::new(0.0, 0.0, 0.0, 0.0);
-        canvas.clear(c.background);
+        crate::style::draw_backdrop(
+            canvas,
+            Rect::new(0.0, 0.0, size.0, size.1),
+            theme,
+            u,
+            None,
+            c.accent,
+        );
 
         if (setup.category == Category::Controllers || setup.category == Category::CoreSettings)
             && setup.touch_fullscreen
@@ -967,7 +974,14 @@ impl SetupView {
         self.touch_preview_vp = None;
         self.wheel_rect = Rect::new(0.0, 0.0, 0.0, 0.0);
         self.val_slider_rect = Rect::new(0.0, 0.0, 0.0, 0.0);
-        canvas.clear(c.background);
+        crate::style::draw_backdrop(
+            canvas,
+            Rect::new(0.0, 0.0, size.0, size.1),
+            theme,
+            u,
+            None,
+            c.accent,
+        );
 
         if (setup.category == Category::Controllers || setup.category == Category::CoreSettings)
             && setup.touch_fullscreen
@@ -4023,6 +4037,8 @@ impl SetupView {
         let pad = 14.0 * u;
         let has_status = setup.igdb_status.is_some();
         let igdb_h = if has_status { 320.0 * u } else { 286.0 * u };
+        let sgdb_has_status = setup.sgdb_status.is_some();
+        let sgdb_h = if sgdb_has_status { 258.0 * u } else { 232.0 * u };
         let quota_h = 90.0 * u;
 
         let section_height = |slice: &[Row]| -> f32 {
@@ -4033,6 +4049,8 @@ impl SetupView {
         };
         let whole = section_height(&rows[..split])
             + igdb_h
+            + 12.0 * u
+            + sgdb_h
             + 12.0 * u
             + quota_h
             + 12.0 * u
@@ -4335,6 +4353,135 @@ impl SetupView {
             }
         }
         y += igdb_h + 12.0 * u;
+
+        // 2b. SteamGridDB API v2 Artwork Enhancer card (mobile).
+        let scard = Rect::new(body.x, y, body.w, sgdb_h);
+        if scard.y + scard.h >= body.y && scard.y <= body.y + body.h {
+            canvas.rounded(scard, 14.0 * u, c.panel);
+            canvas.outline(scard, 14.0 * u, 1.0 * u, c.high);
+            let push_clipped = |hits: &mut Vec<(Rect, Hit)>, r: Rect, h: Hit| {
+                let y0 = r.y.max(body.y);
+                let y1 = (r.y + r.h).min(body.y + body.h);
+                if y1 > y0 {
+                    hits.push((Rect::new(r.x, y0, r.w, y1 - y0), h));
+                }
+            };
+            text.draw(canvas, (scard.x + pad, scard.y + 26.0 * u), ui::IMAGE, 17.0 * u, Face::Icons, c.accent);
+            let shdr = text.fit(
+                "SteamGridDB API v2 (Heroes & Logos)",
+                15.0 * u,
+                Face::Bold,
+                scard.w - pad * 2.0 - 26.0 * u,
+            );
+            text.draw(canvas, (scard.x + pad + 24.0 * u, scard.y + 26.0 * u), &shdr, 15.0 * u, Face::Bold, c.text);
+            let stip = text.fit(
+                "Personal API key from steamgriddb.com/profile/preferences/api",
+                11.5 * u,
+                Face::Regular,
+                scard.w - pad * 2.0,
+            );
+            text.draw(canvas, (scard.x + pad, scard.y + 46.0 * u), &stip, 11.5 * u, Face::Regular, c.dim);
+
+            let field_h = 40.0 * u;
+            let paste_w = 68.0 * u;
+            let eye_w = 40.0 * u;
+            let box_y = scard.y + 58.0 * u;
+            let key_w = (scard.w - pad * 2.0 - paste_w - eye_w - 16.0 * u).max(80.0 * u);
+            let key_box = Rect::new(scard.x + pad, box_y, key_w, field_h);
+            let f_key = setup.igdb_focus == Some(IgdbField::SgdbApiKey);
+            let key_val = if setup.sgdb_api_key.is_empty() || setup.sgdb_show_key {
+                setup.sgdb_api_key.clone()
+            } else {
+                creds::mask(&setup.sgdb_api_key)
+            };
+            crate::draw::draw_text_input(
+                canvas,
+                text,
+                key_box,
+                u,
+                &key_val,
+                "Paste SteamGridDB API key...",
+                f_key,
+                13.0 * u,
+                c,
+            );
+            push_clipped(&mut self.hits, key_box, Hit::IgdbField(IgdbField::SgdbApiKey));
+
+            let spaste = Rect::new(key_box.x + key_box.w + 8.0 * u, box_y, paste_w, field_h);
+            canvas.rounded(spaste, 9.0 * u, c.raised);
+            text.draw_centred(
+                canvas,
+                (spaste.x + spaste.w * 0.5, spaste.y + spaste.h * 0.5 + 4.5 * u),
+                "Paste",
+                12.5 * u,
+                Face::Bold,
+                c.accent,
+            );
+            push_clipped(&mut self.hits, spaste, Hit::IgdbPaste(IgdbField::SgdbApiKey));
+
+            let seye = Rect::new(spaste.x + spaste.w + 8.0 * u, box_y, eye_w, field_h);
+            canvas.rounded(seye, 9.0 * u, c.raised);
+            text.draw_centred(
+                canvas,
+                (seye.x + seye.w * 0.5, seye.y + seye.h * 0.5 + 5.5 * u),
+                if setup.sgdb_show_key { ui::EYE_SLASH } else { ui::EYE },
+                16.0 * u,
+                Face::Icons,
+                c.text,
+            );
+            push_clipped(&mut self.hits, seye, Hit::SgdbReveal);
+
+            // 3 artwork class pills row
+            let pill_y = box_y + field_h + 12.0 * u;
+            let pill_h = 34.0 * u;
+            let pill_gap = 8.0 * u;
+            let pill_w = (scard.w - pad * 2.0 - pill_gap * 2.0) / 3.0;
+            for (i, (idx, lbl, on)) in [
+                (0u8, "Heroes", settings.sgdb_heroes),
+                (1u8, "Logos", settings.sgdb_logos),
+                (2u8, "2:3 Grids", settings.sgdb_grids),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let pr = Rect::new(scard.x + pad + i as f32 * (pill_w + pill_gap), pill_y, pill_w, pill_h);
+                canvas.rounded(pr, 10.0 * u, if on { c.accent.alpha(42) } else { c.raised });
+                canvas.outline(pr, 10.0 * u, 1.0 * u, if on { c.accent } else { c.high });
+                let fit = text.fit(lbl, 12.5 * u, Face::Bold, (pr.w - 10.0 * u).max(20.0));
+                text.draw_centred(
+                    canvas,
+                    (pr.x + pr.w * 0.5, pr.y + pr.h * 0.5 + 4.5 * u),
+                    &fit,
+                    12.5 * u,
+                    Face::Bold,
+                    if on { c.text } else { c.dim },
+                );
+                push_clipped(&mut self.hits, pr, Hit::SgdbToggle(idx));
+            }
+
+            // Full-width Verify & Save Key button
+            let test_y = pill_y + pill_h + 12.0 * u;
+            let test_r = Rect::new(scard.x + pad, test_y, scard.w - pad * 2.0, 42.0 * u);
+            canvas.rounded(test_r, 11.0 * u, c.accent);
+            let slabel = if setup.sgdb_testing { "Verifying..." } else { "Verify & Save Key" };
+            text.draw_centred(
+                canvas,
+                (test_r.x + test_r.w * 0.5, test_r.y + test_r.h * 0.5 + 5.0 * u),
+                slabel,
+                14.0 * u,
+                Face::Bold,
+                c.on_accent,
+            );
+            push_clipped(&mut self.hits, test_r, Hit::SgdbTest);
+
+            if let Some((ok, msg)) = &setup.sgdb_status {
+                let sy = test_y + 42.0 * u + 18.0 * u;
+                let st_col = if *ok { Rgba::hex(0x34c759) } else { c.danger };
+                let sfit = text.fit(msg, 12.0 * u, Face::Regular, scard.w - pad * 2.0);
+                text.draw(canvas, (scard.x + pad, sy), &sfit, 12.0 * u, Face::Regular, st_col);
+            }
+        }
+        y += sgdb_h + 12.0 * u;
 
         // 3. REG-Vault daily lookup meter card.
         let qcard = Rect::new(body.x, y, body.w, quota_h);
