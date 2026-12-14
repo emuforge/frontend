@@ -157,6 +157,7 @@ pub(crate) enum Hit {
     SearchClose,
     SearchLimitToggle,
     ViewCycle,
+    HeroViewToggle,
     SetLayout(Layout),
     StartMenu,
     DetailActions,
@@ -345,21 +346,21 @@ pub struct Home {
     /// Host display scale, safe-area insets, and primary touch mode.
     pub display: DisplayMetrics,
     /// Bounds of the mobile horizontal system-chip strip for swipe scrolling.
-    mobile_tab_strip: Rect,
+    pub(crate) mobile_tab_strip: Rect,
     /// Maximum horizontal scroll offset for the mobile system-chip strip.
-    tabs_max_scroll: f32,
+    pub(crate) tabs_max_scroll: f32,
     /// Maximum row scroll offset for mobile games grid/list (for bottom-edge overscroll).
-    games_max_top: f32,
+    pub(crate) games_max_top: f32,
     /// Rubber-band overscroll state for the mobile games grid/list.
-    games_over: crate::mobile::Overscroll,
+    pub(crate) games_over: crate::mobile::Overscroll,
     /// Rubber-band overscroll state for the mobile system tab strip/rail.
-    tabs_over: crate::mobile::Overscroll,
+    pub(crate) tabs_over: crate::mobile::Overscroll,
     /// Rubber-band overscroll state for the mobile detail sheet body.
     detail_over: crate::mobile::Overscroll,
     /// Last mobile UI unit scale `u` (for scaling rubber-band pull cap).
-    last_u: f32,
+    pub(crate) last_u: f32,
     /// Whether the mobile system strip should auto-scroll to bring the selected tab into view.
-    tabs_follow: bool,
+    pub(crate) tabs_follow: bool,
     /// Physical pixels per scroll row/tile step for 1:1 finger drag scrolling.
     pub(crate) scroll_step_px: f32,
     /// Favorited game keys (`"<system_folder>:<canonical_name>"`).
@@ -3214,8 +3215,127 @@ impl Home {
         let c = self.theme.colours;
         let items = self.start_menu_items();
         let chosen = self.start_menu.unwrap_or(0).min(items.len().saturating_sub(1));
-        canvas.fill(area, c.shade);
+        let anim_t = if canvas.is_gpu() { self.anim.overlay_fade.quint() } else { 1.0 };
+        canvas.fill(area, c.shade.alpha(crate::anim::fade_alpha(c.shade.3, anim_t)));
         self.hits.push((area, Hit::StartOutside));
+
+        if self.theme.style == crate::theme::UiStyle::Deck {
+            // DECK SteamOS-style left slide-out Quick Menu drawer.
+            let light = crate::style::is_light(c.background);
+            let glass = if light { Rgba(255, 255, 255, 245) } else { Rgba(15, 22, 40, 244) };
+            let border = if light { c.high } else { Rgba(255, 255, 255, 42) };
+            let pad = 14.0 * u;
+            let w = (320.0 * u).min(area.w - pad * 2.0);
+            let slide = (1.0 - anim_t) * (w + pad);
+            let panel = Rect::new(
+                area.x + pad - slide,
+                area.y + pad,
+                w,
+                (area.h - pad * 2.0).max(200.0 * u),
+            );
+            if canvas.is_gpu() {
+                canvas.shadow(panel, 22.0 * u, 16.0 * u, 6.0 * u, Rgba(0, 0, 0, 120));
+            }
+            canvas.rounded(panel, 22.0 * u, glass);
+            canvas.outline(panel, 22.0 * u, 1.2, border);
+
+            // Header: emuforge icon + Quick Menu + Close pill.
+            let inner = panel.inset(16.0 * u);
+            let mut hx = inner.x;
+            if let Some(ic) = &self.logos.icon {
+                let sz = 28.0 * u;
+                canvas.image_rounded(Rect::new(hx, inner.y + 4.0 * u, sz, sz), 7.0 * u, ic, 1.0, false);
+                hx += sz + 10.0 * u;
+            }
+            self.text.draw(
+                canvas,
+                (hx, inner.y + 20.0 * u),
+                "Quick Menu",
+                16.5 * u,
+                Face::Bold,
+                c.text,
+            );
+            let sub = format!("{} games in library", self.groups.len());
+            self.text.draw(canvas, (hx, inner.y + 36.0 * u), &sub, 11.5 * u, Face::Regular, c.dim);
+            let close_s = 32.0 * u;
+            let close_r = Rect::new(inner.x + inner.w - close_s, inner.y + 2.0 * u, close_s, close_s);
+            canvas.rounded(close_r, close_s * 0.5, c.raised);
+            canvas.outline(close_r, close_s * 0.5, 1.0, border);
+            self.text.draw_centred(
+                canvas,
+                (close_r.x + close_r.w * 0.5, close_r.y + close_r.h * 0.5 + 4.5 * u),
+                ui::CLOSE,
+                13.0 * u,
+                Face::Icons,
+                c.text,
+            );
+            self.hits.push((close_r, Hit::StartOutside));
+
+            let mut y = inner.y + 48.0 * u;
+            canvas.hairline_h(inner.x, y, inner.w, border);
+            y += 12.0 * u;
+
+            let avail_h = (inner.y + inner.h - y).max(120.0 * u);
+            let row_h = (avail_h / items.len().max(1) as f32).clamp(36.0 * u, 48.0 * u);
+            for (i, (icon, label, badge, act)) in items.iter().enumerate() {
+                let r = Rect::new(inner.x, y, inner.w, row_h - 6.0 * u);
+                let is_quit = *act == StartAction::Quit;
+                let active = i == chosen;
+                let bg = if active {
+                    c.accent.alpha(if light { 34 } else { 42 })
+                } else if light {
+                    c.raised.alpha(160)
+                } else {
+                    Rgba(255, 255, 255, 16)
+                };
+                canvas.rounded(r, 13.0 * u, bg);
+                if active {
+                    crate::style::draw_focus_ring(canvas, r, 13.0 * u, c.accent, &self.theme, u);
+                }
+                let by = r.y + r.h * 0.5 + 5.0 * u;
+                let fg = if is_quit { c.danger } else { c.text };
+                let ic_col = if is_quit { c.danger } else if active { c.accent } else { c.dim };
+                let iw =
+                    self.text.draw(canvas, (r.x + 13.0 * u, by), icon, 15.0 * u, Face::Icons, ic_col);
+                let bw_res = if badge.is_empty() {
+                    12.0 * u
+                } else {
+                    self.text.width(badge, 11.0 * u, Face::Bold) + 28.0 * u
+                };
+                let lfit = self.text.fit(
+                    label,
+                    14.0 * u,
+                    Face::Bold,
+                    (r.w - iw - bw_res - 26.0 * u).max(40.0 * u),
+                );
+                self.text.draw(
+                    canvas,
+                    (r.x + 13.0 * u + iw + 10.0 * u, by),
+                    &lfit,
+                    14.0 * u,
+                    Face::Bold,
+                    fg,
+                );
+                if !badge.is_empty() {
+                    let bw = self.text.width(badge, 11.0 * u, Face::Bold) + 16.0 * u;
+                    let bh = 22.0 * u;
+                    let br = Rect::new(r.x + r.w - bw - 10.0 * u, r.y + (r.h - bh) * 0.5, bw, bh);
+                    canvas.rounded(br, bh * 0.5, c.raised);
+                    self.text.draw_centred(
+                        canvas,
+                        (br.x + br.w * 0.5, br.y + bh * 0.5 + 3.8 * u),
+                        badge,
+                        11.0 * u,
+                        Face::Bold,
+                        c.dim,
+                    );
+                }
+                self.hits.push((r, Hit::StartItem(i)));
+                y += row_h;
+            }
+            return;
+        }
+
         let row_h = 44.0 * u;
         let w = (area.w * 0.48).clamp(420.0 * u, 540.0 * u).min(area.w - 32.0 * u);
         let quota_h = if self.provider == ProviderChoice::RegVault { 34.0 * u } else { 0.0 };
@@ -4224,7 +4344,10 @@ impl View for Home {
             match button {
                 Button::Up => self.focus = FocusZone::TopBar(2),
                 Button::South => self.wants_add_rom_folder = true,
-                Button::Start => self.start_menu = Some(0),
+                Button::Start => {
+                self.start_menu = Some(0);
+                self.anim.on_overlay_open(self.gpu_accelerated);
+            }
                 Button::East => self.quit_confirm = Some(false),
                 _ => {}
             }
@@ -4232,22 +4355,30 @@ impl View for Home {
             return Flow::Stay;
         }
         let (rows, columns) = self.seen;
+        let deck_hero =
+            self.layout == Layout::Compact && self.theme.style == crate::theme::UiStyle::Deck;
         let (across, down) = match self.layout {
-            Layout::List | Layout::Compact => (0, 1),
+            Layout::List => (0, 1),
+            Layout::Compact if deck_hero => (1, 1),
+            Layout::Compact => (0, 1),
             Layout::Tiles => (1, columns as isize),
             Layout::Showcase => (1, 1),
         };
         let tabs = self.tabs().len().max(1);
         let at_top_row = match self.layout {
             Layout::Tiles => self.chosen < columns.max(1),
-            Layout::List | Layout::Compact | Layout::Showcase => self.chosen == 0,
+            Layout::Showcase => true,
+            Layout::Compact if deck_hero => true,
+            Layout::List | Layout::Compact => self.chosen == 0,
         };
         let mobile = self.is_mobile_mode();
         match button {
             Button::Up if at_top_row => self.focus = FocusZone::TopBar(0),
             Button::Up => self.move_by(-down),
             Button::Down
-                if !mobile && self.layout == Layout::Showcase && self.chosen_group().is_some() =>
+                if !mobile
+                    && (self.layout == Layout::Showcase || deck_hero)
+                    && self.chosen_group().is_some() =>
             {
                 self.focus = FocusZone::Details(0);
             }
@@ -4281,7 +4412,10 @@ impl View for Home {
                     self.open_game_context((260.0, 220.0));
                 }
             }
-            Button::Start => self.start_menu = Some(0),
+            Button::Start => {
+                self.start_menu = Some(0);
+                self.anim.on_overlay_open(self.gpu_accelerated);
+            }
             Button::South => return self.play_version(None),
             Button::East if self.search.open => self.delete(),
             Button::East if !self.search.query.is_empty() => self.close_search(true),
@@ -4431,13 +4565,31 @@ impl View for Home {
                     let next =
                         if self.layout == Layout::List { Layout::Tiles } else { Layout::List };
                     self.set_layout(next);
+                } else if self.theme.style == crate::theme::UiStyle::Deck {
+                    // DECK mockup cycle order: Carousel -> Hero Banner -> Big Grid -> Couch List
+                    let next = match self.layout {
+                        Layout::Showcase => Layout::Compact,
+                        Layout::Compact => Layout::Tiles,
+                        Layout::Tiles => Layout::List,
+                        Layout::List => Layout::Showcase,
+                    };
+                    self.set_layout(next);
                 } else {
                     self.set_layout(self.layout.step(1));
                 }
             }
+            Hit::HeroViewToggle => {
+                let next = if self.layout == Layout::Compact {
+                    Layout::Showcase
+                } else {
+                    Layout::Compact
+                };
+                self.set_layout(next);
+            }
             Hit::SetLayout(layout) => self.set_layout(layout),
             Hit::StartMenu => {
                 self.start_menu = Some(0);
+                self.anim.on_overlay_open(self.gpu_accelerated);
             }
             Hit::DetailActions => {
                 if let Some(group) = self.chosen_group().cloned() {

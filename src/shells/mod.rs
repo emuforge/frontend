@@ -2,7 +2,7 @@
 //! its own spatial architecture, navigation chrome, typography, and view compositions on top of
 //! [`crate::home::Home`]'s shared library, metadata, controller, and saves state.
 
-mod deck;
+pub(crate) mod deck;
 mod folio;
 mod forge01;
 mod kart;
@@ -69,12 +69,16 @@ pub fn draw_desktop(home: &mut Home, canvas: &mut Canvas<'_>) {
             .as_ref()
             .and_then(|id| home.meta.as_mut().and_then(|m| m.hero_blur(entry.system, &id.id)))
     });
-    crate::style::draw_backdrop(
+    let prev_blur = if canvas.is_gpu() { home.anim.prev_blur.clone() } else { None };
+    let fade_t = if canvas.is_gpu() { home.anim.hero_fade.eased() } else { 1.0 };
+    crate::style::draw_backdrop_crossfade(
         canvas,
         Rect::new(0.0, 0.0, size.0, size.1),
         &theme,
         u,
         focused_blur.as_deref(),
+        prev_blur.as_deref(),
+        fade_t,
         active_sys_col,
     );
 

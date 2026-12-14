@@ -28,13 +28,31 @@ pub fn draw_backdrop(
     focused_blur: Option<&Image>,
     system_col: Rgba,
 ) {
+    draw_backdrop_crossfade(canvas, area, theme, u, focused_blur, None, 1.0, system_col);
+}
+
+/// Draws the full-window canvas background with an optional GPU-only crossfade from `prev_blur`
+/// to `focused_blur` (`fade_t` in `0.0..=1.0`). On CPU fallback (`!canvas.is_gpu()`), crossfade
+/// and blur layers are completely bypassed.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_backdrop_crossfade(
+    canvas: &mut Canvas<'_>,
+    area: Rect,
+    theme: &Theme,
+    u: f32,
+    focused_blur: Option<&Image>,
+    prev_blur: Option<&Image>,
+    fade_t: f32,
+    system_col: Rgba,
+) {
     let c = &theme.colours;
     let light = is_light(c.background);
     canvas.clear(c.background);
 
     if canvas.is_gpu() {
-        // GPU fast path: full native-resolution hardware-shaded Hero wash, smooth fades & glows!
-        if let Some(blur) = focused_blur.filter(|_| theme.ambient_hero) {
+        // GPU fast path: full native-resolution hardware-shaded Hero wash, crossfade & glows!
+        let t = fade_t.clamp(0.0, 1.0);
+        if theme.ambient_hero && (focused_blur.is_some() || (prev_blur.is_some() && t < 1.0)) {
             let (h_frac, alpha, top_a, bot_a) = match theme.style {
                 UiStyle::Deck => {
                     (0.78, if light { 0.22 } else { 0.44 }, if light { 110 } else { 85 }, 248)
@@ -50,7 +68,14 @@ pub fn draw_backdrop(
                 }
             };
             let wash = Rect::new(area.x, area.y, area.w, (area.h * h_frac).max(200.0 * u));
-            canvas.image_cover(wash, blur, alpha);
+            if let Some(prev) = prev_blur
+                && t < 0.999
+            {
+                canvas.image_cover(wash, prev, alpha * (1.0 - t));
+            }
+            if let Some(blur) = focused_blur {
+                canvas.image_cover(wash, blur, alpha * t);
+            }
             canvas.fade_v(wash, c.background, false);
             canvas.fill_grad_v(wash, c.background.alpha(top_a), c.background.alpha(bot_a));
         }
@@ -417,61 +442,125 @@ pub fn draw_no_art_card(
 
     match theme.style {
         UiStyle::Deck => {
-            // Vibrant console-colored Hero Poster card with soft top-to-bottom gradient & bold type.
-            let top = if light { sys_col.lighten(0.25) } else { sys_col.darken(0.32) };
-            let bot = if light { c.panel } else { c.background.lerp(sys_col, 0.14) };
+            // Vibrant console-colored Hero Cartridge / Poster card matching deck-big-picture.html:
+            // multi-stop console gradient, 5 top cartridge grip ridges, subtle sheen bands,
+            // crisp uppercase system/year eyebrow, bold wrapped title, UNSCRAPED ROM pill,
+            // and soft lower-right console emblem watermark.
+            let top = if light { sys_col.lighten(0.18) } else { sys_col.darken(0.18) };
+            let bot = if light {
+                c.panel.lerp(c.accent, 0.16)
+            } else {
+                Rgba::hex(0x0f172a).lerp(c.accent, 0.22)
+            };
             canvas.rounded(card, r, bot);
             canvas.clip(card);
-            canvas.fill_grad_v(card, top.alpha(220), bot);
-            canvas.radial_glow(
-                (card.x + card.w * 0.85, card.y + card.h * 0.18),
-                card.w.max(card.h) * 0.72,
-                sys_col.alpha(80),
-            );
-            // Diagonal console accent bar at top
-            canvas.fill(Rect::new(card.x, card.y, card.w, (5.0 * u).max(3.0)), sys_col);
+            canvas.fill_grad_v(card, top.alpha(238), bot);
+            if canvas.is_gpu() {
+                canvas.radial_glow(
+                    (card.x + card.w * 0.86, card.y + card.h * 0.16),
+                    card.w.max(card.h) * 0.72,
+                    sys_col.alpha(84),
+                );
+                // Subtle translucent sheen bands across cartridge surface.
+                for i in 0..4 {
+                    let sy = card.y + card.h * (0.18 + i as f32 * 0.20);
+                    canvas.fill_grad_h(
+                        Rect::new(card.x, sy, card.w, (10.0 * u).max(5.0)),
+                        Rgba(255, 255, 255, 16),
+                        Rgba(255, 255, 255, 0),
+                    );
+                }
+            }
 
-            let badge = format!("{sys_code}{}", year.map(|y| format!("  {y}")).unwrap_or_default());
-            let bsz = (if big { 12.0 } else { 10.5 }) * u;
+            // 5 small pill ridges along the top cartridge grip edge.
+            let pad_x = (12.0 * u).min(card.w * 0.1);
+            let ridge_y = card.y + 11.0 * u;
+            let ridge_gap = 4.0 * u;
+            let ridge_w = ((card.w - pad_x * 2.0 - ridge_gap * 4.0) / 5.0).max(4.0);
+            for i in 0..5 {
+                let rx = card.x + pad_x + i as f32 * (ridge_w + ridge_gap);
+                canvas.rounded(
+                    Rect::new(rx, ridge_y, ridge_w, (3.5 * u).max(2.0)),
+                    2.0 * u,
+                    Rgba(255, 255, 255, 92),
+                );
+            }
+
+            // Subtle console emblem watermark in the lower-right corner.
+            if let Some(logo) = sys_logo {
+                let sz = (if big { 86.0 } else { 62.0 } * u).min(card.w * 0.48);
+                canvas.image(
+                    Rect::new(
+                        card.x + card.w - sz * 0.85,
+                        card.y + card.h - sz - 18.0 * u,
+                        sz,
+                        sz,
+                    ),
+                    logo,
+                    0.22,
+                );
+            }
+
+            // System · Year uppercase eyebrow.
+            let badge = format!(
+                "{}{}",
+                sys_label.to_ascii_uppercase(),
+                year.map(|y| format!("  ·  {y}")).unwrap_or_default()
+            );
+            let bsz = (if big { 11.5 } else { 9.8 }) * u;
+            let bfit = text.fit(&badge, bsz, Face::Bold, (card.w - pad_x * 2.0).max(24.0));
             text.draw(
                 canvas,
-                (card.x + 12.0 * u, card.y + 22.0 * u),
-                &badge,
+                (card.x + pad_x, card.y + 34.0 * u),
+                &bfit,
                 bsz,
-                Face::MonoBold,
-                Rgba::hex(0xffffff).alpha(200),
+                Face::Bold,
+                Rgba::hex(0xffffff).alpha(215),
             );
 
+            // Bold left-aligned hero display title.
             let tsz = (if big { 26.0 } else { 16.5 }) * u;
             let lines = text.wrap(
                 title,
                 tsz,
                 Face::Bold,
-                (card.w - 24.0 * u).max(40.0),
+                (card.w - pad_x * 2.0).max(40.0),
                 if big { 3 } else { 4 },
             );
-            let lh = tsz * 1.2;
-            let mut ty = card.y + card.h * 0.48 - (lines.len() as f32 * lh) * 0.5 + tsz * 0.85;
-            let ink = if light { c.text } else { Rgba::hex(0xffffff) };
+            let lh = tsz * 1.16;
+            let mut ty = card.y + 52.0 * u + tsz * 0.72;
+            let ink = Rgba::hex(0xffffff);
             for line in lines {
-                text.draw_centred(canvas, (card.x + card.w * 0.5, ty), &line, tsz, Face::Bold, ink);
+                if ty > card.y + card.h - 46.0 * u {
+                    break;
+                }
+                text.draw(canvas, (card.x + pad_x, ty), &line, tsz, Face::Bold, ink);
                 ty += lh;
             }
-            if let Some(logo) = sys_logo {
-                let sz = (if big { 36.0 } else { 24.0 }) * u;
-                canvas.image(
-                    Rect::new(
-                        card.x + card.w - sz - 10.0 * u,
-                        card.y + card.h - sz - 10.0 * u,
-                        sz,
-                        sz,
-                    ),
-                    logo,
-                    0.85,
+
+            // Compact UNSCRAPED ROM pill above bottom edge (leaves room for DECK's system chip).
+            if card.h >= 120.0 * u {
+                let pill_lbl = "UNSCRAPED ROM";
+                let psz = (if big { 10.0 } else { 8.5 }) * u;
+                let pw = (text.width(pill_lbl, psz, Face::MonoBold) + 14.0 * u)
+                    .min(card.w - pad_x * 2.0);
+                let ph = 18.0 * u;
+                let pr = Rect::new(card.x + pad_x, card.y + card.h - ph - 32.0 * u, pw, ph);
+                canvas.rounded(pr, 5.0 * u, Rgba(0, 0, 0, 96));
+                canvas.outline(pr, 5.0 * u, 1.0, Rgba(255, 255, 255, 68));
+                let pfit = text.fit(pill_lbl, psz, Face::MonoBold, (pw - 8.0 * u).max(12.0));
+                text.draw_centred(
+                    canvas,
+                    (pr.x + pr.w * 0.5, pr.y + ph * 0.5 + psz * 0.36),
+                    &pfit,
+                    psz,
+                    Face::MonoBold,
+                    Rgba::hex(0xf8fafc),
                 );
             }
+            let _ = sys_code;
             canvas.unclip();
-            canvas.outline(card, r, 1.0, sys_col.alpha(120));
+            canvas.outline(card, r, 1.0, sys_col.alpha(128));
         }
         UiStyle::Kart => {
             // Physical Japanese cartridge / cassette shell with embossed top grip ridges & spec label.
