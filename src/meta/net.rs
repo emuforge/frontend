@@ -34,6 +34,10 @@ pub const REGVAULT: Service =
 pub const IGDB: Service =
     Service { name: "igdb", per_day: 100_000, gap: Duration::from_millis(260) };
 
+/// SteamGridDB API v2: personal Bearer key for optional Heroes, transparent Logos, and Grids.
+pub const STEAMGRIDDB: Service =
+    Service { name: "steamgriddb", per_day: 25_000, gap: Duration::from_millis(250) };
+
 /// Hasheous: it asks that its limits are kept. One request a second, and 200 a day.
 pub const HASHEOUS: Service =
     Service { name: "hasheous", per_day: 200, gap: Duration::from_secs(1) };
@@ -240,6 +244,39 @@ impl Net {
         let status = response.status().as_u16();
         log::info!(target: "meta", "igdb: POST {path}: {status}");
         self.finish_response(IGDB, &path, response, limit)
+    }
+
+    /// **Sends a Bearer-authenticated JSON `GET`** (e.g. SteamGridDB API v2). Never logs keys.
+    ///
+    /// # Errors
+    /// [`Later`]: offline, throttled, or network failure.
+    pub fn get_bearer(
+        &mut self,
+        service: Service,
+        store: &Store,
+        url: &str,
+        bearer: &str,
+        limit: u64,
+    ) -> Result<Answer, Later> {
+        self.pace(service, store)?;
+        let path = redact_url(url);
+        let response = match self
+            .agent
+            .get(url)
+            .header("Authorization", &format!("Bearer {bearer}"))
+            .header("Accept", "application/json")
+            .call()
+        {
+            Ok(response) => response,
+            Err(e) => {
+                log::info!(target: "meta", "{}: {path}: {e}", service.name);
+                self.strike(service, None, UNREACHABLE);
+                return Err(Later::Waiting);
+            }
+        };
+        let status = response.status().as_u16();
+        log::info!(target: "meta", "{}: GET {path}: {status}", service.name);
+        self.finish_response(service, &path, response, limit)
     }
 
     fn pace(&mut self, service: Service, store: &Store) -> Result<(), Later> {

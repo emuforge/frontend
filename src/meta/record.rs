@@ -72,6 +72,10 @@ pub enum Kind {
     Screenshot,
     /// Its logo, cut out.
     Logo,
+    /// Widescreen hero banner artwork (e.g. SteamGridDB 1920x620 / 3840x1240).
+    Hero,
+    /// Uniform 2:3 vertical grid poster (e.g. SteamGridDB 600x900).
+    Grid,
     /// Its name as a wheel's picture.
     Wheel,
     /// Art from it, for behind things.
@@ -218,6 +222,12 @@ pub struct Facts {
     pub docs: Option<String>,
     /// The picture for its card, unless its pictures may not be shown.
     pub picture: Option<Picture>,
+    /// Widescreen hero banner (SteamGridDB hero or fanart), unless pictures are disallowed.
+    pub hero: Option<Picture>,
+    /// Transparent cut-out game title wordmark logo, unless pictures are disallowed.
+    pub logo: Option<Picture>,
+    /// Uniform 2:3 grid cover poster, unless pictures are disallowed.
+    pub grid: Option<Picture>,
     /// The provider's group of its versions, from a sure match.
     pub group: Option<String>,
     /// Each provider that knows it, and how it was matched.
@@ -258,6 +268,23 @@ pub fn join(records: &[Record]) -> Facts {
             })
         })
         .flatten();
+    let hero = allowed
+        .then(|| {
+            [Kind::Hero, Kind::Fanart].iter().find_map(|kind| {
+                sorted.iter().find_map(|r| r.pictures.iter().find(|p| p.kind == *kind)).cloned()
+            })
+        })
+        .flatten();
+    let logo = allowed
+        .then(|| {
+            sorted.iter().find_map(|r| r.pictures.iter().find(|p| p.kind == Kind::Logo)).cloned()
+        })
+        .flatten();
+    let grid = allowed
+        .then(|| {
+            sorted.iter().find_map(|r| r.pictures.iter().find(|p| p.kind == Kind::Grid)).cloned()
+        })
+        .flatten();
     let hub = records.iter().find(|r| r.stage.is_some() || r.docs.is_some());
     Facts {
         title: pick(&sorted, |r| r.titles.get("en").cloned()),
@@ -270,6 +297,9 @@ pub fn join(records: &[Record]) -> Facts {
         stage: hub.and_then(|r| r.stage.map(|s| (s, r.measured.clone()))),
         docs: hub.and_then(|r| r.docs.clone()),
         picture,
+        hero,
+        logo,
+        grid,
         // A group joins versions only when the match is sure: a name can be wrong.
         group: sorted
             .iter()

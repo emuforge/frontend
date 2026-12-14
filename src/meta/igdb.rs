@@ -345,11 +345,13 @@ pub fn test_connection(
     if client_id.trim().is_empty() || client_secret.trim().is_empty() {
         return Err("Enter both Twitch Client ID and Client Secret first".into());
     }
+    let existing = Credentials::read(data);
     let mut creds = Credentials {
         igdb_client_id: client_id.trim().to_owned(),
         igdb_client_secret: client_secret.trim().to_owned(),
         igdb_token: String::new(),
         igdb_expires_at: 0,
+        steamgriddb_api_key: existing.steamgriddb_api_key,
     };
     ensure_token(&mut creds, data, net, store, true)?;
     let rows = query_games("fields id,name; limit 1;", &mut creds, data, net, store)?;

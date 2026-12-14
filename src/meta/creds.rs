@@ -8,7 +8,8 @@ use std::path::Path;
 /// The credentials file, in the data folder.
 pub const FILE: &str = "credentials.toml";
 
-/// User-owned credentials for metadata providers (currently IGDB via Twitch OAuth2).
+/// User-owned credentials for metadata providers (IGDB via Twitch OAuth2, and optional
+/// SteamGridDB API v2 artwork enhancement).
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Credentials {
     /// Twitch application Client ID for IGDB.
@@ -19,6 +20,8 @@ pub struct Credentials {
     pub igdb_token: String,
     /// Unix timestamp (seconds) when `igdb_token` expires.
     pub igdb_expires_at: i64,
+    /// Personal SteamGridDB API v2 Bearer key for Heroes, Logos, and Grids.
+    pub steamgriddb_api_key: String,
 }
 
 impl fmt::Debug for Credentials {
@@ -31,6 +34,7 @@ impl fmt::Debug for Credentials {
             )
             .field("igdb_token", &if self.igdb_token.is_empty() { "" } else { "***" })
             .field("igdb_expires_at", &self.igdb_expires_at)
+            .field("steamgriddb_api_key", &mask(&self.steamgriddb_api_key))
             .finish()
     }
 }
@@ -73,6 +77,7 @@ impl Credentials {
                 "igdb_client_secret" | "SECRET" => creds.igdb_client_secret = value,
                 "igdb_token" => creds.igdb_token = value,
                 "igdb_expires_at" => creds.igdb_expires_at = value.parse().unwrap_or(0),
+                "steamgriddb_api_key" => creds.steamgriddb_api_key = value,
                 _ => {}
             }
         }
@@ -93,6 +98,12 @@ impl Credentials {
         if !self.igdb_token.is_empty() {
             out.push_str(&format!("igdb_token = {}\n", quote(&self.igdb_token)));
             out.push_str(&format!("igdb_expires_at = {}\n", self.igdb_expires_at));
+        }
+        if !self.steamgriddb_api_key.is_empty() {
+            out.push_str(&format!(
+                "steamgriddb_api_key = {}\n",
+                quote(&self.steamgriddb_api_key)
+            ));
         }
         out
     }
@@ -116,6 +127,11 @@ impl Credentials {
     /// Whether IGDB Client ID and Client Secret are both filled in.
     pub fn has_igdb(&self) -> bool {
         !self.igdb_client_id.trim().is_empty() && !self.igdb_client_secret.trim().is_empty()
+    }
+
+    /// Whether a SteamGridDB API v2 personal key is configured.
+    pub fn has_steamgriddb(&self) -> bool {
+        !self.steamgriddb_api_key.trim().is_empty()
     }
 
     /// Whether a cached IGDB Bearer token is still valid (with a 5-minute safety margin).
@@ -151,6 +167,7 @@ mod tests {
             igdb_client_secret: "supersecretvalue".into(),
             igdb_token: "tok_abcdef123456".into(),
             igdb_expires_at: 2_000_000_000,
+            steamgriddb_api_key: "sgdb_key_secret_9876".into(),
         };
         creds.write(dir.path()).expect("written");
         let loaded = Credentials::read(dir.path());
@@ -158,6 +175,7 @@ mod tests {
         let dbg = format!("{loaded:?}");
         assert!(!dbg.contains("supersecretvalue"));
         assert!(!dbg.contains("tok_abcdef123456"));
+        assert!(!dbg.contains("sgdb_key_secret_9876"));
     }
 
     #[test]

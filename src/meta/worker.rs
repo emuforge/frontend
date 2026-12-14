@@ -14,12 +14,12 @@ use forge_app::standalone::Waker;
 use sha1::{Digest, Sha1};
 
 use super::creds::Credentials;
-use super::net::{self, Answer, HUB, IGDB, Later, Net, REGVAULT};
-use super::record::{self, Candidate, How, Picture, PlayerEdit, Record};
+use super::net::{self, Answer, HUB, IGDB, Later, Net, REGVAULT, STEAMGRIDDB};
+use super::record::{self, Candidate, How, Kind, Picture, PlayerEdit, Record};
 use super::store::{ASK_AGAIN, Fetched, Match, Store};
 use super::{
-    Ask, Back, Game, Provider, ProviderChoice, ScrapeProgress, hasheous, hub, igdb, lists_record,
-    pictures, regvault,
+    Ask, Back, Game, PictureFiles, Provider, ProviderChoice, ScrapeProgress, hasheous, hub, igdb,
+    lists_record, pictures, regvault, steamgriddb,
 };
 
 /// What the UI asks the metadata thread to do.
@@ -40,6 +40,10 @@ pub(super) enum Job {
     ResetPlayerEdit { game: Game },
     /// Live-test IGDB Twitch OAuth2 credentials and persist token on success.
     TestIgdb { client_id: String, client_secret: String },
+    /// Live-test a personal SteamGridDB API v2 key and persist on success.
+    TestSteamGridDb { api_key: String },
+    /// Update active SteamGridDB artwork options (Heroes, Logos, Grids).
+    SetSgdbOptions(steamgriddb::Options),
     /// Reload `credentials.toml` after user changes.
     ReloadCredentials,
 }
@@ -82,9 +86,10 @@ fn run(store: &Store, jobs: &Receiver<Job>, send: &Sender<Back>, shared: &Shared
     let mut hasheous = hasheous::Hasheous;
     let mut hub = hub::Hub::default();
     let mut regvault = regvault::RegVault;
+    let mut sgdb_opts = steamgriddb::Options::default();
     let mut cached_queue: VecDeque<Game> = VecDeque::new();
     let mut batch: Option<ActiveBatch> = None;
-    let mut sent: HashMap<(usize, String), (record::Facts, Option<String>)> = HashMap::new();
+    let mut sent: HashMap<(usize, String), (record::Facts, PictureFiles)> = HashMap::new();
 
     // Send initial daily quota reading immediately.
     let _ = send.send(Back::Quota {
@@ -283,6 +288,24 @@ fn run(store: &Store, jobs: &Receiver<Job>, send: &Sender<Back>, shared: &Shared
                     let _ = send.send(Back::IgdbTest(msg));
                     wake(shared);
                 }
+                Job::TestSteamGridDb { api_key } => {
+                    let prev_online = shared.online.swap(true, Ordering::Relaxed);
+                    let res = steamgriddb::test_key(&api_key, &mut net, store);
+                    shared.online.store(prev_online, Ordering::Relaxed);
+                    let msg = match res {
+                        Ok(status) => {
+                            creds.steamgriddb_api_key = api_key.trim().to_owned();
+                            let _ = creds.write(&shared.data);
+                            Ok(status)
+                        }
+                        Err(e) => Err(e),
+                    };
+                    let _ = send.send(Back::SgdbTest(msg));
+                    wake(shared);
+                }
+                Job::SetSgdbOptions(opts) => {
+                    sgdb_opts = opts;
+                }
                 Job::ReloadCredentials => {
                     creds = Credentials::read(&shared.data);
                 }
@@ -321,6 +344,7 @@ fn run(store: &Store, jobs: &Receiver<Job>, send: &Sender<Back>, shared: &Shared
                     &game,
                     active.provider,
                     active.missing_only,
+                    sgdb_opts,
                     &mut hasheous,
                     &mut hub,
                     &mut regvault,
@@ -392,33 +416,33 @@ fn send_quota(store: &Store, send: &Sender<Back>) {
 fn emit_facts(
     game: &Game,
     facts: record::Facts,
-    file: Option<String>,
-    sent: &mut HashMap<(usize, String), (record::Facts, Option<String>)>,
+    files: PictureFiles,
+    sent: &mut HashMap<(usize, String), (record::Facts, PictureFiles)>,
     send: &Sender<Back>,
     shared: &Shared,
     force: bool,
 ) {
     let key = game.key();
-    if !force && sent.get(&key).is_some_and(|(f, p)| *f == facts && *p == file) {
+    if !force && sent.get(&key).is_some_and(|(f, p)| *f == facts && *p == files) {
         return;
     }
-    sent.insert(key, (facts.clone(), file.clone()));
+    sent.insert(key, (facts.clone(), files.clone()));
     let system = game.first().system;
     let ids = game.versions.iter().map(|v| v.identity.id.clone()).collect();
-    if send.send(Back::Facts(system, ids, Arc::new(facts), file)).is_ok() {
+    if send.send(Back::Facts(system, ids, Arc::new(facts), files)).is_ok() {
         wake(shared);
     }
 }
 
 /// Loads all locally cached records for a game (bundled lists, `meta_player`, cached provider
-/// matches). Only downloads a missing picture over the network when `fetch_picture` is true.
+/// matches). Only downloads missing pictures over the network when `fetch_picture` is true.
 fn load_and_fetch_picture(
     game: &Game,
     store: &Store,
     net: &mut Net,
     folder: &Path,
     fetch_picture: bool,
-) -> (record::Facts, Option<String>) {
+) -> (record::Facts, PictureFiles) {
     let first = game.first();
     let (system, id) = (first.folder(), first.identity.id.as_str());
     let mut records = local_records(game, store, system, id);
@@ -431,12 +455,22 @@ fn load_and_fetch_picture(
         }
     }
     let facts = record::join(&records);
-    let file = match &facts.picture {
-        Some(pic) if fetch_picture => small_copy(pic, net, store, folder).ok().flatten(),
+    let resolve = |pic: Option<&Picture>, net: &mut Net| match pic {
+        Some(pic) if fetch_picture => {
+            small_copy(pic, net, store, folder).ok().flatten().or_else(|| {
+                cached_picture_file(pic, store, folder)
+            })
+        }
         Some(pic) => cached_picture_file(pic, store, folder),
         None => None,
     };
-    (facts, file)
+    let files = PictureFiles {
+        box_art: resolve(facts.picture.as_ref(), net),
+        hero: resolve(facts.hero.as_ref(), net),
+        logo: resolve(facts.logo.as_ref(), net),
+        grid: resolve(facts.grid.as_ref(), net),
+    };
+    (facts, files)
 }
 
 fn local_records(game: &Game, store: &Store, system: &str, id: &str) -> Vec<Record> {
@@ -453,7 +487,7 @@ fn local_records(game: &Game, store: &Store, system: &str, id: &str) -> Vec<Reco
 }
 
 enum ScrapeOutcome {
-    Done { facts: Box<record::Facts>, file: Option<String>, matched: bool },
+    Done { facts: Box<record::Facts>, file: PictureFiles, matched: bool },
     Stopped(String),
 }
 
@@ -462,6 +496,7 @@ fn scrape_one(
     game: &Game,
     provider: ProviderChoice,
     missing_only: bool,
+    sgdb_opts: steamgriddb::Options,
     hasheous: &mut hasheous::Hasheous,
     hub: &mut hub::Hub,
     regvault: &mut regvault::RegVault,
@@ -475,15 +510,22 @@ fn scrape_one(
     let (system, id) = (first.folder(), first.identity.id.as_str());
     let today = net::today();
 
-    // If missing_only, skip games that already have metadata + cached box art from any provider.
+    // If missing_only, skip games that already have metadata, box art, and requested SGDB art.
     if missing_only {
-        let (facts, file) = load_and_fetch_picture(game, store, net, folder, false);
-        if facts.description.is_some() && file.is_some() {
-            return ScrapeOutcome::Done { facts: Box::new(facts), file, matched: true };
+        let (facts, files) = load_and_fetch_picture(game, store, net, folder, false);
+        let need_sgdb = creds.has_steamgriddb()
+            && ((sgdb_opts.heroes && files.hero.is_none())
+                || (sgdb_opts.logos && files.logo.is_none())
+                || (sgdb_opts.grids && files.grid.is_none()));
+        if facts.description.is_some() && files.box_art.is_some() && !need_sgdb {
+            return ScrapeOutcome::Done { facts: Box::new(facts), file: files, matched: true };
         }
     } else {
-        // Explicit re-scrape clears negative/old cache for the selected primary provider.
+        // Explicit re-scrape clears negative/old cache for the selected primary provider and SGDB.
         store.clear_match(system, id, Some(provider.name()));
+        if creds.has_steamgriddb() {
+            store.clear_match(system, id, Some("steamgriddb"));
+        }
     }
 
     if !net.can_ask(
@@ -576,16 +618,40 @@ fn scrape_one(
         }
     }
 
+    // Step 3: Optional SteamGridDB API v2 Artwork Enhancer (Heroes, transparent Logos, Grids).
+    if creds.has_steamgriddb() && sgdb_opts.any() {
+        let already_sgdb =
+            existing.iter().any(|m| m.provider == "steamgriddb" && m.key.is_some()) && missing_only;
+        if !already_sgdb {
+            let mut ask = Ask { net, store };
+            if let Ok(found) = steamgriddb::look_up(
+                game,
+                &records,
+                &creds.steamgriddb_api_key,
+                sgdb_opts,
+                &mut ask,
+            ) {
+                keep_found(store, game, "steamgriddb", found, today, &mut records);
+            }
+        }
+    }
+
     let facts = record::join(&records);
-    let file = match &facts.picture {
+    let fetch_pic = |pic: Option<&Picture>, net: &mut Net| match pic {
         Some(pic) => match small_copy(pic, net, store, folder) {
             Ok(file) => file,
             Err(_) => cached_picture_file(pic, store, folder),
         },
         None => None,
     };
-    let matched = matched || facts.description.is_some();
-    ScrapeOutcome::Done { facts: Box::new(facts), file, matched }
+    let files = PictureFiles {
+        box_art: fetch_pic(facts.picture.as_ref(), net),
+        hero: fetch_pic(facts.hero.as_ref(), net),
+        logo: fetch_pic(facts.logo.as_ref(), net),
+        grid: fetch_pic(facts.grid.as_ref(), net),
+    };
+    let matched = matched || facts.description.is_some() || files.hero.is_some();
+    ScrapeOutcome::Done { facts: Box::new(facts), file: files, matched }
 }
 
 fn keep_found(
@@ -657,14 +723,22 @@ fn small_copy(
         HUB
     } else if url.starts_with(&format!("{}/", igdb::IMAGES_BASE)) {
         IGDB
+    } else if steamgriddb::is_cdn_url(url) {
+        STEAMGRIDDB
     } else {
         return Ok(None);
+    };
+    let max_side = match picture.kind {
+        Kind::Hero | Kind::Fanart => pictures::SMALL_HERO,
+        Kind::Logo => pictures::SMALL_LOGO,
+        Kind::Grid => pictures::SMALL_GRID,
+        _ => pictures::SMALL,
     };
     let fetched = match net.get(service, store, url, None, pictures::MOST_BYTES)? {
         Answer::Body(bytes, _) => {
             let name: String =
                 Sha1::digest(url.as_bytes()).iter().take(10).map(|b| format!("{b:02x}")).collect();
-            match pictures::keep_small(&bytes, folder, &name) {
+            match pictures::keep_sized(&bytes, folder, &name, max_side) {
                 Ok(file) => Fetched::File(file),
                 Err(why) => Fetched::Failed(why),
             }
@@ -707,10 +781,11 @@ mod tests {
         store.set_player("nes", "one", "title", Some("My Custom Title")).expect("kept");
         store.set_player("nes", "one", "year", Some("1999")).expect("kept");
         let game = Game { versions: vec![version("one", "a")] };
-        let (facts, file) = load_and_fetch_picture(&game, &store, &mut net, folder.path(), false);
+        let (facts, files) = load_and_fetch_picture(&game, &store, &mut net, folder.path(), false);
         assert_eq!(facts.title.map(|t| t.value).as_deref(), Some("My Custom Title"));
         assert_eq!(facts.year.map(|y| (y.value, y.how)), Some((1999, How::Player)));
-        assert!(file.is_none());
+        assert!(files.box_art.is_none());
+        assert!(files.hero.is_none());
         assert!(store.all_requests().is_empty(), "zero network requests when loading cache");
     }
 }

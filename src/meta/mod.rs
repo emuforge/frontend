@@ -16,6 +16,7 @@ pub mod net;
 pub mod pictures;
 pub mod record;
 pub mod regvault;
+pub mod steamgriddb;
 pub mod store;
 mod worker;
 
@@ -228,10 +229,23 @@ pub fn lists_record(title: &Title) -> Record {
     record
 }
 
+/// Local cached WebP filenames for a game's artwork classes (`data/pictures/<file>`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct PictureFiles {
+    /// Primary card cover (box front, hub run, or screenshot).
+    pub box_art: Option<String>,
+    /// Widescreen hero banner (SteamGridDB hero / fanart).
+    pub hero: Option<String>,
+    /// Transparent cut-out title wordmark logo (SteamGridDB logo).
+    pub logo: Option<String>,
+    /// Uniform 2:3 vertical grid poster (SteamGridDB grid).
+    pub grid: Option<String>,
+}
+
 /// What the worker sends back.
 pub(super) enum Back {
     /// What is known of a game, for each of its versions' ids.
-    Facts(usize, Vec<String>, Arc<Facts>, Option<String>),
+    Facts(usize, Vec<String>, Arc<Facts>, PictureFiles),
     /// A small copy of a picture, read, or not.
     Image(String, Option<Image>),
     /// Updated daily REG-Vault quota counter.
@@ -246,12 +260,14 @@ pub(super) enum Back {
     },
     /// Result of live IGDB credential check.
     IgdbTest(Result<String, String>),
+    /// Result of live SteamGridDB API key check.
+    SgdbTest(Result<String, String>),
     /// One-off notice string for the bottom bar.
     Notice(String),
 }
 
-/// The most small copies of pictures that are kept in memory: about 20 MB.
-const IMAGES: usize = 48;
+/// The most small copies of pictures that are kept in memory: about 24 MB.
+const IMAGES: usize = 64;
 
 /// **The metadata of the library**, for the home screen and settings screen.
 pub struct Meta {
@@ -259,12 +275,14 @@ pub struct Meta {
     back: Receiver<Back>,
     to_pictures: Sender<(String, PathBuf)>,
     facts: HashMap<(usize, String), Arc<Facts>>,
-    /// The small copy of each game's picture, by its system and id.
-    picture_files: HashMap<(usize, String), String>,
+    /// The small copy of each game's artwork files, by its system and id.
+    picture_files: HashMap<(usize, String), PictureFiles>,
     /// Groups of versions, by system and id: from the providers' groups.
     groups: HashMap<(usize, String), String>,
     asked: std::collections::HashSet<(usize, String)>,
     images: HashMap<String, (Option<Arc<Image>>, u64)>,
+    /// Cached 64x36 smooth-blurred ambient backdrops keyed by source picture filename.
+    blurs: HashMap<String, Arc<Image>>,
     frame: u64,
     online: Arc<AtomicBool>,
     paused: Arc<AtomicBool>,
@@ -276,6 +294,7 @@ pub struct Meta {
     progress: Option<ScrapeProgress>,
     last_search: Option<SearchOutcome>,
     last_igdb_test: Option<Result<String, String>>,
+    last_sgdb_test: Option<Result<String, String>>,
     last_notice: Option<String>,
 }
 
@@ -323,6 +342,7 @@ impl Meta {
             groups,
             asked: Default::default(),
             images: HashMap::new(),
+            blurs: HashMap::new(),
             frame: 0,
             online,
             paused,
@@ -334,6 +354,7 @@ impl Meta {
             progress: None,
             last_search: None,
             last_igdb_test: None,
+            last_sgdb_test: None,
             last_notice: None,
         })
     }
@@ -419,6 +440,17 @@ impl Meta {
         let _ = self.to_worker.send(worker::Job::TestIgdb { client_id, client_secret });
     }
 
+    /// Runs a live SteamGridDB API v2 personal key verification test and persists on success.
+    pub fn test_steamgriddb(&mut self, api_key: String) {
+        self.last_sgdb_test = None;
+        let _ = self.to_worker.send(worker::Job::TestSteamGridDb { api_key });
+    }
+
+    /// Updates which SteamGridDB artwork classes (Heroes, Logos, Grids) are fetched on scrape.
+    pub fn set_sgdb_options(&self, options: steamgriddb::Options) {
+        let _ = self.to_worker.send(worker::Job::SetSgdbOptions(options));
+    }
+
     /// Reloads `credentials.toml` in the worker thread.
     pub fn reload_credentials(&self) {
         let _ = self.to_worker.send(worker::Job::ReloadCredentials);
@@ -456,6 +488,11 @@ impl Meta {
         self.last_igdb_test.take()
     }
 
+    /// Takes the latest SteamGridDB key test result if arrived.
+    pub fn take_sgdb_test(&mut self) -> Option<Result<String, String>> {
+        self.last_sgdb_test.take()
+    }
+
     /// Takes any one-off worker notice.
     pub fn take_notice(&mut self) -> Option<String> {
         self.last_notice.take()
@@ -472,7 +509,7 @@ impl Meta {
         for back in self.back.try_iter() {
             changed = true;
             match back {
-                Back::Facts(system, ids, facts, file) => {
+                Back::Facts(system, ids, facts, files) => {
                     for id in ids {
                         if let Some(group) = &facts.group
                             && self.groups.get(&(system, id.clone())) != Some(group)
@@ -480,8 +517,12 @@ impl Meta {
                             self.groups.insert((system, id.clone()), group.clone());
                             grouped = true;
                         }
-                        if let Some(file) = &file {
-                            self.picture_files.insert((system, id.clone()), file.clone());
+                        if files.box_art.is_some()
+                            || files.hero.is_some()
+                            || files.logo.is_some()
+                            || files.grid.is_some()
+                        {
+                            self.picture_files.insert((system, id.clone()), files.clone());
                         }
                         self.facts.insert((system, id), facts.clone());
                     }
@@ -502,6 +543,9 @@ impl Meta {
                 Back::IgdbTest(res) => {
                     self.last_igdb_test = Some(res);
                 }
+                Back::SgdbTest(res) => {
+                    self.last_sgdb_test = Some(res);
+                }
                 Back::Notice(msg) => {
                     self.last_notice = Some(msg);
                 }
@@ -520,9 +564,7 @@ impl Meta {
         self.groups.get(&(system, id.to_owned())).map(String::as_str)
     }
 
-    /// **The picture of a version**, when its small copy was read; it is read when asked for.
-    pub fn picture(&mut self, system: usize, id: &str) -> Option<Arc<Image>> {
-        let file = self.picture_files.get(&(system, id.to_owned()))?.clone();
+    fn load_image_file(&mut self, file: String) -> Option<Arc<Image>> {
         match self.images.get_mut(&file) {
             Some((image, used)) => {
                 *used = self.frame;
@@ -536,6 +578,47 @@ impl Meta {
         }
     }
 
+    /// **The picture of a version**, when its small copy was read; it is read when asked for.
+    pub fn picture(&mut self, system: usize, id: &str) -> Option<Arc<Image>> {
+        let file = self.picture_files.get(&(system, id.to_owned()))?.box_art.clone()?;
+        self.load_image_file(file)
+    }
+
+    /// Uniform 2:3 SteamGridDB grid cover of a version, when cached.
+    pub fn grid(&mut self, system: usize, id: &str) -> Option<Arc<Image>> {
+        let file = self.picture_files.get(&(system, id.to_owned()))?.grid.clone()?;
+        self.load_image_file(file)
+    }
+
+    /// Widescreen Hero banner of a version (SteamGridDB Hero or fanart), when cached.
+    pub fn hero(&mut self, system: usize, id: &str) -> Option<Arc<Image>> {
+        let file = self.picture_files.get(&(system, id.to_owned()))?.hero.clone()?;
+        self.load_image_file(file)
+    }
+
+    /// Transparent game title wordmark logo of a version (SteamGridDB Logo), when cached.
+    pub fn logo(&mut self, system: usize, id: &str) -> Option<Arc<Image>> {
+        let file = self.picture_files.get(&(system, id.to_owned()))?.logo.clone()?;
+        self.load_image_file(file)
+    }
+
+    /// Cached 64x36 smooth-blurred ambient backdrop for a version (derived from its Hero banner
+    /// when available, otherwise from its box art). Computed once per cached image file.
+    pub fn hero_blur(&mut self, system: usize, id: &str) -> Option<Arc<Image>> {
+        let files = self.picture_files.get(&(system, id.to_owned()))?;
+        let file = files.hero.clone().or_else(|| files.box_art.clone())?;
+        if let Some(blur) = self.blurs.get(&file) {
+            return Some(blur.clone());
+        }
+        let img = self.load_image_file(file.clone())?;
+        let blurred = Arc::new(img.blur_small(64, 36));
+        if self.blurs.len() >= 24 {
+            self.blurs.clear();
+        }
+        self.blurs.insert(file, blurred.clone());
+        Some(blurred)
+    }
+
     /// Notes that a frame was drawn: the pictures that were not used for longest go first when
     /// there are too many.
     pub fn drawn(&mut self) {
@@ -546,6 +629,7 @@ impl Meta {
             ages.sort();
             for (_, file) in ages.into_iter().take(self.images.len() - IMAGES) {
                 self.images.remove(&file);
+                self.blurs.remove(&file);
             }
         }
     }

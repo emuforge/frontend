@@ -18,6 +18,15 @@ pub const LARGEST: u32 = 4096;
 /// the details panel's card about 400.
 pub const SMALL: u32 = 400;
 
+/// The largest width of a cached widescreen hero banner.
+pub const SMALL_HERO: u32 = 1280;
+
+/// The largest side of a cached transparent title logo.
+pub const SMALL_LOGO: u32 = 640;
+
+/// The largest side of a cached uniform 2:3 grid poster.
+pub const SMALL_GRID: u32 = 480;
+
 /// The quality of the small copies, from 0 to 100.
 pub const QUALITY: u8 = 80;
 
@@ -162,12 +171,26 @@ pub fn encode_webp((rgba, width, height): &Pixels) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// **Makes a picture's small copy** from its bytes, and keeps it in `folder` as `name`.png.
+/// **Makes a picture's small copy** from its bytes, and keeps it in `folder` as `name`.webp.
 ///
 /// # Errors
 /// It cannot be read, or written.
 pub fn keep_small(bytes: &[u8], folder: &Path, name: &str) -> Result<String, String> {
-    let small = shrink(decode(bytes)?, SMALL);
+    keep_sized(bytes, folder, name, SMALL)
+}
+
+/// **Makes a picture's resized copy** capped at `max_side` pixels, and keeps it in `folder` as
+/// `name`.webp (preserving alpha for transparent title logos).
+///
+/// # Errors
+/// It cannot be read, or written.
+pub fn keep_sized(
+    bytes: &[u8],
+    folder: &Path,
+    name: &str,
+    max_side: u32,
+) -> Result<String, String> {
+    let small = shrink(decode(bytes)?, max_side);
     let webp = encode_webp(&small)?;
     std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
     let file = format!("{name}.webp");
