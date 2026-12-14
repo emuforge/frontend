@@ -538,4 +538,32 @@ mod tests {
         named.how = How::Hash;
         assert_eq!(join(&[named]).group.as_deref(), Some("regvault:g"));
     }
+
+    #[test]
+    fn player_artwork_override_and_hide_win_over_providers() {
+        let mut sgdb = record("steamgriddb", How::Name, 1994);
+        sgdb.pictures
+            .push(Picture { kind: Kind::Grid, url: "https://cdn2.steamgriddb.com/g1.png".into() });
+        sgdb.pictures
+            .push(Picture { kind: Kind::Hero, url: "https://cdn2.steamgriddb.com/h1.png".into() });
+        sgdb.pictures
+            .push(Picture { kind: Kind::Logo, url: "https://cdn2.steamgriddb.com/l1.png".into() });
+
+        let mut player = record("player", How::Player, 1994);
+        player
+            .pictures
+            .push(Picture { kind: Kind::Hero, url: "https://cdn2.steamgriddb.com/h2.png".into() });
+        player.pictures.push(Picture { kind: Kind::Logo, url: HIDE_ART_URL.into() });
+
+        let joined = join(&[sgdb, player]);
+        assert_eq!(
+            joined.grid.map(|p| p.url).as_deref(),
+            Some("https://cdn2.steamgriddb.com/g1.png")
+        );
+        assert_eq!(
+            joined.hero.map(|p| p.url).as_deref(),
+            Some("https://cdn2.steamgriddb.com/h2.png")
+        );
+        assert_eq!(joined.logo, None, "HIDE_ART_URL must hide Logo without affecting Hero or Grid");
+    }
 }

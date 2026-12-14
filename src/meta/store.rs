@@ -247,18 +247,15 @@ impl Store {
                 "developer" => record.developer = Some(value),
                 "genre" => record.genres = value.split(',').map(|g| g.trim().to_owned()).collect(),
                 "players" => record.players = value.parse().ok(),
-                "art_grid" => record.pictures.push(super::record::Picture {
-                    kind: super::record::Kind::Grid,
-                    url: value,
-                }),
-                "art_hero" => record.pictures.push(super::record::Picture {
-                    kind: super::record::Kind::Hero,
-                    url: value,
-                }),
-                "art_logo" => record.pictures.push(super::record::Picture {
-                    kind: super::record::Kind::Logo,
-                    url: value,
-                }),
+                "art_grid" => record
+                    .pictures
+                    .push(super::record::Picture { kind: super::record::Kind::Grid, url: value }),
+                "art_hero" => record
+                    .pictures
+                    .push(super::record::Picture { kind: super::record::Kind::Hero, url: value }),
+                "art_logo" => record
+                    .pictures
+                    .push(super::record::Picture { kind: super::record::Kind::Logo, url: value }),
                 _ => {}
             }
         }

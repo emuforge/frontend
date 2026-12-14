@@ -186,10 +186,8 @@ pub fn parse_game_matches(
         if entry.get("verified").and_then(Value::as_bool) == Some(true) {
             score += 8;
         }
-        let year = entry
-            .get("release_date")
-            .and_then(Value::as_i64)
-            .and_then(super::igdb::unix_year);
+        let year =
+            entry.get("release_date").and_then(Value::as_i64).and_then(super::igdb::unix_year);
         if let (Some(want_y), Some(cand_y)) = (target_year, year) {
             let diff = want_y.abs_diff(cand_y);
             if diff == 0 {
@@ -240,11 +238,7 @@ pub fn parse_asset_list(body: &Value, limit: usize) -> Vec<ArtCandidate> {
         let h = item.get("height").and_then(Value::as_u64).unwrap_or(0);
         let style = item.get("style").and_then(Value::as_str).unwrap_or("");
         let label = if w > 0 && h > 0 {
-            if !style.is_empty() {
-                format!("{w}x{h} · {style}")
-            } else {
-                format!("{w}x{h}")
-            }
+            if !style.is_empty() { format!("{w}x{h} · {style}") } else { format!("{w}x{h}") }
         } else if !style.is_empty() {
             style.to_owned()
         } else {
@@ -517,5 +511,41 @@ mod tests {
         );
         assert!(is_cdn_url("https://cdn2.steamgriddb.com/logo/x.png"));
         assert!(!is_cdn_url("https://evil.example/x.png"));
+    }
+
+    #[test]
+    fn parses_multi_game_matches_and_sorted_asset_gallery() {
+        let games_json: Value = serde_json::from_str(
+            r#"{
+                "success": true,
+                "data": [
+                    { "id": 10, "name": "Super Metroid Remake", "release_date": 1609459200, "verified": true },
+                    { "id": 42, "name": "Super Metroid", "release_date": 764035200, "verified": true }
+                ]
+            }"#,
+        )
+        .unwrap();
+        let matches = parse_game_matches(&games_json, "Super Metroid", Some(1994), 5);
+        assert_eq!(matches.len(), 2);
+        assert_eq!(matches[0].id, 42);
+        assert_eq!(matches[0].year, Some(1994));
+
+        let assets_json: Value = serde_json::from_str(
+            r#"{
+                "success": true,
+                "data": [
+                    { "url": "https://cdn2.steamgriddb.com/grid/nsfw.png", "thumb": "https://cdn2.steamgriddb.com/thumb/nsfw.png", "score": 99, "nsfw": true },
+                    { "url": "https://cdn2.steamgriddb.com/grid/a.png", "thumb": "https://cdn2.steamgriddb.com/thumb/a.png", "score": 4, "width": 600, "height": 900, "style": "alternate" },
+                    { "url": "https://cdn2.steamgriddb.com/grid/b.png", "thumb": "https://cdn2.steamgriddb.com/thumb/b.png", "score": 15, "width": 600, "height": 900, "style": "no_logo" }
+                ]
+            }"#,
+        )
+        .unwrap();
+        let gallery = parse_asset_list(&assets_json, 10);
+        assert_eq!(gallery.len(), 2);
+        assert_eq!(gallery[0].url, "https://cdn2.steamgriddb.com/grid/b.png");
+        assert_eq!(gallery[0].thumb_url, "https://cdn2.steamgriddb.com/thumb/b.png");
+        assert_eq!(gallery[0].label, "600x900 · no_logo");
+        assert_eq!(gallery[1].url, "https://cdn2.steamgriddb.com/grid/a.png");
     }
 }

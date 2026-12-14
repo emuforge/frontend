@@ -23,7 +23,7 @@ use crate::home::{FocusZone, Hit, Home, Layout, TabKind, ago, short_system_code}
 use crate::icons::ui;
 
 use crate::meta::Meta;
-use crate::meta_ui::{self, EditHit, QuotaBarHit, ResearchHit};
+use crate::meta_ui::{self, ArtHit, EditHit, QuotaBarHit, ResearchHit};
 use crate::mobile::FrameMetrics;
 
 use super::{
@@ -2366,6 +2366,15 @@ pub fn draw_mobile(home: &mut Home, canvas: &mut Canvas<'_>, fm: FrameMetrics) {
         for (r, h) in rhits {
             home.hits.push((r, Hit::Research(h)));
         }
+    }
+    if let Some(mut modal) = home.art_modal.take() {
+        home.hits.push((full, Hit::Art(ArtHit::Outside)));
+        let mut ahits = Vec::new();
+        meta_ui::draw_art_modal(canvas, &mut home.text, &theme, u, safe, &mut modal, &mut ahits);
+        for (r, h) in ahits {
+            home.hits.push((r, Hit::Art(h)));
+        }
+        home.art_modal = Some(modal);
     }
     if let Some(yes) = home.quit_confirm {
         home.draw_quit_confirm(canvas, full, u, yes);

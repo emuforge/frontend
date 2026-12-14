@@ -44,7 +44,11 @@ games.
   gets in our core (from emuforge's compatibility database), and beside the list its
   description, year, developer, genres, players and its emulator's docs. Each comes from a
   provider, and is kept for good ([below](#what-it-asks-online)). A title for adults has no
-  pictures, from anywhere.
+  pictures, from anywhere. Every game also includes **Edit Metadata...**, **Re-search Metadata...**,
+  and **Change Artwork...** (a multi-provider gallery picker for **Cover / Grid**, **Hero Banner**,
+  and **Title Logo** supporting SteamGridDB multi-option galleries + game-match switching, cached
+  REG-Vault/IGDB/Hub artwork, local image import, and per-slot hide/reset overrides stored safely
+  in `meta_player`).
 - **GPU-accelerated UI & animations with automatic software fallback:** on hardware OpenGL/GLES and Metal GPUs, the frontend renders all four shells directly via `forge-app`'s instanced 2D GPU pipeline and VRAM texture/glyph caches with smooth GPU-only UI animations (focus mini-zooms, Hero backdrop crossfades, eased glides, and modal pop-ins) that drop timers to zero idle CPU as soon as they settle; on GPU-less systems or software renderers (`llvmpipe`/`swrast`), it falls back automatically to the CPU painter (and `softbuffer` when OpenGL is absent) with animations snapped off immediately. Set `EMUFORGE_SOFTWARE_UI=1` or `EMUFORGE_NO_GL=1` to force the software path for testing.
 - **Nothing runs while nothing changes:** the screen is drawn only after a change.
 

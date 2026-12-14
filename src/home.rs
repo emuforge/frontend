@@ -20,10 +20,10 @@ use crate::game_menu::InGame;
 use crate::groups::{self, Group};
 use crate::icons::ui;
 use crate::library::{Entry, Library};
-use crate::meta::{self, How, Meta, ProviderChoice};
+use crate::meta::{self, ArtChoice, ArtSlot, How, Meta, ProviderChoice};
 use crate::meta_ui::{
-    self, ContextAction, ContextHit, ContextMenu, EDIT_FIELDS, EditHit, EditModal, QuotaBarHit,
-    ResearchHit, ResearchModal,
+    self, ArtHit, ArtModal, ContextAction, ContextHit, ContextMenu, EDIT_FIELDS, EditHit,
+    EditModal, QuotaBarHit, ResearchHit, ResearchModal,
 };
 use crate::theme::{DARK, Theme, ThemeSpec};
 
@@ -178,6 +178,7 @@ pub(crate) enum Hit {
     Context(ContextHit),
     Edit(EditHit),
     Research(ResearchHit),
+    Art(ArtHit),
     QuitOutside,
     QuitPanel,
     QuitConfirm(bool),
@@ -298,6 +299,7 @@ pub struct Home {
     pub(crate) context: Option<ContextMenu>,
     pub(crate) edit_modal: Option<EditModal>,
     pub(crate) research_modal: Option<ResearchModal>,
+    pub(crate) art_modal: Option<ArtModal>,
     /// What the bottom bar says for a while, such as why a game did not start.
     pub said: Option<(String, Instant)>,
     /// A game that is being played: nothing else is done in the meantime.
@@ -424,6 +426,7 @@ impl Home {
             context: None,
             edit_modal: None,
             research_modal: None,
+            art_modal: None,
             said: None,
             playing: None,
             game: None,
@@ -484,6 +487,7 @@ impl Home {
             || self.versions.is_some()
             || self.edit_modal.is_some()
             || self.research_modal.is_some()
+            || self.art_modal.is_some()
             || self.start_menu.is_some()
             || self.context.is_some()
             || self.quit_confirm.is_some()
@@ -792,6 +796,104 @@ impl Home {
         }
     }
 
+    fn open_art_modal(&mut self, slot: ArtSlot) {
+        let Some(group) = self.chosen_group().cloned() else { return };
+        let Some(mgame) = self.meta_game_for(&group) else {
+            self.say("Still identifying game; try again in a moment");
+            return;
+        };
+        let name = self.display_name(self.entry(group.chosen()));
+        self.art_modal = Some(ArtModal::new(name, slot));
+        self.context = None;
+        self.edit_modal = None;
+        if let Some(meta) = &mut self.meta {
+            meta.browse_artwork(mgame, slot, None, None);
+        }
+        self.changed = true;
+    }
+
+    fn reload_art_modal(&mut self, slot: ArtSlot, sgdb_id: Option<u64>) {
+        if let Some(modal) = &mut self.art_modal {
+            modal.slot = slot;
+            modal.loading = self.meta.is_some();
+            modal.candidates.clear();
+            modal.chosen = 0;
+            modal.scroll_row = 0;
+            modal.note = None;
+            modal.local_path = None;
+            modal.selected_sgdb_id = sgdb_id;
+        }
+        if let Some(group) = self.chosen_group().cloned()
+            && let Some(mgame) = self.meta_game_for(&group)
+            && let Some(meta) = &mut self.meta
+        {
+            meta.browse_artwork(mgame, slot, sgdb_id, None);
+        }
+        self.changed = true;
+    }
+
+    fn apply_art_choice(&mut self, choice: ArtChoice) {
+        let Some(group) = self.chosen_group().cloned() else { return };
+        let Some(mgame) = self.meta_game_for(&group) else { return };
+        let Some(slot) = self.art_modal.as_ref().map(|m| m.slot) else { return };
+        let sgdb_id = self.art_modal.as_ref().and_then(|m| m.selected_sgdb_id);
+        if let Some(meta) = &mut self.meta {
+            meta.set_player_artwork(mgame.clone(), slot, choice.clone());
+            // Refresh candidate active/override flags right away while keeping the modal open
+            // so players can tweak Cover, Hero, and Logo in one smooth visit!
+            meta.browse_artwork(mgame, slot, sgdb_id, None);
+        }
+        if let Some(modal) = &mut self.art_modal {
+            match &choice {
+                ArtChoice::Url(url) => {
+                    for c in &mut modal.candidates {
+                        c.is_current = c.url == *url;
+                    }
+                    modal.has_player_override = true;
+                    modal.is_hidden = false;
+                }
+                ArtChoice::Hide => {
+                    for c in &mut modal.candidates {
+                        c.is_current = false;
+                    }
+                    modal.has_player_override = true;
+                    modal.is_hidden = true;
+                }
+                ArtChoice::Reset => {
+                    modal.has_player_override = false;
+                    modal.is_hidden = false;
+                }
+                ArtChoice::LocalFile(_) => {
+                    modal.local_path = None;
+                    modal.has_player_override = true;
+                    modal.is_hidden = false;
+                }
+            }
+        }
+        self.changed = true;
+    }
+
+    fn apply_art_local_path(&mut self) {
+        let Some(raw) = self.art_modal.as_ref().and_then(|m| m.local_path.clone()) else { return };
+        let trimmed = raw.trim().trim_matches('"').trim_matches('\'');
+        if trimmed.is_empty() {
+            self.say("Enter or paste a path to a PNG, JPG, or WebP image");
+            return;
+        }
+        let expanded = if let Some(rest) = trimmed.strip_prefix("~/")
+            && let Ok(home) = std::env::var("HOME")
+        {
+            PathBuf::from(home).join(rest)
+        } else {
+            PathBuf::from(trimmed)
+        };
+        if !expanded.is_file() {
+            self.say(format!("Image file not found: {}", expanded.display()));
+            return;
+        }
+        self.apply_art_choice(ArtChoice::LocalFile(expanded));
+    }
+
     fn open_edit_modal(&mut self) {
         let Some(group) = self.chosen_group().cloned() else { return };
         let entry = self.entry(group.chosen()).clone();
@@ -897,6 +999,7 @@ impl Home {
             ContextAction::Play => return self.play_version(None),
             ContextAction::ScrapeTitle => self.scrape_chosen(),
             ContextAction::ResearchTitle => self.open_research_modal(),
+            ContextAction::ChangeArtwork => self.open_art_modal(ArtSlot::Cover),
             ContextAction::EditMetadata => self.open_edit_modal(),
             ContextAction::Versions => self.open_versions(),
             ContextAction::ResetEdits => self.reset_player_edits(),
@@ -1584,6 +1687,15 @@ impl Home {
             for (r, h) in rhits {
                 self.hits.push((r, Hit::Research(h)));
             }
+        }
+        if let Some(mut modal) = self.art_modal.take() {
+            self.hits.push((full, Hit::Art(ArtHit::Outside)));
+            let mut ahits = Vec::new();
+            meta_ui::draw_art_modal(canvas, &mut self.text, theme, u, safe, &mut modal, &mut ahits);
+            for (r, h) in ahits {
+                self.hits.push((r, Hit::Art(h)));
+            }
+            self.art_modal = Some(modal);
         }
         if let Some(yes) = self.quit_confirm {
             self.draw_quit_confirm(canvas, full, u, yes);
@@ -4220,6 +4332,78 @@ impl View for Home {
             return Flow::Stay;
         }
 
+        // 0. Change Artwork picker modal
+        if let Some(modal) = &mut self.art_modal {
+            if modal.local_path.is_some() {
+                match button {
+                    Button::South => {
+                        self.apply_art_local_path();
+                    }
+                    Button::East => {
+                        modal.local_path = None;
+                    }
+                    _ => {}
+                }
+                self.changed = true;
+                return Flow::Stay;
+            }
+            let n = modal.candidates.len();
+            let cols = modal.cols.max(1);
+            match button {
+                Button::L1 => {
+                    let cur = ArtSlot::ALL.iter().position(|s| *s == modal.slot).unwrap_or(0);
+                    let next = ArtSlot::ALL[(cur + ArtSlot::ALL.len() - 1) % ArtSlot::ALL.len()];
+                    let sgdb_id = modal.selected_sgdb_id;
+                    self.reload_art_modal(next, sgdb_id);
+                    return Flow::Stay;
+                }
+                Button::R1 => {
+                    let cur = ArtSlot::ALL.iter().position(|s| *s == modal.slot).unwrap_or(0);
+                    let next = ArtSlot::ALL[(cur + 1) % ArtSlot::ALL.len()];
+                    let sgdb_id = modal.selected_sgdb_id;
+                    self.reload_art_modal(next, sgdb_id);
+                    return Flow::Stay;
+                }
+                Button::West if modal.sgdb_matches.len() > 1 => {
+                    let cur = modal
+                        .selected_sgdb_id
+                        .and_then(|id| modal.sgdb_matches.iter().position(|m| m.id == id))
+                        .unwrap_or(0);
+                    let next_id = modal.sgdb_matches[(cur + 1) % modal.sgdb_matches.len()].id;
+                    let slot = modal.slot;
+                    self.reload_art_modal(slot, Some(next_id));
+                    return Flow::Stay;
+                }
+                Button::Left if n > 0 => {
+                    modal.chosen = (modal.chosen + n - 1) % n;
+                    modal.keep_chosen_visible(2);
+                }
+                Button::Right if n > 0 => {
+                    modal.chosen = (modal.chosen + 1) % n;
+                    modal.keep_chosen_visible(2);
+                }
+                Button::Up if n > 0 => {
+                    modal.chosen = modal.chosen.saturating_sub(cols);
+                    modal.keep_chosen_visible(2);
+                }
+                Button::Down if n > 0 => {
+                    modal.chosen = (modal.chosen + cols).min(n - 1);
+                    modal.keep_chosen_visible(2);
+                }
+                Button::South if n > 0 => {
+                    let url = modal.candidates[modal.chosen].url.clone();
+                    self.apply_art_choice(ArtChoice::Url(url));
+                    return Flow::Stay;
+                }
+                Button::East => {
+                    self.art_modal = None;
+                }
+                _ => {}
+            }
+            self.changed = true;
+            return Flow::Stay;
+        }
+
         // 1. Edit Metadata modal
         if let Some(modal) = &mut self.edit_modal {
             match button {
@@ -4594,8 +4778,76 @@ impl View for Home {
                         }
                     }
                     EditHit::Save => self.save_edit_modal(),
+                    EditHit::ChangeArtwork => self.open_art_modal(ArtSlot::Cover),
                     EditHit::Reset => self.reset_player_edits(),
                     EditHit::Cancel | EditHit::Outside => self.edit_modal = None,
+                }
+                return Flow::Stay;
+            }
+            Hit::Art(ah) => {
+                match ah {
+                    ArtHit::Tab(slot) => {
+                        let sgdb_id = self.art_modal.as_ref().and_then(|m| m.selected_sgdb_id);
+                        self.reload_art_modal(slot, sgdb_id);
+                    }
+                    ArtHit::MatchStep(delta) => {
+                        if let Some(m) = &self.art_modal
+                            && m.sgdb_matches.len() > 1
+                        {
+                            let len = m.sgdb_matches.len() as isize;
+                            let cur = m
+                                .selected_sgdb_id
+                                .and_then(|id| m.sgdb_matches.iter().position(|x| x.id == id))
+                                .unwrap_or(0) as isize;
+                            let next = (cur + delta).rem_euclid(len) as usize;
+                            let next_id = m.sgdb_matches[next].id;
+                            let slot = m.slot;
+                            self.reload_art_modal(slot, Some(next_id));
+                        }
+                    }
+                    ArtHit::Candidate(i) => {
+                        let url = self.art_modal.as_mut().and_then(|m| {
+                            if i < m.candidates.len() {
+                                m.chosen = i;
+                                Some(m.candidates[i].url.clone())
+                            } else {
+                                None
+                            }
+                        });
+                        if let Some(url) = url {
+                            self.apply_art_choice(ArtChoice::Url(url));
+                        }
+                    }
+                    ArtHit::ApplySelected => {
+                        let url = self
+                            .art_modal
+                            .as_ref()
+                            .and_then(|m| m.candidates.get(m.chosen))
+                            .map(|c| c.url.clone());
+                        if let Some(url) = url {
+                            self.apply_art_choice(ArtChoice::Url(url));
+                        }
+                    }
+                    ArtHit::LocalToggle => {
+                        if let Some(m) = &mut self.art_modal {
+                            if m.local_path.is_some() {
+                                m.local_path = None;
+                            } else {
+                                m.local_path = Some(String::new());
+                            }
+                        }
+                    }
+                    ArtHit::LocalInput => {
+                        if let Some(m) = &mut self.art_modal
+                            && m.local_path.is_none()
+                        {
+                            m.local_path = Some(String::new());
+                        }
+                    }
+                    ArtHit::LocalApply => self.apply_art_local_path(),
+                    ArtHit::Hide => self.apply_art_choice(ArtChoice::Hide),
+                    ArtHit::Reset => self.apply_art_choice(ArtChoice::Reset),
+                    ArtHit::Close | ArtHit::Outside => self.art_modal = None,
                 }
                 return Flow::Stay;
             }
@@ -4816,10 +5068,22 @@ impl View for Home {
     fn scroll(&mut self, by: f64) -> Flow {
         let u = self.last_u.max(1.0);
         let elastic = self.is_mobile_mode();
+        if let Some(modal) = &mut self.art_modal {
+            let total_rows = modal.candidates.len().div_ceil(modal.cols.max(1));
+            if by > 0.0 && modal.scroll_row + 1 < total_rows {
+                modal.scroll_row += 1;
+                self.changed = true;
+            } else if by < 0.0 && modal.scroll_row > 0 {
+                modal.scroll_row -= 1;
+                self.changed = true;
+            }
+            return Flow::Stay;
+        }
         if self.info_overlay.is_some()
             && self.versions.is_none()
             && self.edit_modal.is_none()
             && self.research_modal.is_none()
+            && self.art_modal.is_none()
             && self.quit_confirm.is_none()
         {
             if elastic {
@@ -4917,6 +5181,7 @@ impl View for Home {
     fn close(&mut self) -> Flow {
         if self.edit_modal.take().is_some()
             || self.research_modal.take().is_some()
+            || self.art_modal.take().is_some()
             || self.versions.take().is_some()
             || self.info_overlay.take().is_some()
             || self.start_menu.take().is_some()
@@ -4980,6 +5245,22 @@ impl View for Home {
                 }
                 self.changed = true;
             }
+            if let Some(outcome) = meta.take_art_browse()
+                && let Some(modal) = &mut self.art_modal
+                && modal.slot == outcome.slot
+            {
+                modal.apply_outcome(outcome);
+                self.changed = true;
+            }
+            let thumbs = meta.take_art_thumbs();
+            if !thumbs.is_empty()
+                && let Some(modal) = &mut self.art_modal
+            {
+                for (url, img) in thumbs {
+                    modal.thumbs.insert(url, img);
+                }
+                self.changed = true;
+            }
             notice = meta.take_notice();
             if meta.progress().is_some_and(|p| !p.active) {
                 finished_note = meta.progress().and_then(|p| p.note.clone());
@@ -5025,6 +5306,9 @@ impl View for Home {
         if self.edit_modal.is_some() {
             return true;
         }
+        if self.art_modal.as_ref().is_some_and(|m| m.local_path.is_some()) {
+            return true;
+        }
         if self.research_modal.as_ref().is_some_and(|m| m.typing) {
             return true;
         }
@@ -5035,6 +5319,13 @@ impl View for Home {
         if text == "\x15" {
             if let Some(modal) = &mut self.edit_modal {
                 modal.active_mut().clear();
+                self.changed = true;
+                return Flow::Stay;
+            }
+            if let Some(modal) = &mut self.art_modal
+                && let Some(path) = &mut modal.local_path
+            {
+                path.clear();
                 self.changed = true;
                 return Flow::Stay;
             }
@@ -5055,6 +5346,13 @@ impl View for Home {
                 self.changed = true;
                 return Flow::Stay;
             }
+            if let Some(modal) = &mut self.art_modal
+                && let Some(path) = &mut modal.local_path
+            {
+                path.pop();
+                self.changed = true;
+                return Flow::Stay;
+            }
             if let Some(modal) = &mut self.research_modal
                 && modal.typing
             {
@@ -5067,6 +5365,17 @@ impl View for Home {
         }
         if let Some(modal) = &mut self.edit_modal {
             modal.push_str(text);
+            self.changed = true;
+            return Flow::Stay;
+        }
+        if let Some(modal) = &mut self.art_modal
+            && let Some(path) = &mut modal.local_path
+        {
+            for ch in text.chars() {
+                if !ch.is_control() && path.chars().count() < 512 {
+                    path.push(ch);
+                }
+            }
             self.changed = true;
             return Flow::Stay;
         }
@@ -5087,7 +5396,11 @@ impl View for Home {
     }
 
     fn find(&mut self) -> Flow {
-        if self.playing.is_none() && self.edit_modal.is_none() && self.research_modal.is_none() {
+        if self.playing.is_none()
+            && self.edit_modal.is_none()
+            && self.research_modal.is_none()
+            && self.art_modal.is_none()
+        {
             self.open_search(false);
         }
         Flow::Stay
@@ -5609,5 +5922,95 @@ mod tests {
             m_game_bottom <= m_key_y,
             "mobile DECK results ({m_game_bottom}) must not overlap OSK ({m_key_y})"
         );
+    }
+
+    #[test]
+    fn change_artwork_modal_renders_switches_tabs_and_handles_local_input() {
+        let home_dir = tempfile::tempdir().expect("a folder");
+        let nes_dir = home_dir.path().join("nes");
+        std::fs::create_dir_all(&nes_dir).expect("nes dir");
+        nes(&nes_dir, "Super Mario Bros");
+        let library = Library::in_memory(&[(0, nes_dir)]).expect("library");
+        let mut screen = Home::new(library, Vec::new(), false, None);
+        screen
+            .set_theme_spec(ThemeSpec { style: crate::theme::UiStyle::Deck, ..Default::default() });
+
+        let mut modal = ArtModal::new("Super Mario Bros".into(), ArtSlot::Cover);
+        modal.apply_outcome(meta::ArtBrowseOutcome {
+            game_key: (0, "demo".into()),
+            slot: ArtSlot::Cover,
+            sgdb_matches: vec![
+                meta::ArtGameMatch { id: 1, name: "Super Mario Bros.".into(), year: Some(1985) },
+                meta::ArtGameMatch {
+                    id: 2,
+                    name: "Super Mario Bros. Deluxe".into(),
+                    year: Some(1999),
+                },
+            ],
+            selected_sgdb_id: Some(1),
+            candidates: vec![
+                meta::ArtCandidate {
+                    source: "SGDB".into(),
+                    label: "600x900 · alternate".into(),
+                    url: "https://cdn2.steamgriddb.com/grid/1.png".into(),
+                    thumb_url: "https://cdn2.steamgriddb.com/thumb/1.png".into(),
+                    is_current: true,
+                },
+                meta::ArtCandidate {
+                    source: "REG-Vault".into(),
+                    label: "Box Art".into(),
+                    url: "https://regvault.org/box/1.png".into(),
+                    thumb_url: "https://regvault.org/box/1.png".into(),
+                    is_current: false,
+                },
+            ],
+            has_player_override: true,
+            is_hidden: false,
+            note: None,
+        });
+        screen.art_modal = Some(modal);
+
+        // Render on Desktop and verify tabs, match switcher, candidates, and footer actions.
+        let mut pixels = vec![0u8; 1280 * 764 * 4];
+        screen.draw(&mut pixels, (1280, 764));
+        for slot in ArtSlot::ALL {
+            assert!(screen.hits.iter().any(|(_, h)| *h == Hit::Art(ArtHit::Tab(slot))));
+        }
+        assert!(screen.hits.iter().any(|(_, h)| *h == Hit::Art(ArtHit::MatchStep(1))));
+        assert!(screen.hits.iter().any(|(_, h)| *h == Hit::Art(ArtHit::Candidate(0))));
+        assert!(screen.hits.iter().any(|(_, h)| *h == Hit::Art(ArtHit::Candidate(1))));
+        assert!(screen.hits.iter().any(|(_, h)| *h == Hit::Art(ArtHit::Hide)));
+        assert!(screen.hits.iter().any(|(_, h)| *h == Hit::Art(ArtHit::Reset)));
+
+        // Controller R1 switches from Cover -> Hero, L1 back to Cover, East closes.
+        screen.press(Button::R1);
+        assert_eq!(screen.art_modal.as_ref().unwrap().slot, ArtSlot::Hero);
+        screen.press(Button::L1);
+        assert_eq!(screen.art_modal.as_ref().unwrap().slot, ArtSlot::Cover);
+
+        // Toggle local image input and type a path.
+        let local_btn = screen
+            .hits
+            .iter()
+            .rev()
+            .find(|(_, h)| *h == Hit::Art(ArtHit::LocalToggle))
+            .map(|(r, _)| (f64::from(r.x + r.w * 0.5), f64::from(r.y + r.h * 0.5)))
+            .expect("Local Image button rendered");
+        screen.point(local_btn, Point::Click);
+        assert!(screen.typing());
+        screen.text("/tmp/art.png");
+        assert_eq!(screen.art_modal.as_ref().unwrap().local_path.as_deref(), Some("/tmp/art.png"));
+        screen.press(Button::East); // closes local path input first
+        assert!(screen.art_modal.as_ref().unwrap().local_path.is_none());
+
+        // Render on Mobile Portrait (390x844) cleanly.
+        screen.mobile_mode = true;
+        let mut mpix = vec![0u8; 390 * 844 * 4];
+        screen.draw(&mut mpix, (390, 844));
+        assert!(screen.hits.iter().any(|(_, h)| *h == Hit::Art(ArtHit::Close)));
+
+        // East closes the modal cleanly.
+        screen.press(Button::East);
+        assert!(screen.art_modal.is_none());
     }
 }

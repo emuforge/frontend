@@ -42,12 +42,7 @@ pub(super) enum Job {
     /// Clear manual `meta_player` edits for a game and refresh facts immediately.
     ResetPlayerEdit { game: Game },
     /// Collect cached + SteamGridDB artwork candidates for one slot and stream thumbnails.
-    BrowseArtwork {
-        game: Game,
-        slot: ArtSlot,
-        sgdb_id: Option<u64>,
-        query: Option<String>,
-    },
+    BrowseArtwork { game: Game, slot: ArtSlot, sgdb_id: Option<u64>, query: Option<String> },
     /// Persist one artwork slot override (`Url`, `LocalFile`, `Hide`, or `Reset`) and refresh.
     SetPlayerArtwork { game: Game, slot: ArtSlot, choice: ArtChoice },
     /// Live-test IGDB Twitch OAuth2 credentials and persist token on success.
@@ -369,10 +364,7 @@ fn run(store: &Store, jobs: &Receiver<Job>, send: &Sender<Back>, shared: &Shared
                                                     Some(&val),
                                                 );
                                             }
-                                            Some(format!(
-                                                "Applied local {} image",
-                                                slot.label()
-                                            ))
+                                            Some(format!("Applied local {} image", slot.label()))
                                         }
                                         Err(e) => Some(format!("Could not read image: {e}")),
                                     }
@@ -942,11 +934,7 @@ fn browse_artwork_candidates(
 
     let facts = record::join(&records);
     let active_url: Option<String> = match slot {
-        ArtSlot::Cover => facts
-            .grid
-            .as_ref()
-            .or(facts.picture.as_ref())
-            .map(|p| p.url.clone()),
+        ArtSlot::Cover => facts.grid.as_ref().or(facts.picture.as_ref()).map(|p| p.url.clone()),
         ArtSlot::Hero => facts.hero.as_ref().map(|p| p.url.clone()),
         ArtSlot::Logo => facts.logo.as_ref().map(|p| p.url.clone()),
     };
@@ -1038,13 +1026,8 @@ fn browse_artwork_candidates(
             .or_else(|| facts.title.as_ref().map(|t| t.value.clone()))
             .unwrap_or_else(|| first.name.clone());
         let year = facts.year.as_ref().map(|y| y.value);
-        match steamgriddb::search_games(
-            &query_title,
-            year,
-            &creds.steamgriddb_api_key,
-            net,
-            store,
-        ) {
+        match steamgriddb::search_games(&query_title, year, &creds.steamgriddb_api_key, net, store)
+        {
             Ok(matches) => {
                 sgdb_matches = matches;
                 if selected_sgdb_id.is_none() {
@@ -1052,10 +1035,8 @@ fn browse_artwork_candidates(
                 } else if let Some(sel) = selected_sgdb_id
                     && !sgdb_matches.iter().any(|m| m.id == sel)
                 {
-                    sgdb_matches.insert(
-                        0,
-                        ArtGameMatch { id: sel, name: query_title.clone(), year },
-                    );
+                    sgdb_matches
+                        .insert(0, ArtGameMatch { id: sel, name: query_title.clone(), year });
                 }
             }
             Err(e) => {
@@ -1082,7 +1063,8 @@ fn browse_artwork_candidates(
                 .into(),
         );
     } else {
-        note = Some("Showing cached provider art (add a SteamGridDB key in Settings for more)".into());
+        note =
+            Some("Showing cached provider art (add a SteamGridDB key in Settings for more)".into());
     }
 
     ArtBrowseOutcome {

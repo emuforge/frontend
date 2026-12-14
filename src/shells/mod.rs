@@ -340,6 +340,14 @@ fn draw_overlays(home: &mut Home, canvas: &mut Canvas<'_>, overlay: Rect, u: f32
             home.hits.push((r, Hit::Research(h)));
         }
     }
+    if let Some(mut modal) = home.art_modal.take() {
+        let mut ahits = Vec::new();
+        meta_ui::draw_art_modal(canvas, &mut home.text, &theme, u, overlay, &mut modal, &mut ahits);
+        for (r, h) in ahits {
+            home.hits.push((r, Hit::Art(h)));
+        }
+        home.art_modal = Some(modal);
+    }
     if let Some((said, _)) = &home.said {
         let c = home.theme.colours;
         let max_w = (size.0 * 0.62).clamp(240.0 * u, 620.0 * u);
