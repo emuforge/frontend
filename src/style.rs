@@ -15,6 +15,10 @@ pub fn is_light(bg: Rgba) -> bool {
 
 /// Draws the full-window canvas background for the active [`UiStyle`], optionally washed with the
 /// highlighted game's cached blurred Hero/cover art when `theme.ambient_hero` is enabled.
+///
+/// Low-frequency layers (blurred Hero wash, vertical fades, and atmospheric radial glows) are
+/// composited once onto a tiny `96x54` L1-resident RGBA buffer (~20 KB) and upscaled in a single
+/// write-only opaque pass, avoiding 4-5 redundant full-window CPU alpha-blend passes per frame.
 pub fn draw_backdrop(
     canvas: &mut Canvas<'_>,
     area: Rect,
@@ -25,91 +29,80 @@ pub fn draw_backdrop(
 ) {
     let c = &theme.colours;
     let light = is_light(c.background);
-    canvas.clear(c.background);
+    let has_blur = theme.ambient_hero && focused_blur.is_some();
 
-    // 1. Optional hybrid ambient Hero / cover wash derived from the currently highlighted game.
-    if theme.ambient_hero
-        && let Some(blur) = focused_blur
-    {
+    // Fast path for flat non-glow backdrops (FORGE-01 / KART without ambient hero): single fill!
+    if !has_blur && matches!(theme.style, UiStyle::Forge01) {
+        canvas.clear(c.background);
+    } else {
+        const BW: u32 = 96;
+        const BH: u32 = 54;
+        let mut small = [0u8; (BW * BH * 4) as usize];
+        let mut sc = Canvas::new(&mut small, (BW, BH));
+        let sr = Rect::new(0.0, 0.0, BW as f32, BH as f32);
+        sc.clear(c.background);
+
+        if let Some(blur) = focused_blur.filter(|_| theme.ambient_hero) {
+            let (h_frac, alpha, top_a, bot_a) = match theme.style {
+                UiStyle::Deck => {
+                    (0.78, if light { 0.22 } else { 0.44 }, if light { 110 } else { 85 }, 248)
+                }
+                UiStyle::Kart => {
+                    (0.46, if light { 0.14 } else { 0.24 }, if light { 150 } else { 135 }, 255)
+                }
+                UiStyle::Folio => {
+                    (0.56, if light { 0.12 } else { 0.24 }, if light { 165 } else { 130 }, 255)
+                }
+                UiStyle::Forge01 => {
+                    (0.50, if light { 0.12 } else { 0.20 }, if light { 170 } else { 150 }, 255)
+                }
+            };
+            let wash = Rect::new(0.0, 0.0, sr.w, sr.h * h_frac);
+            sc.image_cover(wash, blur, alpha);
+            sc.fade_v(wash, c.background, false);
+            sc.fill_grad_v(wash, c.background.alpha(top_a), c.background.alpha(bot_a));
+        }
+
         match theme.style {
             UiStyle::Deck => {
-                let wash = Rect::new(area.x, area.y, area.w, (area.h * 0.78).max(260.0 * u));
-                canvas.image_cover(wash, blur, if light { 0.22 } else { 0.44 });
-                canvas.fade_v(wash, c.background, false);
-                canvas.fill_grad_v(
-                    wash,
-                    c.background.alpha(if light { 110 } else { 85 }),
-                    c.background.alpha(248),
+                let glow_r = sr.w.max(sr.h) * 0.52;
+                sc.radial_glow(
+                    (sr.w * 0.22, sr.h * 0.12),
+                    glow_r,
+                    system_col.alpha(if light { 26 } else { 42 }),
+                );
+                sc.radial_glow(
+                    (sr.w * 0.85, sr.h * 0.25),
+                    glow_r * 0.72,
+                    c.accent.alpha(if light { 20 } else { 28 }),
                 );
             }
             UiStyle::Kart => {
-                let wash = Rect::new(area.x, area.y, area.w, (area.h * 0.46).max(200.0 * u));
-                canvas.image_cover(wash, blur, if light { 0.14 } else { 0.24 });
-                canvas.fade_v(wash, c.background, false);
-                canvas.fill_grad_v(
-                    wash,
-                    c.background.alpha(if light { 150 } else { 135 }),
-                    c.background,
+                sc.fill_grad_v(
+                    Rect::new(0.0, 0.0, sr.w, sr.h * 0.18),
+                    system_col.alpha(if light { 14 } else { 20 }),
+                    system_col.alpha(0),
                 );
             }
             UiStyle::Folio => {
-                let wash = Rect::new(area.x, area.y, area.w, (area.h * 0.56).max(220.0 * u));
-                canvas.image_cover(wash, blur, if light { 0.12 } else { 0.24 });
-                canvas.fade_v(wash, c.background, false);
-                canvas.fill_grad_v(
-                    wash,
-                    c.background.alpha(if light { 165 } else { 130 }),
-                    c.background,
+                let glow_r = sr.w.max(sr.h) * 0.48;
+                sc.radial_glow(
+                    (sr.w * 0.70, sr.h * 0.14),
+                    glow_r,
+                    c.accent.alpha(if light { 18 } else { 22 }),
                 );
             }
-            UiStyle::Forge01 => {
-                let wash = Rect::new(area.x, area.y, area.w, (area.h * 0.50).max(200.0 * u));
-                canvas.image_cover(wash, blur, if light { 0.12 } else { 0.20 });
-                canvas.fade_v(wash, c.background, false);
-                canvas.fill_grad_v(
-                    wash,
-                    c.background.alpha(if light { 170 } else { 150 }),
-                    c.background,
-                );
-            }
+            UiStyle::Forge01 => {}
         }
+        canvas.image_opaque_upscale(area, &small, BW, BH);
     }
 
-    // 2. Signature per-style atmospheric lighting & surface texture (present even with no art!).
+    // Crisp native-resolution overlays (1px dot matrix / 2px top voltage bar).
     match theme.style {
-        UiStyle::Deck => {
-            let glow_r = area.w.max(area.h) * 0.52;
-            canvas.radial_glow(
-                (area.x + area.w * 0.22, area.y + area.h * 0.12),
-                glow_r,
-                system_col.alpha(if light { 26 } else { 42 }),
-            );
-            canvas.radial_glow(
-                (area.x + area.w * 0.85, area.y + area.h * 0.25),
-                glow_r * 0.72,
-                c.accent.alpha(if light { 20 } else { 28 }),
-            );
-        }
         UiStyle::Kart => {
-            // Precision Japanese AV hardware top LED strip & subtle top-shelf sheen.
-            canvas.fill_grad_v(
-                Rect::new(area.x, area.y, area.w, 120.0 * u),
-                system_col.alpha(if light { 14 } else { 20 }),
-                system_col.alpha(0),
-            );
             canvas.fill(Rect::new(area.x, area.y, area.w, (2.0 * u).max(2.0)), c.accent);
         }
-        UiStyle::Folio => {
-            // Quiet museum gallery spotlight glow.
-            let glow_r = area.w.max(area.h) * 0.48;
-            canvas.radial_glow(
-                (area.x + area.w * 0.70, area.y + area.h * 0.14),
-                glow_r,
-                c.accent.alpha(if light { 18 } else { 22 }),
-            );
-        }
         UiStyle::Forge01 => {
-            // Architectural technical dot-matrix surface + top voltage accent strip.
             canvas.dot_grid(
                 area,
                 (18.0 * u).max(12.0),
@@ -117,6 +110,7 @@ pub fn draw_backdrop(
             );
             canvas.fill(Rect::new(area.x, area.y, area.w, (2.0 * u).max(2.0)), c.accent);
         }
+        UiStyle::Deck | UiStyle::Folio => {}
     }
 }
 

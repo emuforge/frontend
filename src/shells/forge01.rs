@@ -853,15 +853,5 @@ fn draw_telemetry_footer(home: &mut Home, canvas: &mut Canvas<'_>, bar: Rect, u:
                 + 14.0 * u;
         }
     }
-    let status = "CPU 0.0% IDLE  ·  ZERO-POLL DRAW.RS";
-    let sw = home.text.width(status, 10.0 * u, Face::Mono);
-    canvas.circle((bar.w - sw - 26.0 * u, cy), 3.2 * u, Rgba::hex(0x22c55e));
-    home.text.draw(
-        canvas,
-        (bar.w - sw - 16.0 * u, cy + 3.8 * u),
-        status,
-        10.0 * u,
-        Face::Mono,
-        c.dim,
-    );
+    // Right side kept clean; active toasts render in the left bar and shells::draw_overlays.
 }

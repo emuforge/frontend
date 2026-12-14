@@ -859,14 +859,5 @@ fn draw_hardware_footer(home: &mut Home, canvas: &mut Canvas<'_>, bar: Rect, u: 
                 + 16.0 * u;
         }
     }
-    let status = "ZERO-CPU IDLE // READY";
-    let sw = home.text.width(status, 10.5 * u, Face::Mono);
-    home.text.draw(
-        canvas,
-        (bar.w - sw - 16.0 * u, cy + 4.0 * u),
-        status,
-        10.5 * u,
-        Face::Mono,
-        c.dim,
-    );
+    // Right side kept clean; active toasts render via shells::draw_overlays.
 }

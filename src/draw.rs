@@ -3,8 +3,8 @@
 //! something changed, so this costs nothing while the player looks.
 
 use std::collections::HashMap;
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use ab_glyph::{Font, FontRef, GlyphId, PxScale, ScaleFont};
@@ -861,12 +861,18 @@ impl<'a> Canvas<'a> {
     }
 }
 
+/// Maximum pixel count eligible for the per-image 1-slot scaled surface cache (~4 MB RGBA).
+const SCALED_CACHE_MAX_PIXELS: usize = 1_048_576;
+
 /// A picture, with smaller copies of it made once, so that it is drawn small without flicker.
 pub struct Image {
     /// Its sizes, each half of the one before, down to a few pixels: width, height and RGBA.
     levels: Vec<(u32, u32, Vec<u8>)>,
     /// True when every pixel has alpha 255 (enables zero-blend fast path for cover art).
     opaque: bool,
+    /// One-slot cache of the last bilinearly scaled `(width, height, rgba)` copy so repeated
+    /// frames at the same layout size blit via `copy_from_slice` instead of resampling per pixel.
+    scaled: Mutex<Option<(u32, u32, Vec<u8>)>>,
 }
 
 impl Image {
@@ -893,7 +899,7 @@ impl Image {
             }
             levels.push((nw, nh, half));
         }
-        Self { levels, opaque }
+        Self { levels, opaque, scaled: Mutex::new(None) }
     }
 
     /// A PNG's picture.
@@ -978,26 +984,111 @@ impl Image {
                 }
             }
         }
-        Self { levels: vec![(tw, th, buf)], opaque: true }
+        Self { levels: vec![(tw, th, buf)], opaque: true, scaled: Mutex::new(None) }
+    }
+
+    /// Runs `f` with a bilinearly scaled RGBA buffer of exact size `(tw, th)`, reusing a 1-slot
+    /// cache so repeated draws at the same display size avoid resampling every pixel.
+    fn with_scaled<R>(&self, tw: u32, th: u32, f: impl FnOnce(&[u8]) -> R) -> R {
+        if let Some((_, _, pixels)) = self.levels.iter().find(|(w, h, _)| *w == tw && *h == th) {
+            return f(pixels);
+        }
+        let mut guard = self.scaled.lock().unwrap_or_else(PoisonError::into_inner);
+        let hit = guard.as_ref().is_some_and(|(cw, ch, _)| *cw == tw && *ch == th);
+        if !hit {
+            let (sw, sh, src) = self
+                .levels
+                .iter()
+                .rev()
+                .find(|(w, h, _)| *w >= tw && *h >= th)
+                .unwrap_or(&self.levels[0]);
+            let (sw, sh) = ((*sw as i32).max(1), (*sh as i32).max(1));
+            let tw_u = tw as usize;
+            let th_u = th as usize;
+            let mut x_table = Vec::with_capacity(tw_u);
+            let inv_w = (sw as f32) / (tw as f32);
+            let inv_h = (sh as f32) / (th as f32);
+            let max_sx = (sw - 1) as f32;
+            let max_sy = (sh - 1) as f32;
+            for x in 0..tw_u {
+                let sx = ((x as f32 + 0.5) * inv_w - 0.5).clamp(0.0, max_sx);
+                let ix = sx as i32;
+                let fx = (((sx - ix as f32) * 256.0 + 0.5) as u32).min(256);
+                let jx = (ix + 1).min(sw - 1);
+                x_table.push(((ix as usize) * 4, (jx as usize) * 4, fx));
+            }
+            let src_stride = (sw as usize) * 4;
+            let mut out = vec![0u8; tw_u * th_u * 4];
+            for y in 0..th_u {
+                let sy = ((y as f32 + 0.5) * inv_h - 0.5).clamp(0.0, max_sy);
+                let iy = sy as i32;
+                let fy = (((sy - iy as f32) * 256.0 + 0.5) as u32).min(256);
+                let jy = (iy + 1).min(sh - 1);
+                let inv_fy = 256 - fy;
+                let row0 = &src[iy as usize * src_stride..(iy as usize + 1) * src_stride];
+                let row1 = &src[jy as usize * src_stride..(jy as usize + 1) * src_stride];
+                let dst_row = &mut out[y * tw_u * 4..(y + 1) * tw_u * 4];
+                if self.opaque {
+                    for (dst, &(ix4, jx4, fx)) in
+                        dst_row.as_chunks_mut::<4>().0.iter_mut().zip(&x_table)
+                    {
+                        let inv_fx = 256 - fx;
+                        let w00 = inv_fx * inv_fy;
+                        let w10 = fx * inv_fy;
+                        let w01 = inv_fx * fy;
+                        let w11 = fx * fy;
+                        dst[0] = ((u32::from(row0[ix4]) * w00
+                            + u32::from(row0[jx4]) * w10
+                            + u32::from(row1[ix4]) * w01
+                            + u32::from(row1[jx4]) * w11
+                            + 32768)
+                            >> 16) as u8;
+                        dst[1] = ((u32::from(row0[ix4 + 1]) * w00
+                            + u32::from(row0[jx4 + 1]) * w10
+                            + u32::from(row1[ix4 + 1]) * w01
+                            + u32::from(row1[jx4 + 1]) * w11
+                            + 32768)
+                            >> 16) as u8;
+                        dst[2] = ((u32::from(row0[ix4 + 2]) * w00
+                            + u32::from(row0[jx4 + 2]) * w10
+                            + u32::from(row1[ix4 + 2]) * w01
+                            + u32::from(row1[jx4 + 2]) * w11
+                            + 32768)
+                            >> 16) as u8;
+                        dst[3] = 255;
+                    }
+                } else {
+                    for (dst, &(ix4, jx4, fx)) in
+                        dst_row.as_chunks_mut::<4>().0.iter_mut().zip(&x_table)
+                    {
+                        let inv_fx = 256 - fx;
+                        let w00 = inv_fx * inv_fy;
+                        let w10 = fx * inv_fy;
+                        let w01 = inv_fx * fy;
+                        let w11 = fx * fy;
+                        for c in 0..4 {
+                            dst[c] = ((u32::from(row0[ix4 + c]) * w00
+                                + u32::from(row0[jx4 + c]) * w10
+                                + u32::from(row1[ix4 + c]) * w01
+                                + u32::from(row1[jx4 + c]) * w11
+                                + 32768)
+                                >> 16) as u8;
+                        }
+                    }
+                }
+            }
+            *guard = Some((tw, th, out));
+        }
+        let (_, _, ref buf) = *guard.as_ref().unwrap();
+        f(buf)
     }
 }
 
 impl Canvas<'_> {
-    /// Draws a picture over `rect`, smoothly, and as opaque as `alpha` (0 to 1) says.
-    pub fn image(&mut self, rect: Rect, image: &Image, alpha: f32) {
-        let alpha_u32 = (alpha.clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
-        if alpha_u32 == 0 || rect.w <= 0.0 || rect.h <= 0.0 {
-            return;
-        }
-        // The smallest copy that is still as large as the place.
-        let (w, h, pixels) = image
-            .levels
-            .iter()
-            .rev()
-            .find(|(w, h, _)| *w as f32 >= rect.w && *h as f32 >= rect.h)
-            .unwrap_or(&image.levels[0]);
-        let (w, h) = (*w as i32, *h as i32);
-        if w <= 0 || h <= 0 {
+    /// Blits a tiny opaque RGBA buffer (e.g. a pre-baked `96x54` backdrop) across `rect` in a
+    /// single write-only bilinear pass with zero alpha blending.
+    pub fn image_opaque_upscale(&mut self, rect: Rect, rgba: &[u8], src_w: u32, src_h: u32) {
+        if src_w == 0 || src_h == 0 || rect.w <= 0.0 || rect.h <= 0.0 {
             return;
         }
         let (cx0, cy0, cx1, cy1) = self.clip;
@@ -1006,6 +1097,145 @@ impl Canvas<'_> {
         let x1 = ((rect.x + rect.w).ceil() as i32).min(cx1);
         let y1 = ((rect.y + rect.h).ceil() as i32).min(cy1);
         if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        let (w, h) = (src_w as i32, src_h as i32);
+        let span = (x1 - x0) as usize;
+        let mut x_table = Vec::with_capacity(span);
+        let inv_w = (w as f32) / rect.w;
+        let inv_h = (h as f32) / rect.h;
+        let max_sx = (w - 1) as f32;
+        let max_sy = (h - 1) as f32;
+        for i in 0..span {
+            let x = x0 + i as i32;
+            let sx = ((x as f32 + 0.5 - rect.x) * inv_w - 0.5).clamp(0.0, max_sx);
+            let ix = sx as i32;
+            let fx = (((sx - ix as f32) * 256.0 + 0.5) as u32).min(256);
+            let jx = (ix + 1).min(w - 1);
+            x_table.push(((ix as usize) * 4, (jx as usize) * 4, fx));
+        }
+        let src_stride = (w as usize) * 4;
+        let dst_stride = (self.width as usize) * 4;
+        // Separable bilinear: vertically interpolate the tiny source row once per scanline, then
+        // run a 2-tap horizontal lerp across the destination scanline (half the inner-loop math).
+        let mut vrow = vec![[0u8; 3]; w as usize];
+        for y in y0..y1 {
+            let sy = ((y as f32 + 0.5 - rect.y) * inv_h - 0.5).clamp(0.0, max_sy);
+            let iy = sy as i32;
+            let fy = (((sy - iy as f32) * 256.0 + 0.5) as u32).min(256);
+            let jy = (iy + 1).min(h - 1);
+            let inv_fy = 256 - fy;
+            let row0 = &rgba[iy as usize * src_stride..(iy as usize + 1) * src_stride];
+            let row1 = &rgba[jy as usize * src_stride..(jy as usize + 1) * src_stride];
+            for (sx, out) in vrow.iter_mut().enumerate() {
+                let s4 = sx * 4;
+                out[0] =
+                    ((u32::from(row0[s4]) * inv_fy + u32::from(row1[s4]) * fy + 128) >> 8) as u8;
+                out[1] = ((u32::from(row0[s4 + 1]) * inv_fy + u32::from(row1[s4 + 1]) * fy + 128)
+                    >> 8) as u8;
+                out[2] = ((u32::from(row0[s4 + 2]) * inv_fy + u32::from(row1[s4 + 2]) * fy + 128)
+                    >> 8) as u8;
+            }
+            let dst_start = y as usize * dst_stride + (x0 as usize) * 4;
+            let dst_slice = &mut self.pixels[dst_start..dst_start + span * 4];
+            for (dst, &(ix4, jx4, fx)) in dst_slice.as_chunks_mut::<4>().0.iter_mut().zip(&x_table)
+            {
+                let a = vrow[ix4 >> 2];
+                let b = vrow[jx4 >> 2];
+                let inv_fx = 256 - fx;
+                dst[0] = ((u32::from(a[0]) * inv_fx + u32::from(b[0]) * fx + 128) >> 8) as u8;
+                dst[1] = ((u32::from(a[1]) * inv_fx + u32::from(b[1]) * fx + 128) >> 8) as u8;
+                dst[2] = ((u32::from(a[2]) * inv_fx + u32::from(b[2]) * fx + 128) >> 8) as u8;
+                dst[3] = 255;
+            }
+        }
+    }
+
+    /// Draws a picture over `rect`, smoothly, and as opaque as `alpha` (0 to 1) says.
+    pub fn image(&mut self, rect: Rect, image: &Image, alpha: f32) {
+        let alpha_u32 = (alpha.clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
+        if alpha_u32 == 0 || rect.w <= 0.0 || rect.h <= 0.0 {
+            return;
+        }
+        let (cx0, cy0, cx1, cy1) = self.clip;
+        let x0 = (rect.x.floor() as i32).max(cx0);
+        let y0 = (rect.y.floor() as i32).max(cy0);
+        let x1 = ((rect.x + rect.w).ceil() as i32).min(cx1);
+        let y1 = ((rect.y + rect.h).ceil() as i32).min(cy1);
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        let dw = rect.w.round().max(1.0) as u32;
+        let dh = rect.h.round().max(1.0) as u32;
+        let dst_stride = (self.width as usize) * 4;
+        if (dw as usize).saturating_mul(dh as usize) <= SCALED_CACHE_MAX_PIXELS {
+            let rx0 = rect.x.floor() as i32;
+            let ry0 = rect.y.floor() as i32;
+            let dw_i = dw as i32;
+            let dh_i = dh as i32;
+            let src_stride = (dw as usize) * 4;
+            let fast_opaque = image.opaque && alpha_u32 >= 255;
+            image.with_scaled(dw, dh, |scaled| {
+                let bx0 = x0.max(rx0);
+                let bx1 = x1.min(rx0 + dw_i);
+                if bx0 >= bx1 {
+                    return;
+                }
+                let sx_off = ((bx0 - rx0) as usize) * 4;
+                let copy_len = ((bx1 - bx0) as usize) * 4;
+                for y in y0..y1 {
+                    let sy = (y - ry0).clamp(0, dh_i - 1) as usize;
+                    let src_row =
+                        &scaled[sy * src_stride + sx_off..sy * src_stride + sx_off + copy_len];
+                    let dst_off = y as usize * dst_stride + (bx0 as usize) * 4;
+                    if fast_opaque {
+                        self.pixels[dst_off..dst_off + copy_len].copy_from_slice(src_row);
+                    } else if image.opaque {
+                        let inv = 255 - alpha_u32;
+                        let dst_chunks =
+                            self.pixels[dst_off..dst_off + copy_len].as_chunks_mut::<4>().0;
+                        let src_chunks = src_row.as_chunks::<4>().0;
+                        for (dst, src) in dst_chunks.iter_mut().zip(src_chunks) {
+                            dst[0] =
+                                div255(u32::from(dst[0]) * inv + u32::from(src[0]) * alpha_u32);
+                            dst[1] =
+                                div255(u32::from(dst[1]) * inv + u32::from(src[1]) * alpha_u32);
+                            dst[2] =
+                                div255(u32::from(dst[2]) * inv + u32::from(src[2]) * alpha_u32);
+                            dst[3] = 255;
+                        }
+                    } else {
+                        let src_chunks = src_row.as_chunks::<4>().0;
+                        for (i, src) in src_chunks.iter().enumerate() {
+                            let sa = u32::from(src[3]);
+                            let a = if alpha_u32 >= 255 {
+                                sa
+                            } else {
+                                u32::from(div255(sa * alpha_u32))
+                            };
+                            if a > 0 {
+                                self.blend_alpha_unchecked(
+                                    bx0 + i as i32,
+                                    y,
+                                    Rgba(src[0], src[1], src[2], 255),
+                                    a,
+                                );
+                            }
+                        }
+                    }
+                }
+            });
+            return;
+        }
+        // Fallback for >1MP uncached images: precomputed x_table bilinear pass.
+        let (w, h, pixels) = image
+            .levels
+            .iter()
+            .rev()
+            .find(|(w, h, _)| *w as f32 >= rect.w && *h as f32 >= rect.h)
+            .unwrap_or(&image.levels[0]);
+        let (w, h) = (*w as i32, *h as i32);
+        if w <= 0 || h <= 0 {
             return;
         }
         // Precompute horizontal bilinear coordinates once for all rows (fixed-point 0..=256).
@@ -1195,16 +1425,6 @@ impl Canvas<'_> {
         } else {
             rect
         };
-        let (w, h, pixels) = image
-            .levels
-            .iter()
-            .rev()
-            .find(|(w, h, _)| *w as f32 >= draw_rect.w && *h as f32 >= draw_rect.h)
-            .unwrap_or(&image.levels[0]);
-        let (w, h) = (*w as i32, *h as i32);
-        if w <= 0 || h <= 0 {
-            return;
-        }
         let (cx0, cy0, cx1, cy1) = self.clip;
         let x0 = (rect.x.floor() as i32).max(cx0);
         let y0 = (rect.y.floor() as i32).max(cy0);
@@ -1219,13 +1439,109 @@ impl Canvas<'_> {
         let bot_r = rect.y + rect.h - radius;
         let r_outer = radius + 0.5;
         let r_outer_sq = r_outer * r_outer;
-        let src_stride = (w as usize) * 4;
         let dst_stride = (self.width as usize) * 4;
+        let fast_opaque = image.opaque && alpha_u32 == 255;
+
+        // Fast cached 1:1 path for cards/thumbnails/heroes (<= 1MP): zero per-frame bilinear math!
+        let dw = draw_rect.w.round().max(1.0) as u32;
+        let dh = draw_rect.h.round().max(1.0) as u32;
+        if (dw as usize).saturating_mul(dh as usize) <= SCALED_CACHE_MAX_PIXELS {
+            let rx0 = draw_rect.x.floor() as i32;
+            let ry0 = draw_rect.y.floor() as i32;
+            let dw_i = dw as i32;
+            let dh_i = dh as i32;
+            let src_stride = (dw as usize) * 4;
+            let mid_x0 = (left_r.ceil() as i32).clamp(x0, x1);
+            let mid_x1 = (right_r.floor() as i32).clamp(mid_x0, x1);
+            image.with_scaled(dw, dh, |scaled| {
+                for y in y0..y1 {
+                    let py = y as f32 + 0.5;
+                    let sy = (y - ry0).clamp(0, dh_i - 1) as usize;
+                    let src_row = &scaled[sy * src_stride..(sy + 1) * src_stride];
+                    let dy = (top_r - py).max(py - bot_r).max(0.0);
+                    if fast_opaque && dy == 0.0 {
+                        let bx0 = x0.max(rx0);
+                        let bx1 = x1.min(rx0 + dw_i);
+                        if bx0 < bx1 {
+                            let sx_off = ((bx0 - rx0) as usize) * 4;
+                            let len = ((bx1 - bx0) as usize) * 4;
+                            let dst_off = y as usize * dst_stride + (bx0 as usize) * 4;
+                            self.pixels[dst_off..dst_off + len]
+                                .copy_from_slice(&src_row[sx_off..sx_off + len]);
+                        }
+                        continue;
+                    }
+                    if fast_opaque && mid_x0 < mid_x1 {
+                        let bx0 = mid_x0.max(rx0);
+                        let bx1 = mid_x1.min(rx0 + dw_i);
+                        if bx0 < bx1 {
+                            let sx_off = ((bx0 - rx0) as usize) * 4;
+                            let len = ((bx1 - bx0) as usize) * 4;
+                            let dst_off = y as usize * dst_stride + (bx0 as usize) * 4;
+                            self.pixels[dst_off..dst_off + len]
+                                .copy_from_slice(&src_row[sx_off..sx_off + len]);
+                        }
+                    }
+                    let dy_sq = dy * dy;
+                    let ranges: [(i32, i32); 2] =
+                        if fast_opaque { [(x0, mid_x0), (mid_x1, x1)] } else { [(x0, x1), (0, 0)] };
+                    for (rx_a, rx_b) in ranges {
+                        for x in rx_a..rx_b {
+                            let px = x as f32 + 0.5;
+                            let mut mask = 1.0f32;
+                            if dy > 0.0 {
+                                let dx = (left_r - px).max(px - right_r).max(0.0);
+                                if dx > 0.0 {
+                                    let d_sq = dx * dx + dy_sq;
+                                    if d_sq >= r_outer_sq {
+                                        continue;
+                                    }
+                                    mask = (r_outer - d_sq.sqrt()).clamp(0.0, 1.0);
+                                }
+                            }
+                            let sx = (x - rx0).clamp(0, dw_i - 1) as usize * 4;
+                            let sa = if image.opaque { 255 } else { u32::from(src_row[sx + 3]) };
+                            let eff_a = ((sa * alpha_u32) as f32 / 255.0 * mask + 0.5) as u32;
+                            if eff_a > 0 {
+                                self.blend_alpha_unchecked(
+                                    x,
+                                    y,
+                                    Rgba(src_row[sx], src_row[sx + 1], src_row[sx + 2], 255),
+                                    eff_a.min(255),
+                                );
+                            }
+                        }
+                    }
+                }
+            });
+            return;
+        }
+
+        let (w, h, pixels) = image
+            .levels
+            .iter()
+            .rev()
+            .find(|(w, h, _)| *w as f32 >= draw_rect.w && *h as f32 >= draw_rect.h)
+            .unwrap_or(&image.levels[0]);
+        let (w, h) = (*w as i32, *h as i32);
+        if w <= 0 || h <= 0 {
+            return;
+        }
+        let src_stride = (w as usize) * 4;
         let inv_draw_w = (w as f32) / draw_rect.w;
         let inv_draw_h = (h as f32) / draw_rect.h;
         let max_sx = (w - 1) as f32;
         let max_sy = (h - 1) as f32;
-        let fast_opaque = image.opaque && alpha_u32 == 255;
+        let span = (x1 - x0) as usize;
+        let mut x_table = Vec::with_capacity(span);
+        for i in 0..span {
+            let x = x0 + i as i32;
+            let sx = ((x as f32 + 0.5 - draw_rect.x) * inv_draw_w - 0.5).clamp(0.0, max_sx);
+            let ix = sx as i32;
+            let fx = (((sx - ix as f32) * 256.0 + 0.5) as u32).min(256);
+            let jx = (ix + 1).min(w - 1);
+            x_table.push(((ix as usize) * 4, (jx as usize) * 4, fx));
+        }
         for y in y0..y1 {
             let py = y as f32 + 0.5;
             let sy = ((py - draw_rect.y) * inv_draw_h - 0.5).clamp(0.0, max_sy);
@@ -1237,45 +1553,41 @@ impl Canvas<'_> {
             let row1 = &pixels[jy as usize * src_stride..(jy as usize + 1) * src_stride];
             let dy = (top_r - py).max(py - bot_r).max(0.0);
             if fast_opaque && dy == 0.0 {
-                // Fast opaque interior scanline: zero corner math, zero alpha blending.
-                let dst_row = &mut self.pixels[y as usize * dst_stride..];
-                for x in x0..x1 {
-                    let sx = ((x as f32 + 0.5 - draw_rect.x) * inv_draw_w - 0.5).clamp(0.0, max_sx);
-                    let ix = sx as i32;
-                    let fx = (((sx - ix as f32) * 256.0 + 0.5) as u32).min(256);
-                    let jx = (ix + 1).min(w - 1);
+                let dst_start = y as usize * dst_stride + (x0 as usize) * 4;
+                let dst_slice = &mut self.pixels[dst_start..dst_start + span * 4];
+                for (dst, &(ix4, jx4, fx)) in
+                    dst_slice.as_chunks_mut::<4>().0.iter_mut().zip(&x_table)
+                {
                     let inv_fx = 256 - fx;
-                    let ix4 = (ix as usize) * 4;
-                    let jx4 = (jx as usize) * 4;
                     let w00 = inv_fx * inv_fy;
                     let w10 = fx * inv_fy;
                     let w01 = inv_fx * fy;
                     let w11 = fx * fy;
-                    let dst = (x as usize) * 4;
-                    dst_row[dst] = ((u32::from(row0[ix4]) * w00
+                    dst[0] = ((u32::from(row0[ix4]) * w00
                         + u32::from(row0[jx4]) * w10
                         + u32::from(row1[ix4]) * w01
                         + u32::from(row1[jx4]) * w11
                         + 32768)
                         >> 16) as u8;
-                    dst_row[dst + 1] = ((u32::from(row0[ix4 + 1]) * w00
+                    dst[1] = ((u32::from(row0[ix4 + 1]) * w00
                         + u32::from(row0[jx4 + 1]) * w10
                         + u32::from(row1[ix4 + 1]) * w01
                         + u32::from(row1[jx4 + 1]) * w11
                         + 32768)
                         >> 16) as u8;
-                    dst_row[dst + 2] = ((u32::from(row0[ix4 + 2]) * w00
+                    dst[2] = ((u32::from(row0[ix4 + 2]) * w00
                         + u32::from(row0[jx4 + 2]) * w10
                         + u32::from(row1[ix4 + 2]) * w01
                         + u32::from(row1[jx4 + 2]) * w11
                         + 32768)
                         >> 16) as u8;
-                    dst_row[dst + 3] = 255;
+                    dst[3] = 255;
                 }
                 continue;
             }
             let dy_sq = dy * dy;
-            for x in x0..x1 {
+            for (i, &(ix4, jx4, fx)) in x_table.iter().enumerate() {
+                let x = x0 + i as i32;
                 let px = x as f32 + 0.5;
                 let mut mask = 1.0f32;
                 if dy > 0.0 {
@@ -1288,13 +1600,7 @@ impl Canvas<'_> {
                         mask = (r_outer - d_sq.sqrt()).clamp(0.0, 1.0);
                     }
                 }
-                let sx = ((px - draw_rect.x) * inv_draw_w - 0.5).clamp(0.0, max_sx);
-                let ix = sx as i32;
-                let fx = (((sx - ix as f32) * 256.0 + 0.5) as u32).min(256);
-                let jx = (ix + 1).min(w - 1);
                 let inv_fx = 256 - fx;
-                let ix4 = (ix as usize) * 4;
-                let jx4 = (jx as usize) * 4;
                 let w00 = inv_fx * inv_fy;
                 let w10 = fx * inv_fy;
                 let w01 = inv_fx * fy;
