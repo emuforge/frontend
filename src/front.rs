@@ -547,6 +547,7 @@ impl View for Front {
                     setup.said = Some("No gamepad detected (connect via Bluetooth or USB)".into());
                 } else {
                     setup.mobile_ctrl_tab = tab;
+                    setup.mobile_ctrl_tab_pinned = true;
                     setup.said = None;
                 }
                 Effect::None
@@ -964,15 +965,26 @@ impl View for Front {
     }
 
     fn wants_pads(&self) -> bool {
-        self.setup
-            .as_ref()
-            .is_some_and(|s| s.category == Category::Controllers || s.capturing_input())
+        self.setup.as_ref().is_some_and(|s| {
+            self.android
+                || self.display.touch
+                || s.category == Category::Controllers
+                || s.capturing_input()
+        })
     }
 
     fn pads(&mut self, pads: &[PadSnapshot]) {
         if let Some(setup) = &mut self.setup {
             if setup.live_pads != pads {
                 setup.live_pads = pads.to_vec();
+                if pads.is_empty() {
+                    setup.mobile_ctrl_tab_pinned = false;
+                } else if !setup.mobile_ctrl_tab_pinned
+                    && !setup.touch_fullscreen
+                    && setup.mobile_ctrl_tab != MobileCtrlTab::Gamepad
+                {
+                    setup.mobile_ctrl_tab = MobileCtrlTab::Gamepad;
+                }
                 self.changed = true;
             }
             if setup.tick_pad_capture(Instant::now()) {
@@ -1200,5 +1212,99 @@ mod tests {
             Settings::read(data.path()).theme.custom.accent,
             front.settings.theme.custom.accent
         );
+    }
+
+    #[test]
+    fn confirm_dialog_over_mobile_controllers_does_not_click_through_to_touch_drag() {
+        let data = tempfile::tempdir().expect("data");
+        let settings = Settings::read(data.path());
+        let library =
+            Library::in_memory(&places::folders(&settings, data.path())).expect("library");
+        let home = Home::new(library, Vec::new(), true, None);
+        let mut front = Front::new(home, settings, data.path().to_owned(), true);
+        front.display_metrics(DisplayMetrics {
+            scale: 2.0,
+            insets: [0.0; 4],
+            touch: true,
+            dark_mode: Some(true),
+        });
+        front.open_settings(Some(Category::Controllers));
+        front.setup.as_mut().expect("setup").ask_restore_general_defaults();
+
+        let size = (1180, 820);
+        let mut pixels = vec![0u8; (size.0 * size.1 * 4) as usize];
+        front.draw(&mut pixels, size);
+
+        let cancel_pt = front
+            .view
+            .hits
+            .iter()
+            .rev()
+            .find(|(_, h)| *h == Hit::Answer(false))
+            .map(|(r, _)| (f64::from(r.x + r.w * 0.5), f64::from(r.y + r.h * 0.5)))
+            .expect("confirm cancel button rendered");
+
+        assert!(
+            !front.drag(DragPhase::Start, cancel_pt),
+            "drag must not capture touches while a confirm dialog is open"
+        );
+        front.point(cancel_pt, Point::Touch);
+        assert!(
+            front.setup.as_ref().expect("setup").confirm.is_none(),
+            "tapping Cancel must dismiss the confirm dialog"
+        );
+    }
+
+    #[test]
+    fn mobile_controllers_defaults_to_gamepad_tab_when_pad_is_connected_and_respects_manual_switch()
+    {
+        let data = tempfile::tempdir().expect("data");
+        let settings = Settings::read(data.path());
+        let library =
+            Library::in_memory(&places::folders(&settings, data.path())).expect("library");
+        let home = Home::new(library, Vec::new(), true, None);
+        let mut front = Front::new(home, settings, data.path().to_owned(), true);
+        front.display_metrics(DisplayMetrics {
+            scale: 2.0,
+            insets: [0.0; 4],
+            touch: true,
+            dark_mode: Some(true),
+        });
+        front.open_settings(Some(Category::Library));
+        assert!(front.wants_pads(), "mobile Settings should observe connected gamepads");
+
+        let pad = PadSnapshot {
+            name: "Xbox Wireless Controller".into(),
+            buttons: 0,
+            sticks: [0.0; 4],
+            triggers: [0.0; 2],
+        };
+        front.pads(std::slice::from_ref(&pad));
+        front.setup.as_mut().expect("setup").set_category(Category::Controllers, &front.settings);
+        assert_eq!(
+            front.setup.as_ref().expect("setup").mobile_ctrl_tab,
+            MobileCtrlTab::Gamepad,
+            "opening Controllers with a connected gamepad should show the Gamepad view"
+        );
+
+        let size = (1180, 820);
+        let mut pixels = vec![0u8; (size.0 * size.1 * 4) as usize];
+        front.draw(&mut pixels, size);
+        let touch_tab = front
+            .view
+            .hits
+            .iter()
+            .rev()
+            .find(|(_, h)| *h == Hit::MobileCtrlTab(MobileCtrlTab::Touch))
+            .map(|(r, _)| (f64::from(r.x + r.w * 0.5), f64::from(r.y + r.h * 0.5)))
+            .expect("Touch Controls tab rendered");
+        front.point(touch_tab, Point::Touch);
+        assert_eq!(front.setup.as_ref().expect("setup").mobile_ctrl_tab, MobileCtrlTab::Touch);
+
+        // Subsequent gamepad snapshot updates must not override the player's explicit tab choice.
+        let mut moved = pad.clone();
+        moved.buttons = 1;
+        front.pads(&[moved]);
+        assert_eq!(front.setup.as_ref().expect("setup").mobile_ctrl_tab, MobileCtrlTab::Touch);
     }
 }

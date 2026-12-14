@@ -409,6 +409,8 @@ pub struct Setup {
     pub live_pads: Vec<PadSnapshot>,
     /// Active 50/50 sub-tab in mobile Settings -> Controllers (`Touch` vs `Gamepad`).
     pub mobile_ctrl_tab: MobileCtrlTab,
+    /// Whether the player explicitly chose `mobile_ctrl_tab` in the current Controllers visit.
+    pub mobile_ctrl_tab_pinned: bool,
     /// System index currently being edited in mobile Touch Controls setup.
     pub touch_system: usize,
     /// Loaded per-system touch layout (coordinate maps for portrait & landscape).
@@ -482,6 +484,7 @@ impl Setup {
             controller_editor,
             live_pads: Vec::new(),
             mobile_ctrl_tab: MobileCtrlTab::Touch,
+            mobile_ctrl_tab_pinned: false,
             touch_system,
             touch_layout,
             touch_orient: TouchOrientation::Portrait,
@@ -518,6 +521,12 @@ impl Setup {
         self.confirm = None;
         self.said = None;
         self.controller_editor.capture = None;
+        if cat == Category::Controllers {
+            self.mobile_ctrl_tab_pinned = false;
+            if !self.live_pads.is_empty() {
+                self.mobile_ctrl_tab = MobileCtrlTab::Gamepad;
+            }
+        }
         self.chosen = first_choosable(&self.rows(settings));
     }
 
@@ -1306,6 +1315,7 @@ impl Setup {
                     MobileCtrlTab::Touch => MobileCtrlTab::Gamepad,
                     MobileCtrlTab::Gamepad => MobileCtrlTab::Touch,
                 };
+                self.mobile_ctrl_tab_pinned = true;
                 return Effect::None;
             }
             if self.mobile_ctrl_tab == MobileCtrlTab::Gamepad && !self.live_pads.is_empty() {

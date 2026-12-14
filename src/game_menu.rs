@@ -266,6 +266,7 @@ enum MenuHit {
     MobileGamepadWizard,
     MobileGamepadCancelCapture,
     MobileGamepadResetAll,
+    ModalBackdrop,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -308,6 +309,8 @@ pub struct InGame {
     scroll_over: Overscroll,
     /// Active sub-tab on mobile in-game Controls page (Touch Controls vs Gamepad).
     mobile_ctrl_tab: MobileCtrlTab,
+    /// Whether the player explicitly picked `mobile_ctrl_tab` during this menu visit.
+    mobile_ctrl_tab_pinned: bool,
     /// Loaded touch layout for the running console (edited in-place on mobile).
     touch_layout: Option<TouchLayout>,
     touch_rgba: Vec<u8>,
@@ -397,6 +400,7 @@ impl InGame {
             mobile_follow: true,
             scroll_over: Overscroll::default(),
             mobile_ctrl_tab: MobileCtrlTab::Touch,
+            mobile_ctrl_tab_pinned: false,
             touch_layout: None,
             touch_rgba: Vec::new(),
             touch_preview_rect: Rect::new(0.0, 0.0, 0.0, 0.0),
@@ -871,6 +875,10 @@ impl InGame {
         } else if page == Page::Controls {
             self.ensure_ctrl_editor(game);
             self.ensure_touch_layout(game);
+            self.mobile_ctrl_tab_pinned = false;
+            if !self.live_pads.is_empty() {
+                self.mobile_ctrl_tab = MobileCtrlTab::Gamepad;
+            }
         } else if page == Page::Report {
             self.start_compat_lookup(game);
         }
@@ -2841,7 +2849,9 @@ impl InGame {
         let c = &theme.colours;
         let u = fm.u;
         let safe = fm.safe;
-        canvas.fill(Rect::new(0.0, 0.0, fm.size.0, fm.size.1), c.shade.alpha(200));
+        let full = Rect::new(0.0, 0.0, fm.size.0, fm.size.1);
+        canvas.fill(full, c.shade.alpha(200));
+        self.hits.push((full, MenuHit::ModalBackdrop));
 
         let w = (safe.w - 32.0 * u).min(380.0 * u);
         let h = 166.0 * u;
@@ -2926,6 +2936,10 @@ impl GameMenu for InGame {
         self.touch_dragging = None;
         self.touch_selected = None;
         self.touch_fullscreen = false;
+        self.mobile_ctrl_tab_pinned = false;
+        if !self.live_pads.is_empty() {
+            self.mobile_ctrl_tab = MobileCtrlTab::Gamepad;
+        }
         self.ensure_touch_layout(game);
         let hk = forge_app::hotkeys::Hotkeys::read(&self.ctx.frontend_data);
         self.shortcuts = crate::controllers::live_shortcut_summary(&hk);
@@ -3071,6 +3085,7 @@ impl GameMenu for InGame {
                         MobileCtrlTab::Touch => MobileCtrlTab::Gamepad,
                         MobileCtrlTab::Gamepad => MobileCtrlTab::Touch,
                     };
+                    self.mobile_ctrl_tab_pinned = true;
                     self.mobile_scroll = 0.0;
                     self.scroll_over.reset();
                     return MenuFlow::Stay;
@@ -3216,6 +3231,7 @@ impl GameMenu for InGame {
             MenuHit::MobileCtrlTab(tab) => {
                 if tab == MobileCtrlTab::Touch || !self.live_pads.is_empty() {
                     self.mobile_ctrl_tab = tab;
+                    self.mobile_ctrl_tab_pinned = true;
                     self.mobile_scroll = 0.0;
                     self.scroll_over.reset();
                 } else {
@@ -3345,6 +3361,7 @@ impl GameMenu for InGame {
                 self.asking = Some((Ask::RestoreControls, false));
                 MenuFlow::Stay
             }
+            MenuHit::ModalBackdrop => MenuFlow::Stay,
             MenuHit::Item(index) => {
                 if self.page.has_slots() {
                     self.chosen = index;
@@ -3394,7 +3411,8 @@ impl GameMenu for InGame {
     }
 
     fn drag(&mut self, phase: DragPhase, at: (f64, f64), _game: &mut dyn Control) -> bool {
-        if self.page != Page::Controls
+        if self.asking.is_some()
+            || self.page != Page::Controls
             || (!self.touch_fullscreen && self.mobile_ctrl_tab != MobileCtrlTab::Touch)
         {
             self.touch_dragging = None;
@@ -3576,6 +3594,14 @@ impl GameMenu for InGame {
     fn pads(&mut self, pads: &[PadSnapshot]) {
         if self.live_pads != pads {
             self.live_pads = pads.to_vec();
+            if pads.is_empty() {
+                self.mobile_ctrl_tab_pinned = false;
+            } else if !self.mobile_ctrl_tab_pinned
+                && !self.touch_fullscreen
+                && self.mobile_ctrl_tab != MobileCtrlTab::Gamepad
+            {
+                self.mobile_ctrl_tab = MobileCtrlTab::Gamepad;
+            }
             self.changed = true;
         }
         if let Some(ed) = &mut self.ctrl_editor

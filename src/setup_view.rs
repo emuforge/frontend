@@ -239,7 +239,10 @@ impl SetupView {
         setup: &mut Setup,
         settings: &mut Settings,
     ) -> bool {
-        if setup.category != Category::Appearance || !setup.custom_theme_open {
+        if setup.confirm.is_some()
+            || setup.category != Category::Appearance
+            || !setup.custom_theme_open
+        {
             self.custom_dragging = None;
             return false;
         }
@@ -312,7 +315,8 @@ impl SetupView {
         at: (f64, f64),
         setup: &mut Setup,
     ) -> bool {
-        if setup.category != Category::Controllers
+        if setup.confirm.is_some()
+            || setup.category != Category::Controllers
             || (!setup.touch_fullscreen && setup.mobile_ctrl_tab != MobileCtrlTab::Touch)
         {
             self.touch_dragging = None;
