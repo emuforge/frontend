@@ -4,8 +4,10 @@
 use crate::controllers_view::{self, ControllerArt, CtrlHit};
 use crate::core_settings::{self, CUSTOM_PROFILE, CoreProfileStore, ProfileTarget};
 use crate::draw::{Canvas, Face, Rect, Rgba, Text};
-use crate::icons::ui;
-use crate::setup::{CoreSettingsHit, CoreSettingsPage, ProfileEditorTab, ProfileNamePrompt, Setup};
+use crate::icons::{prompt, ui};
+use crate::setup::{
+    CoreSettingsHit, CoreSettingsPage, PROMPT_OSK_ROWS, ProfileEditorTab, ProfileNamePrompt, Setup,
+};
 use crate::setup_view::Hit;
 use crate::theme::Theme;
 
@@ -33,13 +35,14 @@ pub fn draw(
     mobile: bool,
     setup: &Setup,
     art: &mut ControllerArt,
-    scrolled: f32,
+    scrolled: &mut f32,
+    follow: bool,
     max_scroll: &mut f32,
     hits: &mut Vec<(Rect, Hit)>,
 ) -> Option<EditBody> {
     let touch_body = match &setup.core_settings.page {
         CoreSettingsPage::CoreList => {
-            draw_core_list(canvas, text, theme, u, area, setup, scrolled, max_scroll, hits);
+            draw_core_list(canvas, text, theme, u, area, setup, scrolled, follow, max_scroll, hits);
             None
         }
         CoreSettingsPage::CoreHub { emulator, display_name, .. } => {
@@ -54,6 +57,7 @@ pub fn draw(
                 display_name,
                 setup,
                 scrolled,
+                follow,
                 max_scroll,
                 hits,
             );
@@ -73,6 +77,7 @@ pub fn draw(
             setup,
             art,
             scrolled,
+            follow,
             max_scroll,
             hits,
         ),
@@ -91,7 +96,8 @@ fn draw_core_list(
     u: f32,
     area: Rect,
     setup: &Setup,
-    scrolled: f32,
+    scrolled: &mut f32,
+    follow: bool,
     max_scroll: &mut f32,
     hits: &mut Vec<(Rect, Hit)>,
 ) {
@@ -145,6 +151,14 @@ fn draw_core_list(
     let gap = 8.0 * u;
     let content_h = cores.len() as f32 * (row_h + gap);
     *max_scroll = (content_h - list_area.h).max(0.0);
+    if follow && !setup.sidebar_focus {
+        let sel_y = setup.core_settings.selected as f32 * (row_h + gap);
+        if sel_y < *scrolled {
+            *scrolled = sel_y;
+        } else if sel_y + row_h > *scrolled + list_area.h {
+            *scrolled = sel_y + row_h - list_area.h;
+        }
+    }
     let scroll = scrolled.clamp(0.0, *max_scroll);
 
     canvas.clip(list_area);
@@ -233,7 +247,8 @@ fn draw_core_hub(
     emulator: &str,
     display_name: &str,
     setup: &Setup,
-    scrolled: f32,
+    scrolled: &mut f32,
+    follow: bool,
     max_scroll: &mut f32,
     hits: &mut Vec<(Rect, Hit)>,
 ) {
@@ -243,12 +258,20 @@ fn draw_core_hub(
 
     // Breadcrumb header
     let hdr_h = 36.0 * u;
-    let back_w = 96.0 * u;
+    let back_w = 112.0 * u;
     let back_r = Rect::new(area.x, y, back_w, hdr_h);
     canvas.rounded(back_r, 8.0 * u, c.raised);
-    text.draw_centred(
+    text.draw(
         canvas,
-        (back_r.x + back_r.w * 0.5, back_r.y + back_r.h * 0.65),
+        (back_r.x + 10.0 * u, back_r.y + back_r.h * 0.65),
+        ui::ARROW_LEFT,
+        14.0 * u,
+        Face::Icons,
+        c.text,
+    );
+    text.draw(
+        canvas,
+        (back_r.x + 28.0 * u, back_r.y + back_r.h * 0.65),
         "All Cores",
         13.0 * u,
         Face::Bold,
@@ -266,10 +289,19 @@ fn draw_core_hub(
         c.text,
     );
 
-    // + New Profile CTA
-    let new_w = 122.0 * u;
+    // + New Profile CTA (row 0 in controller navigation)
+    let new_w = 132.0 * u;
     let new_r = Rect::new(area.x + area.w - new_w, y, new_w, hdr_h);
+    let new_sel = !setup.sidebar_focus && setup.core_settings.selected == 0;
     canvas.rounded(new_r, 8.0 * u, c.accent);
+    if new_sel {
+        canvas.outline(
+            Rect::new(new_r.x - 2.0 * u, new_r.y - 2.0 * u, new_r.w + 4.0 * u, new_r.h + 4.0 * u),
+            10.0 * u,
+            2.0 * u,
+            c.text,
+        );
+    }
     text.draw_centred(
         canvas,
         (new_r.x + new_r.w * 0.5, new_r.y + new_r.h * 0.65),
@@ -293,6 +325,25 @@ fn draw_core_hub(
         + games.len().max(1) as f32 * (row_h + gap)
         + 24.0 * u;
     *max_scroll = (total_h - body.h).max(0.0);
+    if follow && !setup.sidebar_focus && setup.core_settings.selected > 0 {
+        let sel = setup.core_settings.selected;
+        let sel_y = if sel == 1 {
+            24.0 * u
+        } else if sel < 2 + profiles.len() {
+            24.0 * u + (sel - 1) as f32 * (row_h + gap)
+        } else {
+            let gi = sel - (2 + profiles.len());
+            24.0 * u
+                + (1 + profiles.len()) as f32 * (row_h + gap)
+                + 36.0 * u
+                + gi as f32 * (row_h + gap)
+        };
+        if sel_y < *scrolled {
+            *scrolled = sel_y;
+        } else if sel_y + row_h > *scrolled + body.h {
+            *scrolled = sel_y + row_h - body.h;
+        }
+    }
     let scroll = scrolled.clamp(0.0, *max_scroll);
 
     canvas.clip(body);
@@ -302,10 +353,11 @@ fn draw_core_hub(
     text.draw(canvas, (body.x, ry + 16.0 * u), "PROFILES", 12.0 * u, Face::Bold, c.dim);
     ry += 24.0 * u;
 
-    // Default profile row
+    // Default profile row (row 1)
     let def_r = Rect::new(body.x, ry, body.w, row_h);
     if def_r.y + def_r.h >= body.y && def_r.y <= body.y + body.h {
-        let sel = !setup.sidebar_focus && setup.core_settings.selected == 0;
+        let sel = !setup.sidebar_focus && setup.core_settings.selected == 1;
+        let col = setup.core_settings.action_col;
         canvas.rounded(def_r, 10.0 * u, if sel { c.high } else { c.panel });
         if sel {
             canvas.outline(def_r, 10.0 * u, 1.5 * u, c.accent);
@@ -318,6 +370,9 @@ fn draw_core_hub(
             let rw = 64.0 * u;
             let rr = Rect::new(rx - rw, by, rw, btn_h);
             canvas.rounded(rr, 7.0 * u, c.danger.alpha(35));
+            if sel && col == 2 {
+                canvas.outline(rr, 7.0 * u, 2.0 * u, c.text);
+            }
             text.draw_centred(
                 canvas,
                 (rr.x + rr.w * 0.5, rr.y + rr.h * 0.67),
@@ -332,6 +387,9 @@ fn draw_core_hub(
         let dw = 54.0 * u;
         let dr = Rect::new(rx - dw, by, dw, btn_h);
         canvas.rounded(dr, 7.0 * u, c.raised);
+        if sel && col == 1 {
+            canvas.outline(dr, 7.0 * u, 2.0 * u, c.accent);
+        }
         text.draw_centred(
             canvas,
             (dr.x + dr.w * 0.5, dr.y + dr.h * 0.67),
@@ -346,6 +404,9 @@ fn draw_core_hub(
         let ew = 62.0 * u;
         let er = Rect::new(rx - ew, by, ew, btn_h);
         canvas.rounded(er, 7.0 * u, c.accent);
+        if sel && col == 0 {
+            canvas.outline(er, 7.0 * u, 2.0 * u, c.text);
+        }
         text.draw_centred(
             canvas,
             (er.x + er.w * 0.5, er.y + er.h * 0.67),
@@ -379,11 +440,12 @@ fn draw_core_hub(
     }
     ry += row_h + gap;
 
-    // Named profiles
+    // Named profiles (rows 2..2+profiles.len())
     for (idx, name) in profiles.iter().enumerate() {
         let r = Rect::new(body.x, ry, body.w, row_h);
         if r.y + r.h >= body.y && r.y <= body.y + body.h {
-            let sel = !setup.sidebar_focus && setup.core_settings.selected == idx + 1;
+            let sel = !setup.sidebar_focus && setup.core_settings.selected == idx + 2;
+            let col = setup.core_settings.action_col;
             canvas.rounded(r, 10.0 * u, if sel { c.high } else { c.panel });
             if sel {
                 canvas.outline(r, 10.0 * u, 1.5 * u, c.accent);
@@ -395,6 +457,9 @@ fn draw_core_hub(
             let del_w = 58.0 * u;
             let del_r = Rect::new(rx - del_w, by, del_w, btn_h);
             canvas.rounded(del_r, 7.0 * u, c.danger.alpha(35));
+            if sel && col == if mobile { 1 } else { 2 } {
+                canvas.outline(del_r, 7.0 * u, 2.0 * u, c.text);
+            }
             text.draw_centred(
                 canvas,
                 (del_r.x + del_r.w * 0.5, del_r.y + del_r.h * 0.67),
@@ -410,6 +475,9 @@ fn draw_core_hub(
                 let ren_w = 68.0 * u;
                 let ren_r = Rect::new(rx - ren_w, by, ren_w, btn_h);
                 canvas.rounded(ren_r, 7.0 * u, c.raised);
+                if sel && col == 1 {
+                    canvas.outline(ren_r, 7.0 * u, 2.0 * u, c.accent);
+                }
                 text.draw_centred(
                     canvas,
                     (ren_r.x + ren_r.w * 0.5, ren_r.y + ren_r.h * 0.67),
@@ -430,6 +498,9 @@ fn draw_core_hub(
             let ew = 58.0 * u;
             let er = Rect::new(rx - ew, by, ew, btn_h);
             canvas.rounded(er, 7.0 * u, c.accent);
+            if sel && col == 0 {
+                canvas.outline(er, 7.0 * u, 2.0 * u, c.text);
+            }
             text.draw_centred(
                 canvas,
                 (er.x + er.w * 0.5, er.y + er.h * 0.67),
@@ -512,6 +583,7 @@ fn draw_core_hub(
             let r = Rect::new(body.x, ry, body.w, row_h);
             if r.y + r.h >= body.y && r.y <= body.y + body.h {
                 let sel = !setup.sidebar_focus && setup.core_settings.selected == base_sel + idx;
+                let col = setup.core_settings.action_col;
                 canvas.rounded(r, 10.0 * u, if sel { c.high } else { c.panel });
                 if sel {
                     canvas.outline(r, 10.0 * u, 1.5 * u, c.accent);
@@ -520,9 +592,15 @@ fn draw_core_hub(
                 let by = r.y + (r.h - btn_h) * 0.5;
                 let mut rx = r.x + r.w - 10.0 * u;
 
+                let is_custom = !entry.custom.is_empty();
+                let has_promote = is_custom && !mobile;
+
                 let clr_w = 56.0 * u;
                 let clr_r = Rect::new(rx - clr_w, by, clr_w, btn_h);
                 canvas.rounded(clr_r, 7.0 * u, c.danger.alpha(35));
+                if sel && col == if has_promote { 3 } else { 2 } {
+                    canvas.outline(clr_r, 7.0 * u, 2.0 * u, c.text);
+                }
                 text.draw_centred(
                     canvas,
                     (clr_r.x + clr_r.w * 0.5, clr_r.y + clr_r.h * 0.67),
@@ -534,11 +612,13 @@ fn draw_core_hub(
                 push_clipped(hits, body, clr_r, Hit::CoreSettings(CoreSettingsHit::ClearGame(idx)));
                 rx = clr_r.x - 6.0 * u;
 
-                let is_custom = !entry.custom.is_empty();
-                if is_custom && !mobile {
+                if has_promote {
                     let pr_w = 96.0 * u;
                     let pr_r = Rect::new(rx - pr_w, by, pr_w, btn_h);
                     canvas.rounded(pr_r, 7.0 * u, LIVE_OK.alpha(45));
+                    if sel && col == 2 {
+                        canvas.outline(pr_r, 7.0 * u, 2.0 * u, c.text);
+                    }
                     text.draw_centred(
                         canvas,
                         (pr_r.x + pr_r.w * 0.5, pr_r.y + pr_r.h * 0.67),
@@ -559,6 +639,9 @@ fn draw_core_hub(
                 let ew = 54.0 * u;
                 let er = Rect::new(rx - ew, by, ew, btn_h);
                 canvas.rounded(er, 7.0 * u, c.accent);
+                if sel && col == 1 {
+                    canvas.outline(er, 7.0 * u, 2.0 * u, c.text);
+                }
                 text.draw_centred(
                     canvas,
                     (er.x + er.w * 0.5, er.y + er.h * 0.67),
@@ -575,6 +658,9 @@ fn draw_core_hub(
                 let pw = (text.width(&label, 12.0 * u, Face::Bold) + 20.0 * u).min(126.0 * u);
                 let pr = Rect::new(rx - pw, by, pw, btn_h);
                 canvas.rounded(pr, 7.0 * u, if is_custom { c.accent.alpha(45) } else { c.raised });
+                if sel && col == 0 {
+                    canvas.outline(pr, 7.0 * u, 2.0 * u, c.accent);
+                }
                 text.draw_centred(
                     canvas,
                     (pr.x + pr.w * 0.5, pr.y + pr.h * 0.67),
@@ -642,7 +728,8 @@ fn draw_profile_editor(
     tab: ProfileEditorTab,
     setup: &Setup,
     art: &mut ControllerArt,
-    scrolled: f32,
+    scrolled: &mut f32,
+    follow: bool,
     max_scroll: &mut f32,
     hits: &mut Vec<(Rect, Hit)>,
 ) -> Option<EditBody> {
@@ -651,12 +738,20 @@ fn draw_profile_editor(
 
     // Header row: Back to Core Hub + Profile / Game Title
     let hdr_h = 34.0 * u;
-    let back_w = 88.0 * u;
+    let back_w = 104.0 * u;
     let back_r = Rect::new(area.x, y, back_w, hdr_h);
     canvas.rounded(back_r, 8.0 * u, c.raised);
-    text.draw_centred(
+    text.draw(
         canvas,
-        (back_r.x + back_r.w * 0.5, back_r.y + back_r.h * 0.65),
+        (back_r.x + 10.0 * u, back_r.y + back_r.h * 0.65),
+        ui::ARROW_LEFT,
+        14.0 * u,
+        Face::Icons,
+        c.text,
+    );
+    text.draw(
+        canvas,
+        (back_r.x + 28.0 * u, back_r.y + back_r.h * 0.65),
         "Profiles",
         13.0 * u,
         Face::Bold,
@@ -664,24 +759,59 @@ fn draw_profile_editor(
     );
     hits.push((back_r, Hit::CoreSettings(CoreSettingsHit::Back)));
 
+    // Right-aligned per-profile Restore Defaults button
+    let rst_w = if mobile { 116.0 * u } else { 134.0 * u };
+    let rst_r = Rect::new(area.x + area.w - rst_w, y, rst_w, hdr_h);
+    let has_overrides = !setup.core_settings.store.is_target_empty(target);
+    canvas.rounded(
+        rst_r,
+        8.0 * u,
+        if has_overrides { c.danger.alpha(34) } else { c.raised.alpha(180) },
+    );
+    canvas.outline(
+        rst_r,
+        8.0 * u,
+        1.0 * u,
+        if has_overrides { c.danger.alpha(140) } else { c.high },
+    );
+    text.draw_centred(
+        canvas,
+        (rst_r.x + rst_r.w * 0.5, rst_r.y + rst_r.h * 0.65),
+        "Restore Defaults",
+        12.0 * u,
+        Face::Bold,
+        if has_overrides { c.danger } else { c.dim },
+    );
+    hits.push((rst_r, Hit::CoreSettings(CoreSettingsHit::RestoreTargetDefaults)));
+
     let title = format!("{display_name} · {}", target.label());
     text.draw(
         canvas,
         (back_r.x + back_r.w + 12.0 * u, y + hdr_h * 0.66),
-        &text.fit(&title, 15.0 * u, Face::Bold, (area.w - back_w - 16.0 * u).max(80.0 * u)),
+        &text.fit(
+            &title,
+            15.0 * u,
+            Face::Bold,
+            (rst_r.x - (back_r.x + back_r.w) - 22.0 * u).max(60.0 * u),
+        ),
         15.0 * u,
         Face::Bold,
         c.text,
     );
     y += hdr_h + 10.0 * u;
 
-    // 7 sub-tabs: Video | Audio | System | Enhancements | Input | Controls | Touch
+    // 7 sub-tabs with L1 / R1 bumper hints: Video | Audio | System | Enhancements | Input | Controls | Touch
     let tab_h = if mobile { 32.0 * u } else { 30.0 * u };
     let mut tx = area.x;
+    if !mobile {
+        let l1_w = text.width(prompt::LB, 15.0 * u, Face::Prompts);
+        text.draw(canvas, (tx, y + tab_h * 0.68), prompt::LB, 15.0 * u, Face::Prompts, c.dim);
+        tx += l1_w + 6.0 * u;
+    }
     for t in ProfileEditorTab::ALL {
         let lbl = t.label();
         let tw = text.width(lbl, 12.0 * u, Face::Bold) + if mobile { 14.0 * u } else { 18.0 * u };
-        if tx + tw > area.x + area.w + 2.0 {
+        if tx + tw > area.x + area.w - if mobile { 0.0 } else { 24.0 * u } {
             tx = area.x;
             y += tab_h + 6.0 * u;
         }
@@ -698,6 +828,9 @@ fn draw_profile_editor(
         );
         hits.push((tr, Hit::CoreSettings(CoreSettingsHit::EditorTab(t))));
         tx += tw + 6.0 * u;
+    }
+    if !mobile {
+        text.draw(canvas, (tx, y + tab_h * 0.68), prompt::RB, 15.0 * u, Face::Prompts, c.dim);
     }
     y += tab_h + 10.0 * u;
 
@@ -759,6 +892,14 @@ fn draw_profile_editor(
     let gap = 8.0 * u;
     let content_h = items.len() as f32 * (row_h + gap);
     *max_scroll = (content_h - body.h).max(0.0);
+    if follow && !setup.sidebar_focus {
+        let sel_y = setup.core_settings.selected as f32 * (row_h + gap);
+        if sel_y < *scrolled {
+            *scrolled = sel_y;
+        } else if sel_y + row_h > *scrolled + body.h {
+            *scrolled = sel_y + row_h - body.h;
+        }
+    }
     let scroll = scrolled.clamp(0.0, *max_scroll);
 
     canvas.clip(body);
@@ -881,8 +1022,9 @@ fn draw_prompt_overlay(
     canvas.fill(area, Rgba::hex(0x000000).alpha(165));
     hits.push((area, Hit::CoreSettings(CoreSettingsHit::PromptSubmit(false))));
 
-    let kb_h = if mobile { 156.0 * u } else { 0.0 };
-    let modal_w = (area.w - 32.0 * u).min(460.0 * u);
+    let show_osk = mobile || prompt.osk_cursor.is_some();
+    let kb_h = if show_osk { 190.0 * u } else { 0.0 };
+    let modal_w = (area.w - 32.0 * u).min(480.0 * u);
     let modal_h = 188.0 * u + kb_h;
     let modal = Rect::new(
         area.x + (area.w - modal_w) * 0.5,
@@ -905,22 +1047,18 @@ fn draw_prompt_overlay(
     );
     y += 30.0 * u;
 
-    // Input box
+    // Input box with browser-style focus ring and blinking caret
     let inp = Rect::new(modal.x + 18.0 * u, y, modal.w - 36.0 * u, 40.0 * u);
-    canvas.rounded(inp, 8.0 * u, c.background);
-    canvas.outline(inp, 8.0 * u, 1.5 * u, c.accent);
-    let shown = if prompt.text.is_empty() {
-        "Type profile name...".into()
-    } else {
-        format!("{}|", prompt.text)
-    };
-    text.draw(
+    crate::draw::draw_text_input(
         canvas,
-        (inp.x + 12.0 * u, inp.y + 25.0 * u),
-        &text.fit(&shown, 14.0 * u, Face::Regular, inp.w - 24.0 * u),
-        14.0 * u,
-        Face::Regular,
-        if prompt.text.is_empty() { c.dim } else { c.text },
+        text,
+        inp,
+        u,
+        &prompt.text,
+        "Type profile name...",
+        true,
+        14.5 * u,
+        c,
     );
     y += 48.0 * u;
 
@@ -934,10 +1072,15 @@ fn draw_prompt_overlay(
             c.danger,
         );
     } else {
+        let hint = if show_osk {
+            "Type on keyboard or use D-Pad + A · X deletes · Start saves · B cancels"
+        } else {
+            "Type to name · Enter saves · Esc cancels · D-Pad opens on-screen keyboard"
+        };
         text.draw(
             canvas,
             (modal.x + 18.0 * u, y + 12.0 * u),
-            "Enter saves · Esc cancels",
+            &text.fit(hint, 11.5 * u, Face::Regular, modal.w - 36.0 * u),
             11.5 * u,
             Face::Regular,
             c.dim,
@@ -972,21 +1115,24 @@ fn draw_prompt_overlay(
     );
     hits.push((save_r, Hit::CoreSettings(CoreSettingsHit::PromptSubmit(true))));
 
-    // Compact touch keyboard on mobile
-    if mobile {
+    // Compact on-screen keyboard (always on mobile; also shown on desktop when navigating with gamepad)
+    if show_osk {
         let mut ky = y + btn_h + 12.0 * u;
-        let rows = ["1234567890", "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM -"];
         let kh = 30.0 * u;
         let kg = 4.0 * u;
-        for (ri, row) in rows.iter().enumerate() {
+        for (ri, row) in PROMPT_OSK_ROWS.iter().enumerate() {
             let chars: Vec<char> = row.chars().collect();
             let extra = if ri == 3 { 1 } else { 0 };
             let kw = (modal.w - 36.0 * u - kg * (chars.len() + extra - 1) as f32)
                 / (chars.len() + extra) as f32;
             let mut kx = modal.x + 18.0 * u;
-            for ch in chars {
+            for (ci, ch) in chars.iter().copied().enumerate() {
                 let kr = Rect::new(kx, ky, kw, kh);
-                canvas.rounded(kr, 6.0 * u, c.raised);
+                let focused = prompt.osk_cursor == Some((ri, ci));
+                canvas.rounded(kr, 6.0 * u, if focused { c.accent } else { c.raised });
+                if focused {
+                    canvas.outline(kr, 6.0 * u, 1.5 * u, c.text);
+                }
                 let lbl = if ch == ' ' { "SPC".to_owned() } else { ch.to_string() };
                 text.draw_centred(
                     canvas,
@@ -994,25 +1140,53 @@ fn draw_prompt_overlay(
                     &lbl,
                     11.5 * u,
                     Face::Bold,
-                    c.text,
+                    if focused { c.on_accent } else { c.text },
                 );
                 hits.push((kr, Hit::CoreSettings(CoreSettingsHit::PromptKey(ch))));
                 kx += kw + kg;
             }
             if ri == 3 {
                 let kr = Rect::new(kx, ky, kw, kh);
-                canvas.rounded(kr, 6.0 * u, c.danger.alpha(45));
+                let focused = prompt.osk_cursor == Some((3, 9));
+                canvas.rounded(kr, 6.0 * u, if focused { c.danger } else { c.danger.alpha(45) });
+                if focused {
+                    canvas.outline(kr, 6.0 * u, 1.5 * u, c.text);
+                }
                 text.draw_centred(
                     canvas,
                     (kr.x + kr.w * 0.5, kr.y + kr.h * 0.68),
                     "DEL",
                     11.0 * u,
                     Face::Bold,
-                    c.danger,
+                    if focused { c.on_accent } else { c.danger },
                 );
                 hits.push((kr, Hit::CoreSettings(CoreSettingsHit::PromptKey('\x08'))));
             }
             ky += kh + kg;
+        }
+        // Row 4: Clear | Cancel | Save Profile (gamepad action row)
+        let aw = (modal.w - 36.0 * u - kg * 2.0) / 3.0;
+        let acts = [
+            ("Clear", Hit::CoreSettings(CoreSettingsHit::PromptKey('\x15')), false),
+            ("Cancel", Hit::CoreSettings(CoreSettingsHit::PromptSubmit(false)), false),
+            ("Save", Hit::CoreSettings(CoreSettingsHit::PromptSubmit(true)), true),
+        ];
+        for (ci, (lbl, hit, accent)) in acts.into_iter().enumerate() {
+            let kr = Rect::new(modal.x + 18.0 * u + ci as f32 * (aw + kg), ky, aw, kh);
+            let focused = prompt.osk_cursor == Some((4, ci));
+            canvas.rounded(kr, 6.0 * u, if accent || focused { c.accent } else { c.raised });
+            if focused {
+                canvas.outline(kr, 6.0 * u, 2.0 * u, c.text);
+            }
+            text.draw_centred(
+                canvas,
+                (kr.x + kr.w * 0.5, kr.y + kr.h * 0.68),
+                lbl,
+                12.0 * u,
+                Face::Bold,
+                if accent || focused { c.on_accent } else { c.text },
+            );
+            hits.push((kr, hit));
         }
     }
 }

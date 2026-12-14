@@ -19,7 +19,7 @@ use crate::meta::creds;
 use crate::settings::Settings;
 use crate::setup::{
     Category, ControllerTab, CoreSettingsHit, CoreSettingsPage, IgdbField, Kind, MobileCtrlTab,
-    Page, Part, ProfileEditorTab, Row, Setup,
+    Page, Part, ProfileEditorTab, Row, SavesHit, SavesPage, Setup,
 };
 use crate::theme::{
     CustomSlot, DARK, EMULATOR_THEMES, LIGHT, Theme, ThemeMode, Type, format_hex, hsv_to_rgb,
@@ -110,6 +110,8 @@ pub enum Hit {
     CheckCoreUpdates,
     /// Core Settings -> profiles, per-game overrides, and profile editor actions.
     CoreSettings(CoreSettingsHit),
+    /// Saves -> battery saves, backups, import/export, and savestate slot management.
+    Saves(SavesHit),
     /// About -> file a saved compatibility/bug report on GitHub.
     FilePendingReport(usize),
     /// About -> open a GitHub / help URL in the player's browser.
@@ -191,6 +193,7 @@ pub struct SetupView {
     val_slider_rect: Rect,
     custom_dragging: Option<CustomDrag>,
     wheel_cache: Option<WheelCache>,
+    state_thumbs: crate::saves_view::StateThumbCache,
 }
 
 impl SetupView {
@@ -594,6 +597,11 @@ impl SetupView {
         self.art.clear();
     }
 
+    /// Clears cached savestate thumbnails (e.g. after deleting a slot).
+    pub fn clear_state_thumbs(&mut self) {
+        self.state_thumbs.clear();
+    }
+
     /// Returns the topmost hit target at `at`.
     pub fn hit(&self, at: (f32, f32)) -> Option<Hit> {
         self.hits.iter().rev().find(|(rect, _)| rect.contains(at)).map(|&(_, hit)| hit)
@@ -634,8 +642,13 @@ impl SetupView {
             return;
         }
 
-        let page_key =
-            format!("{}:{:?}:{:?}", setup.title(), setup.category, setup.core_settings.page);
+        let page_key = format!(
+            "{}:{:?}:{:?}:{:?}",
+            setup.title(),
+            setup.category,
+            setup.core_settings.page,
+            setup.saves.page
+        );
         if page_key != self.page {
             self.page = page_key;
             self.scrolled = 0.0;
@@ -675,7 +688,7 @@ impl SetupView {
             bar.w - gap * 1.2
         };
 
-        let back_label = if matches!(setup.page, Page::Main) { "Back to Library" } else { "Back" };
+        let back_label = setup.back_button_label();
         let bw = text.width(back_label, 14.5 * u, Face::Bold) + 46.0 * u;
         let back_r = Rect::new(right_edge - bw, bar.y + 13.0 * u, bw, 36.0 * u);
         canvas.rounded(back_r, 9.0 * u, c.raised);
@@ -766,7 +779,16 @@ impl SetupView {
                 main_w,
                 (body.y + body.h - gap - main_top).max(160.0 * u),
             );
-            self.draw_sidebar(canvas, text, theme, u, side, setup.category, setup.sidebar_focus);
+            self.draw_sidebar(
+                canvas,
+                text,
+                theme,
+                u,
+                side,
+                setup.category,
+                setup.sidebar_focus,
+                setup.sidebar_restore_focus,
+            );
             match setup.category {
                 Category::Library => {
                     let rows = setup.rows(settings);
@@ -785,6 +807,9 @@ impl SetupView {
                 Category::Cores => self.draw_cores(canvas, text, theme, u, main, setup, settings),
                 Category::CoreSettings => {
                     self.draw_core_settings(canvas, text, theme, u, main, false, setup);
+                }
+                Category::Saves => {
+                    self.draw_saves(canvas, text, theme, u, main, false, setup);
                 }
                 Category::About => self.draw_about(canvas, text, theme, u, main, setup),
             }
@@ -820,8 +845,65 @@ impl SetupView {
         } else {
             let mut hx = 22.0 * u;
             let hints: Vec<(&str, &str)> = match setup.page {
+                Page::Main if setup.sidebar_focus => {
+                    vec![(prompt::DPAD, "Categories"), (prompt::A, "Enter"), (prompt::B, "Close")]
+                }
+                Page::Main if setup.category == Category::CoreSettings => {
+                    match &setup.core_settings.page {
+                        CoreSettingsPage::CoreList => vec![
+                            (prompt::DPAD, "Select Core"),
+                            (prompt::A, "Open"),
+                            (prompt::B, "Sidebar"),
+                        ],
+                        CoreSettingsPage::CoreHub { .. } => vec![
+                            (prompt::DPAD, "Row / Action"),
+                            (prompt::A, "Select"),
+                            (prompt::Y, "New Profile"),
+                            (prompt::B, "All Cores"),
+                        ],
+                        CoreSettingsPage::Edit { tab: ProfileEditorTab::Controls, .. } => vec![
+                            (prompt::LB, "Prev Tab"),
+                            (prompt::RB, "Next Tab"),
+                            (prompt::A, "Bind"),
+                            (prompt::X, "Reset"),
+                            (prompt::B, "Profiles"),
+                        ],
+                        CoreSettingsPage::Edit { .. } => vec![
+                            (prompt::LB, "Prev Tab"),
+                            (prompt::RB, "Next Tab"),
+                            (prompt::A, "Change"),
+                            (prompt::Y, "Restore Defaults"),
+                            (prompt::B, "Profiles"),
+                        ],
+                    }
+                }
+                Page::Main if setup.category == Category::Saves => match &setup.saves.page {
+                    SavesPage::CoreList => vec![
+                        (prompt::DPAD, "Select Core"),
+                        (prompt::A, "Open"),
+                        (prompt::B, "Sidebar"),
+                    ],
+                    SavesPage::CoreGames { .. } => vec![
+                        (prompt::DPAD, "Select Game"),
+                        (prompt::A, "Manage"),
+                        (prompt::B, "All Cores"),
+                    ],
+                    SavesPage::GameDetail { .. } => vec![
+                        (prompt::LB, "Saves / States"),
+                        (prompt::DPAD, "Row / Action"),
+                        (prompt::A, "Select"),
+                        (prompt::B, "Games"),
+                    ],
+                },
+                Page::Main if setup.category == Category::Controllers => vec![
+                    (prompt::LB, "Prev Port"),
+                    (prompt::RB, "Next Port"),
+                    (prompt::DPAD, "Navigate / Adjust"),
+                    (prompt::A, "Select"),
+                    (prompt::B, "Sidebar"),
+                ],
                 Page::Main => vec![
-                    (prompt::DPAD, "Left/Right Sidebar"),
+                    (prompt::DPAD, "Navigate"),
                     (prompt::A, "Select / Change"),
                     (prompt::B, "Back"),
                 ],
@@ -883,8 +965,13 @@ impl SetupView {
             return;
         }
 
-        let page_key =
-            format!("{}:{:?}:{:?}", setup.title(), setup.category, setup.core_settings.page);
+        let page_key = format!(
+            "{}:{:?}:{:?}:{:?}",
+            setup.title(),
+            setup.category,
+            setup.core_settings.page,
+            setup.saves.page
+        );
         if page_key != self.page {
             self.page = page_key;
             self.scrolled = 0.0;
@@ -1007,6 +1094,9 @@ impl SetupView {
                 }
                 Category::CoreSettings => {
                     self.draw_core_settings(canvas, text, theme, u, main, true, setup);
+                }
+                Category::Saves => {
+                    self.draw_saves(canvas, text, theme, u, main, true, setup);
                 }
                 Category::About => {
                     self.draw_mobile_about(canvas, text, theme, u, main, setup);
@@ -1154,6 +1244,9 @@ impl SetupView {
                 }
                 Category::CoreSettings => {
                     self.draw_core_settings(canvas, text, theme, u, main, true, setup);
+                }
+                Category::Saves => {
+                    self.draw_saves(canvas, text, theme, u, main, true, setup);
                 }
                 Category::About => {
                     self.draw_mobile_about(canvas, text, theme, u, main, setup);
@@ -2798,7 +2891,7 @@ impl SetupView {
             emu_rows as f32 * emu_tile_h + (emu_rows.saturating_sub(1) as f32) * emu_gap;
         let emu_box_h = box_pad + 26.0 * u + emu_grid_h + box_pad;
         let fullscreen_h = if !mobile && !setup.facts.android { 54.0 * u + 14.0 * u } else { 0.0 };
-        let restore_h = 46.0 * u;
+        let restore_h = if mobile { 46.0 * u } else { 0.0 };
         let whole = 24.0 * u
             + layout_h
             + 18.0 * u
@@ -2811,6 +2904,27 @@ impl SetupView {
             + 16.0 * u;
 
         self.max_scroll = (whole - area.h).max(0.0);
+        if self.follow && !setup.sidebar_focus && !mobile {
+            let target_y = match setup.appearance_section {
+                0 => 0.0,
+                1 => 24.0 * u + layout_h + 18.0 * u,
+                2 => 24.0 * u + layout_h + 18.0 * u + mode_box_h - dyn_row_h - box_pad,
+                3 => 24.0 * u + layout_h + 18.0 * u + mode_box_h + 16.0 * u,
+                _ => whole,
+            };
+            let target_h = match setup.appearance_section {
+                0 => layout_h + 24.0 * u,
+                1 => mode_card_h + 48.0 * u,
+                2 => dyn_row_h + 16.0 * u,
+                3 => emu_box_h.min(area.h),
+                _ => fullscreen_h + 16.0 * u,
+            };
+            if target_y < self.scrolled {
+                self.scrolled = target_y;
+            } else if target_y + target_h > self.scrolled + area.h {
+                self.scrolled = target_y + target_h - area.h;
+            }
+        }
         self.scrolled = self.scrolled.clamp(0.0, self.max_scroll);
         canvas.clip(area);
         let mut y = area.y - (self.scrolled + self.scroll_over.offset);
@@ -2818,13 +2932,14 @@ impl SetupView {
         let clip_bot = area.y + area.h;
 
         // 1. Collection / Library View Preset
+        let sec_foc = !setup.sidebar_focus && !mobile;
         text.draw(
             canvas,
             (area.x + 4.0 * u, y + 15.0 * u),
             if mobile { "LIBRARY VIEW" } else { "COLLECTION VIEW PRESET" },
             12.0 * u,
             Face::Bold,
-            c.dim,
+            if sec_foc && setup.appearance_section == 0 { c.accent } else { c.dim },
         );
         y += 24.0 * u;
         if mobile {
@@ -2869,12 +2984,29 @@ impl SetupView {
             for (i, &layout) in Layout::ALL.iter().enumerate() {
                 let r = Rect::new(area.x + i as f32 * (card_w + gap), y, card_w, layout_h);
                 let active = settings.view == layout;
-                canvas.rounded(r, 12.0 * u, if active { c.raised } else { c.panel });
+                let foc = sec_foc && setup.appearance_section == 0 && active;
+                canvas.rounded(
+                    r,
+                    12.0 * u,
+                    if foc {
+                        c.high
+                    } else if active {
+                        c.raised
+                    } else {
+                        c.panel
+                    },
+                );
                 canvas.outline(
                     r,
                     12.0 * u,
-                    if active { 2.0 * u } else { 1.0 * u },
-                    if active { c.accent } else { c.high },
+                    if foc {
+                        2.5 * u
+                    } else if active {
+                        2.0 * u
+                    } else {
+                        1.0 * u
+                    },
+                    if active || foc { c.accent } else { c.high },
                 );
                 text.draw_centred(
                     canvas,
@@ -2907,7 +3039,12 @@ impl SetupView {
 
         let mode_box = Rect::new(area.x, y, area.w, mode_box_h);
         canvas.rounded(mode_box, 14.0 * u, c.panel);
-        canvas.outline(mode_box, 14.0 * u, 1.0 * u, c.high);
+        canvas.outline(
+            mode_box,
+            14.0 * u,
+            if sec_foc && setup.appearance_section == 1 { 2.0 * u } else { 1.0 * u },
+            if sec_foc && setup.appearance_section == 1 { c.accent } else { c.high },
+        );
 
         let mut my = mode_box.y + box_pad;
         text.draw(
@@ -3057,6 +3194,9 @@ impl SetupView {
             c.dim,
         );
         if dyn_r.y + dyn_r.h > clip_top && dyn_r.y < clip_bot {
+            if sec_foc && setup.appearance_section == 2 {
+                canvas.outline(dyn_r, 10.0 * u, 2.0 * u, c.accent);
+            }
             self.hits.push((dyn_r, Hit::ToggleDynamicTheme));
         }
 
@@ -3065,7 +3205,12 @@ impl SetupView {
         // 3. Box 2: Emulator Themes (all 21 official emuforge emulators)
         let emu_box = Rect::new(area.x, y, area.w, emu_box_h);
         canvas.rounded(emu_box, 14.0 * u, c.panel);
-        canvas.outline(emu_box, 14.0 * u, 1.0 * u, c.high);
+        canvas.outline(
+            emu_box,
+            14.0 * u,
+            if sec_foc && setup.appearance_section == 3 { 2.0 * u } else { 1.0 * u },
+            if sec_foc && setup.appearance_section == 3 { c.accent } else { c.high },
+        );
 
         let mut ey = emu_box.y + box_pad;
         text.draw(
@@ -3133,14 +3278,32 @@ impl SetupView {
             }
             let selected = settings.theme.emulator.as_deref() == Some(pal.id);
             let active = selected && !is_custom;
+            let emu_foc =
+                sec_foc && setup.appearance_section == 3 && setup.appearance_emu_idx == idx + 1;
             let pal_theme = pal.theme(is_dark);
 
-            canvas.rounded(r, 11.0 * u, if active { c.raised } else { c.background });
+            canvas.rounded(
+                r,
+                11.0 * u,
+                if emu_foc {
+                    c.high
+                } else if active {
+                    c.raised
+                } else {
+                    c.background
+                },
+            );
             canvas.outline(
                 r,
                 11.0 * u,
-                if active { 2.0 * u } else { 1.0 * u },
-                if active {
+                if emu_foc {
+                    2.5 * u
+                } else if active {
+                    2.0 * u
+                } else {
+                    1.0 * u
+                },
+                if emu_foc || active {
                     c.accent
                 } else if selected {
                     c.dim
@@ -3207,8 +3370,14 @@ impl SetupView {
         // 4. Desktop Fullscreen toggle
         if !mobile && !setup.facts.android {
             let fs_r = Rect::new(area.x, y, area.w, 54.0 * u);
-            canvas.rounded(fs_r, 12.0 * u, c.panel);
-            canvas.outline(fs_r, 12.0 * u, 1.0 * u, c.high);
+            let fs_foc = sec_foc && setup.appearance_section == 4;
+            canvas.rounded(fs_r, 12.0 * u, if fs_foc { c.high } else { c.panel });
+            canvas.outline(
+                fs_r,
+                12.0 * u,
+                if fs_foc { 2.0 * u } else { 1.0 * u },
+                if fs_foc { c.accent } else { c.high },
+            );
             text.draw(
                 canvas,
                 (fs_r.x + 14.0 * u, fs_r.y + 33.0 * u),
@@ -3258,20 +3427,22 @@ impl SetupView {
             y += 54.0 * u + 14.0 * u;
         }
 
-        // 5. Restore Default Settings button
-        let rest = Rect::new(area.x, y, area.w, restore_h);
-        canvas.rounded(rest, 12.0 * u, c.danger.alpha(28));
-        canvas.outline(rest, 12.0 * u, 1.2 * u, c.danger.alpha(140));
-        text.draw_centred(
-            canvas,
-            (rest.x + rest.w * 0.5, rest.y + rest.h * 0.5 + 5.0 * u),
-            "Restore Default Settings",
-            14.0 * u,
-            Face::Bold,
-            c.danger,
-        );
-        if rest.y + rest.h > clip_top && rest.y < clip_bot {
-            self.hits.push((rest, Hit::RestoreGeneralDefaults));
+        // 5. Restore All Defaults button on mobile (desktop has it pinned in the sidebar)
+        if mobile {
+            let rest = Rect::new(area.x, y, area.w, restore_h);
+            canvas.rounded(rest, 12.0 * u, c.danger.alpha(28));
+            canvas.outline(rest, 12.0 * u, 1.2 * u, c.danger.alpha(140));
+            text.draw_centred(
+                canvas,
+                (rest.x + rest.w * 0.5, rest.y + rest.h * 0.5 + 5.0 * u),
+                "Restore All Defaults",
+                14.0 * u,
+                Face::Bold,
+                c.danger,
+            );
+            if rest.y + rest.h > clip_top && rest.y < clip_bot {
+                self.hits.push((rest, Hit::RestoreGeneralDefaults));
+            }
         }
         canvas.unclip();
     }
@@ -3358,9 +3529,18 @@ impl SetupView {
             );
         }
 
-        for (r, lbl, dark_seed) in [(dark_r, "Dark Base", true), (light_r, "Light Base", false)] {
-            canvas.rounded(r, 8.0 * u, c.raised);
-            canvas.outline(r, 8.0 * u, 1.0 * u, c.high);
+        let ct_foc = !setup.sidebar_focus;
+        for (idx, (r, lbl, dark_seed)) in
+            [(dark_r, "Dark Base", true), (light_r, "Light Base", false)].into_iter().enumerate()
+        {
+            let focused = ct_foc && setup.custom_theme_row == 4 + idx;
+            canvas.rounded(r, 8.0 * u, if focused { c.high } else { c.raised });
+            canvas.outline(
+                r,
+                8.0 * u,
+                if focused { 2.0 * u } else { 1.0 * u },
+                if focused { c.accent } else { c.high },
+            );
             let fit = text.fit(lbl, 11.5 * u, Face::Bold, r.w - 8.0 * u);
             text.draw_centred(
                 canvas,
@@ -3375,6 +3555,19 @@ impl SetupView {
             }
         }
         canvas.rounded(done_r, 8.0 * u, c.accent);
+        if ct_foc && setup.custom_theme_row == 6 {
+            canvas.outline(
+                Rect::new(
+                    done_r.x - 2.0 * u,
+                    done_r.y - 2.0 * u,
+                    done_r.w + 4.0 * u,
+                    done_r.h + 4.0 * u,
+                ),
+                10.0 * u,
+                2.0 * u,
+                c.text,
+            );
+        }
         text.draw_centred(
             canvas,
             (done_r.x + done_r.w * 0.5, done_r.y + done_r.h * 0.5 + 4.5 * u),
@@ -3402,8 +3595,14 @@ impl SetupView {
         };
 
         // --- Panel A: Cached Interactive HSV Color Wheel + Brightness Slider ---
+        let wheel_foc = ct_foc && matches!(setup.custom_theme_row, 1..=3);
         canvas.rounded(wheel_panel, 14.0 * u, c.panel);
-        canvas.outline(wheel_panel, 14.0 * u, 1.0 * u, c.high);
+        canvas.outline(
+            wheel_panel,
+            14.0 * u,
+            if wheel_foc { 2.0 * u } else { 1.0 * u },
+            if wheel_foc { c.accent } else { c.high },
+        );
 
         let wheel_x = wheel_panel.x + (wheel_panel.w - wheel_diam_f) * 0.5;
         let wheel_y = wheel_panel.y + pad;
@@ -3850,37 +4049,17 @@ impl SetupView {
             let box1_y = lbl1_y + 7.0 * u;
             let id_w = (icard.w - pad * 2.0 - paste_w - 8.0 * u).max(100.0 * u);
             let id_box = Rect::new(icard.x + pad, box1_y, id_w, field_h);
-            canvas.rounded(id_box, 9.0 * u, c.raised);
-            canvas.outline(
-                id_box,
-                9.0 * u,
-                if f_id { 2.0 * u } else { 1.0 * u },
-                if f_id { c.accent } else { c.high },
-            );
-            let id_txt = if setup.igdb_client_id.is_empty() {
-                "Tap to type or Paste...".to_owned()
-            } else {
-                text.fit(&setup.igdb_client_id, 13.5 * u, Face::Regular, id_box.w - 18.0 * u)
-            };
-            let tw1 = text.draw(
+            crate::draw::draw_text_input(
                 canvas,
-                (id_box.x + 10.0 * u, id_box.y + id_box.h * 0.5 + 5.0 * u),
-                &id_txt,
+                text,
+                id_box,
+                u,
+                &setup.igdb_client_id,
+                "Tap to type or Paste...",
+                f_id,
                 13.5 * u,
-                Face::Regular,
-                if setup.igdb_client_id.is_empty() { c.dim } else { c.text },
+                c,
             );
-            if f_id {
-                let cx = if setup.igdb_client_id.is_empty() {
-                    id_box.x + 10.0 * u
-                } else {
-                    id_box.x + 12.0 * u + tw1
-                };
-                canvas.fill(
-                    Rect::new(cx, id_box.y + 9.0 * u, 2.0 * u, id_box.h - 18.0 * u),
-                    c.accent,
-                );
-            }
             let push_clipped = |hits: &mut Vec<(Rect, Hit)>, r: Rect, h: Hit| {
                 let y0 = r.y.max(body.y);
                 let y1 = (r.y + r.h).min(body.y + body.h);
@@ -3916,39 +4095,22 @@ impl SetupView {
             let box2_y = lbl2_y + 7.0 * u;
             let sec_w = (icard.w - pad * 2.0 - paste_w - eye_w - 16.0 * u).max(80.0 * u);
             let sec_box = Rect::new(icard.x + pad, box2_y, sec_w, field_h);
-            canvas.rounded(sec_box, 9.0 * u, c.raised);
-            canvas.outline(
-                sec_box,
-                9.0 * u,
-                if f_sec { 2.0 * u } else { 1.0 * u },
-                if f_sec { c.accent } else { c.high },
-            );
-            let sec_txt = if setup.igdb_client_secret.is_empty() {
-                "Tap to type or Paste...".to_owned()
-            } else if setup.show_secret {
-                text.fit(&setup.igdb_client_secret, 13.5 * u, Face::Regular, sec_box.w - 18.0 * u)
+            let sec_val = if setup.igdb_client_secret.is_empty() || setup.show_secret {
+                setup.igdb_client_secret.clone()
             } else {
                 creds::mask(&setup.igdb_client_secret)
             };
-            let tw2 = text.draw(
+            crate::draw::draw_text_input(
                 canvas,
-                (sec_box.x + 10.0 * u, sec_box.y + sec_box.h * 0.5 + 5.0 * u),
-                &sec_txt,
+                text,
+                sec_box,
+                u,
+                &sec_val,
+                "Tap to type or Paste...",
+                f_sec,
                 13.5 * u,
-                Face::Regular,
-                if setup.igdb_client_secret.is_empty() { c.dim } else { c.text },
+                c,
             );
-            if f_sec {
-                let cx = if setup.igdb_client_secret.is_empty() {
-                    sec_box.x + 10.0 * u
-                } else {
-                    sec_box.x + 12.0 * u + tw2
-                };
-                canvas.fill(
-                    Rect::new(cx, sec_box.y + 9.0 * u, 2.0 * u, sec_box.h - 18.0 * u),
-                    c.accent,
-                );
-            }
             push_clipped(&mut self.hits, sec_box, Hit::IgdbField(IgdbField::ClientSecret));
 
             let paste2 = Rect::new(sec_box.x + sec_box.w + 8.0 * u, box2_y, paste_w, field_h);
@@ -4377,6 +4539,7 @@ impl SetupView {
         area: Rect,
         active: Category,
         sidebar_focus: bool,
+        restore_focus: bool,
     ) {
         let c = &theme.colours;
         canvas.rounded(area, 14.0 * u, c.panel);
@@ -4384,7 +4547,7 @@ impl SetupView {
             canvas.outline(area, 14.0 * u, 1.5 * u, c.accent.alpha(140));
         }
         let pad = 10.0 * u;
-        let row_h = 46.0 * u;
+        let row_h = 44.0 * u;
         for (i, &cat) in Category::ALL.iter().enumerate() {
             let r = Rect::new(
                 area.x + pad,
@@ -4392,7 +4555,7 @@ impl SetupView {
                 area.w - pad * 2.0,
                 row_h,
             );
-            let is_active = cat == active;
+            let is_active = cat == active && !restore_focus;
             if is_active {
                 canvas.rounded(r, 10.0 * u, if sidebar_focus { c.high } else { c.raised });
                 canvas.rounded(
@@ -4412,28 +4575,38 @@ impl SetupView {
                 canvas,
                 (r.x + 42.0 * u, by),
                 cat.label(),
-                15.5 * u,
+                15.0 * u,
                 if is_active { Face::Bold } else { Face::Regular },
                 txt_col,
             );
             self.hits.push((r, Hit::Category(cat)));
         }
 
-        // Single main-menu "Restore Settings" button at the bottom of the sidebar (with confirm nag).
+        // Single main-menu "Restore All Defaults" button at the bottom of the sidebar (with full-reset nag).
         let rst_h = 36.0 * u;
         let last_cat_y = area.y + pad + Category::ALL.len() as f32 * (row_h + 4.0 * u);
         if area.y + area.h - pad - rst_h > last_cat_y + 8.0 * u {
             let rr =
                 Rect::new(area.x + pad, area.y + area.h - pad - rst_h, area.w - pad * 2.0, rst_h);
-            canvas.rounded(rr, 8.0 * u, c.danger.alpha(28));
-            canvas.outline(rr, 8.0 * u, 1.0 * u, c.danger.alpha(95));
+            let rst_foc = sidebar_focus && restore_focus;
+            canvas.rounded(
+                rr,
+                8.0 * u,
+                if rst_foc { c.danger.alpha(65) } else { c.danger.alpha(28) },
+            );
+            canvas.outline(
+                rr,
+                8.0 * u,
+                if rst_foc { 2.0 * u } else { 1.0 * u },
+                if rst_foc { c.accent } else { c.danger.alpha(95) },
+            );
             text.draw_centred(
                 canvas,
                 (rr.x + rr.w / 2.0, rr.y + rr.h * 0.65),
-                "Restore Defaults",
-                13.0 * u,
+                "Restore All Defaults",
+                12.5 * u,
                 Face::Bold,
-                c.danger,
+                if rst_foc { c.text } else { c.danger },
             );
             self.hits.push((rr, Hit::RestoreGeneralDefaults));
         }
@@ -4558,34 +4731,17 @@ impl SetupView {
             if f_id { c.accent } else { c.dim },
         );
         let id_box = Rect::new(icard.x + pad + label_w, iy1, input_w, 32.0 * u);
-        canvas.rounded(id_box, 7.0 * u, c.raised);
-        canvas.outline(
-            id_box,
-            7.0 * u,
-            if f_id { 2.0 * u } else { 1.0 * u },
-            if f_id { c.accent } else { c.high },
-        );
-        let id_txt = if setup.igdb_client_id.is_empty() {
-            "Click & Ctrl+V or press Paste...".to_owned()
-        } else {
-            text.fit(&setup.igdb_client_id, 14.0 * u, Face::Regular, id_box.w - 20.0 * u)
-        };
-        let tw1 = text.draw(
+        crate::draw::draw_text_input(
             canvas,
-            (id_box.x + 10.0 * u, id_box.y + 21.0 * u),
-            &id_txt,
+            text,
+            id_box,
+            u,
+            &setup.igdb_client_id,
+            "Click & Ctrl+V or press Paste...",
+            f_id,
             14.0 * u,
-            Face::Regular,
-            if setup.igdb_client_id.is_empty() { c.dim } else { c.text },
+            c,
         );
-        if f_id {
-            let cx = if setup.igdb_client_id.is_empty() {
-                id_box.x + 10.0 * u
-            } else {
-                id_box.x + 12.0 * u + tw1
-            };
-            canvas.fill(Rect::new(cx, id_box.y + 7.0 * u, 2.0 * u, 18.0 * u), c.accent);
-        }
         self.hits.push((id_box, Hit::IgdbField(IgdbField::ClientId)));
 
         let paste1 = Rect::new(id_box.x + id_box.w + 8.0 * u, iy1, paste_w, 32.0 * u);
@@ -4620,36 +4776,22 @@ impl SetupView {
             if f_sec { c.accent } else { c.dim },
         );
         let sec_box = Rect::new(icard.x + pad + label_w, iy2, input_w, 32.0 * u);
-        canvas.rounded(sec_box, 7.0 * u, c.raised);
-        canvas.outline(
-            sec_box,
-            7.0 * u,
-            if f_sec { 2.0 * u } else { 1.0 * u },
-            if f_sec { c.accent } else { c.high },
-        );
-        let sec_shown = if setup.igdb_client_secret.is_empty() {
-            "Click & Ctrl+V or press Paste...".to_owned()
-        } else if setup.show_secret {
-            text.fit(&setup.igdb_client_secret, 14.0 * u, Face::Regular, sec_box.w - 20.0 * u)
+        let sec_val = if setup.igdb_client_secret.is_empty() || setup.show_secret {
+            setup.igdb_client_secret.clone()
         } else {
             creds::mask(&setup.igdb_client_secret)
         };
-        let tw2 = text.draw(
+        crate::draw::draw_text_input(
             canvas,
-            (sec_box.x + 10.0 * u, sec_box.y + 21.0 * u),
-            &sec_shown,
+            text,
+            sec_box,
+            u,
+            &sec_val,
+            "Click & Ctrl+V or press Paste...",
+            f_sec,
             14.0 * u,
-            Face::Regular,
-            if setup.igdb_client_secret.is_empty() { c.dim } else { c.text },
+            c,
         );
-        if f_sec {
-            let cx = if setup.igdb_client_secret.is_empty() {
-                sec_box.x + 10.0 * u
-            } else {
-                sec_box.x + 12.0 * u + tw2
-            };
-            canvas.fill(Rect::new(cx, sec_box.y + 7.0 * u, 2.0 * u, 18.0 * u), c.accent);
-        }
         self.hits.push((sec_box, Hit::IgdbField(IgdbField::ClientSecret)));
 
         let paste2 = Rect::new(sec_box.x + sec_box.w + 8.0 * u, iy2, paste_w, 32.0 * u);
@@ -4689,6 +4831,19 @@ impl SetupView {
         let test_w = 188.0 * u;
         let test_r = Rect::new(icard.x + pad, iy3, test_w, 32.0 * u);
         canvas.rounded(test_r, 8.0 * u, c.accent);
+        if !setup.sidebar_focus && setup.meta_igdb_row == Some(2) {
+            canvas.outline(
+                Rect::new(
+                    test_r.x - 2.0 * u,
+                    test_r.y - 2.0 * u,
+                    test_r.w + 4.0 * u,
+                    test_r.h + 4.0 * u,
+                ),
+                10.0 * u,
+                2.0 * u,
+                c.text,
+            );
+        }
         let tlabel = if setup.igdb_testing { "Testing..." } else { "Test & Save Connection" };
         text.draw_centred(
             canvas,
@@ -4699,6 +4854,14 @@ impl SetupView {
             c.on_accent,
         );
         self.hits.push((test_r, Hit::IgdbTest));
+
+        if !setup.sidebar_focus {
+            if setup.meta_igdb_row == Some(0) {
+                canvas.outline(id_box, 8.0 * u, 2.0 * u, c.accent);
+            } else if setup.meta_igdb_row == Some(1) {
+                canvas.outline(sec_box, 8.0 * u, 2.0 * u, c.accent);
+            }
+        }
 
         if let Some((ok, msg)) = &setup.igdb_status {
             let sx = test_r.x + test_r.w + 14.0 * u;
@@ -4726,7 +4889,11 @@ impl SetupView {
         // 3. Scrollable provider & manual scrape rows
         let rows_area = Rect::new(area.x, y, area.w, (area.y + area.h - y).max(100.0 * u));
         let rows = setup.rows(settings);
-        let sel = if setup.sidebar_focus { usize::MAX } else { setup.shown_chosen() };
+        let sel = if setup.sidebar_focus || setup.meta_igdb_row.is_some() {
+            usize::MAX
+        } else {
+            setup.shown_chosen()
+        };
         self.draw_rows(canvas, text, theme, u, rows_area, &rows, sel);
     }
 
@@ -4755,6 +4922,7 @@ impl SetupView {
             &setup.controller_editor,
             &mut self.art,
             setup.sidebar_focus,
+            setup.port_row,
             &mut chits,
         );
         for (r, h) in chits {
@@ -4851,6 +5019,19 @@ impl SetupView {
                 banner.h - 12.0 * u,
             );
             canvas.rounded(chk_r, 7.0 * u, c.accent);
+            if !setup.sidebar_focus && setup.cores_selected == 0 {
+                canvas.outline(
+                    Rect::new(
+                        chk_r.x - 2.0 * u,
+                        chk_r.y - 2.0 * u,
+                        chk_r.w + 4.0 * u,
+                        chk_r.h + 4.0 * u,
+                    ),
+                    9.0 * u,
+                    2.0 * u,
+                    c.text,
+                );
+            }
             text.draw_centred(
                 canvas,
                 (chk_r.x + chk_r.w / 2.0, chk_r.y + chk_r.h * 0.66),
@@ -4873,23 +5054,38 @@ impl SetupView {
         );
         y += 22.0 * u;
 
-        let list_bottom = area.y + area.h - 42.0 * u;
+        let list_bottom = area.y + area.h - 38.0 * u;
+        let list_area =
+            Rect::new(area.x + pad, y, area.w - pad * 2.0, (list_bottom - y).max(80.0 * u));
         let row_h = 38.0 * u;
-        // Prioritize installed or owned systems first so the player's systems are always visible.
-        let mut order: Vec<usize> = (0..SYSTEMS.len()).collect();
-        order.sort_by_key(|&i| {
-            let installed = SYSTEMS[i].cores.first().is_some_and(|p| p.is_installed());
-            let owned = setup.facts.owned_systems.contains(&i);
-            (!installed, !owned, i)
-        });
+        let row_step = row_h + 4.0 * u;
+        let order = setup.ordered_core_indices();
+        let whole = order.len() as f32 * row_step;
+        self.max_scroll = (whole - list_area.h).max(0.0);
+        if self.follow && !setup.sidebar_focus && setup.cores_selected > 0 {
+            let sel_y = (setup.cores_selected - 1) as f32 * row_step;
+            if sel_y < self.scrolled {
+                self.scrolled = sel_y;
+            } else if sel_y + row_h > self.scrolled + list_area.h {
+                self.scrolled = sel_y + row_h - list_area.h;
+            }
+        }
+        self.scrolled = self.scrolled.clamp(0.0, self.max_scroll);
 
+        canvas.clip(list_area);
+        let mut ry = list_area.y - (self.scrolled + self.scroll_over.offset);
         for (shown_idx, i) in order.into_iter().enumerate() {
-            let row = Rect::new(area.x + pad, y, area.w - pad * 2.0, row_h);
-            if row.y + row.h > list_bottom {
-                break;
+            let row = Rect::new(list_area.x, ry, list_area.w, row_h);
+            ry += row_step;
+            if row.y + row.h < list_area.y || row.y > list_area.y + list_area.h {
+                continue;
             }
             let sys = &SYSTEMS[i];
-            if shown_idx.is_multiple_of(2) {
+            let focused = !setup.sidebar_focus && setup.cores_selected == shown_idx + 1;
+            if focused {
+                canvas.rounded(row, 8.0 * u, c.high);
+                canvas.outline(row, 8.0 * u, 1.5 * u, c.accent);
+            } else if shown_idx.is_multiple_of(2) {
                 canvas.rounded(row, 8.0 * u, c.raised.alpha(120));
             }
             let by = row.y + 24.0 * u;
@@ -4916,7 +5112,7 @@ impl SetupView {
                     c.panel
                 };
                 canvas.rounded(cr, 6.0 * u, bg);
-                canvas.outline(cr, 6.0 * u, 1.0 * u, c.high);
+                canvas.outline(cr, 6.0 * u, 1.0 * u, if focused { c.accent } else { c.high });
                 text.draw_centred(
                     canvas,
                     (cr.x + cr.w / 2.0, by - 1.0 * u),
@@ -4925,7 +5121,11 @@ impl SetupView {
                     Face::Bold,
                     c.text,
                 );
-                self.hits.push((cr, Hit::SwitchCoreChannel(i)));
+                let y0 = cr.y.max(list_area.y);
+                let y1 = (cr.y + cr.h).min(list_area.y + list_area.h);
+                if y1 > y0 {
+                    self.hits.push((Rect::new(cr.x, y0, cr.w, y1 - y0), Hit::SwitchCoreChannel(i)));
+                }
                 rx = cr.x - 10.0 * u;
             }
 
@@ -4960,8 +5160,8 @@ impl SetupView {
             }
             let bfit = text.fit(&badge_txt, 13.0 * u, Face::Regular, (rx - bx - iw).max(40.0 * u));
             text.draw(canvas, (bx + iw, by), &bfit, 13.0 * u, Face::Regular, badge_col);
-            y += row_h + 4.0 * u;
         }
+        canvas.unclip();
 
         let lr = settings
             .libretro
@@ -5019,7 +5219,7 @@ impl SetupView {
         // Action links: GitHub Bug / Help / Contribute
         y += 4.0 * u;
         let mut bx = area.x + pad;
-        for (label, url, accent) in [
+        for (li, (label, url, accent)) in [
             ("Report Bug on GitHub", "https://github.com/emuforge/frontend/issues/new", true),
             (
                 "Get Help & Contribute (emuforge/harness)",
@@ -5027,13 +5227,35 @@ impl SetupView {
                 false,
             ),
             ("emuforge.org", "https://emuforge.org", false),
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let bw = text.width(label, 13.0 * u, Face::Bold) + 24.0 * u;
             if bx + bw > area.x + area.w - pad {
                 break;
             }
             let r = Rect::new(bx, y, bw, 34.0 * u);
-            canvas.rounded(r, 8.0 * u, if accent { c.accent } else { c.raised });
+            let focused = !setup.sidebar_focus && setup.about_selected == li;
+            canvas.rounded(
+                r,
+                8.0 * u,
+                if accent {
+                    c.accent
+                } else if focused {
+                    c.high
+                } else {
+                    c.raised
+                },
+            );
+            if focused {
+                canvas.outline(
+                    Rect::new(r.x - 1.5 * u, r.y - 1.5 * u, r.w + 3.0 * u, r.h + 3.0 * u),
+                    9.5 * u,
+                    2.0 * u,
+                    if accent { c.text } else { c.accent },
+                );
+            }
             text.draw_centred(
                 canvas,
                 (r.x + r.w / 2.0, r.y + r.h * 0.65),
@@ -5063,7 +5285,11 @@ impl SetupView {
                 if row.y + row.h > area.y + area.h - 48.0 * u {
                     break;
                 }
-                canvas.rounded(row, 8.0 * u, c.raised);
+                let focused = !setup.sidebar_focus && setup.about_selected == 3 + idx;
+                canvas.rounded(row, 8.0 * u, if focused { c.high } else { c.raised });
+                if focused {
+                    canvas.outline(row, 8.0 * u, 1.5 * u, c.accent);
+                }
                 let title =
                     format!("{} ({}) -> {}", rep.game_title, rep.emulator, rep.reported.label());
                 let fit = text.fit(&title, 13.5 * u, Face::Bold, row.w - 150.0 * u);
@@ -5136,14 +5362,27 @@ impl SetupView {
             self.hits.push((r, hit));
             right = r.x - 8.0 * u;
         }
-        let loc = if !browser.typed.is_empty() {
-            browser.typed.clone()
-        } else {
-            browser.at.as_ref().map_or_else(|| "Places".into(), |p| p.display().to_string())
-        };
-        let fitted =
-            text.fit(&loc, 14.5 * u, Face::Regular, (right - bar.x - 24.0 * u).max(60.0 * u));
-        text.draw(canvas, (bar.x + 14.0 * u, by), &fitted, 14.5 * u, Face::Regular, c.text);
+        let loc_box = Rect::new(
+            bar.x + 8.0 * u,
+            bar.y + 5.0 * u,
+            (right - bar.x - 16.0 * u).max(80.0 * u),
+            h - 10.0 * u,
+        );
+        let placeholder = browser.at.as_ref().map_or_else(
+            || "Places (type to filter or enter path...)".into(),
+            |p| p.display().to_string(),
+        );
+        crate::draw::draw_text_input(
+            canvas,
+            text,
+            loc_box,
+            u,
+            &browser.typed,
+            &placeholder,
+            true,
+            14.0 * u,
+            c,
+        );
         top + h + 10.0 * u
     }
 
@@ -5381,6 +5620,7 @@ impl SetupView {
         mobile: bool,
         setup: &Setup,
     ) {
+        let mut scroll_pos = self.scrolled + self.scroll_over.offset;
         let touch_body = crate::core_settings_view::draw(
             canvas,
             text,
@@ -5390,16 +5630,51 @@ impl SetupView {
             mobile,
             setup,
             &mut self.art,
-            self.scrolled + self.scroll_over.offset,
+            &mut scroll_pos,
+            self.follow,
             &mut self.max_scroll,
             &mut self.hits,
         );
+        if self.follow {
+            self.scrolled = scroll_pos.clamp(0.0, self.max_scroll);
+        }
         if let Some(body) = touch_body {
             if body.rect.w > body.rect.h * 1.15 {
                 self.draw_mobile_touch_editor_landscape(canvas, text, theme, u, body.rect, setup);
             } else {
                 self.draw_mobile_touch_editor(canvas, text, theme, u, body.rect, setup);
             }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_saves(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        text: &mut Text,
+        theme: &Theme,
+        u: f32,
+        area: Rect,
+        mobile: bool,
+        setup: &Setup,
+    ) {
+        let mut scroll_pos = self.scrolled + self.scroll_over.offset;
+        crate::saves_view::draw(
+            canvas,
+            text,
+            theme,
+            u,
+            area,
+            mobile,
+            setup,
+            &mut self.state_thumbs,
+            &mut scroll_pos,
+            self.follow,
+            &mut self.max_scroll,
+            &mut self.hits,
+        );
+        if self.follow {
+            self.scrolled = scroll_pos.clamp(0.0, self.max_scroll);
         }
     }
 }

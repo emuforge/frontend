@@ -41,6 +41,7 @@ pub mod mobile;
 pub mod places;
 pub mod report;
 pub mod saves;
+pub mod saves_view;
 pub mod settings;
 pub mod setup;
 pub mod setup_view;

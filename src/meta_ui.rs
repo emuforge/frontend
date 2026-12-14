@@ -533,28 +533,17 @@ pub fn draw_research_modal(
     let qy = panel.y + 58.0 * u;
     let search_btn_w = 104.0 * u;
     let qbox = Rect::new(panel.x + pad, qy, w - pad * 2.0 - search_btn_w - 10.0 * u, 40.0 * u);
-    canvas.rounded(qbox, 9.0 * u, c.raised);
-    canvas.outline(
-        qbox,
-        9.0 * u,
-        if modal.typing { 2.0 * u } else { 1.0 * u },
-        if modal.typing { c.accent } else { c.high },
-    );
-    let shown = text.fit(&modal.query, 16.0 * u, Face::Regular, qbox.w - 24.0 * u);
-    let tw = text.draw(
+    crate::draw::draw_text_input(
         canvas,
-        (qbox.x + 12.0 * u, qbox.y + 26.0 * u),
-        &shown,
+        text,
+        qbox,
+        u,
+        &modal.query,
+        "Type game title to search...",
+        modal.typing,
         16.0 * u,
-        Face::Regular,
-        c.text,
+        c,
     );
-    if modal.typing {
-        canvas.fill(
-            Rect::new(qbox.x + 14.0 * u + tw, qbox.y + 10.0 * u, 2.0 * u, 20.0 * u),
-            c.accent,
-        );
-    }
     hits.push((qbox, ResearchHit::QueryBox));
 
     let sbtn = Rect::new(qbox.x + qbox.w + 10.0 * u, qy, search_btn_w, 40.0 * u);

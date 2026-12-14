@@ -3,8 +3,45 @@
 //! something changed, so this costs nothing while the player looks.
 
 use std::collections::HashMap;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use ab_glyph::{Font, FontRef, GlyphId, PxScale, ScaleFont};
+
+const CARET_BLINK_MS: u64 = 530;
+static CARET_EPOCH: OnceLock<Instant> = OnceLock::new();
+static CARET_RESET_MS: AtomicU64 = AtomicU64::new(0);
+
+fn caret_elapsed_ms(now: Instant) -> u64 {
+    let epoch = *CARET_EPOCH.get_or_init(|| now);
+    let now_ms = now.saturating_duration_since(epoch).as_millis() as u64;
+    let reset_ms = CARET_RESET_MS.load(Ordering::Relaxed);
+    now_ms.saturating_sub(reset_ms)
+}
+
+/// Resets the global text-input caret blink phase so the caret stays solid right after typing or
+/// focusing a text box (just like a web browser input).
+pub fn caret_reset() {
+    let now = Instant::now();
+    let epoch = *CARET_EPOCH.get_or_init(|| now);
+    let now_ms = now.saturating_duration_since(epoch).as_millis() as u64;
+    CARET_RESET_MS.store(now_ms, Ordering::Relaxed);
+}
+
+/// Whether the blinking text-input caret is currently visible at `now`.
+#[must_use]
+pub fn caret_visible(now: Instant) -> bool {
+    (caret_elapsed_ms(now) / CARET_BLINK_MS).is_multiple_of(2)
+}
+
+/// Next monotonic instant when the text-input caret should toggle visibility.
+#[must_use]
+pub fn next_caret_blink(now: Instant) -> Instant {
+    let elapsed = caret_elapsed_ms(now);
+    let rem = CARET_BLINK_MS - (elapsed % CARET_BLINK_MS);
+    now + Duration::from_millis(rem.max(16))
+}
 
 /// A colour, with how opaque it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -969,6 +1006,32 @@ impl Text {
         out
     }
 
+    /// Returns the rightmost slice of `text` that fits within `width` pixels so an actively edited
+    /// text input keeps the typing caret visible at the end.
+    pub fn fit_tail<'a>(&self, text: &'a str, size: f32, face: Face, width: f32) -> &'a str {
+        if width <= 0.0 || text.is_empty() {
+            return "";
+        }
+        if self.width(text, size, face) <= width {
+            return text;
+        }
+        let font = self.font(face).as_scaled(PxScale::from(size));
+        let mut total = 0.0f32;
+        let mut after: Option<GlyphId> = None;
+        let mut start = text.len();
+        for (idx, c) in text.char_indices().rev() {
+            let id = font.glyph_id(c);
+            let step = font.h_advance(id) + after.map_or(0.0, |next| font.kern(id, next));
+            if total + step > width {
+                break;
+            }
+            total += step;
+            after = Some(id);
+            start = idx;
+        }
+        &text[start..]
+    }
+
     /// `text` broken into lines no wider than `width`, at most `lines` of them; the last one is
     /// cut when there is more.
     pub fn wrap(&self, text: &str, size: f32, face: Face, width: f32, lines: usize) -> Vec<String> {
@@ -1081,6 +1144,66 @@ impl Text {
     ) {
         let width = self.width(text, size, face);
         self.draw(canvas, (x - width / 2.0, y), text, size, face, color);
+    }
+}
+
+/// Draws a browser-style text input field with clear focus ring, placeholder text, tail-scrolling
+/// for long values, and a blinking I-beam caret (visible even when empty).
+#[allow(clippy::too_many_arguments)]
+pub fn draw_text_input(
+    canvas: &mut Canvas<'_>,
+    text: &mut Text,
+    rect: Rect,
+    u: f32,
+    value: &str,
+    placeholder: &str,
+    focused: bool,
+    font_size: f32,
+    colours: &crate::theme::Colours,
+) {
+    let radius = 8.0 * u;
+    let fill = if focused { colours.background } else { colours.raised };
+    canvas.rounded(rect, radius, fill);
+    if focused {
+        canvas.rounded(rect, radius, colours.accent.alpha(16));
+    }
+    canvas.outline(
+        rect,
+        radius,
+        if focused { 2.0 * u } else { 1.0 * u },
+        if focused { colours.accent } else { colours.high },
+    );
+
+    let pad_x = 12.0 * u;
+    let max_w = (rect.w - pad_x * 2.0 - 4.0 * u).max(16.0 * u);
+    let (ascent, descent) = text.metrics(font_size, Face::Regular);
+    let baseline = rect.y + (rect.h + ascent - descent) * 0.5;
+    let text_x = rect.x + pad_x;
+
+    let caret_x = if value.is_empty() {
+        if !placeholder.is_empty() {
+            let ph = text.fit(placeholder, font_size, Face::Regular, max_w);
+            text.draw(
+                canvas,
+                (text_x + 3.0 * u, baseline),
+                &ph,
+                font_size,
+                Face::Regular,
+                colours.dim,
+            );
+        }
+        text_x
+    } else {
+        let visible = text.fit_tail(value, font_size, Face::Regular, max_w);
+        let tw =
+            text.draw(canvas, (text_x, baseline), visible, font_size, Face::Regular, colours.text);
+        (text_x + tw + 1.5 * u).min(rect.x + rect.w - pad_x)
+    };
+
+    if focused && caret_visible(Instant::now()) {
+        let caret_h = (font_size * 1.25).min(rect.h - 10.0 * u).max(12.0 * u);
+        let caret_y = rect.y + (rect.h - caret_h) * 0.5;
+        canvas.fill(Rect::new(caret_x, caret_y, (2.0 * u).max(1.5), caret_h), colours.accent);
     }
 }
 
@@ -1209,6 +1332,24 @@ mod tests {
             (text_center - icon_center).abs() <= 1.5,
             "icon center ({icon_center}) should align with text center ({text_center})"
         );
+    }
+
+    #[test]
+    fn fit_tail_keeps_end_of_long_text_visible() {
+        let text = Text::new();
+        let long = "VeryLongProfileNameForNintendo64GoldenEye60FPS";
+        let tail = text.fit_tail(long, 16.0, Face::Regular, 100.0);
+        assert!(tail.ends_with("60FPS"));
+        assert!(text.width(tail, 16.0, Face::Regular) <= 100.0);
+        assert_eq!(text.fit_tail("Short", 16.0, Face::Regular, 200.0), "Short");
+    }
+
+    #[test]
+    fn caret_is_visible_immediately_after_reset() {
+        caret_reset();
+        let now = Instant::now();
+        assert!(caret_visible(now));
+        assert!(next_caret_blink(now) > now);
     }
 
     #[test]

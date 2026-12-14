@@ -20,7 +20,7 @@ use crate::controllers::{
     StickGate, StickSpec, TriggerSpec, pretty_key, pretty_pad,
 };
 use crate::draw::{Canvas, Face, Image, Rect, Rgba, Text};
-use crate::icons::ui;
+use crate::icons::{prompt, ui};
 use crate::settings::PortConfig;
 use crate::setup::ControllerTab;
 use crate::theme::Theme;
@@ -313,6 +313,7 @@ pub fn draw(
     editor: &ControllerEditor,
     _art: &mut ControllerArt,
     sidebar_focus: bool,
+    port_row: usize,
     hits: &mut Vec<(Rect, CtrlHit)>,
 ) {
     let c = &theme.colours;
@@ -321,6 +322,9 @@ pub fn draw(
     // --- Row 1: Physical Port Tabs + Hotkeys & Combos ---
     let tab_h = 34.0 * u;
     let mut tx = area.x;
+    let l1_w = text.width(prompt::LB, 16.0 * u, Face::Prompts);
+    text.draw(canvas, (tx, y + tab_h * 0.68), prompt::LB, 16.0 * u, Face::Prompts, c.dim);
+    tx += l1_w + 6.0 * u;
     for t in ControllerTab::ALL {
         let lbl = match t {
             ControllerTab::Port(i) => format!("Player {}", i + 1),
@@ -342,11 +346,20 @@ pub fn draw(
         hits.push((r, CtrlHit::Tab(t)));
         tx += tw + 6.0 * u;
     }
+    text.draw(canvas, (tx, y + tab_h * 0.68), prompt::RB, 16.0 * u, Face::Prompts, c.dim);
 
     if matches!(tab, ControllerTab::Port(_)) {
         let rst_w = 140.0 * u;
         let rst_r = Rect::new(area.x + area.w - rst_w, y, rst_w, tab_h);
-        canvas.rounded(rst_r, 8.0 * u, c.danger.alpha(35));
+        let rst_foc = !sidebar_focus && port_row == 6;
+        canvas.rounded(
+            rst_r,
+            8.0 * u,
+            if rst_foc { c.danger.alpha(60) } else { c.danger.alpha(35) },
+        );
+        if rst_foc {
+            canvas.outline(rst_r, 8.0 * u, 2.0 * u, c.accent);
+        }
         text.draw_centred(
             canvas,
             (rst_r.x + rst_r.w / 2.0, rst_r.y + rst_r.h * 0.65),
@@ -398,7 +411,11 @@ pub fn draw(
 
     // 1. Port Connected
     let r1 = Rect::new(area.x, y, area.w, row_h);
-    canvas.rounded(r1, 10.0 * u, c.panel);
+    let f1 = !sidebar_focus && port_row == 0;
+    canvas.rounded(r1, 10.0 * u, if f1 { c.high } else { c.panel });
+    if f1 {
+        canvas.outline(r1, 10.0 * u, 1.8 * u, c.accent);
+    }
     text.draw(
         canvas,
         (r1.x + 14.0 * u, r1.y + r1.h * 0.62),
@@ -425,7 +442,11 @@ pub fn draw(
 
     // 2. Physical Device
     let r2 = Rect::new(area.x, y, area.w, row_h);
-    canvas.rounded(r2, 10.0 * u, c.panel);
+    let f2 = !sidebar_focus && port_row == 1;
+    canvas.rounded(r2, 10.0 * u, if f2 { c.high } else { c.panel });
+    if f2 {
+        canvas.outline(r2, 10.0 * u, 1.8 * u, c.accent);
+    }
     text.draw(
         canvas,
         (r2.x + 14.0 * u, r2.y + r2.h * 0.62),
@@ -451,7 +472,11 @@ pub fn draw(
 
     // 3. Stick Deadzone
     let r3 = Rect::new(area.x, y, area.w, row_h);
-    canvas.rounded(r3, 10.0 * u, c.panel);
+    let f3 = !sidebar_focus && port_row == 2;
+    canvas.rounded(r3, 10.0 * u, if f3 { c.high } else { c.panel });
+    if f3 {
+        canvas.outline(r3, 10.0 * u, 1.8 * u, c.accent);
+    }
     text.draw(
         canvas,
         (r3.x + 14.0 * u, r3.y + r3.h * 0.62),
@@ -496,7 +521,11 @@ pub fn draw(
 
     // 4. Rumble Toggle
     let r4 = Rect::new(area.x, y, area.w, row_h);
-    canvas.rounded(r4, 10.0 * u, c.panel);
+    let f4 = !sidebar_focus && port_row == 3;
+    canvas.rounded(r4, 10.0 * u, if f4 { c.high } else { c.panel });
+    if f4 {
+        canvas.outline(r4, 10.0 * u, 1.8 * u, c.accent);
+    }
     text.draw(
         canvas,
         (r4.x + 14.0 * u, r4.y + r4.h * 0.62),
@@ -521,7 +550,11 @@ pub fn draw(
 
     // 5. Rumble Strength
     let r5 = Rect::new(area.x, y, area.w, row_h);
-    canvas.rounded(r5, 10.0 * u, c.panel);
+    let f5 = !sidebar_focus && port_row == 4;
+    canvas.rounded(r5, 10.0 * u, if f5 { c.high } else { c.panel });
+    if f5 {
+        canvas.outline(r5, 10.0 * u, 1.8 * u, c.accent);
+    }
     text.draw(
         canvas,
         (r5.x + 14.0 * u, r5.y + r5.h * 0.62),
@@ -565,8 +598,14 @@ pub fn draw(
     // Callout card directing per-console button mappings & touch layouts to Core Settings
     let card_h = 84.0 * u;
     let card = Rect::new(area.x, y, area.w, card_h);
-    canvas.rounded(card, 12.0 * u, c.panel);
-    canvas.outline(card, 12.0 * u, 1.0 * u, c.accent.alpha(100));
+    let f6 = !sidebar_focus && port_row == 5;
+    canvas.rounded(card, 12.0 * u, if f6 { c.high } else { c.panel });
+    canvas.outline(
+        card,
+        12.0 * u,
+        if f6 { 2.0 * u } else { 1.0 * u },
+        if f6 { c.accent } else { c.accent.alpha(100) },
+    );
     let btn_w = 172.0 * u;
     let btn_h = 36.0 * u;
     let btn_r = Rect::new(

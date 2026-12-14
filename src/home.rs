@@ -3139,12 +3139,29 @@ impl Home {
         x += self.text.draw(canvas, (x, baseline), ui::SEARCH, 17.0 * u, Face::Icons, c.dim)
             + 10.0 * u;
         let query = self.search.query.clone();
-        x += self.text.draw(canvas, (x, baseline), &query, 18.0 * u, Face::Regular, c.text);
-        if self.search.open {
-            canvas.fill(
-                Rect::new(x + 2.0 * u, bar.y + 11.0 * u, 2.0 * u, bar.h - 22.0 * u),
-                c.accent,
+        if query.is_empty() {
+            self.text.draw(
+                canvas,
+                (x + 3.0 * u, baseline),
+                "Type to search games...",
+                16.0 * u,
+                Face::Regular,
+                c.dim,
             );
+            if self.search.open && crate::draw::caret_visible(Instant::now()) {
+                canvas.fill(
+                    Rect::new(x, bar.y + 11.0 * u, (2.0 * u).max(1.5), bar.h - 22.0 * u),
+                    c.accent,
+                );
+            }
+        } else {
+            x += self.text.draw(canvas, (x, baseline), &query, 18.0 * u, Face::Regular, c.text);
+            if self.search.open && crate::draw::caret_visible(Instant::now()) {
+                canvas.fill(
+                    Rect::new(x + 2.0 * u, bar.y + 11.0 * u, (2.0 * u).max(1.5), bar.h - 22.0 * u),
+                    c.accent,
+                );
+            }
         }
         let found = self.visible().len();
         let count = if found == 1 { "1 game".to_owned() } else { format!("{found} games") };

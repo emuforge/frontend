@@ -566,6 +566,56 @@ impl CoreProfileStore {
             self.games.remove(game_id);
         }
     }
+
+    /// Resets all overrides (settings, controller bindings, and touch layout) for `target` back to
+    /// inherited defaults (factory defaults for `Default`, core `Default` for a named profile or
+    /// game).
+    pub fn reset_target(&mut self, target: &ProfileTarget) {
+        match target {
+            ProfileTarget::Default => self.default = ProfileData::default(),
+            ProfileTarget::Named(name) => {
+                if let Some(p) = self.profiles.get_mut(name) {
+                    *p = ProfileData::default();
+                }
+            }
+            ProfileTarget::Game { game_id, .. } => {
+                if let Some(entry) = self.games.get_mut(game_id) {
+                    entry.custom = ProfileData::default();
+                }
+                self.prune_game_if_default(game_id);
+            }
+        }
+    }
+
+    /// Whether `target`'s own layer currently has zero overrides.
+    #[must_use]
+    pub fn is_target_empty(&self, target: &ProfileTarget) -> bool {
+        match target {
+            ProfileTarget::Default => self.default.is_empty(),
+            ProfileTarget::Named(name) => self.profiles.get(name).is_none_or(ProfileData::is_empty),
+            ProfileTarget::Game { game_id, .. } => {
+                self.games.get(game_id).is_none_or(|g| g.custom.is_empty())
+            }
+        }
+    }
+}
+
+/// Removes all persisted per-core profile stores (`<frontend_data>/core_settings/*.json`) so every
+/// core and game returns to factory defaults.
+pub fn clear_all_stores(frontend_data: &Path) {
+    let dir = frontend_data.join("core_settings");
+    let Ok(entries) = std::fs::read_dir(&dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_file()
+            && path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+        {
+            let _ = std::fs::remove_file(path);
+        }
+    }
 }
 
 /// Owned representation of a setting's allowed values (safe to inspect without launching a game).

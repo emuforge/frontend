@@ -52,6 +52,7 @@ pub struct Front {
     restart_required: Vec<String>,
     wants_quit_for_restart: bool,
     window_cmd: Option<WindowCommand>,
+    last_caret_visible: bool,
 }
 
 impl Front {
@@ -94,6 +95,7 @@ impl Front {
             restart_required: Vec::new(),
             wants_quit_for_restart: false,
             window_cmd: None,
+            last_caret_visible: true,
         }
     }
 
@@ -167,9 +169,17 @@ impl Front {
             .map(|f| (f.place.clone(), places::name(&f.place)))
             .collect();
         let mut system_counts = vec![0usize; SYSTEMS.len()];
+        let mut game_titles = std::collections::HashMap::new();
         for g in games {
             if let Some(slot) = system_counts.get_mut(g.system) {
                 *slot += 1;
+            }
+            let title = g.name();
+            if let Some(id) = &g.identity {
+                game_titles.insert(id.id.clone(), title.clone());
+            }
+            if let Some(stem) = g.path.file_stem().and_then(|s| s.to_str()) {
+                game_titles.entry(stem.to_owned()).or_insert(title);
             }
         }
         let mut owned_systems: Vec<usize> = games.iter().map(|g| g.system).collect();
@@ -194,6 +204,7 @@ impl Front {
             core_snapshot,
             pending_reports,
             restart_required: self.restart_required.clone(),
+            game_titles,
         }
     }
 
@@ -322,6 +333,7 @@ impl Front {
                 self.home.set_online(self.settings.online);
                 self.home.set_provider(self.settings.provider);
                 self.home.is_fullscreen = self.settings.fullscreen;
+                self.home.ports = self.settings.port_tunings();
                 self.fullscreen = Some(self.settings.fullscreen);
                 self.trigger_core_sync();
             }
@@ -382,6 +394,17 @@ impl Front {
                 };
                 if let Some(setup) = &mut self.setup {
                     setup.said = Some(msg);
+                }
+                return;
+            }
+            Effect::OpenFolder(path) => {
+                let _ = std::fs::create_dir_all(&path);
+                let res = open_local_folder(&path);
+                if let Some(setup) = &mut self.setup {
+                    setup.said = Some(match res {
+                        Ok(()) => format!("Opened {}", path.display()),
+                        Err(e) => format!("Folder: {} ({e})", path.display()),
+                    });
                 }
                 return;
             }
@@ -512,7 +535,10 @@ impl View for Front {
             Hit::Back => setup.back_button(settings),
             Hit::Use => setup.browser_button(false, settings),
             Hit::Places => setup.browser_button(true, settings),
-            Hit::Answer(yes) => setup.answer(yes, settings),
+            Hit::Answer(yes) => {
+                self.view.clear_state_thumbs();
+                setup.answer(yes, settings)
+            }
             Hit::Outside => setup.answer(false, settings),
             Hit::Panel => Effect::None,
             Hit::IgdbField(f) => {
@@ -699,6 +725,10 @@ impl View for Front {
                 .map_or(Effect::None, |id| Effect::SwitchCoreChannel(id.to_owned())),
             Hit::CheckCoreUpdates => Effect::CheckCoreUpdates,
             Hit::CoreSettings(cs) => setup.apply_core_settings_hit(cs),
+            Hit::Saves(sh) => {
+                self.view.clear_state_thumbs();
+                setup.apply_saves_hit(sh)
+            }
             Hit::FilePendingReport(idx) => Effect::FilePendingReport(idx),
             Hit::OpenUrl(url) => Effect::OpenUrl(url.to_owned()),
             Hit::RestartApp => Effect::RestartApp,
@@ -794,6 +824,13 @@ impl View for Front {
 
     fn woken(&mut self) -> Flow {
         let now = Instant::now();
+        if self.typing() {
+            let vis = crate::draw::caret_visible(now);
+            if vis != self.last_caret_visible {
+                self.last_caret_visible = vis;
+                self.changed = true;
+            }
+        }
         if self.setup.is_some() && self.view.tick(now) {
             self.changed = true;
         }
@@ -837,7 +874,8 @@ impl View for Front {
     fn next(&self) -> Option<Instant> {
         let home = self.home.next();
         let setup_anim = self.setup.as_ref().and_then(|_| self.view.next_frame());
-        [home, setup_anim].into_iter().flatten().min()
+        let caret = self.typing().then(|| crate::draw::next_caret_blink(Instant::now()));
+        [home, setup_anim, caret].into_iter().flatten().min()
     }
 
     fn close(&mut self) -> Flow {
@@ -859,6 +897,8 @@ impl View for Front {
     }
 
     fn text(&mut self, text: &str) -> Flow {
+        crate::draw::caret_reset();
+        self.last_caret_visible = true;
         match &mut self.setup {
             Some(setup) => {
                 setup.text(text);
@@ -1042,6 +1082,34 @@ impl View for Front {
             setup.mobile_ctrl_tab = MobileCtrlTab::Gamepad;
             self.changed = true;
         }
+    }
+}
+
+fn open_local_folder(path: &std::path::Path) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(path)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open").arg(path).spawn().map(|_| ()).map_err(|e| e.to_string())
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer")
+            .arg(path)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    {
+        let _ = path;
+        Err("file manager not available on this platform".into())
     }
 }
 

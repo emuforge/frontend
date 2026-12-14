@@ -3,6 +3,7 @@
 //! and region ordering. Drives mouse, touch, keyboard, and gamepad navigation identically, while
 //! [`crate::setup_view`] renders it with Phosphor UI icons and PromptFont glyphs.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use forge_app::shell::{Button, PadSnapshot};
@@ -21,7 +22,7 @@ use crate::icons::ui;
 use crate::meta::ProviderChoice;
 use crate::meta::creds::Credentials;
 use crate::settings::{Place, PortConfig, Settings, region_name};
-use crate::theme::{CustomSlot, CustomTheme, ThemeMode, rgb_to_hsv};
+use crate::theme::{CustomSlot, CustomTheme, EMULATOR_THEMES, ThemeMode, hsv_to_rgb, rgb_to_hsv};
 
 /// Left-sidebar categories of the Settings screen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -39,16 +40,19 @@ pub enum Category {
     Cores,
     /// Per-core profiles (Default, named profiles, and per-game custom settings/controls/touch).
     CoreSettings,
+    /// Battery saves, multi-save backups, import/export, and savestates across all cores.
+    Saves,
     /// Version and open-source attributions.
     About,
 }
 
 impl Category {
     /// All categories in sidebar order.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Library,
         Self::Cores,
         Self::CoreSettings,
+        Self::Saves,
         Self::Metadata,
         Self::Controllers,
         Self::Appearance,
@@ -64,6 +68,7 @@ impl Category {
             Self::Appearance => "Appearance",
             Self::Cores => "Cores",
             Self::CoreSettings => "Core Settings",
+            Self::Saves => "Saves",
             Self::About => "About",
         }
     }
@@ -77,6 +82,7 @@ impl Category {
             Self::Appearance => ui::PALETTE,
             Self::Cores => ui::CPU,
             Self::CoreSettings => ui::SLIDERS,
+            Self::Saves => ui::DATABASE,
             Self::About => ui::INFO,
         }
     }
@@ -219,9 +225,25 @@ pub struct ProfileNamePrompt {
     pub text: String,
     /// Validation error message if the last submission failed.
     pub error: Option<String>,
+    /// Active on-screen keyboard cursor `(row, col)` when navigating by controller.
+    pub osk_cursor: Option<(usize, usize)>,
 }
 
+/// On-screen keyboard rows for `ProfileNamePrompt` (row 3 includes Backspace at col 9,
+/// row 4 has `[Clear, Cancel, Save]`).
+pub const PROMPT_OSK_ROWS: [&str; 4] = ["1234567890", "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM -"];
+
 impl ProfileNamePrompt {
+    /// Number of columns on OSK row `row` (`0..=4`).
+    #[must_use]
+    pub fn osk_row_len(row: usize) -> usize {
+        match row {
+            0 | 1 | 3 => 10, // row 3: 9 chars + DEL
+            2 => 9,
+            _ => 3, // row 4: Clear | Cancel | Save
+        }
+    }
+
     /// Heading shown above the text input.
     #[must_use]
     pub fn title(&self) -> String {
@@ -278,6 +300,10 @@ pub struct CoreSettingsUi {
     pub prompt: Option<ProfileNamePrompt>,
     /// Selected row index for keyboard/gamepad navigation inside Core Settings.
     pub selected: usize,
+    /// Active action-button column on the focused `CoreHub` row (navigated with Left/Right).
+    pub action_col: usize,
+    /// Active control row on the `Touch` sub-tab inside `Edit` (`0..=4`).
+    pub touch_row: usize,
 }
 
 /// Click / tap actions emitted by the Global `Core Settings` view.
@@ -315,10 +341,120 @@ pub enum CoreSettingsHit {
     StepSetting(usize, bool),
     /// Reset setting at visible index `idx` back to inherited default.
     ResetSetting(usize),
+    /// Restore all settings, controls, and touch overrides on the open profile/game target.
+    RestoreTargetDefaults,
     /// Inline profile-name prompt submit (`true`) or cancel (`false`).
     PromptSubmit(bool),
     /// Inline profile-name prompt on-screen keyboard key (`\x08` del, `\x15` clear, `\r` submit).
     PromptKey(char),
+}
+
+/// Active sub-tab inside `SavesPage::GameDetail`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SavesTab {
+    /// Active SRAM/memory-card save, backups, and import/export.
+    #[default]
+    BatterySaves,
+    /// Occupied savestate slots (`0..10`) with thumbnails, export, and delete.
+    SaveStates,
+}
+
+impl SavesTab {
+    /// Tab label.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::BatterySaves => "Battery Saves",
+            Self::SaveStates => "Save States",
+        }
+    }
+
+    /// Toggles between `BatterySaves` and `SaveStates`.
+    #[must_use]
+    pub const fn toggle(self) -> Self {
+        match self {
+            Self::BatterySaves => Self::SaveStates,
+            Self::SaveStates => Self::BatterySaves,
+        }
+    }
+}
+
+/// Current drill-down page inside `Category::Saves`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum SavesPage {
+    /// Level 1: storage summary and cores with saves/savestates.
+    #[default]
+    CoreList,
+    /// Level 2: all games with saves/savestates under one core.
+    CoreGames {
+        /// Emulator id (`"snesemu"`, ...).
+        emulator: &'static str,
+        /// Human-readable system name.
+        display_name: &'static str,
+        /// Core data directory on disk.
+        core_dir: PathBuf,
+    },
+    /// Level 3: one game's Battery Saves & Save States manager.
+    GameDetail {
+        /// Emulator id.
+        emulator: &'static str,
+        /// Human-readable system name.
+        display_name: &'static str,
+        /// Core data directory on disk.
+        core_dir: PathBuf,
+        /// Canonical game id.
+        game_id: String,
+        /// Resolved human-readable title.
+        title: String,
+        /// Active sub-tab.
+        tab: SavesTab,
+    },
+}
+
+/// State for the Global `Saves` category.
+#[derive(Clone, Debug, Default)]
+pub struct SavesUi {
+    /// Active drill-down page.
+    pub page: SavesPage,
+    /// Selected row index for controller/keyboard navigation.
+    pub selected: usize,
+    /// Horizontal action button column on the focused row.
+    pub action_col: usize,
+}
+
+/// Click/tap actions emitted by the Global `Saves` view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SavesHit {
+    /// Open the global data folder in the OS file manager (desktop).
+    OpenDataFolder,
+    /// Open the active core's data folder in the OS file manager (desktop).
+    OpenCoreFolder,
+    /// Open games list for core at sorted index `idx`.
+    OpenCore(usize),
+    /// Open game save detail for game at sorted index `idx`.
+    OpenGame(usize),
+    /// Step back one level inside `Saves`.
+    Back,
+    /// Switch between `Battery Saves` and `Save States` tabs.
+    Tab(SavesTab),
+    /// Snapshot the active battery save into `save_backups/<game_id>/`.
+    CreateBackup,
+    /// Export the active battery save into `save_exports/`.
+    ExportActiveSave,
+    /// Delete the active battery save (opens confirm).
+    DeleteActiveSave,
+    /// Restore backup at index `idx` into the active save (opens confirm).
+    RestoreBackup(usize),
+    /// Delete backup at index `idx` (opens confirm).
+    DeleteBackup(usize),
+    /// Import external save file at index `idx` from `save_exports/` (opens confirm).
+    ImportSave(usize),
+    /// Export savestate slot `slot` to `save_exports/`.
+    ExportState(usize),
+    /// Delete savestate slot `slot` (opens confirm).
+    DeleteState(usize),
+    /// Clear all savestate slots for the open game (opens confirm).
+    ClearAllStates,
 }
 
 /// Which text field is focused for typing in the Metadata -> IGDB panel.
@@ -466,6 +602,13 @@ pub enum ConfirmAction {
         /// Emulator id.
         emulator: String,
     },
+    /// Reset the currently edited profile/default/game target back to inherited defaults.
+    ResetProfileTarget {
+        /// Emulator id.
+        emulator: String,
+        /// Target being edited.
+        target: ProfileTarget,
+    },
     /// Clear a game's assigned profile and isolated `"Custom"` overrides back to Default.
     ClearGameProfile {
         /// Emulator id.
@@ -473,6 +616,68 @@ pub enum ConfirmAction {
         /// Canonical `game_id`.
         game_id: String,
         /// Game display title.
+        title: String,
+    },
+    /// Delete a game's active battery save file from disk.
+    DeleteActiveSave {
+        /// Path to the `.sav` file.
+        path: PathBuf,
+        /// Game title for toast feedback.
+        title: String,
+    },
+    /// Restore a backup snapshot into a game's active battery save.
+    RestoreSaveBackup {
+        /// Core data dir.
+        core_dir: PathBuf,
+        /// Game id.
+        game_id: String,
+        /// Existing active save path, if any.
+        active_path: Option<PathBuf>,
+        /// Backup file to restore.
+        backup_path: PathBuf,
+        /// Game title.
+        title: String,
+    },
+    /// Delete a saved backup snapshot file.
+    DeleteSaveBackup {
+        /// Backup file path.
+        path: PathBuf,
+        /// Backup display name.
+        name: String,
+    },
+    /// Import an external save file into a game's active battery save.
+    ImportSaveFile {
+        /// Core data dir.
+        core_dir: PathBuf,
+        /// Game id.
+        game_id: String,
+        /// Existing active save path, if any.
+        active_path: Option<PathBuf>,
+        /// File to import.
+        import_path: PathBuf,
+        /// Game title.
+        title: String,
+    },
+    /// Delete one savestate slot (`.state`, `.bmp`, `.needs`, orphaned `files/`).
+    DeleteSaveState {
+        /// Core data dir.
+        core_dir: PathBuf,
+        /// Static emulator id.
+        emulator: &'static str,
+        /// Game id.
+        game_id: String,
+        /// Slot index `0..10`.
+        slot: usize,
+    },
+    /// Clear every savestate slot for a game.
+    ClearAllSaveStates {
+        /// Core data dir.
+        core_dir: PathBuf,
+        /// Static emulator id.
+        emulator: &'static str,
+        /// Game id.
+        game_id: String,
+        /// Game title.
         title: String,
     },
 }
@@ -542,6 +747,8 @@ pub enum Effect {
     FilePendingReport(usize),
     /// Open an external URL (GitHub issue, emuforge/harness docs) in the player's browser.
     OpenUrl(String),
+    /// Open a local folder in the desktop file manager.
+    OpenFolder(PathBuf),
     /// Restore general frontend settings to defaults and apply live.
     RestoreGeneralDefaults,
     /// Restore all gamepad ports and hotkeys to defaults and apply live.
@@ -594,6 +801,8 @@ pub struct Facts {
     pub pending_reports: Vec<crate::report::PendingReport>,
     /// Names of changed frontend settings that require restarting the app to take full effect.
     pub restart_required: Vec<String>,
+    /// Map of canonical game IDs (and ROM stems) to clean display titles from the library.
+    pub game_titles: HashMap<String, String>,
 }
 
 /// **The settings screen state.**
@@ -606,6 +815,22 @@ pub struct Setup {
     /// Whether keyboard/gamepad focus is currently inside the left sidebar (`Left` enters sidebar,
     /// `Right` enters content; settings always change on `A`/Enter/Click).
     pub sidebar_focus: bool,
+    /// Whether the bottom sidebar `"Restore All Defaults"` button is currently focused.
+    pub sidebar_restore_focus: bool,
+    /// Focused row inside Global `Controllers` physical port tab (`0..=6`).
+    pub port_row: usize,
+    /// Focused item inside `Cores` (`0` = Check Now, `1..=SYSTEMS.len()` = core rows).
+    pub cores_selected: usize,
+    /// Focused section inside `Appearance` (`0` Layout, `1` Theme Mode, `2` Dynamic, `3` Emu Theme, `4` Fullscreen).
+    pub appearance_section: usize,
+    /// Focused emulator theme index inside `Appearance` (`0` = Default, `1..=EMULATOR_THEMES.len()`).
+    pub appearance_emu_idx: usize,
+    /// Focused control inside `Custom Theme` editor (`0..=6`).
+    pub custom_theme_row: usize,
+    /// Focused item inside `Metadata`'s IGDB card (`Some(0..=2)`), or `None` when in the rows below.
+    pub meta_igdb_row: Option<usize>,
+    /// Focused item inside `About` (`0..3` links, `3..` pending reports).
+    pub about_selected: usize,
     /// Selected row index on row-based pages.
     pub chosen: usize,
     /// Active confirmation dialog, if any.
@@ -654,6 +879,8 @@ pub struct Setup {
     pub custom_hsv: (f32, f32, f32),
     /// Per-core profiles & per-game custom settings UI state (`Category::CoreSettings`).
     pub core_settings: CoreSettingsUi,
+    /// Battery saves & savestates management UI state (`Category::Saves`).
+    pub saves: SavesUi,
     main_chosen: usize,
     holding: Option<String>,
 }
@@ -697,6 +924,14 @@ impl Setup {
             page: Page::Main,
             category: Category::Library,
             sidebar_focus: true,
+            sidebar_restore_focus: false,
+            port_row: 0,
+            cores_selected: 0,
+            appearance_section: 0,
+            appearance_emu_idx: 0,
+            custom_theme_row: 0,
+            meta_igdb_row: None,
+            about_selected: 0,
             chosen: 1,
             confirm: None,
             said: None,
@@ -721,6 +956,7 @@ impl Setup {
             custom_theme_slot: CustomSlot::Accent,
             custom_hsv: rgb_to_hsv(CustomTheme::default().get(CustomSlot::Accent)),
             core_settings: CoreSettingsUi::default(),
+            saves: SavesUi::default(),
             main_chosen: 1,
             holding: None,
         }
@@ -743,6 +979,7 @@ impl Setup {
     pub fn set_category(&mut self, cat: Category, settings: &Settings) {
         self.page = Page::Main;
         self.category = cat;
+        self.sidebar_restore_focus = false;
         self.igdb_focus = None;
         self.touch_fullscreen = false;
         self.custom_theme_open = false;
@@ -750,6 +987,12 @@ impl Setup {
         self.said = None;
         self.controller_editor.capture = None;
         self.core_settings.prompt = None;
+        self.port_row = 0;
+        self.cores_selected = 0;
+        self.appearance_section = 0;
+        self.custom_theme_row = 0;
+        self.meta_igdb_row = None;
+        self.about_selected = 0;
         if cat == Category::Controllers {
             self.mobile_ctrl_tab_pinned = false;
             if !self.live_pads.is_empty() {
@@ -759,6 +1002,13 @@ impl Setup {
         if cat == Category::CoreSettings {
             self.core_settings.page = CoreSettingsPage::CoreList;
             self.core_settings.selected = 0;
+            self.core_settings.action_col = 0;
+            self.core_settings.touch_row = 0;
+        }
+        if cat == Category::Saves {
+            self.saves.page = SavesPage::CoreList;
+            self.saves.selected = 0;
+            self.saves.action_col = 0;
         }
         self.chosen = first_choosable(&self.rows(settings));
     }
@@ -882,6 +1132,19 @@ impl Setup {
         self.said = Some("Reset touch layout to profile/console default".into());
     }
 
+    /// Returns `SYSTEMS` indices sorted the exact way `draw_cores` renders them (installed first,
+    /// then owned, then catalog order).
+    #[must_use]
+    pub fn ordered_core_indices(&self) -> Vec<usize> {
+        let mut order: Vec<usize> = (0..SYSTEMS.len()).collect();
+        order.sort_by_key(|&i| {
+            let installed = SYSTEMS[i].cores.first().is_some_and(|p| p.is_installed());
+            let owned = self.facts.owned_systems.contains(&i);
+            (!installed, !owned, i)
+        });
+        order
+    }
+
     /// Opens the Core Hub (Profiles + Customized Games) for `emulator`.
     pub fn open_core_hub(&mut self, emulator: &str, display_name: &str, system_idx: usize) {
         self.core_settings.store = CoreProfileStore::load(&self.facts.data, emulator);
@@ -891,7 +1154,8 @@ impl Setup {
             system_idx,
         };
         self.core_settings.prompt = None;
-        self.core_settings.selected = 0;
+        self.core_settings.selected = 1; // Focus Default profile by default (row 0 = + New Profile)
+        self.core_settings.action_col = 0;
         self.controller_editor.cancel_capture(None);
         self.touch_fullscreen = false;
         self.sidebar_focus = false;
@@ -1089,9 +1353,11 @@ impl Setup {
 
     /// Opens the inline custom profile name prompt.
     pub fn start_profile_name_prompt(&mut self, kind: ProfileNamePromptKind, initial: &str) {
+        let osk_cursor = (self.controller_editor.mode == ControlUiMode::Gamepad).then_some((1, 0));
         self.core_settings.prompt =
-            Some(ProfileNamePrompt { kind, text: initial.to_owned(), error: None });
+            Some(ProfileNamePrompt { kind, text: initial.to_owned(), error: None, osk_cursor });
         self.sidebar_focus = false;
+        crate::draw::caret_reset();
     }
 
     /// Commits the open inline profile name prompt.
@@ -1176,6 +1442,40 @@ impl Setup {
         });
     }
 
+    /// Prompts to restore the currently open profile/default/game target back to defaults.
+    pub fn ask_reset_profile_target(&mut self) {
+        let CoreSettingsPage::Edit { emulator, display_name, target, .. } =
+            self.core_settings.page.clone()
+        else {
+            return;
+        };
+        let (question, detail) = match &target {
+            ProfileTarget::Default => (
+                format!("Restore {display_name} Default to factory defaults?"),
+                "Resets all settings, controller bindings, and touch layout overrides in this core's Default profile back to factory defaults.".into(),
+            ),
+            ProfileTarget::Named(name) => (
+                format!("Restore profile \"{name}\" to defaults?"),
+                "Clears all custom settings, controller bindings, and touch layout overrides in this profile so it inherits from the core's Default profile.".into(),
+            ),
+            ProfileTarget::Game { title, game_id } => {
+                let lbl = if title.is_empty() { game_id.as_str() } else { title.as_str() };
+                (
+                    format!("Restore \"{lbl}\" to profile defaults?"),
+                    "Clears this game's isolated custom settings, controller bindings, and touch layout overrides.".into(),
+                )
+            }
+        };
+        self.confirm = Some(Confirm {
+            question,
+            detail,
+            no_label: "Cancel",
+            yes_label: "Restore Defaults",
+            yes: false,
+            action: ConfirmAction::ResetProfileTarget { emulator, target },
+        });
+    }
+
     /// Prompts to clear a game's assigned profile / custom overrides back to Default.
     pub fn ask_clear_game_profile(&mut self, emulator: String, game_id: String, title: String) {
         self.confirm = Some(Confirm {
@@ -1186,6 +1486,329 @@ impl Setup {
             yes: false,
             action: ConfirmAction::ClearGameProfile { emulator, game_id, title },
         });
+    }
+
+    /// Steps one level up inside `Category::Saves`. Returns `true` if handled.
+    pub fn back_saves(&mut self) -> bool {
+        match self.saves.page.clone() {
+            SavesPage::GameDetail { emulator, display_name, core_dir, .. } => {
+                self.saves.page = SavesPage::CoreGames { emulator, display_name, core_dir };
+                self.saves.selected = usize::from(!self.facts.android);
+                self.saves.action_col = 0;
+                true
+            }
+            SavesPage::CoreGames { .. } => {
+                self.saves.page = SavesPage::CoreList;
+                self.saves.selected = usize::from(!self.facts.android);
+                self.saves.action_col = 0;
+                true
+            }
+            SavesPage::CoreList => false,
+        }
+    }
+
+    /// Handles a click/tap action inside the Global `Saves` view.
+    pub fn apply_saves_hit(&mut self, hit: SavesHit) -> Effect {
+        self.sidebar_focus = false;
+        self.said = None;
+        match hit {
+            SavesHit::OpenDataFolder => Effect::OpenFolder(self.facts.data.clone()),
+            SavesHit::OpenCoreFolder => match &self.saves.page {
+                SavesPage::CoreGames { core_dir, .. } | SavesPage::GameDetail { core_dir, .. } => {
+                    Effect::OpenFolder(core_dir.clone())
+                }
+                SavesPage::CoreList => Effect::OpenFolder(self.facts.data.clone()),
+            },
+            SavesHit::OpenCore(idx) => {
+                let cores = crate::saves::scan_cores(
+                    &self.facts.data,
+                    self.facts.android,
+                    &self.facts.game_titles,
+                );
+                if let Some(c) = cores.get(idx) {
+                    self.saves.page = SavesPage::CoreGames {
+                        emulator: c.emulator,
+                        display_name: c.display_name,
+                        core_dir: c.core_dir.clone(),
+                    };
+                    self.saves.selected = usize::from(!self.facts.android);
+                    self.saves.action_col = 0;
+                }
+                Effect::None
+            }
+            SavesHit::OpenGame(idx) => {
+                if let SavesPage::CoreGames { emulator, display_name, core_dir } =
+                    self.saves.page.clone()
+                {
+                    let games = crate::saves::scan_core_games_in_dir(
+                        &core_dir,
+                        &self.facts.data,
+                        emulator,
+                        &self.facts.game_titles,
+                    );
+                    if let Some(g) = games.get(idx) {
+                        self.saves.page = SavesPage::GameDetail {
+                            emulator,
+                            display_name,
+                            core_dir,
+                            game_id: g.game_id.clone(),
+                            title: g.title.clone(),
+                            tab: if g.save_path.is_some()
+                                || g.backup_count > 0
+                                || g.state_count == 0
+                            {
+                                SavesTab::BatterySaves
+                            } else {
+                                SavesTab::SaveStates
+                            },
+                        };
+                        self.saves.selected = 0;
+                        self.saves.action_col = 0;
+                    }
+                }
+                Effect::None
+            }
+            SavesHit::Back => {
+                self.back_saves();
+                Effect::None
+            }
+            SavesHit::Tab(tab) => {
+                if let SavesPage::GameDetail { tab: cur, .. } = &mut self.saves.page {
+                    *cur = tab;
+                    self.saves.selected = if tab == SavesTab::SaveStates { 1 } else { 0 };
+                    self.saves.action_col = 0;
+                }
+                Effect::None
+            }
+            SavesHit::CreateBackup => {
+                if let SavesPage::GameDetail { emulator, core_dir, game_id, title, .. } =
+                    self.saves.page.clone()
+                {
+                    let games = crate::saves::scan_core_games_in_dir(
+                        &core_dir,
+                        &self.facts.data,
+                        emulator,
+                        &self.facts.game_titles,
+                    );
+                    if let Some(path) =
+                        games.into_iter().find(|g| g.game_id == game_id).and_then(|g| g.save_path)
+                    {
+                        match std::fs::read(&path)
+                            .map_err(|e| format!("cannot read save: {e}"))
+                            .and_then(|b| crate::saves::create_backup(&core_dir, &game_id, &b))
+                        {
+                            Ok(_) => self.said = Some(format!("Created backup for \"{title}\"")),
+                            Err(e) => self.said = Some(e),
+                        }
+                    } else {
+                        self.said = Some("No active battery save file to back up".into());
+                    }
+                }
+                Effect::None
+            }
+            SavesHit::ExportActiveSave => {
+                if let SavesPage::GameDetail { emulator, core_dir, game_id, title, .. } =
+                    self.saves.page.clone()
+                {
+                    let games = crate::saves::scan_core_games_in_dir(
+                        &core_dir,
+                        &self.facts.data,
+                        emulator,
+                        &self.facts.game_titles,
+                    );
+                    if let Some(path) =
+                        games.into_iter().find(|g| g.game_id == game_id).and_then(|g| g.save_path)
+                    {
+                        match std::fs::read(&path)
+                            .map_err(|e| format!("cannot read save: {e}"))
+                            .and_then(|b| crate::saves::export_save(&core_dir, &title, "srm", &b))
+                        {
+                            Ok(dest) => {
+                                self.said = Some(format!("Exported save to {}", dest.display()));
+                            }
+                            Err(e) => self.said = Some(e),
+                        }
+                    } else {
+                        self.said = Some("No active battery save file to export".into());
+                    }
+                }
+                Effect::None
+            }
+            SavesHit::DeleteActiveSave => {
+                if let SavesPage::GameDetail { emulator, core_dir, game_id, title, .. } =
+                    self.saves.page.clone()
+                {
+                    let games = crate::saves::scan_core_games_in_dir(
+                        &core_dir,
+                        &self.facts.data,
+                        emulator,
+                        &self.facts.game_titles,
+                    );
+                    if let Some(path) =
+                        games.into_iter().find(|g| g.game_id == game_id).and_then(|g| g.save_path)
+                    {
+                        self.confirm = Some(Confirm {
+                            question: format!("Delete battery save for \"{title}\"?"),
+                            detail: "Removes the active in-game save file from disk. Existing backups and savestates stay untouched.".into(),
+                            no_label: "Keep",
+                            yes_label: "Delete Save",
+                            yes: false,
+                            action: ConfirmAction::DeleteActiveSave { path, title },
+                        });
+                    }
+                }
+                Effect::None
+            }
+            SavesHit::RestoreBackup(idx) => {
+                if let SavesPage::GameDetail { emulator, core_dir, game_id, title, .. } =
+                    self.saves.page.clone()
+                {
+                    let backups = crate::saves::list_backups(&core_dir, &game_id);
+                    if let Some(b) = backups.get(idx) {
+                        let games = crate::saves::scan_core_games_in_dir(
+                            &core_dir,
+                            &self.facts.data,
+                            emulator,
+                            &self.facts.game_titles,
+                        );
+                        let active_path = games
+                            .into_iter()
+                            .find(|g| g.game_id == game_id)
+                            .and_then(|g| g.save_path);
+                        self.confirm = Some(Confirm {
+                            question: format!("Restore \"{}\" for \"{title}\"?", b.name),
+                            detail: "Overwrites the active battery save (an automatic safety backup of the current save is created first).".into(),
+                            no_label: "Cancel",
+                            yes_label: "Restore Backup",
+                            yes: false,
+                            action: ConfirmAction::RestoreSaveBackup {
+                                core_dir,
+                                game_id,
+                                active_path,
+                                backup_path: b.path.clone(),
+                                title,
+                            },
+                        });
+                    }
+                }
+                Effect::None
+            }
+            SavesHit::DeleteBackup(idx) => {
+                if let SavesPage::GameDetail { core_dir, game_id, .. } = self.saves.page.clone() {
+                    let backups = crate::saves::list_backups(&core_dir, &game_id);
+                    if let Some(b) = backups.get(idx) {
+                        self.confirm = Some(Confirm {
+                            question: format!("Delete backup \"{}\"?", b.name),
+                            detail: "Removes this backup snapshot from disk. Your active save is not affected.".into(),
+                            no_label: "Keep",
+                            yes_label: "Delete",
+                            yes: false,
+                            action: ConfirmAction::DeleteSaveBackup {
+                                path: b.path.clone(),
+                                name: b.name.clone(),
+                            },
+                        });
+                    }
+                }
+                Effect::None
+            }
+            SavesHit::ImportSave(idx) => {
+                if let SavesPage::GameDetail { emulator, core_dir, game_id, title, .. } =
+                    self.saves.page.clone()
+                {
+                    let imports = crate::saves::list_importable(&core_dir);
+                    if let Some(imp) = imports.get(idx) {
+                        let games = crate::saves::scan_core_games_in_dir(
+                            &core_dir,
+                            &self.facts.data,
+                            emulator,
+                            &self.facts.game_titles,
+                        );
+                        let active_path = games
+                            .into_iter()
+                            .find(|g| g.game_id == game_id)
+                            .and_then(|g| g.save_path);
+                        self.confirm = Some(Confirm {
+                            question: format!("Import \"{}\" into \"{title}\"?", imp.name),
+                            detail: "Replaces the active battery save (an automatic safety backup is created first if a save exists).".into(),
+                            no_label: "Cancel",
+                            yes_label: "Import Save",
+                            yes: false,
+                            action: ConfirmAction::ImportSaveFile {
+                                core_dir,
+                                game_id,
+                                active_path,
+                                import_path: imp.path.clone(),
+                                title,
+                            },
+                        });
+                    }
+                }
+                Effect::None
+            }
+            SavesHit::ExportState(slot) => {
+                if let SavesPage::GameDetail { core_dir, game_id, title, .. } =
+                    self.saves.page.clone()
+                {
+                    let slots = crate::saves::list_game_slots(&core_dir, &game_id);
+                    if let Some(s) = slots.into_iter().find(|s| s.slot == slot) {
+                        match crate::saves::export_state_slot(
+                            &core_dir,
+                            &title,
+                            slot,
+                            &s.state_path,
+                        ) {
+                            Ok(dest) => {
+                                self.said =
+                                    Some(format!("Exported slot {slot} to {}", dest.display()));
+                            }
+                            Err(e) => self.said = Some(e),
+                        }
+                    }
+                }
+                Effect::None
+            }
+            SavesHit::DeleteState(slot) => {
+                if let SavesPage::GameDetail { emulator, core_dir, game_id, title, .. } =
+                    self.saves.page.clone()
+                {
+                    self.confirm = Some(Confirm {
+                        question: format!("Delete savestate Slot {slot} for \"{title}\"?"),
+                        detail: "Removes the savestate, its thumbnail, and any orphaned state files from disk.".into(),
+                        no_label: "Keep",
+                        yes_label: "Delete Slot",
+                        yes: false,
+                        action: ConfirmAction::DeleteSaveState {
+                            core_dir,
+                            emulator,
+                            game_id,
+                            slot,
+                        },
+                    });
+                }
+                Effect::None
+            }
+            SavesHit::ClearAllStates => {
+                if let SavesPage::GameDetail { emulator, core_dir, game_id, title, .. } =
+                    self.saves.page.clone()
+                {
+                    self.confirm = Some(Confirm {
+                        question: format!("Clear ALL savestates for \"{title}\"?"),
+                        detail: "Deletes every savestate slot and thumbnail for this game. Battery saves and backups stay untouched.".into(),
+                        no_label: "Cancel",
+                        yes_label: "Clear All States",
+                        yes: false,
+                        action: ConfirmAction::ClearAllSaveStates {
+                            core_dir,
+                            emulator,
+                            game_id,
+                            title,
+                        },
+                    });
+                }
+                Effect::None
+            }
+        }
     }
 
     /// Handles a click/tap action inside the Global `Core Settings` view.
@@ -1381,6 +2004,9 @@ impl Setup {
                     }
                 }
             }
+            CoreSettingsHit::RestoreTargetDefaults => {
+                self.ask_reset_profile_target();
+            }
             CoreSettingsHit::PromptSubmit(yes) => {
                 if yes {
                     self.commit_profile_name_prompt();
@@ -1428,12 +2054,53 @@ impl Setup {
             Page::Main if self.category == Category::Appearance && self.custom_theme_open => {
                 "Custom Theme".into()
             }
+            Page::Main if self.category == Category::CoreSettings => match &self.core_settings.page
+            {
+                CoreSettingsPage::CoreList => "Settings".into(),
+                CoreSettingsPage::CoreHub { display_name, .. } => {
+                    format!("Core Settings - {display_name}")
+                }
+                CoreSettingsPage::Edit { display_name, target, .. } => {
+                    format!("{display_name} - {}", target.label())
+                }
+            },
+            Page::Main if self.category == Category::Saves => match &self.saves.page {
+                SavesPage::CoreList => "Settings".into(),
+                SavesPage::CoreGames { display_name, .. } => format!("Saves - {display_name}"),
+                SavesPage::GameDetail { title, .. } => format!("Saves - {title}"),
+            },
             Page::Main => "Settings".into(),
             Page::BrowseRoot(_) => "Choose ROMs Root Folder".into(),
             Page::Folders(system) => format!("{}  -  Override Folders", SYSTEMS[*system].label),
             Page::Browse(system, _) => format!("Choose {} Folder", SYSTEMS[*system].label),
             Page::Regions => "Region Priority".into(),
         }
+    }
+
+    /// Whether the user is currently inside a nested submenu within Settings.
+    #[must_use]
+    pub fn in_submenu(&self) -> bool {
+        if !matches!(self.page, Page::Main) {
+            return true;
+        }
+        if self.touch_fullscreen || self.custom_theme_open || self.core_settings.prompt.is_some() {
+            return true;
+        }
+        if self.category == Category::CoreSettings
+            && !matches!(self.core_settings.page, CoreSettingsPage::CoreList)
+        {
+            return true;
+        }
+        if self.category == Category::Saves && !matches!(self.saves.page, SavesPage::CoreList) {
+            return true;
+        }
+        false
+    }
+
+    /// Label shown on the top-bar Back button (`"Back"` inside submenus, `"Back to Library"` at top).
+    #[must_use]
+    pub fn back_button_label(&self) -> &'static str {
+        if self.in_submenu() { "Back" } else { "Back to Library" }
     }
 
     /// Subtitle shown below the header on sub-pages.
@@ -1471,6 +2138,7 @@ impl Setup {
                 Category::Controllers
                 | Category::Cores
                 | Category::CoreSettings
+                | Category::Saves
                 | Category::About => Vec::new(),
             },
             Page::BrowseRoot(browser) => browser_rows_root(browser),
@@ -2050,17 +2718,9 @@ impl Setup {
             };
         }
 
-        // Typing inside inline Core Profile name prompt
+        // Typing / gamepad OSK navigation inside inline Core Profile name prompt
         if self.core_settings.prompt.is_some() {
-            match button {
-                Button::East => {
-                    self.core_settings.prompt = None;
-                }
-                Button::South | Button::Start => {
-                    self.commit_profile_name_prompt();
-                }
-                _ => {}
-            }
+            self.press_prompt(button);
             return Effect::None;
         }
 
@@ -2075,6 +2735,7 @@ impl Setup {
                         IgdbField::ClientId => IgdbField::ClientSecret,
                         IgdbField::ClientSecret => IgdbField::ClientId,
                     });
+                    crate::draw::caret_reset();
                 }
                 Button::South => return self.trigger_igdb_test(),
                 _ => {}
@@ -2091,6 +2752,12 @@ impl Setup {
                 self.press_folders(sys, button, settings)
             }
             Page::Main => {
+                let in_subtabs = !self.sidebar_focus
+                    && (self.category == Category::Controllers
+                        || (self.category == Category::CoreSettings
+                            && matches!(self.core_settings.page, CoreSettingsPage::Edit { .. }))
+                        || (self.category == Category::Saves
+                            && matches!(self.saves.page, SavesPage::GameDetail { .. })));
                 match button {
                     Button::Start => return Effect::Close,
                     Button::East => {
@@ -2101,49 +2768,75 @@ impl Setup {
                         if self.category == Category::CoreSettings && self.back_core_settings() {
                             return Effect::None;
                         }
+                        if self.category == Category::Saves && self.back_saves() {
+                            return Effect::None;
+                        }
                         if !self.sidebar_focus {
                             self.sidebar_focus = true;
                             return Effect::None;
                         }
                         return Effect::Close;
                     }
-                    Button::L1 if self.sidebar_focus || self.category != Category::Controllers => {
+                    Button::L1 if !in_subtabs => {
                         let next = self.category.step(-1);
                         self.set_category(next, settings);
                         return Effect::None;
                     }
-                    Button::R1 if self.sidebar_focus || self.category != Category::Controllers => {
+                    Button::R1 if !in_subtabs => {
                         let next = self.category.step(1);
                         self.set_category(next, settings);
                         return Effect::None;
                     }
                     _ => {}
                 }
-                // Strict Left/Right sidebar focus model:
-                // - In sidebar: Up/Down wraps categories (Pac-Man), Right/South enters right pane.
-                // - In content: Left ALWAYS returns to sidebar; South (A/Enter) changes settings.
+                // Strict Left/Right sidebar focus model (including bottom Restore All Defaults):
                 if self.sidebar_focus {
                     match button {
                         Button::Up => {
-                            let next = self.category.step(-1);
-                            self.set_category(next, settings);
+                            if self.sidebar_restore_focus {
+                                self.sidebar_restore_focus = false;
+                                let last = *Category::ALL.last().unwrap_or(&Category::About);
+                                self.set_category(last, settings);
+                            } else if self.category == Category::ALL[0] {
+                                self.sidebar_restore_focus = true;
+                            } else {
+                                let next = self.category.step(-1);
+                                self.set_category(next, settings);
+                            }
                         }
                         Button::Down => {
-                            let next = self.category.step(1);
-                            self.set_category(next, settings);
+                            if self.sidebar_restore_focus {
+                                self.sidebar_restore_focus = false;
+                                self.set_category(Category::ALL[0], settings);
+                            } else if self.category
+                                == *Category::ALL.last().unwrap_or(&Category::About)
+                            {
+                                self.sidebar_restore_focus = true;
+                            } else {
+                                let next = self.category.step(1);
+                                self.set_category(next, settings);
+                            }
+                        }
+                        Button::South if self.sidebar_restore_focus => {
+                            self.ask_restore_general_defaults();
                         }
                         Button::Right | Button::South => {
+                            self.sidebar_restore_focus = false;
                             self.sidebar_focus = false;
                         }
                         _ => {}
                     }
                     return Effect::None;
                 }
-                if self.category == Category::Controllers {
-                    return self.press_controllers(button, settings);
-                }
-                if self.category == Category::CoreSettings {
-                    return self.press_core_settings(button);
+                match self.category {
+                    Category::Controllers => return self.press_controllers(button, settings),
+                    Category::CoreSettings => return self.press_core_settings(button),
+                    Category::Saves => return self.press_saves(button),
+                    Category::Cores => return self.press_cores(button),
+                    Category::Appearance => return self.press_appearance(button, settings),
+                    Category::About => return self.press_about(button),
+                    Category::Metadata => return self.press_metadata(button, settings),
+                    Category::Library => {}
                 }
                 let rows = self.rows(settings);
                 if rows.is_empty() {
@@ -2243,47 +2936,169 @@ impl Setup {
             return Effect::None;
         }
         match button {
-            Button::L2 => {
+            Button::L1 | Button::L2 => {
                 let cur =
                     ControllerTab::ALL.iter().position(|&t| t == self.controller_tab).unwrap_or(0)
                         as isize;
                 self.controller_tab = ControllerTab::ALL[(cur - 1).rem_euclid(5) as usize];
                 self.controller_editor.cancel_capture(None);
+                self.port_row = 0;
                 return Effect::None;
             }
-            Button::R2 => {
+            Button::R1 | Button::R2 => {
                 let cur =
                     ControllerTab::ALL.iter().position(|&t| t == self.controller_tab).unwrap_or(0)
                         as isize;
                 self.controller_tab = ControllerTab::ALL[(cur + 1).rem_euclid(5) as usize];
                 self.controller_editor.cancel_capture(None);
+                self.port_row = 0;
                 return Effect::None;
             }
             _ => {}
         }
-        let is_hotkeys = self.controller_tab == ControllerTab::Hotkeys;
-        if !is_hotkeys
-            && let Some(which) = self.controller_editor.tuning_focus
-            && matches!(button, Button::Left | Button::Right | Button::South)
-        {
-            let delta = if button == Button::Left { -5 } else { 5 };
-            if self.controller_editor.step_tuning(which, delta) {
-                return Effect::None;
-            }
-            if which == 0 {
-                let port_idx = match self.controller_tab {
-                    ControllerTab::Port(p) => p,
-                    ControllerTab::Hotkeys => 0,
-                };
-                return self.step_port_deadzone(port_idx, delta, settings);
-            }
+        if self.controller_tab == ControllerTab::Hotkeys {
+            self.controller_editor.press_in_content(button, true);
             return Effect::None;
         }
-        self.controller_editor.press_in_content(button, is_hotkeys);
-        if button == Button::Left && !is_hotkeys {
-            self.sidebar_focus = true;
+        let port_idx = match self.controller_tab {
+            ControllerTab::Port(p) => p.min(3),
+            ControllerTab::Hotkeys => 0,
+        };
+        const PORT_ROWS: usize = 7;
+        self.port_row = self.port_row.min(PORT_ROWS - 1);
+        match button {
+            Button::Up => {
+                self.port_row = (self.port_row + PORT_ROWS - 1) % PORT_ROWS;
+                Effect::None
+            }
+            Button::Down => {
+                self.port_row = (self.port_row + 1) % PORT_ROWS;
+                Effect::None
+            }
+            Button::Left => match self.port_row {
+                1 => self.cycle_port_device(port_idx, -1, settings),
+                2 => self.step_port_deadzone(port_idx, -5, settings),
+                4 => self.step_port_rumble_strength(port_idx, -10, settings),
+                _ => {
+                    self.sidebar_focus = true;
+                    Effect::None
+                }
+            },
+            Button::Right => match self.port_row {
+                0 => self.toggle_port_connected(port_idx, settings),
+                1 => self.cycle_port_device(port_idx, 1, settings),
+                2 => self.step_port_deadzone(port_idx, 5, settings),
+                3 => self.toggle_port_rumble(port_idx, settings),
+                4 => self.step_port_rumble_strength(port_idx, 10, settings),
+                _ => Effect::None,
+            },
+            Button::South => match self.port_row {
+                0 => self.toggle_port_connected(port_idx, settings),
+                1 => self.cycle_port_device(port_idx, 1, settings),
+                2 => self.step_port_deadzone(port_idx, 5, settings),
+                3 => self.toggle_port_rumble(port_idx, settings),
+                4 => self.step_port_rumble_strength(port_idx, 10, settings),
+                5 => {
+                    self.set_category(Category::CoreSettings, settings);
+                    self.sidebar_focus = false;
+                    Effect::None
+                }
+                _ => {
+                    self.ask_restore_gamepad_defaults();
+                    Effect::None
+                }
+            },
+            _ => Effect::None,
         }
-        Effect::None
+    }
+
+    fn press_prompt(&mut self, button: Button) {
+        let Some(prompt) = self.core_settings.prompt.as_mut() else { return };
+        match button {
+            Button::East => {
+                self.core_settings.prompt = None;
+            }
+            Button::Start => {
+                self.commit_profile_name_prompt();
+            }
+            Button::West => {
+                prompt.text.pop();
+                prompt.error = None;
+                crate::draw::caret_reset();
+            }
+            Button::Up | Button::Down | Button::Left | Button::Right => {
+                let (mut r, mut c) = prompt.osk_cursor.unwrap_or((1, 0));
+                match button {
+                    Button::Up => {
+                        r = (r + 4) % 5;
+                        c = c.min(ProfileNamePrompt::osk_row_len(r) - 1);
+                    }
+                    Button::Down => {
+                        r = (r + 1) % 5;
+                        c = c.min(ProfileNamePrompt::osk_row_len(r) - 1);
+                    }
+                    Button::Left => {
+                        let len = ProfileNamePrompt::osk_row_len(r);
+                        c = (c + len - 1) % len;
+                    }
+                    Button::Right => {
+                        let len = ProfileNamePrompt::osk_row_len(r);
+                        c = (c + 1) % len;
+                    }
+                    _ => {}
+                }
+                prompt.osk_cursor = Some((r, c));
+            }
+            Button::South => {
+                let Some((r, c)) = prompt.osk_cursor else {
+                    self.commit_profile_name_prompt();
+                    return;
+                };
+                if r < 4 {
+                    let chars: Vec<char> = PROMPT_OSK_ROWS[r].chars().collect();
+                    if let Some(&ch) = chars.get(c) {
+                        self.text(&ch.to_string());
+                        crate::draw::caret_reset();
+                    } else if r == 3 && c == 9 {
+                        self.text("\x08");
+                        crate::draw::caret_reset();
+                    }
+                } else {
+                    match c {
+                        0 => {
+                            self.text("\x15");
+                            crate::draw::caret_reset();
+                        }
+                        1 => self.core_settings.prompt = None,
+                        _ => self.commit_profile_name_prompt(),
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Number of horizontal action buttons on `CoreHub` row `sel`.
+    #[must_use]
+    pub fn core_hub_row_actions(&self, sel: usize) -> usize {
+        let profiles = self.core_settings.store.profile_names();
+        if sel == 0 {
+            1 // + New Profile
+        } else if sel == 1 {
+            if self.core_settings.store.default.is_empty() { 2 } else { 3 } // Edit, Copy[, Reset]
+        } else if sel < 2 + profiles.len() {
+            if self.facts.android { 2 } else { 3 } // Edit, [Rename,] Delete
+        } else {
+            let gi = sel - (2 + profiles.len());
+            let is_custom = self
+                .core_settings
+                .store
+                .games
+                .values()
+                .nth(gi)
+                .is_some_and(|e| !e.custom.is_empty());
+            if is_custom && !self.facts.android { 4 } else { 3 } // Profile, Edit, [Save Profile,] Clear
+        }
     }
 
     fn press_core_settings(&mut self, button: Button) -> Effect {
@@ -2322,62 +3137,112 @@ impl Setup {
             }
             CoreSettingsPage::CoreHub { emulator, display_name, system_idx } => {
                 let profiles = self.core_settings.store.profile_names();
-                let games: Vec<(String, String)> = self
+                let games: Vec<(String, String, bool)> = self
                     .core_settings
                     .store
                     .games
                     .iter()
-                    .map(|(k, v)| (k.clone(), v.title.clone()))
+                    .map(|(k, v)| (k.clone(), v.title.clone(), !v.custom.is_empty()))
                     .collect();
-                // Rows: 0 = Default, 1..=profiles.len() = named profiles, next = + New Profile,
-                // then games
+                // Rows: 0 = + New Profile, 1 = Default, 2..2+profiles = named profiles, rest = games
                 let total = 2 + profiles.len() + games.len();
                 self.core_settings.selected = self.core_settings.selected.min(total - 1);
+                let act_len = self.core_hub_row_actions(self.core_settings.selected).max(1);
+                self.core_settings.action_col = self.core_settings.action_col.min(act_len - 1);
                 match button {
                     Button::Up => {
                         self.core_settings.selected =
                             (self.core_settings.selected + total - 1) % total;
+                        self.core_settings.action_col = 0;
                     }
                     Button::Down => {
                         self.core_settings.selected = (self.core_settings.selected + 1) % total;
+                        self.core_settings.action_col = 0;
                     }
                     Button::Left => {
-                        self.back_core_settings();
+                        if self.core_settings.action_col > 0 {
+                            self.core_settings.action_col -= 1;
+                        } else {
+                            self.back_core_settings();
+                        }
+                    }
+                    Button::Right => {
+                        if self.core_settings.action_col + 1 < act_len {
+                            self.core_settings.action_col += 1;
+                        }
+                    }
+                    Button::North => {
+                        self.start_profile_name_prompt(ProfileNamePromptKind::Create, "");
                     }
                     Button::South => {
                         let sel = self.core_settings.selected;
+                        let col = self.core_settings.action_col;
                         if sel == 0 {
-                            self.open_profile_editor(
-                                &emulator,
-                                &display_name,
-                                system_idx,
-                                ProfileTarget::Default,
-                                ProfileEditorTab::Video,
-                            );
-                        } else if sel <= profiles.len() {
-                            let name = profiles[sel - 1].clone();
-                            self.open_profile_editor(
-                                &emulator,
-                                &display_name,
-                                system_idx,
-                                ProfileTarget::Named(name),
-                                ProfileEditorTab::Video,
-                            );
-                        } else if sel == 1 + profiles.len() {
                             self.start_profile_name_prompt(ProfileNamePromptKind::Create, "");
-                        } else {
-                            let gi = sel - (2 + profiles.len());
-                            if let Some((gid, title)) = games.get(gi) {
-                                self.open_profile_editor(
+                        } else if sel == 1 {
+                            match col {
+                                0 => self.open_profile_editor(
                                     &emulator,
                                     &display_name,
                                     system_idx,
-                                    ProfileTarget::Game {
-                                        game_id: gid.clone(),
-                                        title: title.clone(),
-                                    },
+                                    ProfileTarget::Default,
                                     ProfileEditorTab::Video,
-                                );
+                                ),
+                                1 => self.start_profile_name_prompt(
+                                    ProfileNamePromptKind::Duplicate(None),
+                                    "Custom Copy",
+                                ),
+                                _ => self.ask_reset_core_default(emulator),
+                            }
+                        } else if sel < 2 + profiles.len() {
+                            let pi = sel - 2;
+                            let name = profiles[pi].clone();
+                            let mobile = self.facts.android;
+                            match (col, mobile) {
+                                (0, _) => self.open_profile_editor(
+                                    &emulator,
+                                    &display_name,
+                                    system_idx,
+                                    ProfileTarget::Named(name),
+                                    ProfileEditorTab::Video,
+                                ),
+                                (1, false) => self.start_profile_name_prompt(
+                                    ProfileNamePromptKind::Rename(name.clone()),
+                                    &name,
+                                ),
+                                _ => self.ask_delete_core_profile(emulator, name),
+                            }
+                        } else {
+                            let gi = sel - (2 + profiles.len());
+                            if let Some((gid, title, is_custom)) = games.get(gi) {
+                                let display =
+                                    if title.is_empty() { gid.as_str() } else { title.as_str() };
+                                let has_promote = *is_custom && !self.facts.android;
+                                match col {
+                                    0 => self.cycle_game_profile(gid, display, 1),
+                                    1 => self.open_profile_editor(
+                                        &emulator,
+                                        &display_name,
+                                        system_idx,
+                                        ProfileTarget::Game {
+                                            game_id: gid.clone(),
+                                            title: title.clone(),
+                                        },
+                                        ProfileEditorTab::Video,
+                                    ),
+                                    2 if has_promote => self.start_profile_name_prompt(
+                                        ProfileNamePromptKind::PromoteGame {
+                                            game_id: gid.clone(),
+                                            title: display.to_owned(),
+                                        },
+                                        display,
+                                    ),
+                                    _ => self.ask_clear_game_profile(
+                                        emulator,
+                                        gid.clone(),
+                                        display.to_owned(),
+                                    ),
+                                }
                             }
                         }
                     }
@@ -2387,17 +3252,21 @@ impl Setup {
             }
             CoreSettingsPage::Edit { emulator, target, tab, .. } => {
                 match button {
-                    Button::L2 => {
+                    Button::L1 | Button::L2 => {
                         self.set_profile_editor_tab(tab.step(-1));
                         return Effect::None;
                     }
-                    Button::R2 => {
+                    Button::R1 | Button::R2 => {
                         self.set_profile_editor_tab(tab.step(1));
                         return Effect::None;
                     }
                     _ => {}
                 }
                 if tab == ProfileEditorTab::Controls {
+                    if button == Button::Select {
+                        self.ask_reset_profile_target();
+                        return Effect::None;
+                    }
                     let exited = self.controller_editor.press_in_content(button, false);
                     self.sync_profile_controls_if_dirty();
                     if exited {
@@ -2406,19 +3275,61 @@ impl Setup {
                     return Effect::None;
                 }
                 if tab == ProfileEditorTab::Touch {
+                    const TOUCH_ROWS: usize = 5;
+                    self.core_settings.touch_row = self.core_settings.touch_row.min(TOUCH_ROWS - 1);
                     match button {
-                        Button::South => {
-                            let next = match self.touch_layout.mode {
-                                TouchMode::Overlay => TouchMode::Bezel,
-                                TouchMode::Bezel => TouchMode::Overlay,
-                            };
-                            self.set_touch_mode(next);
+                        Button::Up => {
+                            self.core_settings.touch_row =
+                                (self.core_settings.touch_row + TOUCH_ROWS - 1) % TOUCH_ROWS;
                         }
-                        Button::Left => {
-                            self.back_core_settings();
+                        Button::Down => {
+                            self.core_settings.touch_row =
+                                (self.core_settings.touch_row + 1) % TOUCH_ROWS;
                         }
+                        Button::North => self.ask_reset_profile_target(),
+                        Button::Left => match self.core_settings.touch_row {
+                            2 => self.step_touch_opacity(-0.05),
+                            0 => {
+                                let next = match self.touch_layout.mode {
+                                    TouchMode::Overlay => TouchMode::Bezel,
+                                    TouchMode::Bezel => TouchMode::Overlay,
+                                };
+                                self.set_touch_mode(next);
+                            }
+                            1 => {
+                                self.touch_orient = match self.touch_orient {
+                                    TouchOrientation::Portrait => TouchOrientation::Landscape,
+                                    TouchOrientation::Landscape => TouchOrientation::Portrait,
+                                };
+                            }
+                            _ => {}
+                        },
+                        Button::Right | Button::South => match self.core_settings.touch_row {
+                            0 => {
+                                let next = match self.touch_layout.mode {
+                                    TouchMode::Overlay => TouchMode::Bezel,
+                                    TouchMode::Bezel => TouchMode::Overlay,
+                                };
+                                self.set_touch_mode(next);
+                            }
+                            1 => {
+                                self.touch_orient = match self.touch_orient {
+                                    TouchOrientation::Portrait => TouchOrientation::Landscape,
+                                    TouchOrientation::Landscape => TouchOrientation::Portrait,
+                                };
+                            }
+                            2 => self.step_touch_opacity(0.05),
+                            3 => {
+                                self.touch_fullscreen = true;
+                            }
+                            _ => self.reset_profile_touch_layout(),
+                        },
                         _ => {}
                     }
+                    return Effect::None;
+                }
+                if button == Button::North {
+                    self.ask_reset_profile_target();
                     return Effect::None;
                 }
                 let Some(cat) = tab.setting_category() else { return Effect::None };
@@ -2462,6 +3373,550 @@ impl Setup {
                 }
                 Effect::None
             }
+        }
+    }
+
+    fn press_cores(&mut self, button: Button) -> Effect {
+        let order = self.ordered_core_indices();
+        let total = 1 + order.len();
+        self.cores_selected = self.cores_selected.min(total - 1);
+        match button {
+            Button::Up => {
+                self.cores_selected = (self.cores_selected + total - 1) % total;
+                Effect::None
+            }
+            Button::Down => {
+                self.cores_selected = (self.cores_selected + 1) % total;
+                Effect::None
+            }
+            Button::Left => {
+                self.sidebar_focus = true;
+                Effect::None
+            }
+            Button::South | Button::Right => {
+                if self.cores_selected == 0 {
+                    return Effect::CheckCoreUpdates;
+                }
+                let sys_idx = order[self.cores_selected - 1];
+                if !self.facts.android
+                    && let Some(id) = SYSTEMS[sys_idx].emulator_id()
+                    && crate::cores::loaded(id).is_some()
+                {
+                    return Effect::SwitchCoreChannel(id.to_owned());
+                }
+                Effect::None
+            }
+            _ => Effect::None,
+        }
+    }
+
+    fn press_appearance(&mut self, button: Button, settings: &mut Settings) -> Effect {
+        if self.custom_theme_open {
+            const ROWS: usize = 7;
+            self.custom_theme_row = self.custom_theme_row.min(ROWS - 1);
+            match button {
+                Button::Up => {
+                    self.custom_theme_row = (self.custom_theme_row + ROWS - 1) % ROWS;
+                }
+                Button::Down => {
+                    self.custom_theme_row = (self.custom_theme_row + 1) % ROWS;
+                }
+                Button::Left | Button::Right => {
+                    let dir = if button == Button::Right { 1.0 } else { -1.0 };
+                    match self.custom_theme_row {
+                        0 => {
+                            let slots = CustomSlot::ALL;
+                            let idx = slots
+                                .iter()
+                                .position(|&s| s == self.custom_theme_slot)
+                                .unwrap_or(0) as isize;
+                            let next = slots
+                                [(idx + dir as isize).rem_euclid(slots.len() as isize) as usize];
+                            self.custom_theme_slot = next;
+                            self.sync_custom_hsv(&settings.theme.custom);
+                            return Effect::None;
+                        }
+                        1 => {
+                            let (h, s, v) = self.custom_hsv;
+                            self.custom_hsv = ((h + dir * 10.0).rem_euclid(360.0), s, v);
+                        }
+                        2 => {
+                            let (h, s, v) = self.custom_hsv;
+                            self.custom_hsv = (h, (s + dir * 0.05).clamp(0.0, 1.0), v);
+                        }
+                        3 => {
+                            let (h, s, v) = self.custom_hsv;
+                            self.custom_hsv = (h, s, (v + dir * 0.05).clamp(0.0, 1.0));
+                        }
+                        _ => return Effect::None,
+                    }
+                    let (h, s, v) = self.custom_hsv;
+                    settings.theme.custom.set(self.custom_theme_slot, hsv_to_rgb(h, s, v));
+                    settings.theme.mode = Some(ThemeMode::Custom);
+                    return Effect::Scheme;
+                }
+                Button::South => match self.custom_theme_row {
+                    4 => {
+                        settings.theme.custom = CustomTheme::from_theme(&crate::theme::DARK);
+                        settings.theme.mode = Some(ThemeMode::Custom);
+                        self.sync_custom_hsv(&settings.theme.custom);
+                        return Effect::Scheme;
+                    }
+                    5 => {
+                        settings.theme.custom = CustomTheme::from_theme(&crate::theme::LIGHT);
+                        settings.theme.mode = Some(ThemeMode::Custom);
+                        self.sync_custom_hsv(&settings.theme.custom);
+                        return Effect::Scheme;
+                    }
+                    6 => {
+                        self.custom_theme_open = false;
+                    }
+                    _ => {}
+                },
+                _ => {}
+            }
+            return Effect::None;
+        }
+
+        let total = if self.facts.android { 4 } else { 5 };
+        self.appearance_section = self.appearance_section.min(total - 1);
+        match button {
+            Button::Up => {
+                self.appearance_section = (self.appearance_section + total - 1) % total;
+                Effect::None
+            }
+            Button::Down => {
+                self.appearance_section = (self.appearance_section + 1) % total;
+                Effect::None
+            }
+            Button::Left => {
+                if self.appearance_section == 3 && self.appearance_emu_idx > 0 {
+                    self.appearance_emu_idx -= 1;
+                } else {
+                    self.sidebar_focus = true;
+                }
+                Effect::None
+            }
+            Button::Right => match self.appearance_section {
+                0 => {
+                    let all = crate::home::Layout::ALL;
+                    let cur = all.iter().position(|&l| l == settings.view).unwrap_or(0);
+                    settings.view = all[(cur + 1) % all.len()];
+                    Effect::View
+                }
+                1 => {
+                    let cur = match settings.theme.mode {
+                        Some(ThemeMode::Light) => 1,
+                        Some(ThemeMode::Custom) => 2,
+                        _ => 0,
+                    };
+                    settings.theme.mode = Some(ThemeMode::ALL[(cur + 1) % 3]);
+                    Effect::Scheme
+                }
+                2 => {
+                    settings.theme.dynamic_emulator = !settings.theme.dynamic_emulator;
+                    Effect::Scheme
+                }
+                3 => {
+                    let emu_total = 1 + EMULATOR_THEMES.len();
+                    self.appearance_emu_idx = (self.appearance_emu_idx + 1) % emu_total;
+                    Effect::None
+                }
+                _ => {
+                    settings.fullscreen = !settings.fullscreen;
+                    Effect::Fullscreen
+                }
+            },
+            Button::South => match self.appearance_section {
+                0 => {
+                    let all = crate::home::Layout::ALL;
+                    let cur = all.iter().position(|&l| l == settings.view).unwrap_or(0);
+                    settings.view = all[(cur + 1) % all.len()];
+                    Effect::View
+                }
+                1 => {
+                    if settings.theme.mode == Some(ThemeMode::Custom) {
+                        self.sync_custom_hsv(&settings.theme.custom);
+                        self.custom_theme_open = true;
+                        self.custom_theme_row = 0;
+                        Effect::None
+                    } else {
+                        let next = match settings.theme.mode {
+                            Some(ThemeMode::Light) => ThemeMode::Custom,
+                            Some(ThemeMode::Dark) | None => ThemeMode::Light,
+                            Some(ThemeMode::Custom) => ThemeMode::Dark,
+                        };
+                        settings.theme.mode = Some(next);
+                        if next == ThemeMode::Custom {
+                            self.sync_custom_hsv(&settings.theme.custom);
+                            self.custom_theme_open = true;
+                            self.custom_theme_row = 0;
+                        }
+                        Effect::Scheme
+                    }
+                }
+                2 => {
+                    settings.theme.dynamic_emulator = !settings.theme.dynamic_emulator;
+                    Effect::Scheme
+                }
+                3 => {
+                    if self.appearance_emu_idx == 0 {
+                        settings.theme.emulator = None;
+                    } else if let Some(et) = EMULATOR_THEMES.get(self.appearance_emu_idx - 1) {
+                        if settings.theme.emulator.as_deref() == Some(et.id) {
+                            settings.theme.emulator = None;
+                        } else {
+                            settings.theme.emulator = Some(et.id.to_owned());
+                        }
+                    }
+                    Effect::Scheme
+                }
+                _ => {
+                    settings.fullscreen = !settings.fullscreen;
+                    Effect::Fullscreen
+                }
+            },
+            _ => Effect::None,
+        }
+    }
+
+    fn press_metadata(&mut self, button: Button, settings: &mut Settings) -> Effect {
+        let rows = self.rows(settings);
+        if let Some(igdb_r) = self.meta_igdb_row {
+            return match button {
+                Button::Up => {
+                    if igdb_r == 0 {
+                        self.meta_igdb_row = None;
+                        self.chosen = rows.iter().rposition(Row::choosable).unwrap_or(0);
+                    } else {
+                        self.meta_igdb_row = Some(igdb_r - 1);
+                    }
+                    Effect::None
+                }
+                Button::Down => {
+                    if igdb_r < 2 {
+                        self.meta_igdb_row = Some(igdb_r + 1);
+                    } else {
+                        self.meta_igdb_row = None;
+                        self.chosen = first_choosable(&rows);
+                    }
+                    Effect::None
+                }
+                Button::Left => {
+                    self.sidebar_focus = true;
+                    Effect::None
+                }
+                Button::West if igdb_r == 1 => {
+                    self.show_secret = !self.show_secret;
+                    Effect::None
+                }
+                Button::South => match igdb_r {
+                    0 => {
+                        self.igdb_focus = Some(IgdbField::ClientId);
+                        crate::draw::caret_reset();
+                        Effect::None
+                    }
+                    1 => {
+                        self.igdb_focus = Some(IgdbField::ClientSecret);
+                        crate::draw::caret_reset();
+                        Effect::None
+                    }
+                    _ => self.trigger_igdb_test(),
+                },
+                _ => Effect::None,
+            };
+        }
+        if rows.is_empty() {
+            if button == Button::Left {
+                self.sidebar_focus = true;
+            }
+            return Effect::None;
+        }
+        self.chosen = self.chosen.min(rows.len() - 1);
+        let first = first_choosable(&rows);
+        let last = rows.iter().rposition(Row::choosable).unwrap_or(first);
+        match button {
+            Button::Up => {
+                if self.chosen <= first {
+                    self.meta_igdb_row = Some(2);
+                } else {
+                    self.move_chosen(&rows, -1);
+                }
+                Effect::None
+            }
+            Button::Down => {
+                if self.chosen >= last {
+                    self.meta_igdb_row = Some(0);
+                } else {
+                    self.move_chosen(&rows, 1);
+                }
+                Effect::None
+            }
+            Button::Left => {
+                self.sidebar_focus = true;
+                Effect::None
+            }
+            Button::South => self.activate(&rows[self.chosen].act.clone(), 0, settings),
+            _ => Effect::None,
+        }
+    }
+
+    fn press_saves(&mut self, button: Button) -> Effect {
+        let base_idx = usize::from(!self.facts.android);
+        match self.saves.page.clone() {
+            SavesPage::CoreList => {
+                let cores = crate::saves::scan_cores(
+                    &self.facts.data,
+                    self.facts.android,
+                    &self.facts.game_titles,
+                );
+                let total = base_idx + cores.len();
+                if total == 0 {
+                    if button == Button::Left {
+                        self.sidebar_focus = true;
+                    }
+                    return Effect::None;
+                }
+                self.saves.selected = self.saves.selected.min(total - 1);
+                match button {
+                    Button::Up => {
+                        self.saves.selected = (self.saves.selected + total - 1) % total;
+                        Effect::None
+                    }
+                    Button::Down => {
+                        self.saves.selected = (self.saves.selected + 1) % total;
+                        Effect::None
+                    }
+                    Button::Left => {
+                        self.sidebar_focus = true;
+                        Effect::None
+                    }
+                    Button::South | Button::Right => {
+                        if !self.facts.android && self.saves.selected == 0 {
+                            self.apply_saves_hit(SavesHit::OpenDataFolder)
+                        } else {
+                            self.apply_saves_hit(SavesHit::OpenCore(self.saves.selected - base_idx))
+                        }
+                    }
+                    _ => Effect::None,
+                }
+            }
+            SavesPage::CoreGames { emulator, core_dir, .. } => {
+                let games = crate::saves::scan_core_games_in_dir(
+                    &core_dir,
+                    &self.facts.data,
+                    emulator,
+                    &self.facts.game_titles,
+                );
+                let total = base_idx + games.len();
+                if total == 0 {
+                    if button == Button::Left {
+                        self.back_saves();
+                    }
+                    return Effect::None;
+                }
+                self.saves.selected = self.saves.selected.min(total - 1);
+                match button {
+                    Button::Up => {
+                        self.saves.selected = (self.saves.selected + total - 1) % total;
+                        Effect::None
+                    }
+                    Button::Down => {
+                        self.saves.selected = (self.saves.selected + 1) % total;
+                        Effect::None
+                    }
+                    Button::Left => {
+                        self.back_saves();
+                        Effect::None
+                    }
+                    Button::South | Button::Right => {
+                        if !self.facts.android && self.saves.selected == 0 {
+                            self.apply_saves_hit(SavesHit::OpenCoreFolder)
+                        } else {
+                            self.apply_saves_hit(SavesHit::OpenGame(self.saves.selected - base_idx))
+                        }
+                    }
+                    _ => Effect::None,
+                }
+            }
+            SavesPage::GameDetail { emulator, core_dir, game_id, tab, .. } => {
+                if matches!(button, Button::L1 | Button::R1 | Button::L2 | Button::R2) {
+                    return self.apply_saves_hit(SavesHit::Tab(tab.toggle()));
+                }
+                match tab {
+                    SavesTab::BatterySaves => {
+                        let games = crate::saves::scan_core_games_in_dir(
+                            &core_dir,
+                            &self.facts.data,
+                            emulator,
+                            &self.facts.game_titles,
+                        );
+                        let has_save = games
+                            .into_iter()
+                            .find(|g| g.game_id == game_id)
+                            .is_some_and(|g| g.save_path.is_some());
+                        let backups = crate::saves::list_backups(&core_dir, &game_id);
+                        let imports = crate::saves::list_importable(&core_dir);
+                        let total = 1 + backups.len() + imports.len();
+                        self.saves.selected = self.saves.selected.min(total - 1);
+                        let act_len = if self.saves.selected == 0 {
+                            if has_save { 3 } else { 1 }
+                        } else if self.saves.selected <= backups.len() {
+                            2
+                        } else {
+                            1
+                        };
+                        self.saves.action_col = self.saves.action_col.min(act_len - 1);
+                        match button {
+                            Button::Up => {
+                                self.saves.selected = (self.saves.selected + total - 1) % total;
+                                self.saves.action_col = 0;
+                                Effect::None
+                            }
+                            Button::Down => {
+                                self.saves.selected = (self.saves.selected + 1) % total;
+                                self.saves.action_col = 0;
+                                Effect::None
+                            }
+                            Button::Left => {
+                                if self.saves.action_col > 0 {
+                                    self.saves.action_col -= 1;
+                                } else {
+                                    self.back_saves();
+                                }
+                                Effect::None
+                            }
+                            Button::Right => {
+                                if self.saves.action_col + 1 < act_len {
+                                    self.saves.action_col += 1;
+                                }
+                                Effect::None
+                            }
+                            Button::South => {
+                                let sel = self.saves.selected;
+                                let col = self.saves.action_col;
+                                if sel == 0 {
+                                    if !has_save {
+                                        Effect::None
+                                    } else {
+                                        match col {
+                                            0 => self.apply_saves_hit(SavesHit::CreateBackup),
+                                            1 => self.apply_saves_hit(SavesHit::ExportActiveSave),
+                                            _ => self.apply_saves_hit(SavesHit::DeleteActiveSave),
+                                        }
+                                    }
+                                } else if sel <= backups.len() {
+                                    let bi = sel - 1;
+                                    if col == 0 {
+                                        self.apply_saves_hit(SavesHit::RestoreBackup(bi))
+                                    } else {
+                                        self.apply_saves_hit(SavesHit::DeleteBackup(bi))
+                                    }
+                                } else {
+                                    let ii = sel - 1 - backups.len();
+                                    self.apply_saves_hit(SavesHit::ImportSave(ii))
+                                }
+                            }
+                            _ => Effect::None,
+                        }
+                    }
+                    SavesTab::SaveStates => {
+                        let slots = crate::saves::list_game_slots(&core_dir, &game_id);
+                        if slots.is_empty() {
+                            if button == Button::Left {
+                                self.back_saves();
+                            }
+                            return Effect::None;
+                        }
+                        let total = 1 + slots.len(); // 0 = Clear All States, 1.. = slots
+                        self.saves.selected = self.saves.selected.min(total - 1);
+                        let act_len = if self.saves.selected == 0 { 1 } else { 2 };
+                        self.saves.action_col = self.saves.action_col.min(act_len - 1);
+                        match button {
+                            Button::Up => {
+                                self.saves.selected = (self.saves.selected + total - 1) % total;
+                                self.saves.action_col = 0;
+                                Effect::None
+                            }
+                            Button::Down => {
+                                self.saves.selected = (self.saves.selected + 1) % total;
+                                self.saves.action_col = 0;
+                                Effect::None
+                            }
+                            Button::Left => {
+                                if self.saves.action_col > 0 {
+                                    self.saves.action_col -= 1;
+                                } else {
+                                    self.back_saves();
+                                }
+                                Effect::None
+                            }
+                            Button::Right => {
+                                if self.saves.action_col + 1 < act_len {
+                                    self.saves.action_col += 1;
+                                }
+                                Effect::None
+                            }
+                            Button::South => {
+                                if self.saves.selected == 0 {
+                                    self.apply_saves_hit(SavesHit::ClearAllStates)
+                                } else if let Some(s) = slots.get(self.saves.selected - 1) {
+                                    if self.saves.action_col == 0 {
+                                        self.apply_saves_hit(SavesHit::ExportState(s.slot))
+                                    } else {
+                                        self.apply_saves_hit(SavesHit::DeleteState(s.slot))
+                                    }
+                                } else {
+                                    Effect::None
+                                }
+                            }
+                            _ => Effect::None,
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn press_about(&mut self, button: Button) -> Effect {
+        const URLS: [&str; 3] = [
+            "https://github.com/emuforge/frontend/issues/new",
+            "https://github.com/emuforge/harness",
+            "https://emuforge.org",
+        ];
+        let total = URLS.len() + self.facts.pending_reports.len();
+        self.about_selected = self.about_selected.min(total.saturating_sub(1));
+        match button {
+            Button::Up => {
+                self.about_selected = (self.about_selected + total - 1) % total;
+                Effect::None
+            }
+            Button::Down => {
+                self.about_selected = (self.about_selected + 1) % total;
+                Effect::None
+            }
+            Button::Left => {
+                if self.about_selected > 0 && self.about_selected < URLS.len() {
+                    self.about_selected -= 1;
+                } else {
+                    self.sidebar_focus = true;
+                }
+                Effect::None
+            }
+            Button::Right => {
+                if self.about_selected + 1 < URLS.len() {
+                    self.about_selected += 1;
+                }
+                Effect::None
+            }
+            Button::South => {
+                if self.about_selected < URLS.len() {
+                    Effect::OpenUrl(URLS[self.about_selected].to_owned())
+                } else {
+                    Effect::FilePendingReport(self.about_selected - URLS.len())
+                }
+            }
+            _ => Effect::None,
         }
     }
 
@@ -2739,6 +4194,16 @@ impl Setup {
             return Effect::None;
         }
         self.controller_editor.capture = None;
+        if matches!(self.page, Page::Main)
+            && self.category == Category::CoreSettings
+            && self.back_core_settings()
+        {
+            return Effect::None;
+        }
+        if matches!(self.page, Page::Main) && self.category == Category::Saves && self.back_saves()
+        {
+            return Effect::None;
+        }
         match self.page {
             Page::Main => Effect::Close,
             Page::BrowseRoot(_) | Page::Folders(_) | Page::Regions => {
@@ -2807,8 +4272,19 @@ impl Setup {
                 settings.online = def.online;
                 settings.provider = def.provider;
                 settings.core_channels.clear();
+                for i in 0..settings.ports.len() {
+                    settings.ports[i] = PortConfig::for_port(i);
+                }
+                self.controller_editor.hotkeys = forge_app::hotkeys::Hotkeys::default();
+                self.controller_editor.save_hotkeys();
+                core_settings::clear_all_stores(&self.facts.data);
+                self.core_settings.store = CoreProfileStore::default();
+                self.core_settings.page = CoreSettingsPage::CoreList;
+                self.core_settings.prompt = None;
+                self.core_settings.selected = 0;
                 self.custom_theme_open = false;
-                self.said = Some("Restored general settings to defaults".into());
+                self.said =
+                    Some("Restored all frontend, controller, and core settings to defaults".into());
                 Effect::RestoreGeneralDefaults
             }
             ConfirmAction::RestoreGamepadDefaults => {
@@ -2836,11 +4312,95 @@ impl Setup {
                 self.said = Some(format!("Reset {emulator} Default profile to factory defaults"));
                 Effect::None
             }
+            ConfirmAction::ResetProfileTarget { emulator, target } => {
+                self.core_settings.store = CoreProfileStore::load(&self.facts.data, &emulator);
+                self.core_settings.store.reset_target(&target);
+                let _ = self.core_settings.store.save(&self.facts.data, &emulator);
+                let resolved = self.core_settings.store.resolve_for_target(&target);
+                let core_dir =
+                    core_settings::core_data_dir(&self.facts.data, self.facts.android, &emulator);
+                let ctrl_text = core_settings::resolve_launch_controls(&resolved, Some(&core_dir));
+                self.controller_editor.apply_controls_text(ctrl_text.as_deref());
+                let sys_idx = match &self.core_settings.page {
+                    CoreSettingsPage::Edit { system_idx, .. } => *system_idx,
+                    _ => self.touch_system,
+                };
+                let folder = SYSTEMS.get(sys_idx).map_or("nes", |s| s.folder);
+                self.touch_layout =
+                    core_settings::resolve_launch_touch(&resolved, &self.facts.data, folder);
+                self.touch_selected = None;
+                self.said = Some(format!("Restored {} to defaults", target.label()));
+                Effect::None
+            }
             ConfirmAction::ClearGameProfile { emulator, game_id, title } => {
                 self.core_settings.store = CoreProfileStore::load(&self.facts.data, &emulator);
                 self.core_settings.store.clear_game(&game_id);
                 let _ = self.core_settings.store.save(&self.facts.data, &emulator);
                 self.said = Some(format!("Cleared custom settings for \"{title}\""));
+                Effect::None
+            }
+            ConfirmAction::DeleteActiveSave { path, title } => {
+                match crate::saves::delete_active_save(&path) {
+                    Ok(()) => self.said = Some(format!("Deleted battery save for \"{title}\"")),
+                    Err(e) => self.said = Some(e),
+                }
+                Effect::None
+            }
+            ConfirmAction::RestoreSaveBackup {
+                core_dir,
+                game_id,
+                active_path,
+                backup_path,
+                title,
+            } => {
+                match crate::saves::restore_backup_to_save(
+                    &core_dir,
+                    &game_id,
+                    active_path.as_deref(),
+                    &backup_path,
+                ) {
+                    Ok(_) => self.said = Some(format!("Restored backup for \"{title}\"")),
+                    Err(e) => self.said = Some(e),
+                }
+                Effect::None
+            }
+            ConfirmAction::DeleteSaveBackup { path, name } => {
+                match crate::saves::delete_backup(&path) {
+                    Ok(()) => self.said = Some(format!("Deleted backup \"{name}\"")),
+                    Err(e) => self.said = Some(e),
+                }
+                Effect::None
+            }
+            ConfirmAction::ImportSaveFile {
+                core_dir,
+                game_id,
+                active_path,
+                import_path,
+                title,
+            } => {
+                match crate::saves::import_save_to_game(
+                    &core_dir,
+                    &game_id,
+                    active_path.as_deref(),
+                    &import_path,
+                ) {
+                    Ok(_) => self.said = Some(format!("Imported save into \"{title}\"")),
+                    Err(e) => self.said = Some(e),
+                }
+                Effect::None
+            }
+            ConfirmAction::DeleteSaveState { core_dir, emulator, game_id, slot } => {
+                match crate::saves::delete_state_slot(&core_dir, emulator, &game_id, slot) {
+                    Ok(()) => self.said = Some(format!("Deleted savestate Slot {slot}")),
+                    Err(e) => self.said = Some(e),
+                }
+                Effect::None
+            }
+            ConfirmAction::ClearAllSaveStates { core_dir, emulator, game_id, title } => {
+                match crate::saves::clear_all_game_states(&core_dir, emulator, &game_id) {
+                    Ok(n) => self.said = Some(format!("Cleared {n} savestates for \"{title}\"")),
+                    Err(e) => self.said = Some(e),
+                }
                 Effect::None
             }
         }
@@ -2906,13 +4466,14 @@ impl Setup {
         });
     }
 
-    /// Prompts to restore general frontend settings back to defaults (ROM folders are kept).
+    /// Prompts to restore ALL frontend, controller, and per-core/profile settings to defaults
+    /// (ROM folders, game files, saves, and savestates are never touched).
     pub fn ask_restore_general_defaults(&mut self) {
         self.confirm = Some(Confirm {
-            question: "Restore general settings to defaults?".into(),
-            detail: "Resets layout, theme, region priority, provider, and core channels. Your ROM folders are kept.".into(),
+            question: "Restore ALL settings to defaults?".into(),
+            detail: "Full reset across the board: resets appearance, preferences, controller ports, hotkeys, and every core's Default profile, custom profiles, and per-game overrides. ROM folders, games, saves, and savestates are kept.".into(),
             no_label: "Cancel",
-            yes_label: "Restore Defaults",
+            yes_label: "Restore All Defaults",
             yes: false,
             action: ConfirmAction::RestoreGeneralDefaults,
         });
@@ -3277,5 +4838,105 @@ mod tests {
         assert_eq!(setup.answer(true, &mut settings), Effect::RestoreGamepadDefaults);
         assert_eq!(settings.ports[0].deadzone, 15);
         assert!(!settings.ports[1].connected);
+    }
+
+    #[test]
+    fn back_button_steps_through_submenus_before_closing_settings() {
+        let mut settings = Settings::default();
+        let mut setup = Setup::new(facts());
+        setup.set_category(Category::CoreSettings, &settings);
+        assert!(!setup.in_submenu());
+        assert_eq!(setup.back_button_label(), "Back to Library");
+
+        setup.open_core_hub("nesemu", "NES", 0);
+        assert!(setup.in_submenu());
+        assert_eq!(setup.back_button_label(), "Back");
+
+        setup.open_profile_editor(
+            "nesemu",
+            "NES",
+            0,
+            ProfileTarget::Default,
+            ProfileEditorTab::Video,
+        );
+        assert_eq!(setup.back_button_label(), "Back");
+        // Edit -> CoreHub
+        assert_eq!(setup.back_button(&mut settings), Effect::None);
+        assert!(matches!(setup.core_settings.page, CoreSettingsPage::CoreHub { .. }));
+        // CoreHub -> CoreList
+        assert_eq!(setup.back_button(&mut settings), Effect::None);
+        assert!(matches!(setup.core_settings.page, CoreSettingsPage::CoreList));
+        assert_eq!(setup.back_button_label(), "Back to Library");
+        // CoreList -> Close
+        assert_eq!(setup.back_button(&mut settings), Effect::Close);
+    }
+
+    #[test]
+    fn per_profile_and_global_restore_defaults_work_as_expected() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut f = facts();
+        f.data = dir.path().to_path_buf();
+        let mut settings = Settings::default();
+        settings.add_rom_root(Place::Path(PathBuf::from("/my-roms")));
+        let mut setup = Setup::new(f);
+
+        // Seed a named profile with custom settings
+        let mut store = CoreProfileStore::default();
+        store.default.settings.insert("vsync".into(), "0".into());
+        store.create_profile("CRT", None).unwrap();
+        store.profiles.get_mut("CRT").unwrap().settings.insert("aspect".into(), "1".into());
+        store.save(dir.path(), "nesemu").unwrap();
+
+        // Restore just the named profile via per-profile Restore Defaults
+        setup.set_category(Category::CoreSettings, &settings);
+        setup.open_profile_editor(
+            "nesemu",
+            "NES",
+            0,
+            ProfileTarget::Named("CRT".into()),
+            ProfileEditorTab::Video,
+        );
+        setup.ask_reset_profile_target();
+        assert!(setup.confirm.is_some());
+        assert_eq!(setup.answer(true, &mut settings), Effect::None);
+        let reloaded = CoreProfileStore::load(dir.path(), "nesemu");
+        assert!(reloaded.profiles.contains_key("CRT"), "named profile kept");
+        assert!(reloaded.profiles["CRT"].is_empty(), "named profile overrides cleared");
+        assert!(!reloaded.default.is_empty(), "core Default untouched by named profile reset");
+
+        // Now full Restore All Defaults wipes core_settings/*.json and ports, keeping ROM roots
+        settings.ports[0].deadzone = 40;
+        setup.ask_restore_general_defaults();
+        assert_eq!(setup.answer(true, &mut settings), Effect::RestoreGeneralDefaults);
+        assert_eq!(settings.ports[0].deadzone, 15);
+        assert_eq!(settings.rom_roots.len(), 1);
+        let after_all = CoreProfileStore::load(dir.path(), "nesemu");
+        assert!(after_all.default.is_empty());
+        assert!(after_all.profiles.is_empty());
+    }
+
+    #[test]
+    fn controller_nav_reaches_sidebar_restore_and_prompt_osk() {
+        let mut settings = Settings::default();
+        let mut setup = Setup::new(facts());
+        // Up from top category (Library) focuses bottom "Restore All Defaults" button
+        assert_eq!(setup.category, Category::Library);
+        setup.press(Button::Up, &mut settings);
+        assert!(setup.sidebar_restore_focus);
+        setup.press(Button::South, &mut settings);
+        assert!(setup.confirm.is_some());
+        setup.press(Button::East, &mut settings);
+        assert!(setup.confirm.is_none());
+
+        // Profile name prompt supports desktop gamepad OSK navigation
+        setup.set_category(Category::CoreSettings, &settings);
+        setup.open_core_hub("nesemu", "NES", 0);
+        setup.start_profile_name_prompt(ProfileNamePromptKind::Create, "");
+        setup.press(Button::Down, &mut settings); // activates OSK cursor
+        assert!(setup.core_settings.prompt.as_ref().unwrap().osk_cursor.is_some());
+        setup.press(Button::South, &mut settings); // types a character
+        assert!(!setup.core_settings.prompt.as_ref().unwrap().text.is_empty());
+        setup.press(Button::West, &mut settings); // backspaces
+        assert!(setup.core_settings.prompt.as_ref().unwrap().text.is_empty());
     }
 }

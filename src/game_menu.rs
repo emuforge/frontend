@@ -888,13 +888,7 @@ impl InGame {
             Page::Settings(cat) => {
                 let store = self.load_store(game);
                 let key = self.game_id_key(game);
-                let prof_label = store.game_profile_label(&key);
                 let mut rows: Vec<Row> = Vec::new();
-                rows.push(
-                    Row::new("Game Profile (this game only)", Does::CycleProfile(1))
-                        .value(prof_label)
-                        .detail("Changes below isolate to this game (Custom). Manage core-wide settings in Main Settings -> Core Settings."),
-                );
                 if !self.pending_reset.is_empty() {
                     rows.push(
                         Row::new("Restart Game to Apply Settings", Does::ApplyRestart)
