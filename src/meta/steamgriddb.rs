@@ -13,7 +13,7 @@
 use serde_json::Value;
 
 use super::net::{Answer, Later, Net, STEAMGRIDDB};
-use super::record::{Credit, How, Kind, Picture, Record};
+use super::record::{ArtCandidate, ArtGameMatch, ArtSlot, Credit, How, Kind, Picture, Record};
 use super::regvault::bare;
 use super::store::Store;
 use super::{Ask, Found, Game};
@@ -152,6 +152,196 @@ pub fn pick_best_asset(body: &Value) -> Option<String> {
         }
     }
     best.map(|(_, url)| url)
+}
+
+/// Extracts up to `limit` sorted SteamGridDB game matches from an autocomplete JSON response.
+#[must_use]
+pub fn parse_game_matches(
+    body: &Value,
+    target_title: &str,
+    target_year: Option<u16>,
+    limit: usize,
+) -> Vec<ArtGameMatch> {
+    if body.get("success").and_then(Value::as_bool) != Some(true) {
+        return Vec::new();
+    }
+    let Some(data) = body.get("data").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let want = plain(bare(target_title));
+    let mut scored: Vec<(i32, ArtGameMatch)> = Vec::new();
+    for entry in data {
+        let Some(id) = entry.get("id").and_then(Value::as_u64) else { continue };
+        let Some(name) = entry.get("name").and_then(Value::as_str) else { continue };
+        let cand = plain(bare(name));
+        let mut score = if !want.is_empty() && cand == want {
+            100
+        } else if !want.is_empty() && (cand.starts_with(&want) || want.starts_with(&cand)) {
+            70
+        } else if !want.is_empty() && (cand.contains(&want) || want.contains(&cand)) {
+            45
+        } else {
+            10
+        };
+        if entry.get("verified").and_then(Value::as_bool) == Some(true) {
+            score += 8;
+        }
+        let year = entry
+            .get("release_date")
+            .and_then(Value::as_i64)
+            .and_then(super::igdb::unix_year);
+        if let (Some(want_y), Some(cand_y)) = (target_year, year) {
+            let diff = want_y.abs_diff(cand_y);
+            if diff == 0 {
+                score += 20;
+            } else if diff <= 1 {
+                score += 10;
+            } else if diff >= 8 {
+                score -= 15;
+            }
+        }
+        scored.push((score, ArtGameMatch { id, name: name.to_owned(), year }));
+    }
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.id.cmp(&b.1.id)));
+    scored.into_iter().take(limit).map(|(_, m)| m).collect()
+}
+
+/// Extracts up to `limit` static, safe-for-work CDN artwork candidates sorted by community score.
+#[must_use]
+pub fn parse_asset_list(body: &Value, limit: usize) -> Vec<ArtCandidate> {
+    if body.get("success").and_then(Value::as_bool) != Some(true) {
+        return Vec::new();
+    }
+    let Some(data) = body.get("data").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut scored: Vec<(i64, ArtCandidate)> = Vec::new();
+    for item in data {
+        if item.get("nsfw").and_then(Value::as_bool) == Some(true)
+            || item.get("humor").and_then(Value::as_bool) == Some(true)
+            || item.get("epilepsy").and_then(Value::as_bool) == Some(true)
+        {
+            continue;
+        }
+        let Some(url) = item.get("url").and_then(Value::as_str) else { continue };
+        if !is_cdn_url(url) {
+            continue;
+        }
+        let thumb_url = item
+            .get("thumb")
+            .and_then(Value::as_str)
+            .filter(|u| is_cdn_url(u))
+            .unwrap_or(url)
+            .to_owned();
+        let score = item.get("score").and_then(Value::as_i64).unwrap_or(0)
+            + item.get("upvotes").and_then(Value::as_i64).unwrap_or(0)
+            - item.get("downvotes").and_then(Value::as_i64).unwrap_or(0);
+        let w = item.get("width").and_then(Value::as_u64).unwrap_or(0);
+        let h = item.get("height").and_then(Value::as_u64).unwrap_or(0);
+        let style = item.get("style").and_then(Value::as_str).unwrap_or("");
+        let label = if w > 0 && h > 0 {
+            if !style.is_empty() {
+                format!("{w}x{h} · {style}")
+            } else {
+                format!("{w}x{h}")
+            }
+        } else if !style.is_empty() {
+            style.to_owned()
+        } else {
+            "SteamGridDB".to_owned()
+        };
+        scored.push((
+            score,
+            ArtCandidate {
+                source: "SGDB".into(),
+                label,
+                url: url.to_owned(),
+                thumb_url,
+                is_current: false,
+            },
+        ));
+    }
+    scored.sort_by_key(|a| std::cmp::Reverse(a.0));
+    scored.into_iter().take(limit).map(|(_, c)| c).collect()
+}
+
+/// Queries SteamGridDB autocomplete for matching games (used by the Change Artwork picker).
+///
+/// # Errors
+/// Returns a concise reason when the API key is missing, invalid, offline, or unreachable.
+pub fn search_games(
+    query: &str,
+    target_year: Option<u16>,
+    api_key: &str,
+    net: &mut Net,
+    store: &Store,
+) -> Result<Vec<ArtGameMatch>, String> {
+    let key = api_key.trim();
+    if key.is_empty() {
+        return Err("No SteamGridDB API key configured in Settings -> Metadata".into());
+    }
+    let clean = bare(query).trim().to_owned();
+    if clean.is_empty() {
+        return Ok(Vec::new());
+    }
+    let url = format!("{API}/search/autocomplete/{}", path_encode(&clean));
+    match net.get_bearer(STEAMGRIDDB, store, &url, key, MOST_BYTES) {
+        Ok(Answer::Body(bytes, _)) => {
+            let val: Value = serde_json::from_slice(&bytes)
+                .map_err(|_| "Unexpected response from SteamGridDB".to_owned())?;
+            Ok(parse_game_matches(&val, &clean, target_year, 10))
+        }
+        Ok(Answer::Unauthorized(_)) => Err("Invalid SteamGridDB API key (HTTP 401/403)".into()),
+        Ok(Answer::Missing | Answer::Same) => Ok(Vec::new()),
+        Err(Later::Off) => Err("Online lookups are turned off".into()),
+        Err(Later::Waiting) => Err("SteamGridDB is currently rate-limited or unreachable".into()),
+    }
+}
+
+/// Lists up to 16 safe, static SteamGridDB artwork options for `sgdb_id` and `slot`.
+///
+/// # Errors
+/// Returns a concise reason when the API key is missing, invalid, offline, or unreachable.
+pub fn list_assets(
+    sgdb_id: u64,
+    slot: ArtSlot,
+    api_key: &str,
+    net: &mut Net,
+    store: &Store,
+) -> Result<Vec<ArtCandidate>, String> {
+    let key = api_key.trim();
+    if key.is_empty() {
+        return Err("No SteamGridDB API key configured in Settings -> Metadata".into());
+    }
+    let filter = "types=static&nsfw=false&humor=false&epilepsy=false";
+    let primary_url = match slot {
+        ArtSlot::Cover => format!("{API}/grids/game/{sgdb_id}?dimensions=600x900&{filter}"),
+        ArtSlot::Hero => format!("{API}/heroes/game/{sgdb_id}?{filter}"),
+        ArtSlot::Logo => format!("{API}/logos/game/{sgdb_id}?{filter}"),
+    };
+    let fetch = |url: &str, net: &mut Net| -> Result<Vec<ArtCandidate>, String> {
+        match net.get_bearer(STEAMGRIDDB, store, url, key, MOST_BYTES) {
+            Ok(Answer::Body(bytes, _)) => {
+                let val: Value = serde_json::from_slice(&bytes)
+                    .map_err(|_| "Unexpected response from SteamGridDB".to_owned())?;
+                Ok(parse_asset_list(&val, 16))
+            }
+            Ok(Answer::Unauthorized(_)) => Err("Invalid SteamGridDB API key (HTTP 401/403)".into()),
+            Ok(Answer::Missing | Answer::Same) => Ok(Vec::new()),
+            Err(Later::Off) => Err("Online lookups are turned off".into()),
+            Err(Later::Waiting) => {
+                Err("SteamGridDB is currently rate-limited or unreachable".into())
+            }
+        }
+    };
+    let list = fetch(&primary_url, net)?;
+    if list.is_empty() && slot == ArtSlot::Cover {
+        // Fall back to any static grid dimensions (e.g., 600x600 square retro covers) when no
+        // 600x900 poster exists for this title.
+        let fallback_url = format!("{API}/grids/game/{sgdb_id}?{filter}");
+        return fetch(&fallback_url, net);
+    }
+    Ok(list)
 }
 
 /// Live-verifies a SteamGridDB API v2 personal key via a lightweight autocomplete call.

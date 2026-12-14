@@ -84,6 +84,118 @@ pub enum Kind {
     Bezel,
 }
 
+/// Sentinel URL stored in `meta_player` when the player explicitly hides an artwork slot.
+pub const HIDE_ART_URL: &str = "emuforge:none";
+
+/// Prefix for locally imported artwork files stored inside `data/pictures/`.
+pub const LOCAL_ART_PREFIX: &str = "local:";
+
+/// Which visual artwork slot the player is browsing or overriding for a game.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ArtSlot {
+    /// Portrait box cover / 2:3 grid poster.
+    Cover,
+    /// Widescreen 16:9 Hero backdrop banner.
+    Hero,
+    /// Transparent game title wordmark logo.
+    Logo,
+}
+
+impl ArtSlot {
+    /// All selectable artwork slots in tab order.
+    pub const ALL: [Self; 3] = [Self::Cover, Self::Hero, Self::Logo];
+
+    /// Short tab label.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Cover => "Cover / Grid",
+            Self::Hero => "Hero Banner",
+            Self::Logo => "Title Logo",
+        }
+    }
+
+    /// Key stored in `meta_player.field`.
+    #[must_use]
+    pub const fn player_field(self) -> &'static str {
+        match self {
+            Self::Cover => "art_grid",
+            Self::Hero => "art_hero",
+            Self::Logo => "art_logo",
+        }
+    }
+
+    /// Corresponding [`Kind`].
+    #[must_use]
+    pub const fn kind(self) -> Kind {
+        match self {
+            Self::Cover => Kind::Grid,
+            Self::Hero => Kind::Hero,
+            Self::Logo => Kind::Logo,
+        }
+    }
+}
+
+/// Action requested when the player updates a single artwork slot.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ArtChoice {
+    /// Pin a specific candidate URL (remote CDN or existing `local:` asset).
+    Url(String),
+    /// Import a local image file from disk into `data/pictures/` and pin it.
+    LocalFile(std::path::PathBuf),
+    /// Explicitly hide this artwork slot (falls back to cartridge art or title text).
+    Hide,
+    /// Remove the player override for this slot and restore auto-scraped art.
+    Reset,
+}
+
+/// One SteamGridDB game match selectable inside the artwork picker.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArtGameMatch {
+    /// SteamGridDB numeric game ID.
+    pub id: u64,
+    /// Matched title on SteamGridDB.
+    pub name: String,
+    /// Optional release year.
+    pub year: Option<u16>,
+}
+
+/// One candidate image shown in the Change Artwork thumbnail gallery.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArtCandidate {
+    /// Short provider badge (`SGDB`, `REG-Vault`, `IGDB`, `Hub`, `Local`).
+    pub source: String,
+    /// Secondary caption (dimensions, score, or kind).
+    pub label: String,
+    /// Full-resolution image URL (or `local:<file>`).
+    pub url: String,
+    /// Lightweight thumbnail URL to preview quickly in the modal.
+    pub thumb_url: String,
+    /// Whether this candidate is currently active for the game.
+    pub is_current: bool,
+}
+
+/// Results returned by the metadata worker when opening or switching tabs in the artwork picker.
+#[derive(Clone, Debug)]
+pub struct ArtBrowseOutcome {
+    /// Game key `(system_idx, identity_id)`.
+    pub game_key: (usize, String),
+    /// Slot that was queried.
+    pub slot: ArtSlot,
+    /// SteamGridDB autocomplete matches for switching game IDs.
+    pub sgdb_matches: Vec<ArtGameMatch>,
+    /// Currently selected SteamGridDB game ID, if any.
+    pub selected_sgdb_id: Option<u64>,
+    /// Ordered candidate images for this slot.
+    pub candidates: Vec<ArtCandidate>,
+    /// Whether the player currently has a pinned override on this slot.
+    pub has_player_override: bool,
+    /// Whether this slot is currently explicitly hidden by the player.
+    pub is_hidden: bool,
+    /// Optional status note (e.g. offline, missing SteamGridDB key, error).
+    pub note: Option<String>,
+}
+
 /// A picture that a provider has of a game.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Picture {
@@ -261,30 +373,60 @@ pub fn join(records: &[Record]) -> Facts {
         })
     }
     let allowed = !records.iter().any(|r| r.pictures_allowed == Some(false));
-    let picture = allowed
-        .then(|| {
-            CARD.iter().find_map(|kind| {
-                sorted.iter().find_map(|r| r.pictures.iter().find(|p| p.kind == *kind)).cloned()
+    let player_pic = |kind: Kind| -> Option<&Picture> {
+        sorted
+            .iter()
+            .find(|r| r.how == How::Player)
+            .and_then(|r| r.pictures.iter().find(|p| p.kind == kind))
+    };
+    let player_cover = player_pic(Kind::Grid);
+    let picture = if !allowed {
+        None
+    } else if let Some(p) = player_cover {
+        (p.url != HIDE_ART_URL).then(|| p.clone())
+    } else {
+        CARD.iter()
+            .find_map(|kind| {
+                sorted.iter().find_map(|r| {
+                    r.pictures.iter().find(|p| p.kind == *kind && p.url != HIDE_ART_URL)
+                })
             })
-        })
-        .flatten();
-    let hero = allowed
-        .then(|| {
-            [Kind::Hero, Kind::Fanart].iter().find_map(|kind| {
-                sorted.iter().find_map(|r| r.pictures.iter().find(|p| p.kind == *kind)).cloned()
+            .cloned()
+    };
+    let grid = if !allowed {
+        None
+    } else if let Some(p) = player_cover {
+        (p.url != HIDE_ART_URL).then(|| p.clone())
+    } else {
+        sorted
+            .iter()
+            .find_map(|r| r.pictures.iter().find(|p| p.kind == Kind::Grid && p.url != HIDE_ART_URL))
+            .cloned()
+    };
+    let hero = if !allowed {
+        None
+    } else if let Some(p) = player_pic(Kind::Hero) {
+        (p.url != HIDE_ART_URL).then(|| p.clone())
+    } else {
+        [Kind::Hero, Kind::Fanart]
+            .iter()
+            .find_map(|kind| {
+                sorted.iter().find_map(|r| {
+                    r.pictures.iter().find(|p| p.kind == *kind && p.url != HIDE_ART_URL)
+                })
             })
-        })
-        .flatten();
-    let logo = allowed
-        .then(|| {
-            sorted.iter().find_map(|r| r.pictures.iter().find(|p| p.kind == Kind::Logo)).cloned()
-        })
-        .flatten();
-    let grid = allowed
-        .then(|| {
-            sorted.iter().find_map(|r| r.pictures.iter().find(|p| p.kind == Kind::Grid)).cloned()
-        })
-        .flatten();
+            .cloned()
+    };
+    let logo = if !allowed {
+        None
+    } else if let Some(p) = player_pic(Kind::Logo) {
+        (p.url != HIDE_ART_URL).then(|| p.clone())
+    } else {
+        sorted
+            .iter()
+            .find_map(|r| r.pictures.iter().find(|p| p.kind == Kind::Logo && p.url != HIDE_ART_URL))
+            .cloned()
+    };
     let hub = records.iter().find(|r| r.stage.is_some() || r.docs.is_some());
     Facts {
         title: pick(&sorted, |r| r.titles.get("en").cloned()),

@@ -33,7 +33,10 @@ use crate::draw::Image;
 use crate::identify::Identity;
 use crate::library::Entry;
 use crate::titles::Title;
-pub use record::{Candidate, Facts, How, PlayerEdit, Record, Stage};
+pub use record::{
+    ArtBrowseOutcome, ArtCandidate, ArtChoice, ArtGameMatch, ArtSlot, Candidate, Facts,
+    HIDE_ART_URL, How, LOCAL_ART_PREFIX, PlayerEdit, Record, Stage,
+};
 
 /// Which online provider is used when the player manually scrapes or searches metadata.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -262,6 +265,10 @@ pub(super) enum Back {
     IgdbTest(Result<String, String>),
     /// Result of live SteamGridDB API key check.
     SgdbTest(Result<String, String>),
+    /// Candidate gallery returned for the Change Artwork picker.
+    ArtBrowse(ArtBrowseOutcome),
+    /// Decoded lightweight thumbnail for a candidate URL in the Change Artwork picker.
+    ArtThumb { url: String, image: Image },
     /// One-off notice string for the bottom bar.
     Notice(String),
 }
@@ -295,6 +302,8 @@ pub struct Meta {
     last_search: Option<SearchOutcome>,
     last_igdb_test: Option<Result<String, String>>,
     last_sgdb_test: Option<Result<String, String>>,
+    last_art_browse: Option<ArtBrowseOutcome>,
+    art_thumbs: Vec<(String, Arc<Image>)>,
     last_notice: Option<String>,
 }
 
@@ -355,6 +364,8 @@ impl Meta {
             last_search: None,
             last_igdb_test: None,
             last_sgdb_test: None,
+            last_art_browse: None,
+            art_thumbs: Vec::new(),
             last_notice: None,
         })
     }
@@ -434,6 +445,24 @@ impl Meta {
         let _ = self.to_worker.send(worker::Job::ResetPlayerEdit { game });
     }
 
+    /// Queries available artwork candidates (local cached providers + SteamGridDB) for one slot.
+    pub fn browse_artwork(
+        &mut self,
+        game: Game,
+        slot: ArtSlot,
+        sgdb_id: Option<u64>,
+        query: Option<String>,
+    ) {
+        self.last_art_browse = None;
+        self.art_thumbs.clear();
+        let _ = self.to_worker.send(worker::Job::BrowseArtwork { game, slot, sgdb_id, query });
+    }
+
+    /// Pins, imports, hides, or resets a single artwork slot in `meta_player` and refreshes live.
+    pub fn set_player_artwork(&mut self, game: Game, slot: ArtSlot, choice: ArtChoice) {
+        let _ = self.to_worker.send(worker::Job::SetPlayerArtwork { game, slot, choice });
+    }
+
     /// Runs a live IGDB credential verification test.
     pub fn test_igdb(&mut self, client_id: String, client_secret: String) {
         self.last_igdb_test = None;
@@ -493,6 +522,16 @@ impl Meta {
         self.last_sgdb_test.take()
     }
 
+    /// Takes the latest Change Artwork candidate list if arrived.
+    pub fn take_art_browse(&mut self) -> Option<ArtBrowseOutcome> {
+        self.last_art_browse.take()
+    }
+
+    /// Drains any newly decoded artwork candidate thumbnails.
+    pub fn take_art_thumbs(&mut self) -> Vec<(String, Arc<Image>)> {
+        std::mem::take(&mut self.art_thumbs)
+    }
+
     /// Takes any one-off worker notice.
     pub fn take_notice(&mut self) -> Option<String> {
         self.last_notice.take()
@@ -517,13 +556,7 @@ impl Meta {
                             self.groups.insert((system, id.clone()), group.clone());
                             grouped = true;
                         }
-                        if files.box_art.is_some()
-                            || files.hero.is_some()
-                            || files.logo.is_some()
-                            || files.grid.is_some()
-                        {
-                            self.picture_files.insert((system, id.clone()), files.clone());
-                        }
+                        self.picture_files.insert((system, id.clone()), files.clone());
                         self.facts.insert((system, id), facts.clone());
                     }
                 }
@@ -545,6 +578,12 @@ impl Meta {
                 }
                 Back::SgdbTest(res) => {
                     self.last_sgdb_test = Some(res);
+                }
+                Back::ArtBrowse(outcome) => {
+                    self.last_art_browse = Some(outcome);
+                }
+                Back::ArtThumb { url, image } => {
+                    self.art_thumbs.push((url, Arc::new(image)));
                 }
                 Back::Notice(msg) => {
                     self.last_notice = Some(msg);
@@ -606,7 +645,8 @@ impl Meta {
     /// when available, otherwise from its box art). Computed once per cached image file.
     pub fn hero_blur(&mut self, system: usize, id: &str) -> Option<Arc<Image>> {
         let files = self.picture_files.get(&(system, id.to_owned()))?;
-        let file = files.hero.clone().or_else(|| files.box_art.clone())?;
+        let file =
+            files.hero.clone().or_else(|| files.grid.clone()).or_else(|| files.box_art.clone())?;
         if let Some(blur) = self.blurs.get(&file) {
             return Some(blur.clone());
         }

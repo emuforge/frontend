@@ -15,7 +15,10 @@ use sha1::{Digest, Sha1};
 
 use super::creds::Credentials;
 use super::net::{self, Answer, HUB, IGDB, Later, Net, REGVAULT, STEAMGRIDDB};
-use super::record::{self, Candidate, How, Kind, Picture, PlayerEdit, Record};
+use super::record::{
+    self, ArtBrowseOutcome, ArtCandidate, ArtChoice, ArtGameMatch, ArtSlot, Candidate,
+    HIDE_ART_URL, How, Kind, LOCAL_ART_PREFIX, Picture, PlayerEdit, Record,
+};
 use super::store::{ASK_AGAIN, Fetched, Match, Store};
 use super::{
     Ask, Back, Game, PictureFiles, Provider, ProviderChoice, ScrapeProgress, hasheous, hub, igdb,
@@ -38,6 +41,15 @@ pub(super) enum Job {
     SavePlayerEdit { game: Game, edit: PlayerEdit },
     /// Clear manual `meta_player` edits for a game and refresh facts immediately.
     ResetPlayerEdit { game: Game },
+    /// Collect cached + SteamGridDB artwork candidates for one slot and stream thumbnails.
+    BrowseArtwork {
+        game: Game,
+        slot: ArtSlot,
+        sgdb_id: Option<u64>,
+        query: Option<String>,
+    },
+    /// Persist one artwork slot override (`Url`, `LocalFile`, `Hide`, or `Reset`) and refresh.
+    SetPlayerArtwork { game: Game, slot: ArtSlot, choice: ArtChoice },
     /// Live-test IGDB Twitch OAuth2 credentials and persist token on success.
     TestIgdb { client_id: String, client_secret: String },
     /// Live-test a personal SteamGridDB API v2 key and persist on success.
@@ -88,6 +100,7 @@ fn run(store: &Store, jobs: &Receiver<Job>, send: &Sender<Back>, shared: &Shared
     let mut regvault = regvault::RegVault;
     let mut sgdb_opts = steamgriddb::Options::default();
     let mut cached_queue: VecDeque<Game> = VecDeque::new();
+    let mut thumb_queue: VecDeque<(String, ArtSlot)> = VecDeque::new();
     let mut batch: Option<ActiveBatch> = None;
     let mut sent: HashMap<(usize, String), (record::Facts, PictureFiles)> = HashMap::new();
 
@@ -99,7 +112,7 @@ fn run(store: &Store, jobs: &Receiver<Job>, send: &Sender<Back>, shared: &Shared
     wake(shared);
 
     loop {
-        let has_work = !cached_queue.is_empty() || batch.is_some();
+        let has_work = !cached_queue.is_empty() || !thumb_queue.is_empty() || batch.is_some();
         let next_job = if has_work {
             jobs.try_recv().ok()
         } else {
@@ -267,6 +280,115 @@ fn run(store: &Store, jobs: &Receiver<Job>, send: &Sender<Back>, shared: &Shared
                         load_and_fetch_picture(&game, store, &mut net, &shared.folder, false);
                     emit_facts(&game, facts, file, &mut sent, send, shared, true);
                 }
+                Job::BrowseArtwork { game, slot, sgdb_id, query } => {
+                    thumb_queue.clear();
+                    let outcome = browse_artwork_candidates(
+                        &game,
+                        slot,
+                        sgdb_id,
+                        query.as_deref(),
+                        &creds,
+                        &mut net,
+                        store,
+                        &shared.folder,
+                    );
+                    for cand in &outcome.candidates {
+                        thumb_queue.push_back((cand.thumb_url.clone(), slot));
+                    }
+                    let _ = send.send(Back::ArtBrowse(outcome));
+                    wake(shared);
+                }
+                Job::SetPlayerArtwork { game, slot, choice } => {
+                    thumb_queue.clear();
+                    let field = slot.player_field();
+                    let mut fetch_now = false;
+                    let notice: Option<String> = match choice {
+                        ArtChoice::Reset => {
+                            for version in &game.versions {
+                                let _ = store.set_player(
+                                    version.folder(),
+                                    &version.identity.id,
+                                    field,
+                                    None,
+                                );
+                            }
+                            Some(format!("Restored automatic {} artwork", slot.label()))
+                        }
+                        ArtChoice::Hide => {
+                            for version in &game.versions {
+                                let _ = store.set_player(
+                                    version.folder(),
+                                    &version.identity.id,
+                                    field,
+                                    Some(HIDE_ART_URL),
+                                );
+                            }
+                            Some(format!("Hidden {} for this game", slot.label()))
+                        }
+                        ArtChoice::Url(url) => {
+                            for version in &game.versions {
+                                let _ = store.set_player(
+                                    version.folder(),
+                                    &version.identity.id,
+                                    field,
+                                    Some(&url),
+                                );
+                            }
+                            fetch_now = !url.starts_with(LOCAL_ART_PREFIX);
+                            Some(format!("Updated {} artwork", slot.label()))
+                        }
+                        ArtChoice::LocalFile(path) => match std::fs::read(&path) {
+                            Ok(bytes) => {
+                                if bytes.len() as u64 > pictures::MOST_BYTES {
+                                    Some("Image file is too large (max 6 MB)".into())
+                                } else {
+                                    let max_side = match slot {
+                                        ArtSlot::Hero => pictures::SMALL_HERO,
+                                        ArtSlot::Logo => pictures::SMALL_LOGO,
+                                        ArtSlot::Cover => pictures::SMALL_GRID,
+                                    };
+                                    let hash: String = Sha1::digest(&bytes)
+                                        .iter()
+                                        .take(10)
+                                        .map(|b| format!("{b:02x}"))
+                                        .collect();
+                                    let name = format!("local_{hash}");
+                                    match pictures::keep_sized(
+                                        &bytes,
+                                        &shared.folder,
+                                        &name,
+                                        max_side,
+                                    ) {
+                                        Ok(file) => {
+                                            let val = format!("{LOCAL_ART_PREFIX}{file}");
+                                            for version in &game.versions {
+                                                let _ = store.set_player(
+                                                    version.folder(),
+                                                    &version.identity.id,
+                                                    field,
+                                                    Some(&val),
+                                                );
+                                            }
+                                            Some(format!(
+                                                "Applied local {} image",
+                                                slot.label()
+                                            ))
+                                        }
+                                        Err(e) => Some(format!("Could not read image: {e}")),
+                                    }
+                                }
+                            }
+                            Err(e) => Some(format!("Could not open image file: {e}")),
+                        },
+                    };
+                    let (facts, file) =
+                        load_and_fetch_picture(&game, store, &mut net, &shared.folder, fetch_now);
+                    emit_facts(&game, facts, file, &mut sent, send, shared, true);
+                    if let Some(msg) = notice {
+                        let _ = send.send(Back::Notice(msg));
+                        wake(shared);
+                    }
+                }
                 Job::TestIgdb { client_id, client_secret } => {
                     // Always allow explicit test even if global online toggle is off? Respect online.
                     let prev_online = shared.online.swap(true, Ordering::Relaxed);
@@ -321,6 +443,16 @@ fn run(store: &Store, jobs: &Receiver<Job>, send: &Sender<Back>, shared: &Shared
             let (facts, file) =
                 load_and_fetch_picture(&game, store, &mut net, &shared.folder, false);
             emit_facts(&game, facts, file, &mut sent, send, shared, false);
+            continue;
+        }
+
+        // Priority 1b: stream lightweight thumbnails for the open Change Artwork picker one at a
+        // time so switching tabs or clicking Apply stays instantaneous.
+        if let Some((thumb_url, slot)) = thumb_queue.pop_front() {
+            if let Some(img) = load_art_thumb(&thumb_url, slot, &mut net, store, &shared.folder) {
+                let _ = send.send(Back::ArtThumb { url: thumb_url, image: img });
+                wake(shared);
+            }
             continue;
         }
 
@@ -697,6 +829,9 @@ fn keep_found(
 }
 
 fn cached_picture_file(picture: &Picture, store: &Store, folder: &Path) -> Option<String> {
+    if let Some(file) = picture.url.strip_prefix(LOCAL_ART_PREFIX) {
+        return folder.join(file).is_file().then(|| file.to_owned());
+    }
     match store.picture(&picture.url) {
         Some(Fetched::File(file)) if folder.join(&file).is_file() => Some(file),
         _ => None,
@@ -711,6 +846,9 @@ fn small_copy(
     folder: &Path,
 ) -> Result<Option<String>, Later> {
     let url = &picture.url;
+    if let Some(file) = url.strip_prefix(LOCAL_ART_PREFIX) {
+        return Ok(folder.join(file).is_file().then(|| file.to_owned()));
+    }
     match store.picture(url) {
         Some(Fetched::File(file)) if folder.join(&file).is_file() => return Ok(Some(file)),
         Some(Fetched::Failed(_)) => return Ok(None),
@@ -752,6 +890,251 @@ fn small_copy(
             None
         }
     })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn browse_artwork_candidates(
+    game: &Game,
+    slot: ArtSlot,
+    explicit_sgdb_id: Option<u64>,
+    explicit_query: Option<&str>,
+    creds: &Credentials,
+    net: &mut Net,
+    store: &Store,
+    folder: &Path,
+) -> ArtBrowseOutcome {
+    let _ = folder;
+    let first = game.first();
+    let (system, id) = (first.folder(), first.identity.id.as_str());
+    let mut records = local_records(game, store, system, id);
+    let mut existing_sgdb_id: Option<u64> = None;
+    for m in store.matches(system, id) {
+        if let Some(key) = m.key
+            && let Some(mut rec) = store.record(&m.provider, &key)
+        {
+            if m.provider == "steamgriddb"
+                && let Ok(parsed) = key.parse::<u64>()
+            {
+                existing_sgdb_id = Some(parsed);
+            }
+            rec.how = m.how;
+            records.push(rec);
+        }
+    }
+
+    let player_rec = records.iter().find(|r| r.how == How::Player);
+    let player_slot = player_rec.and_then(|r| r.pictures.iter().find(|p| p.kind == slot.kind()));
+    let has_player_override = player_slot.is_some();
+    let is_hidden = player_slot.is_some_and(|p| p.url == HIDE_ART_URL);
+
+    if records.iter().any(|r| r.pictures_allowed == Some(false)) {
+        return ArtBrowseOutcome {
+            game_key: game.key(),
+            slot,
+            sgdb_matches: Vec::new(),
+            selected_sgdb_id: None,
+            candidates: Vec::new(),
+            has_player_override,
+            is_hidden,
+            note: Some("Pictures are disabled for this title".into()),
+        };
+    }
+
+    let facts = record::join(&records);
+    let active_url: Option<String> = match slot {
+        ArtSlot::Cover => facts
+            .grid
+            .as_ref()
+            .or(facts.picture.as_ref())
+            .map(|p| p.url.clone()),
+        ArtSlot::Hero => facts.hero.as_ref().map(|p| p.url.clone()),
+        ArtSlot::Logo => facts.logo.as_ref().map(|p| p.url.clone()),
+    };
+
+    let mut seen_urls = std::collections::HashSet::new();
+    let mut candidates: Vec<ArtCandidate> = Vec::new();
+    let mut push_cand = |cand: ArtCandidate| {
+        if cand.url == HIDE_ART_URL || !seen_urls.insert(cand.url.clone()) {
+            return;
+        }
+        let is_current = active_url.as_deref() == Some(cand.url.as_str());
+        candidates.push(ArtCandidate { is_current, ..cand });
+    };
+
+    // 1. If the player pinned a custom local or external image, keep it first so it stays visible.
+    if let Some(p) = player_slot
+        && p.url != HIDE_ART_URL
+    {
+        let (source, label) = if p.url.starts_with(LOCAL_ART_PREFIX) {
+            ("Local".into(), "Custom local image".into())
+        } else if steamgriddb::is_cdn_url(&p.url) {
+            ("SGDB".into(), "Pinned choice".into())
+        } else {
+            ("Pinned".into(), "Chosen by you".into())
+        };
+        push_cand(ArtCandidate {
+            source,
+            label,
+            url: p.url.clone(),
+            thumb_url: p.url.clone(),
+            is_current: true,
+        });
+    }
+
+    // 2. Collect already-known candidate URLs from cached provider records (offline-safe!).
+    let matches_slot = |k: Kind| match slot {
+        ArtSlot::Cover => matches!(k, Kind::Grid | Kind::BoxFront | Kind::Run | Kind::Screenshot),
+        ArtSlot::Hero => matches!(k, Kind::Hero | Kind::Fanart | Kind::Screenshot | Kind::Run),
+        ArtSlot::Logo => matches!(k, Kind::Logo | Kind::Wheel),
+    };
+    let kind_label = |k: Kind| match k {
+        Kind::Grid => "2:3 Grid",
+        Kind::BoxFront => "Box Art",
+        Kind::Hero => "Hero Banner",
+        Kind::Fanart => "Fanart",
+        Kind::Logo => "Title Logo",
+        Kind::Wheel => "Wheel Logo",
+        Kind::Run => "emuforge Run",
+        Kind::Screenshot => "Screenshot",
+        Kind::Bezel => "Bezel",
+    };
+    fn provider_badge(p: &str) -> &str {
+        match p {
+            "steamgriddb" => "SGDB",
+            "regvault" => "REG-Vault",
+            "igdb" => "IGDB",
+            "hub" => "Hub",
+            "player" => "Local",
+            other => other,
+        }
+    }
+    for rec in &records {
+        if rec.how == How::Player {
+            continue;
+        }
+        for pic in &rec.pictures {
+            if matches_slot(pic.kind) {
+                push_cand(ArtCandidate {
+                    source: provider_badge(&rec.provider).to_owned(),
+                    label: kind_label(pic.kind).to_owned(),
+                    url: pic.url.clone(),
+                    thumb_url: pic.url.clone(),
+                    is_current: false,
+                });
+            }
+        }
+    }
+
+    // 3. Query SteamGridDB multi-option gallery when an API key is configured.
+    let mut sgdb_matches: Vec<ArtGameMatch> = Vec::new();
+    let mut selected_sgdb_id = explicit_sgdb_id.or(existing_sgdb_id);
+    let mut note: Option<String> = None;
+
+    if creds.has_steamgriddb() {
+        let query_title = explicit_query
+            .map(str::trim)
+            .filter(|q| !q.is_empty())
+            .map(str::to_owned)
+            .or_else(|| facts.title.as_ref().map(|t| t.value.clone()))
+            .unwrap_or_else(|| first.name.clone());
+        let year = facts.year.as_ref().map(|y| y.value);
+        match steamgriddb::search_games(
+            &query_title,
+            year,
+            &creds.steamgriddb_api_key,
+            net,
+            store,
+        ) {
+            Ok(matches) => {
+                sgdb_matches = matches;
+                if selected_sgdb_id.is_none() {
+                    selected_sgdb_id = sgdb_matches.first().map(|m| m.id);
+                } else if let Some(sel) = selected_sgdb_id
+                    && !sgdb_matches.iter().any(|m| m.id == sel)
+                {
+                    sgdb_matches.insert(
+                        0,
+                        ArtGameMatch { id: sel, name: query_title.clone(), year },
+                    );
+                }
+            }
+            Err(e) => {
+                note = Some(e);
+            }
+        }
+        if let Some(sgdb_id) = selected_sgdb_id {
+            match steamgriddb::list_assets(sgdb_id, slot, &creds.steamgriddb_api_key, net, store) {
+                Ok(list) => {
+                    for cand in list {
+                        push_cand(cand);
+                    }
+                }
+                Err(e) => {
+                    note = Some(e);
+                }
+            }
+        } else if note.is_none() {
+            note = Some("No SteamGridDB match found for this title".into());
+        }
+    } else if candidates.is_empty() {
+        note = Some(
+            "Add a SteamGridDB API key in Settings -> Metadata for gallery choices, or import a local image"
+                .into(),
+        );
+    } else {
+        note = Some("Showing cached provider art (add a SteamGridDB key in Settings for more)".into());
+    }
+
+    ArtBrowseOutcome {
+        game_key: game.key(),
+        slot,
+        sgdb_matches,
+        selected_sgdb_id,
+        candidates,
+        has_player_override,
+        is_hidden,
+        note,
+    }
+}
+
+fn load_art_thumb(
+    thumb_url: &str,
+    slot: ArtSlot,
+    net: &mut Net,
+    store: &Store,
+    folder: &Path,
+) -> Option<crate::draw::Image> {
+    if let Some(file) = thumb_url.strip_prefix(LOCAL_ART_PREFIX) {
+        return pictures::load(&folder.join(file));
+    }
+    if let Some(Fetched::File(file)) = store.picture(thumb_url)
+        && folder.join(&file).is_file()
+    {
+        return pictures::load(&folder.join(&file));
+    }
+    let service = if thumb_url.starts_with(&format!("{}/", regvault::API)) {
+        REGVAULT
+    } else if thumb_url.starts_with(&format!("{}/", hub::SITE)) {
+        HUB
+    } else if thumb_url.starts_with(&format!("{}/", igdb::IMAGES_BASE)) {
+        IGDB
+    } else if steamgriddb::is_cdn_url(thumb_url) {
+        STEAMGRIDDB
+    } else {
+        return None;
+    };
+    let bytes = match net.get(service, store, thumb_url, None, pictures::MOST_BYTES) {
+        Ok(Answer::Body(bytes, _)) => bytes,
+        _ => return None,
+    };
+    let pixels = pictures::decode(&bytes).ok()?;
+    let max_side = match slot {
+        ArtSlot::Hero => 380,
+        ArtSlot::Logo => 280,
+        ArtSlot::Cover => 240,
+    };
+    let (rgba, w, h) = pictures::shrink(pixels, max_side);
+    Some(crate::draw::Image::new(rgba, (w, h)))
 }
 
 #[cfg(test)]
