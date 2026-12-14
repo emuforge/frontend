@@ -143,6 +143,10 @@ pub enum Hit {
     WinMaximize,
     /// Close window button (client-side decorations).
     WinClose,
+    /// Mobile DECK bottom nav -> close Settings and open Systems touch sheet on Home.
+    MobileNavSystems,
+    /// Mobile DECK bottom nav -> close Settings and open Search on Home.
+    MobileNavSearch,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -748,9 +752,11 @@ impl SetupView {
         let body = Rect::new(0.0, bar.h, size.0, size.1 - bar.h - bottom_h);
 
         if matches!(setup.page, Page::Main) {
-            let side_w = (206.0 * u).min(body.w * 0.27);
+            let side_w = (224.0 * u).min(body.w * 0.27);
             let side = Rect::new(gap, body.y + gap, side_w, body.h - gap * 2.0);
-            let mut main_top = body.y + gap;
+            let anim_settle =
+                if canvas.is_gpu() { (1.0 - self.anim.panel_fade.eased()) * 8.0 * u } else { 0.0 };
+            let mut main_top = body.y + gap + anim_settle;
             let main_x = side.x + side.w + gap;
             let main_w = (body.w - side.w - gap * 3.0).max(200.0 * u);
 
@@ -1021,12 +1027,16 @@ impl SetupView {
         }
 
         let pad = 12.0 * u;
-        let safe_bottom = safe.y + safe.h;
+        let is_deck_main =
+            theme.style == UiStyle::Deck && matches!(setup.page, Page::Main);
+        let bottom_nav_h = if is_deck_main { 62.0 * u } else { 0.0 };
+        let safe_bottom = (safe.y + safe.h - bottom_nav_h).max(safe.y + 140.0 * u);
         let row_sel = if setup.sidebar_focus { usize::MAX } else { setup.shown_chosen() };
 
-        // In Landscape on Main page, use a left vertical sidebar for Back + Categories so the
-        // right pane gets 100% of vertical screen height (huge win for Controllers and lists!).
-        if !fm.portrait && matches!(setup.page, Page::Main) {
+        // In Landscape on Main page (non-DECK), use a left vertical sidebar for Back + Categories.
+        // DECK Mobile uses the consistent top category pill rail + persistent bottom tab bar across
+        // both portrait and landscape windows (matching deck-mobile-settings.png).
+        if !fm.portrait && matches!(setup.page, Page::Main) && !is_deck_main {
             let side_w = 172.0 * u;
             let side_right = safe.x + side_w;
             canvas.fill(Rect::new(0.0, 0.0, side_right, size.1), c.panel);
@@ -1170,26 +1180,52 @@ impl SetupView {
             return;
         }
 
-        // Portrait (or sub-pages): edge-to-edge top header bar with standard mobile left Back button.
+        // Portrait / DECK Mobile (or sub-pages): top header bar + horizontal category pills.
         let header_h = 54.0 * u;
         let header_bottom = safe.y + header_h;
-        canvas.fill(Rect::new(0.0, 0.0, size.0, header_bottom), c.panel);
+        let light_bg = crate::style::is_light(c.background);
+        let hdr_fill = if is_deck_main {
+            if light_bg { Rgba(255, 255, 255, 232) } else { Rgba(13, 20, 34, 224) }
+        } else {
+            c.panel
+        };
+        canvas.fill(Rect::new(0.0, 0.0, size.0, header_bottom), hdr_fill);
         canvas.fill(Rect::new(0.0, header_bottom - 1.0, size.0, 1.0), c.high);
-        let back_s = 42.0 * u;
+        if !setup.facts.is_fullscreen && !setup.facts.android {
+            self.hits.push((Rect::new(0.0, 0.0, size.0, header_bottom), Hit::TitleBarDrag));
+        }
+        let back_s = 40.0 * u;
         let back_r = Rect::new(safe.x + pad, safe.y + (header_h - back_s) * 0.5, back_s, back_s);
-        canvas.rounded(back_r, 12.0 * u, c.raised);
+        canvas.rounded(back_r, if is_deck_main { back_s * 0.5 } else { 12.0 * u }, c.raised);
         text.draw_centred(
             canvas,
             (back_r.x + back_r.w * 0.5, back_r.y + back_r.h * 0.5 + 6.0 * u),
             ui::ARROW_LEFT,
-            18.0 * u,
+            17.0 * u,
             Face::Icons,
             c.text,
         );
         self.hits.push((back_r, Hit::Back));
 
+        let title_right = if !fm.portrait && !setup.facts.is_fullscreen && !setup.facts.android {
+            let ([min_r, max_r, close_r], next_right) = crate::draw::draw_window_controls(
+                canvas,
+                text,
+                Rect::new(0.0, safe.y, size.0, header_h),
+                u,
+                setup.facts.is_maximized,
+                c,
+            );
+            self.hits.push((min_r, Hit::WinMinimize));
+            self.hits.push((max_r, Hit::WinMaximize));
+            self.hits.push((close_r, Hit::WinClose));
+            next_right
+        } else {
+            safe.x + safe.w - pad
+        };
+
         let tx = back_r.x + back_r.w + 12.0 * u;
-        let title_w = (safe.x + safe.w - pad - tx).max(80.0 * u);
+        let title_w = (title_right - tx).max(80.0 * u);
         let title = text.fit(&setup.title(), 19.0 * u, Face::Bold, title_w);
         text.draw(
             canvas,
@@ -1260,9 +1296,11 @@ impl SetupView {
                 cur_y += bh + 10.0 * u;
             }
 
+            let anim_settle =
+                if canvas.is_gpu() { (1.0 - self.anim.panel_fade.eased()) * 8.0 * u } else { 0.0 };
             let main = Rect::new(
                 safe.x + pad,
-                cur_y + 6.0 * u,
+                cur_y + 6.0 * u + anim_settle,
                 safe.w - pad * 2.0,
                 (safe_bottom - cur_y - 10.0 * u).max(100.0 * u),
             );
@@ -1291,6 +1329,55 @@ impl SetupView {
                 }
                 Category::About => {
                     self.draw_mobile_about(canvas, text, theme, u, main, setup);
+                }
+            }
+            if is_deck_main {
+                // Persistent DECK Thumb-Zone Bottom Navigation Bar (Settings active).
+                let nav_bar = Rect::new(safe.x, safe_bottom, safe.w, bottom_nav_h);
+                let nav_bg = if light_bg { Rgba(255, 255, 255, 245) } else { Rgba(14, 21, 38, 245) };
+                let nav_bd = if light_bg { c.high } else { Rgba(255, 255, 255, 26) };
+                canvas.fill(
+                    Rect::new(0.0, nav_bar.y, size.0, (size.1 - nav_bar.y).max(bottom_nav_h)),
+                    nav_bg,
+                );
+                canvas.fill(Rect::new(0.0, nav_bar.y, size.0, 1.0), nav_bd);
+                let inner_w = nav_bar.w.min(540.0 * u);
+                let start_x = nav_bar.x + (nav_bar.w - inner_w) * 0.5;
+                let ngap = 6.0 * u;
+                let tw = (inner_w - 16.0 * u - ngap * 3.0) / 4.0;
+                let th = bottom_nav_h - 12.0 * u;
+                let ty = nav_bar.y + 6.0 * u;
+                let items: [(&str, &str, bool, Option<Hit>); 4] = [
+                    (ui::GRID, "Library", false, Some(Hit::Back)),
+                    (ui::CONTROLLER, "Systems", false, Some(Hit::MobileNavSystems)),
+                    (ui::SEARCH, "Search", false, Some(Hit::MobileNavSearch)),
+                    (ui::GEAR, "Settings", true, None),
+                ];
+                for (i, (ic, lbl, active, hit)) in items.into_iter().enumerate() {
+                    let r = Rect::new(start_x + 8.0 * u + i as f32 * (tw + ngap), ty, tw, th);
+                    if active {
+                        canvas.rounded(r, 13.0 * u, c.accent.alpha(if light_bg { 28 } else { 36 }));
+                    }
+                    let col = if active { c.accent } else { c.dim };
+                    text.draw_centred(
+                        canvas,
+                        (r.x + r.w * 0.5, r.y + th * 0.44 + 4.0 * u),
+                        ic,
+                        19.0 * u,
+                        Face::Icons,
+                        col,
+                    );
+                    text.draw_centred(
+                        canvas,
+                        (r.x + r.w * 0.5, r.y + th - 6.0 * u),
+                        lbl,
+                        10.8 * u,
+                        Face::Bold,
+                        col,
+                    );
+                    if let Some(h) = hit {
+                        self.hits.push((r, h));
+                    }
                 }
             }
         } else {
@@ -1376,27 +1463,60 @@ impl SetupView {
             let pill = Rect::new(x, chip_y, w, chip_h);
             if pill.x + pill.w >= clip.x && pill.x <= clip.x + clip.w {
                 let is_active = cat == active;
-                canvas.rounded(pill, 12.0 * u, if is_active { c.accent } else { c.raised });
-                if is_active && sidebar_focus {
-                    canvas.outline(pill, 12.0 * u, 2.2 * u, Rgba::hex(0xffffff));
+                if theme.style == UiStyle::Deck {
+                    let light = crate::style::is_light(c.background);
+                    let fill = if is_active {
+                        c.accent.alpha(if light { 34 } else { 42 })
+                    } else if light {
+                        c.raised.alpha(180)
+                    } else {
+                        Rgba(255, 255, 255, 16)
+                    };
+                    canvas.rounded(pill, 13.0 * u, fill);
+                    if is_active {
+                        crate::style::draw_focus_ring(canvas, pill, 13.0 * u, c.accent, theme, u);
+                    }
+                    let ibox = Rect::new(pill.x + 5.0 * u, pill.y + 5.0 * u, chip_h - 10.0 * u, chip_h - 10.0 * u);
+                    canvas.rounded(ibox, 8.0 * u, if is_active { c.accent } else { c.raised });
+                    text.draw_centred(
+                        canvas,
+                        (ibox.x + ibox.w * 0.5, ibox.y + ibox.h * 0.5 + 4.8 * u),
+                        cat.icon(),
+                        14.0 * u,
+                        Face::Icons,
+                        if is_active { c.on_accent } else { c.dim },
+                    );
+                    text.draw(
+                        canvas,
+                        (ibox.x + ibox.w + 7.0 * u, baseline),
+                        cat.label(),
+                        13.0 * u,
+                        Face::Bold,
+                        if is_active { c.text } else { c.dim },
+                    );
+                } else {
+                    canvas.rounded(pill, 12.0 * u, if is_active { c.accent } else { c.raised });
+                    if is_active && sidebar_focus {
+                        canvas.outline(pill, 12.0 * u, 2.2 * u, Rgba::hex(0xffffff));
+                    }
+                    let fg = if is_active { c.on_accent } else { c.text };
+                    text.draw(
+                        canvas,
+                        (pill.x + 11.0 * u, baseline),
+                        cat.icon(),
+                        15.0 * u,
+                        Face::Icons,
+                        fg,
+                    );
+                    text.draw(
+                        canvas,
+                        (pill.x + 31.0 * u, baseline),
+                        cat.label(),
+                        13.5 * u,
+                        Face::Bold,
+                        fg,
+                    );
                 }
-                let fg = if is_active { c.on_accent } else { c.text };
-                text.draw(
-                    canvas,
-                    (pill.x + 11.0 * u, baseline),
-                    cat.icon(),
-                    15.0 * u,
-                    Face::Icons,
-                    fg,
-                );
-                text.draw(
-                    canvas,
-                    (pill.x + 31.0 * u, baseline),
-                    cat.label(),
-                    13.5 * u,
-                    Face::Bold,
-                    fg,
-                );
                 let x0 = pill.x.max(clip.x);
                 let x1 = (pill.x + pill.w).min(clip.x + clip.w);
                 if x1 > x0 {
@@ -2936,8 +3056,9 @@ impl SetupView {
         let emu_rows = EMULATOR_THEMES.len().div_ceil(emu_cols);
 
         // Compute total vertical height for smooth scrolling.
+        let is_deck_mobile_4 = mobile && theme.style == UiStyle::Deck;
         let style_h = if mobile { 154.0 * u } else { 88.0 * u };
-        let layout_h = 80.0 * u;
+        let layout_h = if is_deck_mobile_4 && area.w < 460.0 * u { 156.0 * u } else { 80.0 * u };
         let mode_card_h = if mobile { 84.0 * u } else { 82.0 * u };
         let dyn_row_h = if mobile { 58.0 * u } else { 52.0 * u };
         let amb_row_h = if mobile { 58.0 * u } else { 52.0 * u };
@@ -3198,7 +3319,7 @@ impl SetupView {
             if sec_foc && setup.appearance_section == sec_layout { c.accent } else { c.dim },
         );
         y += 24.0 * u;
-        if mobile {
+        if mobile && theme.style != UiStyle::Deck {
             let half_w = (area.w - gap) * 0.5;
             for (i, &layout) in [Layout::Tiles, Layout::List].iter().enumerate() {
                 let r = Rect::new(area.x + i as f32 * (half_w + gap), y, half_w, layout_h);
@@ -3236,9 +3357,23 @@ impl SetupView {
                 }
             }
         } else {
-            let card_w = (area.w - gap * 3.0) / 4.0;
-            for (i, &layout) in Layout::ALL.iter().enumerate() {
-                let r = Rect::new(area.x + i as f32 * (card_w + gap), y, card_w, layout_h);
+            let layouts = if theme.style == UiStyle::Deck {
+                [Layout::Showcase, Layout::Compact, Layout::Tiles, Layout::List]
+            } else {
+                Layout::ALL
+            };
+            let cols: usize = if is_deck_mobile_4 && area.w < 460.0 * u { 2 } else { 4 };
+            let card_w = (area.w - gap * (cols - 1) as f32) / cols as f32;
+            let row_h = if cols == 2 { (layout_h - gap) * 0.5 } else { layout_h };
+            for (i, &layout) in layouts.iter().enumerate() {
+                let col = i % cols;
+                let row = i / cols;
+                let r = Rect::new(
+                    area.x + col as f32 * (card_w + gap),
+                    y + row as f32 * (row_h + gap),
+                    card_w,
+                    row_h,
+                );
                 let active = settings.view == layout;
                 let foc = sec_foc && setup.appearance_section == sec_layout && active;
                 canvas.rounded(
@@ -3266,16 +3401,21 @@ impl SetupView {
                 );
                 text.draw_centred(
                     canvas,
-                    (r.x + r.w * 0.5, r.y + 38.0 * u),
+                    (r.x + r.w * 0.5, r.y + row_h * 0.45),
                     layout.icon(),
-                    25.0 * u,
+                    24.0 * u,
                     Face::Icons,
                     if active { c.accent } else { c.dim },
                 );
-                let lbl = text.fit(layout.label(), 13.0 * u, Face::Bold, r.w - 12.0 * u);
+                let raw_lbl = if theme.style == UiStyle::Deck {
+                    crate::shells::deck::deck_view_label(layout)
+                } else {
+                    layout.label()
+                };
+                let lbl = text.fit(raw_lbl, 13.0 * u, Face::Bold, r.w - 12.0 * u);
                 text.draw_centred(
                     canvas,
-                    (r.x + r.w * 0.5, r.y + 66.0 * u),
+                    (r.x + r.w * 0.5, r.y + row_h * 0.80),
                     &lbl,
                     13.0 * u,
                     Face::Bold,
@@ -5005,43 +5145,95 @@ impl SetupView {
         restore_focus: bool,
     ) {
         let c = &theme.colours;
-        canvas.rounded(area, 14.0 * u, c.panel);
+        let is_deck = theme.style == UiStyle::Deck;
+        let light = crate::style::is_light(c.background);
+        let side_bg = if is_deck {
+            if light { Rgba(255, 255, 255, 215) } else { Rgba(15, 22, 40, 208) }
+        } else {
+            c.panel
+        };
+        canvas.rounded(area, if is_deck { 18.0 * u } else { 14.0 * u }, side_bg);
         if sidebar_focus {
-            canvas.outline(area, 14.0 * u, 1.5 * u, c.accent.alpha(140));
+            canvas.outline(
+                area,
+                if is_deck { 18.0 * u } else { 14.0 * u },
+                1.5 * u,
+                c.accent.alpha(140),
+            );
+        } else if is_deck {
+            canvas.outline(area, 18.0 * u, 1.0, if light { c.high } else { Rgba(255, 255, 255, 26) });
         }
         let pad = 10.0 * u;
-        let row_h = 44.0 * u;
+        let row_h = if is_deck { 48.0 * u } else { 44.0 * u };
         for (i, &cat) in Category::ALL.iter().enumerate() {
             let r = Rect::new(
                 area.x + pad,
-                area.y + pad + i as f32 * (row_h + 4.0 * u),
+                area.y + pad + i as f32 * (row_h + 5.0 * u),
                 area.w - pad * 2.0,
                 row_h,
             );
             let is_active = cat == active && !restore_focus;
-            if is_active {
-                canvas.rounded(r, 10.0 * u, if sidebar_focus { c.high } else { c.raised });
-                canvas.rounded(
-                    Rect::new(r.x, r.y + 8.0 * u, 4.0 * u, r.h - 16.0 * u),
-                    2.0 * u,
-                    c.accent,
-                );
-                if sidebar_focus {
-                    canvas.outline(r, 10.0 * u, 1.5 * u, c.accent);
+            if is_deck {
+                if is_active {
+                    let fill = c.accent.alpha(if light { 34 } else { 40 });
+                    canvas.rounded(r, 14.0 * u, fill);
+                    crate::style::draw_focus_ring(canvas, r, 14.0 * u, c.accent, theme, u);
                 }
+                let ibox_s = 32.0 * u;
+                let ibox = Rect::new(r.x + 8.0 * u, r.y + (r.h - ibox_s) * 0.5, ibox_s, ibox_s);
+                canvas.rounded(
+                    ibox,
+                    10.0 * u,
+                    if is_active {
+                        c.accent
+                    } else if light {
+                        c.raised
+                    } else {
+                        Rgba(255, 255, 255, 18)
+                    },
+                );
+                text.draw_centred(
+                    canvas,
+                    (ibox.x + ibox.w * 0.5, ibox.y + ibox.h * 0.5 + 5.5 * u),
+                    cat.icon(),
+                    16.0 * u,
+                    Face::Icons,
+                    if is_active { c.on_accent } else { c.dim },
+                );
+                let by = r.y + r.h * 0.5 + 5.0 * u;
+                text.draw(
+                    canvas,
+                    (ibox.x + ibox.w + 11.0 * u, by),
+                    cat.label(),
+                    14.5 * u,
+                    Face::Bold,
+                    if is_active { c.text } else { c.dim },
+                );
+            } else {
+                if is_active {
+                    canvas.rounded(r, 10.0 * u, if sidebar_focus { c.high } else { c.raised });
+                    canvas.rounded(
+                        Rect::new(r.x, r.y + 8.0 * u, 4.0 * u, r.h - 16.0 * u),
+                        2.0 * u,
+                        c.accent,
+                    );
+                    if sidebar_focus {
+                        canvas.outline(r, 10.0 * u, 1.5 * u, c.accent);
+                    }
+                }
+                let by = r.y + r.h * 0.65;
+                let icon_col = if is_active { c.accent } else { c.dim };
+                let txt_col = if is_active { c.text } else { c.dim };
+                text.draw(canvas, (r.x + 14.0 * u, by), cat.icon(), 18.0 * u, Face::Icons, icon_col);
+                text.draw(
+                    canvas,
+                    (r.x + 42.0 * u, by),
+                    cat.label(),
+                    15.0 * u,
+                    if is_active { Face::Bold } else { Face::Regular },
+                    txt_col,
+                );
             }
-            let by = r.y + r.h * 0.65;
-            let icon_col = if is_active { c.accent } else { c.dim };
-            let txt_col = if is_active { c.text } else { c.dim };
-            text.draw(canvas, (r.x + 14.0 * u, by), cat.icon(), 18.0 * u, Face::Icons, icon_col);
-            text.draw(
-                canvas,
-                (r.x + 42.0 * u, by),
-                cat.label(),
-                15.0 * u,
-                if is_active { Face::Bold } else { Face::Regular },
-                txt_col,
-            );
             self.hits.push((r, Hit::Category(cat)));
         }
 

@@ -1582,22 +1582,56 @@ impl InGame {
         let u = fm.u;
         let pad = 12.0 * u;
 
-        let panel = Rect::new(
-            safe.x + 8.0 * u,
-            safe.y + 8.0 * u,
-            (safe.w - 16.0 * u).max(200.0 * u),
-            (safe.h - 16.0 * u).max(200.0 * u),
-        );
-        let panel_bg =
-            if shown.see_through { c.background.alpha(228) } else { c.background.alpha(246) };
-        canvas.rounded(panel, 18.0 * u, panel_bg);
-        canvas.outline(panel, 18.0 * u, 1.0 * u, c.high);
+        let is_deck = theme.style == crate::theme::UiStyle::Deck;
+        let top_hud_h = if is_deck { 56.0 * u } else { 0.0 };
+        if is_deck {
+            // Floating frosted top HUD pill matching deck-mobile-ingame.png!
+            let hud_r = Rect::new(
+                safe.x + 10.0 * u,
+                safe.y + 8.0 * u,
+                (safe.w - 20.0 * u).max(180.0 * u),
+                top_hud_h - 6.0 * u,
+            );
+            canvas.rounded(hud_r, 15.0 * u, Rgba(10, 14, 26, 218));
+            canvas.outline(hud_r, 15.0 * u, 1.0, Rgba(255, 255, 255, 36));
+            canvas.circle((hud_r.x + 18.0 * u, hud_r.y + hud_r.h * 0.5), 5.0 * u, Rgba::hex(0xf59e0b));
+            let htx = hud_r.x + 32.0 * u;
+            let htw = (hud_r.w - 44.0 * u).max(80.0 * u);
+            let tfit = self.text.fit(&shown.game, 14.0 * u, Face::Bold, htw);
+            self.text.draw(canvas, (htx, hud_r.y + 21.0 * u), &tfit, 14.0 * u, Face::Bold, Rgba::hex(0xf8fafc));
+            let sub = format!("PAUSED  ·  {}", shown.about);
+            let sfit = self.text.fit(&sub, 11.0 * u, Face::Regular, htw);
+            self.text.draw(canvas, (htx, hud_r.y + 39.0 * u), &sfit, 11.0 * u, Face::Regular, Rgba::hex(0x94a3b8));
+        }
+
+        // DECK docks the mobile pause menu as a comfortable bottom sheet leaving ~28% of the
+        // paused gameplay frame vividly visible at the top!
+        let panel = if is_deck {
+            let sheet_h = (safe.h * 0.72).clamp(320.0 * u, (safe.h - top_hud_h - 24.0 * u).max(200.0 * u));
+            Rect::new(
+                safe.x + 10.0 * u,
+                (safe.y + safe.h - sheet_h - 10.0 * u).max(safe.y + top_hud_h + 12.0 * u),
+                (safe.w - 20.0 * u).max(200.0 * u),
+                sheet_h,
+            )
+        } else {
+            Rect::new(
+                safe.x + 8.0 * u,
+                safe.y + 8.0 * u,
+                (safe.w - 16.0 * u).max(200.0 * u),
+                (safe.h - 16.0 * u).max(200.0 * u),
+            )
+        };
+        let panel_r = if is_deck { 22.0 * u } else { 18.0 * u };
+        let panel_bg = if shown.see_through { c.background.alpha(228) } else { c.background.alpha(244) };
+        canvas.rounded(panel, panel_r, panel_bg);
+        canvas.outline(panel, panel_r, 1.0 * u, if is_deck { Rgba(255, 255, 255, 38) } else { c.high });
 
         // Header bar inside sheet.
-        let hdr_h = 58.0 * u;
+        let hdr_h = if is_deck { 62.0 * u } else { 58.0 * u };
         let hdr = Rect::new(panel.x, panel.y, panel.w, hdr_h);
-        canvas.rounded(Rect::new(hdr.x, hdr.y, hdr.w, hdr.h), 18.0 * u, c.panel);
-        canvas.fill(Rect::new(hdr.x, hdr.y + hdr.h - 18.0 * u, hdr.w, 18.0 * u), c.panel);
+        canvas.rounded(Rect::new(hdr.x, hdr.y, hdr.w, hdr.h), panel_r, c.panel);
+        canvas.fill(Rect::new(hdr.x, hdr.y + hdr.h - panel_r, hdr.w, panel_r), c.panel);
         canvas.fill(Rect::new(hdr.x, hdr.y + hdr.h - 1.0, hdr.w, 1.0), c.high);
 
         let resume_w = if shown.page == Page::Main { 104.0 * u } else { 42.0 * u };
@@ -1657,7 +1691,18 @@ impl InGame {
         }
 
         let title_w = (resume_r.x - hx - 10.0 * u).max(60.0 * u);
-        if shown.page == Page::Main {
+        if shown.page == Page::Main && is_deck {
+            self.text.draw(
+                canvas,
+                (hx, hdr.y + 21.0 * u),
+                "QUICK ACCESS BLADE",
+                10.5 * u,
+                Face::Bold,
+                c.accent,
+            );
+            let tfit = self.text.fit(&shown.game, 17.0 * u, Face::Bold, title_w);
+            self.text.draw(canvas, (hx, hdr.y + 44.0 * u), &tfit, 17.0 * u, Face::Bold, c.text);
+        } else if shown.page == Page::Main {
             let tfit = self.text.fit(&shown.game, 16.5 * u, Face::Bold, title_w);
             self.text.draw(canvas, (hx, hdr.y + 25.0 * u), &tfit, 16.5 * u, Face::Bold, c.text);
             let sub_col = if shown.stopped { c.danger } else { c.dim };
@@ -1738,6 +1783,17 @@ impl InGame {
         let sx = side.x + pad;
         let sw = side.w - pad * 2.0;
 
+        if theme.style == crate::theme::UiStyle::Deck {
+            self.text.draw(
+                canvas,
+                (sx, sy + 10.0 * u),
+                "QUICK ACCESS BLADE",
+                9.5 * u,
+                Face::Bold,
+                c.accent,
+            );
+            sy += 14.0 * u;
+        }
         let gfit = self.text.fit(&shown.game, 14.5 * u, Face::Bold, sw);
         self.text.draw(canvas, (sx, sy + 15.0 * u), &gfit, 14.5 * u, Face::Bold, c.text);
         let sub_col = if shown.stopped { c.danger } else { c.dim };
@@ -3901,11 +3957,12 @@ fn draw_full(
     canvas.clear_rgba(shade);
 
     let is_wide_page = shown.page.has_slots() || shown.page == Page::Controls;
+    let is_deck_blade = theme.style == crate::theme::UiStyle::Deck && !is_wide_page;
     let wide = if is_wide_page {
         theme.places.column.max(880.0)
     } else {
         match theme.style {
-            crate::theme::UiStyle::Deck => 500.0,
+            crate::theme::UiStyle::Deck => 436.0,
             crate::theme::UiStyle::Kart => 520.0,
             crate::theme::UiStyle::Folio => 600.0,
             crate::theme::UiStyle::Forge01 => 620.0,
@@ -3920,7 +3977,30 @@ fn draw_full(
         }
         _ => Rect::new((size.0 - width) / 2.0, gap, width, size.1 - 2.0 * gap),
     };
-    let panel_bg = if shown.see_through { c.panel.alpha(224) } else { c.panel };
+
+    // DECK floating top-left frosted HUD pill showing paused game & status over gameplay!
+    if is_deck_blade && panel.x > 260.0 * u {
+        let hud_w = (panel.x - gap * 2.5).min(360.0 * u);
+        let hud_r = Rect::new(gap * 1.2, gap * 1.1, hud_w, 52.0 * u);
+        canvas.rounded(hud_r, 15.0 * u, Rgba(10, 14, 26, 212));
+        canvas.outline(hud_r, 15.0 * u, 1.0, Rgba(255, 255, 255, 36));
+        canvas.circle((hud_r.x + 18.0 * u, hud_r.y + hud_r.h * 0.5), 5.0 * u, Rgba::hex(0xf59e0b));
+        let htx = hud_r.x + 32.0 * u;
+        let htw = (hud_r.w - 42.0 * u).max(80.0 * u);
+        let tfit = text.fit(&shown.game, 14.0 * u, Face::Bold, htw);
+        text.draw(canvas, (htx, hud_r.y + 22.0 * u), &tfit, 14.0 * u, Face::Bold, Rgba::hex(0xf8fafc));
+        let sub = format!("PAUSED  ·  {}", shown.about);
+        let sfit = text.fit(&sub, 11.0 * u, Face::Regular, htw);
+        text.draw(canvas, (htx, hud_r.y + 40.0 * u), &sfit, 11.0 * u, Face::Regular, Rgba::hex(0x94a3b8));
+    }
+
+    let panel_bg = if shown.see_through {
+        c.panel.alpha(224)
+    } else if is_deck_blade {
+        c.panel.alpha(242)
+    } else {
+        c.panel
+    };
     crate::style::draw_surface(canvas, panel, theme, u, panel_bg, true);
     if theme.style == crate::theme::UiStyle::Forge01 {
         canvas.clip(panel);
@@ -3941,33 +4021,49 @@ fn draw_full(
     // Header: optional Back pill + Page Title + Game Name
     let mut hx = inner.x;
     let y_title = inner.y + t.title.size * u;
-    if shown.page != Page::Main {
-        let back_w = 72.0 * u;
-        let back_r = Rect::new(hx, inner.y + 2.0 * u, back_w, 32.0 * u);
-        canvas.rounded(back_r, 8.0 * u, c.raised);
-        text.draw_centred(
+    let mut y;
+    if is_deck_blade && shown.page == Page::Main {
+        text.draw(
             canvas,
-            (back_r.x + back_r.w / 2.0, back_r.y + 21.0 * u),
-            "< Back",
-            13.5 * u,
+            (inner.x, inner.y + 13.0 * u),
+            "QUICK ACCESS BLADE",
+            10.5 * u,
             Face::Bold,
-            c.text,
+            c.accent,
         );
-        hits.push((back_r, MenuHit::Back));
-        hx += back_w + 12.0 * u;
+        let gfit = text.fit(&shown.game, 20.0 * u, Face::Bold, inner.w);
+        text.draw(canvas, (inner.x, inner.y + 38.0 * u), &gfit, 20.0 * u, Face::Bold, c.text);
+        canvas.hairline_h(inner.x, inner.y + 50.0 * u, inner.w, c.high);
+        y = inner.y + 62.0 * u;
+    } else {
+        if shown.page != Page::Main {
+            let back_w = 72.0 * u;
+            let back_r = Rect::new(hx, inner.y + 2.0 * u, back_w, 32.0 * u);
+            canvas.rounded(back_r, 8.0 * u, c.raised);
+            text.draw_centred(
+                canvas,
+                (back_r.x + back_r.w / 2.0, back_r.y + 21.0 * u),
+                "< Back",
+                13.5 * u,
+                Face::Bold,
+                c.text,
+            );
+            hits.push((back_r, MenuHit::Back));
+            hx += back_w + 12.0 * u;
+        }
+        text.draw(canvas, (hx, y_title), shown.page.title(), t.title.size * u, t.title.face, c.text);
+
+        let game = text.fit(&shown.game, t.heading.size * u, t.heading.face, inner.w * 0.45);
+        let game_w = text.width(&game, t.heading.size * u, t.heading.face);
+        let at = (inner.x + inner.w - game_w, y_title);
+        text.draw(canvas, at, &game, t.heading.size * u, t.heading.face, c.dim);
+
+        y = y_title + t.detail.size * u + gap * 0.55;
+        let about_colour = if shown.stopped { c.danger } else { c.dim };
+        let about = text.fit(&shown.about, t.detail.size * u, t.detail.face, inner.w);
+        text.draw(canvas, (inner.x, y), &about, t.detail.size * u, t.detail.face, about_colour);
+        y += gap * 0.85;
     }
-    text.draw(canvas, (hx, y_title), shown.page.title(), t.title.size * u, t.title.face, c.text);
-
-    let game = text.fit(&shown.game, t.heading.size * u, t.heading.face, inner.w * 0.45);
-    let game_w = text.width(&game, t.heading.size * u, t.heading.face);
-    let at = (inner.x + inner.w - game_w, y_title);
-    text.draw(canvas, at, &game, t.heading.size * u, t.heading.face, c.dim);
-
-    let mut y = y_title + t.detail.size * u + gap * 0.55;
-    let about_colour = if shown.stopped { c.danger } else { c.dim };
-    let about = text.fit(&shown.about, t.detail.size * u, t.detail.face, inner.w);
-    text.draw(canvas, (inner.x, y), &about, t.detail.size * u, t.detail.face, about_colour);
-    y += gap * 0.85;
 
     // Prominent "Restart to Apply Settings" banner when any at-reset setting has been changed.
     if !shown.pending_reset.is_empty() && !shown.page.has_slots() && shown.page != Page::Controls {
@@ -4105,11 +4201,35 @@ fn draw_rows(
     let fits = ((area.h / row_h).floor() as usize).max(1);
     let first = shown.chosen.saturating_sub(fits - 1).min(shown.rows.len().saturating_sub(fits));
     canvas.clip(area);
+    let is_deck = theme.style == crate::theme::UiStyle::Deck;
     for (line, row) in shown.rows.iter().enumerate().skip(first).take(fits) {
         let place = Rect::new(area.x, area.y + (line - first) as f32 * row_h, area.w, row_h);
         let r = Rect::new(place.x, place.y, place.w, place.h - 4.0 * u);
-        if line == shown.chosen {
+        let chosen = line == shown.chosen;
+        let is_resume = is_deck && row.does == Does::Resume;
+        let is_danger = is_deck && matches!(row.does, Does::Ask(Ask::Quit));
+        if is_resume {
+            canvas.rounded(r, 12.0 * u, c.accent);
+            if chosen {
+                canvas.outline(r, 12.0 * u, 2.0 * u, c.text);
+            }
+        } else if is_danger {
+            canvas.rounded(
+                r,
+                12.0 * u,
+                if chosen { c.danger.alpha(64) } else { c.danger.alpha(28) },
+            );
+            canvas.outline(
+                r,
+                12.0 * u,
+                if chosen { 2.0 * u } else { 1.0 * u },
+                if chosen { c.danger } else { c.danger.alpha(110) },
+            );
+        } else if chosen {
             canvas.rounded(r, s.radius * u, c.raised);
+            if is_deck {
+                canvas.outline(r, s.radius * u, 1.5 * u, c.accent);
+            }
             let bar = Rect::new(r.x, r.y + 10.0 * u, 4.0 * u, r.h - 20.0 * u);
             canvas.rounded(bar, 2.0 * u, c.accent);
         }
@@ -4125,11 +4245,19 @@ fn draw_rows(
         } else {
             (r.y + r.h * 0.44, r.y + r.h * 0.44 + t.detail.size * u * 1.2)
         };
+        let label_col = if is_resume {
+            c.on_accent
+        } else if is_danger {
+            c.danger
+        } else {
+            c.text
+        };
+        let detail_col = if is_resume { c.on_accent.alpha(210) } else { c.dim };
         let label = text.fit(&row.label, t.row.size * u, t.row.face, label_w);
-        text.draw(canvas, (left, label_y), &label, t.row.size * u, t.row.face, c.text);
+        text.draw(canvas, (left, label_y), &label, t.row.size * u, t.row.face, label_col);
         if !row.detail.is_empty() {
             let detail = text.fit(&row.detail, t.detail.size * u, t.detail.face, label_w);
-            text.draw(canvas, (left, detail_y), &detail, t.detail.size * u, t.detail.face, c.dim);
+            text.draw(canvas, (left, detail_y), &detail, t.detail.size * u, t.detail.face, detail_col);
         }
         if !row.value.is_empty() {
             let value = text.fit(&row.value, t.row.size * u, t.button.face, r.w * 0.42);
@@ -4383,10 +4511,14 @@ mod tests {
         let mut canvas = Canvas::new(&mut pixels, size);
         let hits = draw(&mut canvas, THEME, &mut text, &shown, &[]);
         assert_eq!(hits.iter().map(|(_, n)| *n).collect::<Vec<_>>(), [0, 1]);
-        // The corner is the game, seen through the shade; the panel is opaque.
+        // The corner is the game, seen through the shade; the panel is docked right for DECK
+        // (and centered for other styles) and sits nearly opaque above the shade.
         assert_eq!(pixels[3], THEME.colours.shade.3);
-        let middle = (360 * 960 + 480) * 4;
-        assert_eq!(pixels[middle + 3], 255);
+        let first_hit = hits[0].0;
+        let px = ((first_hit.x + first_hit.w * 0.5) as usize).min(959);
+        let py = ((first_hit.y + first_hit.h * 0.5) as usize).min(719);
+        let sample = (py * 960 + px) * 4;
+        assert!(pixels[sample + 3] >= 240, "panel pixel should be opaque/frosted, got {}", pixels[sample + 3]);
         let asking = Shown { asking: Some((Ask::Quit, false)), ..shown };
         let mut canvas = Canvas::new(&mut pixels, size);
         let hits = draw(&mut canvas, THEME, &mut text, &asking, &[]);

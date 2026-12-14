@@ -851,6 +851,20 @@ impl View for Front {
                 self.window_cmd = Some(WindowCommand::Close);
                 return Flow::Stay;
             }
+            Hit::MobileNavSystems => {
+                self.setup = None;
+                self.home.systems_sheet = true;
+                self.home.systems_sheet_scroll = 0.0;
+                self.home.anim.on_overlay_open(self.home.gpu_accelerated);
+                self.changed = true;
+                return Flow::Stay;
+            }
+            Hit::MobileNavSearch => {
+                self.setup = None;
+                let _ = self.home.find();
+                self.changed = true;
+                return Flow::Stay;
+            }
         };
         if !matches!(hit, Hit::Row(_, Part::Row)) {
             self.view.follow();
@@ -1521,5 +1535,64 @@ mod tests {
         assert!(!front.settings.mobile_mode);
         assert!(!front.home.mobile_mode);
         assert!(!Settings::read(data.path()).mobile_mode);
+    }
+
+    #[test]
+    fn deck_mobile_settings_bottom_nav_and_four_views_work() {
+        let data = tempfile::tempdir().expect("data");
+        let mut settings = Settings::read(data.path());
+        settings.mobile_mode = true;
+        settings.theme.style = crate::theme::UiStyle::Deck;
+        let library =
+            Library::in_memory(&places::folders(&settings, data.path())).expect("library");
+        let home = Home::new(library, Vec::new(), false, None);
+        let mut front = Front::new(home, settings, data.path().to_owned(), false);
+
+        front.open_settings(Some(Category::Appearance));
+        let size = (390, 844);
+        let mut pixels = vec![0u8; (size.0 * size.1 * 4) as usize];
+        front.draw(&mut pixels, size);
+
+        // DECK Mobile Appearance shows all 4 DECK views including Hero Banner (Compact).
+        for layout in [
+            crate::home::Layout::Showcase,
+            crate::home::Layout::Compact,
+            crate::home::Layout::Tiles,
+            crate::home::Layout::List,
+        ] {
+            assert!(
+                front.view.hits.iter().any(|(_, h)| *h == Hit::PickLayout(layout)),
+                "DECK mobile Appearance should render layout {layout:?}"
+            );
+        }
+
+        // Bottom nav Systems button closes Settings and opens the Systems Touch Sheet.
+        let sys_pt = front
+            .view
+            .hits
+            .iter()
+            .rev()
+            .find(|(_, h)| *h == Hit::MobileNavSystems)
+            .map(|(r, _)| (f64::from(r.x + r.w * 0.5), f64::from(r.y + r.h * 0.5)))
+            .expect("bottom nav Systems tab rendered in DECK mobile Settings");
+        front.point(sys_pt, Point::Touch);
+        assert!(front.setup.is_none());
+        assert!(front.home.systems_sheet);
+
+        // Re-open Settings, then bottom nav Search button closes Settings and opens search.
+        front.home.systems_sheet = false;
+        front.open_settings(Some(Category::Appearance));
+        front.draw(&mut pixels, size);
+        let search_pt = front
+            .view
+            .hits
+            .iter()
+            .rev()
+            .find(|(_, h)| *h == Hit::MobileNavSearch)
+            .map(|(r, _)| (f64::from(r.x + r.w * 0.5), f64::from(r.y + r.h * 0.5)))
+            .expect("bottom nav Search tab rendered in DECK mobile Settings");
+        front.point(search_pt, Point::Touch);
+        assert!(front.setup.is_none());
+        assert!(front.home.search.open);
     }
 }
