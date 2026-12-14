@@ -30,7 +30,7 @@ Each core's own `ATTRIBUTION.md` names everybody whose work it rests on, in full
 - **forge** (MPL-2.0): the app, the cores' menu, the window, and libretro's types from `libretro.h`
   (MIT, The RetroArch team). The menu's font is from `font8x8` by **Daniel Hepper**, in the public
   domain.
-- **Noto Sans**, by **Google**, under the SIL Open Font License 1.1 (`assets/fonts/OFL.txt`).
+- **Noto Sans**, **Noto Sans Mono**, and **Noto Serif**, by **Google**, under the SIL Open Font License 1.1 (`assets/fonts/OFL.txt`).
 - **Phosphor Icons**, by **Phosphor Icons**, under the MIT License (`assets/fonts/Phosphor-LICENSE.txt`).
 - **PromptFont**, by **Yukari "Shinmera" Hafner**, under the SIL Open Font License 1.1 (`assets/fonts/PromptFont-OFL.txt`).
 - **SQLite**, in the public domain.

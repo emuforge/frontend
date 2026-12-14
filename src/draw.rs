@@ -57,6 +57,43 @@ impl Rgba {
     pub const fn alpha(self, a: u8) -> Self {
         Self(self.0, self.1, self.2, a)
     }
+
+    /// Linearly blends between `self` (`t = 0.0`) and `other` (`t = 1.0`).
+    #[must_use]
+    pub fn lerp(self, other: Self, t: f32) -> Self {
+        let t = t.clamp(0.0, 1.0);
+        let inv = 1.0 - t;
+        Self(
+            (f32::from(self.0) * inv + f32::from(other.0) * t + 0.5) as u8,
+            (f32::from(self.1) * inv + f32::from(other.1) * t + 0.5) as u8,
+            (f32::from(self.2) * inv + f32::from(other.2) * t + 0.5) as u8,
+            (f32::from(self.3) * inv + f32::from(other.3) * t + 0.5) as u8,
+        )
+    }
+
+    /// Darkens this colour toward black by `amount` (`0.0..=1.0`), keeping its alpha.
+    #[must_use]
+    pub fn darken(self, amount: f32) -> Self {
+        let k = (1.0 - amount.clamp(0.0, 1.0)).max(0.0);
+        Self(
+            (f32::from(self.0) * k + 0.5) as u8,
+            (f32::from(self.1) * k + 0.5) as u8,
+            (f32::from(self.2) * k + 0.5) as u8,
+            self.3,
+        )
+    }
+
+    /// Lightens this colour toward white by `amount` (`0.0..=1.0`), keeping its alpha.
+    #[must_use]
+    pub fn lighten(self, amount: f32) -> Self {
+        let t = amount.clamp(0.0, 1.0);
+        Self(
+            (f32::from(self.0) + (255.0 - f32::from(self.0)) * t + 0.5) as u8,
+            (f32::from(self.1) + (255.0 - f32::from(self.1)) * t + 0.5) as u8,
+            (f32::from(self.2) + (255.0 - f32::from(self.2)) * t + 0.5) as u8,
+            self.3,
+        )
+    }
 }
 
 /// A rectangle, in pixels.
@@ -295,6 +332,295 @@ impl<'a> Canvas<'a> {
                     self.blend_alpha_unchecked(x_start + i as i32, y, color, a);
                 }
             }
+        }
+    }
+
+    /// Draws a vertical smoothstep alpha scrim fading `color` from opaque to transparent
+    /// (`opaque_top`) or transparent to opaque (`!opaque_top`), used over hero banners and cards.
+    pub fn fade_v(&mut self, rect: Rect, color: Rgba, opaque_top: bool) {
+        if color.3 == 0 || rect.w <= 0.5 || rect.h <= 0.5 {
+            return;
+        }
+        let (cx0, cy0, cx1, cy1) = self.clip;
+        let x_start = (rect.x.floor() as i32).max(cx0);
+        let x_end = ((rect.x + rect.w).ceil() as i32).min(cx1);
+        let y_start = (rect.y.floor() as i32).max(cy0);
+        let y_end = ((rect.y + rect.h).ceil() as i32).min(cy1);
+        if x_start >= x_end || y_start >= y_end {
+            return;
+        }
+        let base_a = f32::from(color.3);
+        for y in y_start..y_end {
+            let t = ((y as f32 + 0.5 - rect.y) / rect.h).clamp(0.0, 1.0);
+            let s = if opaque_top { 1.0 - t } else { t };
+            let cover = s * s * (3.0 - 2.0 * s);
+            let a = (base_a * cover) as u32;
+            if a > 0 {
+                self.blend_span_alpha(y, x_start, x_end, color, a);
+            }
+        }
+    }
+
+    /// Fills `rect` with a vertical linear gradient from `top` to `bottom`.
+    pub fn fill_grad_v(&mut self, rect: Rect, top: Rgba, bottom: Rgba) {
+        if (top.3 == 0 && bottom.3 == 0) || rect.w <= 0.0 || rect.h <= 0.0 {
+            return;
+        }
+        let (cx0, cy0, cx1, cy1) = self.clip;
+        let x0 = (rect.x.floor() as i32).max(cx0);
+        let x1 = ((rect.x + rect.w).ceil() as i32).min(cx1);
+        let y0 = (rect.y.floor() as i32).max(cy0);
+        let y1 = ((rect.y + rect.h).ceil() as i32).min(cy1);
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        for y in y0..y1 {
+            let t = ((y as f32 + 0.5 - rect.y) / rect.h).clamp(0.0, 1.0);
+            let col = top.lerp(bottom, t);
+            if col.3 > 0 {
+                self.blend_span_alpha(y, x0, x1, col, u32::from(col.3));
+            }
+        }
+    }
+
+    /// Fills `rect` with a horizontal linear gradient from `left` to `right`.
+    pub fn fill_grad_h(&mut self, rect: Rect, left: Rgba, right: Rgba) {
+        if (left.3 == 0 && right.3 == 0) || rect.w <= 0.0 || rect.h <= 0.0 {
+            return;
+        }
+        let (cx0, cy0, cx1, cy1) = self.clip;
+        let x0 = (rect.x.floor() as i32).max(cx0);
+        let x1 = ((rect.x + rect.w).ceil() as i32).min(cx1);
+        let y0 = (rect.y.floor() as i32).max(cy0);
+        let y1 = ((rect.y + rect.h).ceil() as i32).min(cy1);
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        let span = (x1 - x0) as usize;
+        let mut lut = Vec::with_capacity(span);
+        for i in 0..span {
+            let x = x0 + i as i32;
+            let t = ((x as f32 + 0.5 - rect.x) / rect.w).clamp(0.0, 1.0);
+            lut.push(left.lerp(right, t));
+        }
+        for y in y0..y1 {
+            for (i, &col) in lut.iter().enumerate() {
+                if col.3 > 0 {
+                    self.blend_alpha_unchecked(x0 + i as i32, y, col, u32::from(col.3));
+                }
+            }
+        }
+    }
+
+    /// Draws a soft radial spotlight glow centred at `(cx, cy)` with smooth falloff to `radius`.
+    pub fn radial_glow(&mut self, (cx, cy): (f32, f32), radius: f32, color: Rgba) {
+        if color.3 == 0 || radius <= 1.0 {
+            return;
+        }
+        let (cx0, cy0, cx1, cy1) = self.clip;
+        let x0 = ((cx - radius).floor() as i32).max(cx0);
+        let y0 = ((cy - radius).floor() as i32).max(cy0);
+        let x1 = ((cx + radius).ceil() as i32).min(cx1);
+        let y1 = ((cy + radius).ceil() as i32).min(cy1);
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        let inv_r2 = 1.0 / (radius * radius);
+        let base_a = f32::from(color.3);
+        for y in y0..y1 {
+            let dy = y as f32 + 0.5 - cy;
+            let dy2 = dy * dy;
+            for x in x0..x1 {
+                let dx = x as f32 + 0.5 - cx;
+                let d2_norm = (dx * dx + dy2) * inv_r2;
+                if d2_norm < 1.0 {
+                    // Quadratic-cubic falloff avoids sqrt in the inner loop while looking silky smooth.
+                    let inv = 1.0 - d2_norm;
+                    let a = (base_a * inv * inv) as u32;
+                    if a > 0 {
+                        self.blend_alpha_unchecked(x, y, color, a);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Draws a soft multi-layer drop shadow beneath `rect`.
+    pub fn shadow(&mut self, rect: Rect, radius: f32, spread: f32, offset_y: f32, color: Rgba) {
+        if color.3 == 0 || spread <= 0.0 || rect.w <= 0.0 || rect.h <= 0.0 {
+            return;
+        }
+        let layers: [(f32, f32); 3] = [(1.0, 0.25), (0.62, 0.35), (0.30, 0.45)];
+        for (scale, weight) in layers {
+            let pad = spread * scale;
+            let r = Rect::new(
+                rect.x - pad,
+                rect.y + offset_y * scale - pad * 0.4,
+                rect.w + pad * 2.0,
+                rect.h + pad * 2.0,
+            );
+            let a = (f32::from(color.3) * weight) as u8;
+            if a > 0 {
+                self.rounded(r, radius + pad * 0.65, color.alpha(a));
+            }
+        }
+    }
+
+    /// Draws a crisp focus outline with a subtle luminous outer halo around `rect`.
+    pub fn glow_outline(&mut self, rect: Rect, radius: f32, width: f32, color: Rgba) {
+        if color.3 == 0 || width <= 0.0 || rect.w <= 0.0 || rect.h <= 0.0 {
+            return;
+        }
+        let halo_2 = Rect::new(
+            rect.x - width * 2.2,
+            rect.y - width * 2.2,
+            rect.w + width * 4.4,
+            rect.h + width * 4.4,
+        );
+        self.outline(halo_2, radius + width * 2.0, width * 1.4, color.alpha(color.3 / 6));
+        let halo_1 = Rect::new(
+            rect.x - width * 1.1,
+            rect.y - width * 1.1,
+            rect.w + width * 2.2,
+            rect.h + width * 2.2,
+        );
+        self.outline(halo_1, radius + width, width * 1.2, color.alpha(color.3 / 3));
+        self.outline(rect, radius, width, color);
+    }
+
+    /// Draws a crisp 1-pixel horizontal hairline divider.
+    pub fn hairline_h(&mut self, x: f32, y: f32, w: f32, color: Rgba) {
+        self.fill(Rect::new(x, y.round(), w, 1.0), color);
+    }
+
+    /// Draws a crisp 1-pixel vertical hairline divider.
+    pub fn hairline_v(&mut self, x: f32, y: f32, h: f32, color: Rgba) {
+        self.fill(Rect::new(x.round(), y, 1.0, h), color);
+    }
+
+    /// Draws a subtle procedural architectural dot-grid over `rect` (used by FORGE-01).
+    pub fn dot_grid(&mut self, rect: Rect, spacing: f32, color: Rgba) {
+        if color.3 == 0 || spacing < 4.0 || rect.w <= 0.0 || rect.h <= 0.0 {
+            return;
+        }
+        let (cx0, cy0, cx1, cy1) = self.clip;
+        let x0 = (rect.x.floor() as i32).max(cx0);
+        let y0 = (rect.y.floor() as i32).max(cy0);
+        let x1 = ((rect.x + rect.w).ceil() as i32).min(cx1);
+        let y1 = ((rect.y + rect.h).ceil() as i32).min(cy1);
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        let step = spacing.round().max(4.0) as i32;
+        let col_a = u32::from(color.3);
+        let start_y = y0 + ((step - (y0 % step)) % step);
+        let start_x = x0 + ((step - (x0 % step)) % step);
+        let mut y = start_y;
+        while y < y1 {
+            let mut x = start_x;
+            while x < x1 {
+                self.blend_alpha_unchecked(x, y, color, col_a);
+                x += step;
+            }
+            y += step;
+        }
+    }
+
+    /// Fills a rectangle with 45-degree chamfered corners cut by `cut` pixels (used by FORGE-01).
+    pub fn chamfered(&mut self, rect: Rect, cut: f32, color: Rgba) {
+        if color.3 == 0 || rect.w <= 0.0 || rect.h <= 0.0 {
+            return;
+        }
+        let cut = cut.min(rect.w * 0.45).min(rect.h * 0.45).max(0.0);
+        if cut <= 0.5 {
+            self.fill(rect, color);
+            return;
+        }
+        let (cx0, cy0, cx1, cy1) = self.clip;
+        let y0 = (rect.y.floor() as i32).max(cy0);
+        let y1 = ((rect.y + rect.h).ceil() as i32).min(cy1);
+        if y0 >= y1 {
+            return;
+        }
+        let col_a = u32::from(color.3);
+        for y in y0..y1 {
+            let py = y as f32 + 0.5;
+            let from_top = (cut - (py - rect.y)).max(0.0);
+            let from_bot = (cut - (rect.y + rect.h - py)).max(0.0);
+            let inset = from_top.max(from_bot);
+            let rx0 = ((rect.x + inset).round() as i32).max(cx0);
+            let rx1 = ((rect.x + rect.w - inset).round() as i32).min(cx1);
+            if rx0 < rx1 {
+                self.blend_span_alpha(y, rx0, rx1, color, col_a);
+            }
+        }
+    }
+
+    /// Draws an outline around a 45-degree chamfered rectangle (used by FORGE-01).
+    pub fn chamfered_outline(&mut self, rect: Rect, cut: f32, width: f32, color: Rgba) {
+        if color.3 == 0 || rect.w <= 0.0 || rect.h <= 0.0 || width <= 0.0 {
+            return;
+        }
+        let cut = cut.min(rect.w * 0.45).min(rect.h * 0.45).max(0.0);
+        if cut <= 0.5 {
+            self.outline(rect, 0.0, width, color);
+            return;
+        }
+        let inner = rect.inset(width);
+        let inner_cut = (cut - width * 0.42).max(0.0);
+        let (cx0, cy0, cx1, cy1) = self.clip;
+        let y0 = (rect.y.floor() as i32).max(cy0);
+        let y1 = ((rect.y + rect.h).ceil() as i32).min(cy1);
+        if y0 >= y1 {
+            return;
+        }
+        let col_a = u32::from(color.3);
+        for y in y0..y1 {
+            let py = y as f32 + 0.5;
+            let out_in = (cut - (py - rect.y)).max(cut - (rect.y + rect.h - py)).max(0.0);
+            let ox0 = ((rect.x + out_in).round() as i32).max(cx0);
+            let ox1 = ((rect.x + rect.w - out_in).round() as i32).min(cx1);
+            if ox0 >= ox1 {
+                continue;
+            }
+            if py < inner.y || py >= inner.y + inner.h || inner.w <= 0.0 {
+                self.blend_span_alpha(y, ox0, ox1, color, col_a);
+            } else {
+                let in_in = (inner_cut - (py - inner.y))
+                    .max(inner_cut - (inner.y + inner.h - py))
+                    .max(0.0);
+                let ix0 = ((inner.x + in_in).round() as i32).clamp(ox0, ox1);
+                let ix1 = ((inner.x + inner.w - in_in).round() as i32).clamp(ix0, ox1);
+                if ox0 < ix0 {
+                    self.blend_span_alpha(y, ox0, ix0, color, col_a);
+                }
+                if ix1 < ox1 {
+                    self.blend_span_alpha(y, ix1, ox1, color, col_a);
+                }
+            }
+        }
+    }
+
+    /// Draws a discrete segmented LED bar (e.g. 5-segment hardware compatibility meter).
+    pub fn led_bar(
+        &mut self,
+        rect: Rect,
+        filled: usize,
+        total: usize,
+        on_color: Rgba,
+        off_color: Rgba,
+        gap: f32,
+    ) {
+        if total == 0 || rect.w <= 0.0 || rect.h <= 0.0 {
+            return;
+        }
+        let seg_w = ((rect.w - gap * (total.saturating_sub(1)) as f32) / total as f32).max(2.0);
+        let radius = (rect.h * 0.25).min(2.0);
+        for i in 0..total {
+            let sx = rect.x + i as f32 * (seg_w + gap);
+            let seg = Rect::new(sx, rect.y, seg_w, rect.h);
+            let col = if i < filled { on_color } else { off_color };
+            self.rounded(seg, radius, col);
         }
     }
 
@@ -581,6 +907,80 @@ impl Image {
         let (w, h, _) = &self.levels[0];
         *w as f32 / (*h).max(1) as f32
     }
+
+    /// Its top-level dimensions in pixels.
+    pub fn dimensions(&self) -> (u32, u32) {
+        let (w, h, _) = &self.levels[0];
+        (*w, *h)
+    }
+
+    /// Builds a tiny, smooth box-blurred ambient copy of this image (e.g. `64x36`) once so
+    /// full-screen blurred Hero / cover backdrops render in a single cheap bilinear blit.
+    #[must_use]
+    pub fn blur_small(&self, target_w: u32, target_h: u32) -> Self {
+        let tw = target_w.clamp(8, 128);
+        let th = target_h.clamp(8, 128);
+        let (sw, sh, src) = self
+            .levels
+            .iter()
+            .rev()
+            .find(|(w, h, _)| *w >= tw && *h >= th)
+            .unwrap_or(&self.levels[0]);
+        let (sw, sh) = ((*sw).max(1), (*sh).max(1));
+        let mut buf = vec![0u8; (tw * th * 4) as usize];
+        for y in 0..th {
+            let sy = ((y as f32 + 0.5) / th as f32 * sh as f32).clamp(0.0, (sh - 1) as f32) as u32;
+            for x in 0..tw {
+                let sx =
+                    ((x as f32 + 0.5) / tw as f32 * sw as f32).clamp(0.0, (sw - 1) as f32) as u32;
+                let si = ((sy * sw + sx) * 4) as usize;
+                let di = ((y * tw + x) * 4) as usize;
+                buf[di..di + 3].copy_from_slice(&src[si..si + 3]);
+                buf[di + 3] = 255;
+            }
+        }
+        // Two separable 5-tap box blur passes give a clean, silky ambient backdrop.
+        let mut tmp = vec![0u8; buf.len()];
+        for _ in 0..2 {
+            // Horizontal pass.
+            for y in 0..th as i32 {
+                for x in 0..tw as i32 {
+                    let mut acc = [0u32; 3];
+                    for dx in -2..=2 {
+                        let nx = (x + dx).clamp(0, tw as i32 - 1) as usize;
+                        let si = (y as usize * tw as usize + nx) * 4;
+                        acc[0] += u32::from(buf[si]);
+                        acc[1] += u32::from(buf[si + 1]);
+                        acc[2] += u32::from(buf[si + 2]);
+                    }
+                    let di = (y as usize * tw as usize + x as usize) * 4;
+                    tmp[di] = (acc[0] / 5) as u8;
+                    tmp[di + 1] = (acc[1] / 5) as u8;
+                    tmp[di + 2] = (acc[2] / 5) as u8;
+                    tmp[di + 3] = 255;
+                }
+            }
+            // Vertical pass.
+            for y in 0..th as i32 {
+                for x in 0..tw as i32 {
+                    let mut acc = [0u32; 3];
+                    for dy in -2..=2 {
+                        let ny = (y + dy).clamp(0, th as i32 - 1) as usize;
+                        let si = (ny * tw as usize + x as usize) * 4;
+                        acc[0] += u32::from(tmp[si]);
+                        acc[1] += u32::from(tmp[si + 1]);
+                        acc[2] += u32::from(tmp[si + 2]);
+                    }
+                    let di = (y as usize * tw as usize + x as usize) * 4;
+                    buf[di] = (acc[0] / 5) as u8;
+                    buf[di + 1] = (acc[1] / 5) as u8;
+                    buf[di + 2] = (acc[2] / 5) as u8;
+                    buf[di + 3] = 255;
+                }
+            }
+        }
+        Self { levels: vec![(tw, th, buf)], opaque: true }
+    }
 }
 
 impl Canvas<'_> {
@@ -718,6 +1118,173 @@ impl Canvas<'_> {
     /// Direct mutable access to the underlying RGBA pixel buffer.
     pub fn pixels_mut(&mut self) -> &mut [u8] {
         self.pixels
+    }
+
+    /// Draws `image` scaled to fill `rect` completely (center-cropped aspect-fill), ideal for
+    /// widescreen Hero banners and uniform-ratio poster cards.
+    pub fn image_cover(&mut self, rect: Rect, image: &Image, alpha: f32) {
+        if rect.w <= 0.0 || rect.h <= 0.0 {
+            return;
+        }
+        let img_shape = image.shape().max(0.01);
+        let box_shape = rect.w / rect.h;
+        let draw_rect = if img_shape > box_shape {
+            let w = rect.h * img_shape;
+            Rect::new(rect.x + (rect.w - w) * 0.5, rect.y, w, rect.h)
+        } else {
+            let h = rect.w / img_shape;
+            Rect::new(rect.x, rect.y + (rect.h - h) * 0.5, rect.w, h)
+        };
+        let prev = self.clip;
+        let nx0 = (rect.x.floor() as i32).max(prev.0);
+        let ny0 = (rect.y.floor() as i32).max(prev.1);
+        let nx1 = ((rect.x + rect.w).ceil() as i32).min(prev.2);
+        let ny1 = ((rect.y + rect.h).ceil() as i32).min(prev.3);
+        self.clip = (nx0, ny0, nx1, ny1);
+        self.image(draw_rect, image, alpha);
+        self.clip = prev;
+    }
+
+    /// Draws `image` aspect-fitted centered inside `rect` (ideal for transparent game title logos).
+    pub fn image_contain(&mut self, rect: Rect, image: &Image, alpha: f32) {
+        if rect.w <= 0.0 || rect.h <= 0.0 {
+            return;
+        }
+        let shape = image.shape().max(0.01);
+        let (mut w, mut h) = (rect.w, rect.w / shape);
+        if h > rect.h {
+            (w, h) = (rect.h * shape, rect.h);
+        }
+        let place = Rect::new(rect.x + (rect.w - w) * 0.5, rect.y + (rect.h - h) * 0.5, w, h);
+        self.image(place, image, alpha);
+    }
+
+    /// Draws `image` clipped to a rounded rectangle with smooth anti-aliased corners.
+    ///
+    /// When `cover` is `true`, uses aspect-fill cropping; when `false`, stretches to `rect`.
+    pub fn image_rounded(&mut self, rect: Rect, radius: f32, image: &Image, alpha: f32, cover: bool) {
+        let alpha_u32 = (alpha.clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
+        if alpha_u32 == 0 || rect.w <= 0.0 || rect.h <= 0.0 {
+            return;
+        }
+        let radius = radius.min(rect.w * 0.5).min(rect.h * 0.5).max(0.0);
+        if radius <= 0.5 {
+            if cover {
+                self.image_cover(rect, image, alpha);
+            } else {
+                self.image(rect, image, alpha);
+            }
+            return;
+        }
+        let draw_rect = if cover {
+            let img_shape = image.shape().max(0.01);
+            let box_shape = rect.w / rect.h;
+            if img_shape > box_shape {
+                let w = rect.h * img_shape;
+                Rect::new(rect.x + (rect.w - w) * 0.5, rect.y, w, rect.h)
+            } else {
+                let h = rect.w / img_shape;
+                Rect::new(rect.x, rect.y + (rect.h - h) * 0.5, rect.w, h)
+            }
+        } else {
+            rect
+        };
+        let (w, h, pixels) = image
+            .levels
+            .iter()
+            .rev()
+            .find(|(w, h, _)| *w as f32 >= draw_rect.w && *h as f32 >= draw_rect.h)
+            .unwrap_or(&image.levels[0]);
+        let (w, h) = (*w as i32, *h as i32);
+        if w <= 0 || h <= 0 {
+            return;
+        }
+        let (cx0, cy0, cx1, cy1) = self.clip;
+        let x0 = (rect.x.floor() as i32).max(cx0);
+        let y0 = (rect.y.floor() as i32).max(cy0);
+        let x1 = ((rect.x + rect.w).ceil() as i32).min(cx1);
+        let y1 = ((rect.y + rect.h).ceil() as i32).min(cy1);
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        let left_r = rect.x + radius;
+        let right_r = rect.x + rect.w - radius;
+        let top_r = rect.y + radius;
+        let bot_r = rect.y + rect.h - radius;
+        let r_outer = radius + 0.5;
+        let r_outer_sq = r_outer * r_outer;
+        let src_stride = (w as usize) * 4;
+        for y in y0..y1 {
+            let py = y as f32 + 0.5;
+            let sy = ((py - draw_rect.y) / draw_rect.h * h as f32 - 0.5).clamp(0.0, (h - 1) as f32);
+            let iy = sy as i32;
+            let fy = (((sy - iy as f32) * 256.0 + 0.5) as u32).min(256);
+            let jy = (iy + 1).min(h - 1);
+            let inv_fy = 256 - fy;
+            let row0 = &pixels[iy as usize * src_stride..(iy as usize + 1) * src_stride];
+            let row1 = &pixels[jy as usize * src_stride..(jy as usize + 1) * src_stride];
+            let dy = (top_r - py).max(py - bot_r).max(0.0);
+            let dy_sq = dy * dy;
+            for x in x0..x1 {
+                let px = x as f32 + 0.5;
+                let mut mask = 1.0f32;
+                if dy > 0.0 {
+                    let dx = (left_r - px).max(px - right_r).max(0.0);
+                    if dx > 0.0 {
+                        let d_sq = dx * dx + dy_sq;
+                        if d_sq >= r_outer_sq {
+                            continue;
+                        }
+                        mask = (r_outer - d_sq.sqrt()).clamp(0.0, 1.0);
+                    }
+                }
+                let sx =
+                    ((px - draw_rect.x) / draw_rect.w * w as f32 - 0.5).clamp(0.0, (w - 1) as f32);
+                let ix = sx as i32;
+                let fx = (((sx - ix as f32) * 256.0 + 0.5) as u32).min(256);
+                let jx = (ix + 1).min(w - 1);
+                let inv_fx = 256 - fx;
+                let ix4 = (ix as usize) * 4;
+                let jx4 = (jx as usize) * 4;
+                let w00 = inv_fx * inv_fy;
+                let w10 = fx * inv_fy;
+                let w01 = inv_fx * fy;
+                let w11 = fx * fy;
+                let sa = if image.opaque {
+                    255
+                } else {
+                    (u32::from(row0[ix4 + 3]) * w00
+                        + u32::from(row0[jx4 + 3]) * w10
+                        + u32::from(row1[ix4 + 3]) * w01
+                        + u32::from(row1[jx4 + 3]) * w11
+                        + 32768)
+                        >> 16
+                };
+                let eff_a = ((sa * alpha_u32) as f32 / 255.0 * mask + 0.5) as u32;
+                if eff_a == 0 {
+                    continue;
+                }
+                let r = ((u32::from(row0[ix4]) * w00
+                    + u32::from(row0[jx4]) * w10
+                    + u32::from(row1[ix4]) * w01
+                    + u32::from(row1[jx4]) * w11
+                    + 32768)
+                    >> 16) as u8;
+                let g = ((u32::from(row0[ix4 + 1]) * w00
+                    + u32::from(row0[jx4 + 1]) * w10
+                    + u32::from(row1[ix4 + 1]) * w01
+                    + u32::from(row1[jx4 + 1]) * w11
+                    + 32768)
+                    >> 16) as u8;
+                let b = ((u32::from(row0[ix4 + 2]) * w00
+                    + u32::from(row0[jx4 + 2]) * w10
+                    + u32::from(row1[ix4 + 2]) * w01
+                    + u32::from(row1[jx4 + 2]) * w11
+                    + 32768)
+                    >> 16) as u8;
+                self.blend_alpha_unchecked(x, y, Rgba(r, g, b, 255), eff_a.min(255));
+            }
+        }
     }
 
     /// Alpha-blends a raw top-left RGBA buffer of size `(bw, bh)` directly onto `(ox, oy)`
@@ -897,14 +1464,22 @@ struct Glyph {
     cover: Vec<u8>,
 }
 
-/// The faces of the built-in fonts: Noto Sans text, Phosphor UI icons, and PromptFont controller
-/// and keyboard prompt glyphs.
+/// The faces of the built-in fonts: Noto Sans, Noto Sans Mono, Noto Serif, Phosphor UI icons,
+/// and PromptFont controller and keyboard prompt glyphs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Face {
     /// Noto Sans Regular.
     Regular,
     /// Noto Sans Bold.
     Bold,
+    /// Noto Sans Mono Regular (tabular monospace for hardware spec plates and telemetry).
+    Mono,
+    /// Noto Sans Mono Bold.
+    MonoBold,
+    /// Noto Serif Regular (editorial display typography for FOLIO).
+    Serif,
+    /// Noto Serif Bold.
+    SerifBold,
     /// Phosphor Icons Regular (MIT).
     Icons,
     /// PromptFont gamepad/keyboard/mouse glyphs (SIL OFL 1.1).
@@ -915,6 +1490,10 @@ pub enum Face {
 pub struct Text {
     regular: FontRef<'static>,
     bold: FontRef<'static>,
+    mono: FontRef<'static>,
+    mono_bold: FontRef<'static>,
+    serif: FontRef<'static>,
+    serif_bold: FontRef<'static>,
     icons: FontRef<'static>,
     prompts: FontRef<'static>,
     glyphs: HashMap<(Face, GlyphId, u32), Option<Glyph>>,
@@ -927,12 +1506,16 @@ impl Default for Text {
 }
 
 impl Text {
-    /// Built-in fonts: Noto Sans, Phosphor Icons, and PromptFont.
+    /// Built-in fonts: Noto Sans, Noto Sans Mono, Noto Serif, Phosphor Icons, and PromptFont.
     pub fn new() -> Self {
         let font = |bytes| FontRef::try_from_slice(bytes).expect("the built-in font is a font");
         Self {
             regular: font(include_bytes!("../assets/fonts/NotoSans-Regular.ttf")),
             bold: font(include_bytes!("../assets/fonts/NotoSans-Bold.ttf")),
+            mono: font(include_bytes!("../assets/fonts/NotoSansMono-Regular.ttf")),
+            mono_bold: font(include_bytes!("../assets/fonts/NotoSansMono-Bold.ttf")),
+            serif: font(include_bytes!("../assets/fonts/NotoSerif-Regular.ttf")),
+            serif_bold: font(include_bytes!("../assets/fonts/NotoSerif-Bold.ttf")),
             icons: font(include_bytes!("../assets/fonts/Phosphor.ttf")),
             prompts: font(include_bytes!("../assets/fonts/PromptFont.ttf")),
             glyphs: HashMap::new(),
@@ -943,6 +1526,10 @@ impl Text {
         match face {
             Face::Regular => &self.regular,
             Face::Bold => &self.bold,
+            Face::Mono => &self.mono,
+            Face::MonoBold => &self.mono_bold,
+            Face::Serif => &self.serif,
+            Face::SerifBold => &self.serif_bold,
             Face::Icons => &self.icons,
             Face::Prompts => &self.prompts,
         }
@@ -1361,5 +1948,33 @@ mod tests {
             text.draw(&mut canvas, (2.0, 30.0), "Hi", 24.0, Face::Bold, Rgba::hex(0xffffff));
         assert!(width > 10.0);
         assert!(pixels.chunks(4).any(|p| p[0] > 200));
+    }
+
+    #[test]
+    fn mono_and_serif_faces_render_and_canvas_primitives_draw() {
+        let mut pixels = vec![0u8; 64 * 64 * 4];
+        let mut canvas = Canvas::new(&mut pixels, (64, 64));
+        canvas.clear(Rgba::hex(0x101218));
+        canvas.fill_grad_v(
+            Rect::new(0.0, 0.0, 64.0, 32.0),
+            Rgba::hex(0xff0000),
+            Rgba::hex(0x0000ff),
+        );
+        canvas.chamfered(Rect::new(8.0, 36.0, 24.0, 20.0), 4.0, Rgba::hex(0xff9f1c));
+        canvas.dot_grid(Rect::new(0.0, 0.0, 64.0, 64.0), 8.0, Rgba(255, 255, 255, 40));
+        canvas.led_bar(
+            Rect::new(36.0, 40.0, 24.0, 6.0),
+            3,
+            5,
+            Rgba::hex(0x34c759),
+            Rgba::hex(0x2a2d36),
+            2.0,
+        );
+        let mut text = Text::new();
+        assert!(text.draw(&mut canvas, (4.0, 20.0), "SNES", 14.0, Face::MonoBold, Rgba::hex(0xffffff)) > 10.0);
+        assert!(text.draw(&mut canvas, (4.0, 56.0), "Folio", 16.0, Face::SerifBold, Rgba::hex(0xffffff)) > 10.0);
+        let img = Image::new(pixels.clone(), (64, 64));
+        let blurred = img.blur_small(16, 16);
+        assert_eq!(blurred.dimensions(), (16, 16));
     }
 }
