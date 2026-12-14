@@ -4021,9 +4021,10 @@ impl GameMenu for InGame {
                         .rows
                         .get(i)
                         .map_or_else(|| format!("Item {}", i + 1), |r| r.label.clone());
-                    m.value = shown.rows.get(i).and_then(|r| {
-                        (!r.value.is_empty()).then(|| r.value.clone())
-                    });
+                    m.value = shown
+                        .rows
+                        .get(i)
+                        .and_then(|r| (!r.value.is_empty()).then(|| r.value.clone()));
                     m.focused = self.asking.is_none() && self.chosen == i;
                 }
                 MenuHit::Resume => {

@@ -171,12 +171,7 @@ pub(crate) fn inspect_home(home: &mut Home, size: (u32, u32), out: &mut UiRecord
 
     // Push modal region after underlying elements if a modal is open, so occlusion checks see it.
     if modal_open && let Some(r) = modal_hull {
-        let label = out
-            .state_mut()
-            .screen_stack
-            .last()
-            .cloned()
-            .unwrap_or_else(|| "modal".into());
+        let label = out.state_mut().screen_stack.last().cloned().unwrap_or_else(|| "modal".into());
         out.push_region(UiRegionKind::Modal, label.clone(), label, r);
     }
 }
@@ -308,7 +303,10 @@ fn describe_home_hit(
             m.pad_focusable = true;
         }
         HomeHit::Game(i) | HomeHit::GamePlay(i) => {
-            m.role = if matches!(home.layout, crate::home::Layout::List | crate::home::Layout::Compact) {
+            m.role = if matches!(
+                home.layout,
+                crate::home::Layout::List | crate::home::Layout::Compact
+            ) {
                 UiRole::Row
             } else {
                 UiRole::Card
@@ -812,7 +810,9 @@ fn tab_label(tab: TabKind) -> String {
     match tab {
         TabKind::Favorites => "Favorites".into(),
         TabKind::All => "All".into(),
-        TabKind::System(i) => SYSTEMS.get(i).map_or_else(|| format!("System {i}"), |s| s.label.into()),
+        TabKind::System(i) => {
+            SYSTEMS.get(i).map_or_else(|| format!("System {i}"), |s| s.label.into())
+        }
     }
 }
 
@@ -905,13 +905,7 @@ mod tests {
         let r = host.handle(&json!({ "cmd": "pad_press", "button": "north" }));
         assert_eq!(r["ok"]["osk_open"], true);
         let snap = host.handle(&json!({ "cmd": "snapshot" }));
-        assert!(
-            snap["ok"]["regions"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|reg| reg["kind"] == "osk")
-        );
+        assert!(snap["ok"]["regions"].as_array().unwrap().iter().any(|reg| reg["kind"] == "osk"));
         let _ = host.handle(&json!({ "cmd": "pad_press", "button": "east" }));
 
         // 5. Mouse click_ref on Settings opens Settings, and all 4 shells inspect cleanly.
