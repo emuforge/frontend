@@ -172,7 +172,7 @@ pub const CATALOG: &[CatalogEntry] = &[
         label: "Xbox",
         name: "Xbox",
         emulator_id: "xbemu",
-        extensions: &["iso", "xiso", "xbe"],
+        extensions: &["cci", "iso", "xiso", "xbe"],
         own_screen: false,
     },
     CatalogEntry {
