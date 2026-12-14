@@ -333,6 +333,9 @@ pub struct Home {
     pub core_phase: crate::cores::UpdatePhase,
     /// Number of saved compatibility/bug reports waiting to be filed on GitHub.
     pub pending_reports: usize,
+    /// Whether hardware GPU acceleration is active for UI rendering (`false` gates complex
+    /// animations and heavy full-screen effects for software / GPU-less fallback).
+    pub gpu_accelerated: bool,
     /// Host display scale, safe-area insets, and primary touch mode.
     pub display: DisplayMetrics,
     /// Bounds of the mobile horizontal system-chip strip for swipe scrolling.
@@ -430,6 +433,7 @@ impl Home {
             frontend_data,
             core_phase: crate::cores::UpdatePhase::Idle,
             pending_reports: 0,
+            gpu_accelerated: true,
             display: DisplayMetrics { scale: 1.0, insets: [0.0; 4], touch, dark_mode: None },
             mobile_tab_strip: Rect::new(0.0, 0.0, 0.0, 0.0),
             tabs_max_scroll: 0.0,
@@ -3881,6 +3885,24 @@ impl View for Home {
         self.changed || self.said.as_ref().is_some_and(|(_, at)| at.elapsed() >= SAID)
     }
 
+    fn set_gpu_accelerated(&mut self, on: bool) {
+        if self.gpu_accelerated != on {
+            self.gpu_accelerated = on;
+            self.changed = true;
+        }
+    }
+
+    fn draw_gpu(&mut self, frame: &mut forge_app::ui_gpu::UiFrame) -> bool {
+        if self.said.as_ref().is_some_and(|(_, at)| at.elapsed() >= SAID) {
+            self.said = None;
+        }
+        let mut canvas = Canvas::recording(frame);
+        self.draw_all(&mut canvas);
+        self.changed = false;
+        self.want_seen();
+        true
+    }
+
     fn draw(&mut self, rgba: &mut [u8], size: (u32, u32)) {
         if self.said.as_ref().is_some_and(|(_, at)| at.elapsed() >= SAID) {
             self.said = None;
@@ -4612,6 +4634,10 @@ impl View for Home {
     fn next(&self) -> Option<Instant> {
         let now = Instant::now();
         let said = self.said.as_ref().map(|(_, at)| *at + SAID).filter(|at| *at > now);
+        if !self.gpu_accelerated {
+            // Software fallback disables multi-frame spring/elastic animation wakeups.
+            return said;
+        }
         [
             said,
             self.games_over.next_frame(),
@@ -5014,6 +5040,45 @@ mod tests {
         );
         assert_eq!(screen.chosen, chosen_before);
         assert!(screen.info_overlay.is_some());
+    }
+
+    #[test]
+    fn gpu_display_list_records_all_four_shells_and_reuses_textures() {
+        let home_dir = tempfile::tempdir().expect("a folder");
+        let nes_dir = home_dir.path().join("nes");
+        std::fs::create_dir_all(&nes_dir).expect("nes dir");
+        nes(&nes_dir, "Chrono Trigger");
+        nes(&nes_dir, "Super Metroid");
+        let library = Library::in_memory(&[(0, nes_dir)]).expect("library");
+        let mut screen = Home::new(library, Vec::new(), false, None);
+        let mut frame = forge_app::ui_gpu::UiFrame::default();
+
+        for style in crate::theme::UiStyle::ALL {
+            let spec = crate::theme::ThemeSpec { style, ..Default::default() };
+            screen.set_theme_spec(spec);
+            frame.begin((1920, 1080), 1);
+            assert!(screen.draw_gpu(&mut frame));
+            assert!(
+                !frame.commands.is_empty(),
+                "{style:?} GPU display list must emit draw commands"
+            );
+            assert!(!screen.changed(), "{style:?} must clear dirty flag after GPU draw");
+        }
+
+        // Second frame at the same GPU epoch should upload zero redundant textures!
+        frame.begin((1920, 1080), 1);
+        assert!(screen.draw_gpu(&mut frame));
+        assert!(
+            frame.uploads.is_empty(),
+            "repeated GPU frame at same epoch must reuse cached VRAM textures and glyph atlas"
+        );
+
+        // Software fallback gates overscroll animation timers and still draws cleanly.
+        screen.set_gpu_accelerated(false);
+        let mut pixels = vec![0u8; 960 * 720 * 4];
+        screen.draw(&mut pixels, (960, 720));
+        assert!(!screen.changed());
+        assert!(screen.next().is_none());
     }
 
     #[test]

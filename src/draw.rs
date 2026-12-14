@@ -8,6 +8,38 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use ab_glyph::{Font, FontRef, GlyphId, PxScale, ScaleFont};
+use forge_app::ui_gpu::{UiCmd, UiFrame, UiGrad, UiTextureFormat, UiTextureUpload};
+
+const BACKDROP_TEX_ID: u64 = 2;
+const BLIT_TEX_ID: u64 = 3;
+static NEXT_TEX_ID: AtomicU64 = AtomicU64::new(100);
+static PENDING_TEX_RELEASES: OnceLock<Mutex<Vec<u64>>> = OnceLock::new();
+
+fn next_tex_id() -> u64 {
+    NEXT_TEX_ID.fetch_add(1, Ordering::Relaxed)
+}
+
+fn queue_tex_release(id: u64) {
+    let lock = PENDING_TEX_RELEASES.get_or_init(|| Mutex::new(Vec::new()));
+    lock.lock().unwrap_or_else(PoisonError::into_inner).push(id);
+}
+
+fn drain_tex_releases(into: &mut Vec<u64>) {
+    if let Some(lock) = PENDING_TEX_RELEASES.get() {
+        let mut guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        into.extend(guard.drain(..));
+    }
+}
+
+#[inline]
+fn rgba_arr(c: Rgba) -> [u8; 4] {
+    [c.0, c.1, c.2, c.3]
+}
+
+#[inline]
+fn rect_arr(r: Rect) -> [f32; 4] {
+    [r.x, r.y, r.w, r.h]
+}
 
 const CARET_BLINK_MS: u64 = 530;
 static CARET_EPOCH: OnceLock<Instant> = OnceLock::new();
@@ -137,9 +169,15 @@ fn div255(v: u32) -> u8 {
     ((v + 1 + (v >> 8)) >> 8) as u8
 }
 
-/// The window's pixels, four bytes each, and what is drawn in them.
+enum Target<'a> {
+    Cpu(&'a mut [u8]),
+    Gpu(&'a mut UiFrame),
+}
+
+/// The window's drawing surface: either a CPU RGBA pixel buffer (software fallback & headless
+/// tests) or a GPU 2D display list ([`UiFrame`]) executed directly on OpenGL/GLES or Metal.
 pub struct Canvas<'a> {
-    pixels: &'a mut [u8],
+    target: Target<'a>,
     width: i32,
     height: i32,
     /// Nothing is drawn outside of it.
@@ -147,11 +185,24 @@ pub struct Canvas<'a> {
 }
 
 impl<'a> Canvas<'a> {
-    /// A canvas of these pixels, `size` big.
+    /// A CPU software canvas of these pixels, `size` big.
     pub fn new(pixels: &'a mut [u8], (width, height): (u32, u32)) -> Self {
         let (width, height) = (width as i32, height as i32);
         assert!(pixels.len() >= (width * height * 4) as usize);
-        Self { pixels, width, height, clip: (0, 0, width, height) }
+        Self { target: Target::Cpu(pixels), width, height, clip: (0, 0, width, height) }
+    }
+
+    /// A GPU display-list canvas recording lightweight 2D draw commands into `frame`.
+    pub fn recording(frame: &'a mut UiFrame) -> Self {
+        drain_tex_releases(&mut frame.releases);
+        let (width, height) = (frame.size.0 as i32, frame.size.1 as i32);
+        Self { target: Target::Gpu(frame), width, height, clip: (0, 0, width, height) }
+    }
+
+    /// Returns `true` when this canvas is recording commands for the GPU fast path.
+    #[must_use]
+    pub fn is_gpu(&self) -> bool {
+        matches!(self.target, Target::Gpu(_))
     }
 
     /// Its size.
@@ -166,33 +217,66 @@ impl<'a> Canvas<'a> {
         let x1 = ((rect.x + rect.w).ceil() as i32).clamp(0, self.width);
         let y1 = ((rect.y + rect.h).ceil() as i32).clamp(0, self.height);
         self.clip = (x0, y0, x1, y1);
+        if let Target::Gpu(frame) = &mut self.target {
+            frame.commands.push(UiCmd::Clip([x0, y0, (x1 - x0).max(0), (y1 - y0).max(0)]));
+        }
     }
 
     /// Draws in all of it again.
     pub fn unclip(&mut self) {
         self.clip = (0, 0, self.width, self.height);
+        if let Target::Gpu(frame) = &mut self.target {
+            frame.commands.push(UiCmd::Unclip);
+        }
     }
 
     /// Fills all of it with an opaque colour.
     pub fn clear(&mut self, color: Rgba) {
-        self.pixels.as_chunks_mut::<4>().0.fill([color.0, color.1, color.2, 255]);
+        match &mut self.target {
+            Target::Cpu(pixels) => {
+                pixels.as_chunks_mut::<4>().0.fill([color.0, color.1, color.2, 255]);
+            }
+            Target::Gpu(frame) => {
+                if frame.commands.is_empty() {
+                    frame.clear = [color.0, color.1, color.2, 255];
+                } else {
+                    frame.commands.push(UiCmd::Rect {
+                        rect: [0.0, 0.0, self.width as f32, self.height as f32],
+                        radius: 0.0,
+                        chamfer: 0.0,
+                        stroke: 0.0,
+                        color0: [color.0, color.1, color.2, 255],
+                        color1: [color.0, color.1, color.2, 255],
+                        grad: UiGrad::Solid,
+                    });
+                }
+            }
+        }
     }
 
     /// Fills all of it verbatim with `color`, preserving its alpha channel (fast scrim clear for
     /// translucent overlays such as the in-game pause menu).
     pub fn clear_rgba(&mut self, color: Rgba) {
-        self.pixels.as_chunks_mut::<4>().0.fill([color.0, color.1, color.2, color.3]);
+        match &mut self.target {
+            Target::Cpu(pixels) => {
+                pixels.as_chunks_mut::<4>().0.fill([color.0, color.1, color.2, color.3]);
+            }
+            Target::Gpu(frame) => {
+                frame.clear = rgba_arr(color);
+            }
+        }
     }
 
     /// Blends `color` with integer effective alpha `a` (`0..=255`) onto `(x, y)` known to be in
     /// clip bounds.
     #[inline(always)]
     fn blend_alpha_unchecked(&mut self, x: i32, y: i32, color: Rgba, a: u32) {
+        let Target::Cpu(pixels) = &mut self.target else { return };
         if a == 0 {
             return;
         }
         let at = ((y * self.width + x) * 4) as usize;
-        let pixel = &mut self.pixels[at..at + 4];
+        let pixel = &mut pixels[at..at + 4];
         if a >= 255 {
             pixel.copy_from_slice(&[color.0, color.1, color.2, 255]);
             return;
@@ -220,6 +304,7 @@ impl<'a> Canvas<'a> {
     /// Blends a contiguous horizontal span `x0..x1` on row `y` with integer effective alpha `a`.
     #[inline(always)]
     fn blend_span_alpha(&mut self, y: i32, x0: i32, x1: i32, color: Rgba, a: u32) {
+        let Target::Cpu(pixels) = &mut self.target else { return };
         if x0 >= x1 || a == 0 {
             return;
         }
@@ -227,14 +312,14 @@ impl<'a> Canvas<'a> {
         let start = row + (x0 * 4) as usize;
         let end = row + (x1 * 4) as usize;
         if a >= 255 {
-            self.pixels[start..end].as_chunks_mut::<4>().0.fill([color.0, color.1, color.2, 255]);
+            pixels[start..end].as_chunks_mut::<4>().0.fill([color.0, color.1, color.2, 255]);
             return;
         }
         let inv = 255 - a;
         let sr = u32::from(color.0) * a;
         let sg = u32::from(color.1) * a;
         let sb = u32::from(color.2) * a;
-        for pixel in self.pixels[start..end].as_chunks_mut::<4>().0 {
+        for pixel in pixels[start..end].as_chunks_mut::<4>().0 {
             let below = u32::from(pixel[3]);
             if below == 255 {
                 pixel[0] = div255(u32::from(pixel[0]) * inv + sr);
@@ -256,6 +341,19 @@ impl<'a> Canvas<'a> {
     /// Fills a rectangle, with soft edges where it is not on whole pixels.
     pub fn fill(&mut self, rect: Rect, color: Rgba) {
         if color.3 == 0 || rect.w <= 0.0 || rect.h <= 0.0 {
+            return;
+        }
+        if let Target::Gpu(frame) = &mut self.target {
+            let c = rgba_arr(color);
+            frame.commands.push(UiCmd::Rect {
+                rect: rect_arr(rect),
+                radius: 0.0,
+                chamfer: 0.0,
+                stroke: 0.0,
+                color0: c,
+                color1: c,
+                grad: UiGrad::Solid,
+            });
             return;
         }
         let (cx0, cy0, cx1, cy1) = self.clip;
@@ -296,6 +394,23 @@ impl<'a> Canvas<'a> {
     /// or transparent to opaque (`!opaque_left`), used to soften overflowing scrollable strips.
     pub fn fade_h(&mut self, rect: Rect, color: Rgba, opaque_left: bool) {
         if color.3 == 0 || rect.w <= 0.5 || rect.h <= 0.5 {
+            return;
+        }
+        if let Target::Gpu(frame) = &mut self.target {
+            let (c0, c1) = if opaque_left {
+                (rgba_arr(color), rgba_arr(color.alpha(0)))
+            } else {
+                (rgba_arr(color.alpha(0)), rgba_arr(color))
+            };
+            frame.commands.push(UiCmd::Rect {
+                rect: rect_arr(rect),
+                radius: 0.0,
+                chamfer: 0.0,
+                stroke: 0.0,
+                color0: c0,
+                color1: c1,
+                grad: UiGrad::SmoothH,
+            });
             return;
         }
         let (x0, y0) = (rect.x.floor() as i32, rect.y.floor() as i32);
@@ -341,6 +456,23 @@ impl<'a> Canvas<'a> {
         if color.3 == 0 || rect.w <= 0.5 || rect.h <= 0.5 {
             return;
         }
+        if let Target::Gpu(frame) = &mut self.target {
+            let (c0, c1) = if opaque_top {
+                (rgba_arr(color), rgba_arr(color.alpha(0)))
+            } else {
+                (rgba_arr(color.alpha(0)), rgba_arr(color))
+            };
+            frame.commands.push(UiCmd::Rect {
+                rect: rect_arr(rect),
+                radius: 0.0,
+                chamfer: 0.0,
+                stroke: 0.0,
+                color0: c0,
+                color1: c1,
+                grad: UiGrad::SmoothV,
+            });
+            return;
+        }
         let (cx0, cy0, cx1, cy1) = self.clip;
         let x_start = (rect.x.floor() as i32).max(cx0);
         let x_end = ((rect.x + rect.w).ceil() as i32).min(cx1);
@@ -366,6 +498,18 @@ impl<'a> Canvas<'a> {
         if (top.3 == 0 && bottom.3 == 0) || rect.w <= 0.0 || rect.h <= 0.0 {
             return;
         }
+        if let Target::Gpu(frame) = &mut self.target {
+            frame.commands.push(UiCmd::Rect {
+                rect: rect_arr(rect),
+                radius: 0.0,
+                chamfer: 0.0,
+                stroke: 0.0,
+                color0: rgba_arr(top),
+                color1: rgba_arr(bottom),
+                grad: UiGrad::LinearV,
+            });
+            return;
+        }
         let (cx0, cy0, cx1, cy1) = self.clip;
         let x0 = (rect.x.floor() as i32).max(cx0);
         let x1 = ((rect.x + rect.w).ceil() as i32).min(cx1);
@@ -386,6 +530,18 @@ impl<'a> Canvas<'a> {
     /// Fills `rect` with a horizontal linear gradient from `left` to `right`.
     pub fn fill_grad_h(&mut self, rect: Rect, left: Rgba, right: Rgba) {
         if (left.3 == 0 && right.3 == 0) || rect.w <= 0.0 || rect.h <= 0.0 {
+            return;
+        }
+        if let Target::Gpu(frame) = &mut self.target {
+            frame.commands.push(UiCmd::Rect {
+                rect: rect_arr(rect),
+                radius: 0.0,
+                chamfer: 0.0,
+                stroke: 0.0,
+                color0: rgba_arr(left),
+                color1: rgba_arr(right),
+                grad: UiGrad::LinearH,
+            });
             return;
         }
         let (cx0, cy0, cx1, cy1) = self.clip;
@@ -415,6 +571,14 @@ impl<'a> Canvas<'a> {
     /// Draws a soft radial spotlight glow centred at `(cx, cy)` with smooth falloff to `radius`.
     pub fn radial_glow(&mut self, (cx, cy): (f32, f32), radius: f32, color: Rgba) {
         if color.3 == 0 || radius <= 1.0 {
+            return;
+        }
+        if let Target::Gpu(frame) = &mut self.target {
+            frame.commands.push(UiCmd::RadialGlow {
+                center: [cx, cy],
+                radius,
+                color: rgba_arr(color),
+            });
             return;
         }
         let (cx0, cy0, cx1, cy1) = self.clip;
@@ -448,6 +612,16 @@ impl<'a> Canvas<'a> {
     /// Draws a soft multi-layer drop shadow beneath `rect`.
     pub fn shadow(&mut self, rect: Rect, radius: f32, spread: f32, offset_y: f32, color: Rgba) {
         if color.3 == 0 || spread <= 0.0 || rect.w <= 0.0 || rect.h <= 0.0 {
+            return;
+        }
+        if let Target::Gpu(frame) = &mut self.target {
+            frame.commands.push(UiCmd::Shadow {
+                rect: rect_arr(rect),
+                radius,
+                spread,
+                offset_y,
+                color: rgba_arr(color),
+            });
             return;
         }
         let layers: [(f32, f32); 3] = [(1.0, 0.25), (0.62, 0.35), (0.30, 0.45)];
@@ -503,6 +677,14 @@ impl<'a> Canvas<'a> {
         if color.3 == 0 || spacing < 4.0 || rect.w <= 0.0 || rect.h <= 0.0 {
             return;
         }
+        if let Target::Gpu(frame) = &mut self.target {
+            frame.commands.push(UiCmd::DotGrid {
+                rect: rect_arr(rect),
+                spacing,
+                color: rgba_arr(color),
+            });
+            return;
+        }
         let (cx0, cy0, cx1, cy1) = self.clip;
         let x0 = (rect.x.floor() as i32).max(cx0);
         let y0 = (rect.y.floor() as i32).max(cy0);
@@ -529,6 +711,19 @@ impl<'a> Canvas<'a> {
     /// Fills a rectangle with 45-degree chamfered corners cut by `cut` pixels (used by FORGE-01).
     pub fn chamfered(&mut self, rect: Rect, cut: f32, color: Rgba) {
         if color.3 == 0 || rect.w <= 0.0 || rect.h <= 0.0 {
+            return;
+        }
+        if let Target::Gpu(frame) = &mut self.target {
+            let c = rgba_arr(color);
+            frame.commands.push(UiCmd::Rect {
+                rect: rect_arr(rect),
+                radius: 0.0,
+                chamfer: cut.max(0.0),
+                stroke: 0.0,
+                color0: c,
+                color1: c,
+                grad: UiGrad::Solid,
+            });
             return;
         }
         let cut = cut.min(rect.w * 0.45).min(rect.h * 0.45).max(0.0);
@@ -559,6 +754,19 @@ impl<'a> Canvas<'a> {
     /// Draws an outline around a 45-degree chamfered rectangle (used by FORGE-01).
     pub fn chamfered_outline(&mut self, rect: Rect, cut: f32, width: f32, color: Rgba) {
         if color.3 == 0 || rect.w <= 0.0 || rect.h <= 0.0 || width <= 0.0 {
+            return;
+        }
+        if let Target::Gpu(frame) = &mut self.target {
+            let c = rgba_arr(color);
+            frame.commands.push(UiCmd::Rect {
+                rect: rect_arr(rect),
+                radius: 0.0,
+                chamfer: cut.max(0.0),
+                stroke: width,
+                color0: c,
+                color1: c,
+                grad: UiGrad::Solid,
+            });
             return;
         }
         let cut = cut.min(rect.w * 0.45).min(rect.h * 0.45).max(0.0);
@@ -626,6 +834,19 @@ impl<'a> Canvas<'a> {
     /// Fills a rectangle with corners rounded by `radius`.
     pub fn rounded(&mut self, rect: Rect, radius: f32, color: Rgba) {
         if color.3 == 0 || rect.w <= 0.0 || rect.h <= 0.0 {
+            return;
+        }
+        if let Target::Gpu(frame) = &mut self.target {
+            let c = rgba_arr(color);
+            frame.commands.push(UiCmd::Rect {
+                rect: rect_arr(rect),
+                radius: radius.max(0.0),
+                chamfer: 0.0,
+                stroke: 0.0,
+                color0: c,
+                color1: c,
+                grad: UiGrad::Solid,
+            });
             return;
         }
         let radius = radius.min(rect.w / 2.0).min(rect.h / 2.0).max(0.0);
@@ -717,6 +938,19 @@ impl<'a> Canvas<'a> {
     /// A line around a rectangle with rounded corners, `width` thick, inside it.
     pub fn outline(&mut self, rect: Rect, radius: f32, width: f32, color: Rgba) {
         if color.3 == 0 || rect.w <= 0.0 || rect.h <= 0.0 || width <= 0.0 {
+            return;
+        }
+        if let Target::Gpu(frame) = &mut self.target {
+            let c = rgba_arr(color);
+            frame.commands.push(UiCmd::Rect {
+                rect: rect_arr(rect),
+                radius: radius.max(0.0),
+                chamfer: 0.0,
+                stroke: width,
+                color0: c,
+                color1: c,
+                grad: UiGrad::Solid,
+            });
             return;
         }
         let radius = radius.min(rect.w / 2.0).min(rect.h / 2.0).max(0.0);
@@ -873,6 +1107,18 @@ pub struct Image {
     /// One-slot cache of the last bilinearly scaled `(width, height, rgba)` copy so repeated
     /// frames at the same layout size blit via `copy_from_slice` instead of resampling per pixel.
     scaled: Mutex<Option<(u32, u32, Vec<u8>)>>,
+    /// Stable VRAM texture ID used on the GPU fast path.
+    tex_id: u64,
+    /// Last GPU context epoch for which this image's top-level RGBA data was uploaded to VRAM.
+    uploaded_epoch: AtomicU64,
+}
+
+impl Drop for Image {
+    fn drop(&mut self) {
+        if self.uploaded_epoch.load(Ordering::Acquire) != 0 {
+            queue_tex_release(self.tex_id);
+        }
+    }
 }
 
 impl Image {
@@ -899,7 +1145,13 @@ impl Image {
             }
             levels.push((nw, nh, half));
         }
-        Self { levels, opaque, scaled: Mutex::new(None) }
+        Self {
+            levels,
+            opaque,
+            scaled: Mutex::new(None),
+            tex_id: next_tex_id(),
+            uploaded_epoch: AtomicU64::new(0),
+        }
     }
 
     /// A PNG's picture.
@@ -984,7 +1236,31 @@ impl Image {
                 }
             }
         }
-        Self { levels: vec![(tw, th, buf)], opaque: true, scaled: Mutex::new(None) }
+        Self {
+            levels: vec![(tw, th, buf)],
+            opaque: true,
+            scaled: Mutex::new(None),
+            tex_id: next_tex_id(),
+            uploaded_epoch: AtomicU64::new(0),
+        }
+    }
+
+    /// Ensures this image's top-level pixels are queued for upload to VRAM for `frame.epoch`,
+    /// returning its stable GPU texture ID.
+    fn ensure_gpu_uploaded(&self, frame: &mut UiFrame) -> u64 {
+        let epoch = frame.epoch;
+        if epoch != 0 && self.uploaded_epoch.load(Ordering::Acquire) != epoch {
+            let (w, h, ref rgba) = self.levels[0];
+            frame.uploads.push(UiTextureUpload::Full {
+                id: self.tex_id,
+                width: w,
+                height: h,
+                format: UiTextureFormat::Rgba8,
+                pixels: rgba.clone(),
+            });
+            self.uploaded_epoch.store(epoch, Ordering::Release);
+        }
+        self.tex_id
     }
 
     /// Runs `f` with a bilinearly scaled RGBA buffer of exact size `(tw, th)`, reusing a 1-slot
@@ -1091,6 +1367,24 @@ impl Canvas<'_> {
         if src_w == 0 || src_h == 0 || rect.w <= 0.0 || rect.h <= 0.0 {
             return;
         }
+        if let Target::Gpu(frame) = &mut self.target {
+            frame.uploads.push(UiTextureUpload::Full {
+                id: BACKDROP_TEX_ID,
+                width: src_w,
+                height: src_h,
+                format: UiTextureFormat::Rgba8,
+                pixels: rgba[..(src_w as usize * src_h as usize * 4)].to_vec(),
+            });
+            frame.commands.push(UiCmd::Image {
+                rect: rect_arr(rect),
+                uv: [0.0, 0.0, 1.0, 1.0],
+                radius: 0.0,
+                tint: [255, 255, 255, 255],
+                tex_id: BACKDROP_TEX_ID,
+                mask: false,
+            });
+            return;
+        }
         let (cx0, cy0, cx1, cy1) = self.clip;
         let x0 = (rect.x.floor() as i32).max(cx0);
         let y0 = (rect.y.floor() as i32).max(cy0);
@@ -1099,6 +1393,7 @@ impl Canvas<'_> {
         if x0 >= x1 || y0 >= y1 {
             return;
         }
+        let Target::Cpu(dst_pixels) = &mut self.target else { return };
         let (w, h) = (src_w as i32, src_h as i32);
         let span = (x1 - x0) as usize;
         let mut x_table = Vec::with_capacity(span);
@@ -1116,8 +1411,6 @@ impl Canvas<'_> {
         }
         let src_stride = (w as usize) * 4;
         let dst_stride = (self.width as usize) * 4;
-        // Separable bilinear: vertically interpolate the tiny source row once per scanline, then
-        // run a 2-tap horizontal lerp across the destination scanline (half the inner-loop math).
         let mut vrow = vec![[0u8; 3]; w as usize];
         for y in y0..y1 {
             let sy = ((y as f32 + 0.5 - rect.y) * inv_h - 0.5).clamp(0.0, max_sy);
@@ -1137,7 +1430,7 @@ impl Canvas<'_> {
                     >> 8) as u8;
             }
             let dst_start = y as usize * dst_stride + (x0 as usize) * 4;
-            let dst_slice = &mut self.pixels[dst_start..dst_start + span * 4];
+            let dst_slice = &mut dst_pixels[dst_start..dst_start + span * 4];
             for (dst, &(ix4, jx4, fx)) in dst_slice.as_chunks_mut::<4>().0.iter_mut().zip(&x_table)
             {
                 let a = vrow[ix4 >> 2];
@@ -1155,6 +1448,18 @@ impl Canvas<'_> {
     pub fn image(&mut self, rect: Rect, image: &Image, alpha: f32) {
         let alpha_u32 = (alpha.clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
         if alpha_u32 == 0 || rect.w <= 0.0 || rect.h <= 0.0 {
+            return;
+        }
+        if let Target::Gpu(frame) = &mut self.target {
+            let tex_id = image.ensure_gpu_uploaded(frame);
+            frame.commands.push(UiCmd::Image {
+                rect: rect_arr(rect),
+                uv: [0.0, 0.0, 1.0, 1.0],
+                radius: 0.0,
+                tint: [255, 255, 255, alpha_u32.min(255) as u8],
+                tex_id,
+                mask: false,
+            });
             return;
         }
         let (cx0, cy0, cx1, cy1) = self.clip;
@@ -1189,20 +1494,24 @@ impl Canvas<'_> {
                         &scaled[sy * src_stride + sx_off..sy * src_stride + sx_off + copy_len];
                     let dst_off = y as usize * dst_stride + (bx0 as usize) * 4;
                     if fast_opaque {
-                        self.pixels[dst_off..dst_off + copy_len].copy_from_slice(src_row);
+                        if let Target::Cpu(dst_pixels) = &mut self.target {
+                            dst_pixels[dst_off..dst_off + copy_len].copy_from_slice(src_row);
+                        }
                     } else if image.opaque {
-                        let inv = 255 - alpha_u32;
-                        let dst_chunks =
-                            self.pixels[dst_off..dst_off + copy_len].as_chunks_mut::<4>().0;
-                        let src_chunks = src_row.as_chunks::<4>().0;
-                        for (dst, src) in dst_chunks.iter_mut().zip(src_chunks) {
-                            dst[0] =
-                                div255(u32::from(dst[0]) * inv + u32::from(src[0]) * alpha_u32);
-                            dst[1] =
-                                div255(u32::from(dst[1]) * inv + u32::from(src[1]) * alpha_u32);
-                            dst[2] =
-                                div255(u32::from(dst[2]) * inv + u32::from(src[2]) * alpha_u32);
-                            dst[3] = 255;
+                        if let Target::Cpu(dst_pixels) = &mut self.target {
+                            let inv = 255 - alpha_u32;
+                            let dst_chunks =
+                                dst_pixels[dst_off..dst_off + copy_len].as_chunks_mut::<4>().0;
+                            let src_chunks = src_row.as_chunks::<4>().0;
+                            for (dst, src) in dst_chunks.iter_mut().zip(src_chunks) {
+                                dst[0] =
+                                    div255(u32::from(dst[0]) * inv + u32::from(src[0]) * alpha_u32);
+                                dst[1] =
+                                    div255(u32::from(dst[1]) * inv + u32::from(src[1]) * alpha_u32);
+                                dst[2] =
+                                    div255(u32::from(dst[2]) * inv + u32::from(src[2]) * alpha_u32);
+                                dst[3] = 255;
+                            }
                         }
                     } else {
                         let src_chunks = src_row.as_chunks::<4>().0;
@@ -1296,7 +1605,9 @@ impl Canvas<'_> {
                         + 32768)
                         >> 16) as u8;
                     let di = dst_row + (x0 as usize + i) * 4;
-                    self.pixels[di..di + 4].copy_from_slice(&[r, g, b, 255]);
+                    if let Target::Cpu(dst_pixels) = &mut self.target {
+                        dst_pixels[di..di + 4].copy_from_slice(&[r, g, b, 255]);
+                    }
                 }
                 continue;
             }
@@ -1336,7 +1647,9 @@ impl Canvas<'_> {
                     >> 16) as u8;
                 let di = dst_row + (x0 as usize + i) * 4;
                 if a >= 255 {
-                    self.pixels[di..di + 4].copy_from_slice(&[r, g, b, 255]);
+                    if let Target::Cpu(dst_pixels) = &mut self.target {
+                        dst_pixels[di..di + 4].copy_from_slice(&[r, g, b, 255]);
+                    }
                 } else {
                     self.blend_alpha_unchecked(x0 + i as i32, y, Rgba(r, g, b, 255), a);
                 }
@@ -1344,15 +1657,45 @@ impl Canvas<'_> {
         }
     }
 
-    /// Direct mutable access to the underlying RGBA pixel buffer.
+    /// Direct mutable access to the underlying CPU RGBA pixel buffer (panics on GPU canvas).
     pub fn pixels_mut(&mut self) -> &mut [u8] {
-        self.pixels
+        match &mut self.target {
+            Target::Cpu(pixels) => pixels,
+            Target::Gpu(_) => panic!("pixels_mut called on GPU recording Canvas"),
+        }
     }
 
     /// Draws `image` scaled to fill `rect` completely (center-cropped aspect-fill), ideal for
     /// widescreen Hero banners and uniform-ratio poster cards.
     pub fn image_cover(&mut self, rect: Rect, image: &Image, alpha: f32) {
         if rect.w <= 0.0 || rect.h <= 0.0 {
+            return;
+        }
+        if let Target::Gpu(frame) = &mut self.target {
+            let alpha_u8 = (alpha.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+            if alpha_u8 == 0 {
+                return;
+            }
+            let img_shape = image.shape().max(0.01);
+            let box_shape = rect.w / rect.h;
+            let uv = if img_shape > box_shape {
+                let keep = box_shape / img_shape;
+                let margin = (1.0 - keep) * 0.5;
+                [margin, 0.0, 1.0 - margin, 1.0]
+            } else {
+                let keep = img_shape / box_shape;
+                let margin = (1.0 - keep) * 0.5;
+                [0.0, margin, 1.0, 1.0 - margin]
+            };
+            let tex_id = image.ensure_gpu_uploaded(frame);
+            frame.commands.push(UiCmd::Image {
+                rect: rect_arr(rect),
+                uv,
+                radius: 0.0,
+                tint: [255, 255, 255, alpha_u8],
+                tex_id,
+                mask: false,
+            });
             return;
         }
         let img_shape = image.shape().max(0.01);
@@ -1404,6 +1747,33 @@ impl Canvas<'_> {
             return;
         }
         let radius = radius.min(rect.w * 0.5).min(rect.h * 0.5).max(0.0);
+        if let Target::Gpu(frame) = &mut self.target {
+            let uv = if cover {
+                let img_shape = image.shape().max(0.01);
+                let box_shape = rect.w / rect.h;
+                if img_shape > box_shape {
+                    let keep = box_shape / img_shape;
+                    let margin = (1.0 - keep) * 0.5;
+                    [margin, 0.0, 1.0 - margin, 1.0]
+                } else {
+                    let keep = img_shape / box_shape;
+                    let margin = (1.0 - keep) * 0.5;
+                    [0.0, margin, 1.0, 1.0 - margin]
+                }
+            } else {
+                [0.0, 0.0, 1.0, 1.0]
+            };
+            let tex_id = image.ensure_gpu_uploaded(frame);
+            frame.commands.push(UiCmd::Image {
+                rect: rect_arr(rect),
+                uv,
+                radius,
+                tint: [255, 255, 255, alpha_u32.min(255) as u8],
+                tex_id,
+                mask: false,
+            });
+            return;
+        }
         if radius <= 0.5 {
             if cover {
                 self.image_cover(rect, image, alpha);
@@ -1466,8 +1836,10 @@ impl Canvas<'_> {
                             let sx_off = ((bx0 - rx0) as usize) * 4;
                             let len = ((bx1 - bx0) as usize) * 4;
                             let dst_off = y as usize * dst_stride + (bx0 as usize) * 4;
-                            self.pixels[dst_off..dst_off + len]
-                                .copy_from_slice(&src_row[sx_off..sx_off + len]);
+                            if let Target::Cpu(dst_pixels) = &mut self.target {
+                                dst_pixels[dst_off..dst_off + len]
+                                    .copy_from_slice(&src_row[sx_off..sx_off + len]);
+                            }
                         }
                         continue;
                     }
@@ -1478,8 +1850,10 @@ impl Canvas<'_> {
                             let sx_off = ((bx0 - rx0) as usize) * 4;
                             let len = ((bx1 - bx0) as usize) * 4;
                             let dst_off = y as usize * dst_stride + (bx0 as usize) * 4;
-                            self.pixels[dst_off..dst_off + len]
-                                .copy_from_slice(&src_row[sx_off..sx_off + len]);
+                            if let Target::Cpu(dst_pixels) = &mut self.target {
+                                dst_pixels[dst_off..dst_off + len]
+                                    .copy_from_slice(&src_row[sx_off..sx_off + len]);
+                            }
                         }
                     }
                     let dy_sq = dy * dy;
@@ -1554,34 +1928,36 @@ impl Canvas<'_> {
             let dy = (top_r - py).max(py - bot_r).max(0.0);
             if fast_opaque && dy == 0.0 {
                 let dst_start = y as usize * dst_stride + (x0 as usize) * 4;
-                let dst_slice = &mut self.pixels[dst_start..dst_start + span * 4];
-                for (dst, &(ix4, jx4, fx)) in
-                    dst_slice.as_chunks_mut::<4>().0.iter_mut().zip(&x_table)
-                {
-                    let inv_fx = 256 - fx;
-                    let w00 = inv_fx * inv_fy;
-                    let w10 = fx * inv_fy;
-                    let w01 = inv_fx * fy;
-                    let w11 = fx * fy;
-                    dst[0] = ((u32::from(row0[ix4]) * w00
-                        + u32::from(row0[jx4]) * w10
-                        + u32::from(row1[ix4]) * w01
-                        + u32::from(row1[jx4]) * w11
-                        + 32768)
-                        >> 16) as u8;
-                    dst[1] = ((u32::from(row0[ix4 + 1]) * w00
-                        + u32::from(row0[jx4 + 1]) * w10
-                        + u32::from(row1[ix4 + 1]) * w01
-                        + u32::from(row1[jx4 + 1]) * w11
-                        + 32768)
-                        >> 16) as u8;
-                    dst[2] = ((u32::from(row0[ix4 + 2]) * w00
-                        + u32::from(row0[jx4 + 2]) * w10
-                        + u32::from(row1[ix4 + 2]) * w01
-                        + u32::from(row1[jx4 + 2]) * w11
-                        + 32768)
-                        >> 16) as u8;
-                    dst[3] = 255;
+                if let Target::Cpu(dst_pixels) = &mut self.target {
+                    let dst_slice = &mut dst_pixels[dst_start..dst_start + span * 4];
+                    for (dst, &(ix4, jx4, fx)) in
+                        dst_slice.as_chunks_mut::<4>().0.iter_mut().zip(&x_table)
+                    {
+                        let inv_fx = 256 - fx;
+                        let w00 = inv_fx * inv_fy;
+                        let w10 = fx * inv_fy;
+                        let w01 = inv_fx * fy;
+                        let w11 = fx * fy;
+                        dst[0] = ((u32::from(row0[ix4]) * w00
+                            + u32::from(row0[jx4]) * w10
+                            + u32::from(row1[ix4]) * w01
+                            + u32::from(row1[jx4]) * w11
+                            + 32768)
+                            >> 16) as u8;
+                        dst[1] = ((u32::from(row0[ix4 + 1]) * w00
+                            + u32::from(row0[jx4 + 1]) * w10
+                            + u32::from(row1[ix4 + 1]) * w01
+                            + u32::from(row1[jx4 + 1]) * w11
+                            + 32768)
+                            >> 16) as u8;
+                        dst[2] = ((u32::from(row0[ix4 + 2]) * w00
+                            + u32::from(row0[jx4 + 2]) * w10
+                            + u32::from(row1[ix4 + 2]) * w01
+                            + u32::from(row1[jx4 + 2]) * w11
+                            + 32768)
+                            >> 16) as u8;
+                        dst[3] = 255;
+                    }
                 }
                 continue;
             }
@@ -1648,6 +2024,24 @@ impl Canvas<'_> {
         if bw == 0 || bh == 0 || rgba.len() < bw as usize * bh as usize * 4 {
             return;
         }
+        if let Target::Gpu(frame) = &mut self.target {
+            frame.uploads.push(UiTextureUpload::Full {
+                id: BLIT_TEX_ID,
+                width: bw,
+                height: bh,
+                format: UiTextureFormat::Rgba8,
+                pixels: rgba[..(bw as usize * bh as usize * 4)].to_vec(),
+            });
+            frame.commands.push(UiCmd::Image {
+                rect: [ox as f32, oy as f32, bw as f32, bh as f32],
+                uv: [0.0, 0.0, 1.0, 1.0],
+                radius: 0.0,
+                tint: [255, 255, 255, 255],
+                tex_id: BLIT_TEX_ID,
+                mask: false,
+            });
+            return;
+        }
         let (cx0, cy0, cx1, cy1) = self.clip;
         let x0 = ox.max(cx0);
         let y0 = oy.max(cy0);
@@ -1656,6 +2050,7 @@ impl Canvas<'_> {
         if x0 >= x1 || y0 >= y1 {
             return;
         }
+        let Target::Cpu(dst_pixels) = &mut self.target else { return };
         let dst_w = self.width as usize;
         let src_w = bw as usize;
         for y in y0..y1 {
@@ -1672,16 +2067,16 @@ impl Canvas<'_> {
                 }
                 let di = (drow + x as usize) * 4;
                 if a == 255 {
-                    self.pixels[di..di + 4].copy_from_slice(&rgba[si..si + 4]);
+                    dst_pixels[di..di + 4].copy_from_slice(&rgba[si..si + 4]);
                 } else {
                     let inv = 255 - a;
-                    self.pixels[di] =
-                        div255(u32::from(rgba[si]) * a + u32::from(self.pixels[di]) * inv);
-                    self.pixels[di + 1] =
-                        div255(u32::from(rgba[si + 1]) * a + u32::from(self.pixels[di + 1]) * inv);
-                    self.pixels[di + 2] =
-                        div255(u32::from(rgba[si + 2]) * a + u32::from(self.pixels[di + 2]) * inv);
-                    self.pixels[di + 3] = 255;
+                    dst_pixels[di] =
+                        div255(u32::from(rgba[si]) * a + u32::from(dst_pixels[di]) * inv);
+                    dst_pixels[di + 1] =
+                        div255(u32::from(rgba[si + 1]) * a + u32::from(dst_pixels[di + 1]) * inv);
+                    dst_pixels[di + 2] =
+                        div255(u32::from(rgba[si + 2]) * a + u32::from(dst_pixels[di + 2]) * inv);
+                    dst_pixels[di + 3] = 255;
                 }
             }
         }
@@ -1690,6 +2085,19 @@ impl Canvas<'_> {
     /// Fills an anti-aliased circle centred at `(cx, cy)` with radius `r`.
     pub fn circle(&mut self, (cx, cy): (f32, f32), r: f32, color: Rgba) {
         if r <= 0.0 || color.3 == 0 {
+            return;
+        }
+        if let Target::Gpu(frame) = &mut self.target {
+            let c = rgba_arr(color);
+            frame.commands.push(UiCmd::Rect {
+                rect: [cx - r, cy - r, r * 2.0, r * 2.0],
+                radius: r,
+                chamfer: 0.0,
+                stroke: 0.0,
+                color0: c,
+                color1: c,
+                grad: UiGrad::Solid,
+            });
             return;
         }
         let (cx0, cy0, cx1, cy1) = self.clip;
@@ -1746,6 +2154,20 @@ impl Canvas<'_> {
     /// `thickness`.
     pub fn ring(&mut self, (cx, cy): (f32, f32), r: f32, thickness: f32, color: Rgba) {
         if r <= 0.0 || thickness <= 0.0 || color.3 == 0 {
+            return;
+        }
+        if let Target::Gpu(frame) = &mut self.target {
+            let outer_r = r + thickness * 0.5;
+            let c = rgba_arr(color);
+            frame.commands.push(UiCmd::Rect {
+                rect: [cx - outer_r, cy - outer_r, outer_r * 2.0, outer_r * 2.0],
+                radius: outer_r,
+                chamfer: 0.0,
+                stroke: thickness,
+                color0: c,
+                color1: c,
+                grad: UiGrad::Solid,
+            });
             return;
         }
         let half = thickness * 0.5;
@@ -1841,6 +2263,97 @@ pub enum Face {
     Prompts,
 }
 
+const ATLAS_SIZE: u32 = 1024;
+
+/// GPU shelf-packed `Alpha8` glyph atlas shared across all faces inside a [`Text`] instance.
+struct GlyphAtlas {
+    tex_id: u64,
+    epoch: u64,
+    cursor_x: u32,
+    cursor_y: u32,
+    row_h: u32,
+    uvs: HashMap<(Face, GlyphId, u32), [f32; 4]>,
+}
+
+impl GlyphAtlas {
+    fn new() -> Self {
+        Self {
+            tex_id: next_tex_id(),
+            epoch: 0,
+            cursor_x: 1,
+            cursor_y: 1,
+            row_h: 0,
+            uvs: HashMap::new(),
+        }
+    }
+
+    fn reset(&mut self, frame: &mut UiFrame) {
+        self.epoch = frame.epoch;
+        self.cursor_x = 1;
+        self.cursor_y = 1;
+        self.row_h = 0;
+        self.uvs.clear();
+        frame.uploads.push(UiTextureUpload::Full {
+            id: self.tex_id,
+            width: ATLAS_SIZE,
+            height: ATLAS_SIZE,
+            format: UiTextureFormat::Alpha8,
+            pixels: vec![0u8; (ATLAS_SIZE * ATLAS_SIZE) as usize],
+        });
+    }
+
+    fn uv_for(
+        &mut self,
+        frame: &mut UiFrame,
+        key: (Face, GlyphId, u32),
+        gw: u32,
+        gh: u32,
+        cover: &[u8],
+    ) -> Option<[f32; 4]> {
+        if gw == 0 || gh == 0 || gw + 2 > ATLAS_SIZE || gh + 2 > ATLAS_SIZE {
+            return None;
+        }
+        if self.epoch != frame.epoch {
+            self.reset(frame);
+        }
+        if let Some(&uv) = self.uvs.get(&key) {
+            return Some(uv);
+        }
+        if self.cursor_x + gw + 1 > ATLAS_SIZE {
+            self.cursor_x = 1;
+            self.cursor_y += self.row_h + 1;
+            self.row_h = 0;
+        }
+        if self.cursor_y + gh + 1 > ATLAS_SIZE {
+            self.reset(frame);
+        }
+        let (ax, ay) = (self.cursor_x, self.cursor_y);
+        self.cursor_x += gw + 1;
+        self.row_h = self.row_h.max(gh);
+        frame.uploads.push(UiTextureUpload::SubRect {
+            id: self.tex_id,
+            x: ax,
+            y: ay,
+            width: gw,
+            height: gh,
+            format: UiTextureFormat::Alpha8,
+            pixels: cover.to_vec(),
+        });
+        let inv = 1.0 / ATLAS_SIZE as f32;
+        let uv = [ax as f32 * inv, ay as f32 * inv, (ax + gw) as f32 * inv, (ay + gh) as f32 * inv];
+        self.uvs.insert(key, uv);
+        Some(uv)
+    }
+}
+
+impl Drop for GlyphAtlas {
+    fn drop(&mut self) {
+        if self.epoch != 0 {
+            queue_tex_release(self.tex_id);
+        }
+    }
+}
+
 /// Text: its fonts, and the glyphs made so far.
 pub struct Text {
     regular: FontRef<'static>,
@@ -1852,6 +2365,7 @@ pub struct Text {
     icons: FontRef<'static>,
     prompts: FontRef<'static>,
     glyphs: HashMap<(Face, GlyphId, u32), Option<Glyph>>,
+    atlas: GlyphAtlas,
 }
 
 impl Default for Text {
@@ -1874,6 +2388,7 @@ impl Text {
             icons: font(include_bytes!("../assets/fonts/Phosphor.ttf")),
             prompts: font(include_bytes!("../assets/fonts/PromptFont.ttf")),
             glyphs: HashMap::new(),
+            atlas: GlyphAtlas::new(),
         }
     }
 
@@ -2046,6 +2561,27 @@ impl Text {
                 let (ox, oy) = (pen.round() as i32 + glyph.left, y.round() as i32 + glyph.top);
                 let gw = glyph.width as i32;
                 let gh = (glyph.cover.len() as u32 / glyph.width) as i32;
+                if let Target::Gpu(frame) = &mut canvas.target {
+                    if let Some(uv) = self.atlas.uv_for(
+                        frame,
+                        (face, id, key),
+                        glyph.width,
+                        gh as u32,
+                        &glyph.cover,
+                    ) {
+                        frame.commands.push(UiCmd::Image {
+                            rect: [ox as f32, oy as f32, gw as f32, gh as f32],
+                            uv,
+                            radius: 0.0,
+                            tint: rgba_arr(color),
+                            tex_id: self.atlas.tex_id,
+                            mask: true,
+                        });
+                    }
+                    pen += advance;
+                    before = Some(id);
+                    continue;
+                }
                 let (cx0, cy0, cx1, cy1) = canvas.clip;
                 let gx0 = (cx0 - ox).max(0);
                 let gy0 = (cy0 - oy).max(0);

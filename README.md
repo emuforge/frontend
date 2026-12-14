@@ -45,6 +45,7 @@ games.
   description, year, developer, genres, players and its emulator's docs. Each comes from a
   provider, and is kept for good ([below](#what-it-asks-online)). A title for adults has no
   pictures, from anywhere.
+- **GPU-accelerated UI with automatic software fallback:** on hardware OpenGL/GLES and Metal GPUs, the frontend renders all four shells directly via `forge-app`'s instanced 2D GPU pipeline and VRAM texture/glyph caches; on GPU-less systems or software renderers (`llvmpipe`/`swrast`), it falls back automatically to the CPU painter (and `softbuffer` when OpenGL is absent) with heavy effects/animations disabled. Set `EMUFORGE_SOFTWARE_UI=1` or `EMUFORGE_NO_GL=1` to force the software path for testing.
 - **Nothing runs while nothing changes:** the screen is drawn only after a change.
 
 | | Gamepad | Keyboard | Mouse and touch |

@@ -511,6 +511,23 @@ impl View for Front {
         self.changed || (self.setup.is_none() && self.home.changed())
     }
 
+    fn set_gpu_accelerated(&mut self, on: bool) {
+        self.home.set_gpu_accelerated(on);
+    }
+
+    fn draw_gpu(&mut self, frame: &mut forge_app::ui_gpu::UiFrame) -> bool {
+        self.changed = false;
+        let theme = self.home.active_theme();
+        match &self.setup {
+            Some(setup) => {
+                let mut canvas = Canvas::recording(frame);
+                self.view.draw(&mut canvas, &mut self.text, &theme, setup, &self.settings);
+                true
+            }
+            None => self.home.draw_gpu(frame),
+        }
+    }
+
     fn draw(&mut self, rgba: &mut [u8], size: (u32, u32)) {
         self.changed = false;
         let theme = self.home.active_theme();
@@ -933,7 +950,11 @@ impl View for Front {
 
     fn next(&self) -> Option<Instant> {
         let home = self.home.next();
-        let setup_anim = self.setup.as_ref().and_then(|_| self.view.next_frame());
+        let setup_anim = if self.home.gpu_accelerated {
+            self.setup.as_ref().and_then(|_| self.view.next_frame())
+        } else {
+            None
+        };
         let caret = self.typing().then(|| crate::draw::next_caret_blink(Instant::now()));
         [home, setup_anim, caret].into_iter().flatten().min()
     }

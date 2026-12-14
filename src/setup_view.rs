@@ -2516,13 +2516,28 @@ impl SetupView {
             c.dim,
         );
 
-        render_rgba_over(
-            canvas.pixels_mut(),
-            &setup.touch_layout,
-            &vp,
-            None,
-            setup.touch_selected.as_deref(),
-        );
+        if canvas.is_gpu() {
+            let sz = canvas.size();
+            let (bw, bh) = (sz.0 as u32, sz.1 as u32);
+            self.touch_rgba.resize((bw * bh * 4) as usize, 0);
+            self.touch_rgba.fill(0);
+            render_rgba_over(
+                &mut self.touch_rgba,
+                &setup.touch_layout,
+                &vp,
+                None,
+                setup.touch_selected.as_deref(),
+            );
+            canvas.blit_rgba((0, 0), &self.touch_rgba, (bw, bh));
+        } else {
+            render_rgba_over(
+                canvas.pixels_mut(),
+                &setup.touch_layout,
+                &vp,
+                None,
+                setup.touch_selected.as_deref(),
+            );
+        }
         crate::mobile::draw_screen_handles(
             canvas,
             gr,

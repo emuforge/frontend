@@ -16,9 +16,10 @@ pub fn is_light(bg: Rgba) -> bool {
 /// Draws the full-window canvas background for the active [`UiStyle`], optionally washed with the
 /// highlighted game's cached blurred Hero/cover art when `theme.ambient_hero` is enabled.
 ///
-/// Low-frequency layers (blurred Hero wash, vertical fades, and atmospheric radial glows) are
-/// composited once onto a tiny `96x54` L1-resident RGBA buffer (~20 KB) and upscaled in a single
-/// write-only opaque pass, avoiding 4-5 redundant full-window CPU alpha-blend passes per frame.
+/// On the GPU fast path (`canvas.is_gpu()`), every backdrop layer (Hero wash, smooth fades, and
+/// atmospheric radial glows) executes directly in hardware shaders at native window resolution.
+/// On CPU software fallback (`!canvas.is_gpu()`), heavy multi-pass ambient blurs and radial glows
+/// are skipped in favor of a fast clean solid backdrop so GPU-less machines stay responsive.
 pub fn draw_backdrop(
     canvas: &mut Canvas<'_>,
     area: Rect,
@@ -29,19 +30,10 @@ pub fn draw_backdrop(
 ) {
     let c = &theme.colours;
     let light = is_light(c.background);
-    let has_blur = theme.ambient_hero && focused_blur.is_some();
+    canvas.clear(c.background);
 
-    // Fast path for flat non-glow backdrops (FORGE-01 / KART without ambient hero): single fill!
-    if !has_blur && matches!(theme.style, UiStyle::Forge01) {
-        canvas.clear(c.background);
-    } else {
-        const BW: u32 = 96;
-        const BH: u32 = 54;
-        let mut small = [0u8; (BW * BH * 4) as usize];
-        let mut sc = Canvas::new(&mut small, (BW, BH));
-        let sr = Rect::new(0.0, 0.0, BW as f32, BH as f32);
-        sc.clear(c.background);
-
+    if canvas.is_gpu() {
+        // GPU fast path: full native-resolution hardware-shaded Hero wash, smooth fades & glows!
         if let Some(blur) = focused_blur.filter(|_| theme.ambient_hero) {
             let (h_frac, alpha, top_a, bot_a) = match theme.style {
                 UiStyle::Deck => {
@@ -57,44 +49,42 @@ pub fn draw_backdrop(
                     (0.50, if light { 0.12 } else { 0.20 }, if light { 170 } else { 150 }, 255)
                 }
             };
-            let wash = Rect::new(0.0, 0.0, sr.w, sr.h * h_frac);
-            sc.image_cover(wash, blur, alpha);
-            sc.fade_v(wash, c.background, false);
-            sc.fill_grad_v(wash, c.background.alpha(top_a), c.background.alpha(bot_a));
+            let wash = Rect::new(area.x, area.y, area.w, (area.h * h_frac).max(200.0 * u));
+            canvas.image_cover(wash, blur, alpha);
+            canvas.fade_v(wash, c.background, false);
+            canvas.fill_grad_v(wash, c.background.alpha(top_a), c.background.alpha(bot_a));
         }
-
         match theme.style {
             UiStyle::Deck => {
-                let glow_r = sr.w.max(sr.h) * 0.52;
-                sc.radial_glow(
-                    (sr.w * 0.22, sr.h * 0.12),
+                let glow_r = area.w.max(area.h) * 0.52;
+                canvas.radial_glow(
+                    (area.x + area.w * 0.22, area.y + area.h * 0.12),
                     glow_r,
                     system_col.alpha(if light { 26 } else { 42 }),
                 );
-                sc.radial_glow(
-                    (sr.w * 0.85, sr.h * 0.25),
+                canvas.radial_glow(
+                    (area.x + area.w * 0.85, area.y + area.h * 0.25),
                     glow_r * 0.72,
                     c.accent.alpha(if light { 20 } else { 28 }),
                 );
             }
             UiStyle::Kart => {
-                sc.fill_grad_v(
-                    Rect::new(0.0, 0.0, sr.w, sr.h * 0.18),
+                canvas.fill_grad_v(
+                    Rect::new(area.x, area.y, area.w, 120.0 * u),
                     system_col.alpha(if light { 14 } else { 20 }),
                     system_col.alpha(0),
                 );
             }
             UiStyle::Folio => {
-                let glow_r = sr.w.max(sr.h) * 0.48;
-                sc.radial_glow(
-                    (sr.w * 0.70, sr.h * 0.14),
+                let glow_r = area.w.max(area.h) * 0.48;
+                canvas.radial_glow(
+                    (area.x + area.w * 0.70, area.y + area.h * 0.14),
                     glow_r,
                     c.accent.alpha(if light { 18 } else { 22 }),
                 );
             }
             UiStyle::Forge01 => {}
         }
-        canvas.image_opaque_upscale(area, &small, BW, BH);
     }
 
     // Crisp native-resolution overlays (1px dot matrix / 2px top voltage bar).
@@ -103,11 +93,13 @@ pub fn draw_backdrop(
             canvas.fill(Rect::new(area.x, area.y, area.w, (2.0 * u).max(2.0)), c.accent);
         }
         UiStyle::Forge01 => {
-            canvas.dot_grid(
-                area,
-                (18.0 * u).max(12.0),
-                if light { Rgba(20, 22, 28, 22) } else { Rgba(255, 255, 255, 18) },
-            );
+            if canvas.is_gpu() {
+                canvas.dot_grid(
+                    area,
+                    (18.0 * u).max(12.0),
+                    if light { Rgba(20, 22, 28, 22) } else { Rgba(255, 255, 255, 18) },
+                );
+            }
             canvas.fill(Rect::new(area.x, area.y, area.w, (2.0 * u).max(2.0)), c.accent);
         }
         UiStyle::Deck | UiStyle::Folio => {}
@@ -128,7 +120,7 @@ pub fn draw_surface(
     match theme.style {
         UiStyle::Deck => {
             let r = theme.sizes.panel_radius * u;
-            if elevated {
+            if elevated && canvas.is_gpu() {
                 canvas.shadow(
                     rect,
                     r,
@@ -156,7 +148,7 @@ pub fn draw_surface(
         }
         UiStyle::Folio => {
             let r = theme.sizes.panel_radius * u;
-            if elevated {
+            if elevated && canvas.is_gpu() {
                 canvas.shadow(
                     rect,
                     r,
@@ -192,7 +184,11 @@ pub fn draw_focus_ring(
 ) {
     match theme.style {
         UiStyle::Deck => {
-            canvas.glow_outline(rect, radius, (2.6 * u).max(2.0), accent);
+            if canvas.is_gpu() {
+                canvas.glow_outline(rect, radius, (2.6 * u).max(2.0), accent);
+            } else {
+                canvas.outline(rect, radius, (2.6 * u).max(2.0), accent);
+            }
         }
         UiStyle::Kart => {
             canvas.outline(rect, radius, (2.0 * u).max(1.5), accent);
