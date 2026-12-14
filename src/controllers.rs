@@ -55,14 +55,17 @@ pub enum ControlUiMode {
     Gamepad,
 }
 
-/// Which controller scope is currently being configured.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// Which console controller is currently being configured.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ControlScope {
-    /// Global Standard Pad override & 4-port device assignment.
-    #[default]
-    Global,
-    /// Per-console mapping for `SYSTEMS[idx]` (writes `<core>/controls.txt`).
+    /// Per-console mapping for `SYSTEMS[idx]`.
     System(usize),
+}
+
+impl Default for ControlScope {
+    fn default() -> Self {
+        Self::System(0)
+    }
 }
 
 /// Logical grouping of controls on a console controller (used for spatial blocks in Gamepad mode).
@@ -1119,10 +1122,18 @@ pub struct ControllerEditor {
     pub capture: Option<Capture>,
     /// Analog stick & trigger hold-to-register + return-to-center capture engine.
     pub analog: AnalogCapture,
-    /// Loaded `Controls` for the currently selected console (`Scope::System`), if applicable.
+    /// Loaded `Controls` for the currently selected console, if applicable.
     pub core_controls: Option<Controls>,
-    /// Path to `<core_data_dir>/controls.txt` for saving console bindings.
+    /// Path to `<core_data_dir>/controls.txt` for standalone file saving (unused in managed
+    /// profile mode).
     pub core_controls_path: Option<PathBuf>,
+    /// When `true`, button/tuning changes stay in memory (setting `controls_dirty`) instead of
+    /// writing `<core_data_dir>/controls.txt`, so the profile store owns persistence.
+    pub managed_controls: bool,
+    /// Set whenever a managed control binding or tuning value changes.
+    pub controls_dirty: bool,
+    /// Explicit core metadata when editing a core profile or running game.
+    profile_core: Option<(&'static str, &'static [forge_app::standalone::Button])>,
     /// Shared hotkeys configuration (`hotkeys.txt`).
     pub hotkeys: Hotkeys,
     /// Selected row index inside the Hotkeys tab (0..=16).
@@ -1144,9 +1155,10 @@ impl ControllerEditor {
         mode: ControlUiMode,
     ) -> Self {
         let hotkeys = Hotkeys::read(&data_dir);
+        let first = owned_systems.first().copied().unwrap_or(0);
         Self {
             mode,
-            scope: ControlScope::Global,
+            scope: ControlScope::System(first),
             show_all_systems: false,
             owned_systems,
             focused: 0,
@@ -1155,6 +1167,9 @@ impl ControllerEditor {
             analog: AnalogCapture::default(),
             core_controls: None,
             core_controls_path: None,
+            managed_controls: false,
+            controls_dirty: false,
+            profile_core: None,
             hotkeys,
             hotkey_row: 0,
             note: None,
@@ -1163,41 +1178,75 @@ impl ControllerEditor {
         }
     }
 
-    /// Creates a controller editor locked to a single console (for the in-game pause menu).
+    /// Creates a profile-managed controller editor locked to a single console and loaded from
+    /// `controls_text` (never writes `<core_data>/controls.txt` directly).
+    pub fn for_profile(
+        data_dir: PathBuf,
+        android: bool,
+        system_idx: usize,
+        core_name: &'static str,
+        buttons: &'static [forge_app::standalone::Button],
+        controls_text: Option<&str>,
+        mode: ControlUiMode,
+    ) -> Self {
+        let mut ed = Self::new(data_dir, android, vec![system_idx], mode);
+        ed.scope = ControlScope::System(system_idx);
+        ed.managed_controls = true;
+        ed.profile_core = Some((core_name, buttons));
+        ed.apply_controls_text(controls_text);
+        ed
+    }
+
+    /// Creates a controller editor locked to a single console (for the in-game pause menu),
+    /// backed by the active game's resolved profile controls (never writes `controls.txt`).
     pub fn for_in_game(
         data_dir: PathBuf,
         android: bool,
         system_idx: usize,
         core_name: &'static str,
         buttons: &'static [forge_app::standalone::Button],
+        controls_text: Option<&str>,
         mode: ControlUiMode,
     ) -> Self {
-        let mut ed = Self::new(data_dir, android, vec![system_idx], mode);
-        ed.scope = ControlScope::System(system_idx);
-        let spec = spec_for_system(SYSTEMS[system_idx].folder);
-        let defaults = Controls::new(core_name, buttons, spec.axes);
-        let dir = if android {
-            Some(ed.data_dir.join(core_name))
-        } else {
-            forge_app::files::default_data_dir(core_name)
-        };
-        if let Some(dir) = dir {
-            let path = dir.join("controls.txt");
-            let loaded = std::fs::read_to_string(&path)
-                .ok()
-                .and_then(|text| defaults.clone().read(&text).ok())
-                .unwrap_or(defaults);
-            ed.core_controls = Some(loaded);
-            ed.core_controls_path = Some(path);
-        } else {
-            ed.core_controls = Some(defaults);
-        }
-        ed
+        Self::for_profile(data_dir, android, system_idx, core_name, buttons, controls_text, mode)
     }
 
-    /// The console scopes visible in the scope selector strip.
+    /// Reloads `core_controls` from `controls_text` overlaid onto console defaults without
+    /// touching disk.
+    pub fn apply_controls_text(&mut self, controls_text: Option<&str>) {
+        let ControlScope::System(sys) = self.scope;
+        let spec = spec_for_system(SYSTEMS[sys].folder);
+        let defaults = if let Some((name, buttons)) = self.profile_core {
+            Controls::new(name, buttons, spec.axes)
+        } else if let Some(core) =
+            SYSTEMS.get(sys).and_then(|s| s.cores.first()).and_then(|p| p.core().ok())
+        {
+            Controls::new(core.emulator.name, core.emulator.buttons, spec.axes)
+        } else {
+            return;
+        };
+        let loaded = controls_text
+            .filter(|t| !t.trim().is_empty())
+            .and_then(|text| defaults.clone().read(text).ok())
+            .unwrap_or(defaults);
+        self.core_controls = Some(loaded);
+        self.controls_dirty = false;
+    }
+
+    /// Serializes the active console controls into `controls.txt` format.
+    #[must_use]
+    pub fn controls_text(&self) -> Option<String> {
+        self.core_controls.as_ref().map(Controls::write)
+    }
+
+    /// Consumes and returns whether managed controls were edited since the last check.
+    pub fn take_controls_dirty(&mut self) -> bool {
+        std::mem::take(&mut self.controls_dirty)
+    }
+
+    /// The console scopes visible in the scope selector strip (real consoles only).
     pub fn visible_scopes(&self) -> Vec<ControlScope> {
-        let mut list = vec![ControlScope::Global];
+        let mut list = Vec::new();
         if self.show_all_systems || self.owned_systems.is_empty() {
             for i in 0..SYSTEMS.len() {
                 list.push(ControlScope::System(i));
@@ -1212,10 +1261,8 @@ impl ControllerEditor {
 
     /// Active [`ControllerSpec`] for the current scope.
     pub fn spec(&self) -> &'static ControllerSpec {
-        match self.scope {
-            ControlScope::Global => &SPEC_STANDARD,
-            ControlScope::System(sys) => spec_for_system(SYSTEMS[sys].folder),
-        }
+        let ControlScope::System(sys) = self.scope;
+        spec_for_system(SYSTEMS[sys].folder)
     }
 
     /// Switches scope and loads the corresponding core's `controls.txt`.
@@ -1230,9 +1277,12 @@ impl ControllerEditor {
     }
 
     fn reload_core_controls(&mut self) {
+        if self.managed_controls {
+            return;
+        }
         self.core_controls = None;
         self.core_controls_path = None;
-        let ControlScope::System(sys) = self.scope else { return };
+        let ControlScope::System(sys) = self.scope;
         let Some(player) = SYSTEMS.get(sys).and_then(|s| s.cores.first()) else { return };
         let Ok(core) = player.core() else { return };
         let spec = spec_for_system(SYSTEMS[sys].folder);
@@ -1256,6 +1306,10 @@ impl ControllerEditor {
     }
 
     fn save_core_controls(&mut self) {
+        if self.managed_controls {
+            self.controls_dirty = true;
+            return;
+        }
         if let (Some(ctrl), Some(path)) = (&self.core_controls, &self.core_controls_path)
             && let Err(e) = forge_app::files::replace(path, ctrl.write().as_bytes())
         {
@@ -1380,15 +1434,19 @@ impl ControllerEditor {
 
     /// Resets the entire active console mapping to defaults.
     pub fn reset_console_defaults(&mut self) {
-        let ControlScope::System(sys) = self.scope else {
-            self.note = Some("Reset Global Standard Pad defaults".into());
-            return;
+        let ControlScope::System(sys) = self.scope;
+        let spec = spec_for_system(SYSTEMS[sys].folder);
+        let defaults = if let Some((name, buttons)) = self.profile_core {
+            Some(Controls::new(name, buttons, spec.axes))
+        } else {
+            SYSTEMS
+                .get(sys)
+                .and_then(|s| s.cores.first())
+                .and_then(|player| player.core().ok())
+                .map(|core| Controls::new(core.emulator.name, core.emulator.buttons, spec.axes))
         };
-        let Some(player) = SYSTEMS.get(sys).and_then(|s| s.cores.first()) else { return };
-        if let Ok(core) = player.core() {
-            let spec = spec_for_system(SYSTEMS[sys].folder);
-            self.core_controls =
-                Some(Controls::new(core.emulator.name, core.emulator.buttons, spec.axes));
+        if let Some(ctrl) = defaults {
+            self.core_controls = Some(ctrl);
             self.save_core_controls();
             self.note = Some(format!("{} controls reset to defaults", SYSTEMS[sys].label));
         }
@@ -2207,6 +2265,7 @@ gate = "circle"
             0,
             "nesemu",
             &NES_BTNS,
+            None,
             ControlUiMode::Gui,
         );
         ed.start_wizard();
@@ -2215,9 +2274,11 @@ gate = "circle"
         assert_eq!(ed.capture, Some(Capture::Wizard(1)));
         ed.handle_captured_key("Escape"); // skips step 1
         assert_eq!(ed.capture, Some(Capture::Wizard(2)));
-        // Verify controls.txt was written
+        // In-game controls stay isolated in profile-managed memory (never clobbering controls.txt)
+        assert!(ed.take_controls_dirty(), "managed controls should be marked dirty after bind");
+        assert!(ed.controls_text().is_some_and(|t| !t.is_empty()));
         let saved = tmp.path().join("nesemu/controls.txt");
-        assert!(saved.exists(), "controls.txt should be written in core dir");
+        assert!(!saved.exists(), "profile-managed in-game bind must not write global controls.txt");
     }
 
     fn pad_with(sticks: [f32; 4], triggers: [f32; 2]) -> PadSnapshot {
@@ -2394,10 +2455,10 @@ gate = "circle"
         assert!(!ed.press_in_content(Button::Up, false));
         assert_eq!(ed.tuning_focus, None);
 
-        // LB/RB cycle console scopes cleanly
-        ed.press_in_content(Button::R1, false);
-        assert_eq!(ed.scope, ControlScope::Global);
+        // LB/RB cycle console scopes cleanly (real consoles only, no universal Global scope).
         ed.press_in_content(Button::R1, false);
         assert_eq!(ed.scope, ControlScope::System(0));
+        ed.press_in_content(Button::R1, false);
+        assert_eq!(ed.scope, ControlScope::System(n64_idx));
     }
 }

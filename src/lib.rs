@@ -22,6 +22,7 @@ pub mod cards;
 pub mod controllers;
 pub mod controllers_view;
 pub mod core_settings;
+pub mod core_settings_view;
 pub mod cores;
 pub mod draw;
 pub mod front;

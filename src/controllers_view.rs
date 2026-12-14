@@ -15,7 +15,6 @@ use std::time::Instant;
 use forge_app::hotkeys::HotkeyAction;
 use forge_app::shell::PadSnapshot;
 
-use crate::SYSTEMS;
 use crate::controllers::{
     Capture, ControlGroup, ControlScope, ControlUiMode, ControllerEditor, ControllerSpec,
     StickGate, StickSpec, TriggerSpec, pretty_key, pretty_pad,
@@ -69,6 +68,14 @@ pub enum CtrlHit {
     CaptureHotkeyKey(HotkeyAction),
     /// Reset all hotkeys to defaults.
     ResetHotkeys,
+    /// Toggle rumble on physical port `port_idx`.
+    PortRumble(usize),
+    /// Adjust rumble strength on physical port `port_idx`.
+    PortRumbleStrength(usize, i8),
+    /// Adjust physical port stick deadzone.
+    PortDeadzone(usize, i8),
+    /// Jump to Global Settings -> Core Settings for per-console controls and profiles.
+    OpenCoreSettings,
 }
 
 /// Cached decoded PNG / rasterized SVG images for controller diagrams.
@@ -290,7 +297,9 @@ pub fn draw_scoped(
     }
 }
 
-/// Draws the entire Controllers & Hotkeys right-hand pane inside Settings.
+/// Draws the Global Controllers & Hotkeys right-hand pane inside Settings (physical port
+/// assignment, deadzone/rumble calibration, and app-wide Hotkeys & Combos; per-console button
+/// bindings and mobile touch layouts live inside `Core Settings` profiles).
 #[allow(clippy::too_many_arguments)]
 pub fn draw(
     canvas: &mut Canvas<'_>,
@@ -302,19 +311,19 @@ pub fn draw(
     ports: &[PortConfig; 4],
     live_pads: &[PadSnapshot],
     editor: &ControllerEditor,
-    art: &mut ControllerArt,
+    _art: &mut ControllerArt,
     sidebar_focus: bool,
     hits: &mut Vec<(Rect, CtrlHit)>,
 ) {
     let c = &theme.colours;
     let mut y = area.y;
 
-    // --- Row 1: Port Tabs + Mode Switcher + Map All Buttons CTA ---
+    // --- Row 1: Physical Port Tabs + Hotkeys & Combos ---
     let tab_h = 34.0 * u;
     let mut tx = area.x;
     for t in ControllerTab::ALL {
         let lbl = match t {
-            ControllerTab::Port(i) => format!("P{}", i + 1),
+            ControllerTab::Port(i) => format!("Player {}", i + 1),
             ControllerTab::Hotkeys => "Hotkeys & Combos".into(),
         };
         let active = tab == t;
@@ -335,54 +344,20 @@ pub fn draw(
     }
 
     if matches!(tab, ControllerTab::Port(_)) {
-        // Right-aligned: Map All Buttons + Mode Toggle (GUI / Pad)
-        let mut rx = area.x + area.w;
-        let wiz_lbl = "Map All Buttons";
-        let wiz_w = text.width(wiz_lbl, 13.0 * u, Face::Bold) + 34.0 * u;
-        let wiz_r = Rect::new(rx - wiz_w, y, wiz_w, tab_h);
-        let wiz_on = matches!(editor.capture, Some(Capture::Wizard(_)));
-        canvas.rounded(wiz_r, 8.0 * u, if wiz_on { LIVE_OK } else { c.accent });
-        let wiz_fg = if wiz_on { Rgba::hex(0x0b1017) } else { c.on_accent };
-        let iw = text.draw(
+        let rst_w = 140.0 * u;
+        let rst_r = Rect::new(area.x + area.w - rst_w, y, rst_w, tab_h);
+        canvas.rounded(rst_r, 8.0 * u, c.danger.alpha(35));
+        text.draw_centred(
             canvas,
-            (wiz_r.x + 10.0 * u, wiz_r.y + wiz_r.h * 0.65),
-            ui::SPARKLE,
-            14.0 * u,
-            Face::Icons,
-            wiz_fg,
-        );
-        text.draw(
-            canvas,
-            (wiz_r.x + 10.0 * u + iw + 5.0 * u, wiz_r.y + wiz_r.h * 0.65),
-            wiz_lbl,
-            13.0 * u,
+            (rst_r.x + rst_r.w / 2.0, rst_r.y + rst_r.h * 0.65),
+            "Restore Defaults",
+            12.5 * u,
             Face::Bold,
-            wiz_fg,
+            c.danger,
         );
-        hits.push((wiz_r, CtrlHit::StartWizard));
-        rx = wiz_r.x - 8.0 * u;
-
-        for (mode, label) in [(ControlUiMode::Gamepad, "Pad"), (ControlUiMode::Gui, "GUI")] {
-            let mw = text.width(label, 12.5 * u, Face::Bold) + 20.0 * u;
-            let mr = Rect::new(rx - mw, y, mw, tab_h);
-            let on = editor.mode == mode;
-            canvas.rounded(mr, 7.0 * u, if on { c.high } else { c.panel });
-            if on {
-                canvas.outline(mr, 7.0 * u, 1.5 * u, c.accent);
-            }
-            text.draw_centred(
-                canvas,
-                (mr.x + mr.w / 2.0, mr.y + mr.h * 0.65),
-                label,
-                12.5 * u,
-                Face::Bold,
-                if on { c.text } else { c.dim },
-            );
-            hits.push((mr, CtrlHit::Mode(mode)));
-            rx = mr.x - 4.0 * u;
-        }
+        hits.push((rst_r, CtrlHit::RestoreAllGamepadDefaults));
     }
-    y += tab_h + 10.0 * u;
+    y += tab_h + 12.0 * u;
 
     // Hotkeys & Combos Tab
     if tab == ControllerTab::Hotkeys {
@@ -398,231 +373,234 @@ pub fn draw(
     let port = &ports[port_idx];
     let live_pad = live_pads.get(port_idx).or_else(|| live_pads.first());
 
-    // --- Row 2: Console Scope Strip (Global Override + Consoles With Games) ---
-    let scope_h = 30.0 * u;
-    let mut sx = area.x;
-    let pad_mode = editor.mode == ControlUiMode::Gamepad;
-    if pad_mode {
-        let lb_w = 30.0 * u;
-        let lb_r = Rect::new(sx, y + 3.0 * u, lb_w, scope_h - 6.0 * u);
-        canvas.rounded(lb_r, 5.0 * u, c.panel);
-        canvas.outline(lb_r, 5.0 * u, 1.0, c.high);
-        text.draw_centred(
-            canvas,
-            (lb_r.x + lb_w / 2.0, lb_r.y + lb_r.h * 0.68),
-            "LB",
-            11.0 * u,
-            Face::Bold,
-            c.dim,
-        );
-        sx += lb_w + 6.0 * u;
-    }
-    let scope_limit = area.x + area.w - if pad_mode { 128.0 * u } else { 92.0 * u };
-    for sc in editor.visible_scopes() {
-        let lbl = match sc {
-            ControlScope::Global => "Global Override".to_owned(),
-            ControlScope::System(s) => SYSTEMS[s].label.to_owned(),
-        };
-        let sw = text.width(&lbl, 12.5 * u, Face::Bold) + 20.0 * u;
-        if sx + sw > scope_limit {
-            break;
-        }
-        let r = Rect::new(sx, y, sw, scope_h);
-        let active = editor.scope == sc;
-        let bg = if active {
-            match sc {
-                ControlScope::Global => c.accent,
-                ControlScope::System(s) => c.system(s),
-            }
-        } else {
-            c.raised
-        };
-        canvas.rounded(r, 7.0 * u, bg);
-        let fg = if active { Rgba::hex(0xffffff) } else { c.text };
-        text.draw_centred(
-            canvas,
-            (r.x + r.w / 2.0, r.y + r.h * 0.66),
-            &lbl,
-            12.5 * u,
-            Face::Bold,
-            fg,
-        );
-        hits.push((r, CtrlHit::Scope(sc)));
-        sx += sw + 6.0 * u;
-    }
-    if pad_mode {
-        let rb_w = 30.0 * u;
-        let rb_r = Rect::new(sx, y + 3.0 * u, rb_w, scope_h - 6.0 * u);
-        canvas.rounded(rb_r, 5.0 * u, c.panel);
-        canvas.outline(rb_r, 5.0 * u, 1.0, c.high);
-        text.draw_centred(
-            canvas,
-            (rb_r.x + rb_w / 2.0, rb_r.y + rb_r.h * 0.68),
-            "RB",
-            11.0 * u,
-            Face::Bold,
-            c.dim,
-        );
-    }
-    if !editor.owned_systems.is_empty() && editor.owned_systems.len() < SYSTEMS.len() {
-        let all_lbl = if editor.show_all_systems { "Owned" } else { "+ All" };
-        let aw = text.width(all_lbl, 12.0 * u, Face::Bold) + 16.0 * u;
-        let ar = Rect::new(area.x + area.w - aw, y, aw, scope_h);
-        canvas.rounded(ar, 7.0 * u, c.panel);
-        canvas.outline(ar, 7.0 * u, 1.0, c.high);
-        text.draw_centred(
-            canvas,
-            (ar.x + ar.w / 2.0, ar.y + ar.h * 0.66),
-            all_lbl,
-            12.0 * u,
-            Face::Bold,
-            c.dim,
-        );
-        hits.push((ar, CtrlHit::ToggleAllSystems));
-    }
-    y += scope_h + 8.0 * u;
+    // Live hardware status banner
+    let status_h = 46.0 * u;
+    let status_r = Rect::new(area.x, y, area.w, status_h);
+    canvas.rounded(status_r, 10.0 * u, c.panel);
+    let hw_txt = match live_pad {
+        Some(p) => format!("Detected gamepad on port {}: {}", port_idx + 1, p.name),
+        None => format!("No physical gamepad detected on port {} (keyboard ready)", port_idx + 1),
+    };
+    let hw_col = if live_pad.is_some() { LIVE_OK } else { c.dim };
+    text.draw(
+        canvas,
+        (status_r.x + 14.0 * u, status_r.y + status_r.h * 0.62),
+        &text.fit(&hw_txt, 13.5 * u, Face::Bold, status_r.w - 28.0 * u),
+        13.5 * u,
+        Face::Bold,
+        hw_col,
+    );
+    y += status_h + 12.0 * u;
 
-    // --- Row 3: Compact Port Control Bar (Connected, Input Device, Reset) ---
-    let bar_h = 34.0 * u;
-    let bar = Rect::new(area.x, y, area.w, bar_h);
-    canvas.rounded(bar, 8.0 * u, c.panel);
-    let mut bx = bar.x + 10.0 * u;
-    let by = bar.y + bar.h * 0.65;
+    // Physical port settings rows
+    let row_h = 46.0 * u;
+    let row_gap = 8.0 * u;
 
-    // Connected pill
+    // 1. Port Connected
+    let r1 = Rect::new(area.x, y, area.w, row_h);
+    canvas.rounded(r1, 10.0 * u, c.panel);
+    text.draw(
+        canvas,
+        (r1.x + 14.0 * u, r1.y + r1.h * 0.62),
+        "Port Enabled",
+        14.0 * u,
+        Face::Bold,
+        c.text,
+    );
     let conn_lbl = if port.connected { "Connected" } else { "Disconnected" };
-    let cw = text.width(conn_lbl, 12.5 * u, Face::Bold) + 22.0 * u;
-    let cr = Rect::new(bx, bar.y + 4.0 * u, cw, bar.h - 8.0 * u);
-    canvas.rounded(cr, 6.0 * u, if port.connected { LIVE_OK.alpha(55) } else { c.raised });
+    let conn_w = 128.0 * u;
+    let conn_r =
+        Rect::new(r1.x + r1.w - conn_w - 10.0 * u, r1.y + 7.0 * u, conn_w, row_h - 14.0 * u);
+    canvas.rounded(conn_r, 7.0 * u, if port.connected { LIVE_OK.alpha(55) } else { c.raised });
     text.draw_centred(
         canvas,
-        (cr.x + cr.w / 2.0, by),
+        (conn_r.x + conn_r.w * 0.5, conn_r.y + conn_r.h * 0.67),
         conn_lbl,
-        12.5 * u,
+        13.0 * u,
         Face::Bold,
         if port.connected { LIVE_OK } else { c.dim },
     );
-    hits.push((cr, CtrlHit::PortConnected(port_idx)));
-    bx += cw + 12.0 * u;
+    hits.push((r1, CtrlHit::PortConnected(port_idx)));
+    y += row_h + row_gap;
 
-    // Device selector
-    let dev_lbl = format!("Device: {}", port.device);
-    let dev_fit = text.fit(&dev_lbl, 12.5 * u, Face::Regular, 210.0 * u);
-    let dw = text.width(&dev_fit, 12.5 * u, Face::Regular) + 20.0 * u;
-    let dr = Rect::new(bx, bar.y + 4.0 * u, dw, bar.h - 8.0 * u);
-    canvas.rounded(dr, 6.0 * u, c.raised);
-    text.draw_centred(canvas, (dr.x + dr.w / 2.0, by), &dev_fit, 12.5 * u, Face::Regular, c.text);
-    hits.push((dr, CtrlHit::PortDevice(port_idx, 1)));
-    bx += dw + 12.0 * u;
-
-    // Live hardware status + gamepad nav lock badge
-    let hw_txt = match (live_pad, editor.mode) {
-        (Some(p), ControlUiMode::Gui) => format!("Live: {}  |  Gamepad locked for testing", p.name),
-        (Some(p), ControlUiMode::Gamepad) => format!("Live: {}", p.name),
-        (None, ControlUiMode::Gui) => "Gamepad nav locked here so buttons test live".into(),
-        (None, ControlUiMode::Gamepad) => "No gamepad detected (keyboard active)".into(),
-    };
-    let hw_max = (bar.x + bar.w - 110.0 * u - bx).max(40.0 * u);
-    let hw_fit = text.fit(&hw_txt, 12.0 * u, Face::Regular, hw_max);
-    let hw_col = if live_pad.is_some() { LIVE_OK } else { c.dim };
-    text.draw(canvas, (bx, by), &hw_fit, 12.0 * u, Face::Regular, hw_col);
-
-    // Single Restore Controls to Defaults button on far right (opens confirmation dialog)
-    let all_w = 136.0 * u;
-    let all_r = Rect::new(bar.x + bar.w - all_w - 6.0 * u, bar.y + 4.0 * u, all_w, bar.h - 8.0 * u);
-    canvas.rounded(all_r, 6.0 * u, c.danger.alpha(35));
+    // 2. Physical Device
+    let r2 = Rect::new(area.x, y, area.w, row_h);
+    canvas.rounded(r2, 10.0 * u, c.panel);
+    text.draw(
+        canvas,
+        (r2.x + 14.0 * u, r2.y + r2.h * 0.62),
+        "Input Device",
+        14.0 * u,
+        Face::Bold,
+        c.text,
+    );
+    let dev_fit = text.fit(&port.device, 13.0 * u, Face::Bold, (area.w * 0.45).max(120.0 * u));
+    let dev_w = (text.width(&dev_fit, 13.0 * u, Face::Bold) + 28.0 * u).max(120.0 * u);
+    let dev_r = Rect::new(r2.x + r2.w - dev_w - 10.0 * u, r2.y + 7.0 * u, dev_w, row_h - 14.0 * u);
+    canvas.rounded(dev_r, 7.0 * u, c.raised);
     text.draw_centred(
         canvas,
-        (all_r.x + all_r.w / 2.0, by),
-        "Restore Defaults",
-        12.0 * u,
+        (dev_r.x + dev_r.w * 0.5, dev_r.y + dev_r.h * 0.67),
+        &dev_fit,
+        13.0 * u,
         Face::Bold,
-        c.danger,
+        c.text,
     );
-    hits.push((all_r, CtrlHit::RestoreAllGamepadDefaults));
-    y += bar_h + 8.0 * u;
+    hits.push((r2, CtrlHit::PortDevice(port_idx, 1)));
+    y += row_h + row_gap;
 
-    // --- Capture / Status Banner ---
-    let now = Instant::now();
-    let analog_prog = editor.analog.progress(now);
-    let wait_center = editor.analog.waiting_for_center();
-    if let Some(note) = &editor.note {
-        let nh = 30.0 * u;
-        let nr = Rect::new(area.x, y, area.w, nh);
-        let capturing = editor.capture.is_some();
-        let (bg, border, txt_col, banner_txt) = if capturing && let Some(prog) = analog_prog {
-            let pct = (prog.progress * 100.0).round() as u8;
-            let msg =
-                format!("Holding {}... ({pct}%) - keep steady to lock", pretty_pad(prog.token));
-            (c.accent.alpha(30), NEON_PRESS, c.text, msg)
-        } else if capturing && let Some(stick_name) = wait_center {
-            let msg = format!("Release {stick_name} to center...  |  {note}");
-            (LIVE_WARN.alpha(40), LIVE_WARN, LIVE_WARN, msg)
-        } else if capturing {
-            (c.accent.alpha(42), c.accent, c.accent, note.clone())
-        } else {
-            (c.raised, c.raised, c.text, note.clone())
-        };
-        canvas.rounded(nr, 7.0 * u, bg);
-        if capturing && let Some(prog) = analog_prog {
-            let max_w = (nr.w - 84.0 * u).max(1.0);
-            let fill_w = (max_w * prog.progress).max(6.0 * u);
-            canvas.rounded(Rect::new(nr.x, nr.y, fill_w, nr.h), 7.0 * u, NEON_PRESS.alpha(95));
-        }
-        if capturing {
-            canvas.outline(nr, 7.0 * u, 1.5 * u, border);
-        }
-        let fit = text.fit(
-            &banner_txt,
-            13.0 * u,
-            Face::Bold,
-            nr.w - (if capturing { 96.0 } else { 20.0 }) * u,
-        );
-        text.draw(
-            canvas,
-            (nr.x + 12.0 * u, nr.y + nr.h * 0.67),
-            &fit,
-            13.0 * u,
-            Face::Bold,
-            txt_col,
-        );
-        if capturing {
-            let cancel = Rect::new(nr.x + nr.w - 76.0 * u, nr.y + 4.0 * u, 68.0 * u, nh - 8.0 * u);
-            canvas.rounded(cancel, 5.0 * u, c.panel);
-            text.draw_centred(
-                canvas,
-                (cancel.x + cancel.w / 2.0, cancel.y + cancel.h * 0.68),
-                "Cancel",
-                12.0 * u,
-                Face::Bold,
-                c.text,
-            );
-            hits.push((cancel, CtrlHit::CancelCapture));
-        }
-        y += nh + 8.0 * u;
-    }
+    // 3. Stick Deadzone
+    let r3 = Rect::new(area.x, y, area.w, row_h);
+    canvas.rounded(r3, 10.0 * u, c.panel);
+    text.draw(
+        canvas,
+        (r3.x + 14.0 * u, r3.y + r3.h * 0.62),
+        "Analog Stick Deadzone",
+        14.0 * u,
+        Face::Bold,
+        c.text,
+    );
+    let btn_s = 32.0 * u;
+    let plus_r = Rect::new(r3.x + r3.w - btn_s - 10.0 * u, r3.y + 7.0 * u, btn_s, btn_s);
+    let val_w = 56.0 * u;
+    let minus_r = Rect::new(plus_r.x - val_w - btn_s, r3.y + 7.0 * u, btn_s, btn_s);
+    canvas.rounded(minus_r, 7.0 * u, c.raised);
+    text.draw_centred(
+        canvas,
+        (minus_r.x + btn_s * 0.5, minus_r.y + btn_s * 0.68),
+        "-",
+        15.0 * u,
+        Face::Bold,
+        c.text,
+    );
+    hits.push((minus_r, CtrlHit::PortDeadzone(port_idx, -5)));
+    text.draw_centred(
+        canvas,
+        (minus_r.x + btn_s + val_w * 0.5, r3.y + r3.h * 0.62),
+        &format!("{}%", port.deadzone),
+        13.5 * u,
+        Face::Bold,
+        c.accent,
+    );
+    canvas.rounded(plus_r, 7.0 * u, c.raised);
+    text.draw_centred(
+        canvas,
+        (plus_r.x + btn_s * 0.5, plus_r.y + btn_s * 0.68),
+        "+",
+        15.0 * u,
+        Face::Bold,
+        c.text,
+    );
+    hits.push((plus_r, CtrlHit::PortDeadzone(port_idx, 5)));
+    y += row_h + row_gap;
 
-    let body = Rect::new(area.x, y, area.w, (area.y + area.h - y).max(160.0 * u));
-    match editor.mode {
-        ControlUiMode::Gui => {
-            draw_gui_mode(canvas, text, theme, u, body, port, live_pad, editor, art, hits);
-        }
-        ControlUiMode::Gamepad => {
-            draw_gamepad_mode(
-                canvas,
-                text,
-                theme,
-                u,
-                body,
-                port,
-                live_pad,
-                editor,
-                art,
-                sidebar_focus,
-                hits,
-            );
-        }
-    }
+    // 4. Rumble Toggle
+    let r4 = Rect::new(area.x, y, area.w, row_h);
+    canvas.rounded(r4, 10.0 * u, c.panel);
+    text.draw(
+        canvas,
+        (r4.x + 14.0 * u, r4.y + r4.h * 0.62),
+        "Controller Rumble",
+        14.0 * u,
+        Face::Bold,
+        c.text,
+    );
+    let rum_w = 96.0 * u;
+    let rum_r = Rect::new(r4.x + r4.w - rum_w - 10.0 * u, r4.y + 7.0 * u, rum_w, row_h - 14.0 * u);
+    canvas.rounded(rum_r, 7.0 * u, if port.rumble { c.accent } else { c.raised });
+    text.draw_centred(
+        canvas,
+        (rum_r.x + rum_r.w * 0.5, rum_r.y + rum_r.h * 0.67),
+        if port.rumble { "On" } else { "Off" },
+        13.0 * u,
+        Face::Bold,
+        if port.rumble { c.on_accent } else { c.dim },
+    );
+    hits.push((r4, CtrlHit::PortRumble(port_idx)));
+    y += row_h + row_gap;
+
+    // 5. Rumble Strength
+    let r5 = Rect::new(area.x, y, area.w, row_h);
+    canvas.rounded(r5, 10.0 * u, c.panel);
+    text.draw(
+        canvas,
+        (r5.x + 14.0 * u, r5.y + r5.h * 0.62),
+        "Rumble Intensity",
+        14.0 * u,
+        Face::Bold,
+        c.text,
+    );
+    let rp = Rect::new(r5.x + r5.w - btn_s - 10.0 * u, r5.y + 7.0 * u, btn_s, btn_s);
+    let rm = Rect::new(rp.x - val_w - btn_s, r5.y + 7.0 * u, btn_s, btn_s);
+    canvas.rounded(rm, 7.0 * u, c.raised);
+    text.draw_centred(
+        canvas,
+        (rm.x + btn_s * 0.5, rm.y + btn_s * 0.68),
+        "-",
+        15.0 * u,
+        Face::Bold,
+        c.text,
+    );
+    hits.push((rm, CtrlHit::PortRumbleStrength(port_idx, -10)));
+    text.draw_centred(
+        canvas,
+        (rm.x + btn_s + val_w * 0.5, r5.y + r5.h * 0.62),
+        &format!("{}%", port.rumble_strength),
+        13.5 * u,
+        Face::Bold,
+        c.accent,
+    );
+    canvas.rounded(rp, 7.0 * u, c.raised);
+    text.draw_centred(
+        canvas,
+        (rp.x + btn_s * 0.5, rp.y + btn_s * 0.68),
+        "+",
+        15.0 * u,
+        Face::Bold,
+        c.text,
+    );
+    hits.push((rp, CtrlHit::PortRumbleStrength(port_idx, 10)));
+    y += row_h + 18.0 * u;
+
+    // Callout card directing per-console button mappings & touch layouts to Core Settings
+    let card_h = 84.0 * u;
+    let card = Rect::new(area.x, y, area.w, card_h);
+    canvas.rounded(card, 12.0 * u, c.panel);
+    canvas.outline(card, 12.0 * u, 1.0 * u, c.accent.alpha(100));
+    let btn_w = 172.0 * u;
+    let btn_h = 36.0 * u;
+    let btn_r = Rect::new(
+        card.x + card.w - btn_w - 14.0 * u,
+        card.y + (card.h - btn_h) * 0.5,
+        btn_w,
+        btn_h,
+    );
+    let text_w = (btn_r.x - card.x - 24.0 * u).max(120.0 * u);
+    text.draw(
+        canvas,
+        (card.x + 14.0 * u, card.y + 30.0 * u),
+        "Console Button Mappings & Profiles",
+        14.5 * u,
+        Face::Bold,
+        c.text,
+    );
+    let sub = text.fit(
+        "Per-console bindings and mobile touch layouts live inside Core Settings profiles.",
+        12.5 * u,
+        Face::Regular,
+        text_w,
+    );
+    text.draw(canvas, (card.x + 14.0 * u, card.y + 54.0 * u), &sub, 12.5 * u, Face::Regular, c.dim);
+    canvas.rounded(btn_r, 8.0 * u, c.accent);
+    text.draw_centred(
+        canvas,
+        (btn_r.x + btn_r.w * 0.5, btn_r.y + btn_r.h * 0.65),
+        "Open Core Settings",
+        13.0 * u,
+        Face::Bold,
+        c.on_accent,
+    );
+    hits.push((btn_r, CtrlHit::OpenCoreSettings));
 }
 
 /// Desktop GUI Mode: huge clickable controller rendering + live stick/trigger gauges.

@@ -553,7 +553,9 @@ impl View for Front {
                 Effect::None
             }
             Hit::TouchSystem(sys_idx) => {
-                setup.set_touch_system(sys_idx);
+                if setup.category != Category::CoreSettings {
+                    setup.set_touch_system(sys_idx);
+                }
                 Effect::None
             }
             Hit::TouchMode(mode) => {
@@ -585,7 +587,11 @@ impl View for Front {
                 Effect::None
             }
             Hit::TouchReset => {
-                setup.reset_touch_orientation();
+                if setup.category == Category::CoreSettings {
+                    setup.reset_profile_touch_layout();
+                } else {
+                    setup.reset_touch_orientation();
+                }
                 Effect::None
             }
             Hit::TouchFullscreen(on) => {
@@ -692,6 +698,7 @@ impl View for Front {
                 .and_then(|s| s.emulator_id())
                 .map_or(Effect::None, |id| Effect::SwitchCoreChannel(id.to_owned())),
             Hit::CheckCoreUpdates => Effect::CheckCoreUpdates,
+            Hit::CoreSettings(cs) => setup.apply_core_settings_hit(cs),
             Hit::FilePendingReport(idx) => Effect::FilePendingReport(idx),
             Hit::OpenUrl(url) => Effect::OpenUrl(url.to_owned()),
             Hit::RestartApp => Effect::RestartApp,

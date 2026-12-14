@@ -1035,6 +1035,30 @@ impl Home {
                 .or_else(|| (!fallback_tags.is_empty()).then_some(fallback_tags));
             (Some(slug), Some(play.name.clone()), rel)
         };
+        let game_key =
+            title_id.as_deref().filter(|id| !id.is_empty()).map(str::to_owned).unwrap_or_else(
+                || crate::report::slugify_title(game_name.as_deref().unwrap_or(&play.name)),
+            );
+        let core_dir = crate::core_settings::core_data_dir(
+            &self.frontend_data,
+            self.data.is_some(),
+            core.emulator.name,
+        );
+        let profile_store =
+            crate::core_settings::CoreProfileStore::load(&self.frontend_data, core.emulator.name);
+        let resolved_profile = profile_store.resolve_for_game(&game_key);
+        let launch_settings = crate::core_settings::resolve_launch_settings(
+            core.emulator,
+            Some(&core_dir),
+            &resolved_profile,
+        );
+        let launch_controls =
+            crate::core_settings::resolve_launch_controls(&resolved_profile, Some(&core_dir));
+        let launch_touch = crate::core_settings::resolve_launch_touch(
+            &resolved_profile,
+            &self.frontend_data,
+            sys_folder,
+        );
         self.in_game.set_context(crate::game_menu::MenuContext {
             system_idx: Some(play.system),
             frontend_data: self.frontend_data.clone(),
@@ -1044,7 +1068,14 @@ impl Home {
             release,
             started_at: Some(std::time::Instant::now()),
         });
-        self.game = Some(Game::new(core, args).with_ports(self.ports.clone()));
+        self.game = Some(
+            Game::new(core, args)
+                .with_ports(self.ports.clone())
+                .with_settings(launch_settings)
+                .with_controls_text(launch_controls)
+                .with_touch_layout(Some(launch_touch))
+                .with_managed_settings(true),
+        );
         self.play = Some(play);
         Flow::Stay
     }

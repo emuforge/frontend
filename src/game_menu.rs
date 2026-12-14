@@ -84,9 +84,9 @@ pub enum Ask {
     Quit,
     /// Delete a save state slot.
     DeleteSlot(usize),
-    /// Restore all core and app settings back to defaults.
+    /// Restore all game overrides back to the core's Default profile.
     RestoreAllSettings,
-    /// Restore controller bindings for this console back to defaults.
+    /// Restore this game's controller bindings back to the active profile/Default.
     RestoreControls,
     /// Save compatibility/bug report for later vs file now on GitHub.
     ReportAction(ReportKind, CompatStage),
@@ -99,8 +99,10 @@ impl Ask {
             Self::HardReset => "Power cycle the console?".into(),
             Self::Quit => "Quit the game?".into(),
             Self::DeleteSlot(slot) => format!("Delete save state in Slot {slot}?"),
-            Self::RestoreAllSettings => "Restore all settings to defaults?".into(),
-            Self::RestoreControls => "Restore controller bindings to defaults?".into(),
+            Self::RestoreAllSettings => "Reset this game to the core's Default profile?".into(),
+            Self::RestoreControls => {
+                "Reset this game's controller bindings to profile defaults?".into()
+            }
             Self::ReportAction(ReportKind::Compatibility, stage) => {
                 format!("Update compatibility to {}?", stage.label())
             }
@@ -130,6 +132,8 @@ pub enum Does {
     Ask(Ask),
     /// A setting, by its place in the session's list: choosing it goes to its next value.
     Setting(usize),
+    /// Cycle the active core profile for this game (`Default` or any named profile).
+    CycleProfile(isize),
     /// Take a screenshot right now.
     Screenshot,
     /// Create a named SRM backup snapshot.
@@ -331,8 +335,16 @@ pub struct InGame {
     /// Current compatibility status fetched asynchronously from the hub API.
     current_compat: Option<CompatStage>,
     compat_rx: Option<mpsc::Receiver<CompatStage>>,
-    /// Set when analog capture saves `controls.txt` during `pads()` so controls reload cleanly.
+    /// Set when analog capture completes during `pads()` so controls sync cleanly.
     needs_reload_controls: bool,
+    /// Set when touch drag finishes so the next turn pushes the updated layout live to `game`.
+    needs_sync_touch: bool,
+    /// Cached active emulator id for drag-end touch persistence when `&mut dyn Control` is absent.
+    active_emulator: String,
+    /// Cached canonical game id for drag-end touch persistence.
+    active_game_id: String,
+    /// Cached display game title for drag-end touch persistence.
+    active_game_title: String,
     /// Setting names changed during this session that require a restart to apply.
     pending_reset: Vec<String>,
     /// Cached live shortcut combos read from `hotkeys.txt` when the pause menu opens.
@@ -418,6 +430,10 @@ impl InGame {
             current_compat: None,
             compat_rx: None,
             needs_reload_controls: false,
+            needs_sync_touch: false,
+            active_emulator: String::new(),
+            active_game_id: String::new(),
+            active_game_title: String::new(),
             pending_reset: Vec::new(),
             shortcuts: Vec::new(),
         }
@@ -450,19 +466,159 @@ impl InGame {
         pages
     }
 
+    fn load_store(&self, game: &dyn Control) -> core_settings::CoreProfileStore {
+        core_settings::CoreProfileStore::load(
+            &self.ctx.frontend_data,
+            game.session().emulator().name,
+        )
+    }
+
     fn ensure_touch_layout(&mut self, game: &dyn Control) {
-        let sys = canonical_system(game.session().emulator().name);
+        let emu = game.session().emulator().name;
+        let sys = canonical_system(emu);
+        self.active_emulator = emu.to_owned();
+        self.active_game_id = self.game_id_key(game);
+        self.active_game_title = self.clean_game_title(game);
         if self.touch_layout.as_ref().is_none_or(|l| l.system != sys) {
-            self.touch_layout = Some(TouchLayout::read(&self.ctx.frontend_data, sys));
+            let store = self.load_store(game);
+            let resolved = store.resolve_for_game(&self.active_game_id);
+            self.touch_layout =
+                Some(core_settings::resolve_launch_touch(&resolved, &self.ctx.frontend_data, sys));
         }
     }
 
     fn save_touch_layout(&mut self) {
         if let Some(layout) = &self.touch_layout
             && !self.ctx.frontend_data.as_os_str().is_empty()
-            && let Err(e) = layout.write(&self.ctx.frontend_data)
+            && !self.active_emulator.is_empty()
+            && !self.active_game_id.is_empty()
         {
-            self.said = format!("Could not save touch layout: {e}");
+            let mut store = core_settings::CoreProfileStore::load(
+                &self.ctx.frontend_data,
+                &self.active_emulator,
+            );
+            store.set_game_touch_override(
+                &self.active_game_id,
+                &self.active_game_title,
+                Some(layout.to_text()),
+            );
+            if let Err(e) = store.save(&self.ctx.frontend_data, &self.active_emulator) {
+                self.said = format!("Could not save touch layout: {e}");
+            }
+            self.needs_sync_touch = true;
+        }
+    }
+
+    fn save_touch_layout_live(&mut self, game: &mut dyn Control) {
+        self.active_emulator = game.session().emulator().name.to_owned();
+        self.active_game_id = self.game_id_key(game);
+        self.active_game_title = self.clean_game_title(game);
+        self.save_touch_layout();
+        if let Some(layout) = self.touch_layout.clone() {
+            game.set_touch_layout(Some(layout));
+            self.needs_sync_touch = false;
+        }
+    }
+
+    fn flush_pending_sync(&mut self, game: &mut dyn Control) {
+        if self.needs_reload_controls {
+            self.needs_reload_controls = false;
+            self.sync_in_game_controls(game);
+        }
+        if self.needs_sync_touch {
+            self.needs_sync_touch = false;
+            if let Some(layout) = self.touch_layout.clone() {
+                game.set_touch_layout(Some(layout));
+            }
+        }
+    }
+
+    fn sync_in_game_controls(&mut self, game: &mut dyn Control) {
+        let Some(text) = self.ctrl_editor.as_ref().and_then(ControllerEditor::controls_text) else {
+            return;
+        };
+        if let Some(ed) = &mut self.ctrl_editor {
+            let _ = ed.take_controls_dirty();
+        }
+        let emu = game.session().emulator().name;
+        let key = self.game_id_key(game);
+        let title = self.clean_game_title(game);
+        let mut store = self.load_store(game);
+        store.set_game_controls_override(&key, &title, Some(text.clone()));
+        let _ = store.save(&self.ctx.frontend_data, emu);
+        game.set_controls_text(&text);
+    }
+
+    fn apply_resolved_profile(
+        &mut self,
+        game: &mut dyn Control,
+        resolved: &core_settings::ProfileData,
+    ) {
+        let live_settings = game.session().settings();
+        let mut needs_restart = false;
+        for s in &live_settings {
+            let target_val = resolved
+                .settings
+                .get(s.name)
+                .and_then(|raw| core_settings::parse_setting_now_value(s.values, raw))
+                .unwrap_or(s.default);
+            if target_val != s.value {
+                game.set(s.index, target_val);
+                if s.at_reset {
+                    needs_restart = true;
+                    if !self.pending_reset.iter().any(|n| n == s.name) {
+                        self.pending_reset.push(s.name.to_owned());
+                    }
+                }
+            }
+        }
+        let core_dir = self.core_data_dir(game);
+        let ctrl_text = core_settings::resolve_launch_controls(resolved, Some(&core_dir));
+        game.set_controls_text(ctrl_text.as_deref().unwrap_or(""));
+        if let Some(ed) = &mut self.ctrl_editor {
+            ed.apply_controls_text(ctrl_text.as_deref());
+        }
+        let sys = canonical_system(game.session().emulator().name);
+        let layout = core_settings::resolve_launch_touch(resolved, &self.ctx.frontend_data, sys);
+        game.set_touch_layout(Some(layout.clone()));
+        self.touch_layout = Some(layout);
+        if needs_restart {
+            self.said = "Profile applied (restart game for at-reset settings)".into();
+        }
+    }
+
+    fn cycle_game_profile(&mut self, game: &mut dyn Control, by: isize) {
+        let emu = game.session().emulator().name;
+        let key = self.game_id_key(game);
+        let title = self.clean_game_title(game);
+        let mut store = self.load_store(game);
+        let mut choices: Vec<Option<String>> = vec![None];
+        for name in store.profile_names() {
+            choices.push(Some(name));
+        }
+        let was_custom = store.is_game_custom(&key);
+        let cur_named = store.games.get(&key).and_then(|e| e.profile.clone());
+        let next: Option<String> = if choices.len() == 1 {
+            if !was_custom {
+                self.said =
+                    "Only Default profile exists; create named profiles in Main Settings -> Core Settings"
+                        .into();
+                return;
+            }
+            None
+        } else if was_custom {
+            if by > 0 { choices[1].clone() } else { None }
+        } else {
+            let idx = choices.iter().position(|c| *c == cur_named).unwrap_or(0) as isize;
+            choices[(idx + by).rem_euclid(choices.len() as isize) as usize].clone()
+        };
+        store.assign_game_profile(&key, &title, next.as_deref());
+        let _ = store.save(&self.ctx.frontend_data, emu);
+        let resolved = store.resolve_for_game(&key);
+        self.apply_resolved_profile(game, &resolved);
+        let label = next.as_deref().unwrap_or(core_settings::DEFAULT_PROFILE);
+        if self.said.is_empty() || !self.said.contains("restart") {
+            self.said = format!("Switched this game to profile: {label}");
         }
     }
 
@@ -544,16 +700,22 @@ impl InGame {
             InputSource::Gamepad => ControlUiMode::Gamepad,
             InputSource::MouseKeyboard => ControlUiMode::Gui,
         };
+        let store = self.load_store(game);
+        let key = self.game_id_key(game);
+        let resolved = store.resolve_for_game(&key);
+        let core_dir = self.core_data_dir(game);
+        let ctrl_text = core_settings::resolve_launch_controls(&resolved, Some(&core_dir));
         let mut ed = ControllerEditor::for_in_game(
             self.ctx.frontend_data.clone(),
             self.ctx.android,
             sys_idx,
             emu.name,
             emu.buttons,
+            ctrl_text.as_deref(),
             mode,
         );
         ed.note = Some(format!(
-            "Click or press A on any {} button to remap. Changes apply immediately.",
+            "Game-only {} bindings (switches this game to Custom). Edit core defaults in Main Settings -> Core Settings.",
             crate::SYSTEMS[sys_idx].label
         ));
         self.ctrl_editor = Some(ed);
@@ -592,23 +754,31 @@ impl InGame {
                 let used_slots =
                     game.session().slots().iter().filter(|s| s.saved.is_some()).count();
                 let slot_badge = format!("{used_slots} / {SLOTS} used");
+                let store = self.load_store(game);
+                let key = self.game_id_key(game);
+                let prof_label = store.game_profile_label(&key);
+                let prof_detail = if store.is_game_custom(&key) {
+                    "Isolated custom settings for this game. Click to switch profile; manage all profiles in Main Settings -> Core Settings."
+                } else {
+                    "Any setting or control change here applies only to this game (switching it to Custom). Edit core-wide profiles in Main Settings -> Core Settings."
+                };
                 if self.is_mobile_landscape() {
                     // Landscape Quick Menu: settings categories & Report are in the left sidebar,
                     // so keep the right pane strictly focused on quick actions in exact visual order.
                     return vec![
                         Row::new("Resume", Does::Resume).detail("Return to the game"),
+                        Row::new("Game Profile", Does::CycleProfile(1))
+                            .value(prof_label)
+                            .detail(prof_detail),
                         Row::new("Save States", Does::Open(Page::SaveStates))
                             .value(slot_badge)
                             .detail("Save your place or load a saved slot"),
                         Row::new("Take Screenshot", Does::Screenshot)
                             .detail("Save a PNG image of the current screen"),
                         Row::new("Controls", Does::Open(Page::Controls))
-                            .detail("Touch controls and gamepad bindings"),
-                        Row::new(
-                            "Restore Settings to Defaults",
-                            Does::Ask(Ask::RestoreAllSettings),
-                        )
-                        .detail("Reset all emulator and video settings back to defaults"),
+                            .detail("Touch controls and gamepad bindings (game-only)"),
+                        Row::new("Reset Game to Core Default", Does::Ask(Ask::RestoreAllSettings))
+                            .detail("Clear this game's custom overrides back to core Default"),
                         Row::new("Soft Reset", Does::Ask(Ask::SoftReset))
                             .detail("Restart the game as if pressing Reset on the console"),
                         Row::new("Power Cycle", Does::Ask(Ask::HardReset))
@@ -627,11 +797,14 @@ impl InGame {
                             .value(slot_badge)
                             .detail("Save your place or load a saved slot"),
                         Row::new("Controls", Does::Open(Page::Controls))
-                            .detail("Touch controls and gamepad bindings"),
+                            .detail("Touch controls and gamepad bindings (game-only)"),
                         Row::new("Game Saves", Does::Open(Page::GameSaves))
                             .detail("Back up, restore, import, or export in-game save files"),
                         Row::new("Take Screenshot", Does::Screenshot)
                             .detail("Save a PNG image of the current screen"),
+                        Row::new("Game Profile", Does::CycleProfile(1))
+                            .value(prof_label)
+                            .detail(prof_detail),
                     ];
                     let cats = core_settings::present_categories(emu_name, &settings);
                     for cat in cats {
@@ -647,11 +820,8 @@ impl InGame {
                             .detail("Report how this game runs or file a bug on GitHub"),
                     );
                     rows.push(
-                        Row::new(
-                            "Restore Settings to Defaults",
-                            Does::Ask(Ask::RestoreAllSettings),
-                        )
-                        .detail("Reset all emulator and video settings back to defaults"),
+                        Row::new("Reset Game to Core Default", Does::Ask(Ask::RestoreAllSettings))
+                            .detail("Clear this game's custom overrides back to core Default"),
                     );
                     rows.push(
                         Row::new("Soft Reset", Does::Ask(Ask::SoftReset))
@@ -669,13 +839,16 @@ impl InGame {
                 }
                 let mut rows = vec![
                     Row::new("Resume", Does::Resume).detail("Return to the game"),
+                    Row::new("Game Profile", Does::CycleProfile(1))
+                        .value(prof_label)
+                        .detail(prof_detail),
                     Row::new("Save States", Does::Open(Page::SaveStates))
                         .value(slot_badge)
                         .detail("Save your place or load a saved slot"),
                     Row::new("Game Saves", Does::Open(Page::GameSaves))
                         .detail("Back up, restore, import, or export in-game save files"),
                     Row::new("Controls", Does::Open(Page::Controls))
-                        .detail("Change controller and keyboard button bindings"),
+                        .detail("Game-only controller and keyboard button bindings"),
                 ];
                 let cats = core_settings::present_categories(emu_name, &settings);
                 for cat in cats {
@@ -695,8 +868,8 @@ impl InGame {
                         .detail("Report how this game runs or file a bug on GitHub"),
                 );
                 rows.push(
-                    Row::new("Restore Settings to Defaults", Does::Ask(Ask::RestoreAllSettings))
-                        .detail("Reset all emulator and video settings back to defaults"),
+                    Row::new("Reset Game to Core Default", Does::Ask(Ask::RestoreAllSettings))
+                        .detail("Clear this game's custom overrides back to core Default"),
                 );
                 rows.push(
                     Row::new("Soft Reset", Does::Ask(Ask::SoftReset))
@@ -713,10 +886,15 @@ impl InGame {
                 rows
             }
             Page::Settings(cat) => {
-                let dir = self.core_data_dir(game);
+                let store = self.load_store(game);
                 let key = self.game_id_key(game);
-                let overrides = core_settings::read_game_overrides(&dir, &key);
+                let prof_label = store.game_profile_label(&key);
                 let mut rows: Vec<Row> = Vec::new();
+                rows.push(
+                    Row::new("Game Profile (this game only)", Does::CycleProfile(1))
+                        .value(prof_label)
+                        .detail("Changes below isolate to this game (Custom). Manage core-wide settings in Main Settings -> Core Settings."),
+                );
                 if !self.pending_reset.is_empty() {
                     rows.push(
                         Row::new("Restart Game to Apply Settings", Does::ApplyRestart)
@@ -730,7 +908,7 @@ impl InGame {
                 rows.extend(
                     core_settings::in_category(emu_name, &settings, cat)
                         .into_iter()
-                        .map(|s| setting_row(s, overrides.contains_key(s.name))),
+                        .map(|s| setting_row(s, store.is_game_setting_overridden(&key, s.name))),
                 );
                 rows
             }
@@ -906,7 +1084,8 @@ impl InGame {
         MenuFlow::Stay
     }
 
-    /// Changes a setting by one step, recording it if it requires a game restart.
+    /// Changes a setting by one step strictly for this game (switching its profile to `"Custom"`
+    /// without altering the core's Default or named profiles), recording it if it requires restart.
     fn step(&mut self, game: &mut dyn Control, index: usize, up: bool, wrap: bool) {
         let settings = game.session().settings();
         let Some(setting) = settings.iter().find(|s| s.index == index) else { return };
@@ -914,7 +1093,14 @@ impl InGame {
         if value != setting.value || matches!(setting.values, Values::Toggle) {
             let name = setting.name.to_owned();
             let at_reset = setting.at_reset;
+            let persisted = core_settings::format_setting_now_value(setting.values, value);
             game.set(index, value);
+            let emu = game.session().emulator().name;
+            let key = self.game_id_key(game);
+            let title = self.clean_game_title(game);
+            let mut store = self.load_store(game);
+            store.set_game_setting_override(&key, &title, &name, &persisted);
+            let _ = store.save(&self.ctx.frontend_data, emu);
             if at_reset && !self.pending_reset.contains(&name) {
                 self.pending_reset.push(name);
             }
@@ -986,6 +1172,10 @@ impl InGame {
             }
             Does::Setting(index) => {
                 self.step(game, index, true, true);
+                MenuFlow::Stay
+            }
+            Does::CycleProfile(by) => {
+                self.cycle_game_profile(game, by);
                 MenuFlow::Stay
             }
             Does::Screenshot => {
@@ -1187,34 +1377,36 @@ impl InGame {
                 if !yes {
                     return MenuFlow::Stay;
                 }
+                let emu = game.session().emulator().name;
+                let key = self.game_id_key(game);
+                let title = self.clean_game_title(game);
+                let mut store = self.load_store(game);
+                store.set_game_controls_override(&key, &title, None);
+                let _ = store.save(&self.ctx.frontend_data, emu);
+                let resolved = store.resolve_for_game(&key);
+                let core_dir = self.core_data_dir(game);
+                let ctrl_text = core_settings::resolve_launch_controls(&resolved, Some(&core_dir));
+                game.set_controls_text(ctrl_text.as_deref().unwrap_or(""));
                 if let Some(ed) = &mut self.ctrl_editor {
-                    ed.reset_console_defaults();
+                    ed.apply_controls_text(ctrl_text.as_deref());
                 }
-                game.default_controls();
-                game.reload_controls();
-                self.said = "Restored controller bindings to defaults".into();
+                self.said = "Reset this game's controller bindings to profile defaults".into();
                 MenuFlow::Stay
             }
             Ask::RestoreAllSettings => {
                 if !yes {
                     return MenuFlow::Stay;
                 }
-                let settings = forge_app::control::settings_of(game);
-                let to_reset: Vec<(usize, String, i32, bool)> = settings
-                    .iter()
-                    .filter(|s| s.value != s.default)
-                    .map(|s| (s.index, s.name.to_owned(), s.default, s.at_reset))
-                    .collect();
-                for (idx, name, def, at_reset) in to_reset {
-                    game.set(idx, def);
-                    if at_reset && !self.pending_reset.contains(&name) {
-                        self.pending_reset.push(name);
-                    }
-                }
-                let dir = self.core_data_dir(game);
+                let emu = game.session().emulator().name;
                 let key = self.game_id_key(game);
-                let _ = core_settings::clear_all_game_overrides(&dir, &key);
-                self.said = "Restored all settings to defaults".into();
+                let mut store = self.load_store(game);
+                store.clear_game(&key);
+                let _ = store.save(&self.ctx.frontend_data, emu);
+                let resolved = store.resolve_for_game(&key);
+                self.apply_resolved_profile(game, &resolved);
+                if self.said.is_empty() || !self.said.contains("restart") {
+                    self.said = "Reset this game to the core's Default profile".into();
+                }
                 MenuFlow::Stay
             }
             Ask::Quit => {
@@ -1273,7 +1465,7 @@ impl InGame {
             _ => {}
         }
         if changed_bindings {
-            game.reload_controls();
+            self.sync_in_game_controls(game);
         }
     }
 
@@ -1311,7 +1503,7 @@ impl InGame {
             | Does::RestoreSaveBackup(_)
             | Does::ExportSave
             | Does::ImportSave(_) => ui::FOLDER,
-            Does::Setting(_) => ui::SLIDERS,
+            Does::Setting(_) | Does::CycleProfile(_) => ui::SLIDERS,
             Does::ReportStage(_) | Does::ReportBug => ui::INFO,
             Does::OpenHelp => ui::LINK,
             Does::Ask(Ask::Quit) => ui::CLOSE,
@@ -3015,10 +3207,7 @@ impl GameMenu for InGame {
                 _ => MenuFlow::Stay,
             };
         }
-        if self.needs_reload_controls {
-            self.needs_reload_controls = false;
-            game.reload_controls();
-        }
+        self.flush_pending_sync(game);
         if button == Button::Start {
             if self.touch_fullscreen {
                 self.touch_fullscreen = false;
@@ -3103,7 +3292,7 @@ impl GameMenu for InGame {
                             Button::West => {
                                 let idx = ed.focused.min(n - 1);
                                 ed.reset_single(idx);
-                                game.reload_controls();
+                                self.sync_in_game_controls(game);
                             }
                             Button::North => ed.start_wizard(),
                             Button::Left if mobile_land => self.sidebar_focus = true,
@@ -3120,7 +3309,7 @@ impl GameMenu for InGame {
                                 TouchMode::Bezel => TouchMode::Overlay,
                             };
                         }
-                        self.save_touch_layout();
+                        self.save_touch_layout_live(game);
                     }
                     Button::Left if mobile_land => self.sidebar_focus = true,
                     _ => {}
@@ -3130,12 +3319,13 @@ impl GameMenu for InGame {
             if button == Button::East {
                 return self.back(game);
             }
+            let mut dirty = false;
             if let Some(ed) = &mut self.ctrl_editor {
-                let prev_note = ed.note.clone();
                 let _ = ed.press_in_content(button, false);
-                if ed.note != prev_note {
-                    game.reload_controls();
-                }
+                dirty = ed.take_controls_dirty();
+            }
+            if dirty {
+                self.sync_in_game_controls(game);
             }
             return MenuFlow::Stay;
         }
@@ -3166,12 +3356,17 @@ impl GameMenu for InGame {
                 }
             }
             Button::Left | Button::Right => {
-                if let Some(Does::Setting(index)) =
-                    self.rows(self.page, game).get(self.chosen).map(|r| r.does)
-                {
-                    self.step(game, index, button == Button::Right, false);
-                } else if mobile_land && button == Button::Left {
-                    self.sidebar_focus = true;
+                match self.rows(self.page, game).get(self.chosen).map(|r| r.does) {
+                    Some(Does::Setting(index)) => {
+                        self.step(game, index, button == Button::Right, false);
+                    }
+                    Some(Does::CycleProfile(_)) => {
+                        self.cycle_game_profile(game, if button == Button::Right { 1 } else { -1 });
+                    }
+                    _ if mobile_land && button == Button::Left => {
+                        self.sidebar_focus = true;
+                    }
+                    _ => {}
                 }
             }
             Button::South => return self.choose(game),
@@ -3244,12 +3439,12 @@ impl GameMenu for InGame {
                 if let Some(layout) = &mut self.touch_layout {
                     layout.enabled = !layout.enabled;
                     self.said = if layout.enabled {
-                        "Touch controls enabled for this system".into()
+                        "Touch controls enabled for this game (Custom)".into()
                     } else {
-                        "Touch controls disabled for this system".into()
+                        "Touch controls disabled for this game (Custom)".into()
                     };
                 }
-                self.save_touch_layout();
+                self.save_touch_layout_live(game);
                 MenuFlow::Stay
             }
             MenuHit::TouchMode(mode) => {
@@ -3258,9 +3453,9 @@ impl GameMenu for InGame {
                     layout.enabled = true;
                     layout.mode = mode;
                 }
-                self.save_touch_layout();
+                self.save_touch_layout_live(game);
                 self.said = format!(
-                    "Touch controls: {} (applies on Resume)",
+                    "Touch controls for this game: {} (Custom)",
                     if mode == TouchMode::Overlay { "Overlay" } else { "Bezel" }
                 );
                 MenuFlow::Stay
@@ -3272,7 +3467,7 @@ impl GameMenu for InGame {
                     self.said =
                         format!("Overlay opacity: {}%", (layout.opacity * 100.0).round() as i32);
                 }
-                self.save_touch_layout();
+                self.save_touch_layout_live(game);
                 MenuFlow::Stay
             }
             MenuHit::TouchScale(delta) => {
@@ -3320,20 +3515,30 @@ impl GameMenu for InGame {
                         }
                     }
                 }
-                self.save_touch_layout();
+                self.save_touch_layout_live(game);
                 MenuFlow::Stay
             }
             MenuHit::TouchFullscreen(on) => {
+                self.flush_pending_sync(game);
                 self.touch_fullscreen = on;
                 self.touch_dragging = None;
                 MenuFlow::Stay
             }
             MenuHit::TouchReset => {
                 let emu = game.session().emulator().name;
-                self.touch_layout = Some(TouchLayout::default_for(emu));
+                let sys = canonical_system(emu);
+                let key = self.game_id_key(game);
+                let title = self.clean_game_title(game);
+                let mut store = self.load_store(game);
+                store.set_game_touch_override(&key, &title, None);
+                let _ = store.save(&self.ctx.frontend_data, emu);
+                let resolved = store.resolve_for_game(&key);
+                let layout =
+                    core_settings::resolve_launch_touch(&resolved, &self.ctx.frontend_data, sys);
+                game.set_touch_layout(Some(layout.clone()));
+                self.touch_layout = Some(layout);
                 self.touch_selected = None;
-                self.save_touch_layout();
-                self.said = "Reset touch layout to defaults".into();
+                self.said = "Reset this game's touch layout to profile default".into();
                 MenuFlow::Stay
             }
             MenuHit::MobileGamepadBind(idx) => {
@@ -3624,19 +3829,27 @@ impl GameMenu for InGame {
     }
 
     fn captured_key(&mut self, key_name: &str, game: &mut dyn Control) -> MenuFlow {
+        let mut dirty = false;
         if let Some(ed) = &mut self.ctrl_editor {
             ed.handle_captured_key(key_name);
-            game.reload_controls();
+            dirty = ed.take_controls_dirty();
             self.changed = true;
+        }
+        if dirty {
+            self.sync_in_game_controls(game);
         }
         MenuFlow::Stay
     }
 
     fn captured_pad(&mut self, pad_name: &str, game: &mut dyn Control) -> MenuFlow {
+        let mut dirty = false;
         if let Some(ed) = &mut self.ctrl_editor {
             ed.handle_captured_pad(pad_name);
-            game.reload_controls();
+            dirty = ed.take_controls_dirty();
             self.changed = true;
+        }
+        if dirty {
+            self.sync_in_game_controls(game);
         }
         MenuFlow::Stay
     }
@@ -3895,7 +4108,11 @@ fn draw_rows(
         if !row.value.is_empty() {
             let value = text.fit(&row.value, t.row.size * u, t.button.face, r.w * 0.42);
             let w = text.width(&value, t.row.size * u, t.button.face);
-            let colour = if matches!(row.does, Does::Setting(_)) { c.accent } else { c.dim };
+            let colour = if matches!(row.does, Does::Setting(_) | Does::CycleProfile(_)) {
+                c.accent
+            } else {
+                c.dim
+            };
             let at = (r.x + r.w - 18.0 * u - w, label_y);
             text.draw(canvas, at, &value, t.row.size * u, t.button.face, colour);
         }

@@ -18,7 +18,8 @@ use crate::icons::{prompt, ui};
 use crate::meta::creds;
 use crate::settings::Settings;
 use crate::setup::{
-    Category, ControllerTab, IgdbField, Kind, MobileCtrlTab, Page, Part, Row, Setup,
+    Category, ControllerTab, CoreSettingsHit, CoreSettingsPage, IgdbField, Kind, MobileCtrlTab,
+    Page, Part, ProfileEditorTab, Row, Setup,
 };
 use crate::theme::{
     CustomSlot, DARK, EMULATOR_THEMES, LIGHT, Theme, ThemeMode, Type, format_hex, hsv_to_rgb,
@@ -107,6 +108,8 @@ pub enum Hit {
     SwitchCoreChannel(usize),
     /// Cores -> check for updates now.
     CheckCoreUpdates,
+    /// Core Settings -> profiles, per-game overrides, and profile editor actions.
+    CoreSettings(CoreSettingsHit),
     /// About -> file a saved compatibility/bug report on GitHub.
     FilePendingReport(usize),
     /// About -> open a GitHub / help URL in the player's browser.
@@ -315,10 +318,14 @@ impl SetupView {
         at: (f64, f64),
         setup: &mut Setup,
     ) -> bool {
-        if setup.confirm.is_some()
-            || setup.category != Category::Controllers
-            || (!setup.touch_fullscreen && setup.mobile_ctrl_tab != MobileCtrlTab::Touch)
-        {
+        let in_touch = (setup.category == Category::Controllers
+            && (setup.touch_fullscreen || setup.mobile_ctrl_tab == MobileCtrlTab::Touch))
+            || (setup.category == Category::CoreSettings
+                && matches!(
+                    setup.core_settings.page,
+                    CoreSettingsPage::Edit { tab: ProfileEditorTab::Touch, .. }
+                ));
+        if setup.confirm.is_some() || !in_touch {
             self.touch_dragging = None;
             return false;
         }
@@ -620,12 +627,15 @@ impl SetupView {
         self.val_slider_rect = Rect::new(0.0, 0.0, 0.0, 0.0);
         canvas.clear(c.background);
 
-        if setup.category == Category::Controllers && setup.touch_fullscreen {
+        if (setup.category == Category::Controllers || setup.category == Category::CoreSettings)
+            && setup.touch_fullscreen
+        {
             self.draw_mobile_touch_fullscreen(canvas, text, theme, fm, setup);
             return;
         }
 
-        let page_key = format!("{}:{:?}", setup.title(), setup.category);
+        let page_key =
+            format!("{}:{:?}:{:?}", setup.title(), setup.category, setup.core_settings.page);
         if page_key != self.page {
             self.page = page_key;
             self.scrolled = 0.0;
@@ -773,6 +783,9 @@ impl SetupView {
                     self.draw_appearance(canvas, text, theme, u, main, setup, settings);
                 }
                 Category::Cores => self.draw_cores(canvas, text, theme, u, main, setup, settings),
+                Category::CoreSettings => {
+                    self.draw_core_settings(canvas, text, theme, u, main, false, setup);
+                }
                 Category::About => self.draw_about(canvas, text, theme, u, main, setup),
             }
         } else {
@@ -863,12 +876,15 @@ impl SetupView {
         self.val_slider_rect = Rect::new(0.0, 0.0, 0.0, 0.0);
         canvas.clear(c.background);
 
-        if setup.category == Category::Controllers && setup.touch_fullscreen {
+        if (setup.category == Category::Controllers || setup.category == Category::CoreSettings)
+            && setup.touch_fullscreen
+        {
             self.draw_mobile_touch_fullscreen(canvas, text, theme, fm, setup);
             return;
         }
 
-        let page_key = format!("{}:{:?}", setup.title(), setup.category);
+        let page_key =
+            format!("{}:{:?}:{:?}", setup.title(), setup.category, setup.core_settings.page);
         if page_key != self.page {
             self.page = page_key;
             self.scrolled = 0.0;
@@ -988,6 +1004,9 @@ impl SetupView {
                 }
                 Category::Cores => {
                     self.draw_mobile_cores(canvas, text, theme, u, main, setup, settings);
+                }
+                Category::CoreSettings => {
+                    self.draw_core_settings(canvas, text, theme, u, main, true, setup);
                 }
                 Category::About => {
                     self.draw_mobile_about(canvas, text, theme, u, main, setup);
@@ -1132,6 +1151,9 @@ impl SetupView {
                 }
                 Category::Cores => {
                     self.draw_mobile_cores(canvas, text, theme, u, main, setup, settings);
+                }
+                Category::CoreSettings => {
+                    self.draw_core_settings(canvas, text, theme, u, main, true, setup);
                 }
                 Category::About => {
                     self.draw_mobile_about(canvas, text, theme, u, main, setup);
@@ -1743,9 +1765,9 @@ impl SetupView {
         let gap = 6.0 * u;
         let labels: Vec<String> = scopes
             .iter()
-            .map(|sc| match sc {
-                ControlScope::Global => "Standard Pad".to_owned(),
-                ControlScope::System(i) => SYSTEMS[*i].label.to_owned(),
+            .map(|sc| {
+                let ControlScope::System(i) = *sc;
+                SYSTEMS[i].label.to_owned()
             })
             .collect();
         let widths: Vec<f32> =
@@ -2496,9 +2518,9 @@ impl SetupView {
         let gap = 6.0 * u;
         let labels: Vec<String> = scopes
             .iter()
-            .map(|sc| match sc {
-                ControlScope::Global => "Standard Pad".to_owned(),
-                ControlScope::System(i) => SYSTEMS[*i].label.to_owned(),
+            .map(|sc| {
+                let ControlScope::System(i) = *sc;
+                SYSTEMS[i].label.to_owned()
             })
             .collect();
         let widths: Vec<f32> =
@@ -5345,6 +5367,39 @@ impl SetupView {
                 fg,
             );
             self.hits.push((r, Hit::Answer(yes)));
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_core_settings(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        text: &mut Text,
+        theme: &Theme,
+        u: f32,
+        area: Rect,
+        mobile: bool,
+        setup: &Setup,
+    ) {
+        let touch_body = crate::core_settings_view::draw(
+            canvas,
+            text,
+            theme,
+            u,
+            area,
+            mobile,
+            setup,
+            &mut self.art,
+            self.scrolled + self.scroll_over.offset,
+            &mut self.max_scroll,
+            &mut self.hits,
+        );
+        if let Some(body) = touch_body {
+            if body.rect.w > body.rect.h * 1.15 {
+                self.draw_mobile_touch_editor_landscape(canvas, text, theme, u, body.rect, setup);
+            } else {
+                self.draw_mobile_touch_editor(canvas, text, theme, u, body.rect, setup);
+            }
         }
     }
 }

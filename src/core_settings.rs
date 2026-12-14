@@ -1,12 +1,878 @@
-//! **Frontend-owned categorized settings & 3-tier override persistence.**
+//! **Frontend-owned categorized settings, core profiles & isolated per-game overrides.**
 //!
 //! Per emuforge Commandment 5, cores expose one flat list of settings as data without embedding UI
-//! categories. This module owns the player-friendly grouping (`Video`, `Audio`, `System`,
-//! `Enhancements`, `Input & Accessories`), short help descriptions, and 3-tier settings
-//! inheritance (`Global App` -> `Per-Core` -> `Per-Game Override`) across all 21 emulators.
+//! categories. This module owns:
+//! - Player-friendly grouping (`Video`, `Audio`, `System`, `Enhancements`, `Input & Accessories`)
+//!   and short help descriptions across all 21 emulators.
+//! - Per-core profile storage (`<frontend_data>/core_settings/<emulator>.json`) holding the core's
+//!   `Default` profile, user-named reusable profiles, and per-game profile assignments / isolated
+//!   `"Custom"` overrides (covering settings, controller bindings, and mobile touch layouts).
+//! - Schema extraction from any loaded `forge-c` core without launching a game, plus value parsing,
+//!   formatting, and launch resolution (`Core Built-in Defaults` -> `Default` -> `Named Profile` ->
+//!   `Per-Game Custom`).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+
+use forge_app::standalone::{Emulator, Setting};
+use forge_app::touch_controls::TouchLayout;
+use forge_menu::{Files, Values};
+use serde::{Deserialize, Serialize};
+
+/// Canonical label for the core-wide default profile.
+pub const DEFAULT_PROFILE: &str = "Default";
+
+/// Canonical label shown when a game has isolated per-game overrides.
+pub const CUSTOM_PROFILE: &str = "Custom";
+
+/// Maximum length of a user-created profile name (in characters).
+pub const MAX_PROFILE_NAME_LEN: usize = 48;
+
+const STORE_VERSION: u32 = 1;
+
+const fn default_store_version() -> u32 {
+    STORE_VERSION
+}
+
+/// Shared app-level settings indices matching `forge-app`'s `standalone::settings` layout.
+const APP_SETTINGS: [(&str, &str, Values, i32); 6] = [
+    ("fullscreen", "Fullscreen", Values::Toggle, 0),
+    ("aspect", "Aspect", Values::Choice(&["4:3", "Console", "Stretch", "16:9"]), 0),
+    ("integer_scale", "Integer scaling", Values::Toggle, 0),
+    ("vsync", "VSync", Values::Toggle, 0),
+    ("show_fps", "Show FPS", Values::Toggle, 0),
+    ("volume", "Volume", Values::Range(0, 100, 5, "%"), 100),
+];
+
+/// One profile payload: setting overrides, optional `controls.txt` text, and optional mobile
+/// `TouchLayout` text.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProfileData {
+    /// Setting overrides keyed by canonical setting id (`"aspect"`, `"region"`, ...).
+    #[serde(default)]
+    pub settings: BTreeMap<String, String>,
+    /// Optional console controller bindings (`controls.txt` format).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub controls: Option<String>,
+    /// Optional mobile touch controller layout (`TouchLayout::to_text()` format).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub touch_layout: Option<String>,
+}
+
+impl ProfileData {
+    /// Whether this profile contains no setting, control, or touch overrides.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.settings.is_empty() && self.controls.is_none() && self.touch_layout.is_none()
+    }
+
+    /// Number of distinct customized items (setting overrides + custom controls + custom touch).
+    #[must_use]
+    pub fn override_count(&self) -> usize {
+        self.settings.len()
+            + usize::from(self.controls.is_some())
+            + usize::from(self.touch_layout.is_some())
+    }
+
+    /// Short human-readable summary of what this profile customizes.
+    #[must_use]
+    pub fn summary(&self) -> String {
+        let mut parts: Vec<String> = Vec::new();
+        if !self.settings.is_empty() {
+            let n = self.settings.len();
+            parts.push(if n == 1 { "1 setting".into() } else { format!("{n} settings") });
+        }
+        if self.controls.is_some() {
+            parts.push("Custom controls".into());
+        }
+        if self.touch_layout.is_some() {
+            parts.push("Custom touch".into());
+        }
+        if parts.is_empty() { "Defaults".into() } else { parts.join(" · ") }
+    }
+
+    /// Layers `over` on top of `self`, returning the combined profile.
+    #[must_use]
+    pub fn overlay(&self, over: &Self) -> Self {
+        let mut out = self.clone();
+        for (k, v) in &over.settings {
+            out.settings.insert(k.clone(), v.clone());
+        }
+        if let Some(ctrl) = &over.controls {
+            out.controls = Some(ctrl.clone());
+        }
+        if let Some(touch) = &over.touch_layout {
+            out.touch_layout = Some(touch.clone());
+        }
+        out
+    }
+}
+
+/// Per-game profile link and isolated `"Custom"` overrides.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GameProfileEntry {
+    /// Cached display title so Global Settings lists customized games cleanly.
+    #[serde(default)]
+    pub title: String,
+    /// Assigned named profile (`None` = core `Default` profile).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+    /// Isolated per-game overrides (settings, controls, and/or touch layout).
+    /// When non-empty, the game's active profile displays as `"Custom"`.
+    #[serde(default)]
+    pub custom: ProfileData,
+}
+
+impl GameProfileEntry {
+    /// Whether this game has neither a named profile nor custom overrides.
+    #[must_use]
+    pub fn is_default(&self) -> bool {
+        self.profile.is_none() && self.custom.is_empty()
+    }
+}
+
+/// Which profile or game entry is being edited in Global Settings -> Core Settings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ProfileTarget {
+    /// Core-wide `Default` profile.
+    Default,
+    /// User-named profile for this core.
+    Named(String),
+    /// One game's isolated custom settings/controls/touch overrides.
+    Game {
+        /// Canonical `game_id` key.
+        game_id: String,
+        /// Display title of the game.
+        title: String,
+    },
+}
+
+impl ProfileTarget {
+    /// Short heading label for this target.
+    #[must_use]
+    pub fn label(&self) -> String {
+        match self {
+            Self::Default => "Default (Core-Wide)".into(),
+            Self::Named(name) => name.clone(),
+            Self::Game { title, game_id } => {
+                if title.is_empty() {
+                    game_id.clone()
+                } else {
+                    title.clone()
+                }
+            }
+        }
+    }
+}
+
+/// Persisted profile and per-game override store for one emulator core
+/// (`<frontend_data>/core_settings/<emulator>.json`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CoreProfileStore {
+    /// Store schema version.
+    #[serde(default = "default_store_version")]
+    pub version: u32,
+    /// Core-wide default profile used by every game unless assigned or customized.
+    #[serde(default)]
+    pub default: ProfileData,
+    /// Named reusable profiles for this core (`"CRT 4:3"`, `"N64 FPS"`, ...).
+    #[serde(default)]
+    pub profiles: BTreeMap<String, ProfileData>,
+    /// Per-game profile assignments and isolated `"Custom"` overrides keyed by `game_id`.
+    #[serde(default)]
+    pub games: BTreeMap<String, GameProfileEntry>,
+}
+
+impl Default for CoreProfileStore {
+    fn default() -> Self {
+        Self {
+            version: STORE_VERSION,
+            default: ProfileData::default(),
+            profiles: BTreeMap::new(),
+            games: BTreeMap::new(),
+        }
+    }
+}
+
+/// Validates and normalizes a user-chosen profile name.
+///
+/// # Errors
+/// Returns a player-facing message if the name is empty, too long, or reserved.
+pub fn validate_profile_name(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Profile name cannot be empty.".into());
+    }
+    if trimmed.chars().count() > MAX_PROFILE_NAME_LEN {
+        return Err(format!("Profile name must be at most {MAX_PROFILE_NAME_LEN} characters."));
+    }
+    if trimmed.eq_ignore_ascii_case(DEFAULT_PROFILE) || trimmed.eq_ignore_ascii_case(CUSTOM_PROFILE)
+    {
+        return Err(format!("'{trimmed}' is reserved; choose another name."));
+    }
+    Ok(trimmed.to_owned())
+}
+
+impl CoreProfileStore {
+    /// File path for one emulator's profile store inside the frontend data directory.
+    #[must_use]
+    pub fn path(frontend_data: &Path, emulator: &str) -> PathBuf {
+        frontend_data.join("core_settings").join(format!("{emulator}.json"))
+    }
+
+    /// Loads the profile store for `emulator`, returning an empty default store if absent or
+    /// unreadable.
+    #[must_use]
+    pub fn load(frontend_data: &Path, emulator: &str) -> Self {
+        let path = Self::path(frontend_data, emulator);
+        let Ok(raw) = std::fs::read_to_string(&path) else {
+            return Self::default();
+        };
+        serde_json::from_str(&raw).unwrap_or_default()
+    }
+
+    /// Saves the profile store atomically to `<frontend_data>/core_settings/<emulator>.json`.
+    ///
+    /// # Errors
+    /// Returns an I/O or serialization error if writing fails.
+    pub fn save(&self, frontend_data: &Path, emulator: &str) -> std::io::Result<()> {
+        let path = Self::path(frontend_data, emulator);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let json =
+            serde_json::to_string_pretty(self).map_err(|e| std::io::Error::other(e.to_string()))?;
+        forge_app::files::replace(&path, json.as_bytes())
+    }
+
+    /// Sorted list of custom named profile names for this core.
+    #[must_use]
+    pub fn profile_names(&self) -> Vec<String> {
+        self.profiles.keys().cloned().collect()
+    }
+
+    /// Number of games currently linked to named profile `name`.
+    #[must_use]
+    pub fn games_using_profile(&self, name: &str) -> usize {
+        self.games.values().filter(|g| g.profile.as_deref() == Some(name)).count()
+    }
+
+    /// Creates a new named profile, optionally seeded from `initial`.
+    ///
+    /// # Errors
+    /// Returns an error if the name is invalid or already exists (case-insensitively).
+    pub fn create_profile(
+        &mut self,
+        raw_name: &str,
+        initial: Option<ProfileData>,
+    ) -> Result<String, String> {
+        let name = validate_profile_name(raw_name)?;
+        if self.profiles.keys().any(|k| k.eq_ignore_ascii_case(&name)) {
+            return Err(format!("Profile '{name}' already exists."));
+        }
+        self.profiles.insert(name.clone(), initial.unwrap_or_default());
+        Ok(name)
+    }
+
+    /// Duplicates `source` (`None` = `Default`, `Some(name)` = named profile) under `new_name`.
+    ///
+    /// # Errors
+    /// Returns an error if `new_name` is invalid/taken or `source` does not exist.
+    pub fn duplicate_profile(
+        &mut self,
+        source: Option<&str>,
+        new_name: &str,
+    ) -> Result<String, String> {
+        let data = match source {
+            None => self.default.clone(),
+            Some(src) => self
+                .profiles
+                .get(src)
+                .cloned()
+                .ok_or_else(|| format!("Profile '{src}' was not found."))?,
+        };
+        self.create_profile(new_name, Some(data))
+    }
+
+    /// Renames profile `old` to `new_raw`, updating every linked game entry.
+    ///
+    /// # Errors
+    /// Returns an error if `old` is missing or `new_raw` is invalid/taken.
+    pub fn rename_profile(&mut self, old: &str, new_raw: &str) -> Result<String, String> {
+        let new_name = validate_profile_name(new_raw)?;
+        if !self.profiles.contains_key(old) {
+            return Err(format!("Profile '{old}' was not found."));
+        }
+        if !old.eq_ignore_ascii_case(&new_name)
+            && self.profiles.keys().any(|k| k.eq_ignore_ascii_case(&new_name))
+        {
+            return Err(format!("Profile '{new_name}' already exists."));
+        }
+        if let Some(data) = self.profiles.remove(old) {
+            self.profiles.insert(new_name.clone(), data);
+            for entry in self.games.values_mut() {
+                if entry.profile.as_deref() == Some(old) {
+                    entry.profile = Some(new_name.clone());
+                }
+            }
+        }
+        Ok(new_name)
+    }
+
+    /// Deletes named profile `name`, resetting any game pointing to it back to `Default`
+    /// (preserving isolated `custom` overrides if present).
+    pub fn delete_profile(&mut self, name: &str) -> bool {
+        if self.profiles.remove(name).is_none() {
+            return false;
+        }
+        let mut prune = Vec::new();
+        for (gid, entry) in &mut self.games {
+            if entry.profile.as_deref() == Some(name) {
+                entry.profile = None;
+                if entry.is_default() {
+                    prune.push(gid.clone());
+                }
+            }
+        }
+        for gid in prune {
+            self.games.remove(&gid);
+        }
+        true
+    }
+
+    /// Resets the core-wide `Default` profile back to factory defaults.
+    pub fn reset_default(&mut self) {
+        self.default = ProfileData::default();
+    }
+
+    /// Active profile display label for `game_id`: `"Custom"`, a named profile, or `"Default"`.
+    #[must_use]
+    pub fn game_profile_label(&self, game_id: &str) -> String {
+        let Some(entry) = self.games.get(game_id) else {
+            return DEFAULT_PROFILE.into();
+        };
+        if !entry.custom.is_empty() {
+            return CUSTOM_PROFILE.into();
+        }
+        if let Some(name) = &entry.profile
+            && self.profiles.contains_key(name)
+        {
+            return name.clone();
+        }
+        DEFAULT_PROFILE.into()
+    }
+
+    /// Whether `game_id` currently has isolated per-game `"Custom"` overrides.
+    #[must_use]
+    pub fn is_game_custom(&self, game_id: &str) -> bool {
+        self.games.get(game_id).is_some_and(|e| !e.custom.is_empty())
+    }
+
+    /// Whether `setting_key` is explicitly overridden in `game_id`'s isolated custom layer.
+    #[must_use]
+    pub fn is_game_setting_overridden(&self, game_id: &str, setting_key: &str) -> bool {
+        self.games.get(game_id).is_some_and(|e| e.custom.settings.contains_key(setting_key))
+    }
+
+    /// Resolves the effective profile for a profile name (`None` = `Default`, `Some(name)` =
+    /// `Default` overlaid with `profiles[name]`).
+    #[must_use]
+    pub fn resolve_for_profile(&self, profile: Option<&str>) -> ProfileData {
+        match profile.and_then(|name| self.profiles.get(name)) {
+            Some(p) => self.default.overlay(p),
+            None => self.default.clone(),
+        }
+    }
+
+    /// Resolves the effective profile for `game_id`:
+    /// `Default` -> `Assigned Named Profile` (if any) -> `Game Custom Overrides`.
+    #[must_use]
+    pub fn resolve_for_game(&self, game_id: &str) -> ProfileData {
+        let Some(entry) = self.games.get(game_id) else {
+            return self.default.clone();
+        };
+        let base = self.resolve_for_profile(entry.profile.as_deref());
+        base.overlay(&entry.custom)
+    }
+
+    /// Assigns `game_id` to `Default` (`None`) or a named profile (`Some(name)`), clearing any
+    /// isolated `"Custom"` overrides. Prunes the game entry when reset back to `Default`.
+    pub fn assign_game_profile(&mut self, game_id: &str, title: &str, profile: Option<&str>) {
+        let valid_profile =
+            profile.filter(|name| self.profiles.contains_key(*name)).map(str::to_owned);
+        if valid_profile.is_none() {
+            self.games.remove(game_id);
+            return;
+        }
+        let entry = self.games.entry(game_id.to_owned()).or_default();
+        if !title.is_empty() {
+            entry.title = title.to_owned();
+        }
+        entry.profile = valid_profile;
+        entry.custom = ProfileData::default();
+    }
+
+    /// Records a single isolated setting override for `game_id`, automatically placing the game
+    /// into `"Custom"` mode without altering `Default` or any named profile.
+    pub fn set_game_setting_override(
+        &mut self,
+        game_id: &str,
+        title: &str,
+        setting_key: &str,
+        value: &str,
+    ) {
+        let entry = self.games.entry(game_id.to_owned()).or_default();
+        if !title.is_empty() {
+            entry.title = title.to_owned();
+        }
+        entry.custom.settings.insert(setting_key.to_owned(), value.to_owned());
+    }
+
+    /// Records isolated controller bindings (`controls.txt` text) for `game_id`, placing the game
+    /// into `"Custom"` mode without altering `Default` or any named profile.
+    pub fn set_game_controls_override(
+        &mut self,
+        game_id: &str,
+        title: &str,
+        controls: Option<String>,
+    ) {
+        if let Some(text) = controls {
+            let entry = self.games.entry(game_id.to_owned()).or_default();
+            if !title.is_empty() {
+                entry.title = title.to_owned();
+            }
+            entry.custom.controls = Some(text);
+        } else if let Some(entry) = self.games.get_mut(game_id) {
+            entry.custom.controls = None;
+            if entry.is_default() {
+                self.games.remove(game_id);
+            }
+        }
+    }
+
+    /// Records an isolated mobile touch layout for `game_id`, placing the game into `"Custom"`
+    /// mode without altering `Default` or any named profile.
+    pub fn set_game_touch_override(
+        &mut self,
+        game_id: &str,
+        title: &str,
+        touch_layout: Option<String>,
+    ) {
+        if let Some(text) = touch_layout {
+            let entry = self.games.entry(game_id.to_owned()).or_default();
+            if !title.is_empty() {
+                entry.title = title.to_owned();
+            }
+            entry.custom.touch_layout = Some(text);
+        } else if let Some(entry) = self.games.get_mut(game_id) {
+            entry.custom.touch_layout = None;
+            if entry.is_default() {
+                self.games.remove(game_id);
+            }
+        }
+    }
+
+    /// Promotes `game_id`'s current effective settings, controls, and touch layout into a new
+    /// named profile (storing only the layer above `Default`), assigns `game_id` to that profile,
+    /// and clears `game_id`'s `"Custom"` overrides.
+    ///
+    /// # Errors
+    /// Returns an error if `raw_name` is invalid or already exists.
+    pub fn promote_game_to_profile(
+        &mut self,
+        game_id: &str,
+        title: &str,
+        raw_name: &str,
+    ) -> Result<String, String> {
+        let name = validate_profile_name(raw_name)?;
+        if self.profiles.keys().any(|k| k.eq_ignore_ascii_case(&name)) {
+            return Err(format!("Profile '{name}' already exists."));
+        }
+        let resolved = self.resolve_for_game(game_id);
+        let mut diff = ProfileData::default();
+        for (k, v) in &resolved.settings {
+            if self.default.settings.get(k) != Some(v) {
+                diff.settings.insert(k.clone(), v.clone());
+            }
+        }
+        if resolved.controls != self.default.controls {
+            diff.controls = resolved.controls;
+        }
+        if resolved.touch_layout != self.default.touch_layout {
+            diff.touch_layout = resolved.touch_layout;
+        }
+        self.profiles.insert(name.clone(), diff);
+        self.assign_game_profile(game_id, title, Some(&name));
+        Ok(name)
+    }
+
+    /// Clears `game_id` completely back to the core's `Default` profile.
+    pub fn clear_game(&mut self, game_id: &str) {
+        self.games.remove(game_id);
+    }
+
+    /// Clears one isolated setting override for `game_id`, pruning the entry if now default.
+    pub fn clear_game_setting_override(&mut self, game_id: &str, setting_key: &str) {
+        if let Some(entry) = self.games.get_mut(game_id) {
+            entry.custom.settings.remove(setting_key);
+            if entry.is_default() {
+                self.games.remove(game_id);
+            }
+        }
+    }
+
+    /// Mutable access to the `ProfileData` edited by `target`.
+    pub fn target_data_mut(&mut self, target: &ProfileTarget) -> Option<&mut ProfileData> {
+        match target {
+            ProfileTarget::Default => Some(&mut self.default),
+            ProfileTarget::Named(name) => self.profiles.get_mut(name),
+            ProfileTarget::Game { game_id, title } => {
+                let entry = self.games.entry(game_id.clone()).or_default();
+                if !title.is_empty() {
+                    entry.title = title.clone();
+                }
+                Some(&mut entry.custom)
+            }
+        }
+    }
+
+    /// Resolves the effective `ProfileData` shown while editing `target`.
+    #[must_use]
+    pub fn resolve_for_target(&self, target: &ProfileTarget) -> ProfileData {
+        match target {
+            ProfileTarget::Default => self.default.clone(),
+            ProfileTarget::Named(name) => self.resolve_for_profile(Some(name)),
+            ProfileTarget::Game { game_id, .. } => self.resolve_for_game(game_id),
+        }
+    }
+
+    /// Whether `setting_key` is explicitly set directly inside `target`'s own layer.
+    #[must_use]
+    pub fn is_target_setting_explicit(&self, target: &ProfileTarget, setting_key: &str) -> bool {
+        match target {
+            ProfileTarget::Default => self.default.settings.contains_key(setting_key),
+            ProfileTarget::Named(name) => {
+                self.profiles.get(name).is_some_and(|p| p.settings.contains_key(setting_key))
+            }
+            ProfileTarget::Game { game_id, .. } => {
+                self.games.get(game_id).is_some_and(|g| g.custom.settings.contains_key(setting_key))
+            }
+        }
+    }
+
+    /// Prunes a `Game` entry if it is now back to `Default` (no named profile and no custom data).
+    pub fn prune_game_if_default(&mut self, game_id: &str) {
+        if self.games.get(game_id).is_some_and(GameProfileEntry::is_default) {
+            self.games.remove(game_id);
+        }
+    }
+}
+
+/// Owned representation of a setting's allowed values (safe to inspect without launching a game).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SettingValues {
+    /// Off (`0`) or On (`1`).
+    Toggle,
+    /// Named discrete choices (`0..choices.len()`).
+    Choice(Vec<String>),
+    /// Bounded integer range with step and unit suffix.
+    Range {
+        /// Minimum value (inclusive).
+        min: i32,
+        /// Maximum value (inclusive).
+        max: i32,
+        /// Step delta.
+        step: i32,
+        /// Display unit suffix (e.g. `"%"`).
+        unit: String,
+    },
+}
+
+impl SettingValues {
+    /// Builds from a `forge_menu::Values` definition, optionally scanning `core_data_dir` for
+    /// user files when `Values::Files` is used.
+    #[must_use]
+    pub fn from_menu(values: Values, core_data_dir: Option<&Path>) -> Self {
+        match values {
+            Values::Toggle => Self::Toggle,
+            Values::Choice(names) => Self::Choice(names.iter().map(|s| (*s).to_owned()).collect()),
+            Values::Range(min, max, step, unit) => {
+                Self::Range { min, max, step: step.max(1), unit: unit.to_owned() }
+            }
+            Values::Files(Files { choices, folder, found }) => {
+                let mut all: Vec<String> = choices.iter().map(|s| (*s).to_owned()).collect();
+                if !found.is_empty() {
+                    all.extend(found.iter().map(|s| (*s).to_owned()));
+                } else if let Some(dir) = core_data_dir
+                    && !folder.is_empty()
+                {
+                    let sub = dir.join(folder);
+                    if let Ok(entries) = std::fs::read_dir(&sub) {
+                        let mut names: Vec<String> = entries
+                            .flatten()
+                            .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+                            .filter_map(|e| e.file_name().into_string().ok())
+                            .filter(|n| !n.starts_with('.'))
+                            .collect();
+                        names.sort_by_key(|n| (n.to_lowercase(), n.clone()));
+                        names.truncate(256);
+                        all.extend(names);
+                    }
+                }
+                Self::Choice(all)
+            }
+        }
+    }
+
+    /// Parses a persisted string value into its integer slot index/value.
+    #[must_use]
+    pub fn parse(&self, raw: &str) -> Option<i32> {
+        let raw = raw.trim();
+        match self {
+            Self::Toggle => match raw.to_ascii_lowercase().as_str() {
+                "1" | "on" | "true" | "yes" => Some(1),
+                "0" | "off" | "false" | "no" => Some(0),
+                _ => None,
+            },
+            Self::Choice(names) => {
+                let normalized = if raw == "Square" { "Console" } else { raw };
+                names
+                    .iter()
+                    .position(|n| n == normalized || n.eq_ignore_ascii_case(normalized))
+                    .map(|i| i as i32)
+            }
+            Self::Range { min, max, .. } => {
+                raw.parse::<i32>().ok().filter(|n| (*min..=*max).contains(n))
+            }
+        }
+    }
+
+    /// Formats an integer value into its canonical persisted string.
+    #[must_use]
+    pub fn format_persisted(&self, value: i32) -> String {
+        match self {
+            Self::Toggle => if value != 0 { "1" } else { "0" }.into(),
+            Self::Choice(names) => names.get(value.max(0) as usize).cloned().unwrap_or_default(),
+            Self::Range { .. } => value.to_string(),
+        }
+    }
+
+    /// Formats an integer value for player-facing display.
+    #[must_use]
+    pub fn format_display(&self, value: i32) -> String {
+        match self {
+            Self::Toggle => if value != 0 { "On" } else { "Off" }.into(),
+            Self::Choice(names) => names.get(value.max(0) as usize).cloned().unwrap_or_default(),
+            Self::Range { unit, .. } => format!("{value}{unit}"),
+        }
+    }
+
+    /// Steps a value up or down by one increment.
+    #[must_use]
+    pub fn step(&self, current: i32, up: bool, wrap: bool) -> i32 {
+        match self {
+            Self::Toggle => i32::from(current == 0),
+            Self::Choice(names) => {
+                let len = names.len() as i32;
+                if len <= 1 {
+                    return 0;
+                }
+                let next = current + if up { 1 } else { -1 };
+                if wrap { next.rem_euclid(len) } else { next.clamp(0, len - 1) }
+            }
+            Self::Range { min, max, step, .. } => {
+                let delta = if up { *step } else { -*step };
+                let next = current + delta;
+                if wrap {
+                    if next > *max {
+                        *min
+                    } else if next < *min {
+                        *max
+                    } else {
+                        next
+                    }
+                } else {
+                    next.clamp(*min, *max)
+                }
+            }
+        }
+    }
+}
+
+/// Extracted metadata for one setting of a loaded core (available without booting a game).
+#[derive(Clone, Debug)]
+pub struct CoreSettingItem {
+    /// Exact index into `forge-app`'s setting table (`0..6` app settings, `6..` core settings,
+    /// trailing `rumble`).
+    pub index: usize,
+    /// Canonical setting id (`"aspect"`, `"region"`, ...).
+    pub name: String,
+    /// Player-facing label.
+    pub label: String,
+    /// Allowed values & formatting rules.
+    pub values: SettingValues,
+    /// Built-in factory default integer value.
+    pub default: i32,
+    /// Whether changing this setting takes effect only after restarting the game.
+    pub at_reset: bool,
+    /// Whether this setting belongs under input/controls.
+    pub on_controls: bool,
+    /// Player-facing UI category.
+    pub category: SettingCategory,
+    /// Short help description.
+    pub description: &'static str,
+}
+
+/// Extracts the full ordered list of settings for `emulator` without launching a game.
+///
+/// Indices match `forge_app::standalone::settings::all(emulator.settings)` 1-to-1 so resolved
+/// `(index, value)` pairs can be passed directly into `forge_app::shell::Game::with_settings`.
+#[must_use]
+pub fn settings_for_emulator(
+    emulator: &'static Emulator,
+    core_data_dir: Option<&Path>,
+) -> Vec<CoreSettingItem> {
+    let mut out = Vec::with_capacity(APP_SETTINGS.len() + emulator.settings.len() + 1);
+    for (index, &(name, label, values, default)) in APP_SETTINGS.iter().enumerate() {
+        let default = if index == 1 && emulator.own_screen { 1 } else { default };
+        let (category, description) = classify(emulator.name, name, false);
+        out.push(CoreSettingItem {
+            index,
+            name: name.to_owned(),
+            label: label.to_owned(),
+            values: SettingValues::from_menu(values, core_data_dir),
+            default,
+            at_reset: false,
+            on_controls: false,
+            category,
+            description,
+        });
+    }
+    let own_offset = APP_SETTINGS.len();
+    for (i, s) in emulator.settings.iter().enumerate() {
+        let (category, description) = classify(emulator.name, s.name, s.on_controls);
+        out.push(CoreSettingItem {
+            index: own_offset + i,
+            name: s.name.to_owned(),
+            label: s.label.to_owned(),
+            values: SettingValues::from_menu(s.values, core_data_dir),
+            default: s.default,
+            at_reset: s.at_reset,
+            on_controls: s.on_controls,
+            category,
+            description,
+        });
+    }
+    let rumble_idx = own_offset + emulator.settings.len();
+    let (category, description) = classify(emulator.name, "rumble", false);
+    out.push(CoreSettingItem {
+        index: rumble_idx,
+        name: "rumble".to_owned(),
+        label: "Rumble".to_owned(),
+        values: SettingValues::Toggle,
+        default: 1,
+        at_reset: false,
+        on_controls: false,
+        category,
+        description,
+    });
+    out
+}
+
+/// Formats a live [`forge_app::session::SettingNow`] value into its canonical persisted string.
+#[must_use]
+pub fn format_setting_now_value(values: Values, value: i32) -> String {
+    SettingValues::from_menu(values, None).format_persisted(value)
+}
+
+/// Parses a persisted string into an integer value for a live [`forge_menu::Values`].
+#[must_use]
+pub fn parse_setting_now_value(values: Values, raw: &str) -> Option<i32> {
+    SettingValues::from_menu(values, None).parse(raw)
+}
+
+/// Resolves a [`ProfileData`] into `(index, value)` pairs ready for
+/// [`forge_app::shell::Game::with_settings`].
+#[must_use]
+pub fn resolve_launch_settings(
+    emulator: &'static Emulator,
+    core_data_dir: Option<&Path>,
+    profile: &ProfileData,
+) -> Vec<(usize, i32)> {
+    let defs = settings_for_emulator(emulator, core_data_dir);
+    let mut out = Vec::new();
+    for item in &defs {
+        if let Some(raw) = profile.settings.get(&item.name)
+            && let Some(val) = item.values.parse(raw)
+        {
+            out.push((item.index, val));
+        }
+    }
+    out
+}
+
+/// Resolves the initial `controls.txt` text for launch: uses the profile's stored controls if
+/// set, otherwise gracefully falls back to any legacy `<core_data_dir>/controls.txt` on disk.
+#[must_use]
+pub fn resolve_launch_controls(
+    profile: &ProfileData,
+    core_data_dir: Option<&Path>,
+) -> Option<String> {
+    if let Some(text) = &profile.controls {
+        return Some(text.clone());
+    }
+    core_data_dir.and_then(|dir| std::fs::read_to_string(dir.join("controls.txt")).ok())
+}
+
+/// Resolves the initial mobile [`TouchLayout`] for launch: uses the profile's stored layout if
+/// set, otherwise falls back to `<frontend_data>/touch/<sys_folder>.txt` (or system defaults).
+#[must_use]
+pub fn resolve_launch_touch(
+    profile: &ProfileData,
+    frontend_data: &Path,
+    sys_folder: &str,
+) -> TouchLayout {
+    match &profile.touch_layout {
+        Some(text) => TouchLayout::parse(sys_folder, text),
+        None => TouchLayout::read(frontend_data, sys_folder),
+    }
+}
+
+/// Convenience helper returning the per-core data directory for `emulator_id`.
+#[must_use]
+pub fn core_data_dir(frontend_data: &Path, android: bool, emulator_id: &str) -> PathBuf {
+    if android && !frontend_data.as_os_str().is_empty() {
+        frontend_data.join(emulator_id)
+    } else {
+        forge_app::files::default_data_dir(emulator_id)
+            .unwrap_or_else(|| frontend_data.join(emulator_id))
+    }
+}
+
+/// Lists all loaded emuforge cores sorted in catalog/system display order, returning
+/// `(emulator_id, display_name, system_idx, &'static Emulator)`.
+#[must_use]
+pub fn available_cores() -> Vec<(String, String, usize, &'static Emulator)> {
+    let mut out = Vec::new();
+    let mut seen: Vec<&'static str> = Vec::new();
+    for (sys_idx, sys) in crate::SYSTEMS.iter().enumerate() {
+        let Some(entry) = crate::cores::by_folder(sys.folder) else { continue };
+        if seen.contains(&entry.emulator_id) {
+            continue;
+        }
+        let Some(found) = crate::cores::loaded(entry.emulator_id) else { continue };
+        let Ok(core) = found.core() else { continue };
+        seen.push(entry.emulator_id);
+        out.push((entry.emulator_id.to_owned(), entry.name.to_owned(), sys_idx, core.emulator));
+    }
+    out
+}
+
+/// Helper to check whether a [`Setting`] slice has a setting by name (used in tests).
+#[allow(dead_code)]
+fn has_setting(own: &[Setting], name: &str) -> bool {
+    own.iter().any(|s| s.name == name)
+}
 
 /// Player-facing category tab inside the Settings submenu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -391,5 +1257,88 @@ mod tests {
         assert!(kv2.contains_key("overscan"));
         clear_all_game_overrides(dir.path(), "abc123").unwrap();
         assert!(!game_override_path(dir.path(), "abc123").exists());
+    }
+
+    #[test]
+    fn core_profile_store_layers_default_named_and_custom_with_controls_and_touch() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = CoreProfileStore::default();
+        store.default.settings.insert("aspect".into(), "4:3".into());
+        store.default.settings.insert("vsync".into(), "1".into());
+        store.default.controls = Some("A = south\n".into());
+
+        // Reserved names are rejected.
+        assert!(store.create_profile("Default", None).is_err());
+        assert!(store.create_profile("custom", None).is_err());
+        assert!(store.create_profile("   ", None).is_err());
+
+        // Create a named profile overriding aspect and touch layout.
+        let mut fps = ProfileData::default();
+        fps.settings.insert("aspect".into(), "16:9".into());
+        fps.touch_layout = Some("mode = bezel\n".into());
+        store.create_profile("N64 FPS", Some(fps)).unwrap();
+        assert!(store.create_profile("n64 fps", None).is_err());
+
+        // Assign GoldenEye to N64 FPS.
+        store.assign_game_profile("goldeneye", "GoldenEye 007", Some("N64 FPS"));
+        assert_eq!(store.game_profile_label("goldeneye"), "N64 FPS");
+        assert!(!store.is_game_custom("goldeneye"));
+        let res = store.resolve_for_game("goldeneye");
+        assert_eq!(res.settings.get("aspect").map(String::as_str), Some("16:9"));
+        assert_eq!(res.settings.get("vsync").map(String::as_str), Some("1"));
+        assert_eq!(res.controls.as_deref(), Some("A = south\n"));
+        assert_eq!(res.touch_layout.as_deref(), Some("mode = bezel\n"));
+
+        // Tweaking a setting in-game switches the game to Custom without altering N64 FPS or Default.
+        store.set_game_setting_override("goldeneye", "GoldenEye 007", "show_fps", "1");
+        assert_eq!(store.game_profile_label("goldeneye"), CUSTOM_PROFILE);
+        assert!(store.is_game_custom("goldeneye"));
+        assert!(!store.profiles["N64 FPS"].settings.contains_key("show_fps"));
+        assert!(!store.default.settings.contains_key("show_fps"));
+
+        // Promoting Custom to a new named profile preserves the diff and switches the game to it.
+        let promoted =
+            store.promote_game_to_profile("goldeneye", "GoldenEye 007", "GoldenEye 60").unwrap();
+        assert_eq!(promoted, "GoldenEye 60");
+        assert_eq!(store.game_profile_label("goldeneye"), "GoldenEye 60");
+        assert!(!store.is_game_custom("goldeneye"));
+        assert_eq!(
+            store.profiles["GoldenEye 60"].settings.get("show_fps").map(String::as_str),
+            Some("1")
+        );
+
+        // Renaming a profile re-links assigned games.
+        store.rename_profile("GoldenEye 60", "GE Pro").unwrap();
+        assert_eq!(store.game_profile_label("goldeneye"), "GE Pro");
+
+        // Persistence round-trip.
+        store.save(dir.path(), "n64emu").unwrap();
+        let reloaded = CoreProfileStore::load(dir.path(), "n64emu");
+        assert_eq!(reloaded, store);
+
+        // Deleting a profile resets assigned games back to Default and prunes empty entries.
+        let mut store2 = reloaded;
+        assert!(store2.delete_profile("GE Pro"));
+        assert_eq!(store2.game_profile_label("goldeneye"), DEFAULT_PROFILE);
+        assert!(!store2.games.contains_key("goldeneye"));
+    }
+
+    #[test]
+    fn setting_values_parse_format_and_step() {
+        assert_eq!(SettingValues::Toggle.parse("1"), Some(1));
+        assert_eq!(SettingValues::Toggle.parse("Off"), Some(0));
+        assert_eq!(SettingValues::Toggle.format_display(1), "On");
+        assert_eq!(SettingValues::Toggle.step(0, true, true), 1);
+
+        let choices = SettingValues::Choice(vec!["4:3".into(), "Console".into(), "16:9".into()]);
+        assert_eq!(choices.parse("Square"), Some(1));
+        assert_eq!(choices.format_persisted(2), "16:9");
+        assert_eq!(choices.step(2, true, true), 0);
+
+        let range = SettingValues::Range { min: 0, max: 100, step: 5, unit: "%".into() };
+        assert_eq!(range.parse("75"), Some(75));
+        assert_eq!(range.parse("120"), None);
+        assert_eq!(range.format_display(75), "75%");
+        assert_eq!(range.step(100, true, false), 100);
     }
 }

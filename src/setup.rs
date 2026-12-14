@@ -14,6 +14,9 @@ use crate::SYSTEMS;
 use crate::browse::{self, Browser, Chosen};
 use crate::controllers::{Capture, ControlUiMode, ControllerEditor};
 use crate::controllers_view::CtrlHit;
+use crate::core_settings::{
+    self, CoreProfileStore, MAX_PROFILE_NAME_LEN, ProfileTarget, SettingCategory,
+};
 use crate::icons::ui;
 use crate::meta::ProviderChoice;
 use crate::meta::creds::Credentials;
@@ -34,15 +37,18 @@ pub enum Category {
     Appearance,
     /// Installed emuforge cores and desktop libretro cores.
     Cores,
+    /// Per-core profiles (Default, named profiles, and per-game custom settings/controls/touch).
+    CoreSettings,
     /// Version and open-source attributions.
     About,
 }
 
 impl Category {
     /// All categories in sidebar order.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Library,
         Self::Cores,
+        Self::CoreSettings,
         Self::Metadata,
         Self::Controllers,
         Self::Appearance,
@@ -57,6 +63,7 @@ impl Category {
             Self::Controllers => "Controllers",
             Self::Appearance => "Appearance",
             Self::Cores => "Cores",
+            Self::CoreSettings => "Core Settings",
             Self::About => "About",
         }
     }
@@ -69,6 +76,7 @@ impl Category {
             Self::Controllers => ui::CONTROLLER,
             Self::Appearance => ui::PALETTE,
             Self::Cores => ui::CPU,
+            Self::CoreSettings => ui::SLIDERS,
             Self::About => ui::INFO,
         }
     }
@@ -115,6 +123,202 @@ impl ControllerTab {
             Self::Hotkeys => "Hotkeys",
         }
     }
+}
+
+/// Sub-tab inside the Core Settings profile / game editor.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ProfileEditorTab {
+    /// Video settings.
+    #[default]
+    Video,
+    /// Audio settings.
+    Audio,
+    /// System / hardware settings.
+    System,
+    /// Enhancements / extras settings.
+    Enhancements,
+    /// Input & accessories settings.
+    Input,
+    /// Console controller button bindings (`controls.txt` inside the profile).
+    Controls,
+    /// Mobile touch layout (`TouchLayout` inside the profile).
+    Touch,
+}
+
+impl ProfileEditorTab {
+    /// All sub-tabs in display order.
+    pub const ALL: [Self; 7] = [
+        Self::Video,
+        Self::Audio,
+        Self::System,
+        Self::Enhancements,
+        Self::Input,
+        Self::Controls,
+        Self::Touch,
+    ];
+
+    /// Display label.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Video => "Video",
+            Self::Audio => "Audio",
+            Self::System => "System",
+            Self::Enhancements => "Enhancements",
+            Self::Input => "Input",
+            Self::Controls => "Controls",
+            Self::Touch => "Touch",
+        }
+    }
+
+    /// Matching [`SettingCategory`] for the 5 setting tabs, or `None` for Controls/Touch.
+    #[must_use]
+    pub const fn setting_category(self) -> Option<SettingCategory> {
+        match self {
+            Self::Video => Some(SettingCategory::Video),
+            Self::Audio => Some(SettingCategory::Audio),
+            Self::System => Some(SettingCategory::System),
+            Self::Enhancements => Some(SettingCategory::Enhancements),
+            Self::Input => Some(SettingCategory::Input),
+            Self::Controls | Self::Touch => None,
+        }
+    }
+
+    /// Cycles sub-tabs left or right.
+    #[must_use]
+    pub fn step(self, by: isize) -> Self {
+        let idx = Self::ALL.iter().position(|&t| t == self).unwrap_or(0) as isize;
+        Self::ALL[(idx + by).rem_euclid(Self::ALL.len() as isize) as usize]
+    }
+}
+
+/// Action performed when submitting the inline profile-name prompt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ProfileNamePromptKind {
+    /// Create a brand-new named profile for the open core.
+    Create,
+    /// Rename an existing named profile.
+    Rename(String),
+    /// Duplicate `None` (`Default`) or `Some(name)` into a new named profile.
+    Duplicate(Option<String>),
+    /// Promote a game's isolated `"Custom"` overrides into a reusable named profile.
+    PromoteGame {
+        /// Canonical `game_id`.
+        game_id: String,
+        /// Game display title.
+        title: String,
+    },
+}
+
+/// Inline text-input modal for naming/renaming/promoting a core profile.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProfileNamePrompt {
+    /// What submitting this prompt does.
+    pub kind: ProfileNamePromptKind,
+    /// Editable profile name buffer.
+    pub text: String,
+    /// Validation error message if the last submission failed.
+    pub error: Option<String>,
+}
+
+impl ProfileNamePrompt {
+    /// Heading shown above the text input.
+    #[must_use]
+    pub fn title(&self) -> String {
+        match &self.kind {
+            ProfileNamePromptKind::Create => "New Core Profile".into(),
+            ProfileNamePromptKind::Rename(old) => format!("Rename Profile \"{old}\""),
+            ProfileNamePromptKind::Duplicate(None) => "Duplicate Default Profile".into(),
+            ProfileNamePromptKind::Duplicate(Some(src)) => format!("Duplicate \"{src}\""),
+            ProfileNamePromptKind::PromoteGame { title, .. } => {
+                format!("Save \"{title}\" Settings as Profile")
+            }
+        }
+    }
+}
+
+/// Current drill-down level inside `Category::CoreSettings`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum CoreSettingsPage {
+    /// Level 1: list of installed emuforge cores.
+    #[default]
+    CoreList,
+    /// Level 2: one core's Profiles + Customized Games hub.
+    CoreHub {
+        /// Emulator id (`"nesemu"`, `"n64emu"`, ...).
+        emulator: String,
+        /// Human-readable console/core name.
+        display_name: String,
+        /// Matching index in [`SYSTEMS`].
+        system_idx: usize,
+    },
+    /// Level 3: editing one profile (`Default`, named profile, or a game's `Custom` overrides).
+    Edit {
+        /// Emulator id.
+        emulator: String,
+        /// Human-readable console/core name.
+        display_name: String,
+        /// Matching index in [`SYSTEMS`].
+        system_idx: usize,
+        /// Which profile or game entry is being edited.
+        target: ProfileTarget,
+        /// Active sub-tab (`Video`..`Touch`).
+        tab: ProfileEditorTab,
+    },
+}
+
+/// State for the Global `Core Settings` category.
+#[derive(Clone, Debug, Default)]
+pub struct CoreSettingsUi {
+    /// Active drill-down page.
+    pub page: CoreSettingsPage,
+    /// Loaded profile store for the active core (when on `CoreHub` or `Edit`).
+    pub store: CoreProfileStore,
+    /// Active inline profile-name prompt, if open.
+    pub prompt: Option<ProfileNamePrompt>,
+    /// Selected row index for keyboard/gamepad navigation inside Core Settings.
+    pub selected: usize,
+}
+
+/// Click / tap actions emitted by the Global `Core Settings` view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CoreSettingsHit {
+    /// Open the Core Hub for available core `idx`.
+    OpenCore(usize),
+    /// Navigate back one level inside Core Settings.
+    Back,
+    /// Edit the open core's `Default` profile.
+    EditDefault,
+    /// Reset the open core's `Default` profile (opens confirm).
+    ResetDefault,
+    /// Open the `+ New Profile` name prompt.
+    NewProfile,
+    /// Edit named profile at sorted index `idx`.
+    EditProfile(usize),
+    /// Rename named profile at sorted index `idx`.
+    RenameProfile(usize),
+    /// Duplicate `None` (`Default`) or `Some(idx)` named profile.
+    DuplicateProfile(Option<usize>),
+    /// Delete named profile at sorted index `idx` (opens confirm).
+    DeleteProfile(usize),
+    /// Cycle assigned profile for customized game at sorted index `idx`.
+    CycleGameProfile(usize, isize),
+    /// Edit customized game at sorted index `idx`.
+    EditGame(usize),
+    /// Promote customized game at sorted index `idx` to a named profile.
+    PromoteGame(usize),
+    /// Clear customized game at sorted index `idx` back to Default (opens confirm).
+    ClearGame(usize),
+    /// Switch sub-tab (`Video`..`Touch`) inside the Profile / Game Editor.
+    EditorTab(ProfileEditorTab),
+    /// Step setting at visible index `idx` (`true` = next, `false` = prev).
+    StepSetting(usize, bool),
+    /// Reset setting at visible index `idx` back to inherited default.
+    ResetSetting(usize),
+    /// Inline profile-name prompt submit (`true`) or cancel (`false`).
+    PromptSubmit(bool),
+    /// Inline profile-name prompt on-screen keyboard key (`\x08` del, `\x15` clear, `\r` submit).
+    PromptKey(char),
 }
 
 /// Which text field is focused for typing in the Metadata -> IGDB panel.
@@ -250,6 +454,27 @@ pub enum ConfirmAction {
     RestoreGeneralDefaults,
     /// Restore all 4 controller ports, hotkeys, and active console controls back to defaults.
     RestoreGamepadDefaults,
+    /// Delete a custom named profile from `emulator` (linked games fall back to Default).
+    DeleteCoreProfile {
+        /// Emulator id.
+        emulator: String,
+        /// Profile name.
+        name: String,
+    },
+    /// Reset `emulator`'s core-wide Default profile back to factory defaults.
+    ResetCoreDefault {
+        /// Emulator id.
+        emulator: String,
+    },
+    /// Clear a game's assigned profile and isolated `"Custom"` overrides back to Default.
+    ClearGameProfile {
+        /// Emulator id.
+        emulator: String,
+        /// Canonical `game_id`.
+        game_id: String,
+        /// Game display title.
+        title: String,
+    },
 }
 
 /// Confirmation dialog before destructive or reset actions.
@@ -427,6 +652,8 @@ pub struct Setup {
     pub custom_theme_slot: CustomSlot,
     /// Active HSV (`hue` in 0..360, `sat` in 0..=1, `val` in 0..=1) for the selected custom slot.
     pub custom_hsv: (f32, f32, f32),
+    /// Per-core profiles & per-game custom settings UI state (`Category::CoreSettings`).
+    pub core_settings: CoreSettingsUi,
     main_chosen: usize,
     holding: Option<String>,
 }
@@ -493,6 +720,7 @@ impl Setup {
             custom_theme_open: false,
             custom_theme_slot: CustomSlot::Accent,
             custom_hsv: rgb_to_hsv(CustomTheme::default().get(CustomSlot::Accent)),
+            core_settings: CoreSettingsUi::default(),
             main_chosen: 1,
             holding: None,
         }
@@ -521,11 +749,16 @@ impl Setup {
         self.confirm = None;
         self.said = None;
         self.controller_editor.capture = None;
+        self.core_settings.prompt = None;
         if cat == Category::Controllers {
             self.mobile_ctrl_tab_pinned = false;
             if !self.live_pads.is_empty() {
                 self.mobile_ctrl_tab = MobileCtrlTab::Gamepad;
             }
+        }
+        if cat == Category::CoreSettings {
+            self.core_settings.page = CoreSettingsPage::CoreList;
+            self.core_settings.selected = 0;
         }
         self.chosen = first_choosable(&self.rows(settings));
     }
@@ -605,9 +838,583 @@ impl Setup {
         ));
     }
 
-    /// Persists the active system's touch coordinate map to `<data_dir>/touch/<system>.txt`.
-    pub fn save_touch_layout(&self) {
+    /// Persists the active touch coordinate map: into the open Core Settings profile/game when
+    /// editing a profile's Touch tab, or `<data_dir>/touch/<system>.txt` otherwise.
+    pub fn save_touch_layout(&mut self) {
+        if self.category == Category::CoreSettings
+            && let CoreSettingsPage::Edit { emulator, target, .. } = &self.core_settings.page
+        {
+            let emulator = emulator.clone();
+            let target = target.clone();
+            let text = self.touch_layout.to_text();
+            if let Some(data) = self.core_settings.store.target_data_mut(&target) {
+                data.touch_layout = Some(text);
+                let _ = self.core_settings.store.save(&self.facts.data, &emulator);
+            }
+            return;
+        }
         let _ = self.touch_layout.write(&self.facts.data);
+    }
+
+    /// Resets the touch layout for the active Core Settings profile/game target back to inherited
+    /// defaults.
+    pub fn reset_profile_touch_layout(&mut self) {
+        let CoreSettingsPage::Edit { emulator, system_idx, target, .. } = &self.core_settings.page
+        else {
+            self.reset_touch_orientation();
+            return;
+        };
+        let emulator = emulator.clone();
+        let sys_idx = *system_idx;
+        let target = target.clone();
+        if let Some(data) = self.core_settings.store.target_data_mut(&target) {
+            data.touch_layout = None;
+        }
+        if let ProfileTarget::Game { game_id, .. } = &target {
+            self.core_settings.store.prune_game_if_default(game_id);
+        }
+        let _ = self.core_settings.store.save(&self.facts.data, &emulator);
+        let resolved = self.core_settings.store.resolve_for_target(&target);
+        let folder = SYSTEMS.get(sys_idx).map_or("nes", |s| s.folder);
+        self.touch_layout =
+            core_settings::resolve_launch_touch(&resolved, &self.facts.data, folder);
+        self.touch_selected = None;
+        self.said = Some("Reset touch layout to profile/console default".into());
+    }
+
+    /// Opens the Core Hub (Profiles + Customized Games) for `emulator`.
+    pub fn open_core_hub(&mut self, emulator: &str, display_name: &str, system_idx: usize) {
+        self.core_settings.store = CoreProfileStore::load(&self.facts.data, emulator);
+        self.core_settings.page = CoreSettingsPage::CoreHub {
+            emulator: emulator.to_owned(),
+            display_name: display_name.to_owned(),
+            system_idx,
+        };
+        self.core_settings.prompt = None;
+        self.core_settings.selected = 0;
+        self.controller_editor.cancel_capture(None);
+        self.touch_fullscreen = false;
+        self.sidebar_focus = false;
+        self.said = None;
+    }
+
+    /// Opens the 7-tab Profile / Game Editor (`Video`..`Touch`) for `target`.
+    pub fn open_profile_editor(
+        &mut self,
+        emulator: &str,
+        display_name: &str,
+        system_idx: usize,
+        target: ProfileTarget,
+        tab: ProfileEditorTab,
+    ) {
+        self.core_settings.store = CoreProfileStore::load(&self.facts.data, emulator);
+        let resolved = self.core_settings.store.resolve_for_target(&target);
+        let core_dir = core_settings::core_data_dir(&self.facts.data, self.facts.android, emulator);
+        let ctrl_text = core_settings::resolve_launch_controls(&resolved, Some(&core_dir));
+        if let Some(found) = crate::cores::loaded(emulator)
+            && let Ok(core) = found.core()
+        {
+            self.controller_editor = ControllerEditor::for_profile(
+                self.facts.data.clone(),
+                self.facts.android,
+                system_idx,
+                core.emulator.name,
+                core.emulator.buttons,
+                ctrl_text.as_deref(),
+                self.controller_editor.mode,
+            );
+        }
+        let folder = SYSTEMS.get(system_idx).map_or("nes", |s| s.folder);
+        self.touch_system = system_idx;
+        self.touch_layout =
+            core_settings::resolve_launch_touch(&resolved, &self.facts.data, folder);
+        self.touch_selected = None;
+        self.touch_fullscreen = false;
+        self.core_settings.page = CoreSettingsPage::Edit {
+            emulator: emulator.to_owned(),
+            display_name: display_name.to_owned(),
+            system_idx,
+            target,
+            tab,
+        };
+        self.core_settings.prompt = None;
+        self.core_settings.selected = 0;
+        self.sidebar_focus = false;
+        self.said = None;
+    }
+
+    /// Switches the active sub-tab inside the Core Settings Profile / Game Editor.
+    pub fn set_profile_editor_tab(&mut self, tab: ProfileEditorTab) {
+        if let CoreSettingsPage::Edit { tab: cur, .. } = &mut self.core_settings.page {
+            *cur = tab;
+            self.core_settings.selected = 0;
+            self.controller_editor.cancel_capture(None);
+            self.touch_fullscreen = false;
+        }
+    }
+
+    /// Navigates one level up inside `Category::CoreSettings`. Returns `true` if handled.
+    pub fn back_core_settings(&mut self) -> bool {
+        if self.touch_fullscreen {
+            self.touch_fullscreen = false;
+            return true;
+        }
+        if self.core_settings.prompt.is_some() {
+            self.core_settings.prompt = None;
+            return true;
+        }
+        match self.core_settings.page.clone() {
+            CoreSettingsPage::Edit { emulator, display_name, system_idx, .. } => {
+                self.open_core_hub(&emulator, &display_name, system_idx);
+                true
+            }
+            CoreSettingsPage::CoreHub { .. } => {
+                self.core_settings.page = CoreSettingsPage::CoreList;
+                self.core_settings.selected = 0;
+                true
+            }
+            CoreSettingsPage::CoreList => false,
+        }
+    }
+
+    /// Steps one setting inside the active Core Settings Profile / Game Editor and persists it.
+    pub fn step_profile_setting(&mut self, setting_name: &str, up: bool) {
+        let CoreSettingsPage::Edit { emulator, target, .. } = self.core_settings.page.clone()
+        else {
+            return;
+        };
+        let Some(found) = crate::cores::loaded(&emulator) else { return };
+        let Ok(core) = found.core() else { return };
+        let core_dir =
+            core_settings::core_data_dir(&self.facts.data, self.facts.android, &emulator);
+        let defs = core_settings::settings_for_emulator(core.emulator, Some(&core_dir));
+        let Some(item) = defs.iter().find(|d| d.name == setting_name) else { return };
+        let resolved = self.core_settings.store.resolve_for_target(&target);
+        let cur = resolved
+            .settings
+            .get(setting_name)
+            .and_then(|raw| item.values.parse(raw))
+            .unwrap_or(item.default);
+        let next = item.values.step(cur, up, true);
+        let persisted = item.values.format_persisted(next);
+        if let Some(data) = self.core_settings.store.target_data_mut(&target) {
+            data.settings.insert(setting_name.to_owned(), persisted);
+            let _ = self.core_settings.store.save(&self.facts.data, &emulator);
+        }
+    }
+
+    /// Clears a single setting override from the active Core Settings profile/game target so it
+    /// inherits from its base (`Default` or factory default).
+    pub fn reset_profile_setting(&mut self, setting_name: &str) {
+        let CoreSettingsPage::Edit { emulator, target, .. } = self.core_settings.page.clone()
+        else {
+            return;
+        };
+        if let Some(data) = self.core_settings.store.target_data_mut(&target) {
+            data.settings.remove(setting_name);
+        }
+        if let ProfileTarget::Game { game_id, .. } = &target {
+            self.core_settings.store.prune_game_if_default(game_id);
+        }
+        let _ = self.core_settings.store.save(&self.facts.data, &emulator);
+    }
+
+    /// Flushes any dirty controller bindings from `controller_editor` into the open Core Settings
+    /// profile/game target.
+    pub fn sync_profile_controls_if_dirty(&mut self) {
+        if self.category != Category::CoreSettings || !self.controller_editor.take_controls_dirty()
+        {
+            return;
+        }
+        let CoreSettingsPage::Edit { emulator, target, .. } = self.core_settings.page.clone()
+        else {
+            return;
+        };
+        if let Some(text) = self.controller_editor.controls_text()
+            && let Some(data) = self.core_settings.store.target_data_mut(&target)
+        {
+            data.controls = Some(text);
+            let _ = self.core_settings.store.save(&self.facts.data, &emulator);
+        }
+    }
+
+    /// Resets the open profile/game target's controller bindings back to inherited defaults.
+    pub fn reset_profile_controls(&mut self) {
+        let CoreSettingsPage::Edit { emulator, target, .. } = self.core_settings.page.clone()
+        else {
+            self.controller_editor.reset_console_defaults();
+            return;
+        };
+        if let Some(data) = self.core_settings.store.target_data_mut(&target) {
+            data.controls = None;
+        }
+        if let ProfileTarget::Game { game_id, .. } = &target {
+            self.core_settings.store.prune_game_if_default(game_id);
+        }
+        let _ = self.core_settings.store.save(&self.facts.data, &emulator);
+        let resolved = self.core_settings.store.resolve_for_target(&target);
+        let core_dir =
+            core_settings::core_data_dir(&self.facts.data, self.facts.android, &emulator);
+        let ctrl_text = core_settings::resolve_launch_controls(&resolved, Some(&core_dir));
+        self.controller_editor.apply_controls_text(ctrl_text.as_deref());
+        self.controller_editor.note = Some("Controls reset to inherited defaults".into());
+    }
+
+    /// Cycles a game's assigned profile in `CoreHub` across `Default` and named profiles.
+    pub fn cycle_game_profile(&mut self, game_id: &str, title: &str, by: isize) {
+        let CoreSettingsPage::CoreHub { emulator, .. } = self.core_settings.page.clone() else {
+            return;
+        };
+        let mut choices: Vec<Option<String>> = vec![None];
+        for name in self.core_settings.store.profile_names() {
+            choices.push(Some(name));
+        }
+        if choices.len() <= 1 {
+            self.said = Some("Create a named profile first to switch games onto it".into());
+            return;
+        }
+        let current = self
+            .core_settings
+            .store
+            .games
+            .get(game_id)
+            .and_then(|e| if e.custom.is_empty() { e.profile.clone() } else { None });
+        let idx = choices.iter().position(|c| *c == current).unwrap_or(0) as isize;
+        let next = &choices[(idx + by).rem_euclid(choices.len() as isize) as usize];
+        self.core_settings.store.assign_game_profile(game_id, title, next.as_deref());
+        let _ = self.core_settings.store.save(&self.facts.data, &emulator);
+        let label = next.as_deref().unwrap_or(core_settings::DEFAULT_PROFILE);
+        self.said = Some(format!("Assigned \"{title}\" to profile {label}"));
+    }
+
+    /// Opens the inline custom profile name prompt.
+    pub fn start_profile_name_prompt(&mut self, kind: ProfileNamePromptKind, initial: &str) {
+        self.core_settings.prompt =
+            Some(ProfileNamePrompt { kind, text: initial.to_owned(), error: None });
+        self.sidebar_focus = false;
+    }
+
+    /// Commits the open inline profile name prompt.
+    pub fn commit_profile_name_prompt(&mut self) {
+        let Some(prompt) = self.core_settings.prompt.clone() else { return };
+        let (emulator, display_name, system_idx) = match &self.core_settings.page {
+            CoreSettingsPage::CoreHub { emulator, display_name, system_idx }
+            | CoreSettingsPage::Edit { emulator, display_name, system_idx, .. } => {
+                (emulator.clone(), display_name.clone(), *system_idx)
+            }
+            CoreSettingsPage::CoreList => return,
+        };
+        let res = match &prompt.kind {
+            ProfileNamePromptKind::Create => {
+                self.core_settings.store.create_profile(&prompt.text, None)
+            }
+            ProfileNamePromptKind::Rename(old) => {
+                self.core_settings.store.rename_profile(old, &prompt.text)
+            }
+            ProfileNamePromptKind::Duplicate(src) => {
+                self.core_settings.store.duplicate_profile(src.as_deref(), &prompt.text)
+            }
+            ProfileNamePromptKind::PromoteGame { game_id, title } => {
+                self.core_settings.store.promote_game_to_profile(game_id, title, &prompt.text)
+            }
+        };
+        match res {
+            Ok(name) => {
+                let _ = self.core_settings.store.save(&self.facts.data, &emulator);
+                self.core_settings.prompt = None;
+                match prompt.kind {
+                    ProfileNamePromptKind::Create | ProfileNamePromptKind::Duplicate(_) => {
+                        self.open_profile_editor(
+                            &emulator,
+                            &display_name,
+                            system_idx,
+                            ProfileTarget::Named(name.clone()),
+                            ProfileEditorTab::Video,
+                        );
+                        self.said = Some(format!("Created profile \"{name}\""));
+                    }
+                    ProfileNamePromptKind::Rename(_) => {
+                        self.said = Some(format!("Renamed profile to \"{name}\""));
+                    }
+                    ProfileNamePromptKind::PromoteGame { title, .. } => {
+                        self.said = Some(format!("Saved \"{title}\" as profile \"{name}\""));
+                    }
+                }
+            }
+            Err(err) => {
+                if let Some(p) = &mut self.core_settings.prompt {
+                    p.error = Some(err);
+                }
+            }
+        }
+    }
+
+    /// Prompts to delete a custom named profile.
+    pub fn ask_delete_core_profile(&mut self, emulator: String, name: String) {
+        self.confirm = Some(Confirm {
+            question: format!("Delete profile \"{name}\"?"),
+            detail: "Games linked to this profile will fall back to the core's Default profile."
+                .into(),
+            no_label: "Keep",
+            yes_label: "Delete",
+            yes: false,
+            action: ConfirmAction::DeleteCoreProfile { emulator, name },
+        });
+    }
+
+    /// Prompts to reset a core's Default profile back to factory defaults.
+    pub fn ask_reset_core_default(&mut self, emulator: String) {
+        self.confirm = Some(Confirm {
+            question: format!("Reset {emulator} Default profile?"),
+            detail:
+                "Clears core-wide settings, controller bindings, and touch overrides back to factory defaults."
+                    .into(),
+            no_label: "Cancel",
+            yes_label: "Reset Default",
+            yes: false,
+            action: ConfirmAction::ResetCoreDefault { emulator },
+        });
+    }
+
+    /// Prompts to clear a game's assigned profile / custom overrides back to Default.
+    pub fn ask_clear_game_profile(&mut self, emulator: String, game_id: String, title: String) {
+        self.confirm = Some(Confirm {
+            question: format!("Clear custom settings for \"{title}\"?"),
+            detail: "This game will revert to the core's Default profile.".into(),
+            no_label: "Keep",
+            yes_label: "Clear",
+            yes: false,
+            action: ConfirmAction::ClearGameProfile { emulator, game_id, title },
+        });
+    }
+
+    /// Handles a click/tap action inside the Global `Core Settings` view.
+    pub fn apply_core_settings_hit(&mut self, hit: CoreSettingsHit) -> Effect {
+        self.sidebar_focus = false;
+        self.said = None;
+        match hit {
+            CoreSettingsHit::OpenCore(idx) => {
+                let cores = core_settings::available_cores();
+                if let Some((emu, name, sys_idx, _)) = cores.get(idx) {
+                    self.open_core_hub(emu, name, *sys_idx);
+                }
+            }
+            CoreSettingsHit::Back => {
+                self.back_core_settings();
+            }
+            CoreSettingsHit::EditDefault => {
+                if let CoreSettingsPage::CoreHub { emulator, display_name, system_idx } =
+                    self.core_settings.page.clone()
+                {
+                    self.open_profile_editor(
+                        &emulator,
+                        &display_name,
+                        system_idx,
+                        ProfileTarget::Default,
+                        ProfileEditorTab::Video,
+                    );
+                }
+            }
+            CoreSettingsHit::ResetDefault => {
+                if let CoreSettingsPage::CoreHub { emulator, .. } = self.core_settings.page.clone()
+                {
+                    self.ask_reset_core_default(emulator);
+                }
+            }
+            CoreSettingsHit::NewProfile => {
+                self.start_profile_name_prompt(ProfileNamePromptKind::Create, "");
+            }
+            CoreSettingsHit::EditProfile(idx) => {
+                if let CoreSettingsPage::CoreHub { emulator, display_name, system_idx } =
+                    self.core_settings.page.clone()
+                    && let Some(name) = self.core_settings.store.profile_names().get(idx).cloned()
+                {
+                    self.open_profile_editor(
+                        &emulator,
+                        &display_name,
+                        system_idx,
+                        ProfileTarget::Named(name),
+                        ProfileEditorTab::Video,
+                    );
+                }
+            }
+            CoreSettingsHit::RenameProfile(idx) => {
+                if let Some(name) = self.core_settings.store.profile_names().get(idx).cloned() {
+                    self.start_profile_name_prompt(
+                        ProfileNamePromptKind::Rename(name.clone()),
+                        &name,
+                    );
+                }
+            }
+            CoreSettingsHit::DuplicateProfile(opt_idx) => {
+                let src =
+                    opt_idx.and_then(|i| self.core_settings.store.profile_names().get(i).cloned());
+                let seed = match &src {
+                    Some(name) => format!("{name} Copy"),
+                    None => "Custom Copy".into(),
+                };
+                self.start_profile_name_prompt(ProfileNamePromptKind::Duplicate(src), &seed);
+            }
+            CoreSettingsHit::DeleteProfile(idx) => {
+                if let CoreSettingsPage::CoreHub { emulator, .. } = self.core_settings.page.clone()
+                    && let Some(name) = self.core_settings.store.profile_names().get(idx).cloned()
+                {
+                    self.ask_delete_core_profile(emulator, name);
+                }
+            }
+            CoreSettingsHit::CycleGameProfile(idx, by) => {
+                let games: Vec<(String, String)> = self
+                    .core_settings
+                    .store
+                    .games
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.title.clone()))
+                    .collect();
+                if let Some((gid, title)) = games.get(idx) {
+                    let display = if title.is_empty() { gid.as_str() } else { title.as_str() };
+                    self.cycle_game_profile(gid, display, by);
+                }
+            }
+            CoreSettingsHit::EditGame(idx) => {
+                if let CoreSettingsPage::CoreHub { emulator, display_name, system_idx } =
+                    self.core_settings.page.clone()
+                {
+                    let games: Vec<(String, String)> = self
+                        .core_settings
+                        .store
+                        .games
+                        .iter()
+                        .map(|(k, v)| (k.clone(), v.title.clone()))
+                        .collect();
+                    if let Some((gid, title)) = games.get(idx) {
+                        self.open_profile_editor(
+                            &emulator,
+                            &display_name,
+                            system_idx,
+                            ProfileTarget::Game { game_id: gid.clone(), title: title.clone() },
+                            ProfileEditorTab::Video,
+                        );
+                    }
+                }
+            }
+            CoreSettingsHit::PromoteGame(idx) => {
+                let games: Vec<(String, String)> = self
+                    .core_settings
+                    .store
+                    .games
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.title.clone()))
+                    .collect();
+                if let Some((gid, title)) = games.get(idx) {
+                    let display = if title.is_empty() { gid.clone() } else { title.clone() };
+                    self.start_profile_name_prompt(
+                        ProfileNamePromptKind::PromoteGame {
+                            game_id: gid.clone(),
+                            title: display.clone(),
+                        },
+                        &display,
+                    );
+                }
+            }
+            CoreSettingsHit::ClearGame(idx) => {
+                if let CoreSettingsPage::CoreHub { emulator, .. } = self.core_settings.page.clone()
+                {
+                    let games: Vec<(String, String)> = self
+                        .core_settings
+                        .store
+                        .games
+                        .iter()
+                        .map(|(k, v)| (k.clone(), v.title.clone()))
+                        .collect();
+                    if let Some((gid, title)) = games.get(idx) {
+                        let display = if title.is_empty() { gid.clone() } else { title.clone() };
+                        self.ask_clear_game_profile(emulator, gid.clone(), display);
+                    }
+                }
+            }
+            CoreSettingsHit::EditorTab(tab) => self.set_profile_editor_tab(tab),
+            CoreSettingsHit::StepSetting(idx, up) => {
+                if let CoreSettingsPage::Edit { emulator, tab, .. } =
+                    self.core_settings.page.clone()
+                    && let Some(cat) = tab.setting_category()
+                    && let Some(found) = crate::cores::loaded(&emulator)
+                    && let Ok(core) = found.core()
+                {
+                    let core_dir = core_settings::core_data_dir(
+                        &self.facts.data,
+                        self.facts.android,
+                        &emulator,
+                    );
+                    let items: Vec<String> =
+                        core_settings::settings_for_emulator(core.emulator, Some(&core_dir))
+                            .into_iter()
+                            .filter(|s| s.category == cat)
+                            .map(|s| s.name)
+                            .collect();
+                    if let Some(name) = items.get(idx) {
+                        self.core_settings.selected = idx;
+                        self.step_profile_setting(name, up);
+                    }
+                }
+            }
+            CoreSettingsHit::ResetSetting(idx) => {
+                if let CoreSettingsPage::Edit { emulator, tab, .. } =
+                    self.core_settings.page.clone()
+                    && let Some(cat) = tab.setting_category()
+                    && let Some(found) = crate::cores::loaded(&emulator)
+                    && let Ok(core) = found.core()
+                {
+                    let core_dir = core_settings::core_data_dir(
+                        &self.facts.data,
+                        self.facts.android,
+                        &emulator,
+                    );
+                    let items: Vec<String> =
+                        core_settings::settings_for_emulator(core.emulator, Some(&core_dir))
+                            .into_iter()
+                            .filter(|s| s.category == cat)
+                            .map(|s| s.name)
+                            .collect();
+                    if let Some(name) = items.get(idx) {
+                        self.core_settings.selected = idx;
+                        self.reset_profile_setting(name);
+                    }
+                }
+            }
+            CoreSettingsHit::PromptSubmit(yes) => {
+                if yes {
+                    self.commit_profile_name_prompt();
+                } else {
+                    self.core_settings.prompt = None;
+                }
+            }
+            CoreSettingsHit::PromptKey(ch) => {
+                if ch == '\r' {
+                    self.commit_profile_name_prompt();
+                } else {
+                    let mut buf = [0u8; 4];
+                    self.text(ch.encode_utf8(&mut buf));
+                }
+            }
+        }
+        Effect::None
+    }
+
+    /// Steps rumble strength on physical port `idx` (0 to 100%).
+    pub fn step_port_rumble_strength(
+        &mut self,
+        idx: usize,
+        delta: i8,
+        settings: &mut Settings,
+    ) -> Effect {
+        if let Some(port) = settings.ports.get_mut(idx) {
+            let next = (i16::from(port.rumble_strength) + i16::from(delta)).clamp(0, 100) as u8;
+            if next != port.rumble_strength {
+                port.rumble_strength = next;
+                return Effect::Ports;
+            }
+        }
+        Effect::None
     }
 
     fn count(&self, root: Option<&Path>) -> usize {
@@ -661,7 +1468,10 @@ impl Setup {
                 Category::Library => self.library_rows(settings),
                 Category::Metadata => self.metadata_rows(settings),
                 Category::Appearance => self.appearance_rows(settings),
-                Category::Controllers | Category::Cores | Category::About => Vec::new(),
+                Category::Controllers
+                | Category::Cores
+                | Category::CoreSettings
+                | Category::About => Vec::new(),
             },
             Page::BrowseRoot(browser) => browser_rows_root(browser),
             Page::Folders(system) => self.folder_rows(*system, settings),
@@ -982,17 +1792,25 @@ impl Setup {
 
     /// Whether raw keyboard/gamepad capture is active (rebinding a button or hotkey).
     pub fn capturing_input(&self) -> bool {
-        self.category == Category::Controllers && self.controller_editor.capture.is_some()
+        let in_controls = self.category == Category::Controllers
+            || (self.category == Category::CoreSettings
+                && matches!(
+                    self.core_settings.page,
+                    CoreSettingsPage::Edit { tab: ProfileEditorTab::Controls, .. }
+                ));
+        in_controls && self.controller_editor.capture.is_some()
     }
 
     /// Delivers a captured raw keyboard key name.
     pub fn captured_key(&mut self, key_name: &str) {
         self.controller_editor.handle_captured_key(key_name);
+        self.sync_profile_controls_if_dirty();
     }
 
     /// Delivers a captured raw gamepad input name.
     pub fn captured_pad(&mut self, pad_name: &str) {
         self.controller_editor.handle_captured_pad(pad_name);
+        self.sync_profile_controls_if_dirty();
     }
 
     /// Ticks deliberate analog stick / trigger capture against the live gamepad snapshots.
@@ -1005,7 +1823,9 @@ impl Setup {
             ControllerTab::Port(p) => p,
             ControllerTab::Hotkeys => 0,
         };
-        self.controller_editor.poll_analog_capture(&self.live_pads, port_idx, now)
+        let changed = self.controller_editor.poll_analog_capture(&self.live_pads, port_idx, now);
+        self.sync_profile_controls_if_dirty();
+        changed
     }
 
     /// Handles a click inside the dual-mode Controllers & Hotkeys screen.
@@ -1045,6 +1865,7 @@ impl Setup {
             CtrlHit::Hotspot(idx) => {
                 if right_click {
                     self.controller_editor.reset_single(idx);
+                    self.sync_profile_controls_if_dirty();
                 } else {
                     self.controller_editor.start_bind(idx);
                 }
@@ -1052,8 +1873,22 @@ impl Setup {
             }
             CtrlHit::PortConnected(idx) => self.toggle_port_connected(idx, settings),
             CtrlHit::PortDevice(idx, by) => self.cycle_port_device(idx, by, settings),
+            CtrlHit::PortDeadzone(idx, delta) => self.step_port_deadzone(idx, delta, settings),
+            CtrlHit::PortRumble(idx) => self.toggle_port_rumble(idx, settings),
+            CtrlHit::PortRumbleStrength(idx, delta) => {
+                self.step_port_rumble_strength(idx, delta, settings)
+            }
+            CtrlHit::OpenCoreSettings => {
+                self.set_category(Category::CoreSettings, settings);
+                self.sidebar_focus = false;
+                Effect::None
+            }
             CtrlHit::Tuning(which, delta) => {
-                if !self.controller_editor.step_tuning(which, delta) && which == 0 {
+                if self.controller_editor.step_tuning(which, delta) {
+                    self.sync_profile_controls_if_dirty();
+                    return Effect::None;
+                }
+                if which == 0 {
                     let port_idx = match self.controller_tab {
                         ControllerTab::Port(p) => p,
                         ControllerTab::Hotkeys => 0,
@@ -1063,11 +1898,14 @@ impl Setup {
                 Effect::None
             }
             CtrlHit::ResetDefaults => {
+                if self.category == Category::CoreSettings {
+                    self.reset_profile_controls();
+                    return Effect::None;
+                }
                 let port_idx = match self.controller_tab {
                     ControllerTab::Port(p) => p,
                     ControllerTab::Hotkeys => 0,
                 };
-                self.controller_editor.reset_console_defaults();
                 self.reset_port(port_idx, settings)
             }
             CtrlHit::RestoreAllGamepadDefaults => {
@@ -1128,11 +1966,30 @@ impl Setup {
         if self.confirm.is_some() || self.capturing_input() {
             return false;
         }
-        self.igdb_focus.is_some() || matches!(self.page, Page::Browse(..) | Page::BrowseRoot(..))
+        self.core_settings.prompt.is_some()
+            || self.igdb_focus.is_some()
+            || matches!(self.page, Page::Browse(..) | Page::BrowseRoot(..))
     }
 
-    /// Handles typed or pasted text in IGDB credential fields or the folder browser.
+    /// Handles typed or pasted text in profile name prompts, IGDB fields, or the folder browser.
     pub fn text(&mut self, typed: &str) {
+        if let Some(prompt) = &mut self.core_settings.prompt {
+            prompt.error = None;
+            if typed == "\x15" {
+                prompt.text.clear();
+                return;
+            }
+            if typed == "\x08" {
+                prompt.text.pop();
+                return;
+            }
+            for ch in typed.chars() {
+                if !ch.is_control() && prompt.text.chars().count() < MAX_PROFILE_NAME_LEN {
+                    prompt.text.push(ch);
+                }
+            }
+            return;
+        }
         if typed == "\x15" {
             if let Some(field) = self.igdb_focus {
                 match field {
@@ -1193,6 +2050,20 @@ impl Setup {
             };
         }
 
+        // Typing inside inline Core Profile name prompt
+        if self.core_settings.prompt.is_some() {
+            match button {
+                Button::East => {
+                    self.core_settings.prompt = None;
+                }
+                Button::South | Button::Start => {
+                    self.commit_profile_name_prompt();
+                }
+                _ => {}
+            }
+            return Effect::None;
+        }
+
         // Typing inside IGDB credential inputs
         if let Some(field) = self.igdb_focus {
             match button {
@@ -1225,6 +2096,9 @@ impl Setup {
                     Button::East => {
                         if self.category == Category::Appearance && self.custom_theme_open {
                             self.custom_theme_open = false;
+                            return Effect::None;
+                        }
+                        if self.category == Category::CoreSettings && self.back_core_settings() {
                             return Effect::None;
                         }
                         if !self.sidebar_focus {
@@ -1267,6 +2141,9 @@ impl Setup {
                 }
                 if self.category == Category::Controllers {
                     return self.press_controllers(button, settings);
+                }
+                if self.category == Category::CoreSettings {
+                    return self.press_core_settings(button);
                 }
                 let rows = self.rows(settings);
                 if rows.is_empty() {
@@ -1402,10 +2279,190 @@ impl Setup {
             }
             return Effect::None;
         }
-        if self.controller_editor.press_in_content(button, is_hotkeys) {
+        self.controller_editor.press_in_content(button, is_hotkeys);
+        if button == Button::Left && !is_hotkeys {
             self.sidebar_focus = true;
         }
         Effect::None
+    }
+
+    fn press_core_settings(&mut self, button: Button) -> Effect {
+        if self.touch_fullscreen {
+            if matches!(button, Button::East | Button::Start) {
+                self.touch_fullscreen = false;
+            }
+            return Effect::None;
+        }
+        match self.core_settings.page.clone() {
+            CoreSettingsPage::CoreList => {
+                let cores = core_settings::available_cores();
+                if cores.is_empty() {
+                    if button == Button::Left {
+                        self.sidebar_focus = true;
+                    }
+                    return Effect::None;
+                }
+                let len = cores.len();
+                self.core_settings.selected = self.core_settings.selected.min(len - 1);
+                match button {
+                    Button::Up => {
+                        self.core_settings.selected = (self.core_settings.selected + len - 1) % len;
+                    }
+                    Button::Down => {
+                        self.core_settings.selected = (self.core_settings.selected + 1) % len;
+                    }
+                    Button::Left => self.sidebar_focus = true,
+                    Button::South | Button::Right => {
+                        let (emu, name, sys_idx, _) = &cores[self.core_settings.selected];
+                        self.open_core_hub(emu, name, *sys_idx);
+                    }
+                    _ => {}
+                }
+                Effect::None
+            }
+            CoreSettingsPage::CoreHub { emulator, display_name, system_idx } => {
+                let profiles = self.core_settings.store.profile_names();
+                let games: Vec<(String, String)> = self
+                    .core_settings
+                    .store
+                    .games
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.title.clone()))
+                    .collect();
+                // Rows: 0 = Default, 1..=profiles.len() = named profiles, next = + New Profile,
+                // then games
+                let total = 2 + profiles.len() + games.len();
+                self.core_settings.selected = self.core_settings.selected.min(total - 1);
+                match button {
+                    Button::Up => {
+                        self.core_settings.selected =
+                            (self.core_settings.selected + total - 1) % total;
+                    }
+                    Button::Down => {
+                        self.core_settings.selected = (self.core_settings.selected + 1) % total;
+                    }
+                    Button::Left => {
+                        self.back_core_settings();
+                    }
+                    Button::South => {
+                        let sel = self.core_settings.selected;
+                        if sel == 0 {
+                            self.open_profile_editor(
+                                &emulator,
+                                &display_name,
+                                system_idx,
+                                ProfileTarget::Default,
+                                ProfileEditorTab::Video,
+                            );
+                        } else if sel <= profiles.len() {
+                            let name = profiles[sel - 1].clone();
+                            self.open_profile_editor(
+                                &emulator,
+                                &display_name,
+                                system_idx,
+                                ProfileTarget::Named(name),
+                                ProfileEditorTab::Video,
+                            );
+                        } else if sel == 1 + profiles.len() {
+                            self.start_profile_name_prompt(ProfileNamePromptKind::Create, "");
+                        } else {
+                            let gi = sel - (2 + profiles.len());
+                            if let Some((gid, title)) = games.get(gi) {
+                                self.open_profile_editor(
+                                    &emulator,
+                                    &display_name,
+                                    system_idx,
+                                    ProfileTarget::Game {
+                                        game_id: gid.clone(),
+                                        title: title.clone(),
+                                    },
+                                    ProfileEditorTab::Video,
+                                );
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                Effect::None
+            }
+            CoreSettingsPage::Edit { emulator, target, tab, .. } => {
+                match button {
+                    Button::L2 => {
+                        self.set_profile_editor_tab(tab.step(-1));
+                        return Effect::None;
+                    }
+                    Button::R2 => {
+                        self.set_profile_editor_tab(tab.step(1));
+                        return Effect::None;
+                    }
+                    _ => {}
+                }
+                if tab == ProfileEditorTab::Controls {
+                    let exited = self.controller_editor.press_in_content(button, false);
+                    self.sync_profile_controls_if_dirty();
+                    if exited {
+                        self.back_core_settings();
+                    }
+                    return Effect::None;
+                }
+                if tab == ProfileEditorTab::Touch {
+                    match button {
+                        Button::South => {
+                            let next = match self.touch_layout.mode {
+                                TouchMode::Overlay => TouchMode::Bezel,
+                                TouchMode::Bezel => TouchMode::Overlay,
+                            };
+                            self.set_touch_mode(next);
+                        }
+                        Button::Left => {
+                            self.back_core_settings();
+                        }
+                        _ => {}
+                    }
+                    return Effect::None;
+                }
+                let Some(cat) = tab.setting_category() else { return Effect::None };
+                let Some(found) = crate::cores::loaded(&emulator) else { return Effect::None };
+                let Ok(core) = found.core() else { return Effect::None };
+                let core_dir =
+                    core_settings::core_data_dir(&self.facts.data, self.facts.android, &emulator);
+                let items: Vec<String> =
+                    core_settings::settings_for_emulator(core.emulator, Some(&core_dir))
+                        .into_iter()
+                        .filter(|s| s.category == cat)
+                        .map(|s| s.name)
+                        .collect();
+                if items.is_empty() {
+                    if button == Button::Left {
+                        self.back_core_settings();
+                    }
+                    return Effect::None;
+                }
+                let len = items.len();
+                self.core_settings.selected = self.core_settings.selected.min(len - 1);
+                let active_name = items[self.core_settings.selected].clone();
+                match button {
+                    Button::Up => {
+                        self.core_settings.selected = (self.core_settings.selected + len - 1) % len;
+                    }
+                    Button::Down => {
+                        self.core_settings.selected = (self.core_settings.selected + 1) % len;
+                    }
+                    Button::Left => self.step_profile_setting(&active_name, false),
+                    Button::Right | Button::South => self.step_profile_setting(&active_name, true),
+                    Button::West
+                        if self
+                            .core_settings
+                            .store
+                            .is_target_setting_explicit(&target, &active_name) =>
+                    {
+                        self.reset_profile_setting(&active_name);
+                    }
+                    _ => {}
+                }
+                Effect::None
+            }
+        }
     }
 
     fn press_browser_root(&mut self, button: Button, settings: &mut Settings) -> Effect {
@@ -1760,11 +2817,31 @@ impl Setup {
                 }
                 self.controller_editor.hotkeys = forge_app::hotkeys::Hotkeys::default();
                 self.controller_editor.save_hotkeys();
-                self.controller_editor.reset_console_defaults();
                 self.controller_editor.note =
-                    Some("All gamepad ports, hotkeys, and bindings restored to defaults".into());
-                self.said = Some("Restored all gamepad settings to defaults".into());
+                    Some("All gamepad ports and hotkeys restored to defaults".into());
+                self.said = Some("Restored all gamepad ports and hotkeys to defaults".into());
                 Effect::RestoreGamepadDefaults
+            }
+            ConfirmAction::DeleteCoreProfile { emulator, name } => {
+                self.core_settings.store = CoreProfileStore::load(&self.facts.data, &emulator);
+                self.core_settings.store.delete_profile(&name);
+                let _ = self.core_settings.store.save(&self.facts.data, &emulator);
+                self.said = Some(format!("Deleted profile \"{name}\""));
+                Effect::None
+            }
+            ConfirmAction::ResetCoreDefault { emulator } => {
+                self.core_settings.store = CoreProfileStore::load(&self.facts.data, &emulator);
+                self.core_settings.store.reset_default();
+                let _ = self.core_settings.store.save(&self.facts.data, &emulator);
+                self.said = Some(format!("Reset {emulator} Default profile to factory defaults"));
+                Effect::None
+            }
+            ConfirmAction::ClearGameProfile { emulator, game_id, title } => {
+                self.core_settings.store = CoreProfileStore::load(&self.facts.data, &emulator);
+                self.core_settings.store.clear_game(&game_id);
+                let _ = self.core_settings.store.save(&self.facts.data, &emulator);
+                self.said = Some(format!("Cleared custom settings for \"{title}\""));
+                Effect::None
             }
         }
     }
