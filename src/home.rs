@@ -1482,17 +1482,15 @@ impl Home {
         let safe_bottom = safe.y + safe.h;
         let mut content_h = (safe_bottom - cur_y).max(60.0 * u);
 
-        // On-screen touch keyboard anchored above bottom gesture inset.
-        if self.search.keys.is_some() {
+        // Reserve space for the on-screen touch keyboard anchored above bottom gesture inset,
+        // and draw it AFTER the game list so cards never overlap the keyboard.
+        let keys_area = if self.search.keys.is_some() {
             let kh = (4.0 * 48.0 * u + 16.0 * u).min(content_h * 0.55);
             content_h = (content_h - kh).max(40.0 * u);
-            let keys_area = Rect::new(content_x, cur_y + content_h, content_w, kh);
-            canvas.fill(
-                Rect::new(content_x, keys_area.y, size.0 - content_x, size.1 - keys_area.y),
-                c.panel,
-            );
-            self.draw_mobile_keyboard(canvas, keys_area, u);
-        }
+            Some(Rect::new(content_x, cur_y + content_h, content_w, kh))
+        } else {
+            None
+        };
 
         let content = Rect::new(content_x, cur_y, content_w, content_h);
         if self.library.games.is_empty() {
@@ -1507,10 +1505,16 @@ impl Home {
                 Face::Regular,
                 c.dim,
             );
-        } else if self.layout == Layout::List {
+        } else if keys_area.is_some() || self.layout == Layout::List {
             self.draw_mobile_list(canvas, content, u);
         } else {
             self.draw_mobile_tiles(canvas, content, fm);
+        }
+
+        if let Some(ka) = keys_area {
+            canvas.fill(Rect::new(content_x, ka.y, size.0 - content_x, size.1 - ka.y), c.panel);
+            canvas.hairline_h(content_x, ka.y, size.0 - content_x, c.high);
+            self.draw_mobile_keyboard(canvas, ka, u);
         }
 
         // Floating status toast (clear of gesture pill).
@@ -2016,21 +2020,31 @@ impl Home {
         let left = area.x + (area.w - inner_w) * 0.5;
         let unit = inner_w / 13.0;
         let gap = 4.0 * u;
+        let (chosen_row, chosen_unit) = self.search.keys.unwrap_or((0, 0));
+        let (chosen_at, _) = Self::key_at(chosen_row, chosen_unit);
+        let show_pad_focus = !self.touch;
         for (row, keys) in rows.iter().enumerate() {
             let y = area.y + pad + row as f32 * row_h;
             let mut start = 0;
-            for &(key, span) in keys {
+            for (at, &(key, span)) in keys.iter().enumerate() {
                 let x = left + start as f32 * unit + gap * 0.5;
                 let place = Rect::new(x, y + gap * 0.5, span as f32 * unit - gap, row_h - gap);
                 let is_done = key == Key::Done;
-                canvas.rounded(place, 8.0 * u, if is_done { c.accent } else { c.raised });
+                let chosen = show_pad_focus && row == chosen_row && at == chosen_at;
+                if chosen && canvas.is_gpu() {
+                    canvas.focus_glow(place, 8.0 * u, 8.0 * u, c.accent.alpha(140));
+                }
+                canvas.rounded(place, 8.0 * u, if chosen || is_done { c.accent } else { c.raised });
+                if chosen && is_done {
+                    canvas.outline(place, 8.0 * u, 2.0 * u, c.text);
+                }
                 let label = match key {
                     Key::Char(ch) => ch.to_string(),
                     Key::Space => "Space".into(),
                     Key::Delete => "Del".into(),
                     Key::Done => "Done".into(),
                 };
-                let fg = if is_done { c.on_accent } else { c.text };
+                let fg = if chosen || is_done { c.on_accent } else { c.text };
                 self.text.draw_centred(
                     canvas,
                     (place.x + place.w * 0.5, place.y + place.h * 0.5 + 6.0 * u),
@@ -2956,20 +2970,60 @@ impl Home {
 
     pub(crate) fn draw_keyboard(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
         let c = self.theme.colours;
-        canvas.fill(area, c.panel);
-        let width = (area.w - 48.0 * u).min(900.0 * u);
+        let light = crate::style::is_light(c.background);
+        let pad_x = 16.0 * u;
+        let card = Rect::new(
+            area.x + pad_x,
+            area.y + 2.0 * u,
+            (area.w - pad_x * 2.0).max(200.0 * u),
+            (area.h - 4.0 * u).max(120.0 * u),
+        );
+        let rad = 16.0 * u;
+        if canvas.is_gpu() {
+            canvas.shadow(card, rad, 14.0 * u, 4.0 * u, Rgba(0, 0, 0, 110));
+        }
+        let panel_bg = if light { Rgba(255, 255, 255, 242) } else { Rgba(13, 20, 36, 242) };
+        let border = if light { c.high } else { Rgba(255, 255, 255, 36) };
+        canvas.rounded(card, rad, panel_bg);
+        canvas.outline(card, rad, 1.2, border);
+
+        // Compact controller hint strip along top of the OSK card
+        let hint_h = 22.0 * u;
+        let hint = "D-Pad / Stick: Move    A: Type    X: Backspace    Start: Done    B: Close";
+        let hfit = self.text.fit(hint, 11.5 * u, Face::Regular, card.w - 28.0 * u);
+        self.text.draw_centred(
+            canvas,
+            (card.x + card.w * 0.5, card.y + 15.5 * u),
+            &hfit,
+            11.5 * u,
+            Face::Regular,
+            c.dim,
+        );
+
+        let width = (card.w - 28.0 * u).min(900.0 * u);
         let unit = width / 13.0;
-        let left = area.x + (area.w - width) / 2.0;
+        let left = card.x + (card.w - width) * 0.5;
+        let rows_top = card.y + hint_h + 6.0 * u;
+        let rows_avail = (card.y + card.h - 10.0 * u - rows_top).max(80.0 * u);
+        let row_step = (rows_avail / 4.0).clamp(28.0 * u, 50.0 * u);
+        let key_h = (row_step - 6.0 * u).max(22.0 * u);
+        let font_sz = (key_h * 0.44).clamp(13.0 * u, 18.5 * u);
         let (chosen_row, chosen_unit) = self.search.keys.unwrap_or((0, 0));
         let (chosen_at, _) = Self::key_at(chosen_row, chosen_unit);
         for (row, keys) in keyboard().iter().enumerate() {
-            let y = area.y + 12.0 * u + row as f32 * 50.0 * u;
+            let y = rows_top + row as f32 * row_step;
             let mut start = 0;
             for (at, &(key, span)) in keys.iter().enumerate() {
                 let x = left + start as f32 * unit + 3.0 * u;
-                let place = Rect::new(x, y, span as f32 * unit - 6.0 * u, 44.0 * u);
+                let place = Rect::new(x, y, span as f32 * unit - 6.0 * u, key_h);
                 let chosen = row == chosen_row && at == chosen_at;
-                canvas.rounded(place, 8.0 * u, if chosen { c.accent } else { c.raised });
+                if chosen && canvas.is_gpu() {
+                    canvas.focus_glow(place, 9.0 * u, 10.0 * u, c.accent.alpha(140));
+                }
+                canvas.rounded(place, 9.0 * u, if chosen { c.accent } else { c.raised });
+                if !chosen {
+                    canvas.outline(place, 9.0 * u, 1.0, border);
+                }
                 let label = match key {
                     Key::Char(ch) => ch.to_string(),
                     Key::Space => "Space".into(),
@@ -2977,8 +3031,8 @@ impl Home {
                     Key::Done => "Done".into(),
                 };
                 let fg = if chosen { c.on_accent } else { c.text };
-                let centre = (place.x + place.w / 2.0, place.y + place.h / 2.0 + 7.0 * u);
-                self.text.draw_centred(canvas, centre, &label, 19.0 * u, Face::Bold, fg);
+                let centre = (place.x + place.w * 0.5, place.y + place.h * 0.5 + font_sz * 0.36);
+                self.text.draw_centred(canvas, centre, &label, font_sz, Face::Bold, fg);
                 self.hits.push((place, Hit::Key(row, start)));
                 start += span;
             }
@@ -5485,5 +5539,75 @@ mod tests {
         screen.point(pick_nes, Point::Click);
         assert!(!screen.systems_sheet);
         assert_eq!(screen.tab, 1);
+    }
+
+    #[test]
+    fn controller_search_osk_does_not_overlap_results_across_shells_and_mobile() {
+        let home_dir = tempfile::tempdir().expect("a folder");
+        let nes_dir = home_dir.path().join("nes");
+        std::fs::create_dir_all(&nes_dir).expect("nes dir");
+        nes(&nes_dir, "Super Mario Bros");
+        nes(&nes_dir, "Metroid");
+        nes(&nes_dir, "Castlevania");
+        nes(&nes_dir, "Zelda");
+        let library = Library::in_memory(&[(0, nes_dir)]).expect("library");
+        let mut screen = Home::new(library, Vec::new(), false, None);
+
+        // Open search via controller North (Y) so the gamepad on-screen keyboard is active.
+        screen.press(Button::North);
+        assert!(screen.search.open && screen.search.keys.is_some());
+
+        let mut pixels = vec![0u8; 1280 * 720 * 4];
+        for style in crate::theme::UiStyle::ALL {
+            screen.set_theme_spec(ThemeSpec { style, ..Default::default() });
+            for layout in Layout::ALL {
+                screen.set_layout(layout);
+                screen.draw(&mut pixels, (1280, 720));
+                let first_key_y = screen
+                    .hits
+                    .iter()
+                    .filter(|(_, h)| matches!(h, Hit::Key(_, _)))
+                    .map(|(r, _)| r.y)
+                    .fold(f32::INFINITY, f32::min);
+                let max_game_bottom = screen
+                    .hits
+                    .iter()
+                    .filter(|(_, h)| matches!(h, Hit::Game(_) | Hit::GamePlay(_)))
+                    .map(|(r, _)| r.y + r.h)
+                    .fold(0.0f32, f32::max);
+                assert!(
+                    first_key_y.is_finite(),
+                    "{style:?} {layout:?}: gamepad keyboard keys must render"
+                );
+                assert!(
+                    max_game_bottom <= first_key_y,
+                    "{style:?} {layout:?}: search results bottom ({max_game_bottom}) must not overlap keyboard top ({first_key_y})"
+                );
+            }
+        }
+
+        // Also check DECK Mobile Mode portrait with controller/touch OSK open.
+        screen.mobile_mode = true;
+        screen
+            .set_theme_spec(ThemeSpec { style: crate::theme::UiStyle::Deck, ..Default::default() });
+        let mut mpix = vec![0u8; 390 * 844 * 4];
+        screen.draw(&mut mpix, (390, 844));
+        let m_key_y = screen
+            .hits
+            .iter()
+            .filter(|(_, h)| matches!(h, Hit::Key(_, _)))
+            .map(|(r, _)| r.y)
+            .fold(f32::INFINITY, f32::min);
+        let m_game_bottom = screen
+            .hits
+            .iter()
+            .filter(|(_, h)| matches!(h, Hit::Game(_) | Hit::GamePlay(_)))
+            .map(|(r, _)| r.y + r.h)
+            .fold(0.0f32, f32::max);
+        assert!(m_key_y.is_finite(), "mobile DECK OSK keys must render");
+        assert!(
+            m_game_bottom <= m_key_y,
+            "mobile DECK results ({m_game_bottom}) must not overlap OSK ({m_key_y})"
+        );
     }
 }

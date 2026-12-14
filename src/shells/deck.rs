@@ -26,7 +26,10 @@ use crate::meta::Meta;
 use crate::meta_ui::{self, EditHit, QuotaBarHit, ResearchHit};
 use crate::mobile::FrameMetrics;
 
-use super::{draw_csd_if_windowed, draw_empty_or_no_match, draw_top_strips, tab_info};
+use super::{
+    draw_csd_if_windowed, draw_empty_or_no_match, draw_search_results, draw_top_strips_after,
+    reserve_top_strips, tab_info,
+};
 
 /// How the DECK Hero Stage is presented for the active view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,16 +60,23 @@ pub fn draw(home: &mut Home, canvas: &mut Canvas<'_>, u: f32) -> Rect {
     let bottom_pad = 58.0 * u;
 
     let mut content = Rect::new(0.0, top_h, size.0, (size.1 - top_h - bottom_pad).max(140.0 * u));
-    draw_top_strips(home, canvas, &mut content, u);
+    let strips = reserve_top_strips(home, &mut content, u);
 
     if !draw_empty_or_no_match(home, canvas, content, u) {
-        match home.layout {
-            Layout::Showcase => draw_deck_carousel_view(home, canvas, content, u),
-            Layout::Compact => draw_deck_hero_banner_view(home, canvas, content, u),
-            Layout::Tiles => draw_deck_grid_view(home, canvas, content, u),
-            Layout::List => draw_deck_couch_list_view(home, canvas, content, u),
+        if home.search.keys.is_some() {
+            draw_search_results(home, canvas, content, u);
+        } else {
+            match home.layout {
+                Layout::Showcase => draw_deck_carousel_view(home, canvas, content, u),
+                Layout::Compact => draw_deck_hero_banner_view(home, canvas, content, u),
+                Layout::Tiles => draw_deck_grid_view(home, canvas, content, u),
+                Layout::List => draw_deck_couch_list_view(home, canvas, content, u),
+            }
         }
     }
+
+    // Draw quota bar, search bar, and gamepad OSK ON TOP of Hero backdrops and cards!
+    draw_top_strips_after(home, canvas, strips, u);
 
     // 1. Floating translucent pill header bar drawn ON TOP of the full-bleed Hero stage!
     draw_floating_topbar(home, canvas, Rect::new(0.0, 0.0, size.0, top_h), u);
@@ -234,22 +244,20 @@ fn draw_floating_topbar(home: &mut Home, canvas: &mut Canvas<'_>, bar: Rect, u: 
     canvas.rounded(rail, pill_h * 0.5, glass);
     canvas.outline(rail, pill_h * 0.5, 1.0, border);
 
-    let bumper_w = 34.0 * u;
-    let lb_r = Rect::new(rail.x + 4.0 * u, rail.y + 4.0 * u, bumper_w, rail.h - 8.0 * u);
-    let rb_r = Rect::new(
-        rail.x + rail.w - bumper_w - 4.0 * u,
-        rail.y + 4.0 * u,
-        bumper_w,
-        rail.h - 8.0 * u,
-    );
+    let bumper_w = 32.0 * u;
+    let bumper_h = 24.0 * u;
+    let bumper_y = rail.y + (rail.h - bumper_h) * 0.5;
+    let bumper_pad = 10.0 * u;
+    let lb_r = Rect::new(rail.x + bumper_pad, bumper_y, bumper_w, bumper_h);
+    let rb_r = Rect::new(rail.x + rail.w - bumper_w - bumper_pad, bumper_y, bumper_w, bumper_h);
     for (br, lbl, delta) in [(lb_r, "LB", -1isize), (rb_r, "RB", 1isize)] {
-        canvas.rounded(br, 8.0 * u, c.raised.alpha(180));
-        canvas.outline(br, 8.0 * u, 1.0, border);
+        canvas.rounded(br, bumper_h * 0.5, c.raised.alpha(180));
+        canvas.outline(br, bumper_h * 0.5, 1.0, border);
         home.text.draw_centred(
             canvas,
-            (br.x + br.w * 0.5, baseline - 0.5 * u),
+            (br.x + br.w * 0.5, bumper_y + bumper_h * 0.5 + 3.8 * u),
             lbl,
-            11.0 * u,
+            10.5 * u,
             Face::MonoBold,
             c.dim,
         );
@@ -257,9 +265,9 @@ fn draw_floating_topbar(home: &mut Home, canvas: &mut Canvas<'_>, bar: Rect, u: 
     }
 
     let inner = Rect::new(
-        lb_r.x + lb_r.w + 6.0 * u,
+        lb_r.x + lb_r.w + 8.0 * u,
         rail.y + 3.0 * u,
-        (rb_r.x - (lb_r.x + lb_r.w) - 12.0 * u).max(40.0),
+        (rb_r.x - (lb_r.x + lb_r.w) - 16.0 * u).max(40.0),
         rail.h - 6.0 * u,
     );
     draw_system_pills_inside(home, canvas, inner, u, false);
@@ -286,13 +294,15 @@ pub(crate) fn draw_system_pills_inside(
     for (at, &kind) in tabs.iter().enumerate() {
         let (lbl, cnt, img, is_fav) = tab_info(home, kind);
         let active = at == home.tab;
+        let is_all = kind == TabKind::All;
+        let has_glyph_icon = is_fav || is_all || img.is_some();
         let show_txt = active || (!compact_mobile && tabs.len() <= 6);
-        let w = if !show_txt && (img.is_some() || is_fav) {
+        let w = if !show_txt && has_glyph_icon {
             icon_sz + 18.0 * u
         } else {
             let short = if is_fav {
                 "Favs".to_owned()
-            } else if kind == TabKind::All {
+            } else if is_all {
                 "All".to_owned()
             } else if compact_mobile {
                 match kind {
@@ -304,7 +314,7 @@ pub(crate) fn draw_system_pills_inside(
             };
             let tw = home.text.width(&short, font_sz, Face::Bold);
             let cw = home.text.width(&cnt.to_string(), cnt_sz, Face::MonoBold) + 12.0 * u;
-            tw + cw + 20.0 * u + if img.is_some() || is_fav { icon_sz + 5.0 * u } else { 0.0 }
+            tw + cw + 20.0 * u + if has_glyph_icon { icon_sz + 5.0 * u } else { 0.0 }
         };
         widths.push(w);
     }
@@ -382,6 +392,42 @@ pub(crate) fn draw_system_pills_inside(
                 );
                 tx += icon_sz + 3.0 * u;
                 tx += home.text.draw(canvas, (tx, baseline), "Favs", font_sz, Face::Bold, fg)
+                    + 5.0 * u;
+                let cnt_s = cnt.to_string();
+                let cw = home.text.width(&cnt_s, cnt_sz, Face::MonoBold) + 10.0 * u;
+                let ch = 17.0 * u;
+                let cr = Rect::new(tx, r.y + (r.h - ch) * 0.5, cw, ch);
+                canvas.rounded(cr, ch * 0.5, if active { Rgba(0, 0, 0, 58) } else { c.raised });
+                home.text.draw_centred(
+                    canvas,
+                    (cr.x + cr.w * 0.5, cr.y + ch * 0.5 + cnt_sz * 0.36),
+                    &cnt_s,
+                    cnt_sz,
+                    Face::MonoBold,
+                    fg,
+                );
+            }
+        } else if kind == TabKind::All {
+            if !show_txt {
+                home.text.draw_centred(
+                    canvas,
+                    (r.x + r.w * 0.5, baseline),
+                    ui::GRID,
+                    font_sz + 1.5 * u,
+                    Face::Icons,
+                    if active { fg } else { c.text.alpha(210) },
+                );
+            } else {
+                home.text.draw(
+                    canvas,
+                    (tx, baseline),
+                    ui::GRID,
+                    font_sz + 1.0 * u,
+                    Face::Icons,
+                    fg,
+                );
+                tx += icon_sz + 4.0 * u;
+                tx += home.text.draw(canvas, (tx, baseline), "All", font_sz, Face::Bold, fg)
                     + 5.0 * u;
                 let cnt_s = cnt.to_string();
                 let cw = home.text.width(&cnt_s, cnt_sz, Face::MonoBold) + 10.0 * u;
@@ -536,7 +582,6 @@ pub(crate) fn draw_deck_hero_stage(
                 canvas.shadow(card_r, rad, 18.0 * u, 8.0 * u, Rgba(0, 0, 0, 115));
             }
             canvas.rounded(card_r, rad, Rgba::hex(0x0b1020));
-            canvas.clip(card_r);
             if gpu
                 && let Some(prev) = home.anim.prev_hero.as_deref()
                 && hero_t < 0.999
@@ -548,23 +593,11 @@ pub(crate) fn draw_deck_hero_stage(
             } else if let Some(bimg) = blur_img.as_deref().or(box_img.as_deref()) {
                 canvas.image_rounded(card_r, rad, bimg, 0.78 * hero_t, true);
             } else {
-                canvas.fill_grad_h(card_r, sys_col.darken(0.28), c.accent.darken(0.42));
-                if gpu {
-                    canvas.radial_glow(
-                        (card_r.x + card_r.w * 0.78, card_r.y + card_r.h * 0.42),
-                        card_r.w * 0.48,
-                        sys_col.alpha(110),
-                    );
-                }
+                canvas.rounded_grad_h(card_r, rad, sys_col.darken(0.28), c.accent.darken(0.42));
             }
-            // Directional left + bottom cinematic scrim so foreground ink always pops!
-            canvas.fill_grad_h(card_r, Rgba(8, 12, 24, 224), Rgba(8, 12, 24, 52));
-            canvas.fill_grad_v(
-                Rect::new(card_r.x, card_r.y + card_r.h * 0.35, card_r.w, card_r.h * 0.65),
-                Rgba(8, 12, 24, 24),
-                Rgba(8, 12, 24, 224),
-            );
-            canvas.unclip();
+            // Rounded directional left + bottom cinematic scrims (zero square-corner bleed!).
+            canvas.rounded_grad_h(card_r, rad, Rgba(8, 12, 24, 218), Rgba(8, 12, 24, 44));
+            canvas.rounded_grad_v(card_r, rad, Rgba(8, 12, 24, 18), Rgba(8, 12, 24, 216));
             canvas.outline(card_r, rad, 1.2, Rgba(255, 255, 255, 48));
             inner = card_r.inset(if mobile { 14.0 * u } else { 24.0 * u });
         }
@@ -600,8 +633,13 @@ pub(crate) fn draw_deck_hero_stage(
     // 1. Top Pill Badges Row: [SNES] [PLAYABLE] [N Versions] [SGDB Hero + Logo]
     let ph = if mobile { 23.0 * u } else { 25.0 * u };
     let mut bx = left_x;
-    let mut pill_y =
-        (if mode == HeroMode::Banner { inner.y } else { stage.y + 6.0 * u }) + settle_y * 0.45;
+    let mut pill_y = (if mode == HeroMode::Banner {
+        inner.y
+    } else if mode == HeroMode::Full && !mobile {
+        stage.y + 18.0 * u
+    } else {
+        stage.y + 8.0 * u
+    }) + settle_y * 0.45;
 
     let push_pill = |canvas: &mut Canvas<'_>,
                      home: &mut Home,
@@ -769,23 +807,29 @@ pub(crate) fn draw_deck_hero_stage(
 
     // 4. Concise 2-line Description (Full & Banner modes only)
     let cta_rows_h = if mobile { cta_h * 2.0 + 8.0 * u } else { cta_h };
-    let cta_y = (bottom_limit - cta_rows_h - if mode == HeroMode::Banner { 0.0 } else { 6.0 * u })
-        .max(y + 6.0 * u);
+    let max_cta_y =
+        (bottom_limit - cta_rows_h - if mode == HeroMode::Banner { 2.0 * u } else { 14.0 * u })
+            .max(y + 4.0 * u);
 
     if mode != HeroMode::Compact
         && let Some(f) = &facts
         && let Some(desc) = &f.description
-        && y + 18.0 * u < cta_y
+        && y + 18.0 * u < max_cta_y
     {
         let dsz = if mobile { 12.5 * u } else { 14.0 * u };
         let lh = if mobile { 17.5 * u } else { 20.0 * u };
-        let max_lines = if cta_y - y > lh * 1.9 { 2 } else { 1 };
+        let max_lines = if max_cta_y - y > lh * 1.9 { 2 } else { 1 };
         let dcol = ink_main.alpha(fade_alpha(215, content_alpha));
         for line in home.text.wrap(&desc.value, dsz, Face::Regular, info_w, max_lines) {
             home.text.draw(canvas, (left_x, y), &line, dsz, Face::Regular, dcol);
             y += lh;
         }
     }
+
+    // Group the CTA button row directly beneath the title, metadata, and description
+    // instead of stranding it at the bottom edge of the Hero stage!
+    let cta_gap = if mode == HeroMode::Compact { 6.0 * u } else { 14.0 * u };
+    let cta_y = (y + cta_gap).min(max_cta_y);
 
     // 5. Glowing Pill CTA Row(s)
     let play_lbl = if game.plays > 0 { "CONTINUE" } else { "PLAY" };
@@ -999,7 +1043,8 @@ pub(crate) fn draw_deck_hero_stage(
     // 6. Floating Glass Right-Side Stats Card (`PLAYS | LAST RUN | REGION` + `Active Core`)
     if show_stats {
         let sh = 122.0 * u;
-        let sr = Rect::new(right_edge - stats_w, cta_y + cta_h - sh, stats_w, sh);
+        let min_sy = if mode == HeroMode::Banner { inner.y } else { stage.y + 18.0 * u };
+        let sr = Rect::new(right_edge - stats_w, (cta_y + cta_h - sh).max(min_sy), stats_w, sh);
         if gpu {
             canvas.shadow(sr, 18.0 * u, 14.0 * u, 6.0 * u, Rgba(0, 0, 0, 85));
         }
@@ -1178,8 +1223,8 @@ pub(crate) fn draw_deck_portrait_carousel(
     home.top = home.top.clamp(0.0, max_top);
     let vis_top = if gpu { home.anim.scroll.value().clamp(0.0, max_top) } else { home.top };
 
-    let clip_pad_x = 18.0 * u;
-    let clip_pad_y = 6.0 * u;
+    let clip_pad_x = 24.0 * u;
+    let clip_pad_y = 22.0 * u;
     canvas.clip(Rect::new(
         (strip.x - clip_pad_x).max(0.0),
         strip.y - clip_pad_y,
@@ -1271,7 +1316,7 @@ pub(crate) fn draw_deck_widescreen_strip(
     home.top = home.top.clamp(0.0, max_top);
     let vis_top = if gpu { home.anim.scroll.value().clamp(0.0, max_top) } else { home.top };
 
-    let clip_pad = 16.0 * u;
+    let clip_pad = 24.0 * u;
     canvas.clip(Rect::new(
         (strip.x - clip_pad).max(0.0),
         strip.y - clip_pad,
@@ -1526,15 +1571,15 @@ pub(crate) fn draw_deck_couch_list_inner(
             .map(|d| d.value.as_str());
 
         let rad = 16.0 * u;
+        if active || focus_t > 0.05 {
+            let glow_a = fade_alpha(120, focus_t.max(if active { 1.0 } else { 0.0 }));
+            canvas.focus_glow(row, rad, 14.0 * u, c.accent.alpha(glow_a));
+        }
         canvas.rounded(row, rad, if active { c.raised } else { glass });
         if active || focus_t > 0.05 {
             let glow_col =
                 c.accent.alpha(fade_alpha(255, focus_t.max(if active { 1.0 } else { 0.0 })));
-            if gpu {
-                canvas.glow_outline(row, rad, 2.4 * u, glow_col);
-            } else if active {
-                canvas.outline(row, rad, 2.4 * u, c.accent);
-            }
+            canvas.outline(row, rad, 2.4 * u, glow_col);
         } else {
             canvas.outline(row, rad, 1.0, border);
         }
@@ -1727,16 +1772,15 @@ fn draw_deck_cover_card(
     let sys_col = c.system(game.system);
 
     if gpu {
-        if active || focus_t > 0.1 {
-            canvas.shadow(
+        if active || focus_t > 0.08 {
+            canvas.focus_glow(
                 frame,
                 r,
-                14.0 * u,
-                6.0 * u,
-                c.accent.alpha(fade_alpha(95, focus_t.max(if active { 1.0 } else { 0.0 }))),
+                16.0 * u,
+                c.accent.alpha(fade_alpha(135, focus_t.max(if active { 1.0 } else { 0.0 }))),
             );
         } else {
-            canvas.shadow(frame, r, 8.0 * u, 4.0 * u, Rgba(0, 0, 0, 88));
+            canvas.shadow(frame, r, 10.0 * u, 4.0 * u, Rgba(0, 0, 0, 78));
         }
     }
 
@@ -1871,21 +1915,19 @@ fn draw_deck_wide_hero_card(
     let sys_col = c.system(game.system);
 
     if gpu {
-        if active || focus_t > 0.1 {
-            canvas.shadow(
+        if active || focus_t > 0.08 {
+            canvas.focus_glow(
                 rect,
                 r,
-                14.0 * u,
-                6.0 * u,
-                c.accent.alpha(fade_alpha(95, focus_t.max(if active { 1.0 } else { 0.0 }))),
+                16.0 * u,
+                c.accent.alpha(fade_alpha(135, focus_t.max(if active { 1.0 } else { 0.0 }))),
             );
         } else {
-            canvas.shadow(rect, r, 8.0 * u, 4.0 * u, Rgba(0, 0, 0, 88));
+            canvas.shadow(rect, r, 10.0 * u, 4.0 * u, Rgba(0, 0, 0, 78));
         }
     }
 
     canvas.rounded(rect, r, Rgba::hex(0x0b1020));
-    canvas.clip(rect);
     let art_tag = if let Some(himg) = hero_img.as_deref() {
         canvas.image_rounded(rect, r, himg, 1.0, true);
         "SGDB Hero"
@@ -1893,7 +1935,7 @@ fn draw_deck_wide_hero_card(
         canvas.image_rounded(rect, r, bimg, 0.85, true);
         "Box Art"
     } else {
-        canvas.fill_grad_h(rect, sys_col.darken(0.22), c.accent.darken(0.35));
+        canvas.rounded_grad_h(rect, r, sys_col.darken(0.22), c.accent.darken(0.35));
         if let Some(im) = &home.logos.systems[game.system] {
             let sz = (rect.h * 0.56).min(64.0 * u);
             canvas.image(
@@ -1905,12 +1947,9 @@ fn draw_deck_wide_hero_card(
         "No-Art Cartridge"
     };
 
-    // Bottom dark gradient scrim
-    canvas.fill_grad_v(
-        Rect::new(rect.x, rect.y + rect.h * 0.25, rect.w, rect.h * 0.75),
-        Rgba(6, 10, 20, 18),
-        Rgba(6, 10, 20, 224),
-    );
+    // Rounded bottom dark gradient scrim (zero square corners!)
+    canvas.rounded_grad_v(rect, r, Rgba(6, 10, 20, 12), Rgba(6, 10, 20, 220));
+    canvas.clip(rect);
 
     // Top-left system chip
     let scode = short_system_code(sys.folder);
@@ -2214,14 +2253,15 @@ pub fn draw_mobile(home: &mut Home, canvas: &mut Canvas<'_>, fm: FrameMetrics) {
 
     let mut body_h = (nav_top - cur_y).max(80.0 * u);
 
-    // Touch OSK anchored cleanly above the bottom nav bar.
-    if home.search.keys.is_some() {
-        let kh = (4.0 * 46.0 * u + 16.0 * u).min(body_h * 0.52);
+    // Reserve space for the touch/gamepad OSK above the bottom nav bar, then draw the OSK AFTER
+    // the search results so cards never paint over the keyboard!
+    let keys_area = if home.search.keys.is_some() {
+        let kh = (4.0 * 46.0 * u + 16.0 * u).min(body_h * 0.56);
         body_h = (body_h - kh).max(60.0 * u);
-        let keys_area = Rect::new(safe.x, cur_y + body_h, safe.w, kh);
-        canvas.fill(Rect::new(0.0, keys_area.y, size.0, nav_top - keys_area.y), c.panel.alpha(242));
-        home.draw_mobile_keyboard(canvas, keys_area, u);
-    }
+        Some(Rect::new(safe.x, cur_y + body_h, safe.w, kh))
+    } else {
+        None
+    };
 
     let body = Rect::new(safe.x, cur_y, safe.w, body_h);
     if home.library.games.is_empty() {
@@ -2240,8 +2280,23 @@ pub fn draw_mobile(home: &mut Home, canvas: &mut Canvas<'_>, fm: FrameMetrics) {
             Face::Regular,
             c.dim,
         );
+    } else if keys_area.is_some() {
+        let shown = home.visible();
+        let list_area = Rect::new(
+            body.x + pad,
+            body.y + 4.0 * u,
+            body.w - pad * 2.0,
+            (body.h - 8.0 * u).max(52.0 * u),
+        );
+        draw_deck_couch_list_inner(home, canvas, list_area, &shown, true, u);
     } else {
         draw_deck_mobile_body(home, canvas, body, wide_mobile, u);
+    }
+
+    if let Some(ka) = keys_area {
+        canvas.fill(Rect::new(0.0, ka.y, size.0, nav_top - ka.y), c.panel.alpha(248));
+        canvas.hairline_h(0.0, ka.y, size.0, c.high);
+        home.draw_mobile_keyboard(canvas, ka, u);
     }
 
     // Floating compact top pill bar drawn over the full-bleed Hero stage!

@@ -452,25 +452,12 @@ pub fn draw_no_art_card(
             } else {
                 Rgba::hex(0x0f172a).lerp(c.accent, 0.22)
             };
-            canvas.rounded(card, r, bot);
-            canvas.clip(card);
-            canvas.fill_grad_v(card, top.alpha(238), bot);
+            // Rounded vertical gradient + subtle rounded horizontal sheen (zero square corners!).
+            canvas.rounded_grad_v(card, r, top.alpha(238), bot);
             if canvas.is_gpu() {
-                canvas.radial_glow(
-                    (card.x + card.w * 0.86, card.y + card.h * 0.16),
-                    card.w.max(card.h) * 0.72,
-                    sys_col.alpha(84),
-                );
-                // Subtle translucent sheen bands across cartridge surface.
-                for i in 0..4 {
-                    let sy = card.y + card.h * (0.18 + i as f32 * 0.20);
-                    canvas.fill_grad_h(
-                        Rect::new(card.x, sy, card.w, (10.0 * u).max(5.0)),
-                        Rgba(255, 255, 255, 16),
-                        Rgba(255, 255, 255, 0),
-                    );
-                }
+                canvas.rounded_grad_h(card, r, Rgba(255, 255, 255, 14), sys_col.alpha(34));
             }
+            canvas.clip(card);
 
             // 5 small pill ridges along the top cartridge grip edge.
             let pad_x = (12.0 * u).min(card.w * 0.1);
@@ -798,10 +785,9 @@ pub fn draw_hero_header(
     let mut drew_logo = false;
 
     if let Some(hero_img) = hero {
-        // Tier 1: Full-bleed widescreen SteamGridDB Hero + smooth scrim + transparent Logo!
+        // Tier 1: Full-bleed widescreen SteamGridDB Hero + smooth rounded scrim + transparent Logo!
         canvas.image_rounded(rect, r, hero_img, 1.0, true);
-        let scrim = Rect::new(rect.x, rect.y + rect.h * 0.36, rect.w, rect.h * 0.64);
-        canvas.fade_v(scrim, Rgba(8, 10, 16, 225), false);
+        canvas.rounded_grad_v(rect, r, Rgba(8, 10, 16, 0), Rgba(8, 10, 16, 225));
         if let Some(logo_img) = logo {
             let max_w = (rect.w * 0.56).min(360.0 * u);
             let max_h = (rect.h * 0.46).min(120.0 * u);
@@ -820,9 +806,14 @@ pub fn draw_hero_header(
         canvas.rounded(rect, r, c.raised);
         if let Some(b) = blur {
             canvas.image_rounded(rect, r, b, 0.55, true);
-            canvas.fade_v(rect, c.background.alpha(145), false);
+            canvas.rounded_grad_v(
+                rect,
+                r,
+                Rgba(c.background.0, c.background.1, c.background.2, 0),
+                c.background.alpha(145),
+            );
         } else {
-            canvas.fill_grad_v(rect, sys_col.alpha(42), c.panel.alpha(220));
+            canvas.rounded_grad_v(rect, r, sys_col.alpha(42), c.panel.alpha(220));
         }
         let inset = rect.inset(10.0 * u);
         let shape = cover.shape().max(0.1);

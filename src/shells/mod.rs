@@ -92,19 +92,54 @@ pub fn draw_desktop(home: &mut Home, canvas: &mut Canvas<'_>) {
     draw_overlays(home, canvas, overlay_area, u);
 }
 
-/// Draws active scrape banner, search bar, and gamepad on-screen keyboard inside `content`,
-/// shrinking `content` cleanly for the shell's main library area.
-pub(crate) fn draw_top_strips(
-    home: &mut Home,
-    canvas: &mut Canvas<'_>,
-    content: &mut Rect,
-    u: f32,
-) {
-    let theme = home.theme;
+/// Reserved rects for top/bottom search and scrape chrome drawn on top of the active view.
+pub(crate) struct TopStrips {
+    quota: Option<(Rect, crate::meta::ScrapeProgress)>,
+    search: Option<Rect>,
+    keys: Option<Rect>,
+}
+
+/// Reserves layout rects for the active scrape banner, search bar, and gamepad on-screen keyboard,
+/// shrinking `content` cleanly before the shell draws its main view. Call [`draw_top_strips_after`]
+/// after drawing the main view so search chrome and the OSK are never covered by backdrops or cards.
+pub(crate) fn reserve_top_strips(home: &Home, content: &mut Rect, u: f32) -> TopStrips {
+    let mut strips = TopStrips { quota: None, search: None, keys: None };
     let active_progress = home.meta.as_ref().and_then(Meta::progress).filter(|p| p.active).cloned();
     if let Some(progress) = active_progress {
         let qh = 40.0 * u;
         let qbar = Rect::new(content.x + 16.0 * u, content.y + 4.0 * u, content.w - 32.0 * u, qh);
+        strips.quota = Some((qbar, progress));
+        content.y += qh + 8.0 * u;
+        content.h = (content.h - qh - 8.0 * u).max(60.0 * u);
+    }
+
+    if home.search.open || !home.search.query.is_empty() {
+        let bar =
+            Rect::new(content.x + 16.0 * u, content.y + 4.0 * u, content.w - 32.0 * u, 46.0 * u);
+        strips.search = Some(bar);
+        content.y += 54.0 * u;
+        content.h = (content.h - 54.0 * u).max(60.0 * u);
+    }
+
+    if home.search.keys.is_some() {
+        let height = (4.0 * 50.0 * u + 44.0 * u).min(content.h * 0.62);
+        content.h = (content.h - height - 6.0 * u).max(60.0 * u);
+        let keys = Rect::new(content.x, content.y + content.h + 6.0 * u, content.w, height);
+        strips.keys = Some(keys);
+    }
+    strips
+}
+
+/// Draws the previously reserved scrape banner, search bar, and gamepad on-screen keyboard cleanly
+/// on top of the view so backdrops and cards never obscure them.
+pub(crate) fn draw_top_strips_after(
+    home: &mut Home,
+    canvas: &mut Canvas<'_>,
+    strips: TopStrips,
+    u: f32,
+) {
+    let theme = home.theme;
+    if let Some((qbar, progress)) = strips.quota {
         let used = home.meta.as_ref().map_or(0, Meta::regvault_today);
         let limit = home.meta.as_ref().map_or(1000, Meta::regvault_limit);
         let scrape_label = home
@@ -127,24 +162,132 @@ pub(crate) fn draw_top_strips(
         for (r, h) in qhits {
             home.hits.push((r, Hit::Quota(h)));
         }
-        content.y += qh + 8.0 * u;
-        content.h = (content.h - qh - 8.0 * u).max(60.0 * u);
     }
 
-    if home.search.open || !home.search.query.is_empty() {
-        let bar =
-            Rect::new(content.x + 16.0 * u, content.y + 4.0 * u, content.w - 32.0 * u, 46.0 * u);
+    if let Some(bar) = strips.search {
         home.draw_search_bar(canvas, bar, u);
-        content.y += 54.0 * u;
-        content.h = (content.h - 54.0 * u).max(60.0 * u);
     }
 
-    if home.search.keys.is_some() {
-        let height = 4.0 * 50.0 * u + 24.0 * u;
-        content.h = (content.h - height).max(60.0 * u);
-        let keys = Rect::new(content.x, content.y + content.h, content.w, height);
+    if let Some(keys) = strips.keys {
         home.draw_keyboard(canvas, keys, u);
     }
+}
+
+/// Compact live search results view shown between the search bar and gamepad OSK across all four
+/// desktop shells so controller search never collides with full-height Hero or Split layouts.
+pub(crate) fn draw_search_results(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
+    let shown = home.visible();
+    let pad_x = 24.0 * u;
+    let hdr_h = 26.0 * u;
+    let c = home.theme.colours;
+    let light = crate::style::is_light(c.background);
+    let glass = if light { Rgba(255, 255, 255, 212) } else { Rgba(15, 22, 38, 198) };
+    let border = if light { c.high } else { Rgba(255, 255, 255, 28) };
+
+    // Compact header line: `SEARCH RESULTS  [N MATCHES]`
+    let hx = area.x + pad_x;
+    let hy = area.y + hdr_h * 0.5 + 4.0 * u;
+    let tw = home.text.draw(canvas, (hx, hy), "SEARCH RESULTS", 12.0 * u, Face::Bold, c.dim);
+    let cnt_lbl =
+        if shown.len() == 1 { "1 MATCH".to_owned() } else { format!("{} MATCHES", shown.len()) };
+    let cw = home.text.width(&cnt_lbl, 10.5 * u, Face::MonoBold) + 14.0 * u;
+    let cr = Rect::new(hx + tw + 10.0 * u, area.y + (hdr_h - 19.0 * u) * 0.5, cw, 19.0 * u);
+    canvas.rounded(cr, 9.5 * u, c.raised.alpha(200));
+    home.text.draw_centred(
+        canvas,
+        (cr.x + cr.w * 0.5, cr.y + 13.0 * u),
+        &cnt_lbl,
+        10.5 * u,
+        Face::MonoBold,
+        c.dim,
+    );
+
+    let list_area = Rect::new(
+        area.x + pad_x,
+        area.y + hdr_h + 6.0 * u,
+        (area.w - pad_x * 2.0).max(120.0 * u),
+        (area.h - hdr_h - 10.0 * u).max(52.0 * u),
+    );
+    canvas.clip(list_area);
+
+    let cols = if list_area.w >= 760.0 * u { 2 } else { 1 };
+    let gap = 10.0 * u;
+    let row_h = 58.0 * u;
+    let col_w = (list_area.w - gap * (cols - 1) as f32) / cols as f32;
+    let step_y = row_h + gap;
+    let rows_fit = ((list_area.h + gap) / step_y).floor().max(1.0) as usize;
+    home.seen = (rows_fit, cols);
+    let max_top = shown.len().div_ceil(cols).saturating_sub(rows_fit) as f32;
+    home.top = home.top.clamp(0.0, max_top);
+    let first_row = home.top.floor() as usize;
+    let start_idx = first_row * cols;
+
+    for (pos, &group_at) in shown.iter().enumerate().skip(start_idx).take((rows_fit + 1) * cols) {
+        let vis = pos - start_idx;
+        let r_idx = vis / cols;
+        let c_idx = vis % cols;
+        let x = list_area.x + c_idx as f32 * (col_w + gap);
+        let y = list_area.y + r_idx as f32 * step_y;
+        let row = Rect::new(x, y, col_w, row_h);
+        if row.y >= list_area.y + list_area.h {
+            break;
+        }
+        let active = pos == home.chosen;
+        let group = home.groups[group_at].clone();
+        let entry = home.entry(group.chosen()).clone();
+        let sys = &SYSTEMS[entry.system];
+
+        canvas.rounded(row, 12.0 * u, if active { c.raised } else { glass });
+        canvas.outline(
+            row,
+            12.0 * u,
+            if active { 2.0 * u } else { 1.0 },
+            if active { c.accent } else { border },
+        );
+
+        let th = row.h - 12.0 * u;
+        let tw_thumb = (th * 0.78).max(34.0 * u);
+        let thumb = Rect::new(row.x + 8.0 * u, row.y + 6.0 * u, tw_thumb, th);
+        draw_mini_thumb(home, canvas, thumb, &entry, 7.0 * u, u);
+
+        let play_w = 72.0 * u;
+        let play_h = 30.0 * u;
+        let play_r = Rect::new(
+            row.x + row.w - play_w - 10.0 * u,
+            row.y + (row.h - play_h) * 0.5,
+            play_w,
+            play_h,
+        );
+        canvas.rounded(play_r, 9.0 * u, c.accent);
+        home.text.draw_centred(
+            canvas,
+            (play_r.x + play_r.w * 0.5, play_r.y + play_h * 0.5 + 4.2 * u),
+            "Play",
+            12.0 * u,
+            Face::Bold,
+            c.on_accent,
+        );
+
+        let tx = thumb.x + thumb.w + 10.0 * u;
+        let max_tw = (play_r.x - tx - 10.0 * u).max(40.0 * u);
+        let name = home.display_name(&entry);
+        let tfit = home.text.fit(&name, 14.0 * u, Face::Bold, max_tw);
+        home.text.draw(canvas, (tx, row.y + 24.0 * u), &tfit, 14.0 * u, Face::Bold, c.text);
+        let sub = format!("{}  ·  {}", sys.label, short_system_code(sys.folder));
+        let sfit = home.text.fit(&sub, 11.5 * u, Face::Regular, max_tw);
+        home.text.draw(canvas, (tx, row.y + 43.0 * u), &sfit, 11.5 * u, Face::Regular, c.dim);
+
+        let y0 = row.y.max(list_area.y);
+        let y1 = (row.y + row.h).min(list_area.y + list_area.h);
+        if y1 > y0 {
+            home.hits.push((Rect::new(row.x, y0, play_r.x - row.x, y1 - y0), Hit::Game(pos)));
+            home.hits.push((
+                Rect::new(play_r.x, y0, row.x + row.w - play_r.x, y1 - y0),
+                Hit::GamePlay(pos),
+            ));
+        }
+    }
+    canvas.unclip();
 }
 
 /// Draws shared modal overlays (Info, Start Menu, Versions, Context Menu, Edit, Re-search, Quit).

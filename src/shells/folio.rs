@@ -19,7 +19,10 @@ use crate::home::{FocusZone, Hit, Home, Layout, TabKind, short_system_code};
 use crate::icons::ui;
 use crate::meta::Meta;
 
-use super::{draw_csd_if_windowed, draw_empty_or_no_match, draw_keycap, draw_top_strips, tab_info};
+use super::{
+    draw_csd_if_windowed, draw_empty_or_no_match, draw_keycap, draw_search_results,
+    draw_top_strips_after, reserve_top_strips, tab_info,
+};
 
 /// Renders the complete FOLIO desktop shell and returns the overlay bounding rect.
 pub fn draw(home: &mut Home, canvas: &mut Canvas<'_>, u: f32) -> Rect {
@@ -39,17 +42,22 @@ pub fn draw(home: &mut Home, canvas: &mut Canvas<'_>, u: f32) -> Rect {
     draw_editorial_topbar(home, canvas, Rect::new(main_x, 0.0, main_w, top_h), u);
 
     let mut content = Rect::new(main_x, top_h, main_w, (size.1 - top_h - bot_h).max(120.0 * u));
-    draw_top_strips(home, canvas, &mut content, u);
+    let strips = reserve_top_strips(home, &mut content, u);
 
     if !draw_empty_or_no_match(home, canvas, content, u) {
-        match home.layout {
-            Layout::Showcase => draw_folio_spotlight_and_shelf(home, canvas, content, u),
-            Layout::Tiles => draw_folio_hero_exhibition(home, canvas, content, u),
-            Layout::List => draw_folio_dossier(home, canvas, content, u),
-            Layout::Compact => home.draw_compact(canvas, content, u),
+        if home.search.keys.is_some() {
+            draw_search_results(home, canvas, content, u);
+        } else {
+            match home.layout {
+                Layout::Showcase => draw_folio_spotlight_and_shelf(home, canvas, content, u),
+                Layout::Tiles => draw_folio_hero_exhibition(home, canvas, content, u),
+                Layout::List => draw_folio_dossier(home, canvas, content, u),
+                Layout::Compact => home.draw_compact(canvas, content, u),
+            }
         }
     }
 
+    draw_top_strips_after(home, canvas, strips, u);
     draw_editorial_footer(home, canvas, Rect::new(main_x, size.1 - bot_h, main_w, bot_h), u);
     Rect::new(main_x, top_h, main_w, size.1 - top_h - bot_h)
 }

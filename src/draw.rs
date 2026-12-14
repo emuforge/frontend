@@ -568,6 +568,150 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// Fills a rounded rectangle `rect` with a vertical linear gradient from `top` to `bottom`,
+    /// cleanly masked to `radius` with zero square-corner bleed on both GPU and CPU paths.
+    pub fn rounded_grad_v(&mut self, rect: Rect, radius: f32, top: Rgba, bottom: Rgba) {
+        if (top.3 == 0 && bottom.3 == 0) || rect.w <= 0.0 || rect.h <= 0.0 {
+            return;
+        }
+        let radius = radius.min(rect.w * 0.5).min(rect.h * 0.5).max(0.0);
+        if radius <= 0.5 {
+            self.fill_grad_v(rect, top, bottom);
+            return;
+        }
+        if let Target::Gpu(frame) = &mut self.target {
+            frame.commands.push(UiCmd::Rect {
+                rect: rect_arr(rect),
+                radius,
+                chamfer: 0.0,
+                stroke: 0.0,
+                color0: rgba_arr(top),
+                color1: rgba_arr(bottom),
+                grad: UiGrad::LinearV,
+            });
+            return;
+        }
+        let (cx0, cy0, cx1, cy1) = self.clip;
+        let x0 = (rect.x.floor() as i32).max(cx0);
+        let x1 = ((rect.x + rect.w).ceil() as i32).min(cx1);
+        let y0 = (rect.y.floor() as i32).max(cy0);
+        let y1 = ((rect.y + rect.h).ceil() as i32).min(cy1);
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        let hx = rect.w * 0.5;
+        let hy = rect.h * 0.5;
+        let rcx = rect.x + hx;
+        let rcy = rect.y + hy;
+        let top_r = rect.y + radius;
+        let bot_r = rect.y + rect.h - radius;
+        let full_x0 = (rect.x.ceil() as i32).clamp(x0, x1);
+        let full_x1 = ((rect.x + rect.w).floor() as i32).clamp(full_x0, x1);
+        for y in y0..y1 {
+            let py = y as f32 + 0.5;
+            let t = ((py - rect.y) / rect.h).clamp(0.0, 1.0);
+            let col = top.lerp(bottom, t);
+            if col.3 == 0 {
+                continue;
+            }
+            if py >= top_r && py <= bot_r {
+                self.blend_span_alpha(y, full_x0, full_x1, col, u32::from(col.3));
+                for x in (x0..full_x0).chain(full_x1..x1) {
+                    let px = x as f32 + 0.5;
+                    let cov = (px + 0.5 - rect.x).min(rect.x + rect.w - (px - 0.5)).clamp(0.0, 1.0);
+                    let a = (f32::from(col.3) * cov) as u32;
+                    if a > 0 {
+                        self.blend_alpha_unchecked(x, y, col, a);
+                    }
+                }
+            } else {
+                let dy = (py - rcy).abs() - (hy - radius);
+                for x in x0..x1 {
+                    let px = x as f32 + 0.5;
+                    let dx = (px - rcx).abs() - (hx - radius);
+                    let d = dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0) - radius;
+                    let cov = (0.5 - d).clamp(0.0, 1.0);
+                    let a = (f32::from(col.3) * cov) as u32;
+                    if a > 0 {
+                        self.blend_alpha_unchecked(x, y, col, a);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Fills a rounded rectangle `rect` with a horizontal linear gradient from `left` to `right`,
+    /// cleanly masked to `radius` with zero square-corner bleed on both GPU and CPU paths.
+    pub fn rounded_grad_h(&mut self, rect: Rect, radius: f32, left: Rgba, right: Rgba) {
+        if (left.3 == 0 && right.3 == 0) || rect.w <= 0.0 || rect.h <= 0.0 {
+            return;
+        }
+        let radius = radius.min(rect.w * 0.5).min(rect.h * 0.5).max(0.0);
+        if radius <= 0.5 {
+            self.fill_grad_h(rect, left, right);
+            return;
+        }
+        if let Target::Gpu(frame) = &mut self.target {
+            frame.commands.push(UiCmd::Rect {
+                rect: rect_arr(rect),
+                radius,
+                chamfer: 0.0,
+                stroke: 0.0,
+                color0: rgba_arr(left),
+                color1: rgba_arr(right),
+                grad: UiGrad::LinearH,
+            });
+            return;
+        }
+        let (cx0, cy0, cx1, cy1) = self.clip;
+        let x0 = (rect.x.floor() as i32).max(cx0);
+        let x1 = ((rect.x + rect.w).ceil() as i32).min(cx1);
+        let y0 = (rect.y.floor() as i32).max(cy0);
+        let y1 = ((rect.y + rect.h).ceil() as i32).min(cy1);
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        let span = (x1 - x0) as usize;
+        let mut lut = Vec::with_capacity(span);
+        for i in 0..span {
+            let x = x0 + i as i32;
+            let t = ((x as f32 + 0.5 - rect.x) / rect.w).clamp(0.0, 1.0);
+            lut.push(left.lerp(right, t));
+        }
+        let hx = rect.w * 0.5;
+        let hy = rect.h * 0.5;
+        let rcx = rect.x + hx;
+        let rcy = rect.y + hy;
+        let top_r = rect.y + radius;
+        let bot_r = rect.y + rect.h - radius;
+        for y in y0..y1 {
+            let py = y as f32 + 0.5;
+            if py >= top_r && py <= bot_r {
+                for (i, &col) in lut.iter().enumerate() {
+                    if col.3 > 0 {
+                        self.blend_alpha_unchecked(x0 + i as i32, y, col, u32::from(col.3));
+                    }
+                }
+            } else {
+                let dy = (py - rcy).abs() - (hy - radius);
+                for (i, &col) in lut.iter().enumerate() {
+                    if col.3 == 0 {
+                        continue;
+                    }
+                    let x = x0 + i as i32;
+                    let px = x as f32 + 0.5;
+                    let dx = (px - rcx).abs() - (hx - radius);
+                    let d = dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0) - radius;
+                    let cov = (0.5 - d).clamp(0.0, 1.0);
+                    let a = (f32::from(col.3) * cov) as u32;
+                    if a > 0 {
+                        self.blend_alpha_unchecked(x, y, col, a);
+                    }
+                }
+            }
+        }
+    }
+
     /// Draws a soft radial spotlight glow centred at `(cx, cy)` with smooth falloff to `radius`.
     pub fn radial_glow(&mut self, (cx, cy): (f32, f32), radius: f32, color: Rgba) {
         if color.3 == 0 || radius <= 1.0 {
@@ -640,25 +784,30 @@ impl<'a> Canvas<'a> {
         }
     }
 
-    /// Draws a crisp focus outline with a subtle luminous outer halo around `rect`.
+    /// Draws a smooth GPU-only SDF neon outer halo around `rect` (meant to be called **before**
+    /// filling the card, pill, or row so the interior stays untouched and only the smooth outer
+    /// falloff blooms past the rounded edges). No-op on the CPU software fallback.
+    pub fn focus_glow(&mut self, rect: Rect, radius: f32, spread: f32, color: Rgba) {
+        if color.3 == 0 || spread <= 0.0 || rect.w <= 0.0 || rect.h <= 0.0 {
+            return;
+        }
+        if let Target::Gpu(frame) = &mut self.target {
+            frame.commands.push(UiCmd::Shadow {
+                rect: rect_arr(rect),
+                radius,
+                spread,
+                offset_y: 0.0,
+                color: rgba_arr(color),
+            });
+        }
+    }
+
+    /// Draws a single crisp focus outline around `rect`. (Pair with [`Self::focus_glow`] drawn
+    /// beneath the card/pill fill for a true smooth GPU outer halo without concentric rings.)
     pub fn glow_outline(&mut self, rect: Rect, radius: f32, width: f32, color: Rgba) {
         if color.3 == 0 || width <= 0.0 || rect.w <= 0.0 || rect.h <= 0.0 {
             return;
         }
-        let halo_2 = Rect::new(
-            rect.x - width * 2.2,
-            rect.y - width * 2.2,
-            rect.w + width * 4.4,
-            rect.h + width * 4.4,
-        );
-        self.outline(halo_2, radius + width * 2.0, width * 1.4, color.alpha(color.3 / 6));
-        let halo_1 = Rect::new(
-            rect.x - width * 1.1,
-            rect.y - width * 1.1,
-            rect.w + width * 2.2,
-            rect.h + width * 2.2,
-        );
-        self.outline(halo_1, radius + width, width * 1.2, color.alpha(color.3 / 3));
         self.outline(rect, radius, width, color);
     }
 

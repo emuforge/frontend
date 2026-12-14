@@ -20,7 +20,7 @@ use crate::icons::ui;
 
 use super::{
     console_bus_code, draw_csd_if_windowed, draw_empty_or_no_match, draw_keycap, draw_mini_thumb,
-    draw_top_strips, tab_info,
+    draw_search_results, draw_top_strips_after, reserve_top_strips, tab_info,
 };
 
 /// Renders the complete KART desktop shell and returns the overlay bounding rect.
@@ -40,17 +40,22 @@ pub fn draw(home: &mut Home, canvas: &mut Canvas<'_>, u: f32) -> Rect {
     );
 
     let mut content = Rect::new(0.0, top_h, size.0, (size.1 - top_h - bot_h).max(120.0 * u));
-    draw_top_strips(home, canvas, &mut content, u);
+    let strips = reserve_top_strips(home, &mut content, u);
 
     if !draw_empty_or_no_match(home, canvas, content, u) {
-        match home.layout {
-            Layout::List => draw_kart_shelf(home, canvas, content, u),
-            Layout::Showcase => draw_kart_hero_cinema(home, canvas, content, u),
-            Layout::Tiles => home.draw_tiles(canvas, content, u),
-            Layout::Compact => home.draw_compact(canvas, content, u),
+        if home.search.keys.is_some() {
+            draw_search_results(home, canvas, content, u);
+        } else {
+            match home.layout {
+                Layout::List => draw_kart_shelf(home, canvas, content, u),
+                Layout::Showcase => draw_kart_hero_cinema(home, canvas, content, u),
+                Layout::Tiles => home.draw_tiles(canvas, content, u),
+                Layout::Compact => home.draw_compact(canvas, content, u),
+            }
         }
     }
 
+    draw_top_strips_after(home, canvas, strips, u);
     draw_hardware_footer(home, canvas, Rect::new(0.0, size.1 - bot_h, size.0, bot_h), u);
     Rect::new(0.0, top_h, size.0, size.1 - top_h - bot_h)
 }
