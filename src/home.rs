@@ -18,7 +18,7 @@ use crate::cards;
 use crate::draw::{Canvas, Face, Image, Rect, Rgba, Text};
 use crate::game_menu::InGame;
 use crate::groups::{self, Group};
-use crate::icons::{prompt, ui};
+use crate::icons::ui;
 use crate::library::{Entry, Library};
 use crate::meta::{self, How, Meta, ProviderChoice};
 use crate::meta_ui::{
@@ -128,7 +128,7 @@ pub struct Play {
 
 /// Which focus zone currently holds gamepad / keyboard navigation on the Home screen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum FocusZone {
+pub(crate) enum FocusZone {
     /// Navigating the game list or grid.
     #[default]
     Games,
@@ -140,16 +140,16 @@ enum FocusZone {
 
 /// What can be pointed at on the home screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Hit {
+pub(crate) enum Hit {
     TitleBarDrag,
     WinMinimize,
     WinMaximize,
     WinClose,
     Tab(usize),
-    TabsBack,
-    TabsOn,
+    TabStep(isize),
     Game(usize),
     GamePlay(usize),
+    CarouselStep(isize),
     Versions,
     Version(usize),
     Key(usize, u32),
@@ -157,6 +157,9 @@ enum Hit {
     SearchClose,
     SearchLimitToggle,
     ViewCycle,
+    SetLayout(Layout),
+    StartMenu,
+    DetailActions,
     FullscreenToggle,
     Settings,
     DetailPlay,
@@ -196,14 +199,14 @@ enum StartAction {
 
 /// What a tab at the top of the home screen filters by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum TabKind {
+pub(crate) enum TabKind {
     Favorites,
     All,
     System(usize),
 }
 
 /// Compact badge code for unselected system pills when no core icon PNG is loaded yet.
-fn short_system_code(folder: &str) -> &'static str {
+pub(crate) fn short_system_code(folder: &str) -> &'static str {
     match folder {
         "nes" => "NES",
         "snes" => "SNES",
@@ -249,16 +252,16 @@ enum InfoBtn {
 
 /// A search, while it is open, and what it found after.
 #[derive(Default)]
-struct Search {
-    query: String,
-    open: bool,
-    keys: Option<(usize, u32)>,
+pub(crate) struct Search {
+    pub(crate) query: String,
+    pub(crate) open: bool,
+    pub(crate) keys: Option<(usize, u32)>,
 }
 
 /// The pictures that the home screen shows.
-struct Logos {
-    name: Option<Image>,
-    systems: Vec<Option<Image>>,
+pub(crate) struct Logos {
+    pub(crate) name: Option<Image>,
+    pub(crate) systems: Vec<Option<Image>>,
 }
 
 /// The home screen.
@@ -266,29 +269,29 @@ pub struct Home {
     /// The library.
     pub library: Library,
     /// Its games, each with its versions.
-    groups: Vec<Group>,
-    text: Text,
-    logos: Logos,
+    pub(crate) groups: Vec<Group>,
+    pub(crate) text: Text,
+    pub(crate) logos: Logos,
     theme_spec: ThemeSpec,
-    theme: Theme,
-    provider: ProviderChoice,
-    tab: usize,
-    tabs_moved: f32,
-    layout: Layout,
-    chosen: usize,
-    top: f32,
+    pub(crate) theme: Theme,
+    pub(crate) provider: ProviderChoice,
+    pub(crate) tab: usize,
+    pub(crate) tabs_moved: f32,
+    pub(crate) layout: Layout,
+    pub(crate) chosen: usize,
+    pub(crate) top: f32,
     changed: bool,
-    hits: Vec<(Rect, Hit)>,
-    seen: (usize, usize),
-    search: Search,
-    versions: Option<usize>,
-    start_menu: Option<usize>,
+    pub(crate) hits: Vec<(Rect, Hit)>,
+    pub(crate) seen: (usize, usize),
+    pub(crate) search: Search,
+    pub(crate) versions: Option<usize>,
+    pub(crate) start_menu: Option<usize>,
     /// Controller / Start-menu quit confirmation nag (`false` = Cancel, `true` = Exit).
-    quit_confirm: Option<bool>,
-    info_overlay: Option<usize>,
-    context: Option<ContextMenu>,
-    edit_modal: Option<EditModal>,
-    research_modal: Option<ResearchModal>,
+    pub(crate) quit_confirm: Option<bool>,
+    pub(crate) info_overlay: Option<usize>,
+    pub(crate) context: Option<ContextMenu>,
+    pub(crate) edit_modal: Option<EditModal>,
+    pub(crate) research_modal: Option<ResearchModal>,
     /// What the bottom bar says for a while, such as why a game did not start.
     pub said: Option<(String, Instant)>,
     /// A game that is being played: nothing else is done in the meantime.
@@ -298,9 +301,9 @@ pub struct Home {
     /// Whether each game gets a socket that programs control it through (`--control`).
     pub control: bool,
     play: Option<Play>,
-    data: Option<PathBuf>,
+    pub(crate) data: Option<PathBuf>,
     empty: Vec<String>,
-    touch: bool,
+    pub(crate) touch: bool,
     regions: Vec<String>,
     /// Whether the player asked for the settings, until the app takes it.
     pub wants_settings: bool,
@@ -319,7 +322,7 @@ pub struct Home {
     /// Pending client-side window command requested by clicking CSD chrome or dragging the top bar.
     pub window_cmd: Option<WindowCommand>,
     /// Active controller / keyboard focus zone (`Games`, `TopBar`, or `Details`).
-    focus: FocusZone,
+    pub(crate) focus: FocusZone,
     /// What providers know of the games, and their pictures, once it is opened.
     pub meta: Option<Meta>,
     /// Live 4-port controller tuning passed to `Game::with_ports`.
@@ -349,7 +352,7 @@ pub struct Home {
     /// Whether the mobile system strip should auto-scroll to bring the selected tab into view.
     tabs_follow: bool,
     /// Physical pixels per scroll row/tile step for 1:1 finger drag scrolling.
-    scroll_step_px: f32,
+    pub(crate) scroll_step_px: f32,
     /// Favorited game keys (`"<system_folder>:<canonical_name>"`).
     favorites: Vec<String>,
     /// Dirty flag read by `Front` to persist updated favorites to `settings.txt`.
@@ -542,12 +545,12 @@ impl Home {
         std::mem::take(&mut self.favorites_changed)
     }
 
-    fn is_group_favorite(&self, group: &Group) -> bool {
+    pub(crate) fn is_group_favorite(&self, group: &Group) -> bool {
         let key = favorite_key(group.system, &group.plain);
         self.favorites.iter().any(|k| k == &key)
     }
 
-    fn favorite_count(&self) -> usize {
+    pub(crate) fn favorite_count(&self) -> usize {
         self.groups.iter().filter(|g| self.is_group_favorite(g)).count()
     }
 
@@ -632,7 +635,7 @@ impl Home {
     }
 
     /// All top-bar tabs in display order (`Favorites` first when non-empty, then `All`, then systems).
-    fn tabs(&self) -> Vec<TabKind> {
+    pub(crate) fn tabs(&self) -> Vec<TabKind> {
         let mut out = Vec::new();
         if self.favorite_count() > 0 {
             out.push(TabKind::Favorites);
@@ -660,7 +663,7 @@ impl Home {
     }
 
     /// The system selected by the active tab, or `None` for "All" or "Favorites".
-    fn active_tab_system(&self) -> Option<usize> {
+    pub(crate) fn active_tab_system(&self) -> Option<usize> {
         match self.active_tab() {
             TabKind::System(s) => Some(s),
             TabKind::Favorites | TabKind::All => None,
@@ -668,7 +671,7 @@ impl Home {
     }
 
     /// The games that are shown, by their places in `groups`.
-    fn visible(&self) -> Vec<usize> {
+    pub(crate) fn visible(&self) -> Vec<usize> {
         let searching = !self.search.query.trim().is_empty();
         let tab = self.active_tab();
         let filter_by_tab = !searching || self.search_limit_to_tab;
@@ -691,16 +694,16 @@ impl Home {
         shown
     }
 
-    fn chosen_group(&self) -> Option<&Group> {
+    pub(crate) fn chosen_group(&self) -> Option<&Group> {
         self.visible().get(self.chosen).map(|&at| &self.groups[at])
     }
 
-    fn entry(&self, at: usize) -> &Entry {
+    pub(crate) fn entry(&self, at: usize) -> &Entry {
         &self.library.games[at]
     }
 
     /// Display name of an entry: honors player manual title edits first.
-    fn display_name(&self, game: &Entry) -> String {
+    pub(crate) fn display_name(&self, game: &Entry) -> String {
         if let (Some(meta), Some(identity)) = (&self.meta, &game.identity)
             && let Some(facts) = meta.facts(game.system, &identity.id)
             && let Some(t) = &facts.title
@@ -1177,7 +1180,7 @@ impl Home {
         });
     }
 
-    fn unit((width, height): (f32, f32)) -> f32 {
+    pub(crate) fn unit((width, height): (f32, f32)) -> f32 {
         (height / 720.0).min(width / 960.0).max(0.6)
     }
 
@@ -1187,162 +1190,7 @@ impl Home {
             self.draw_mobile(canvas, fm);
             return;
         }
-        let theme = &{ self.theme };
-        let c = &theme.colours;
-        let size = canvas.size();
-        let u = Self::unit(size);
-        let active_sys_col = self
-            .chosen_group()
-            .map(|g| c.system(g.system))
-            .or_else(|| self.active_tab_system().map(|s| c.system(s)))
-            .unwrap_or(c.accent);
-        let focused_blur = self.chosen_group().cloned().and_then(|g| {
-            let entry = self.entry(g.chosen()).clone();
-            entry
-                .identity
-                .as_ref()
-                .and_then(|id| self.meta.as_mut().and_then(|m| m.hero_blur(entry.system, &id.id)))
-        });
-        crate::style::draw_backdrop(
-            canvas,
-            Rect::new(0.0, 0.0, size.0, size.1),
-            theme,
-            u,
-            focused_blur.as_deref(),
-            active_sys_col,
-        );
-        self.hits.clear();
-        self.scroll_step_px = match self.layout {
-            Layout::List => 56.0 * u,
-            Layout::Tiles => 250.0 * u,
-            Layout::Showcase => 140.0 * u,
-            Layout::Compact => 36.0 * u,
-        };
-        let top_bar = 62.0 * u;
-        let bottom_bar = 44.0 * u;
-        let use_folio_rail = theme.style == crate::theme::UiStyle::Folio && size.0 >= 840.0 * u;
-        let rail_w = if use_folio_rail { 212.0 * u } else { 0.0 };
-        if use_folio_rail {
-            self.draw_folio_rail(
-                canvas,
-                Rect::new(0.0, top_bar, rail_w, size.1 - top_bar - bottom_bar),
-                u,
-            );
-        }
-        self.draw_tabs(canvas, Rect::new(0.0, 0.0, size.0, top_bar), u, use_folio_rail);
-        let mut content =
-            Rect::new(rail_w, top_bar, size.0 - rail_w, size.1 - top_bar - bottom_bar);
-
-        // Show the scrape progress / REG-Vault quota strip ONLY while actively scraping.
-        let active_progress =
-            self.meta.as_ref().and_then(Meta::progress).filter(|p| p.active).cloned();
-        if let Some(progress) = active_progress {
-            let qh = 40.0 * u;
-            let qbar = Rect::new(16.0 * u, content.y + 4.0 * u, size.0 - 32.0 * u, qh);
-            let used = self.meta.as_ref().map_or(0, Meta::regvault_today);
-            let limit = self.meta.as_ref().map_or(1000, Meta::regvault_limit);
-            let scrape_label = self
-                .active_tab_system()
-                .map_or_else(|| "All".to_owned(), |s| SYSTEMS[s].label.to_owned());
-            let mut qhits = Vec::new();
-            meta_ui::draw_quota_bar(
-                canvas,
-                &mut self.text,
-                theme,
-                u,
-                qbar,
-                self.provider,
-                used,
-                limit,
-                Some(&progress),
-                &scrape_label,
-                &mut qhits,
-            );
-            for (r, h) in qhits {
-                self.hits.push((r, Hit::Quota(h)));
-            }
-            content.y += qh + 8.0 * u;
-            content.h -= qh + 8.0 * u;
-        }
-
-        if self.search.open || !self.search.query.is_empty() {
-            let bar = Rect::new(16.0 * u, content.y + 4.0 * u, size.0 - 32.0 * u, 46.0 * u);
-            self.draw_search_bar(canvas, bar, u);
-            content.y += 54.0 * u;
-            content.h -= 54.0 * u;
-        }
-        if self.search.keys.is_some() {
-            let height = 4.0 * 50.0 * u + 24.0 * u;
-            content.h -= height;
-            let keys = Rect::new(0.0, content.y + content.h, size.0, height);
-            self.draw_keyboard(canvas, keys, u);
-        }
-        if self.library.games.is_empty() {
-            self.draw_empty(canvas, content, u);
-        } else if self.visible().is_empty() {
-            let x = content.x + content.w / 2.0;
-            let words = format!("No game has \"{}\"", self.search.query);
-            let y = content.y + 80.0 * u;
-            self.text.draw_centred(canvas, (x, y), &words, 20.0 * u, Face::Regular, c.dim);
-        } else {
-            match self.layout {
-                Layout::List => self.draw_list(canvas, content, u),
-                Layout::Tiles => self.draw_tiles(canvas, content, u),
-                Layout::Showcase => self.draw_showcase(canvas, content, u),
-                Layout::Compact => self.draw_compact(canvas, content, u),
-            }
-        }
-        let overlay = Rect::new(0.0, top_bar, size.0, size.1 - top_bar - bottom_bar);
-        if self.info_overlay.is_some() {
-            self.draw_info_overlay(canvas, overlay, u);
-        }
-        if self.start_menu.is_some() {
-            self.draw_start_menu(canvas, overlay, u);
-        }
-        if self.versions.is_some() {
-            self.draw_versions(canvas, overlay, u);
-        }
-        if let Some(menu) = self.context.clone() {
-            let mut chits = Vec::new();
-            meta_ui::draw_context_menu(
-                canvas,
-                &mut self.text,
-                theme,
-                u,
-                Rect::new(0.0, 0.0, size.0, size.1),
-                &menu,
-                &mut chits,
-            );
-            for (r, h) in chits {
-                self.hits.push((r, Hit::Context(h)));
-            }
-        }
-        if let Some(modal) = self.edit_modal.clone() {
-            let mut ehits = Vec::new();
-            meta_ui::draw_edit_modal(canvas, &mut self.text, theme, u, overlay, &modal, &mut ehits);
-            for (r, h) in ehits {
-                self.hits.push((r, Hit::Edit(h)));
-            }
-        }
-        if let Some(modal) = self.research_modal.clone() {
-            let mut rhits = Vec::new();
-            meta_ui::draw_research_modal(
-                canvas,
-                &mut self.text,
-                theme,
-                u,
-                overlay,
-                &modal,
-                &mut rhits,
-            );
-            for (r, h) in rhits {
-                self.hits.push((r, Hit::Research(h)));
-            }
-        }
-        self.draw_bottom(canvas, Rect::new(0.0, size.1 - bottom_bar, size.0, bottom_bar), u);
-        if let Some(yes) = self.quit_confirm {
-            self.draw_quit_confirm(canvas, Rect::new(0.0, 0.0, size.0, size.1), u, yes);
-        }
+        crate::shells::draw_desktop(self, canvas);
     }
 
     /// Touch-first responsive layout for phones and small/touch screens (portrait & landscape).
@@ -2952,450 +2800,7 @@ impl Home {
         }
     }
 
-    /// FOLIO desktop left Atelier Rail: persistent curatorial index for Favorites, All Games,
-    /// and every owned system, keeping top chrome minimal and breathing room generous.
-    fn draw_folio_rail(&mut self, canvas: &mut Canvas<'_>, rail: Rect, u: f32) {
-        let theme = &{ self.theme };
-        let c = &theme.colours;
-        let light = crate::style::is_light(c.background);
-        canvas.fill(rail, c.panel.alpha(if light { 236 } else { 225 }));
-        canvas.hairline_v(rail.x + rail.w - 1.0, rail.y, rail.h, c.high);
-
-        let pad = 14.0 * u;
-        let mut y = rail.y + 14.0 * u;
-        self.text.draw(
-            canvas,
-            (rail.x + pad, y + 10.0 * u),
-            "COLLECTION",
-            10.5 * u,
-            Face::Bold,
-            c.dim,
-        );
-        y += 20.0 * u;
-
-        let fav_col = Rgba::hex(0xd99b26);
-        let fav_count = self.favorite_count();
-        let tab_kinds = self.tabs();
-        let row_h = 34.0 * u;
-        let bottom_limit = rail.y + rail.h - 14.0 * u;
-        canvas.clip(rail);
-        for (at, kind) in tab_kinds.into_iter().enumerate() {
-            if y + row_h > bottom_limit {
-                break;
-            }
-            let r = Rect::new(rail.x + 8.0 * u, y, rail.w - 16.0 * u, row_h);
-            let active = at == self.tab;
-            if active {
-                canvas.rounded(r, 7.0 * u, c.raised);
-                let accent = match kind {
-                    TabKind::Favorites => fav_col,
-                    TabKind::All => c.accent,
-                    TabKind::System(s) => c.system(s),
-                };
-                canvas.fill(Rect::new(r.x, r.y + 6.0 * u, 3.0 * u, r.h - 12.0 * u), accent);
-            }
-            let (label, count, icon_img, is_fav) = match kind {
-                TabKind::Favorites => ("Favorites".to_owned(), fav_count, None, true),
-                TabKind::All => ("All Games".to_owned(), self.groups.len(), None, false),
-                TabKind::System(s) => {
-                    let count = self.groups.iter().filter(|g| g.system == s).count();
-                    (SYSTEMS[s].label.to_owned(), count, self.logos.systems[s].as_ref(), false)
-                }
-            };
-            let mut tx = r.x + 12.0 * u;
-            let baseline = r.y + r.h * 0.5 + 4.8 * u;
-            if is_fav {
-                self.text.draw(
-                    canvas,
-                    (tx, baseline),
-                    ui::STAR,
-                    15.0 * u,
-                    Face::Icons,
-                    if active { fav_col } else { c.dim },
-                );
-                tx += 22.0 * u;
-            } else if let Some(img) = icon_img {
-                let isz = 18.0 * u;
-                canvas.image(Rect::new(tx, r.y + (r.h - isz) * 0.5, isz, isz), img, 1.0);
-                tx += isz + 8.0 * u;
-            }
-            let cnt_str = count.to_string();
-            let cw = self.text.width(&cnt_str, 11.5 * u, Face::Mono);
-            let lbl_w = (r.x + r.w - tx - cw - 14.0 * u).max(24.0 * u);
-            let fit = self.text.fit(
-                &label,
-                13.5 * u,
-                if active { Face::Bold } else { Face::Regular },
-                lbl_w,
-            );
-            self.text.draw(
-                canvas,
-                (tx, baseline),
-                &fit,
-                13.5 * u,
-                if active { Face::Bold } else { Face::Regular },
-                if active { c.text } else { c.dim },
-            );
-            self.text.draw(
-                canvas,
-                (r.x + r.w - cw - 10.0 * u, baseline),
-                &cnt_str,
-                11.5 * u,
-                Face::Mono,
-                c.dim,
-            );
-            self.hits.push((r, Hit::Tab(at)));
-            y += row_h + 2.0 * u;
-        }
-        canvas.unclip();
-    }
-
-    fn draw_tabs(&mut self, canvas: &mut Canvas<'_>, bar: Rect, u: f32, folio_rail: bool) {
-        let theme = &{ self.theme };
-        let c = theme.colours;
-        let light = crate::style::is_light(c.background);
-        match theme.style {
-            crate::theme::UiStyle::Deck => {
-                canvas.fill(bar, c.panel.alpha(if light { 225 } else { 196 }));
-                canvas.hairline_h(
-                    bar.x,
-                    bar.y + bar.h - 1.0,
-                    bar.w,
-                    Rgba(255, 255, 255, if light { 0 } else { 18 }),
-                );
-            }
-            crate::theme::UiStyle::Kart => {
-                canvas.fill(bar, c.panel.alpha(244));
-                canvas.hairline_h(bar.x, bar.y + bar.h - 1.0, bar.w, c.high);
-            }
-            crate::theme::UiStyle::Folio => {
-                canvas.fill(bar, c.panel.alpha(if light { 235 } else { 215 }));
-                canvas.hairline_h(bar.x, bar.y + bar.h - 1.0, bar.w, c.high);
-            }
-            crate::theme::UiStyle::Forge01 => {
-                canvas.fill(bar, c.panel.alpha(245));
-                canvas.hairline_h(bar.x, bar.y + bar.h - 1.0, bar.w, c.high);
-            }
-        }
-        // Empty titlebar background drags or double-clicks to maximize (underneath all buttons).
-        self.hits.push((bar, Hit::TitleBarDrag));
-
-        let baseline = bar.y + bar.h / 2.0 + 5.0 * u;
-        let mut x = 20.0 * u;
-        if let Some(name) = &self.logos.name {
-            let h = 28.0 * u;
-            canvas.image(Rect::new(x, bar.y + (bar.h - h) / 2.0, h * name.shape(), h), name, 1.0);
-            x += h * name.shape() + 20.0 * u;
-        } else {
-            let at = (x, baseline + 3.0 * u);
-            let bface = match theme.style {
-                crate::theme::UiStyle::Folio => Face::SerifBold,
-                crate::theme::UiStyle::Forge01 => Face::MonoBold,
-                _ => Face::Bold,
-            };
-            x += self.text.draw(canvas, at, "emuforge", 23.0 * u, bface, c.text) + 20.0 * u;
-        }
-
-        // Custom client-side window controls (Minimize / Maximize / Close), hidden in fullscreen & Android.
-        let mut right = if !self.is_fullscreen && self.data.is_none() {
-            let ([min_r, max_r, close_r], next_right) = crate::draw::draw_window_controls(
-                canvas,
-                &mut self.text,
-                bar,
-                u,
-                self.is_maximized,
-                &c,
-            );
-            self.hits.push((min_r, Hit::WinMinimize));
-            self.hits.push((max_r, Hit::WinMaximize));
-            self.hits.push((close_r, Hit::WinClose));
-            next_right
-        } else {
-            bar.w - 18.0 * u
-        };
-
-        let fs_icon = if self.is_fullscreen { ui::EXIT_FULLSCREEN } else { ui::FULLSCREEN };
-        // Drawn right-to-left; TopBar focus index is left-to-right: 0=Search, 1=Layout, 2=Settings, 3=Fullscreen.
-        let buttons = [
-            (3usize, fs_icon, Hit::FullscreenToggle, self.is_fullscreen),
-            (2usize, ui::GEAR, Hit::Settings, false),
-            (1usize, self.layout.icon(), Hit::ViewCycle, false),
-            (0usize, ui::SEARCH, Hit::Search, self.search.open),
-        ];
-        let btn_w = 38.0 * u;
-        let buttons_w: f32 = buttons.len() as f32 * (btn_w + 8.0 * u);
-        if !folio_rail {
-            let strip = Rect::new(x, bar.y, (right - buttons_w - 10.0 * u - x).max(0.0), bar.h);
-            self.draw_systems(canvas, strip, u, baseline);
-        } else {
-            // In FOLIO left-rail mode, display a quiet active-collection breadcrumb in the top bar.
-            let crumb = match self.tabs().get(self.tab).copied() {
-                Some(TabKind::Favorites) => "Favorites".to_owned(),
-                Some(TabKind::All) => format!("Complete Archive  ·  {} titles", self.groups.len()),
-                Some(TabKind::System(s)) => {
-                    let cnt = self.groups.iter().filter(|g| g.system == s).count();
-                    format!("{}  ·  {} titles", SYSTEMS[s].name, cnt)
-                }
-                None => String::new(),
-            };
-            let max_w = (right - buttons_w - 20.0 * u - x).max(60.0 * u);
-            let fit = self.text.fit(&crumb, 15.0 * u, Face::Serif, max_w);
-            self.text.draw(canvas, (x + 8.0 * u, baseline), &fit, 15.0 * u, Face::Serif, c.dim);
-        }
-
-        let btn_r = match theme.style {
-            crate::theme::UiStyle::Deck => 18.0 * u,
-            crate::theme::UiStyle::Kart => 6.0 * u,
-            crate::theme::UiStyle::Folio => 8.0 * u,
-            crate::theme::UiStyle::Forge01 => 3.0 * u,
-        };
-        for (focus_idx, icon, hit, lit) in buttons {
-            let pill = Rect::new(right - btn_w, bar.y + 12.0 * u, btn_w, bar.h - 24.0 * u);
-            let focused = self.focus == FocusZone::TopBar(focus_idx);
-            let fill = if lit || focused { c.accent } else { c.raised };
-            if theme.style == crate::theme::UiStyle::Forge01 {
-                canvas.chamfered(pill, 4.0 * u, fill);
-                canvas.chamfered_outline(
-                    pill,
-                    4.0 * u,
-                    if focused { 2.0 * u } else { 1.0 },
-                    if focused { c.text } else { c.high },
-                );
-            } else {
-                canvas.rounded(pill, btn_r, fill);
-                if focused {
-                    crate::style::draw_focus_ring(
-                        canvas,
-                        pill,
-                        btn_r,
-                        Rgba::hex(0xffffff),
-                        theme,
-                        u,
-                    );
-                } else if !lit {
-                    canvas.outline(pill, btn_r, 1.0, c.high);
-                }
-            }
-            let fg = if lit || focused { c.on_accent } else { c.text };
-            self.text.draw_centred(
-                canvas,
-                (pill.x + pill.w / 2.0, baseline),
-                icon,
-                17.0 * u,
-                Face::Icons,
-                fg,
-            );
-            self.hits.push((pill, hit));
-            right = pill.x - 8.0 * u;
-        }
-    }
-
-    fn draw_systems(&mut self, canvas: &mut Canvas<'_>, strip: Rect, u: f32, baseline: f32) {
-        let c = self.theme.colours;
-        let fav_col = Rgba::hex(0xd99b26);
-        let fav_count = self.favorite_count();
-        let tab_kinds = self.tabs();
-        let tabs: Vec<(TabKind, String, String)> = tab_kinds
-            .iter()
-            .map(|&kind| match kind {
-                TabKind::Favorites => (kind, format!("Favorites  {fav_count}"), "Fav".to_owned()),
-                TabKind::All => (kind, format!("All  {}", self.groups.len()), "All".to_owned()),
-                TabKind::System(system) => {
-                    let count = self.groups.iter().filter(|g| g.system == system).count();
-                    let label = SYSTEMS[system].label.to_owned();
-                    (kind, format!("{label}  {count}"), label)
-                }
-            })
-            .collect();
-        let icon = 22.0 * u;
-        let gap = 6.0 * u;
-        let width_of = |text: &Text,
-                        at: usize,
-                        (kind, full, short): &(TabKind, String, String),
-                        compact: bool| {
-            let system = match *kind {
-                TabKind::System(s) => Some(s),
-                _ => None,
-            };
-            let image = system.and_then(|s| self.logos.systems[s].as_ref()).is_some();
-            if *kind == TabKind::Favorites {
-                if compact && at != self.tab {
-                    return icon + 18.0 * u;
-                }
-                return text.width(full, 15.0 * u, Face::Bold) + 26.0 * u + icon + 4.0 * u;
-            }
-            let shown = if compact && at != self.tab {
-                if image {
-                    return icon + 20.0 * u;
-                }
-                short.as_str()
-            } else {
-                full.as_str()
-            };
-            text.width(shown, 15.0 * u, Face::Bold)
-                + 26.0 * u
-                + if image { icon + 6.0 * u } else { 0.0 }
-        };
-        let total = |compact: bool| -> f32 {
-            tabs.iter()
-                .enumerate()
-                .map(|(at, tab)| width_of(&self.text, at, tab, compact) + gap)
-                .sum()
-        };
-        let compact = total(false) > strip.w;
-        let widths: Vec<f32> = tabs
-            .iter()
-            .enumerate()
-            .map(|(at, tab)| width_of(&self.text, at, tab, compact))
-            .collect();
-        let whole: f32 = widths.iter().map(|w| w + gap).sum();
-        let starts: Vec<f32> =
-            widths.iter().scan(0.0, |x, w| Some(std::mem::replace(x, *x + w + gap))).collect();
-        let arrow = 26.0 * u;
-        let scrolls = whole > strip.w;
-        let view = if scrolls { strip.w - 2.0 * arrow } else { strip.w };
-        if scrolls {
-            let (start, width) =
-                (starts[self.tab.min(starts.len() - 1)], widths[self.tab.min(widths.len() - 1)]);
-            if start < self.tabs_moved {
-                self.tabs_moved = start;
-            } else if start + width > self.tabs_moved + view {
-                self.tabs_moved = start + width - view;
-            }
-            self.tabs_moved = self.tabs_moved.clamp(0.0, (whole - gap - view).max(0.0));
-        } else {
-            self.tabs_moved = 0.0;
-        }
-        let left = strip.x + if scrolls { arrow } else { 0.0 };
-        let shown = Rect::new(left, strip.y, view, strip.h);
-        canvas.clip(shown);
-        for (at, (kind, full, short)) in tabs.iter().enumerate() {
-            let x = left + starts[at] - self.tabs_moved;
-            let pill = Rect::new(x, strip.y + 12.0 * u, widths[at], strip.h - 24.0 * u);
-            if pill.x + pill.w < shown.x || pill.x > shown.x + shown.w {
-                continue;
-            }
-            if at == self.tab {
-                let colour = match *kind {
-                    TabKind::Favorites => fav_col,
-                    TabKind::All => c.all,
-                    TabKind::System(s) => c.system(s),
-                };
-                match self.theme.style {
-                    crate::theme::UiStyle::Deck => {
-                        canvas.rounded(pill, pill.h * 0.5, colour);
-                    }
-                    crate::theme::UiStyle::Kart => {
-                        canvas.rounded(pill, 5.0 * u, c.raised);
-                        canvas.fill(
-                            Rect::new(
-                                pill.x + 4.0 * u,
-                                pill.y + pill.h - 3.0 * u,
-                                (pill.w - 8.0 * u).max(8.0),
-                                3.0 * u,
-                            ),
-                            colour,
-                        );
-                    }
-                    crate::theme::UiStyle::Folio => {
-                        canvas.rounded(pill, 7.0 * u, colour);
-                    }
-                    crate::theme::UiStyle::Forge01 => {
-                        canvas.chamfered(pill, 5.0 * u, colour);
-                    }
-                }
-            }
-            let system = match *kind {
-                TabKind::System(s) => Some(s),
-                _ => None,
-            };
-            let image = system.and_then(|s| self.logos.systems[s].as_ref());
-            let ink_active = if self.theme.style == crate::theme::UiStyle::Kart {
-                c.text
-            } else {
-                Rgba::hex(0xffffff)
-            };
-            let label_face = if self.theme.style == crate::theme::UiStyle::Forge01 {
-                Face::MonoBold
-            } else {
-                Face::Bold
-            };
-            if *kind == TabKind::Favorites {
-                let star_col = if at == self.tab { ink_active } else { fav_col };
-                if compact && at != self.tab {
-                    self.text.draw_centred(
-                        canvas,
-                        (pill.x + pill.w * 0.5, baseline),
-                        ui::STAR,
-                        17.0 * u,
-                        Face::Icons,
-                        star_col,
-                    );
-                } else {
-                    let tx = x + 12.0 * u;
-                    self.text.draw(
-                        canvas,
-                        (tx, baseline),
-                        ui::STAR,
-                        17.0 * u,
-                        Face::Icons,
-                        star_col,
-                    );
-                    let ink = if at == self.tab { ink_active } else { c.dim };
-                    self.text.draw(
-                        canvas,
-                        (tx + icon + 2.0 * u, baseline),
-                        full,
-                        15.0 * u,
-                        label_face,
-                        ink,
-                    );
-                }
-            } else {
-                let label = if compact && at != self.tab {
-                    if image.is_some() { None } else { Some(short) }
-                } else {
-                    Some(full)
-                };
-                let mut tx = x + if label.is_none() { 10.0 * u } else { 13.0 * u };
-                if let Some(image) = image {
-                    let place = Rect::new(
-                        tx - if label.is_none() { 0.0 } else { 3.0 * u },
-                        pill.y + (pill.h - icon) / 2.0,
-                        icon,
-                        icon,
-                    );
-                    canvas.image(place, image, 1.0);
-                    tx += icon + 3.0 * u;
-                }
-                if let Some(label) = label {
-                    let ink = if at == self.tab { ink_active } else { c.dim };
-                    self.text.draw(canvas, (tx, baseline), label, 15.0 * u, label_face, ink);
-                }
-            }
-            let x0 = pill.x.max(shown.x);
-            let x1 = (pill.x + pill.w).min(shown.x + shown.w);
-            self.hits.push((Rect::new(x0, pill.y, x1 - x0, pill.h), Hit::Tab(at)));
-        }
-        canvas.unclip();
-        if scrolls {
-            let more_left = self.tabs_moved > 0.5;
-            let more_right = self.tabs_moved + view < whole - gap - 0.5;
-            for (more, x, glyph, hit) in [
-                (more_left, strip.x, ui::CARET_LEFT, Hit::TabsBack),
-                (more_right, strip.x + strip.w - arrow, ui::CARET_RIGHT, Hit::TabsOn),
-            ] {
-                let place = Rect::new(x, strip.y + 12.0 * u, arrow, strip.h - 24.0 * u);
-                if more {
-                    let centre = (place.x + place.w / 2.0, baseline);
-                    self.text.draw_centred(canvas, centre, glyph, 18.0 * u, Face::Icons, c.text);
-                    self.hits.push((place, hit));
-                }
-            }
-        }
-    }
-
-    fn draw_search_bar(&mut self, canvas: &mut Canvas<'_>, bar: Rect, u: f32) {
+    pub(crate) fn draw_search_bar(&mut self, canvas: &mut Canvas<'_>, bar: Rect, u: f32) {
         let c = self.theme.colours;
         canvas.rounded(bar, 10.0 * u, if self.search.open { c.raised } else { c.panel });
         if self.search.open {
@@ -3477,7 +2882,7 @@ impl Home {
         }
     }
 
-    fn draw_keyboard(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
+    pub(crate) fn draw_keyboard(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
         let c = self.theme.colours;
         canvas.fill(area, c.panel);
         let width = (area.w - 48.0 * u).min(900.0 * u);
@@ -3508,180 +2913,7 @@ impl Home {
         }
     }
 
-    fn draw_bottom(&mut self, canvas: &mut Canvas<'_>, bar: Rect, u: f32) {
-        let c = self.theme.colours;
-        let light = crate::style::is_light(c.background);
-        canvas.fill(
-            bar,
-            c.panel.alpha(if self.theme.style == crate::theme::UiStyle::Deck {
-                if light { 230 } else { 205 }
-            } else {
-                242
-            }),
-        );
-        canvas.hairline_h(bar.x, bar.y, bar.w, c.high);
-        let baseline = bar.y + bar.h / 2.0 + 5.5 * u;
-        let size = 14.0 * u;
-        if self.said.as_ref().is_some_and(|(_, at)| at.elapsed() >= SAID) {
-            self.said = None;
-        }
-        let mut x = 22.0 * u;
-        let max_x = bar.w * 0.74;
-        if let Some(playing) = &self.playing {
-            let msg = format!("Playing {playing}");
-            self.text.draw(canvas, (x, baseline), &msg, size, Face::Regular, c.text);
-        } else if let Some((said, _)) = &self.said {
-            let fitted = self.text.fit(said, size, Face::Regular, max_x);
-            self.text.draw(canvas, (x, baseline), &fitted, size, Face::Bold, c.accent);
-        } else if self.touch {
-            self.text.draw(
-                canvas,
-                (x, baseline),
-                "Tap a game to play  -  Drag to scroll",
-                size,
-                Face::Regular,
-                c.dim,
-            );
-        } else {
-            let hints: Vec<(&str, String)> = if self.quit_confirm.is_some() {
-                vec![
-                    (prompt::DPAD, "Choose".into()),
-                    (prompt::A, "Confirm".into()),
-                    (prompt::B, "Cancel".into()),
-                ]
-            } else if self.start_menu.is_some() {
-                vec![(prompt::A, "Select".into()), (prompt::B, "Close Menu".into())]
-            } else if self.info_overlay.is_some() {
-                vec![(prompt::A, "Choose Action".into()), (prompt::B, "Back".into())]
-            } else if self.versions.is_some() {
-                vec![(prompt::A, "Play".into()), (prompt::B, "Back".into())]
-            } else if self.edit_modal.is_some() {
-                vec![
-                    (prompt::KEY_TAB, "Next Field".into()),
-                    (prompt::KEY_ENTER, "Save".into()),
-                    (prompt::KEY_ESC, "Cancel".into()),
-                ]
-            } else if matches!(self.focus, FocusZone::TopBar(_)) {
-                vec![
-                    (prompt::DPAD, "Move".into()),
-                    (prompt::A, "Select".into()),
-                    (prompt::B, "Back to Games".into()),
-                ]
-            } else if matches!(self.focus, FocusZone::Details(_)) {
-                vec![
-                    (prompt::DPAD, "Choose Button".into()),
-                    (prompt::A, "Activate".into()),
-                    (prompt::B, "Back to List".into()),
-                ]
-            } else if self.library.games.is_empty() {
-                vec![
-                    (prompt::A, "Add ROM Folder".into()),
-                    (prompt::DPAD, "Up: Toolbar".into()),
-                    (prompt::START, "Menu".into()),
-                    (prompt::B, "Exit".into()),
-                ]
-            } else {
-                let mut h = vec![
-                    (prompt::A, "Play".into()),
-                    (prompt::SELECT, "Game Info".into()),
-                    (prompt::X, "Actions".into()),
-                    (prompt::Y, "Search".into()),
-                    (prompt::LB, "Systems".into()),
-                    (prompt::START, "Menu".into()),
-                ];
-                if !self.search.query.is_empty() {
-                    h.push((prompt::B, "Clear".into()));
-                } else {
-                    h.push((prompt::B, "Exit".into()));
-                }
-                h
-            };
-            for (glyph, label) in hints {
-                let gw = self.text.width(glyph, size * 1.15, Face::Prompts);
-                let lw = self.text.width(&label, size, Face::Regular);
-                if x + gw + lw + 20.0 * u > max_x {
-                    break;
-                }
-                self.text.draw(
-                    canvas,
-                    (x, baseline + 1.0 * u),
-                    glyph,
-                    size * 1.15,
-                    Face::Prompts,
-                    c.accent,
-                );
-                x += gw + 6.0 * u;
-                self.text.draw(canvas, (x, baseline), &label, size, Face::Regular, c.dim);
-                x += lw + 18.0 * u;
-            }
-        }
-        if self.library.is_working() {
-            let (all, done) = self.library.working;
-            let status = format!("Identifying {done} of {all}");
-            let width = self.text.width(&status, size, Face::Regular);
-            let at = (bar.w - width - 22.0 * u, baseline);
-            self.text.draw(canvas, at, &status, size, Face::Regular, c.dim);
-        } else {
-            let mut rx = bar.w - 22.0 * u;
-            let view_tag = self.layout.label();
-            let width = self.text.width(view_tag, 13.0 * u, Face::Bold);
-            rx -= width;
-            self.text.draw(canvas, (rx, baseline), view_tag, 13.0 * u, Face::Bold, c.dim);
-
-            // Chromium-style automatic core update status & green checkmark
-            let core_badge: Option<(Option<&'static str>, String, Rgba)> = match &self.core_phase {
-                crate::cores::UpdatePhase::Checking => {
-                    Some((Some(ui::REFRESH), "Checking cores...".into(), c.accent))
-                }
-                crate::cores::UpdatePhase::Updating { current, done, total } => Some((
-                    Some(ui::CLOUD_DOWN),
-                    format!("Updating {current} ({}/{total})...", done + 1),
-                    c.accent,
-                )),
-                crate::cores::UpdatePhase::UpToDate { count } if *count > 0 => {
-                    Some((Some(ui::CHECK_CIRCLE), "Cores up to date".into(), Rgba::hex(0x34c759)))
-                }
-                crate::cores::UpdatePhase::NeedsAttention { issues, .. } => Some((
-                    Some(ui::WARNING),
-                    if *issues == 1 {
-                        "1 core unavailable".into()
-                    } else {
-                        format!("{issues} cores unavailable")
-                    },
-                    Rgba::hex(0xd99b26),
-                )),
-                _ => None,
-            };
-            if let Some((icon, label, col)) = core_badge {
-                let lw = self.text.width(&label, 12.5 * u, Face::Bold);
-                let iw =
-                    icon.map_or(0.0, |ic| self.text.width(ic, 14.0 * u, Face::Icons) + 5.0 * u);
-                rx -= lw + iw + 18.0 * u;
-                if rx > max_x * 0.85 {
-                    let mut bx = rx;
-                    if let Some(ic) = icon {
-                        self.text.draw(canvas, (bx, baseline), ic, 14.0 * u, Face::Icons, col);
-                        bx += iw;
-                    }
-                    self.text.draw(canvas, (bx, baseline), &label, 12.5 * u, Face::Bold, col);
-                }
-            }
-            if self.pending_reports > 0 {
-                let lbl = if self.pending_reports == 1 {
-                    "1 pending report".into()
-                } else {
-                    format!("{} pending reports", self.pending_reports)
-                };
-                let lw = self.text.width(&lbl, 12.5 * u, Face::Bold);
-                rx -= lw + 16.0 * u;
-                if rx > max_x * 0.75 {
-                    self.text.draw(canvas, (rx, baseline), &lbl, 12.5 * u, Face::Bold, c.accent);
-                }
-            }
-        }
-    }
-
-    fn draw_empty(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
+    pub(crate) fn draw_empty(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
         let c = self.theme.colours;
         let card_w = (area.w * 0.62).clamp(480.0 * u, 680.0 * u).min(area.w - 40.0 * u);
         let card_h = 310.0 * u;
@@ -3865,7 +3097,13 @@ impl Home {
         Flow::Stay
     }
 
-    fn draw_quit_confirm(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32, yes: bool) {
+    pub(crate) fn draw_quit_confirm(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        area: Rect,
+        u: f32,
+        yes: bool,
+    ) {
         let c = self.theme.colours;
         canvas.fill(area, c.shade);
         self.hits.push((area, Hit::QuitOutside));
@@ -3926,7 +3164,7 @@ impl Home {
         }
     }
 
-    fn draw_start_menu(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
+    pub(crate) fn draw_start_menu(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
         let c = self.theme.colours;
         let items = self.start_menu_items();
         let chosen = self.start_menu.unwrap_or(0).min(items.len().saturating_sub(1));
@@ -4040,7 +3278,7 @@ impl Home {
         Flow::Stay
     }
 
-    fn draw_info_overlay(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
+    pub(crate) fn draw_info_overlay(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
         let c = self.theme.colours;
         let Some(group) = self.chosen_group().cloned() else {
             self.info_overlay = None;
@@ -4199,118 +3437,10 @@ impl Home {
         }
     }
 
-    fn draw_list(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
-        let theme = &{ self.theme };
-        let c = theme.colours;
-        let shown = self.visible();
-        let list = Rect::new(area.x + 16.0 * u, area.y + 8.0 * u, area.w * 0.41, area.h - 16.0 * u);
-        let row_h = 56.0 * u;
-        let rows = ((list.h / row_h).floor() as usize).max(1);
-        self.seen = (rows, 1);
-        self.top = self.top.clamp(0.0, shown.len().saturating_sub(rows) as f32);
-        canvas.clip(list);
-        let first = self.top.floor() as usize;
-        let offset = (self.top - first as f32) * row_h;
-        let title_face = match theme.style {
-            crate::theme::UiStyle::Folio => Face::SerifBold,
-            _ => Face::Bold,
-        };
-        let sub_face = match theme.style {
-            crate::theme::UiStyle::Kart | crate::theme::UiStyle::Forge01 => Face::Mono,
-            _ => Face::Regular,
-        };
-        for (line, &at) in shown.iter().enumerate().skip(first).take(rows + 1) {
-            let y = list.y + (line - first) as f32 * row_h - offset;
-            let row = Rect::new(list.x, y, list.w, row_h - 4.0 * u);
-            let group = self.groups[at].clone();
-            let entry = self.entry(group.chosen()).clone();
-            let sys_col = c.system(group.system);
-            if line == self.chosen {
-                crate::style::draw_surface(canvas, row, theme, u, c.raised, false);
-                let bar = Rect::new(row.x + 2.0 * u, row.y + 8.0 * u, 3.5 * u, row.h - 16.0 * u);
-                canvas.rounded(bar, 2.0 * u, sys_col);
-                if theme.style == crate::theme::UiStyle::Deck {
-                    crate::style::draw_focus_ring(
-                        canvas,
-                        row,
-                        theme.sizes.radius * u,
-                        sys_col,
-                        theme,
-                        u,
-                    );
-                }
-            } else if theme.style == crate::theme::UiStyle::Kart
-                || theme.style == crate::theme::UiStyle::Folio
-            {
-                canvas.hairline_h(
-                    row.x + 12.0 * u,
-                    row.y + row.h + 1.0,
-                    (row.w - 24.0 * u).max(0.0),
-                    c.high.alpha(80),
-                );
-            }
-            let (facts, _) = self.facts_of(&entry);
-            let stage = facts.as_ref().and_then(|f| f.stage.as_ref()).map(|(s, _)| *s);
-            let right_reserve = if stage.is_some() { 54.0 * u } else { 16.0 * u };
-            let name = self.display_name(&entry);
-            let name = self.text.fit(
-                &name,
-                17.5 * u,
-                title_face,
-                (row.w - 26.0 * u - right_reserve).max(60.0),
-            );
-            self.text.draw(
-                canvas,
-                (row.x + 16.0 * u, row.y + 24.0 * u),
-                &name,
-                17.5 * u,
-                title_face,
-                c.text,
-            );
-            let under = self.under(&group);
-            let under = self.text.fit(
-                &under,
-                12.5 * u,
-                sub_face,
-                (row.w - 26.0 * u - right_reserve).max(60.0),
-            );
-            self.text.draw(
-                canvas,
-                (row.x + 16.0 * u, row.y + 42.0 * u),
-                &under,
-                12.5 * u,
-                sub_face,
-                c.dim,
-            );
-            if let Some(st) = stage {
-                let col = c.stages[st.at()];
-                if theme.style == crate::theme::UiStyle::Forge01 {
-                    canvas.led_bar(
-                        Rect::new(
-                            row.x + row.w - 46.0 * u,
-                            row.y + (row.h - 6.0 * u) * 0.5,
-                            36.0 * u,
-                            6.0 * u,
-                        ),
-                        (st.at() + 1).min(5),
-                        5,
-                        col,
-                        c.high.alpha(90),
-                        2.0 * u,
-                    );
-                } else {
-                    canvas.circle((row.x + row.w - 16.0 * u, row.y + row.h * 0.5), 4.5 * u, col);
-                }
-            }
-            self.hits.push((row, Hit::Game(line)));
-        }
-        canvas.unclip();
-        let panel =
-            Rect::new(list.x + list.w + 16.0 * u, list.y, area.w - list.w - 48.0 * u, list.h);
-        self.draw_details(canvas, panel, u);
-    }
-
-    fn facts_of(&mut self, game: &Entry) -> (Option<meta::Facts>, Option<std::sync::Arc<Image>>) {
+    pub(crate) fn facts_of(
+        &mut self,
+        game: &Entry,
+    ) -> (Option<meta::Facts>, Option<std::sync::Arc<Image>>) {
         let (Some(meta), Some(identity)) = (self.meta.as_mut(), game.identity.as_ref()) else {
             return (None, None);
         };
@@ -4322,7 +3452,7 @@ impl Home {
 
     /// Returns `(hero, logo, box_art, blurred_backdrop)` cached images for `game`.
     #[allow(clippy::type_complexity)]
-    fn artwork_of(
+    pub(crate) fn artwork_of(
         &mut self,
         game: &Entry,
     ) -> (
@@ -4343,7 +3473,14 @@ impl Home {
         (hero, logo, box_art, blur)
     }
 
-    fn draw_card(&mut self, canvas: &mut Canvas<'_>, card: Rect, game: &Entry, u: f32, big: bool) {
+    pub(crate) fn draw_card(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        card: Rect,
+        game: &Entry,
+        u: f32,
+        big: bool,
+    ) {
         let theme = &{ self.theme };
         let c = &theme.colours;
         let cards = theme.cards;
@@ -4393,157 +3530,7 @@ impl Home {
         }
     }
 
-    fn draw_details(&mut self, canvas: &mut Canvas<'_>, panel: Rect, u: f32) {
-        let theme = &{ self.theme };
-        let c = &theme.colours;
-        let details = theme.details;
-        crate::style::draw_surface(canvas, panel, theme, u, c.panel.alpha(238), true);
-        let Some(group) = self.chosen_group().cloned() else { return };
-        let game = self.entry(group.chosen()).clone();
-        let display = self.display_name(&game);
-        let inner = panel.inset(18.0 * u);
-        let (facts, _) = self.facts_of(&game);
-        let (hero_img, logo_img, box_img, blur_img) = self.artwork_of(&game);
-        let stage = facts.as_ref().and_then(|f| f.stage.as_ref()).map(|(s, _)| *s);
-        let year = facts.as_ref().and_then(|f| f.year.as_ref()).map(|y| y.value);
-        let sys = &SYSTEMS[game.system];
-        let card_h = (inner.h * 0.37).min(inner.w * 0.52);
-        let card = Rect::new(inner.x, inner.y, inner.w, card_h);
-        let drew_logo = crate::style::draw_hero_header(
-            canvas,
-            &mut self.text,
-            card,
-            hero_img.as_deref(),
-            logo_img.as_deref(),
-            box_img.as_deref(),
-            blur_img.as_deref(),
-            &display,
-            sys.label,
-            short_system_code(sys.folder),
-            year,
-            self.logos.systems[game.system].as_ref(),
-            c.system(game.system),
-            stage,
-            theme,
-            u,
-        );
-        let mut y = card.y + card.h + 28.0 * u;
-        let name_size = if drew_logo { 19.0 * u } else { 24.0 * u };
-        let name_face = match theme.style {
-            crate::theme::UiStyle::Folio => Face::SerifBold,
-            crate::theme::UiStyle::Forge01 => Face::MonoBold,
-            _ => Face::Bold,
-        };
-        for line in self.text.wrap(&display, name_size, name_face, inner.w, 2) {
-            self.text.draw(canvas, (inner.x, y), &line, name_size, name_face, c.text);
-            y += name_size * 1.18;
-        }
-
-        // Action row: Play, Scrape, Re-search, Edit
-        let btn_y = y - 8.0 * u;
-        let btn_h = 34.0 * u;
-        let mut bx = inner.x;
-        let actions = [
-            (ui::PLAY, "Play", Hit::DetailPlay, true),
-            (ui::CLOUD_DOWN, "Scrape", Hit::DetailScrape, false),
-            (ui::SEARCH, "Re-search", Hit::DetailResearch, false),
-            (ui::EDIT, "Edit", Hit::DetailEdit, false),
-        ];
-        for (btn_idx, (icon, label, hit, primary)) in actions.into_iter().enumerate() {
-            let iw = self.text.width(icon, 14.0 * u, Face::Icons);
-            let lw = self.text.width(label, 13.5 * u, Face::Bold);
-            let bw = iw + lw + 26.0 * u;
-            if bx + bw > inner.x + inner.w + 1.0 {
-                break;
-            }
-            let r = Rect::new(bx, btn_y, bw, btn_h);
-            let focused = self.focus == FocusZone::Details(btn_idx);
-            crate::style::draw_button(
-                canvas,
-                &mut self.text,
-                r,
-                Some(icon),
-                label,
-                primary,
-                focused,
-                theme,
-                u,
-            );
-            self.hits.push((r, hit));
-            bx += bw + 8.0 * u;
-        }
-        y = btn_y + btn_h + 22.0 * u;
-
-        if let Some(facts) = &facts {
-            let bottom = y + (inner.y + inner.h - y) * 0.46;
-            let end = cards::description(
-                canvas,
-                &mut self.text,
-                (inner.x, y),
-                (inner.w, bottom),
-                facts,
-                theme,
-                u,
-            );
-            if end > y {
-                y = end + 10.0 * u;
-            }
-        }
-        let system = &SYSTEMS[game.system];
-        let mut lines: Vec<(&str, String)> =
-            vec![("System", format!("{}, in {}", system.name, system.desktop.id))];
-        let publisher = game.title.filter(|t| !t.publisher.is_empty()).map(|t| t.publisher);
-        if let Some(publisher) = publisher {
-            lines.push(("Publisher", publisher.to_owned()));
-        }
-        if let Some(facts) = &facts {
-            lines.extend(cards::lines(facts, publisher.is_some()));
-        }
-        if group.versions.len() > 1 {
-            lines.push(("Versions", format!("{} (click or X to switch)", group.versions.len())));
-        }
-        if system.cores.len() > 1 {
-            let player = crate::games::player_for(game.system, &game.path);
-            let note = player.note().map(|n| format!(" ({n})")).unwrap_or_default();
-            lines.push(("Core", format!("{}{note}", player.name())));
-        }
-        let tags = game.tags();
-        if !tags.is_empty() {
-            lines.push(("Release", tags));
-        }
-        if game.plays > 0 {
-            let when = game.played.map(ago).unwrap_or_default();
-            let times =
-                if game.plays == 1 { "once".to_owned() } else { format!("{} times", game.plays) };
-            lines.push(("Played", format!("{times}, {when}")));
-        }
-        let file = game.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        lines.push(("File", format!("{file}  ({})", bytes(game.size))));
-        let label_w = details.label_width * u;
-        let (size, face) = (
-            details.fact.size * u,
-            match theme.style {
-                crate::theme::UiStyle::Kart | crate::theme::UiStyle::Forge01 => Face::Mono,
-                _ => details.fact.face,
-            },
-        );
-        for (label, value) in lines {
-            if y > inner.y + inner.h {
-                break;
-            }
-            self.text.draw(canvas, (inner.x, y), label, size, face, c.dim);
-            let value = self.text.fit(&value, size, face, inner.w - label_w);
-            let at = (inner.x + label_w, y);
-            let width = self.text.draw(canvas, at, &value, size, face, c.text);
-            if label == "Versions" {
-                let place = Rect::new(inner.x, y - 20.0 * u, label_w + width, 28.0 * u);
-                self.hits.push((place, Hit::Versions));
-            }
-            y += details.line * u;
-        }
-    }
-
-    fn draw_tiles(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
+    pub(crate) fn draw_tiles(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
         let theme = &{ self.theme };
         let c = &theme.colours;
         let shown = self.visible();
@@ -4609,284 +3596,8 @@ impl Home {
         canvas.unclip();
     }
 
-    /// Hero Showcase preset (landing default for DECK!): full-bleed widescreen Hero banner +
-    /// transparent Title Logo on top (gracefully falling back to ambient box art or signature
-    /// no-art poster), anchored directly above a tactile horizontal cover carousel.
-    fn draw_showcase(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
-        let theme = &{ self.theme };
-        let c = &theme.colours;
-        let shown = self.visible();
-        let inner = area.inset(16.0 * u);
-        let strip_h = (inner.h * 0.37).clamp(152.0 * u, 232.0 * u);
-        let hero =
-            Rect::new(inner.x, inner.y, inner.w, (inner.h - strip_h - 16.0 * u).max(160.0 * u));
-        let strip = Rect::new(inner.x, hero.y + hero.h + 16.0 * u, inner.w, strip_h);
-
-        // Hero Stage Container
-        crate::style::draw_surface(canvas, hero, theme, u, c.panel.alpha(232), true);
-        if let Some(group) = self.chosen_group().cloned() {
-            let game = self.entry(group.chosen()).clone();
-            let display = self.display_name(&game);
-            let pad = 22.0 * u;
-            let (facts, _) = self.facts_of(&game);
-            let (hero_img, logo_img, box_img, blur_img) = self.artwork_of(&game);
-            let stage = facts.as_ref().and_then(|f| f.stage.as_ref()).map(|(s, _)| *s);
-            let year = facts.as_ref().and_then(|f| f.year.as_ref()).map(|y| y.value);
-            let sys = &SYSTEMS[game.system];
-            let sys_col = c.system(game.system);
-
-            let has_widescreen_hero = hero_img.is_some();
-            let (info_x, info_w, mut y, hero_on_dark) = if let Some(himg) = hero_img.as_deref() {
-                // Full-bleed widescreen SteamGridDB Hero fills the stage with a smooth left+bottom scrim!
-                let hr = theme.sizes.panel_radius * u;
-                canvas.image_rounded(hero, hr, himg, 1.0, true);
-                canvas.clip(hero);
-                canvas.fade_h(
-                    Rect::new(hero.x, hero.y, hero.w * 0.72, hero.h),
-                    Rgba(8, 11, 18, 238),
-                    true,
-                );
-                canvas.fade_v(
-                    Rect::new(hero.x, hero.y + hero.h * 0.42, hero.w, hero.h * 0.58),
-                    Rgba(8, 11, 18, 228),
-                    false,
-                );
-                canvas.unclip();
-                let ix = hero.x + pad;
-                let iw = (hero.w * 0.58).max(260.0 * u).min(hero.w - pad * 2.0);
-                let mut cy = hero.y + pad;
-                if let Some(limg) = logo_img.as_deref() {
-                    let lh = (hero.h * 0.30).clamp(54.0 * u, 110.0 * u);
-                    let lw = (iw * 0.82).min(360.0 * u);
-                    canvas.image_contain(Rect::new(ix, cy + 28.0 * u, lw, lh), limg, 1.0);
-                    cy += lh + 34.0 * u;
-                }
-                (ix, iw, cy, true)
-            } else {
-                // No Hero yet: rich ambient backdrop + framed box art / signature No-Art card on left!
-                if let Some(blur) = blur_img.as_deref() {
-                    canvas.image_rounded(hero, theme.sizes.panel_radius * u, blur, 0.28, true);
-                    canvas.clip(hero);
-                    canvas.fade_h(hero, c.panel.alpha(232), false);
-                    canvas.unclip();
-                }
-                let art_h = hero.h - pad * 2.0;
-                let art_w = (art_h * 0.80).min(hero.w * 0.32);
-                let art_rect = Rect::new(hero.x + pad, hero.y + pad, art_w, art_h);
-                if let Some(cover) = box_img.as_deref() {
-                    canvas.shadow(
-                        art_rect,
-                        theme.cards.radius * u,
-                        10.0 * u,
-                        5.0 * u,
-                        Rgba(0, 0, 0, 120),
-                    );
-                    cards::picture(canvas, art_rect, cover, theme, u);
-                    if let Some(st) = stage {
-                        crate::style::draw_stage_badge(
-                            canvas,
-                            &mut self.text,
-                            art_rect,
-                            st,
-                            theme,
-                            u,
-                        );
-                    }
-                } else {
-                    crate::style::draw_no_art_card(
-                        canvas,
-                        &mut self.text,
-                        art_rect,
-                        &display,
-                        sys.label,
-                        short_system_code(sys.folder),
-                        year,
-                        self.logos.systems[game.system].as_ref(),
-                        sys_col,
-                        theme,
-                        u,
-                        true,
-                    );
-                    if let Some(st) = stage {
-                        crate::style::draw_stage_badge(
-                            canvas,
-                            &mut self.text,
-                            art_rect,
-                            st,
-                            theme,
-                            u,
-                        );
-                    }
-                }
-                let ix = art_rect.x + art_rect.w + 26.0 * u;
-                let iw = (hero.x + hero.w - pad - ix).max(180.0 * u);
-                (ix, iw, hero.y + pad, false)
-            };
-
-            let fg_primary = if hero_on_dark { Rgba::hex(0xf8fafc) } else { c.text };
-            let fg_muted = if hero_on_dark { Rgba::hex(0xcbd5e1) } else { c.dim };
-
-            // Top badge row: System Pill + Compatibility Stage Pill (when Hero is full-bleed)
-            let pill_txt = sys.name;
-            let pw = self.text.width(pill_txt, 12.5 * u, Face::Bold) + 20.0 * u;
-            let pill = Rect::new(info_x, hero.y + pad, pw, 24.0 * u);
-            canvas.rounded(
-                pill,
-                if theme.style == crate::theme::UiStyle::Deck { 12.0 * u } else { 5.0 * u },
-                sys_col,
-            );
-            self.text.draw_centred(
-                canvas,
-                (pill.x + pill.w * 0.5, pill.y + 16.0 * u),
-                pill_txt,
-                12.5 * u,
-                Face::Bold,
-                Rgba::hex(0xffffff),
-            );
-            if has_widescreen_hero && let Some(st) = stage {
-                let sbox =
-                    Rect::new(pill.x + pill.w + 8.0 * u, pill.y - 4.0 * u, 160.0 * u, 32.0 * u);
-                crate::style::draw_stage_badge(canvas, &mut self.text, sbox, st, theme, u);
-            }
-
-            if !has_widescreen_hero || logo_img.is_none() {
-                y = pill.y + pill.h + 34.0 * u;
-                let title_face = match theme.style {
-                    crate::theme::UiStyle::Folio => Face::SerifBold,
-                    crate::theme::UiStyle::Forge01 => Face::MonoBold,
-                    _ => Face::Bold,
-                };
-                for line in self.text.wrap(&display, 29.0 * u, title_face, info_w, 2) {
-                    self.text.draw(canvas, (info_x, y), &line, 29.0 * u, title_face, fg_primary);
-                    y += 34.0 * u;
-                }
-            } else {
-                y += 12.0 * u;
-            }
-
-            if let Some(facts) = &facts {
-                let mut meta_bits = Vec::new();
-                if let Some(yr) = &facts.year {
-                    meta_bits.push(yr.value.to_string());
-                }
-                if let Some(dev) = &facts.developer {
-                    meta_bits.push(dev.value.clone());
-                }
-                if let Some(genres) = &facts.genres {
-                    meta_bits.push(genres.value.join(", "));
-                }
-                if group.versions.len() > 1 {
-                    meta_bits.push(format!("{} versions", group.versions.len()));
-                }
-                if !meta_bits.is_empty() {
-                    let mface = match theme.style {
-                        crate::theme::UiStyle::Kart | crate::theme::UiStyle::Forge01 => Face::Mono,
-                        _ => Face::Regular,
-                    };
-                    let line = self.text.fit(&meta_bits.join("  ·  "), 14.0 * u, mface, info_w);
-                    self.text.draw(canvas, (info_x, y), &line, 14.0 * u, mface, fg_muted);
-                    y += 22.0 * u;
-                }
-                let max_desc_bottom = hero.y + hero.h - 68.0 * u;
-                if y + 20.0 * u < max_desc_bottom {
-                    let desc_theme = if hero_on_dark {
-                        Theme {
-                            colours: crate::theme::Colours {
-                                text: fg_primary,
-                                dim: fg_muted,
-                                ..*c
-                            },
-                            ..*theme
-                        }
-                    } else {
-                        *theme
-                    };
-                    let _ = cards::description(
-                        canvas,
-                        &mut self.text,
-                        (info_x, y),
-                        (info_w, max_desc_bottom),
-                        facts,
-                        &desc_theme,
-                        u,
-                    );
-                }
-            }
-
-            // Action bar at bottom of hero stage
-            let btn_h = 38.0 * u;
-            let by = hero.y + hero.h - pad - btn_h;
-            let mut bx = info_x;
-            for (btn_idx, (icon, label, hit, primary)) in [
-                (ui::PLAY, "Play Now", Hit::DetailPlay, true),
-                (ui::CLOUD_DOWN, "Scrape", Hit::DetailScrape, false),
-                (ui::SEARCH, "Re-search", Hit::DetailResearch, false),
-                (ui::EDIT, "Edit", Hit::DetailEdit, false),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let iw = self.text.width(icon, 15.0 * u, Face::Icons);
-                let lw = self.text.width(label, 14.0 * u, Face::Bold);
-                let bw = iw + lw + 30.0 * u;
-                if bx + bw > hero.x + hero.w - pad + 1.0 {
-                    break;
-                }
-                let r = Rect::new(bx, by, bw, btn_h);
-                let focused = self.focus == FocusZone::Details(btn_idx);
-                crate::style::draw_button(
-                    canvas,
-                    &mut self.text,
-                    r,
-                    Some(icon),
-                    label,
-                    primary,
-                    focused,
-                    theme,
-                    u,
-                );
-                self.hits.push((r, hit));
-                bx += bw + 10.0 * u;
-            }
-        }
-
-        // Bottom tactile horizontal cover carousel (active card lifts cleanly with focus halo!)
-        let gap = 14.0 * u;
-        let lift = 8.0 * u;
-        let card_h = (strip.h - lift).max(96.0 * u);
-        let card_w = (card_h * 0.76).max(116.0 * u);
-        let cols = (((strip.w + gap) / (card_w + gap)).floor() as usize).max(1);
-        self.seen = (1, cols);
-        self.top = self.top.clamp(0.0, shown.len().saturating_sub(cols) as f32);
-        canvas.clip(strip);
-        let first = self.top.floor() as usize;
-        let offset = (self.top - first as f32) * (card_w + gap);
-        for (at, &group_at) in shown.iter().enumerate().skip(first).take(cols + 2) {
-            let active = at == self.chosen;
-            let x = strip.x + (at - first) as f32 * (card_w + gap) - offset;
-            let y = strip.y + if active { 2.0 * u } else { lift };
-            let rect = Rect::new(x, y, card_w, card_h - if active { 2.0 * u } else { 0.0 });
-            let group = self.groups[group_at].clone();
-            let game = self.entry(group.chosen()).clone();
-            crate::style::draw_surface(canvas, rect, theme, u, c.panel.alpha(240), active);
-            self.draw_card(canvas, rect.inset(5.0 * u), &game, u, false);
-            if active {
-                crate::style::draw_focus_ring(
-                    canvas,
-                    rect,
-                    theme.sizes.panel_radius * u,
-                    c.system(game.system),
-                    theme,
-                    u,
-                );
-            }
-            self.hits.push((rect, Hit::Game(at)));
-        }
-        canvas.unclip();
-    }
-
     /// Compact desktop table preset: Title, System, Year, Publisher, Stage, Size.
-    fn draw_compact(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
+    pub(crate) fn draw_compact(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
         let theme = &{ self.theme };
         let c = theme.colours;
         let shown = self.visible();
@@ -5007,7 +3718,7 @@ impl Home {
         canvas.unclip();
     }
 
-    fn draw_versions(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
+    pub(crate) fn draw_versions(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
         let c = self.theme.colours;
         let Some(group) = self.chosen_group().cloned() else { return };
         let chosen = self.versions.unwrap_or(0);
@@ -5134,7 +3845,7 @@ impl Home {
     }
 }
 
-fn ago(then: i64) -> String {
+pub(crate) fn ago(then: i64) -> String {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
@@ -5145,7 +3856,7 @@ fn ago(then: i64) -> String {
     }
 }
 
-fn bytes(size: u64) -> String {
+pub(crate) fn bytes(size: u64) -> String {
     let size = size as f64;
     if size >= 1024.0 * 1024.0 * 1024.0 {
         format!("{:.1} GB", size / (1024.0 * 1024.0 * 1024.0))
@@ -5622,8 +4333,20 @@ impl View for Home {
                     self.context = Some(ContextMenu::for_system(pos, label, sys));
                 }
             }
-            Hit::TabsBack => self.change_tab(self.tab.saturating_sub(1)),
-            Hit::TabsOn => self.change_tab((self.tab + 1).min(self.tabs().len().saturating_sub(1))),
+            Hit::TabStep(delta) => {
+                let len = self.tabs().len();
+                if len > 0 {
+                    let next = (self.tab as isize + delta).rem_euclid(len as isize) as usize;
+                    self.change_tab(next);
+                }
+            }
+            Hit::CarouselStep(delta) => {
+                let len = self.visible().len();
+                if len > 0 {
+                    let next = (self.chosen as isize + delta).clamp(0, len as isize - 1) as usize;
+                    self.select(next);
+                }
+            }
             Hit::Search => self.open_search(how == Point::Touch || self.display.touch),
             Hit::SearchClose => self.close_search(true),
             Hit::SearchLimitToggle => {
@@ -5638,6 +4361,23 @@ impl View for Home {
                     self.set_layout(next);
                 } else {
                     self.set_layout(self.layout.step(1));
+                }
+            }
+            Hit::SetLayout(layout) => self.set_layout(layout),
+            Hit::StartMenu => {
+                self.start_menu = Some(0);
+            }
+            Hit::DetailActions => {
+                if let Some(group) = self.chosen_group().cloned() {
+                    let entry = self.entry(group.chosen()).clone();
+                    let title = self.display_name(&entry);
+                    let has_versions =
+                        group.versions.len() > 1 || SYSTEMS[entry.system].cores.len() > 1;
+                    let has_edits = self
+                        .facts_of(&entry)
+                        .0
+                        .is_some_and(|f| f.matched.iter().any(|(_, h)| *h == How::Player));
+                    self.context = Some(ContextMenu::for_game(pos, title, has_versions, has_edits));
                 }
             }
             Hit::FullscreenToggle => self.wants_fullscreen = true,

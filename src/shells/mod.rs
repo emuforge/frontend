@@ -1,0 +1,343 @@
+//! **Four distinct desktop UI shells** (`DECK`, `KART`, `FOLIO`, `FORGE-01`), each implementing
+//! its own spatial architecture, navigation chrome, typography, and view compositions on top of
+//! [`crate::home::Home`]'s shared library, metadata, controller, and saves state.
+
+mod deck;
+mod folio;
+mod forge01;
+mod kart;
+
+use crate::SYSTEMS;
+use crate::draw::{Canvas, Face, Image, Rect, Rgba, Text};
+use crate::home::{Hit, Home, Layout, TabKind, short_system_code};
+use crate::library::Entry;
+use crate::meta::Meta;
+use crate::meta_ui;
+use crate::theme::{Theme, UiStyle};
+
+/// Technical hardware bus identifier displayed in KART and FORGE-01 spec plates.
+#[must_use]
+pub fn console_bus_code(folder: &str) -> &'static str {
+    match folder {
+        "nes" => "NES-6502",
+        "snes" => "SFC-816",
+        "md" => "MD-68K",
+        "n64" => "N64-RCP",
+        "psx" => "PSX-R3K",
+        "gba" => "GBA-ARM",
+        "gb" => "DMG-LR35",
+        "nds" => "NDS-ARM9",
+        "xbox" => "XBX-NV2A",
+        "sms" => "SMS-Z80",
+        "sg1000" => "SG-Z80",
+        "pcengine" => "PCE-6280",
+        "neogeo" => "MVS-68K",
+        "ngp" => "NGP-TLCS",
+        "wonderswan" => "WS-V30MZ",
+        "lynx" => "LNX-SUZY",
+        "atari2600" => "VCS-6507",
+        "colecovision" => "CV-Z80",
+        "intellivision" => "INT-1610",
+        "odyssey2" => "O2-8048",
+        "vectrex" => "VEX-6809",
+        _ => "EMU-CORE",
+    }
+}
+
+/// Top-level desktop renderer dispatching to the active [`UiStyle`] shell.
+pub fn draw_desktop(home: &mut Home, canvas: &mut Canvas<'_>) {
+    let size = canvas.size();
+    let u = Home::unit(size);
+    home.hits.clear();
+    home.scroll_step_px = match home.layout {
+        Layout::List => 64.0 * u,
+        Layout::Tiles => 250.0 * u,
+        Layout::Showcase => 160.0 * u,
+        Layout::Compact => 38.0 * u,
+    };
+
+    let theme = home.theme;
+    let active_sys_col = home
+        .chosen_group()
+        .map(|g| theme.colours.system(g.system))
+        .or_else(|| home.active_tab_system().map(|s| theme.colours.system(s)))
+        .unwrap_or(theme.colours.accent);
+    let focused_blur = home.chosen_group().cloned().and_then(|g| {
+        let entry = home.entry(g.chosen()).clone();
+        entry
+            .identity
+            .as_ref()
+            .and_then(|id| home.meta.as_mut().and_then(|m| m.hero_blur(entry.system, &id.id)))
+    });
+    crate::style::draw_backdrop(
+        canvas,
+        Rect::new(0.0, 0.0, size.0, size.1),
+        &theme,
+        u,
+        focused_blur.as_deref(),
+        active_sys_col,
+    );
+
+    let overlay_area = match theme.style {
+        UiStyle::Deck => deck::draw(home, canvas, u),
+        UiStyle::Kart => kart::draw(home, canvas, u),
+        UiStyle::Folio => folio::draw(home, canvas, u),
+        UiStyle::Forge01 => forge01::draw(home, canvas, u),
+    };
+
+    draw_overlays(home, canvas, overlay_area, u);
+}
+
+/// Draws active scrape banner, search bar, and gamepad on-screen keyboard inside `content`,
+/// shrinking `content` cleanly for the shell's main library area.
+pub(crate) fn draw_top_strips(
+    home: &mut Home,
+    canvas: &mut Canvas<'_>,
+    content: &mut Rect,
+    u: f32,
+) {
+    let theme = home.theme;
+    let active_progress = home.meta.as_ref().and_then(Meta::progress).filter(|p| p.active).cloned();
+    if let Some(progress) = active_progress {
+        let qh = 40.0 * u;
+        let qbar = Rect::new(content.x + 16.0 * u, content.y + 4.0 * u, content.w - 32.0 * u, qh);
+        let used = home.meta.as_ref().map_or(0, Meta::regvault_today);
+        let limit = home.meta.as_ref().map_or(1000, Meta::regvault_limit);
+        let scrape_label = home
+            .active_tab_system()
+            .map_or_else(|| "All".to_owned(), |s| SYSTEMS[s].label.to_owned());
+        let mut qhits = Vec::new();
+        meta_ui::draw_quota_bar(
+            canvas,
+            &mut home.text,
+            &theme,
+            u,
+            qbar,
+            home.provider,
+            used,
+            limit,
+            Some(&progress),
+            &scrape_label,
+            &mut qhits,
+        );
+        for (r, h) in qhits {
+            home.hits.push((r, Hit::Quota(h)));
+        }
+        content.y += qh + 8.0 * u;
+        content.h = (content.h - qh - 8.0 * u).max(60.0 * u);
+    }
+
+    if home.search.open || !home.search.query.is_empty() {
+        let bar =
+            Rect::new(content.x + 16.0 * u, content.y + 4.0 * u, content.w - 32.0 * u, 46.0 * u);
+        home.draw_search_bar(canvas, bar, u);
+        content.y += 54.0 * u;
+        content.h = (content.h - 54.0 * u).max(60.0 * u);
+    }
+
+    if home.search.keys.is_some() {
+        let height = 4.0 * 50.0 * u + 24.0 * u;
+        content.h = (content.h - height).max(60.0 * u);
+        let keys = Rect::new(content.x, content.y + content.h, content.w, height);
+        home.draw_keyboard(canvas, keys, u);
+    }
+}
+
+/// Draws shared modal overlays (Info, Start Menu, Versions, Context Menu, Edit, Re-search, Quit).
+fn draw_overlays(home: &mut Home, canvas: &mut Canvas<'_>, overlay: Rect, u: f32) {
+    let size = canvas.size();
+    let theme = home.theme;
+    if home.info_overlay.is_some() {
+        home.draw_info_overlay(canvas, overlay, u);
+    }
+    if home.start_menu.is_some() {
+        home.draw_start_menu(canvas, overlay, u);
+    }
+    if home.versions.is_some() {
+        home.draw_versions(canvas, overlay, u);
+    }
+    if let Some(menu) = home.context.clone() {
+        let mut chits = Vec::new();
+        meta_ui::draw_context_menu(
+            canvas,
+            &mut home.text,
+            &theme,
+            u,
+            Rect::new(0.0, 0.0, size.0, size.1),
+            &menu,
+            &mut chits,
+        );
+        for (r, h) in chits {
+            home.hits.push((r, Hit::Context(h)));
+        }
+    }
+    if let Some(modal) = home.edit_modal.clone() {
+        let mut ehits = Vec::new();
+        meta_ui::draw_edit_modal(canvas, &mut home.text, &theme, u, overlay, &modal, &mut ehits);
+        for (r, h) in ehits {
+            home.hits.push((r, Hit::Edit(h)));
+        }
+    }
+    if let Some(modal) = home.research_modal.clone() {
+        let mut rhits = Vec::new();
+        meta_ui::draw_research_modal(
+            canvas,
+            &mut home.text,
+            &theme,
+            u,
+            overlay,
+            &modal,
+            &mut rhits,
+        );
+        for (r, h) in rhits {
+            home.hits.push((r, Hit::Research(h)));
+        }
+    }
+    if let Some(yes) = home.quit_confirm {
+        home.draw_quit_confirm(canvas, Rect::new(0.0, 0.0, size.0, size.1), u, yes);
+    }
+}
+
+/// Draws client-side window controls (when desktop windowed) and returns the remaining right edge.
+pub(crate) fn draw_csd_if_windowed(
+    home: &mut Home,
+    canvas: &mut Canvas<'_>,
+    bar: Rect,
+    u: f32,
+) -> f32 {
+    if !home.is_fullscreen && home.data.is_none() {
+        let c = home.theme.colours;
+        let ([min_r, max_r, close_r], next_right) = crate::draw::draw_window_controls(
+            canvas,
+            &mut home.text,
+            bar,
+            u,
+            home.is_maximized,
+            &c,
+        );
+        home.hits.push((min_r, Hit::WinMinimize));
+        home.hits.push((max_r, Hit::WinMaximize));
+        home.hits.push((close_r, Hit::WinClose));
+        next_right
+    } else {
+        bar.x + bar.w - 18.0 * u
+    }
+}
+
+/// Draws a crisp miniature square/portrait cover thumbnail (used in KART & FORGE-01 list rows).
+pub(crate) fn draw_mini_thumb(
+    home: &mut Home,
+    canvas: &mut Canvas<'_>,
+    rect: Rect,
+    game: &Entry,
+    radius: f32,
+    u: f32,
+) {
+    let c = home.theme.colours;
+    let sys_col = c.system(game.system);
+    let (_, pic) = home.facts_of(game);
+    if let Some(img) = pic {
+        canvas.image_rounded(rect, radius, &img, 1.0, true);
+        canvas.outline(rect, radius, 1.0, Rgba(255, 255, 255, 28));
+        return;
+    }
+    // Mini styled cartridge/sleeve icon when unscraped.
+    canvas.rounded(rect, radius, c.background.lerp(sys_col, 0.22));
+    canvas.fill(Rect::new(rect.x, rect.y, rect.w, (3.0 * u).max(2.0)), sys_col);
+    if let Some(logo) = &home.logos.systems[game.system] {
+        let isz = (rect.w.min(rect.h) * 0.58).max(14.0 * u);
+        canvas.image(
+            Rect::new(
+                rect.x + (rect.w - isz) * 0.5,
+                rect.y + (rect.h - isz) * 0.5 + 1.0 * u,
+                isz,
+                isz,
+            ),
+            logo,
+            0.95,
+        );
+    } else {
+        let code = short_system_code(SYSTEMS[game.system].folder);
+        home.text.draw_centred(
+            canvas,
+            (rect.x + rect.w * 0.5, rect.y + rect.h * 0.64),
+            code,
+            9.5 * u,
+            Face::MonoBold,
+            c.text,
+        );
+    }
+    canvas.outline(rect, radius, 1.0, sys_col.alpha(120));
+}
+
+/// Draws a sleek monospace keycap badge (`[A]`, `[LB]`, `[START]`) and returns its width.
+pub(crate) fn draw_keycap(
+    canvas: &mut Canvas<'_>,
+    text: &mut Text,
+    x: f32,
+    cy: f32,
+    label: &str,
+    theme: &Theme,
+    u: f32,
+) -> f32 {
+    let c = &theme.colours;
+    let sz = 10.5 * u;
+    let w = (text.width(label, sz, Face::MonoBold) + 12.0 * u).max(20.0 * u);
+    let h = 20.0 * u;
+    let r = Rect::new(x, cy - h * 0.5, w, h);
+    canvas.rounded(r, 4.0 * u, c.raised);
+    canvas.outline(r, 4.0 * u, 1.0, c.high);
+    text.draw_centred(
+        canvas,
+        (r.x + r.w * 0.5, r.y + r.h * 0.5 + sz * 0.36),
+        label,
+        sz,
+        Face::MonoBold,
+        c.text,
+    );
+    w
+}
+
+/// Formats a tab's label and game count cleanly.
+pub(crate) fn tab_info(home: &Home, kind: TabKind) -> (String, usize, Option<&Image>, bool) {
+    match kind {
+        TabKind::Favorites => ("Favorites".to_owned(), home.favorite_count(), None, true),
+        TabKind::All => ("All Games".to_owned(), home.groups.len(), None, false),
+        TabKind::System(s) => {
+            let cnt = home.groups.iter().filter(|g| g.system == s).count();
+            (SYSTEMS[s].label.to_owned(), cnt, home.logos.systems[s].as_ref(), false)
+        }
+    }
+}
+
+/// Draws the standard empty-library or empty-search state inside `content`.
+pub(crate) fn draw_empty_or_no_match(
+    home: &mut Home,
+    canvas: &mut Canvas<'_>,
+    content: Rect,
+    u: f32,
+) -> bool {
+    if home.library.games.is_empty() {
+        home.draw_empty(canvas, content, u);
+        return true;
+    }
+    if home.visible().is_empty() {
+        let c = home.theme.colours;
+        let x = content.x + content.w * 0.5;
+        let words = if home.search.query.is_empty() {
+            "No games in this collection yet".to_owned()
+        } else {
+            format!("No game matches \"{}\"", home.search.query)
+        };
+        home.text.draw_centred(
+            canvas,
+            (x, content.y + 84.0 * u),
+            &words,
+            20.0 * u,
+            Face::Regular,
+            c.dim,
+        );
+        return true;
+    }
+    false
+}

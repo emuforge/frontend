@@ -1072,10 +1072,10 @@ pub const DARK: Theme = Theme {
         systems: &SYSTEM_COLOURS,
         stages: [
             Rgba::hex(0x6b7380),
-            Rgba::hex(0xa8742a),
-            Rgba::hex(0xb58f1c),
-            Rgba::hex(0x2f8f50),
-            Rgba::hex(0x2a7fc4),
+            Rgba::hex(0xf97316),
+            Rgba::hex(0xf59e0b),
+            Rgba::hex(0x38bdf8),
+            Rgba::hex(0x22c55e),
         ],
     },
     types: Types {

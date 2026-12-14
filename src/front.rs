@@ -691,6 +691,16 @@ impl View for Front {
             }
             Hit::PickStyle(style) => {
                 settings.theme.style = style;
+                // Jump to each shell's signature view so switching styles showcases its layout at once.
+                settings.view = match style {
+                    crate::theme::UiStyle::Deck | crate::theme::UiStyle::Folio => {
+                        crate::home::Layout::Showcase
+                    }
+                    crate::theme::UiStyle::Kart | crate::theme::UiStyle::Forge01 => {
+                        crate::home::Layout::List
+                    }
+                };
+                self.home.set_layout(settings.view);
                 Effect::Scheme
             }
             Hit::ToggleAmbientHero => {

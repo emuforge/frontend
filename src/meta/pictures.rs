@@ -120,9 +120,10 @@ pub fn shrink((rgba, width, height): Pixels, most: u32) -> Pixels {
     if scale >= 1.0 {
         return (rgba, width, height);
     }
+    let even = |v: u32| if v >= 4 { v & !1 } else { v.max(1) };
     let (w, h) = (
-        ((width as f32 * scale).round() as u32).max(1),
-        ((height as f32 * scale).round() as u32).max(1),
+        even(((width as f32 * scale).round() as u32).max(1)),
+        even(((height as f32 * scale).round() as u32).max(1)),
     );
     let mut out = vec![0u8; (w * h * 4) as usize];
     for y in 0..h {
