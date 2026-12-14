@@ -2816,7 +2816,11 @@ impl Home {
         }
     }
 
-    pub(crate) fn draw_mobile_versions(&mut self, canvas: &mut Canvas<'_>, fm: crate::mobile::FrameMetrics) {
+    pub(crate) fn draw_mobile_versions(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        fm: crate::mobile::FrameMetrics,
+    ) {
         let c = self.theme.colours;
         let u = fm.u;
         let Some(group) = self.chosen_group().cloned() else { return };
@@ -3095,10 +3099,15 @@ impl Home {
             StartAction::AddRomFolder,
         ));
         items.push((ui::REFRESH, "Rescan ROM Folders".into(), String::new(), StartAction::Rescan));
+        let view_lbl = if self.theme.style == crate::theme::UiStyle::Deck {
+            crate::shells::deck::deck_view_label(self.layout)
+        } else {
+            self.layout.label()
+        };
         items.push((
             self.layout.icon(),
             "Switch View".into(),
-            self.layout.label().to_owned(),
+            view_lbl.to_owned(),
             StartAction::SwitchView,
         ));
         items.push((ui::SEARCH, "Search Library".into(), String::new(), StartAction::Search));
@@ -3246,7 +3255,7 @@ impl Home {
             let glass = if light { Rgba(255, 255, 255, 245) } else { Rgba(15, 22, 40, 244) };
             let border = if light { c.high } else { Rgba(255, 255, 255, 42) };
             let pad = 14.0 * u;
-            let w = (320.0 * u).min(area.w - pad * 2.0);
+            let w = (376.0 * u).min(area.w - pad * 2.0);
             let slide = (1.0 - anim_t) * (w + pad);
             let panel = Rect::new(
                 area.x + pad - slide,
@@ -3265,7 +3274,13 @@ impl Home {
             let mut hx = inner.x;
             if let Some(ic) = &self.logos.icon {
                 let sz = 28.0 * u;
-                canvas.image_rounded(Rect::new(hx, inner.y + 4.0 * u, sz, sz), 7.0 * u, ic, 1.0, false);
+                canvas.image_rounded(
+                    Rect::new(hx, inner.y + 4.0 * u, sz, sz),
+                    7.0 * u,
+                    ic,
+                    1.0,
+                    false,
+                );
                 hx += sz + 10.0 * u;
             }
             self.text.draw(
@@ -3279,7 +3294,8 @@ impl Home {
             let sub = format!("{} games in library", self.groups.len());
             self.text.draw(canvas, (hx, inner.y + 36.0 * u), &sub, 11.5 * u, Face::Regular, c.dim);
             let close_s = 32.0 * u;
-            let close_r = Rect::new(inner.x + inner.w - close_s, inner.y + 2.0 * u, close_s, close_s);
+            let close_r =
+                Rect::new(inner.x + inner.w - close_s, inner.y + 2.0 * u, close_s, close_s);
             canvas.rounded(close_r, close_s * 0.5, c.raised);
             canvas.outline(close_r, close_s * 0.5, 1.0, border);
             self.text.draw_centred(
@@ -3315,9 +3331,21 @@ impl Home {
                 }
                 let by = r.y + r.h * 0.5 + 5.0 * u;
                 let fg = if is_quit { c.danger } else { c.text };
-                let ic_col = if is_quit { c.danger } else if active { c.accent } else { c.dim };
-                let iw =
-                    self.text.draw(canvas, (r.x + 13.0 * u, by), icon, 15.0 * u, Face::Icons, ic_col);
+                let ic_col = if is_quit {
+                    c.danger
+                } else if active {
+                    c.accent
+                } else {
+                    c.dim
+                };
+                let iw = self.text.draw(
+                    canvas,
+                    (r.x + 13.0 * u, by),
+                    icon,
+                    15.0 * u,
+                    Face::Icons,
+                    ic_col,
+                );
                 let bw_res = if badge.is_empty() {
                     12.0 * u
                 } else {
@@ -4274,8 +4302,8 @@ impl View for Home {
             let tabs = self.tabs().len().max(1);
             let n = if self.is_mobile_mode() { 3 } else { 4 };
             let cur = idx.min(n - 1);
-            let vertical_rail = self.is_mobile_mode()
-                && self.mobile_tab_strip.h > self.mobile_tab_strip.w;
+            let vertical_rail =
+                self.is_mobile_mode() && self.mobile_tab_strip.h > self.mobile_tab_strip.w;
             match button {
                 Button::Up if vertical_rail => self.focus = FocusZone::TopBar((cur + n - 1) % n),
                 Button::Down if vertical_rail => self.focus = FocusZone::TopBar((cur + 1) % n),
@@ -4378,9 +4406,9 @@ impl View for Home {
                 Button::Up => self.focus = FocusZone::TopBar(2),
                 Button::South => self.wants_add_rom_folder = true,
                 Button::Start => {
-                self.start_menu = Some(0);
-                self.anim.on_overlay_open(self.gpu_accelerated);
-            }
+                    self.start_menu = Some(0);
+                    self.anim.on_overlay_open(self.gpu_accelerated);
+                }
                 Button::East => self.quit_confirm = Some(false),
                 _ => {}
             }
@@ -4612,11 +4640,8 @@ impl View for Home {
                 }
             }
             Hit::HeroViewToggle => {
-                let next = if self.layout == Layout::Compact {
-                    Layout::Showcase
-                } else {
-                    Layout::Compact
-                };
+                let next =
+                    if self.layout == Layout::Compact { Layout::Showcase } else { Layout::Compact };
                 self.set_layout(next);
             }
             Hit::SetLayout(layout) => self.set_layout(layout),
@@ -5417,7 +5442,8 @@ mod tests {
         let library = Library::in_memory(&[(0, nes_dir)]).expect("library");
         let mut screen = Home::new(library, Vec::new(), false, None);
         screen.mobile_mode = true;
-        screen.set_theme_spec(ThemeSpec { style: crate::theme::UiStyle::Deck, ..Default::default() });
+        screen
+            .set_theme_spec(ThemeSpec { style: crate::theme::UiStyle::Deck, ..Default::default() });
 
         for (w, h) in [(390u32, 844u32), (1280u32, 720u32)] {
             let mut pixels = vec![0u8; (w * h * 4) as usize];

@@ -196,6 +196,7 @@ pub struct SetupView {
     cat_scroll: f32,
     cat_max_scroll: f32,
     cat_over: crate::mobile::Overscroll,
+    last_mobile_cat: Option<Category>,
     touch_sys_strip: Rect,
     touch_sys_scroll: f32,
     touch_sys_max_scroll: f32,
@@ -1027,8 +1028,7 @@ impl SetupView {
         }
 
         let pad = 12.0 * u;
-        let is_deck_main =
-            theme.style == UiStyle::Deck && matches!(setup.page, Page::Main);
+        let is_deck_main = theme.style == UiStyle::Deck && matches!(setup.page, Page::Main);
         let bottom_nav_h = if is_deck_main { 62.0 * u } else { 0.0 };
         let safe_bottom = (safe.y + safe.h - bottom_nav_h).max(safe.y + 140.0 * u);
         let row_sel = if setup.sidebar_focus { usize::MAX } else { setup.shown_chosen() };
@@ -1334,7 +1334,8 @@ impl SetupView {
             if is_deck_main {
                 // Persistent DECK Thumb-Zone Bottom Navigation Bar (Settings active).
                 let nav_bar = Rect::new(safe.x, safe_bottom, safe.w, bottom_nav_h);
-                let nav_bg = if light_bg { Rgba(255, 255, 255, 245) } else { Rgba(14, 21, 38, 245) };
+                let nav_bg =
+                    if light_bg { Rgba(255, 255, 255, 245) } else { Rgba(14, 21, 38, 245) };
                 let nav_bd = if light_bg { c.high } else { Rgba(255, 255, 255, 26) };
                 canvas.fill(
                     Rect::new(0.0, nav_bar.y, size.0, (size.1 - nav_bar.y).max(bottom_nav_h)),
@@ -1454,6 +1455,21 @@ impl SetupView {
         let whole: f32 = widths.iter().map(|w| w + gap).sum::<f32>() - gap;
         let view_w = (strip.w - pad * 2.0).max(40.0 * u);
         self.cat_max_scroll = (whole - view_w).max(0.0);
+        if self.last_mobile_cat != Some(active) {
+            self.last_mobile_cat = Some(active);
+            let mut ax = 0.0f32;
+            for (&cat, &w) in cats.iter().zip(&widths) {
+                if cat == active {
+                    if ax < self.cat_scroll {
+                        self.cat_scroll = ax;
+                    } else if ax + w > self.cat_scroll + view_w {
+                        self.cat_scroll = ax + w - view_w;
+                    }
+                    break;
+                }
+                ax += w + gap;
+            }
+        }
         self.cat_scroll = self.cat_scroll.clamp(0.0, self.cat_max_scroll);
 
         let clip = Rect::new(strip.x + pad, strip.y, view_w, strip.h);
@@ -1476,7 +1492,12 @@ impl SetupView {
                     if is_active {
                         crate::style::draw_focus_ring(canvas, pill, 13.0 * u, c.accent, theme, u);
                     }
-                    let ibox = Rect::new(pill.x + 5.0 * u, pill.y + 5.0 * u, chip_h - 10.0 * u, chip_h - 10.0 * u);
+                    let ibox = Rect::new(
+                        pill.x + 5.0 * u,
+                        pill.y + 5.0 * u,
+                        chip_h - 10.0 * u,
+                        chip_h - 10.0 * u,
+                    );
                     canvas.rounded(ibox, 8.0 * u, if is_active { c.accent } else { c.raised });
                     text.draw_centred(
                         canvas,
@@ -3722,8 +3743,9 @@ impl SetupView {
             }
             let selected = settings.theme.emulator.as_deref() == Some(pal.id);
             let active = selected && !is_custom;
-            let emu_foc =
-                sec_foc && setup.appearance_section == sec_emu && setup.appearance_emu_idx == idx + 1;
+            let emu_foc = sec_foc
+                && setup.appearance_section == sec_emu
+                && setup.appearance_emu_idx == idx + 1;
             let pal_theme = pal.theme(is_dark);
 
             canvas.rounded(
@@ -5161,7 +5183,12 @@ impl SetupView {
                 c.accent.alpha(140),
             );
         } else if is_deck {
-            canvas.outline(area, 18.0 * u, 1.0, if light { c.high } else { Rgba(255, 255, 255, 26) });
+            canvas.outline(
+                area,
+                18.0 * u,
+                1.0,
+                if light { c.high } else { Rgba(255, 255, 255, 26) },
+            );
         }
         let pad = 10.0 * u;
         let row_h = if is_deck { 48.0 * u } else { 44.0 * u };
@@ -5224,7 +5251,14 @@ impl SetupView {
                 let by = r.y + r.h * 0.65;
                 let icon_col = if is_active { c.accent } else { c.dim };
                 let txt_col = if is_active { c.text } else { c.dim };
-                text.draw(canvas, (r.x + 14.0 * u, by), cat.icon(), 18.0 * u, Face::Icons, icon_col);
+                text.draw(
+                    canvas,
+                    (r.x + 14.0 * u, by),
+                    cat.icon(),
+                    18.0 * u,
+                    Face::Icons,
+                    icon_col,
+                );
                 text.draw(
                     canvas,
                     (r.x + 42.0 * u, by),

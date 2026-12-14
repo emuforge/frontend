@@ -1594,20 +1594,39 @@ impl InGame {
             );
             canvas.rounded(hud_r, 15.0 * u, Rgba(10, 14, 26, 218));
             canvas.outline(hud_r, 15.0 * u, 1.0, Rgba(255, 255, 255, 36));
-            canvas.circle((hud_r.x + 18.0 * u, hud_r.y + hud_r.h * 0.5), 5.0 * u, Rgba::hex(0xf59e0b));
+            canvas.circle(
+                (hud_r.x + 18.0 * u, hud_r.y + hud_r.h * 0.5),
+                5.0 * u,
+                Rgba::hex(0xf59e0b),
+            );
             let htx = hud_r.x + 32.0 * u;
             let htw = (hud_r.w - 44.0 * u).max(80.0 * u);
             let tfit = self.text.fit(&shown.game, 14.0 * u, Face::Bold, htw);
-            self.text.draw(canvas, (htx, hud_r.y + 21.0 * u), &tfit, 14.0 * u, Face::Bold, Rgba::hex(0xf8fafc));
+            self.text.draw(
+                canvas,
+                (htx, hud_r.y + 21.0 * u),
+                &tfit,
+                14.0 * u,
+                Face::Bold,
+                Rgba::hex(0xf8fafc),
+            );
             let sub = format!("PAUSED  ·  {}", shown.about);
             let sfit = self.text.fit(&sub, 11.0 * u, Face::Regular, htw);
-            self.text.draw(canvas, (htx, hud_r.y + 39.0 * u), &sfit, 11.0 * u, Face::Regular, Rgba::hex(0x94a3b8));
+            self.text.draw(
+                canvas,
+                (htx, hud_r.y + 39.0 * u),
+                &sfit,
+                11.0 * u,
+                Face::Regular,
+                Rgba::hex(0x94a3b8),
+            );
         }
 
         // DECK docks the mobile pause menu as a comfortable bottom sheet leaving ~28% of the
         // paused gameplay frame vividly visible at the top!
         let panel = if is_deck {
-            let sheet_h = (safe.h * 0.72).clamp(320.0 * u, (safe.h - top_hud_h - 24.0 * u).max(200.0 * u));
+            let sheet_h =
+                (safe.h * 0.72).clamp(320.0 * u, (safe.h - top_hud_h - 24.0 * u).max(200.0 * u));
             Rect::new(
                 safe.x + 10.0 * u,
                 (safe.y + safe.h - sheet_h - 10.0 * u).max(safe.y + top_hud_h + 12.0 * u),
@@ -1623,9 +1642,15 @@ impl InGame {
             )
         };
         let panel_r = if is_deck { 22.0 * u } else { 18.0 * u };
-        let panel_bg = if shown.see_through { c.background.alpha(228) } else { c.background.alpha(244) };
+        let panel_bg =
+            if shown.see_through { c.background.alpha(228) } else { c.background.alpha(244) };
         canvas.rounded(panel, panel_r, panel_bg);
-        canvas.outline(panel, panel_r, 1.0 * u, if is_deck { Rgba(255, 255, 255, 38) } else { c.high });
+        canvas.outline(
+            panel,
+            panel_r,
+            1.0 * u,
+            if is_deck { Rgba(255, 255, 255, 38) } else { c.high },
+        );
 
         // Header bar inside sheet.
         let hdr_h = if is_deck { 62.0 * u } else { 58.0 * u };
@@ -3988,10 +4013,24 @@ fn draw_full(
         let htx = hud_r.x + 32.0 * u;
         let htw = (hud_r.w - 42.0 * u).max(80.0 * u);
         let tfit = text.fit(&shown.game, 14.0 * u, Face::Bold, htw);
-        text.draw(canvas, (htx, hud_r.y + 22.0 * u), &tfit, 14.0 * u, Face::Bold, Rgba::hex(0xf8fafc));
+        text.draw(
+            canvas,
+            (htx, hud_r.y + 22.0 * u),
+            &tfit,
+            14.0 * u,
+            Face::Bold,
+            Rgba::hex(0xf8fafc),
+        );
         let sub = format!("PAUSED  ·  {}", shown.about);
         let sfit = text.fit(&sub, 11.0 * u, Face::Regular, htw);
-        text.draw(canvas, (htx, hud_r.y + 40.0 * u), &sfit, 11.0 * u, Face::Regular, Rgba::hex(0x94a3b8));
+        text.draw(
+            canvas,
+            (htx, hud_r.y + 40.0 * u),
+            &sfit,
+            11.0 * u,
+            Face::Regular,
+            Rgba::hex(0x94a3b8),
+        );
     }
 
     let panel_bg = if shown.see_through {
@@ -4051,7 +4090,14 @@ fn draw_full(
             hits.push((back_r, MenuHit::Back));
             hx += back_w + 12.0 * u;
         }
-        text.draw(canvas, (hx, y_title), shown.page.title(), t.title.size * u, t.title.face, c.text);
+        text.draw(
+            canvas,
+            (hx, y_title),
+            shown.page.title(),
+            t.title.size * u,
+            t.title.face,
+            c.text,
+        );
 
         let game = text.fit(&shown.game, t.heading.size * u, t.heading.face, inner.w * 0.45);
         let game_w = text.width(&game, t.heading.size * u, t.heading.face);
@@ -4257,7 +4303,14 @@ fn draw_rows(
         text.draw(canvas, (left, label_y), &label, t.row.size * u, t.row.face, label_col);
         if !row.detail.is_empty() {
             let detail = text.fit(&row.detail, t.detail.size * u, t.detail.face, label_w);
-            text.draw(canvas, (left, detail_y), &detail, t.detail.size * u, t.detail.face, detail_col);
+            text.draw(
+                canvas,
+                (left, detail_y),
+                &detail,
+                t.detail.size * u,
+                t.detail.face,
+                detail_col,
+            );
         }
         if !row.value.is_empty() {
             let value = text.fit(&row.value, t.row.size * u, t.button.face, r.w * 0.42);
@@ -4518,7 +4571,11 @@ mod tests {
         let px = ((first_hit.x + first_hit.w * 0.5) as usize).min(959);
         let py = ((first_hit.y + first_hit.h * 0.5) as usize).min(719);
         let sample = (py * 960 + px) * 4;
-        assert!(pixels[sample + 3] >= 240, "panel pixel should be opaque/frosted, got {}", pixels[sample + 3]);
+        assert!(
+            pixels[sample + 3] >= 240,
+            "panel pixel should be opaque/frosted, got {}",
+            pixels[sample + 3]
+        );
         let asking = Shown { asking: Some((Ask::Quit, false)), ..shown };
         let mut canvas = Canvas::new(&mut pixels, size);
         let hits = draw(&mut canvas, THEME, &mut text, &asking, &[]);

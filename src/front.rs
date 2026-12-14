@@ -981,7 +981,8 @@ impl View for Front {
 
     fn next(&self) -> Option<Instant> {
         let home = self.home.next();
-        let setup_anim = self.setup.as_ref().and_then(|_| self.view.next_frame(self.home.gpu_accelerated));
+        let setup_anim =
+            self.setup.as_ref().and_then(|_| self.view.next_frame(self.home.gpu_accelerated));
         let caret = self.typing().then(|| crate::draw::next_caret_blink(Instant::now()));
         [home, setup_anim, caret].into_iter().flatten().min()
     }

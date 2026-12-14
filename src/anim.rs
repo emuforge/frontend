@@ -136,8 +136,9 @@ impl Fade {
             self.snap_done();
             return true;
         }
-        let elapsed =
-            self.started.map_or(self.duration_secs, |s| now.saturating_duration_since(s).as_secs_f32());
+        let elapsed = self
+            .started
+            .map_or(self.duration_secs, |s| now.saturating_duration_since(s).as_secs_f32());
         let next = (elapsed / self.duration_secs).clamp(0.0, 1.0);
         self.last = Some(now);
         if next >= 1.0 - 1e-3 {

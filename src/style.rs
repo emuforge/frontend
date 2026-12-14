@@ -490,12 +490,7 @@ pub fn draw_no_art_card(
             if let Some(logo) = sys_logo {
                 let sz = (if big { 86.0 } else { 62.0 } * u).min(card.w * 0.48);
                 canvas.image(
-                    Rect::new(
-                        card.x + card.w - sz * 0.85,
-                        card.y + card.h - sz - 18.0 * u,
-                        sz,
-                        sz,
-                    ),
+                    Rect::new(card.x + card.w - sz * 0.85, card.y + card.h - sz - 18.0 * u, sz, sz),
                     logo,
                     0.22,
                 );
