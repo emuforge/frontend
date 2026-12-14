@@ -22,7 +22,8 @@ use crate::setup::{
     Page, Part, ProfileEditorTab, Row, SavesHit, SavesPage, Setup,
 };
 use crate::theme::{
-    CustomSlot, DARK, EMULATOR_THEMES, LIGHT, Theme, ThemeMode, Type, format_hex, hsv_to_rgb,
+    CustomSlot, DARK, EMULATOR_THEMES, LIGHT, Theme, ThemeMode, Type, UiStyle, format_hex,
+    hsv_to_rgb,
 };
 
 /// What can be clicked or tapped on the settings screen.
@@ -52,6 +53,12 @@ pub enum Hit {
     IgdbReveal,
     /// Metadata -> live Test & Save IGDB connection.
     IgdbTest,
+    /// Metadata -> toggle SteamGridDB API key reveal.
+    SgdbReveal,
+    /// Metadata -> live Verify & Save SteamGridDB API key.
+    SgdbTest,
+    /// Metadata -> toggle SteamGridDB artwork class (`0`=Heroes, `1`=Logos, `2`=Grids).
+    SgdbToggle(u8),
     /// Metadata -> mobile on-screen keyboard key for IGDB credentials (`\x08` del, `\x15` clear, `\r` done).
     IgdbKey(char),
     /// Dual-mode Controllers & Hotkeys UI interaction.
@@ -86,6 +93,10 @@ pub enum Hit {
     MobileGamepadWizard,
     /// Mobile Gamepad -> reset current console/global bindings to defaults.
     MobileGamepadResetAll,
+    /// Appearance -> pick interface shell style (`DECK`, `KART`, `FOLIO`, `FORGE-01`).
+    PickStyle(UiStyle),
+    /// Appearance -> toggle ambient Hero backdrop behind highlighted games and details headers.
+    ToggleAmbientHero,
     /// Appearance -> pick layout preset directly.
     PickLayout(Layout),
     /// Appearance -> select base theme mode (`Dark`, `Light`, or `Custom`).
@@ -2880,11 +2891,21 @@ impl SetupView {
         let emu_rows = EMULATOR_THEMES.len().div_ceil(emu_cols);
 
         // Compute total vertical height for smooth scrolling.
+        let style_h = if mobile { 154.0 * u } else { 88.0 * u };
         let layout_h = 80.0 * u;
         let mode_card_h = if mobile { 84.0 * u } else { 82.0 * u };
         let dyn_row_h = if mobile { 58.0 * u } else { 52.0 * u };
-        let mode_box_h =
-            box_pad + 24.0 * u + mode_card_h + 12.0 * u + 1.0 + 10.0 * u + dyn_row_h + box_pad;
+        let amb_row_h = if mobile { 58.0 * u } else { 52.0 * u };
+        let mode_box_h = box_pad
+            + 24.0 * u
+            + mode_card_h
+            + 12.0 * u
+            + 1.0
+            + 10.0 * u
+            + dyn_row_h
+            + 8.0 * u
+            + amb_row_h
+            + box_pad;
         let emu_tile_h = if mobile { 66.0 * u } else { 62.0 * u };
         let emu_gap = 8.0 * u;
         let emu_grid_h =
@@ -2892,7 +2913,9 @@ impl SetupView {
         let emu_box_h = box_pad + 26.0 * u + emu_grid_h + box_pad;
         let fullscreen_h = if !mobile && !setup.facts.android { 54.0 * u + 14.0 * u } else { 0.0 };
         let restore_h = if mobile { 46.0 * u } else { 0.0 };
-        let whole = 24.0 * u
+        let style_block_h = 24.0 * u + style_h + 18.0 * u;
+        let whole = style_block_h
+            + 24.0 * u
             + layout_h
             + 18.0 * u
             + mode_box_h
@@ -2907,16 +2930,18 @@ impl SetupView {
         if self.follow && !setup.sidebar_focus && !mobile {
             let target_y = match setup.appearance_section {
                 0 => 0.0,
-                1 => 24.0 * u + layout_h + 18.0 * u,
-                2 => 24.0 * u + layout_h + 18.0 * u + mode_box_h - dyn_row_h - box_pad,
-                3 => 24.0 * u + layout_h + 18.0 * u + mode_box_h + 16.0 * u,
+                1 => style_block_h,
+                2 => style_block_h + 24.0 * u + layout_h + 18.0 * u,
+                3 => style_block_h + 24.0 * u + layout_h + 18.0 * u + mode_box_h - dyn_row_h - amb_row_h - box_pad,
+                4 => style_block_h + 24.0 * u + layout_h + 18.0 * u + mode_box_h + 16.0 * u,
                 _ => whole,
             };
             let target_h = match setup.appearance_section {
-                0 => layout_h + 24.0 * u,
-                1 => mode_card_h + 48.0 * u,
-                2 => dyn_row_h + 16.0 * u,
-                3 => emu_box_h.min(area.h),
+                0 => style_block_h,
+                1 => layout_h + 24.0 * u,
+                2 => mode_card_h + 48.0 * u,
+                3 => dyn_row_h + amb_row_h + 24.0 * u,
+                4 => emu_box_h.min(area.h),
                 _ => fullscreen_h + 16.0 * u,
             };
             if target_y < self.scrolled {
@@ -2931,15 +2956,105 @@ impl SetupView {
         let clip_top = area.y;
         let clip_bot = area.y + area.h;
 
-        // 1. Collection / Library View Preset
+        // 0. Interface Style Switcher (DECK, KART, FOLIO, FORGE-01)
         let sec_foc = !setup.sidebar_focus && !mobile;
+        text.draw(
+            canvas,
+            (area.x + 4.0 * u, y + 15.0 * u),
+            "INTERFACE STYLE",
+            12.0 * u,
+            Face::Bold,
+            if sec_foc && setup.appearance_section == 0 { c.accent } else { c.dim },
+        );
+        y += 24.0 * u;
+        let style_cols: usize = if mobile { 2 } else { 4 };
+        let style_card_w = (area.w - gap * (style_cols - 1) as f32) / style_cols as f32;
+        let style_row_h = if mobile { (style_h - gap) * 0.5 } else { style_h };
+        for (i, &style) in UiStyle::ALL.iter().enumerate() {
+            let col = i % style_cols;
+            let row = i / style_cols;
+            let r = Rect::new(
+                area.x + col as f32 * (style_card_w + gap),
+                y + row as f32 * (style_row_h + gap),
+                style_card_w,
+                style_row_h,
+            );
+            let active = settings.theme.style == style;
+            let foc = sec_foc && setup.appearance_section == 0 && active;
+            let cr = match style {
+                UiStyle::Deck => 14.0 * u,
+                UiStyle::Kart => 7.0 * u,
+                UiStyle::Folio => 9.0 * u,
+                UiStyle::Forge01 => 3.0 * u,
+            };
+            let fill = if foc {
+                c.high
+            } else if active {
+                c.raised
+            } else {
+                c.panel
+            };
+            if style == UiStyle::Forge01 {
+                canvas.chamfered(r, 6.0 * u, fill);
+                canvas.chamfered_outline(
+                    r,
+                    6.0 * u,
+                    if foc { 2.5 * u } else if active { 2.0 * u } else { 1.0 * u },
+                    if active || foc { c.accent } else { c.high },
+                );
+            } else {
+                canvas.rounded(r, cr, fill);
+                canvas.outline(
+                    r,
+                    cr,
+                    if foc { 2.5 * u } else if active { 2.0 * u } else { 1.0 * u },
+                    if active || foc { c.accent } else { c.high },
+                );
+            }
+            // Signature swatch bar across top edge of each style card
+            let sw = style.swatch();
+            canvas.rounded(
+                Rect::new(r.x + 12.0 * u, r.y + 10.0 * u, (r.w - 24.0 * u).max(12.0), 4.0 * u),
+                2.0 * u,
+                if active { sw } else { sw.alpha(140) },
+            );
+            let title_face = match style {
+                UiStyle::Folio => Face::SerifBold,
+                UiStyle::Forge01 | UiStyle::Kart => Face::MonoBold,
+                UiStyle::Deck => Face::Bold,
+            };
+            let lbl = text.fit(style.label(), 15.0 * u, title_face, r.w - 16.0 * u);
+            text.draw_centred(
+                canvas,
+                (r.x + r.w * 0.5, r.y + style_row_h * 0.52),
+                &lbl,
+                15.0 * u,
+                title_face,
+                if active { c.text } else { c.dim },
+            );
+            let sub = text.fit(style.tagline(), 11.0 * u, Face::Regular, r.w - 14.0 * u);
+            text.draw_centred(
+                canvas,
+                (r.x + r.w * 0.5, r.y + style_row_h * 0.78),
+                &sub,
+                11.0 * u,
+                Face::Regular,
+                if active { c.accent } else { c.dim },
+            );
+            if r.y + r.h > clip_top && r.y < clip_bot {
+                self.hits.push((r, Hit::PickStyle(style)));
+            }
+        }
+        y += style_h + 18.0 * u;
+
+        // 1. Collection / Library View Preset
         text.draw(
             canvas,
             (area.x + 4.0 * u, y + 15.0 * u),
             if mobile { "LIBRARY VIEW" } else { "COLLECTION VIEW PRESET" },
             12.0 * u,
             Face::Bold,
-            if sec_foc && setup.appearance_section == 0 { c.accent } else { c.dim },
+            if sec_foc && setup.appearance_section == 1 { c.accent } else { c.dim },
         );
         y += 24.0 * u;
         if mobile {
@@ -2984,7 +3099,7 @@ impl SetupView {
             for (i, &layout) in Layout::ALL.iter().enumerate() {
                 let r = Rect::new(area.x + i as f32 * (card_w + gap), y, card_w, layout_h);
                 let active = settings.view == layout;
-                let foc = sec_foc && setup.appearance_section == 0 && active;
+                let foc = sec_foc && setup.appearance_section == 1 && active;
                 canvas.rounded(
                     r,
                     12.0 * u,
@@ -3042,8 +3157,8 @@ impl SetupView {
         canvas.outline(
             mode_box,
             14.0 * u,
-            if sec_foc && setup.appearance_section == 1 { 2.0 * u } else { 1.0 * u },
-            if sec_foc && setup.appearance_section == 1 { c.accent } else { c.high },
+            if sec_foc && setup.appearance_section == 2 { 2.0 * u } else { 1.0 * u },
+            if sec_foc && setup.appearance_section == 2 { c.accent } else { c.high },
         );
 
         let mut my = mode_box.y + box_pad;
@@ -3194,10 +3309,61 @@ impl SetupView {
             c.dim,
         );
         if dyn_r.y + dyn_r.h > clip_top && dyn_r.y < clip_bot {
-            if sec_foc && setup.appearance_section == 2 {
+            if sec_foc && setup.appearance_section == 3 {
                 canvas.outline(dyn_r, 10.0 * u, 2.0 * u, c.accent);
             }
             self.hits.push((dyn_r, Hit::ToggleDynamicTheme));
+        }
+
+        // Ambient Hero Backdrop toggle inside Box 1
+        my += dyn_row_h + 8.0 * u;
+        let amb_r = Rect::new(mode_box.x + box_pad, my, inner_w, amb_row_h);
+        canvas.rounded(amb_r, 10.0 * u, c.background);
+        let asw_r = Rect::new(
+            amb_r.x + amb_r.w - sw_w - 10.0 * u,
+            amb_r.y + (amb_r.h - sw_h) * 0.5,
+            sw_w,
+            sw_h,
+        );
+        let amb_on = settings.theme.ambient_hero;
+        let asw_col = if amb_on { c.accent } else { c.raised };
+        canvas.rounded(asw_r, sw_h * 0.5, asw_col);
+        canvas.outline(asw_r, sw_h * 0.5, 1.0 * u, if amb_on { asw_col } else { c.high });
+        let aknob_x = if amb_on {
+            asw_r.x + asw_r.w - knob_r - 3.0 * u
+        } else {
+            asw_r.x + knob_r + 3.0 * u
+        };
+        canvas.circle(
+            (aknob_x, asw_r.y + asw_r.h * 0.5),
+            knob_r,
+            if amb_on { c.on_accent } else { c.text },
+        );
+        let amb_title = text.fit("Ambient Hero backdrop", 13.5 * u, Face::Bold, text_max);
+        text.draw(
+            canvas,
+            (amb_r.x + 12.0 * u, amb_r.y + amb_r.h * 0.43),
+            &amb_title,
+            13.5 * u,
+            Face::Bold,
+            c.text,
+        );
+        let amb_sub = text.fit(
+            "Tint background & details header with the highlighted game's Hero artwork",
+            11.5 * u,
+            Face::Regular,
+            text_max,
+        );
+        text.draw(
+            canvas,
+            (amb_r.x + 12.0 * u, amb_r.y + amb_r.h * 0.78),
+            &amb_sub,
+            11.5 * u,
+            Face::Regular,
+            c.dim,
+        );
+        if amb_r.y + amb_r.h > clip_top && amb_r.y < clip_bot {
+            self.hits.push((amb_r, Hit::ToggleAmbientHero));
         }
 
         y += mode_box_h + 16.0 * u;
@@ -3208,8 +3374,8 @@ impl SetupView {
         canvas.outline(
             emu_box,
             14.0 * u,
-            if sec_foc && setup.appearance_section == 3 { 2.0 * u } else { 1.0 * u },
-            if sec_foc && setup.appearance_section == 3 { c.accent } else { c.high },
+            if sec_foc && setup.appearance_section == 4 { 2.0 * u } else { 1.0 * u },
+            if sec_foc && setup.appearance_section == 4 { c.accent } else { c.high },
         );
 
         let mut ey = emu_box.y + box_pad;
@@ -4886,7 +5052,155 @@ impl SetupView {
 
         y += igdb_h + 12.0 * u;
 
-        // 3. Scrollable provider & manual scrape rows
+        // 3. SteamGridDB API v2 Artwork Enhancer Card (Heroes, Transparent Logos, Uniform Grids)
+        let sgdb_h = 148.0 * u;
+        let scard = Rect::new(area.x, y, area.w, sgdb_h);
+        canvas.rounded(scard, 12.0 * u, c.panel);
+        canvas.outline(scard, 12.0 * u, 1.0 * u, c.high);
+        text.draw(
+            canvas,
+            (scard.x + pad, scard.y + 26.0 * u),
+            ui::IMAGE,
+            18.0 * u,
+            Face::Icons,
+            c.accent,
+        );
+        text.draw(
+            canvas,
+            (scard.x + pad + 26.0 * u, scard.y + 26.0 * u),
+            "SteamGridDB API v2 (Optional Heroes, Logos & Uniform Grids)",
+            15.0 * u,
+            Face::Bold,
+            c.text,
+        );
+        let stip = text.fit(
+            "Generate a free personal API key at steamgriddb.com/profile/preferences/api for widescreen Hero banners & transparent logos.",
+            12.0 * u,
+            Face::Regular,
+            scard.w - pad * 2.0,
+        );
+        text.draw(
+            canvas,
+            (scard.x + pad, scard.y + 45.0 * u),
+            &stip,
+            12.0 * u,
+            Face::Regular,
+            c.dim,
+        );
+
+        let sy1 = scard.y + 56.0 * u;
+        let f_sgdb = setup.igdb_focus == Some(IgdbField::SgdbApiKey);
+        text.draw(
+            canvas,
+            (scard.x + pad, sy1 + 22.0 * u),
+            "API Key",
+            13.5 * u,
+            Face::Bold,
+            if f_sgdb { c.accent } else { c.dim },
+        );
+        let sgdb_box = Rect::new(scard.x + pad + label_w, sy1, input_w, 32.0 * u);
+        let sgdb_val = if setup.sgdb_api_key.is_empty() || setup.sgdb_show_key {
+            setup.sgdb_api_key.clone()
+        } else {
+            creds::mask(&setup.sgdb_api_key)
+        };
+        crate::draw::draw_text_input(
+            canvas,
+            text,
+            sgdb_box,
+            u,
+            &sgdb_val,
+            "Paste personal SteamGridDB API key...",
+            f_sgdb,
+            13.5 * u,
+            c,
+        );
+        self.hits.push((sgdb_box, Hit::IgdbField(IgdbField::SgdbApiKey)));
+
+        let spaste = Rect::new(sgdb_box.x + sgdb_box.w + 8.0 * u, sy1, paste_w, 32.0 * u);
+        canvas.rounded(spaste, 7.0 * u, c.raised);
+        text.draw(
+            canvas,
+            (spaste.x + 8.0 * u, spaste.y + 21.0 * u),
+            ui::PASTE,
+            14.0 * u,
+            Face::Icons,
+            c.accent,
+        );
+        text.draw(
+            canvas,
+            (spaste.x + 26.0 * u, spaste.y + 21.0 * u),
+            "Paste",
+            12.5 * u,
+            Face::Bold,
+            c.text,
+        );
+        self.hits.push((spaste, Hit::IgdbPaste(IgdbField::SgdbApiKey)));
+
+        let seye = Rect::new(spaste.x + spaste.w + 8.0 * u, sy1, 32.0 * u, 32.0 * u);
+        canvas.rounded(seye, 7.0 * u, c.raised);
+        text.draw_centred(
+            canvas,
+            (seye.x + seye.w * 0.5, seye.y + 22.0 * u),
+            if setup.sgdb_show_key { ui::EYE_SLASH } else { ui::EYE },
+            16.0 * u,
+            Face::Icons,
+            c.text,
+        );
+        self.hits.push((seye, Hit::SgdbReveal));
+
+        // Row 2 inside SteamGridDB card: Verify Key button + 3 artwork class pills + status
+        let sy2 = sy1 + 42.0 * u;
+        let sbtn_w = 136.0 * u;
+        let sbtn = Rect::new(scard.x + pad, sy2, sbtn_w, 32.0 * u);
+        canvas.rounded(sbtn, 8.0 * u, c.accent);
+        let slabel = if setup.sgdb_testing { "Verifying..." } else { "Verify & Save" };
+        text.draw_centred(
+            canvas,
+            (sbtn.x + sbtn.w * 0.5, sbtn.y + 21.0 * u),
+            slabel,
+            13.0 * u,
+            Face::Bold,
+            c.on_accent,
+        );
+        self.hits.push((sbtn, Hit::SgdbTest));
+
+        let mut px = sbtn.x + sbtn.w + 10.0 * u;
+        for (idx, lbl, on) in [
+            (0u8, "Heroes", settings.sgdb_heroes),
+            (1u8, "Logos", settings.sgdb_logos),
+            (2u8, "2:3 Grids", settings.sgdb_grids),
+        ] {
+            let pw = text.width(lbl, 12.5 * u, Face::Bold) + 26.0 * u;
+            if px + pw > scard.x + scard.w - pad {
+                break;
+            }
+            let pr = Rect::new(px, sy2 + 2.0 * u, pw, 28.0 * u);
+            canvas.rounded(pr, 14.0 * u, if on { c.accent.alpha(42) } else { c.raised });
+            canvas.outline(pr, 14.0 * u, 1.0 * u, if on { c.accent } else { c.high });
+            text.draw_centred(
+                canvas,
+                (pr.x + pr.w * 0.5, pr.y + 18.5 * u),
+                lbl,
+                12.5 * u,
+                Face::Bold,
+                if on { c.text } else { c.dim },
+            );
+            self.hits.push((pr, Hit::SgdbToggle(idx)));
+            px += pw + 8.0 * u;
+        }
+        if let Some((ok, msg)) = &setup.sgdb_status {
+            let rem = scard.x + scard.w - pad - px;
+            if rem > 60.0 * u {
+                let st_col = if *ok { Rgba::hex(0x2f8f50) } else { c.danger };
+                let fit = text.fit(msg, 12.0 * u, Face::Regular, rem);
+                text.draw(canvas, (px + 4.0 * u, sy2 + 21.0 * u), &fit, 12.0 * u, Face::Regular, st_col);
+            }
+        }
+
+        y += sgdb_h + 12.0 * u;
+
+        // 4. Scrollable provider & manual scrape rows
         let rows_area = Rect::new(area.x, y, area.w, (area.y + area.h - y).max(100.0 * u));
         let rows = setup.rows(settings);
         let sel = if setup.sidebar_focus || setup.meta_igdb_row.is_some() {

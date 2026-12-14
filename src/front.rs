@@ -61,6 +61,9 @@ impl Front {
         home.set_layout(settings.view);
         home.set_theme_spec(settings.theme.clone());
         home.set_provider(settings.provider);
+        if let Some(meta) = &home.meta {
+            meta.set_sgdb_options(settings.sgdb_options());
+        }
         home.set_regions(settings.regions.clone());
         home.set_favorites(settings.favorites.clone());
         home.search_limit_to_tab = settings.search_limit_to_tab;
@@ -272,6 +275,15 @@ impl Front {
         self.changed = true;
     }
 
+    fn handle_sgdb_test(&mut self, res: Result<String, String>) {
+        if let Some(setup) = &mut self.setup {
+            setup.apply_sgdb_test(res);
+        } else if let Ok(msg) = res {
+            self.home.say(msg);
+        }
+        self.changed = true;
+    }
+
     fn apply(&mut self, effect: Effect) {
         self.changed = true;
         match effect {
@@ -413,6 +425,7 @@ impl Front {
                     let mut creds = Credentials::read(&self.data);
                     creds.igdb_client_id = setup.igdb_client_id.trim().to_owned();
                     creds.igdb_client_secret = setup.igdb_client_secret.trim().to_owned();
+                    creds.steamgriddb_api_key = setup.sgdb_api_key.trim().to_owned();
                     let _ = creds.write(&self.data);
                     if let Some(meta) = &self.home.meta {
                         meta.reload_credentials();
@@ -427,6 +440,19 @@ impl Front {
                     setup.apply_igdb_test(Err("Metadata worker is not active".into()));
                 }
                 return;
+            }
+            Effect::TestSteamGridDb { api_key } => {
+                if let Some(meta) = &mut self.home.meta {
+                    meta.test_steamgriddb(api_key);
+                } else if let Some(setup) = &mut self.setup {
+                    setup.apply_sgdb_test(Err("Metadata worker is not active".into()));
+                }
+                return;
+            }
+            Effect::SgdbOptions => {
+                if let Some(meta) = &self.home.meta {
+                    meta.set_sgdb_options(self.settings.sgdb_options());
+                }
             }
             Effect::ScrapeSystem(sys) => {
                 self.home.scrape_system(sys, true);
@@ -558,6 +584,19 @@ impl View for Front {
                 Effect::None
             }
             Hit::IgdbTest => setup.trigger_igdb_test(),
+            Hit::SgdbReveal => {
+                setup.sgdb_show_key = !setup.sgdb_show_key;
+                Effect::None
+            }
+            Hit::SgdbTest => setup.trigger_sgdb_test(),
+            Hit::SgdbToggle(which) => {
+                match which {
+                    0 => settings.sgdb_heroes = !settings.sgdb_heroes,
+                    1 => settings.sgdb_logos = !settings.sgdb_logos,
+                    _ => settings.sgdb_grids = !settings.sgdb_grids,
+                }
+                Effect::SgdbOptions
+            }
             Hit::IgdbKey(ch) => {
                 if ch == '\r' {
                     setup.igdb_focus = None;
@@ -649,6 +688,14 @@ impl View for Front {
             Hit::MobileGamepadResetAll => {
                 setup.controller_editor.reset_console_defaults();
                 Effect::None
+            }
+            Hit::PickStyle(style) => {
+                settings.theme.style = style;
+                Effect::Scheme
+            }
+            Hit::ToggleAmbientHero => {
+                settings.theme.ambient_hero = !settings.theme.ambient_hero;
+                Effect::Scheme
             }
             Hit::PickLayout(layout) => {
                 settings.view = layout;
@@ -850,6 +897,9 @@ impl View for Front {
         }
         if let Some(res) = self.home.meta.as_mut().and_then(Meta::take_igdb_test) {
             self.handle_igdb_test(res);
+        }
+        if let Some(res) = self.home.meta.as_mut().and_then(Meta::take_sgdb_test) {
+            self.handle_sgdb_test(res);
         }
         if let Some(setup) = &mut self.setup {
             let regvault_today = self.home.meta.as_ref().map_or(0, Meta::regvault_today);

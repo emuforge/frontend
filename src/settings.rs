@@ -31,7 +31,8 @@ use crate::cores::Channel;
 use crate::home::Layout;
 use crate::meta::ProviderChoice;
 use crate::theme::{
-    CustomSlot, CustomTheme, ThemeMode, ThemeSpec, emulator_theme_by_id, format_hex, parse_hex,
+    CustomSlot, CustomTheme, ThemeMode, ThemeSpec, UiStyle, emulator_theme_by_id, format_hex,
+    parse_hex,
 };
 
 /// The settings' file, in the data folder.
@@ -213,6 +214,12 @@ pub struct Settings {
     pub online: bool,
     /// Active online metadata provider for manual scrapes (`regvault` or `igdb`).
     pub provider: ProviderChoice,
+    /// Fetch SteamGridDB widescreen Hero banners when a SteamGridDB API key is configured.
+    pub sgdb_heroes: bool,
+    /// Fetch SteamGridDB transparent game title Logos when a SteamGridDB API key is configured.
+    pub sgdb_logos: bool,
+    /// Fetch SteamGridDB uniform 2:3 Grid posters when a SteamGridDB API key is configured.
+    pub sgdb_grids: bool,
     /// The folder of libretro cores, on the desktop.
     pub libretro: Option<PathBuf>,
     /// Controller port configurations (Player 1 to Player 4).
@@ -238,6 +245,9 @@ impl Default for Settings {
             fullscreen: false,
             online: true,
             provider: ProviderChoice::RegVault,
+            sgdb_heroes: true,
+            sgdb_logos: true,
+            sgdb_grids: false,
             libretro: None,
             ports: [
                 PortConfig::for_port(0),
@@ -281,6 +291,22 @@ impl Settings {
                         Some(layout) => settings.view = layout,
                         None => return false,
                     },
+                    "style" => match UiStyle::parse(value) {
+                        Some(style) => settings.theme.style = style,
+                        None => return false,
+                    },
+                    "ambient_hero" => {
+                        settings.theme.ambient_hero = value != "off" && value != "false";
+                    }
+                    "sgdb_heroes" => {
+                        settings.sgdb_heroes = value != "off" && value != "false";
+                    }
+                    "sgdb_logos" => {
+                        settings.sgdb_logos = value != "off" && value != "false";
+                    }
+                    "sgdb_grids" => {
+                        settings.sgdb_grids = value == "on" || value == "true";
+                    }
                     "scheme" => match ThemeMode::parse(value) {
                         Some(mode) => settings.theme.mode = Some(mode),
                         None => return false,
@@ -401,6 +427,11 @@ impl Settings {
                 ));
             }
         }
+        text.push_str(&format!("style = {}\n", self.theme.style.key()));
+        text.push_str(&format!("ambient_hero = {}\n", on_off(self.theme.ambient_hero)));
+        text.push_str(&format!("sgdb_heroes = {}\n", on_off(self.sgdb_heroes)));
+        text.push_str(&format!("sgdb_logos = {}\n", on_off(self.sgdb_logos)));
+        text.push_str(&format!("sgdb_grids = {}\n", on_off(self.sgdb_grids)));
         text.push_str(&format!("provider = {}\n", self.provider.name()));
         text.push_str(&format!("regions = {}\n", self.regions.join(", ")));
         text.push_str(&format!("fullscreen = {}\n", on_off(self.fullscreen)));
@@ -453,6 +484,16 @@ impl Settings {
             self.ports[2].to_tuning(2),
             self.ports[3].to_tuning(3),
         ]
+    }
+
+    /// Active SteamGridDB artwork fetch preferences.
+    #[must_use]
+    pub const fn sgdb_options(&self) -> crate::meta::steamgriddb::Options {
+        crate::meta::steamgriddb::Options {
+            heroes: self.sgdb_heroes,
+            logos: self.sgdb_logos,
+            grids: self.sgdb_grids,
+        }
     }
 
     /// Preferred release channel for an emulator (defaults to `Stable`).

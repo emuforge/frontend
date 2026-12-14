@@ -22,7 +22,9 @@ use crate::icons::ui;
 use crate::meta::ProviderChoice;
 use crate::meta::creds::Credentials;
 use crate::settings::{Place, PortConfig, Settings, region_name};
-use crate::theme::{CustomSlot, CustomTheme, EMULATOR_THEMES, ThemeMode, hsv_to_rgb, rgb_to_hsv};
+use crate::theme::{
+    CustomSlot, CustomTheme, EMULATOR_THEMES, ThemeMode, hsv_to_rgb, rgb_to_hsv,
+};
 
 /// Left-sidebar categories of the Settings screen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -457,13 +459,15 @@ pub enum SavesHit {
     ClearAllStates,
 }
 
-/// Which text field is focused for typing in the Metadata -> IGDB panel.
+/// Which text field is focused for typing in the Metadata credentials cards.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IgdbField {
     /// Twitch Client ID.
     ClientId,
     /// Twitch Client Secret.
     ClientSecret,
+    /// Personal SteamGridDB API v2 Bearer key.
+    SgdbApiKey,
 }
 
 /// A page of the screen.
@@ -731,6 +735,13 @@ pub enum Effect {
         /// Twitch Client Secret.
         client_secret: String,
     },
+    /// Save SteamGridDB API v2 key and run a live verification test.
+    TestSteamGridDb {
+        /// Personal SteamGridDB Bearer API key.
+        api_key: String,
+    },
+    /// Sync updated SteamGridDB artwork toggles (`Heroes`, `Logos`, `Grids`) to the meta worker.
+    SgdbOptions,
     /// Save IGDB credentials without testing (or clear them).
     SaveCredentials,
     /// Trigger manual batch scrape of `Option<usize>` system (`None` = all systems).
@@ -851,6 +862,14 @@ pub struct Setup {
     pub igdb_status: Option<(bool, String)>,
     /// Whether an IGDB test is currently in flight.
     pub igdb_testing: bool,
+    /// Editable SteamGridDB API v2 personal key buffer.
+    pub sgdb_api_key: String,
+    /// Whether the SteamGridDB API key is currently revealed in plaintext.
+    pub sgdb_show_key: bool,
+    /// Status of the latest live SteamGridDB key test: `Some((ok, message))`.
+    pub sgdb_status: Option<(bool, String)>,
+    /// Whether a SteamGridDB key test is currently in flight.
+    pub sgdb_testing: bool,
     /// Active tab in the Controllers view.
     pub controller_tab: ControllerTab,
     /// Dual-mode Controller & Hotkeys editor.
@@ -911,6 +930,11 @@ impl Setup {
         } else {
             None
         };
+        let sgdb_status = if creds.has_steamgriddb() {
+            Some((true, "SteamGridDB key saved (click Verify Key to test)".into()))
+        } else {
+            None
+        };
         let controller_editor = ControllerEditor::new(
             facts.data.clone(),
             facts.android,
@@ -942,6 +966,10 @@ impl Setup {
             igdb_focus: None,
             igdb_status,
             igdb_testing: false,
+            sgdb_api_key: creds.steamgriddb_api_key,
+            sgdb_show_key: false,
+            sgdb_status,
+            sgdb_testing: false,
             controller_tab: ControllerTab::Port(0),
             controller_editor,
             live_pads: Vec::new(),
@@ -2422,12 +2450,13 @@ impl Setup {
         Effect::None
     }
 
-    /// Replaces an IGDB field cleanly with clipboard text.
+    /// Replaces a Metadata credential field cleanly with clipboard text.
     pub fn paste_igdb(&mut self, field: IgdbField, clip: &str) {
         let clean: String = clip.chars().filter(|c| !c.is_whitespace()).take(80).collect();
         match field {
             IgdbField::ClientId => self.igdb_client_id = clean,
             IgdbField::ClientSecret => self.igdb_client_secret = clean,
+            IgdbField::SgdbApiKey => self.sgdb_api_key = clean,
         }
         self.igdb_focus = Some(field);
     }
@@ -2453,6 +2482,29 @@ impl Setup {
             }
             Err(err) => {
                 self.igdb_status = Some((false, err.clone()));
+                self.said = Some(err);
+            }
+        }
+    }
+
+    /// Triggers live SteamGridDB API v2 key verification using the typed key.
+    pub fn trigger_sgdb_test(&mut self) -> Effect {
+        self.igdb_focus = None;
+        self.sgdb_testing = true;
+        self.sgdb_status = Some((true, "Contacting SteamGridDB API v2...".into()));
+        Effect::TestSteamGridDb { api_key: self.sgdb_api_key.trim().to_owned() }
+    }
+
+    /// Applies the outcome of a live SteamGridDB key test.
+    pub fn apply_sgdb_test(&mut self, res: Result<String, String>) {
+        self.sgdb_testing = false;
+        match res {
+            Ok(msg) => {
+                self.sgdb_status = Some((true, msg.clone()));
+                self.said = Some(msg);
+            }
+            Err(err) => {
+                self.sgdb_status = Some((false, err.clone()));
                 self.said = Some(err);
             }
         }
@@ -2663,6 +2715,7 @@ impl Setup {
                 match field {
                     IgdbField::ClientId => self.igdb_client_id.clear(),
                     IgdbField::ClientSecret => self.igdb_client_secret.clear(),
+                    IgdbField::SgdbApiKey => self.sgdb_api_key.clear(),
                 }
                 return;
             }
@@ -2673,6 +2726,7 @@ impl Setup {
                 match field {
                     IgdbField::ClientId => drop(self.igdb_client_id.pop()),
                     IgdbField::ClientSecret => drop(self.igdb_client_secret.pop()),
+                    IgdbField::SgdbApiKey => drop(self.sgdb_api_key.pop()),
                 }
                 return;
             }
@@ -2686,6 +2740,7 @@ impl Setup {
             let buf = match field {
                 IgdbField::ClientId => &mut self.igdb_client_id,
                 IgdbField::ClientSecret => &mut self.igdb_client_secret,
+                IgdbField::SgdbApiKey => &mut self.sgdb_api_key,
             };
             for ch in typed.chars() {
                 if !ch.is_whitespace() && buf.chars().count() < 80 {
@@ -2733,11 +2788,18 @@ impl Setup {
                 Button::Select | Button::Down => {
                     self.igdb_focus = Some(match field {
                         IgdbField::ClientId => IgdbField::ClientSecret,
-                        IgdbField::ClientSecret => IgdbField::ClientId,
+                        IgdbField::ClientSecret => IgdbField::SgdbApiKey,
+                        IgdbField::SgdbApiKey => IgdbField::ClientId,
                     });
                     crate::draw::caret_reset();
                 }
-                Button::South => return self.trigger_igdb_test(),
+                Button::South => {
+                    return if field == IgdbField::SgdbApiKey {
+                        self.trigger_sgdb_test()
+                    } else {
+                        self.trigger_igdb_test()
+                    };
+                }
                 _ => {}
             }
             return Effect::None;
@@ -3478,7 +3540,7 @@ impl Setup {
             return Effect::None;
         }
 
-        let total = if self.facts.android { 4 } else { 5 };
+        let total = if self.facts.android { 5 } else { 6 };
         self.appearance_section = self.appearance_section.min(total - 1);
         match button {
             Button::Up => {
@@ -3490,7 +3552,7 @@ impl Setup {
                 Effect::None
             }
             Button::Left => {
-                if self.appearance_section == 3 && self.appearance_emu_idx > 0 {
+                if self.appearance_section == 4 && self.appearance_emu_idx > 0 {
                     self.appearance_emu_idx -= 1;
                 } else {
                     self.sidebar_focus = true;
@@ -3499,12 +3561,16 @@ impl Setup {
             }
             Button::Right => match self.appearance_section {
                 0 => {
+                    settings.theme.style = settings.theme.style.step(1);
+                    Effect::Scheme
+                }
+                1 => {
                     let all = crate::home::Layout::ALL;
                     let cur = all.iter().position(|&l| l == settings.view).unwrap_or(0);
                     settings.view = all[(cur + 1) % all.len()];
                     Effect::View
                 }
-                1 => {
+                2 => {
                     let cur = match settings.theme.mode {
                         Some(ThemeMode::Light) => 1,
                         Some(ThemeMode::Custom) => 2,
@@ -3513,11 +3579,11 @@ impl Setup {
                     settings.theme.mode = Some(ThemeMode::ALL[(cur + 1) % 3]);
                     Effect::Scheme
                 }
-                2 => {
+                3 => {
                     settings.theme.dynamic_emulator = !settings.theme.dynamic_emulator;
                     Effect::Scheme
                 }
-                3 => {
+                4 => {
                     let emu_total = 1 + EMULATOR_THEMES.len();
                     self.appearance_emu_idx = (self.appearance_emu_idx + 1) % emu_total;
                     Effect::None
@@ -3529,12 +3595,16 @@ impl Setup {
             },
             Button::South => match self.appearance_section {
                 0 => {
+                    settings.theme.style = settings.theme.style.step(1);
+                    Effect::Scheme
+                }
+                1 => {
                     let all = crate::home::Layout::ALL;
                     let cur = all.iter().position(|&l| l == settings.view).unwrap_or(0);
                     settings.view = all[(cur + 1) % all.len()];
                     Effect::View
                 }
-                1 => {
+                2 => {
                     if settings.theme.mode == Some(ThemeMode::Custom) {
                         self.sync_custom_hsv(&settings.theme.custom);
                         self.custom_theme_open = true;
@@ -3555,11 +3625,11 @@ impl Setup {
                         Effect::Scheme
                     }
                 }
-                2 => {
+                3 => {
                     settings.theme.dynamic_emulator = !settings.theme.dynamic_emulator;
                     Effect::Scheme
                 }
-                3 => {
+                4 => {
                     if self.appearance_emu_idx == 0 {
                         settings.theme.emulator = None;
                     } else if let Some(et) = EMULATOR_THEMES.get(self.appearance_emu_idx - 1) {
@@ -4754,10 +4824,16 @@ mod tests {
         // Right enters content without changing any setting
         assert_eq!(setup.press(Button::Right, &mut settings), Effect::None);
         assert!(!setup.sidebar_focus);
+        assert_eq!(settings.theme.style, crate::theme::UiStyle::Deck);
+        // South on section 0 cycles Interface Style (DECK -> KART)
+        assert_eq!(setup.press(Button::South, &mut settings), Effect::Scheme);
+        assert_eq!(settings.theme.style, crate::theme::UiStyle::Kart);
+        // Down to section 1 (Collection View), South cycles View (List -> Tiles)
+        setup.press(Button::Down, &mut settings);
         assert_eq!(settings.view, Layout::List);
-        // South (A/Enter) changes the focused setting
         assert_eq!(setup.press(Button::South, &mut settings), Effect::View);
         assert_eq!(settings.view, Layout::Tiles);
+        // Down to section 2 (Theme Mode), South cycles Dark -> Light
         setup.press(Button::Down, &mut settings);
         assert_eq!(setup.press(Button::South, &mut settings), Effect::Scheme);
         assert_eq!(settings.theme.mode, Some(ThemeMode::Light));

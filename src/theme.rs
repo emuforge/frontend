@@ -179,11 +179,103 @@ pub struct Details {
     pub credit: Type,
 }
 
+/// **An interface shell / visual style**: controls layout choreography, chrome geometry,
+/// typography pairing, no-art card rendering, and pause menu presentation while sharing one
+/// underlying library, metadata, controller, and saves engine.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum UiStyle {
+    /// **DECK** (default): 10-foot couch and handheld flow with full-bleed ambient hero stage,
+    /// lower cover carousel/grid, high-visibility focus rings, and right-docked pause blade.
+    #[default]
+    Deck,
+    /// **KART**: Japanese industrial console hardware OS with horizontal console rail, milled 1px
+    /// hairlines, tabular monospace spec plates, and physical cartridge-spine no-art shells.
+    Kart,
+    /// **FOLIO**: Editorial museum archive with left Atelier Rail, serif display titles, archival
+    /// warm paper light mode, and Swiss-typographic no-art sleeves.
+    Folio,
+    /// **FORGE-01**: Neo-retro command deck with sharp 3px chamfered corners, subtle dot-matrix
+    /// surface, 5-LED compatibility meters, and ROM PCB blueprint no-art cards.
+    Forge01,
+}
+
+impl UiStyle {
+    /// All four interface styles in switcher order.
+    pub const ALL: [Self; 4] = [Self::Deck, Self::Kart, Self::Folio, Self::Forge01];
+
+    /// Identifier stored in `settings.txt` (`style = <key>`).
+    #[must_use]
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Deck => "deck",
+            Self::Kart => "kart",
+            Self::Folio => "folio",
+            Self::Forge01 => "forge01",
+        }
+    }
+
+    /// Short display name.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Deck => "DECK",
+            Self::Kart => "KART",
+            Self::Folio => "FOLIO",
+            Self::Forge01 => "FORGE-01",
+        }
+    }
+
+    /// Concise subtitle shown in Settings -> Appearance.
+    #[must_use]
+    pub const fn tagline(self) -> &'static str {
+        match self {
+            Self::Deck => "Big Picture & Handheld",
+            Self::Kart => "Tactile Hardware OS",
+            Self::Folio => "Editorial Archive",
+            Self::Forge01 => "Neo-Retro Workbench",
+        }
+    }
+
+    /// Signature preview accent colour for the Appearance switcher badge.
+    #[must_use]
+    pub const fn swatch(self) -> Rgba {
+        match self {
+            Self::Deck => Rgba::hex(0x38bdf8),
+            Self::Kart => Rgba::hex(0xe85d3f),
+            Self::Folio => Rgba::hex(0xd4a359),
+            Self::Forge01 => Rgba::hex(0xff9f1c),
+        }
+    }
+
+    /// Parses a style key from `settings.txt`.
+    #[must_use]
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "deck" => Some(Self::Deck),
+            "kart" => Some(Self::Kart),
+            "folio" => Some(Self::Folio),
+            "forge01" | "forge-01" | "forge" => Some(Self::Forge01),
+            _ => None,
+        }
+    }
+
+    /// Cycles forward or backward through all four interface styles.
+    #[must_use]
+    pub fn step(self, by: isize) -> Self {
+        let at = Self::ALL.iter().position(|&s| s == self).unwrap_or(0) as isize;
+        Self::ALL[(at + by).rem_euclid(Self::ALL.len() as isize) as usize]
+    }
+}
+
 /// **A theme**: everything that says how the front end looks.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Theme {
     /// Its name, as a setting would have it.
     pub name: &'static str,
+    /// Active UI layout & craft style (`DECK`, `KART`, `FOLIO`, `FORGE-01`).
+    pub style: UiStyle,
+    /// Whether to wash the background / details header with the focused game's Hero artwork.
+    pub ambient_hero: bool,
     /// Its colours.
     pub colours: Colours,
     /// Its kinds of text.
@@ -470,8 +562,12 @@ impl CustomTheme {
 }
 
 /// Complete theme preferences persisted in settings and resolved live across screens.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ThemeSpec {
+    /// Active interface shell style (`Deck` by default).
+    pub style: UiStyle,
+    /// Use the focused game's Hero artwork (or blurred cover) as an ambient backdrop / header.
+    pub ambient_hero: bool,
     /// Explicit base mode override (`None` = automatically follow OS dark/light on landing).
     pub mode: Option<ThemeMode>,
     /// Optional static emulator theme id (`"nesemu"`, `"xbemu"`, etc.).
@@ -480,6 +576,19 @@ pub struct ThemeSpec {
     pub dynamic_emulator: bool,
     /// User-defined colors applied when [`ThemeMode::Custom`] is selected (hard override).
     pub custom: CustomTheme,
+}
+
+impl Default for ThemeSpec {
+    fn default() -> Self {
+        Self {
+            style: UiStyle::Deck,
+            ambient_hero: true,
+            mode: None,
+            emulator: None,
+            dynamic_emulator: false,
+            custom: CustomTheme::default(),
+        }
+    }
 }
 
 impl ThemeSpec {
@@ -501,23 +610,189 @@ impl ThemeSpec {
     #[must_use]
     pub fn resolve(&self, os_dark: Option<bool>, active_system_folder: Option<&str>) -> Theme {
         let mode = self.effective_mode(os_dark);
-        if mode == ThemeMode::Custom {
-            return self.custom.to_theme();
+        let mut resolved = if mode == ThemeMode::Custom {
+            self.custom.to_theme()
+        } else {
+            let dark = mode == ThemeMode::Dark;
+            // Dynamic per-system theme takes precedence when enabled and a console tab is active.
+            if self.dynamic_emulator
+                && let Some(folder) = active_system_folder
+                && let Some(pal) = emulator_theme_by_folder(folder)
+            {
+                pal.theme(dark)
+            } else if let Some(id) = self.emulator.as_deref()
+                && let Some(pal) = emulator_theme_by_id(id)
+            {
+                pal.theme(dark)
+            } else {
+                style_base_theme(self.style, dark)
+            }
+        };
+        resolved.style = self.style;
+        resolved.ambient_hero = self.ambient_hero;
+        apply_style_geometry(&mut resolved);
+        resolved
+    }
+}
+
+/// Applies signature corner radii and typography faces for `theme.style` without altering the
+/// resolved colour palette (so Dark, Light, Custom, and all 21 Emulator themes work with every
+/// interface style).
+fn apply_style_geometry(theme: &mut Theme) {
+    match theme.style {
+        UiStyle::Deck => {
+            theme.sizes.panel_radius = 16.0;
+            theme.sizes.radius = 12.0;
+            theme.cards.radius = 14.0;
         }
-        let dark = mode == ThemeMode::Dark;
-        // Dynamic per-system theme takes precedence when enabled and a specific console tab is active.
-        if self.dynamic_emulator
-            && let Some(folder) = active_system_folder
-            && let Some(pal) = emulator_theme_by_folder(folder)
-        {
-            return pal.theme(dark);
+        UiStyle::Kart => {
+            theme.sizes.panel_radius = 8.0;
+            theme.sizes.radius = 6.0;
+            theme.cards.radius = 6.0;
         }
-        if let Some(id) = self.emulator.as_deref()
-            && let Some(pal) = emulator_theme_by_id(id)
-        {
-            return pal.theme(dark);
+        UiStyle::Folio => {
+            theme.sizes.panel_radius = 10.0;
+            theme.sizes.radius = 8.0;
+            theme.cards.radius = 6.0;
+            theme.types.title.face = Face::SerifBold;
+            theme.details.name.face = Face::SerifBold;
+            theme.cards.big_name.face = Face::SerifBold;
         }
-        if dark { DARK } else { LIGHT }
+        UiStyle::Forge01 => {
+            theme.sizes.panel_radius = 3.0;
+            theme.sizes.radius = 3.0;
+            theme.cards.radius = 3.0;
+            theme.types.hint.face = Face::Mono;
+            theme.cards.label.face = Face::MonoBold;
+        }
+    }
+}
+
+/// Returns the signature Dark or Light base palette for each UI style when no static/dynamic
+/// emulator theme overrides it.
+#[must_use]
+fn style_base_theme(style: UiStyle, dark: bool) -> Theme {
+    match (style, dark) {
+        (UiStyle::Deck, true) => Theme {
+            colours: Colours {
+                background: Rgba::hex(0x0a0e1a),
+                panel: Rgba::hex(0x111728),
+                raised: Rgba::hex(0x1b243b),
+                high: Rgba::hex(0x2d3b59),
+                text: Rgba::hex(0xf1f5fc),
+                dim: Rgba::hex(0x94a3bf),
+                accent: Rgba::hex(0x38bdf8),
+                on_accent: Rgba::hex(0x06121e),
+                danger: Rgba::hex(0xf43f5e),
+                ..DARK.colours
+            },
+            ..DARK
+        },
+        (UiStyle::Deck, false) => Theme {
+            colours: Colours {
+                background: Rgba::hex(0xeef2f8),
+                panel: Rgba::hex(0xffffff),
+                raised: Rgba::hex(0xe3eaf5),
+                high: Rgba::hex(0xc5d2e6),
+                text: Rgba::hex(0x101828),
+                dim: Rgba::hex(0x52607a),
+                accent: Rgba::hex(0x0284c7),
+                on_accent: Rgba::hex(0xffffff),
+                danger: Rgba::hex(0xdc2626),
+                ..LIGHT.colours
+            },
+            ..LIGHT
+        },
+        (UiStyle::Kart, true) => Theme {
+            colours: Colours {
+                background: Rgba::hex(0x111215),
+                panel: Rgba::hex(0x18191e),
+                raised: Rgba::hex(0x22242b),
+                high: Rgba::hex(0x343741),
+                text: Rgba::hex(0xedeff2),
+                dim: Rgba::hex(0x8e939e),
+                accent: Rgba::hex(0xe85d3f),
+                on_accent: Rgba::hex(0xffffff),
+                danger: Rgba::hex(0xe5484d),
+                ..DARK.colours
+            },
+            ..DARK
+        },
+        (UiStyle::Kart, false) => Theme {
+            colours: Colours {
+                background: Rgba::hex(0xf0efec),
+                panel: Rgba::hex(0xf9f8f6),
+                raised: Rgba::hex(0xe5e3de),
+                high: Rgba::hex(0xcbc8c1),
+                text: Rgba::hex(0x18191c),
+                dim: Rgba::hex(0x5e6068),
+                accent: Rgba::hex(0xd1492c),
+                on_accent: Rgba::hex(0xffffff),
+                danger: Rgba::hex(0xc83737),
+                ..LIGHT.colours
+            },
+            ..LIGHT
+        },
+        (UiStyle::Folio, true) => Theme {
+            colours: Colours {
+                background: Rgba::hex(0x0e0f12),
+                panel: Rgba::hex(0x15161b),
+                raised: Rgba::hex(0x1f2128),
+                high: Rgba::hex(0x31343e),
+                text: Rgba::hex(0xf2efe9),
+                dim: Rgba::hex(0x9a958b),
+                accent: Rgba::hex(0xd4a359),
+                on_accent: Rgba::hex(0x14110b),
+                danger: Rgba::hex(0xd45248),
+                ..DARK.colours
+            },
+            ..DARK
+        },
+        (UiStyle::Folio, false) => Theme {
+            colours: Colours {
+                background: Rgba::hex(0xf6f4ef),
+                panel: Rgba::hex(0xfdfcf9),
+                raised: Rgba::hex(0xebe6dc),
+                high: Rgba::hex(0xd4cdc0),
+                text: Rgba::hex(0x191816),
+                dim: Rgba::hex(0x635d54),
+                accent: Rgba::hex(0xb37426),
+                on_accent: Rgba::hex(0xffffff),
+                danger: Rgba::hex(0xb83b32),
+                ..LIGHT.colours
+            },
+            ..LIGHT
+        },
+        (UiStyle::Forge01, true) => Theme {
+            colours: Colours {
+                background: Rgba::hex(0x0e1014),
+                panel: Rgba::hex(0x15181f),
+                raised: Rgba::hex(0x1f242e),
+                high: Rgba::hex(0x333c4d),
+                text: Rgba::hex(0xf0f2f7),
+                dim: Rgba::hex(0x8c96ab),
+                accent: Rgba::hex(0xff9f1c),
+                on_accent: Rgba::hex(0x140e04),
+                danger: Rgba::hex(0xf43f5e),
+                ..DARK.colours
+            },
+            ..DARK
+        },
+        (UiStyle::Forge01, false) => Theme {
+            colours: Colours {
+                background: Rgba::hex(0xeceae2),
+                panel: Rgba::hex(0xf7f5ef),
+                raised: Rgba::hex(0xdfdcd2),
+                high: Rgba::hex(0xbfbbb0),
+                text: Rgba::hex(0x141518),
+                dim: Rgba::hex(0x575b66),
+                accent: Rgba::hex(0xc96f00),
+                on_accent: Rgba::hex(0xffffff),
+                danger: Rgba::hex(0xc83737),
+                ..LIGHT.colours
+            },
+            ..LIGHT
+        },
     }
 }
 
@@ -780,6 +1055,8 @@ const SYSTEM_COLOURS: [Rgba; 7] = [
 /// **Emuforge Dark**: default dark slate theme.
 pub const DARK: Theme = Theme {
     name: "dark",
+    style: UiStyle::Deck,
+    ambient_hero: true,
     colours: Colours {
         background: Rgba::hex(0x0f1216),
         panel: Rgba::hex(0x171c23),
