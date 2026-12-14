@@ -970,8 +970,23 @@ pub(crate) fn draw_deck_hero_stage(
         let fw = home.text.width(fav_lbl, 13.5 * u, Face::Bold) + 46.0 * u;
         if cx + fw <= left_x + info_w + 40.0 * u {
             let fr = Rect::new(cx, cta_y, fw, cta_h);
+            let fav_foc = home.focus == FocusZone::Details(1);
+            if fav_foc && gpu {
+                canvas.focus_glow(fr, cta_h * 0.5, 10.0 * u, c.accent.alpha(145));
+            }
             canvas.rounded(fr, cta_h * 0.5, if is_fav { fav_col.alpha(34) } else { glass });
-            canvas.outline(fr, cta_h * 0.5, 1.2, if is_fav { fav_col } else { glass_border });
+            canvas.outline(
+                fr,
+                cta_h * 0.5,
+                if fav_foc { 2.4 * u } else { 1.2 },
+                if fav_foc {
+                    c.accent
+                } else if is_fav {
+                    fav_col
+                } else {
+                    glass_border
+                },
+            );
             home.text.draw(
                 canvas,
                 (fr.x + 15.0 * u, fr.y + cta_h * 0.5 + 5.0 * u),
@@ -996,8 +1011,17 @@ pub(crate) fn draw_deck_hero_stage(
         let vw = home.text.width(v_lbl, 13.5 * u, Face::Bold) + 48.0 * u;
         if cx + vw <= left_x + info_w + 80.0 * u {
             let vr = Rect::new(cx, cta_y, vw, cta_h);
+            let ver_foc = home.focus == FocusZone::Details(2);
+            if ver_foc && gpu {
+                canvas.focus_glow(vr, cta_h * 0.5, 10.0 * u, c.accent.alpha(145));
+            }
             canvas.rounded(vr, cta_h * 0.5, glass);
-            canvas.outline(vr, cta_h * 0.5, 1.0, glass_border);
+            canvas.outline(
+                vr,
+                cta_h * 0.5,
+                if ver_foc { 2.4 * u } else { 1.0 },
+                if ver_foc { c.accent } else { glass_border },
+            );
             canvas.circle(
                 (vr.x + 20.0 * u, vr.y + cta_h * 0.5),
                 9.5 * u,
@@ -1026,8 +1050,17 @@ pub(crate) fn draw_deck_hero_stage(
         let act_w = 104.0 * u;
         if cx + act_w <= right_edge {
             let ar = Rect::new(cx, cta_y, act_w, cta_h);
+            let act_foc = home.focus == FocusZone::Details(3);
+            if act_foc && gpu {
+                canvas.focus_glow(ar, cta_h * 0.5, 10.0 * u, c.accent.alpha(145));
+            }
             canvas.rounded(ar, cta_h * 0.5, glass);
-            canvas.outline(ar, cta_h * 0.5, 1.0, glass_border);
+            canvas.outline(
+                ar,
+                cta_h * 0.5,
+                if act_foc { 2.4 * u } else { 1.0 },
+                if act_foc { c.accent } else { glass_border },
+            );
             home.text.draw_centred(
                 canvas,
                 (ar.x + ar.w * 0.5, ar.y + cta_h * 0.5 + 5.0 * u),
@@ -1362,24 +1395,171 @@ pub(crate) fn draw_deck_widescreen_strip(
     canvas.unclip();
 }
 
-/// View 3 (Big Grid): Compact Hero stage header + full-width cover grid below.
+/// Slim single-row inspector strip for Big Grid so the cover wall gets 2.5 to 3+ full rows
+/// instead of losing half the viewport to a full Hero stage.
+fn draw_deck_slim_inspector(
+    home: &mut Home,
+    canvas: &mut Canvas<'_>,
+    bar: Rect,
+    count: usize,
+    mobile: bool,
+    u: f32,
+) {
+    let Some(group) = home.chosen_group().cloned() else { return };
+    let c = home.theme.colours;
+    let light = crate::style::is_light(c.background);
+    let glass = if light { Rgba(255, 255, 255, 214) } else { Rgba(15, 22, 38, 198) };
+    let border = if light { c.high } else { Rgba(255, 255, 255, 30) };
+    let game = home.entry(group.chosen()).clone();
+    let display = home.display_name(&game);
+    let is_fav = home.is_group_favorite(&group);
+    let (facts, _) = home.facts_of(&game);
+    let sys = &SYSTEMS[game.system];
+
+    let rad = 14.0 * u;
+    canvas.rounded(bar, rad, glass);
+    canvas.outline(bar, rad, 1.0, border);
+
+    let pad = 10.0 * u;
+    let btn_h = (bar.h - 14.0 * u).clamp(28.0 * u, 34.0 * u);
+    let btn_y = bar.y + (bar.h - btn_h) * 0.5;
+    let cy = bar.y + bar.h * 0.5;
+
+    // Right side: compact Play + Actions (+ Favorite/Edit on desktop)
+    let mut right = bar.x + bar.w - pad;
+    if !mobile && bar.w >= 620.0 * u {
+        let act_w = 88.0 * u;
+        let ar = Rect::new(right - act_w, btn_y, act_w, btn_h);
+        canvas.rounded(ar, btn_h * 0.5, c.raised);
+        canvas.outline(ar, btn_h * 0.5, 1.0, border);
+        home.text.draw_centred(
+            canvas,
+            (ar.x + ar.w * 0.5, cy + 4.2 * u),
+            "Actions",
+            12.0 * u,
+            Face::Bold,
+            c.text,
+        );
+        home.hits.push((ar, Hit::DetailActions));
+        right = ar.x - 6.0 * u;
+
+        let fav_col = Rgba::hex(0xf5b942);
+        let fr = Rect::new(right - btn_h, btn_y, btn_h, btn_h);
+        canvas.rounded(fr, btn_h * 0.5, if is_fav { fav_col.alpha(38) } else { c.raised });
+        canvas.outline(fr, btn_h * 0.5, 1.0, if is_fav { fav_col } else { border });
+        home.text.draw_centred(
+            canvas,
+            (fr.x + fr.w * 0.5, cy + 4.5 * u),
+            ui::STAR,
+            13.0 * u,
+            Face::Icons,
+            if is_fav { fav_col } else { c.dim },
+        );
+        home.hits.push((fr, Hit::DetailFavorite));
+        right = fr.x - 6.0 * u;
+    }
+
+    let play_lbl = if game.plays > 0 { "Continue" } else { "Play" };
+    let play_w = home.text.width(play_lbl, 12.5 * u, Face::Bold) + 34.0 * u;
+    let pr = Rect::new(right - play_w, btn_y, play_w, btn_h);
+    canvas.rounded(pr, btn_h * 0.5, c.accent);
+    let ps = pr.x + 11.0 * u;
+    home.text.draw(canvas, (ps, cy + 4.5 * u), ui::PLAY, 12.5 * u, Face::Icons, c.on_accent);
+    home.text.draw(
+        canvas,
+        (ps + 15.0 * u, cy + 4.5 * u),
+        play_lbl,
+        12.5 * u,
+        Face::Bold,
+        c.on_accent,
+    );
+    home.hits.push((pr, Hit::DetailPlay));
+    right = pr.x - 10.0 * u;
+
+    // Left side: console badge + title + compact metadata + collection count chip
+    let mut lx = bar.x + pad;
+    let scode = short_system_code(sys.folder);
+    let has_ic = home.logos.systems[game.system].is_some();
+    let chip_h = 22.0 * u;
+    let chip_w = home.text.width(scode, 10.5 * u, Face::Bold)
+        + 14.0 * u
+        + if has_ic { 16.0 * u } else { 0.0 };
+    let chip_r = Rect::new(lx, cy - chip_h * 0.5, chip_w, chip_h);
+    canvas.rounded(chip_r, chip_h * 0.5, c.system(game.system).alpha(44));
+    canvas.outline(chip_r, chip_h * 0.5, 1.0, c.system(game.system).alpha(160));
+    let mut cx = chip_r.x + 7.0 * u;
+    if let Some(im) = &home.logos.systems[game.system] {
+        canvas.image(Rect::new(cx, cy - 6.5 * u, 13.0 * u, 13.0 * u), im, 1.0);
+        cx += 16.0 * u;
+    }
+    home.text.draw(canvas, (cx, cy + 3.8 * u), scode, 10.5 * u, Face::Bold, c.text);
+    lx += chip_w + 10.0 * u;
+
+    let cnt_lbl = if count == 1 { "1 title".to_owned() } else { format!("{count} titles") };
+    let cnt_w =
+        if !mobile { home.text.width(&cnt_lbl, 11.0 * u, Face::MonoBold) + 16.0 * u } else { 0.0 };
+    let text_right = (right - cnt_w - if cnt_w > 0.0 { 10.0 * u } else { 0.0 }).max(lx + 40.0 * u);
+
+    let tfit = home.text.fit(
+        &display,
+        if mobile { 14.0 * u } else { 15.5 * u },
+        Face::Bold,
+        text_right - lx,
+    );
+    let tw = home.text.draw(
+        canvas,
+        (lx, cy + 5.2 * u),
+        &tfit,
+        if mobile { 14.0 * u } else { 15.5 * u },
+        Face::Bold,
+        c.text,
+    );
+    lx += tw + 10.0 * u;
+
+    if !mobile && lx + 70.0 * u < text_right {
+        let mut meta_bits = Vec::new();
+        if let Some(yr) = facts.as_ref().and_then(|f| f.year.as_ref()) {
+            meta_bits.push(yr.value.to_string());
+        }
+        if let Some((st, _)) = facts.as_ref().and_then(|f| f.stage.as_ref()) {
+            meta_bits.push(st.words().to_owned());
+        }
+        if !meta_bits.is_empty() {
+            let mtxt = format!("·  {}", meta_bits.join("  ·  "));
+            let mfit = home.text.fit(&mtxt, 12.0 * u, Face::Regular, text_right - lx);
+            home.text.draw(canvas, (lx, cy + 4.5 * u), &mfit, 12.0 * u, Face::Regular, c.dim);
+        }
+    }
+
+    if cnt_w > 0.0 && right - cnt_w > bar.x + pad + chip_w + 80.0 * u {
+        let cr = Rect::new(right - cnt_w, cy - 10.0 * u, cnt_w, 20.0 * u);
+        canvas.rounded(cr, 10.0 * u, c.raised.alpha(190));
+        home.text.draw_centred(
+            canvas,
+            (cr.x + cr.w * 0.5, cy + 3.8 * u),
+            &cnt_lbl,
+            10.5 * u,
+            Face::MonoBold,
+            c.dim,
+        );
+    }
+}
+
+/// View 3 (Big Grid): Slim single-row inspector bar + full-viewport multi-row cover art wall!
 fn draw_deck_grid_view(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
     let shown = home.visible();
     let pad_x = 32.0 * u;
-    let stage_h = (158.0 * u).min(area.h * 0.34);
-    let hdr_h = 28.0 * u;
+    let bar_h = 48.0 * u;
 
-    let stage = Rect::new(area.x, area.y, area.w, stage_h);
-    draw_deck_hero_stage(home, canvas, stage, HeroMode::Compact, false, u);
+    let bar = Rect::new(area.x + pad_x, area.y + 4.0 * u, area.w - pad_x * 2.0, bar_h);
+    draw_deck_slim_inspector(home, canvas, bar, shown.len(), false, u);
 
-    let hdr = Rect::new(area.x + pad_x, stage.y + stage.h + 2.0 * u, area.w - pad_x * 2.0, hdr_h);
-    draw_rail_header(home, canvas, hdr, shown.len(), false, u);
-
+    let grid_y = bar.y + bar.h + 10.0 * u;
     let grid_area = Rect::new(
         area.x + pad_x,
-        hdr.y + hdr.h + 6.0 * u,
+        grid_y,
         area.w - pad_x * 2.0,
-        (area.y + area.h - (hdr.y + hdr.h + 6.0 * u)).max(100.0 * u),
+        (area.y + area.h - grid_y).max(120.0 * u),
     );
     draw_deck_grid_inner(home, canvas, grid_area, &shown, false, u);
 }
@@ -1394,11 +1574,11 @@ pub(crate) fn draw_deck_grid_inner(
     u: f32,
 ) {
     let gpu = canvas.is_gpu();
-    let gap = if mobile { 12.0 * u } else { 18.0 * u };
-    let caption_h = if mobile { 30.0 * u } else { 34.0 * u };
+    let gap = if mobile { 12.0 * u } else { 14.0 * u };
+    let caption_h = if mobile { 28.0 * u } else { 30.0 * u };
     let cols = if mobile {
         if area.w >= 760.0 * u {
-            5
+            6
         } else if area.w >= 540.0 * u {
             4
         } else if area.w >= 390.0 * u {
@@ -1407,7 +1587,7 @@ pub(crate) fn draw_deck_grid_inner(
             2
         }
     } else {
-        (((area.w + gap) / (168.0 * u + gap)).floor() as usize).max(2)
+        (((area.w + gap) / (136.0 * u + gap)).floor() as usize).max(3)
     };
     let tile_w = (area.w - gap * (cols.saturating_sub(1) as f32)) / cols as f32;
     let frame_h = tile_w * 1.32;
@@ -2081,9 +2261,9 @@ fn draw_floating_prompt_capsule(
 
     let items: [(&str, Rgba, &str, bool, Hit); 5] = [
         ("A", Rgba::hex(0x22c55e), "Play", true, Hit::DetailPlay),
-        ("X", Rgba::hex(0x3b82f6), "Versions & Core", true, Hit::Versions),
+        ("X", Rgba::hex(0x3b82f6), "Actions", true, Hit::DetailActions),
         ("Y", Rgba::hex(0xeab308), "Search", true, Hit::Search),
-        ("Select", c.raised, "View", false, Hit::ViewCycle),
+        ("Select", c.raised, "Info & Edit", false, Hit::DetailEdit),
         ("Start", c.raised, "Menu", false, Hit::StartMenu),
     ];
     let mut total_w = 24.0 * u;
@@ -2577,23 +2757,16 @@ fn draw_deck_mobile_body(
             draw_deck_widescreen_strip(home, canvas, strip, &shown, true, u);
         }
         Layout::Tiles => {
-            let stage_h = if stacked_hero {
-                (212.0 * u).min(body.h * 0.36)
-            } else {
-                (148.0 * u).min(body.h * 0.34)
-            };
-            let stage = Rect::new(body.x, body.y, body.w, stage_h);
-            draw_deck_hero_stage(home, canvas, stage, HeroMode::Compact, stacked_hero, u);
+            let bar_h = 46.0 * u;
+            let bar = Rect::new(body.x + pad, body.y + 4.0 * u, body.w - pad * 2.0, bar_h);
+            draw_deck_slim_inspector(home, canvas, bar, shown.len(), true, u);
 
-            let hdr =
-                Rect::new(body.x + pad, stage.y + stage.h + 2.0 * u, body.w - pad * 2.0, hdr_h);
-            draw_rail_header(home, canvas, hdr, shown.len(), false, u);
-
+            let grid_y = bar.y + bar.h + 8.0 * u;
             let grid_area = Rect::new(
                 body.x + pad,
-                hdr.y + hdr.h + 4.0 * u,
+                grid_y,
                 body.w - pad * 2.0,
-                (body.y + body.h - (hdr.y + hdr.h + 4.0 * u)).max(100.0 * u),
+                (body.y + body.h - grid_y).max(100.0 * u),
             );
             draw_deck_grid_inner(home, canvas, grid_area, &shown, true, u);
         }

@@ -192,6 +192,8 @@ pub(crate) enum Hit {
 /// Action items shown in the controller-first Home Start menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum StartAction {
+    EditTitle,
+    ChangeArtwork,
     ScrapeCurrent,
     ScrapeAll,
     AddRomFolder,
@@ -248,10 +250,11 @@ pub fn favorite_key(system: usize, group_name: &str) -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum InfoBtn {
     Play,
+    Artwork,
+    Edit,
     Favorite,
     Scrape,
     Research,
-    Edit,
     Versions,
     Close,
 }
@@ -3244,6 +3247,16 @@ impl Home {
             "IGDB".to_owned()
         };
         let mut items = Vec::new();
+        if let Some(group) = self.chosen_group() {
+            let title = self.display_name(self.entry(group.chosen()));
+            items.push((
+                ui::EDIT,
+                "Edit Title Metadata".into(),
+                title.clone(),
+                StartAction::EditTitle,
+            ));
+            items.push((ui::IMAGE, "Change Artwork".into(), title, StartAction::ChangeArtwork));
+        }
         if !self.library.games.is_empty() {
             items.push((
                 ui::CLOUD_DOWN,
@@ -3299,6 +3312,14 @@ impl Home {
 
     fn run_start_action(&mut self, action: StartAction) -> Flow {
         match action {
+            StartAction::EditTitle => {
+                self.start_menu = None;
+                self.open_edit_modal();
+            }
+            StartAction::ChangeArtwork => {
+                self.start_menu = None;
+                self.open_art_modal(ArtSlot::Cover);
+            }
             StartAction::ScrapeCurrent => {
                 self.start_menu = None;
                 let sys = self.active_tab_system();
@@ -3632,10 +3653,11 @@ impl Home {
         let is_fav = self.chosen_group().is_some_and(|g| self.is_group_favorite(g));
         let mut btns = vec![
             (ui::PLAY, "Play", InfoBtn::Play),
+            (ui::IMAGE, "Artwork", InfoBtn::Artwork),
+            (ui::EDIT, "Edit", InfoBtn::Edit),
             (ui::STAR, if is_fav { "Unfavorite" } else { "Favorite" }, InfoBtn::Favorite),
             (ui::CLOUD_DOWN, "Scrape", InfoBtn::Scrape),
             (ui::SEARCH, "Re-search", InfoBtn::Research),
-            (ui::EDIT, "Edit", InfoBtn::Edit),
         ];
         if has_versions {
             btns.push((ui::LIST, "Versions", InfoBtn::Versions));
@@ -3649,10 +3671,11 @@ impl Home {
         self.changed = true;
         match btn {
             InfoBtn::Play => return self.play_version(None),
+            InfoBtn::Artwork => self.open_art_modal(ArtSlot::Cover),
+            InfoBtn::Edit => self.open_edit_modal(),
             InfoBtn::Favorite => self.toggle_favorite_chosen(),
             InfoBtn::Scrape => self.scrape_chosen(),
             InfoBtn::Research => self.open_research_modal(),
-            InfoBtn::Edit => self.open_edit_modal(),
             InfoBtn::Versions => self.open_versions(),
             InfoBtn::Close => {}
         }
@@ -3791,12 +3814,28 @@ impl Home {
     fn want_seen(&mut self) {
         let Some(meta) = &self.meta else { return };
         let shown = self.visible();
-        let (rows, columns) = (self.seen.0, self.seen.1.max(1));
-        let first = self.top.floor() as usize * columns;
+        let (rows, columns) = (self.seen.0.max(1), self.seen.1.max(1));
+        let is_horizontal_strip = self.layout == Layout::Showcase
+            || (self.layout == Layout::Compact && self.theme.style == crate::theme::UiStyle::Deck);
         let mut seen: Vec<usize> = shown.get(self.chosen).copied().into_iter().collect();
-        seen.extend(shown.iter().skip(first).take((rows + 1 + rows / 2) * columns));
+        if is_horizontal_strip {
+            // Horizontal strips store `self.top` in card indices, NOT row indices.
+            // Preload visible cards plus generous neighbors to both left and right so
+            // carousel covers and Hero banners are already loaded before you step onto them.
+            let first = (self.top.floor() as usize).saturating_sub(2);
+            seen.extend(shown.iter().skip(first).take(columns + 6).copied());
+            let around = self.chosen.saturating_sub(3);
+            seen.extend(shown.iter().skip(around).take(columns + 6).copied());
+        } else {
+            let first = (self.top.floor() as usize).saturating_sub(1) * columns;
+            seen.extend(shown.iter().skip(first).take((rows + 3) * columns).copied());
+        }
+        let mut asked_here = std::collections::HashSet::new();
         let mut games = Vec::new();
         for at in seen {
+            if !asked_here.insert(at) {
+                continue;
+            }
             let group = &self.groups[at];
             let Some(chosen) = meta::Version::of(&self.library.games[group.chosen()]) else {
                 continue;
@@ -4333,6 +4372,7 @@ impl View for Home {
         }
 
         // 0. Change Artwork picker modal
+        let is_mobile_now = self.is_mobile_mode();
         if let Some(modal) = &mut self.art_modal {
             if modal.local_path.is_some() {
                 match button {
@@ -4349,6 +4389,62 @@ impl View for Home {
             }
             let n = modal.candidates.len();
             let cols = modal.cols.max(1);
+            let min_footer = if cfg!(target_os = "android") || is_mobile_now { 1 } else { 0 };
+            if let Some(fb) = modal.footer_btn {
+                match button {
+                    Button::L1 => {
+                        let cur = ArtSlot::ALL.iter().position(|s| *s == modal.slot).unwrap_or(0);
+                        let next =
+                            ArtSlot::ALL[(cur + ArtSlot::ALL.len() - 1) % ArtSlot::ALL.len()];
+                        let sgdb_id = modal.selected_sgdb_id;
+                        self.reload_art_modal(next, sgdb_id);
+                        return Flow::Stay;
+                    }
+                    Button::R1 => {
+                        let cur = ArtSlot::ALL.iter().position(|s| *s == modal.slot).unwrap_or(0);
+                        let next = ArtSlot::ALL[(cur + 1) % ArtSlot::ALL.len()];
+                        let sgdb_id = modal.selected_sgdb_id;
+                        self.reload_art_modal(next, sgdb_id);
+                        return Flow::Stay;
+                    }
+                    Button::Up if n > 0 => {
+                        modal.footer_btn = None;
+                    }
+                    Button::Left => {
+                        let next = if fb <= min_footer { 4 } else { fb - 1 };
+                        modal.footer_btn = Some(if next == 3 && n == 0 { 2 } else { next });
+                    }
+                    Button::Right => {
+                        let mut next = if fb >= 4 { min_footer } else { fb + 1 };
+                        if next == 3 && n == 0 {
+                            next = 4;
+                        }
+                        modal.footer_btn = Some(next);
+                    }
+                    Button::South => match fb {
+                        0 => modal.local_path = Some(String::new()),
+                        1 => {
+                            self.apply_art_choice(ArtChoice::Hide);
+                            return Flow::Stay;
+                        }
+                        2 => {
+                            self.apply_art_choice(ArtChoice::Reset);
+                            return Flow::Stay;
+                        }
+                        3 if n > 0 => {
+                            let url = modal.candidates[modal.chosen].url.clone();
+                            self.apply_art_choice(ArtChoice::Url(url));
+                            return Flow::Stay;
+                        }
+                        4 => self.art_modal = None,
+                        _ => {}
+                    },
+                    Button::East => self.art_modal = None,
+                    _ => {}
+                }
+                self.changed = true;
+                return Flow::Stay;
+            }
             match button {
                 Button::L1 => {
                     let cur = ArtSlot::ALL.iter().position(|s| *s == modal.slot).unwrap_or(0);
@@ -4383,12 +4479,20 @@ impl View for Home {
                     modal.keep_chosen_visible(2);
                 }
                 Button::Up if n > 0 => {
-                    modal.chosen = modal.chosen.saturating_sub(cols);
-                    modal.keep_chosen_visible(2);
+                    if modal.chosen < cols {
+                        modal.footer_btn = Some(min_footer);
+                    } else {
+                        modal.chosen = modal.chosen.saturating_sub(cols);
+                        modal.keep_chosen_visible(2);
+                    }
                 }
-                Button::Down if n > 0 => {
-                    modal.chosen = (modal.chosen + cols).min(n - 1);
-                    modal.keep_chosen_visible(2);
+                Button::Down => {
+                    if n == 0 || modal.chosen + cols >= n {
+                        modal.footer_btn = Some(min_footer);
+                    } else {
+                        modal.chosen = (modal.chosen + cols).min(n - 1);
+                        modal.keep_chosen_visible(2);
+                    }
                 }
                 Button::South if n > 0 => {
                     let url = modal.candidates[modal.chosen].url.clone();
@@ -4404,14 +4508,60 @@ impl View for Home {
             return Flow::Stay;
         }
 
-        // 1. Edit Metadata modal
+        // 1. Edit Metadata modal (fields 0..7 + bottom buttons 0=Reset, 1=Artwork, 2=Cancel, 3=Save)
         if let Some(modal) = &mut self.edit_modal {
+            if let Some(btn) = modal.button {
+                match button {
+                    Button::Left => modal.button = Some((btn + 3) % 4),
+                    Button::Right => modal.button = Some((btn + 1) % 4),
+                    Button::Up => {
+                        modal.button = None;
+                        modal.field = EDIT_FIELDS.len() - 1;
+                    }
+                    Button::Down | Button::Select => {
+                        modal.button = None;
+                        modal.field = 0;
+                    }
+                    Button::South => match btn {
+                        0 => {
+                            self.reset_player_edits();
+                            return Flow::Stay;
+                        }
+                        1 => {
+                            self.open_art_modal(ArtSlot::Cover);
+                            return Flow::Stay;
+                        }
+                        2 => self.edit_modal = None,
+                        3 => {
+                            self.save_edit_modal();
+                            return Flow::Stay;
+                        }
+                        _ => {}
+                    },
+                    Button::East => self.edit_modal = None,
+                    _ => {}
+                }
+                self.changed = true;
+                return Flow::Stay;
+            }
             match button {
                 Button::Up => {
-                    modal.field = (modal.field + EDIT_FIELDS.len() - 1) % EDIT_FIELDS.len();
+                    if modal.field == 0 {
+                        modal.button = Some(1); // jump straight to Artwork...
+                    } else {
+                        modal.field -= 1;
+                    }
                 }
                 Button::Down | Button::Select => {
-                    modal.field = (modal.field + 1) % EDIT_FIELDS.len();
+                    if modal.field + 1 >= EDIT_FIELDS.len() {
+                        modal.button = Some(1); // jump straight to Artwork...
+                    } else {
+                        modal.field += 1;
+                    }
+                }
+                Button::R1 => {
+                    self.open_art_modal(ArtSlot::Cover);
+                    return Flow::Stay;
                 }
                 Button::South => {
                     self.save_edit_modal();
@@ -4586,9 +4736,13 @@ impl View for Home {
             return Flow::Stay;
         }
 
-        // Game Info / Details action buttons focus: 0=Play, 1=Scrape, 2=Re-search, 3=Edit.
+        // Game Info / Details action buttons focus:
+        // In DECK Carousel / Hero Banner: 0=Play, 1=Favorite, 2=Versions & Core, 3=... Actions.
+        // In List / Split shells: 0=Play, 1=Scrape, 2=Re-search, 3=Edit.
         if let FocusZone::Details(idx) = self.focus {
             let tabs = self.tabs().len().max(1);
+            let deck_horizontal = self.theme.style == crate::theme::UiStyle::Deck
+                && matches!(self.layout, Layout::Showcase | Layout::Compact);
             match button {
                 Button::Left => {
                     if idx > 0 {
@@ -4600,14 +4754,16 @@ impl View for Home {
                 Button::Right => self.focus = FocusZone::Details((idx + 1).min(3)),
                 Button::East => self.focus = FocusZone::Games,
                 Button::Up => {
-                    if self.layout == Layout::Showcase {
+                    if self.layout == Layout::Showcase || deck_horizontal {
                         self.focus = FocusZone::Games;
                     } else {
                         self.move_by(-1);
                     }
                 }
                 Button::Down => {
-                    if self.layout == Layout::List {
+                    if self.layout == Layout::Showcase || deck_horizontal {
+                        self.focus = FocusZone::Games;
+                    } else if self.layout == Layout::List {
                         self.move_by(1);
                     }
                 }
@@ -4621,12 +4777,30 @@ impl View for Home {
                 }
                 Button::South => {
                     self.focus = FocusZone::Games;
-                    match idx {
-                        0 => return self.play_version(None),
-                        1 => self.scrape_chosen(),
-                        2 => self.open_research_modal(),
-                        3 => self.open_edit_modal(),
-                        _ => {}
+                    if deck_horizontal {
+                        match idx {
+                            0 => return self.play_version(None),
+                            1 => self.toggle_favorite_chosen(),
+                            2 => self.open_versions(),
+                            3 => self.open_game_context((260.0, 220.0)),
+                            _ => {}
+                        }
+                    } else {
+                        match idx {
+                            0 => return self.play_version(None),
+                            1 => self.scrape_chosen(),
+                            2 => self.open_research_modal(),
+                            3 => self.open_edit_modal(),
+                            _ => {}
+                        }
+                    }
+                }
+                Button::Select => {
+                    self.focus = FocusZone::Games;
+                    if self.chosen_group().is_some() {
+                        self.info_overlay = Some(0);
+                        self.detail_scroll = 0.0;
+                        self.detail_max_scroll = 0.0;
                     }
                 }
                 Button::Start => {
@@ -4775,6 +4949,7 @@ impl View for Home {
                     EditHit::Field(i) => {
                         if let Some(m) = &mut self.edit_modal {
                             m.field = i;
+                            m.button = None;
                         }
                     }
                     EditHit::Save => self.save_edit_modal(),
@@ -6012,5 +6187,99 @@ mod tests {
         // East closes the modal cleanly.
         screen.press(Button::East);
         assert!(screen.art_modal.is_none());
+    }
+
+    #[test]
+    fn deck_carousel_hero_gamepad_never_traps_and_start_select_reach_edit_and_artwork() {
+        let home_dir = tempfile::tempdir().expect("a folder");
+        let nes_dir = home_dir.path().join("nes");
+        std::fs::create_dir_all(&nes_dir).expect("nes dir");
+        for i in 1..=18 {
+            nes(&nes_dir, &format!("Game {i:02}"));
+        }
+        let library = Library::in_memory(&[(0, nes_dir)]).expect("library");
+        let mut screen = Home::new(library, Vec::new(), false, None);
+        screen
+            .set_theme_spec(ThemeSpec { style: crate::theme::UiStyle::Deck, ..Default::default() });
+        let mut pixels = vec![0u8; 1280 * 720 * 4];
+
+        // 1. Both DECK Carousel (Showcase) and DECK Hero Banner (Compact):
+        // Down focuses Details(0), Up/Down returns cleanly to Games without moving chosen!
+        for layout in [Layout::Showcase, Layout::Compact] {
+            screen.set_layout(layout);
+            screen.draw(&mut pixels, (1280, 720));
+            screen.press(Button::Right);
+            let before = screen.chosen;
+            assert!(before >= 1);
+
+            screen.press(Button::Down);
+            assert_eq!(screen.focus, FocusZone::Details(0));
+            screen.press(Button::Right);
+            assert_eq!(screen.focus, FocusZone::Details(1));
+            screen.press(Button::Up);
+            assert_eq!(
+                screen.focus,
+                FocusZone::Games,
+                "{layout:?}: Up from Details must return to Games"
+            );
+            assert_eq!(
+                screen.chosen, before,
+                "{layout:?}: Up from Details must not move carousel left"
+            );
+
+            screen.press(Button::Down);
+            assert_eq!(screen.focus, FocusZone::Details(0));
+            screen.press(Button::Down);
+            assert_eq!(
+                screen.focus,
+                FocusZone::Games,
+                "{layout:?}: Down again from Details must exit cleanly back to Games"
+            );
+        }
+
+        // 2. Big Grid shows at least 2 full visible rows (2.5+ rows total) at 1280x720.
+        screen.set_layout(Layout::Tiles);
+        screen.draw(&mut pixels, (1280, 720));
+        assert!(
+            screen.seen.0 >= 2 && screen.seen.1 >= 6,
+            "Big Grid should fit >= 2 full rows x 6+ cols, got {:?}",
+            screen.seen
+        );
+
+        // 3. Start Quick Menu puts Edit Title Metadata (0) and Change Artwork (1) at the top.
+        screen.press(Button::Start);
+        assert_eq!(screen.start_menu, Some(0));
+        screen.press(Button::South); // opens Edit Metadata
+        assert!(screen.edit_modal.is_some());
+
+        // Start background ROM identification so Change Artwork opens cleanly.
+        screen.library.start();
+        for _ in 0..80 {
+            if screen.library.take_found() {
+                screen.regroup();
+            }
+            if screen.chosen_group().is_some_and(|g| screen.entry(g.chosen()).identity.is_some()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        // Inside Edit Metadata, Up from field 0 focuses the Artwork... button -> South opens ArtModal!
+        screen.press(Button::Up);
+        assert_eq!(screen.edit_modal.as_ref().unwrap().button, Some(1));
+        screen.press(Button::South);
+        assert!(screen.edit_modal.is_none());
+        assert!(screen.art_modal.is_some(), "Artwork... button in EditModal must open ArtModal");
+        screen.press(Button::East);
+        assert!(screen.art_modal.is_none());
+
+        // 4. Select overlay exposes Play (0), Artwork (1), and Edit (2).
+        screen.press(Button::Select);
+        assert_eq!(screen.info_overlay, Some(0));
+        let btns = screen.info_overlay_buttons();
+        assert!(btns.iter().any(|(_, _, b)| *b == InfoBtn::Artwork));
+        assert!(btns.iter().any(|(_, _, b)| *b == InfoBtn::Edit));
+        screen.press(Button::East);
+        assert!(screen.info_overlay.is_none());
     }
 }

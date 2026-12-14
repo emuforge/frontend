@@ -175,6 +175,8 @@ pub struct EditModal {
     pub edit: PlayerEdit,
     /// Focused field index (0..7).
     pub field: usize,
+    /// Focused bottom action button (`0=Reset, 1=Artwork, 2=Cancel, 3=Save`), or `None` when editing a field.
+    pub button: Option<usize>,
 }
 
 impl EditModal {
@@ -211,7 +213,7 @@ impl EditModal {
                 .map(|d| d.value.clone())
                 .unwrap_or_default(),
         };
-        Self { original_name: display_name.to_owned(), edit, field: 0 }
+        Self { original_name: display_name.to_owned(), edit, field: 0, button: None }
     }
 
     /// Mutable access to the currently focused field string.
@@ -328,7 +330,7 @@ pub fn draw_edit_modal(
     for (i, label) in EDIT_FIELDS.iter().enumerate() {
         let is_desc = i == 6;
         let box_h = if is_desc { 88.0 * u } else { 38.0 * u };
-        let focused = modal.field == i;
+        let focused = modal.button.is_none() && modal.field == i;
         text.draw(
             canvas,
             (panel.x + pad, y + 25.0 * u),
@@ -407,8 +409,15 @@ pub fn draw_edit_modal(
                     icon: &str,
                     label: &str,
                     bg: Rgba,
-                    fg: Rgba| {
+                    fg: Rgba,
+                    focused: bool| {
+        if focused && canvas.is_gpu() {
+            canvas.focus_glow(rect, 9.0 * u, 10.0 * u, c.accent.alpha(145));
+        }
         canvas.rounded(rect, 9.0 * u, bg);
+        if focused {
+            canvas.outline(rect, 9.0 * u, 2.4 * u, if bg == c.accent { c.text } else { c.accent });
+        }
         let iw = text.width(icon, 16.0 * u, Face::Icons);
         let lw = text.width(label, 15.0 * u, Face::Bold);
         let total = iw + 7.0 * u + lw;
@@ -418,21 +427,57 @@ pub fn draw_edit_modal(
         text.draw(canvas, (sx + iw + 7.0 * u, by), label, 15.0 * u, Face::Bold, fg);
     };
     let reset_r = Rect::new(panel.x + pad, btn_y, 148.0 * u, btn_h);
-    draw_btn(canvas, text, reset_r, ui::TRASH, "Reset Edits", c.raised, c.danger);
+    draw_btn(
+        canvas,
+        text,
+        reset_r,
+        ui::TRASH,
+        "Reset Edits",
+        c.raised,
+        c.danger,
+        modal.button == Some(0),
+    );
     hits.push((reset_r, EditHit::Reset));
 
     let art_r = Rect::new(reset_r.x + reset_r.w + 10.0 * u, btn_y, 134.0 * u, btn_h);
     if art_r.x + art_r.w < panel.x + panel.w - pad - 236.0 * u {
-        draw_btn(canvas, text, art_r, ui::IMAGE, "Artwork...", c.raised, c.text);
+        draw_btn(
+            canvas,
+            text,
+            art_r,
+            ui::IMAGE,
+            "Artwork...",
+            c.raised,
+            c.text,
+            modal.button == Some(1),
+        );
         hits.push((art_r, EditHit::ChangeArtwork));
     }
 
     let save_r = Rect::new(panel.x + panel.w - pad - 118.0 * u, btn_y, 118.0 * u, btn_h);
-    draw_btn(canvas, text, save_r, ui::CHECK, "Save", c.accent, c.on_accent);
+    draw_btn(
+        canvas,
+        text,
+        save_r,
+        ui::CHECK,
+        "Save",
+        c.accent,
+        c.on_accent,
+        modal.button == Some(3),
+    );
     hits.push((save_r, EditHit::Save));
 
     let cancel_r = Rect::new(save_r.x - 108.0 * u, btn_y, 98.0 * u, btn_h);
-    draw_btn(canvas, text, cancel_r, ui::CLOSE, "Cancel", c.raised, c.text);
+    draw_btn(
+        canvas,
+        text,
+        cancel_r,
+        ui::CLOSE,
+        "Cancel",
+        c.raised,
+        c.text,
+        modal.button == Some(2),
+    );
     hits.push((cancel_r, EditHit::Cancel));
 }
 
@@ -872,6 +917,9 @@ pub struct ArtModal {
     pub note: Option<String>,
     /// Optional inline local image file path editor (`Some(path_text)` when open).
     pub local_path: Option<String>,
+    /// Focused footer button (`0=Local, 1=Hide, 2=Reset, 3=Apply, 4=Close`) when navigating footer
+    /// with a controller, or `None` when navigating the thumbnail grid.
+    pub footer_btn: Option<usize>,
 }
 
 impl ArtModal {
@@ -893,6 +941,7 @@ impl ArtModal {
             is_hidden: false,
             note: None,
             local_path: None,
+            footer_btn: None,
         }
     }
 
@@ -907,6 +956,7 @@ impl ArtModal {
         self.note = outcome.note;
         self.chosen = outcome.candidates.iter().position(|c| c.is_current).unwrap_or(0);
         self.scroll_row = 0;
+        self.footer_btn = outcome.candidates.is_empty().then_some(0);
         self.candidates = outcome.candidates;
     }
 
@@ -1222,7 +1272,7 @@ pub fn draw_art_modal(
                 break;
             }
             let art_r = Rect::new(cell.x, cell.y, card_w, art_h);
-            let focused = idx == modal.chosen;
+            let focused = modal.footer_btn.is_none() && idx == modal.chosen;
             let cr = 12.0 * u;
 
             if focused && gpu {
@@ -1336,8 +1386,15 @@ pub fn draw_art_modal(
                      icon: &str,
                      label: &str,
                      bg: Rgba,
-                     fg: Rgba| {
+                     fg: Rgba,
+                     focused: bool| {
+        if focused && gpu {
+            canvas.focus_glow(rect, 10.0 * u, 10.0 * u, c.accent.alpha(145));
+        }
         canvas.rounded(rect, 10.0 * u, bg);
+        if focused {
+            canvas.outline(rect, 10.0 * u, 2.4 * u, if bg == c.accent { c.text } else { c.accent });
+        }
         let iw = text.width(icon, 14.0 * u, Face::Icons);
         let lw = text.width(label, 13.0 * u, Face::Bold);
         let sx = rect.x + (rect.w - (iw + 6.0 * u + lw)) * 0.5;
@@ -1350,7 +1407,16 @@ pub fn draw_art_modal(
         // 2-row compact mobile footer
         let half = (inner_w - 8.0 * u) * 0.5;
         let hide_r = Rect::new(panel.x + pad, footer_y, half, btn_h);
-        draw_pill(canvas, text, hide_r, ui::EYE_SLASH, "Hide Slot", c.raised, c.text);
+        draw_pill(
+            canvas,
+            text,
+            hide_r,
+            ui::EYE_SLASH,
+            "Hide Slot",
+            c.raised,
+            c.text,
+            modal.footer_btn == Some(1),
+        );
         hits.push((hide_r, ArtHit::Hide));
 
         let reset_r = Rect::new(hide_r.x + half + 8.0 * u, footer_y, half, btn_h);
@@ -1362,6 +1428,7 @@ pub fn draw_art_modal(
             "Reset Slot",
             c.raised,
             if modal.has_player_override { c.danger } else { c.dim },
+            modal.footer_btn == Some(2),
         );
         hits.push((reset_r, ArtHit::Reset));
 
@@ -1375,13 +1442,23 @@ pub fn draw_art_modal(
             "Apply",
             if modal.candidates.is_empty() { c.raised } else { c.accent },
             if modal.candidates.is_empty() { c.dim } else { c.on_accent },
+            modal.footer_btn == Some(3),
         );
         if !modal.candidates.is_empty() {
             hits.push((apply_r, ArtHit::ApplySelected));
         }
 
         let close_btn = Rect::new(apply_r.x + half + 8.0 * u, row2_y, half, btn_h);
-        draw_pill(canvas, text, close_btn, ui::CLOSE, "Close", c.raised, c.text);
+        draw_pill(
+            canvas,
+            text,
+            close_btn,
+            ui::CLOSE,
+            "Close",
+            c.raised,
+            c.text,
+            modal.footer_btn == Some(4),
+        );
         hits.push((close_btn, ArtHit::Close));
     } else {
         let mut lx = panel.x + pad;
@@ -1396,13 +1473,23 @@ pub fn draw_art_modal(
                 "Local Image",
                 if modal.local_path.is_some() { c.accent.alpha(42) } else { c.raised },
                 if modal.local_path.is_some() { c.accent } else { c.text },
+                modal.footer_btn == Some(0),
             );
             hits.push((lr, ArtHit::LocalToggle));
             lx += lw + 8.0 * u;
         }
         let hw = 108.0 * u;
         let hr = Rect::new(lx, footer_y + 4.0 * u, hw, btn_h);
-        draw_pill(canvas, text, hr, ui::EYE_SLASH, "Hide Slot", c.raised, c.text);
+        draw_pill(
+            canvas,
+            text,
+            hr,
+            ui::EYE_SLASH,
+            "Hide Slot",
+            c.raised,
+            c.text,
+            modal.footer_btn == Some(1),
+        );
         hits.push((hr, ArtHit::Hide));
         lx += hw + 8.0 * u;
 
@@ -1416,13 +1503,23 @@ pub fn draw_art_modal(
             "Reset Slot",
             c.raised,
             if modal.has_player_override { c.danger } else { c.dim },
+            modal.footer_btn == Some(2),
         );
         hits.push((rr, ArtHit::Reset));
 
         let close_w = 96.0 * u;
         let close_btn =
             Rect::new(panel.x + panel.w - pad - close_w, footer_y + 4.0 * u, close_w, btn_h);
-        draw_pill(canvas, text, close_btn, ui::CLOSE, "Close", c.raised, c.text);
+        draw_pill(
+            canvas,
+            text,
+            close_btn,
+            ui::CLOSE,
+            "Close",
+            c.raised,
+            c.text,
+            modal.footer_btn == Some(4),
+        );
         hits.push((close_btn, ArtHit::Close));
 
         let apply_w = 138.0 * u;
@@ -1436,6 +1533,7 @@ pub fn draw_art_modal(
             "Apply Selected",
             if modal.candidates.is_empty() { c.raised } else { c.accent },
             if modal.candidates.is_empty() { c.dim } else { c.on_accent },
+            modal.footer_btn == Some(3),
         );
         if !modal.candidates.is_empty() {
             hits.push((apply_r, ArtHit::ApplySelected));
