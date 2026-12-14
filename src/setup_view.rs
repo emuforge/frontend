@@ -109,6 +109,8 @@ pub enum Hit {
     ToggleDynamicTheme,
     /// Appearance -> toggle desktop fullscreen mode.
     ToggleFullscreen,
+    /// Appearance -> toggle touch-friendly Mobile Mode layout.
+    ToggleMobileMode,
     /// Custom theme editor -> select which UI element color slot to edit.
     CustomThemeSlot(CustomSlot),
     /// Custom theme editor -> reset custom colors from Dark (`true`) or Light (`false`) base.
@@ -176,6 +178,8 @@ pub struct SetupView {
     pub hits: Vec<(Rect, Hit)>,
     /// Host display scale, safe-area insets, and primary touch mode.
     pub display: DisplayMetrics,
+    /// User-toggled Mobile Mode override (synced from `Settings::mobile_mode`).
+    mobile_mode: bool,
     scrolled: f32,
     max_scroll: f32,
     scroll_over: crate::mobile::Overscroll,
@@ -510,7 +514,7 @@ impl SetupView {
 
     /// Scroll vertically by wheel or touch drag.
     pub fn scroll(&mut self, by: f32) {
-        if self.display.touch {
+        if self.display.touch || self.mobile_mode {
             let u = self.last_u.max(1.0);
             self.scroll_over.apply(&mut self.scrolled, self.max_scroll, by, 72.0 * u);
         } else {
@@ -523,7 +527,7 @@ impl SetupView {
     pub fn scroll_x(&mut self, origin: (f64, f64), by: f32) -> bool {
         let pt = (origin.0 as f32, origin.1 as f32);
         let u = self.last_u.max(1.0);
-        let elastic = self.display.touch;
+        let elastic = self.display.touch || self.mobile_mode;
         if self.mobile_cat_strip.contains(pt) {
             if elastic {
                 self.cat_over.apply(&mut self.cat_scroll, self.cat_max_scroll, by, 54.0 * u);
@@ -627,8 +631,12 @@ impl SetupView {
         setup: &Setup,
         settings: &Settings,
     ) {
-        let fm =
-            crate::mobile::FrameMetrics::compute(canvas.size(), self.display, setup.facts.android);
+        self.mobile_mode = settings.mobile_mode;
+        let fm = crate::mobile::FrameMetrics::compute(
+            canvas.size(),
+            self.display,
+            setup.facts.android || settings.mobile_mode,
+        );
         if fm.mobile {
             self.draw_mobile(canvas, text, theme, setup, settings, fm);
             return;
@@ -2940,10 +2948,12 @@ impl SetupView {
         let emu_grid_h =
             emu_rows as f32 * emu_tile_h + (emu_rows.saturating_sub(1) as f32) * emu_gap;
         let emu_box_h = box_pad + 26.0 * u + emu_grid_h + box_pad;
+        let mobile_mode_h = if !setup.facts.android { 56.0 * u + 14.0 * u } else { 0.0 };
         let fullscreen_h = if !mobile && !setup.facts.android { 54.0 * u + 14.0 * u } else { 0.0 };
         let restore_h = if mobile { 46.0 * u } else { 0.0 };
-        let style_block_h = 24.0 * u + style_h + 18.0 * u;
+        let style_block_h = 24.0 * u + style_h + 14.0 * u;
         let whole = style_block_h
+            + mobile_mode_h
             + 24.0 * u
             + layout_h
             + 18.0 * u
@@ -2957,25 +2967,28 @@ impl SetupView {
 
         self.max_scroll = (whole - area.h).max(0.0);
         if self.follow && !setup.sidebar_focus && !mobile {
+            let after_style = style_block_h + mobile_mode_h;
             let target_y = match setup.appearance_section {
                 0 => 0.0,
                 1 => style_block_h,
-                2 => style_block_h + 24.0 * u + layout_h + 18.0 * u,
-                3 => {
-                    style_block_h + 24.0 * u + layout_h + 18.0 * u + mode_box_h
+                2 => after_style,
+                3 => after_style + 24.0 * u + layout_h + 18.0 * u,
+                4 => {
+                    after_style + 24.0 * u + layout_h + 18.0 * u + mode_box_h
                         - dyn_row_h
                         - amb_row_h
                         - box_pad
                 }
-                4 => style_block_h + 24.0 * u + layout_h + 18.0 * u + mode_box_h + 16.0 * u,
+                5 => after_style + 24.0 * u + layout_h + 18.0 * u + mode_box_h + 16.0 * u,
                 _ => whole,
             };
             let target_h = match setup.appearance_section {
                 0 => style_block_h,
-                1 => layout_h + 24.0 * u,
-                2 => mode_card_h + 48.0 * u,
-                3 => dyn_row_h + amb_row_h + 24.0 * u,
-                4 => emu_box_h.min(area.h),
+                1 => mobile_mode_h,
+                2 => layout_h + 24.0 * u,
+                3 => mode_card_h + 48.0 * u,
+                4 => dyn_row_h + amb_row_h + 24.0 * u,
+                5 => emu_box_h.min(area.h),
                 _ => fullscreen_h + 16.0 * u,
             };
             if target_y < self.scrolled {
@@ -3091,16 +3104,90 @@ impl SetupView {
                 self.hits.push((r, Hit::PickStyle(style)));
             }
         }
-        y += style_h + 18.0 * u;
+        y += style_h + 14.0 * u;
 
-        // 1. Collection / Library View Preset
+        // 1. Mobile Mode toggle (visible right under Interface Style in both desktop & mobile modes
+        //    on non-Android so touch computer users and developers can toggle in & out immediately).
+        if !setup.facts.android {
+            let mm_h = 56.0 * u;
+            let mm_r = Rect::new(area.x, y, area.w, mm_h);
+            let mm_foc = sec_foc && setup.appearance_section == 1;
+            canvas.rounded(mm_r, 12.0 * u, if mm_foc { c.high } else { c.panel });
+            canvas.outline(
+                mm_r,
+                12.0 * u,
+                if mm_foc { 2.0 * u } else { 1.0 * u },
+                if mm_foc { c.accent } else { c.high },
+            );
+            text.draw(
+                canvas,
+                (mm_r.x + 14.0 * u, mm_r.y + 34.0 * u),
+                ui::CONTROLLER,
+                18.0 * u,
+                Face::Icons,
+                c.accent,
+            );
+            let sw_w = 46.0 * u;
+            let sw_h = 26.0 * u;
+            let sw_r = Rect::new(
+                mm_r.x + mm_r.w - sw_w - 14.0 * u,
+                mm_r.y + (mm_r.h - sw_h) * 0.5,
+                sw_w,
+                sw_h,
+            );
+            let max_tw = (sw_r.x - (mm_r.x + 42.0 * u) - 10.0 * u).max(80.0 * u);
+            let mm_title = text.fit("Mobile Mode", 14.0 * u, Face::Bold, max_tw);
+            text.draw(
+                canvas,
+                (mm_r.x + 42.0 * u, mm_r.y + 25.0 * u),
+                &mm_title,
+                14.0 * u,
+                Face::Bold,
+                c.text,
+            );
+            let mm_sub = text.fit(
+                "Touch-friendly handheld & phone layout with bottom navigation",
+                11.5 * u,
+                Face::Regular,
+                max_tw,
+            );
+            text.draw(
+                canvas,
+                (mm_r.x + 42.0 * u, mm_r.y + 44.0 * u),
+                &mm_sub,
+                11.5 * u,
+                Face::Regular,
+                c.dim,
+            );
+            let on = settings.mobile_mode;
+            canvas.rounded(sw_r, sw_h * 0.5, if on { c.accent } else { c.raised });
+            canvas.outline(sw_r, sw_h * 0.5, 1.0 * u, if on { c.accent } else { c.high });
+            let knob_r = (sw_h - 6.0 * u) * 0.5;
+            let knob_x =
+                if on { sw_r.x + sw_r.w - knob_r - 3.0 * u } else { sw_r.x + knob_r + 3.0 * u };
+            canvas.circle(
+                (knob_x, sw_r.y + sw_r.h * 0.5),
+                knob_r,
+                if on { c.on_accent } else { c.text },
+            );
+            if mm_r.y + mm_r.h > clip_top && mm_r.y < clip_bot {
+                self.hits.push((mm_r, Hit::ToggleMobileMode));
+            }
+            y += mm_h + 14.0 * u;
+        }
+
+        // 2. Collection / Library View Preset
+        let sec_layout = if setup.facts.android { 1 } else { 2 };
+        let sec_mode = sec_layout + 1;
+        let sec_dyn = sec_layout + 2;
+        let sec_emu = sec_layout + 3;
         text.draw(
             canvas,
             (area.x + 4.0 * u, y + 15.0 * u),
             if mobile { "LIBRARY VIEW" } else { "COLLECTION VIEW PRESET" },
             12.0 * u,
             Face::Bold,
-            if sec_foc && setup.appearance_section == 1 { c.accent } else { c.dim },
+            if sec_foc && setup.appearance_section == sec_layout { c.accent } else { c.dim },
         );
         y += 24.0 * u;
         if mobile {
@@ -3145,7 +3232,7 @@ impl SetupView {
             for (i, &layout) in Layout::ALL.iter().enumerate() {
                 let r = Rect::new(area.x + i as f32 * (card_w + gap), y, card_w, layout_h);
                 let active = settings.view == layout;
-                let foc = sec_foc && setup.appearance_section == 1 && active;
+                let foc = sec_foc && setup.appearance_section == sec_layout && active;
                 canvas.rounded(
                     r,
                     12.0 * u,
@@ -3203,8 +3290,8 @@ impl SetupView {
         canvas.outline(
             mode_box,
             14.0 * u,
-            if sec_foc && setup.appearance_section == 2 { 2.0 * u } else { 1.0 * u },
-            if sec_foc && setup.appearance_section == 2 { c.accent } else { c.high },
+            if sec_foc && setup.appearance_section == sec_mode { 2.0 * u } else { 1.0 * u },
+            if sec_foc && setup.appearance_section == sec_mode { c.accent } else { c.high },
         );
 
         let mut my = mode_box.y + box_pad;
@@ -3355,7 +3442,7 @@ impl SetupView {
             c.dim,
         );
         if dyn_r.y + dyn_r.h > clip_top && dyn_r.y < clip_bot {
-            if sec_foc && setup.appearance_section == 3 {
+            if sec_foc && setup.appearance_section == sec_dyn {
                 canvas.outline(dyn_r, 10.0 * u, 2.0 * u, c.accent);
             }
             self.hits.push((dyn_r, Hit::ToggleDynamicTheme));
@@ -3417,8 +3504,8 @@ impl SetupView {
         canvas.outline(
             emu_box,
             14.0 * u,
-            if sec_foc && setup.appearance_section == 4 { 2.0 * u } else { 1.0 * u },
-            if sec_foc && setup.appearance_section == 4 { c.accent } else { c.high },
+            if sec_foc && setup.appearance_section == sec_emu { 2.0 * u } else { 1.0 * u },
+            if sec_foc && setup.appearance_section == sec_emu { c.accent } else { c.high },
         );
 
         let mut ey = emu_box.y + box_pad;
@@ -3488,7 +3575,7 @@ impl SetupView {
             let selected = settings.theme.emulator.as_deref() == Some(pal.id);
             let active = selected && !is_custom;
             let emu_foc =
-                sec_foc && setup.appearance_section == 3 && setup.appearance_emu_idx == idx + 1;
+                sec_foc && setup.appearance_section == sec_emu && setup.appearance_emu_idx == idx + 1;
             let pal_theme = pal.theme(is_dark);
 
             canvas.rounded(
@@ -3579,7 +3666,7 @@ impl SetupView {
         // 4. Desktop Fullscreen toggle
         if !mobile && !setup.facts.android {
             let fs_r = Rect::new(area.x, y, area.w, 54.0 * u);
-            let fs_foc = sec_foc && setup.appearance_section == 4;
+            let fs_foc = sec_foc && setup.appearance_section == sec_emu + 1;
             canvas.rounded(fs_r, 12.0 * u, if fs_foc { c.high } else { c.panel });
             canvas.outline(
                 fs_r,

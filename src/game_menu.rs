@@ -235,6 +235,8 @@ pub struct MenuContext {
     pub frontend_data: PathBuf,
     /// Running on Android.
     pub android: bool,
+    /// User-enabled Mobile Mode override (from Settings -> Appearance).
+    pub mobile_mode: bool,
     /// Canonical emuforge title id (`golden-axe`, etc.), if available.
     pub title_id: Option<String>,
     /// Clean display title without region tags (e.g. `"Golden Axe"`).
@@ -448,7 +450,8 @@ impl InGame {
     }
 
     fn is_mobile(&self) -> bool {
-        self.last_fm.map_or(self.display.touch || self.ctx.android, |fm| fm.mobile)
+        self.last_fm
+            .map_or(self.display.touch || self.ctx.android || self.ctx.mobile_mode, |fm| fm.mobile)
     }
 
     fn is_mobile_landscape(&self) -> bool {
@@ -3150,8 +3153,11 @@ impl GameMenu for InGame {
             self.ensure_ctrl_editor(game);
             self.ensure_touch_layout(game);
         }
-        let fm =
-            FrameMetrics::compute((size.0 as f32, size.1 as f32), self.display, self.ctx.android);
+        let fm = FrameMetrics::compute(
+            (size.0 as f32, size.1 as f32),
+            self.display,
+            self.ctx.android || self.ctx.mobile_mode,
+        );
         self.last_fm = Some(fm);
         let theme = self.theme;
         let mut canvas = Canvas::new(rgba, size);

@@ -304,6 +304,8 @@ pub struct Home {
     pub(crate) data: Option<PathBuf>,
     empty: Vec<String>,
     pub(crate) touch: bool,
+    /// User-enabled Mobile Mode override (from Settings -> Appearance).
+    pub mobile_mode: bool,
     regions: Vec<String>,
     /// Whether the player asked for the settings, until the app takes it.
     pub wants_settings: bool,
@@ -413,6 +415,7 @@ impl Home {
             data,
             empty,
             touch,
+            mobile_mode: false,
             regions,
             wants_settings: false,
             wants_meta_settings: false,
@@ -1070,6 +1073,7 @@ impl Home {
             system_idx: Some(play.system),
             frontend_data: self.frontend_data.clone(),
             android: self.data.is_some(),
+            mobile_mode: self.mobile_mode,
             title_id,
             game_name,
             release,
@@ -1188,8 +1192,16 @@ impl Home {
         (height / 720.0).min(width / 960.0).max(0.6)
     }
 
+    pub(crate) fn is_mobile_mode(&self) -> bool {
+        self.mobile_mode || self.touch || self.display.touch
+    }
+
     fn draw_all(&mut self, canvas: &mut Canvas<'_>) {
-        let fm = crate::mobile::FrameMetrics::compute(canvas.size(), self.display, self.touch);
+        let fm = crate::mobile::FrameMetrics::compute(
+            canvas.size(),
+            self.display,
+            self.touch || self.mobile_mode,
+        );
         if fm.mobile {
             self.draw_mobile(canvas, fm);
             return;
@@ -4074,9 +4086,9 @@ impl View for Home {
         // Mobile has 3 buttons (0=Search, 1=Layout, 2=Settings); desktop adds 3=Fullscreen.
         if let FocusZone::TopBar(idx) = self.focus {
             let tabs = self.tabs().len().max(1);
-            let n = if self.display.touch || self.touch { 3 } else { 4 };
+            let n = if self.is_mobile_mode() { 3 } else { 4 };
             let cur = idx.min(n - 1);
-            let vertical_rail = (self.display.touch || self.touch)
+            let vertical_rail = self.is_mobile_mode()
                 && self.mobile_tab_strip.h > self.mobile_tab_strip.w;
             match button {
                 Button::Up if vertical_rail => self.focus = FocusZone::TopBar((cur + n - 1) % n),
@@ -4094,7 +4106,9 @@ impl View for Home {
                     match cur {
                         0 => self.open_search(true),
                         1 => {
-                            if self.display.touch || self.touch {
+                            if self.is_mobile_mode()
+                                && self.theme.style != crate::theme::UiStyle::Deck
+                            {
                                 let next = if self.layout == Layout::List {
                                     Layout::Tiles
                                 } else {
@@ -4195,7 +4209,7 @@ impl View for Home {
             Layout::Tiles => self.chosen < columns.max(1),
             Layout::List | Layout::Compact | Layout::Showcase => self.chosen == 0,
         };
-        let mobile = self.display.touch || self.touch;
+        let mobile = self.is_mobile_mode();
         match button {
             Button::Up if at_top_row => self.focus = FocusZone::TopBar(0),
             Button::Up => self.move_by(-down),
@@ -4372,7 +4386,7 @@ impl View for Home {
                     self.select(next);
                 }
             }
-            Hit::Search => self.open_search(how == Point::Touch || self.display.touch),
+            Hit::Search => self.open_search(how == Point::Touch || self.is_mobile_mode()),
             Hit::SearchClose => self.close_search(true),
             Hit::SearchLimitToggle => {
                 self.search_limit_to_tab = !self.search_limit_to_tab;
@@ -4380,7 +4394,7 @@ impl View for Home {
                 self.select(0);
             }
             Hit::ViewCycle => {
-                if self.display.touch || self.touch {
+                if self.is_mobile_mode() && self.theme.style != crate::theme::UiStyle::Deck {
                     let next =
                         if self.layout == Layout::List { Layout::Tiles } else { Layout::List };
                     self.set_layout(next);
@@ -4478,7 +4492,7 @@ impl View for Home {
 
     fn scroll(&mut self, by: f64) -> Flow {
         let u = self.last_u.max(1.0);
-        let elastic = self.display.touch || self.touch;
+        let elastic = self.is_mobile_mode();
         if self.info_overlay.is_some()
             && self.versions.is_none()
             && self.edit_modal.is_none()
@@ -4523,7 +4537,7 @@ impl View for Home {
         if self.mobile_tab_strip.contains((origin.0 as f32, origin.1 as f32)) {
             self.tabs_follow = false;
             let u = self.last_u.max(1.0);
-            if self.display.touch || self.touch {
+            if self.is_mobile_mode() {
                 self.tabs_over.apply(
                     &mut self.tabs_moved,
                     self.tabs_max_scroll,

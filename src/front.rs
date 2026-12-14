@@ -68,6 +68,7 @@ impl Front {
         home.set_favorites(settings.favorites.clone());
         home.search_limit_to_tab = settings.search_limit_to_tab;
         home.is_fullscreen = settings.fullscreen;
+        home.mobile_mode = settings.mobile_mode;
         home.ports = settings.port_tunings();
         home.frontend_data = data.clone();
         home.pending_reports = crate::report::load_pending(&data).len();
@@ -319,6 +320,9 @@ impl Front {
                 self.home.is_fullscreen = self.settings.fullscreen;
                 self.fullscreen = Some(self.settings.fullscreen);
             }
+            Effect::MobileMode => {
+                self.home.mobile_mode = self.settings.mobile_mode;
+            }
             Effect::Online => self.home.set_online(self.settings.online),
             Effect::Provider => self.home.set_provider(self.settings.provider),
             Effect::Ports => {
@@ -345,6 +349,7 @@ impl Front {
                 self.home.set_online(self.settings.online);
                 self.home.set_provider(self.settings.provider);
                 self.home.is_fullscreen = self.settings.fullscreen;
+                self.home.mobile_mode = self.settings.mobile_mode;
                 self.home.ports = self.settings.port_tunings();
                 self.fullscreen = Some(self.settings.fullscreen);
                 self.trigger_core_sync();
@@ -778,6 +783,10 @@ impl View for Front {
             Hit::ToggleFullscreen => {
                 settings.fullscreen = !settings.fullscreen;
                 Effect::Fullscreen
+            }
+            Hit::ToggleMobileMode => {
+                settings.mobile_mode = !settings.mobile_mode;
+                Effect::MobileMode
             }
             Hit::CustomThemeSlot(slot) => {
                 setup.custom_theme_slot = slot;
@@ -1462,5 +1471,51 @@ mod tests {
         moved.buttons = 1;
         front.pads(&[moved]);
         assert_eq!(front.setup.as_ref().expect("setup").mobile_ctrl_tab, MobileCtrlTab::Touch);
+    }
+
+    #[test]
+    fn mobile_mode_toggle_in_appearance_enters_and_exits_mobile_layout_and_persists() {
+        let data = tempfile::tempdir().expect("data");
+        let settings = Settings::read(data.path());
+        assert!(!settings.mobile_mode);
+        let library =
+            Library::in_memory(&places::folders(&settings, data.path())).expect("library");
+        let home = Home::new(library, Vec::new(), false, None);
+        let mut front = Front::new(home, settings, data.path().to_owned(), false);
+
+        front.open_settings(Some(Category::Appearance));
+        let size = (1280, 800);
+        let mut pixels = vec![0u8; (size.0 * size.1 * 4) as usize];
+        // Immediately visible at the top of Appearance without needing to scroll.
+        front.draw(&mut pixels, size);
+        let toggle_pt = front
+            .view
+            .hits
+            .iter()
+            .rev()
+            .find(|(_, h)| *h == Hit::ToggleMobileMode)
+            .map(|(r, _)| (f64::from(r.x + r.w * 0.5), f64::from(r.y + r.h * 0.5)))
+            .expect("Mobile Mode toggle rendered in desktop Appearance");
+
+        // Toggle Mobile Mode ON.
+        front.point(toggle_pt, Point::Click);
+        assert!(front.settings.mobile_mode);
+        assert!(front.home.mobile_mode);
+        assert!(Settings::read(data.path()).mobile_mode);
+
+        // Draw in Mobile Mode and verify Mobile Mode toggle is STILL immediately reachable to turn it back OFF.
+        front.draw(&mut pixels, size);
+        let toggle_off_pt = front
+            .view
+            .hits
+            .iter()
+            .rev()
+            .find(|(_, h)| *h == Hit::ToggleMobileMode)
+            .map(|(r, _)| (f64::from(r.x + r.w * 0.5), f64::from(r.y + r.h * 0.5)))
+            .expect("Mobile Mode toggle must remain reachable in Mobile Mode");
+        front.point(toggle_off_pt, Point::Click);
+        assert!(!front.settings.mobile_mode);
+        assert!(!front.home.mobile_mode);
+        assert!(!Settings::read(data.path()).mobile_mode);
     }
 }

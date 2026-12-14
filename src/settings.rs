@@ -210,6 +210,9 @@ pub struct Settings {
     pub regions: Vec<String>,
     /// Fullscreen, on the desktop.
     pub fullscreen: bool,
+    /// Force the touch-friendly mobile/handheld UI layout (useful on smaller touch computers and
+    /// for developing/testing mobile layouts on desktop).
+    pub mobile_mode: bool,
     /// Whether manual online metadata lookups are allowed.
     pub online: bool,
     /// Active online metadata provider for manual scrapes (`regvault` or `igdb`).
@@ -243,6 +246,7 @@ impl Default for Settings {
             theme: ThemeSpec::default(),
             regions: crate::groups::USUAL_REGIONS.iter().map(|&r| r.to_owned()).collect(),
             fullscreen: false,
+            mobile_mode: false,
             online: true,
             provider: ProviderChoice::RegVault,
             sgdb_heroes: true,
@@ -351,6 +355,7 @@ impl Settings {
                         }
                     }
                     "fullscreen" => settings.fullscreen = value == "on",
+                    "mobile_mode" => settings.mobile_mode = value == "on" || value == "true",
                     "search_limit_tab" => settings.search_limit_to_tab = value == "on",
                     "favorite" if !value.is_empty() => {
                         let key = value.to_owned();
@@ -435,6 +440,7 @@ impl Settings {
         text.push_str(&format!("provider = {}\n", self.provider.name()));
         text.push_str(&format!("regions = {}\n", self.regions.join(", ")));
         text.push_str(&format!("fullscreen = {}\n", on_off(self.fullscreen)));
+        text.push_str(&format!("mobile_mode = {}\n", on_off(self.mobile_mode)));
         text.push_str(&format!("search_limit_tab = {}\n", on_off(self.search_limit_to_tab)));
         text.push_str(&format!("{ONLINE} = {}\n", on_off(self.online)));
         for fav in &self.favorites {
@@ -608,6 +614,7 @@ mod tests {
         settings.add_folder("snes", Place::Tree("content://x/tree/primary%3AGames".into()));
         settings.view = Layout::Tiles;
         settings.online = false;
+        settings.mobile_mode = true;
         settings.search_limit_to_tab = true;
         settings.favorites.push("nes:metroid".into());
         settings.move_region("japan", -3);
@@ -617,6 +624,7 @@ mod tests {
         assert_eq!(again.folders, settings.folders);
         assert_eq!(again.view, Layout::Tiles);
         assert!(!again.online);
+        assert!(again.mobile_mode);
         assert!(again.search_limit_to_tab);
         assert_eq!(again.favorites, ["nes:metroid"]);
         assert_eq!(again.regions, ["japan", "world", "usa", "europe"]);

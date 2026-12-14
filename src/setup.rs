@@ -720,6 +720,8 @@ pub enum Effect {
     SearchLimit,
     /// Persist and apply fullscreen change.
     Fullscreen,
+    /// Persist and apply mobile/touch UI mode override.
+    MobileMode,
     /// Persist and apply online lookups toggle.
     Online,
     /// Persist and apply active metadata provider change.
@@ -3538,7 +3540,13 @@ impl Setup {
             return Effect::None;
         }
 
-        let total = if self.facts.android { 5 } else { 6 };
+        let android = self.facts.android;
+        let total = if android { 5 } else { 7 };
+        let sec_mobile = if android { usize::MAX } else { 1 };
+        let sec_layout = if android { 1 } else { 2 };
+        let sec_mode = sec_layout + 1;
+        let sec_dyn = sec_layout + 2;
+        let sec_emu = sec_layout + 3;
         self.appearance_section = self.appearance_section.min(total - 1);
         match button {
             Button::Up => {
@@ -3550,25 +3558,27 @@ impl Setup {
                 Effect::None
             }
             Button::Left => {
-                if self.appearance_section == 4 && self.appearance_emu_idx > 0 {
+                if self.appearance_section == sec_emu && self.appearance_emu_idx > 0 {
                     self.appearance_emu_idx -= 1;
                 } else {
                     self.sidebar_focus = true;
                 }
                 Effect::None
             }
-            Button::Right => match self.appearance_section {
-                0 => {
+            Button::Right => {
+                let sec = self.appearance_section;
+                if sec == 0 {
                     settings.theme.style = settings.theme.style.step(1);
                     Effect::Scheme
-                }
-                1 => {
+                } else if sec == sec_mobile {
+                    settings.mobile_mode = !settings.mobile_mode;
+                    Effect::MobileMode
+                } else if sec == sec_layout {
                     let all = crate::home::Layout::ALL;
                     let cur = all.iter().position(|&l| l == settings.view).unwrap_or(0);
                     settings.view = all[(cur + 1) % all.len()];
                     Effect::View
-                }
-                2 => {
+                } else if sec == sec_mode {
                     let cur = match settings.theme.mode {
                         Some(ThemeMode::Light) => 1,
                         Some(ThemeMode::Custom) => 2,
@@ -3576,33 +3586,32 @@ impl Setup {
                     };
                     settings.theme.mode = Some(ThemeMode::ALL[(cur + 1) % 3]);
                     Effect::Scheme
-                }
-                3 => {
+                } else if sec == sec_dyn {
                     settings.theme.dynamic_emulator = !settings.theme.dynamic_emulator;
                     Effect::Scheme
-                }
-                4 => {
+                } else if sec == sec_emu {
                     let emu_total = 1 + EMULATOR_THEMES.len();
                     self.appearance_emu_idx = (self.appearance_emu_idx + 1) % emu_total;
                     Effect::None
-                }
-                _ => {
+                } else {
                     settings.fullscreen = !settings.fullscreen;
                     Effect::Fullscreen
                 }
-            },
-            Button::South => match self.appearance_section {
-                0 => {
+            }
+            Button::South => {
+                let sec = self.appearance_section;
+                if sec == 0 {
                     settings.theme.style = settings.theme.style.step(1);
                     Effect::Scheme
-                }
-                1 => {
+                } else if sec == sec_mobile {
+                    settings.mobile_mode = !settings.mobile_mode;
+                    Effect::MobileMode
+                } else if sec == sec_layout {
                     let all = crate::home::Layout::ALL;
                     let cur = all.iter().position(|&l| l == settings.view).unwrap_or(0);
                     settings.view = all[(cur + 1) % all.len()];
                     Effect::View
-                }
-                2 => {
+                } else if sec == sec_mode {
                     if settings.theme.mode == Some(ThemeMode::Custom) {
                         self.sync_custom_hsv(&settings.theme.custom);
                         self.custom_theme_open = true;
@@ -3622,12 +3631,10 @@ impl Setup {
                         }
                         Effect::Scheme
                     }
-                }
-                3 => {
+                } else if sec == sec_dyn {
                     settings.theme.dynamic_emulator = !settings.theme.dynamic_emulator;
                     Effect::Scheme
-                }
-                4 => {
+                } else if sec == sec_emu {
                     if self.appearance_emu_idx == 0 {
                         settings.theme.emulator = None;
                     } else if let Some(et) = EMULATOR_THEMES.get(self.appearance_emu_idx - 1) {
@@ -3638,12 +3645,11 @@ impl Setup {
                         }
                     }
                     Effect::Scheme
-                }
-                _ => {
+                } else {
                     settings.fullscreen = !settings.fullscreen;
                     Effect::Fullscreen
                 }
-            },
+            }
             _ => Effect::None,
         }
     }
@@ -4337,6 +4343,7 @@ impl Setup {
                 settings.theme = def.theme;
                 settings.regions = def.regions;
                 settings.fullscreen = def.fullscreen;
+                settings.mobile_mode = def.mobile_mode;
                 settings.online = def.online;
                 settings.provider = def.provider;
                 settings.core_channels.clear();
@@ -4826,12 +4833,17 @@ mod tests {
         // South on section 0 cycles Interface Style (DECK -> KART)
         assert_eq!(setup.press(Button::South, &mut settings), Effect::Scheme);
         assert_eq!(settings.theme.style, crate::theme::UiStyle::Kart);
-        // Down to section 1 (Collection View), South cycles View (Showcase -> Compact)
+        // Down to section 1 (Mobile Mode), South toggles Mobile Mode on
+        setup.press(Button::Down, &mut settings);
+        assert!(!settings.mobile_mode);
+        assert_eq!(setup.press(Button::South, &mut settings), Effect::MobileMode);
+        assert!(settings.mobile_mode);
+        // Down to section 2 (Collection View), South cycles View (Showcase -> Compact)
         setup.press(Button::Down, &mut settings);
         assert_eq!(settings.view, Layout::Showcase);
         assert_eq!(setup.press(Button::South, &mut settings), Effect::View);
         assert_eq!(settings.view, Layout::Compact);
-        // Down to section 2 (Theme Mode), South cycles Dark -> Light
+        // Down to section 3 (Theme Mode), South cycles Dark -> Light
         setup.press(Button::Down, &mut settings);
         assert_eq!(setup.press(Button::South, &mut settings), Effect::Scheme);
         assert_eq!(settings.theme.mode, Some(ThemeMode::Light));
