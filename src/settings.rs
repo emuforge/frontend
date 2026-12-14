@@ -239,7 +239,7 @@ impl Default for Settings {
         Self {
             rom_roots: Vec::new(),
             folders: Vec::new(),
-            view: Layout::List,
+            view: Layout::Showcase,
             theme: ThemeSpec::default(),
             regions: crate::groups::USUAL_REGIONS.iter().map(|&r| r.to_owned()).collect(),
             fullscreen: false,

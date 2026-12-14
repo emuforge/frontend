@@ -4828,11 +4828,11 @@ mod tests {
         // South on section 0 cycles Interface Style (DECK -> KART)
         assert_eq!(setup.press(Button::South, &mut settings), Effect::Scheme);
         assert_eq!(settings.theme.style, crate::theme::UiStyle::Kart);
-        // Down to section 1 (Collection View), South cycles View (List -> Tiles)
+        // Down to section 1 (Collection View), South cycles View (Showcase -> Compact)
         setup.press(Button::Down, &mut settings);
-        assert_eq!(settings.view, Layout::List);
+        assert_eq!(settings.view, Layout::Showcase);
         assert_eq!(setup.press(Button::South, &mut settings), Effect::View);
-        assert_eq!(settings.view, Layout::Tiles);
+        assert_eq!(settings.view, Layout::Compact);
         // Down to section 2 (Theme Mode), South cycles Dark -> Light
         setup.press(Button::Down, &mut settings);
         assert_eq!(setup.press(Button::South, &mut settings), Effect::Scheme);
@@ -4888,7 +4888,8 @@ mod tests {
     fn restore_general_and_gamepad_defaults_require_confirm_and_preserve_roms() {
         let mut settings = Settings::default();
         settings.add_rom_root(Place::Path(PathBuf::from("/roms")));
-        settings.view = Layout::Showcase;
+        settings.view = Layout::Compact;
+        settings.theme.style = crate::theme::UiStyle::Forge01;
         settings.theme.mode = Some(ThemeMode::Light);
         settings.theme.emulator = Some("nesemu".into());
         settings.theme.dynamic_emulator = true;
@@ -4901,7 +4902,8 @@ mod tests {
         setup.ask_restore_general_defaults();
         assert!(setup.confirm.is_some());
         assert_eq!(setup.answer(true, &mut settings), Effect::RestoreGeneralDefaults);
-        assert_eq!(settings.view, Layout::List);
+        assert_eq!(settings.view, Layout::Showcase);
+        assert_eq!(settings.theme.style, crate::theme::UiStyle::Deck);
         assert_eq!(settings.theme.mode, None);
         assert_eq!(settings.theme.emulator, None);
         assert!(!settings.theme.dynamic_emulator);

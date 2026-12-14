@@ -45,6 +45,7 @@ pub mod saves_view;
 pub mod settings;
 pub mod setup;
 pub mod setup_view;
+pub mod style;
 pub mod theme;
 pub mod titles;
 

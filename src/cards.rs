@@ -9,17 +9,19 @@ use crate::theme::Theme;
 
 /// **Draws a picture on a card**, as large as fits, in the middle, on the panel's colour.
 pub fn picture(canvas: &mut Canvas<'_>, card: Rect, image: &Image, theme: &Theme, u: f32) {
-    canvas.rounded(card, theme.cards.radius * u, theme.colours.raised);
+    let r = theme.cards.radius * u;
+    canvas.rounded(card, r, theme.colours.raised);
     let shape = image.shape();
     let (mut w, mut h) = (card.w, card.w / shape);
     if h > card.h {
         (w, h) = (card.h * shape, card.h);
     }
     let place = Rect::new(card.x + (card.w - w) / 2.0, card.y + (card.h - h) / 2.0, w, h);
-    canvas.image(place, image, 1.0);
+    let img_r = (r - 2.0 * u).max(2.0 * u);
+    canvas.image_rounded(place, img_r, image, 1.0, false);
 }
 
-/// **Draws how far a game gets in our core**, as a label at the bottom left of its card.
+/// **Draws how far a game gets in our core**, styled to match the active [`crate::theme::UiStyle`].
 pub fn stage(
     canvas: &mut Canvas<'_>,
     text: &mut Text,
@@ -28,15 +30,7 @@ pub fn stage(
     theme: &Theme,
     u: f32,
 ) {
-    let kind = theme.cards.label;
-    let words = stage.words();
-    let size = kind.size * u;
-    let w = text.width(words, size, kind.face) + 14.0 * u;
-    let h = size * 1.7;
-    let place = Rect::new(card.x + 6.0 * u, card.y + card.h - h - 6.0 * u, w, h);
-    canvas.rounded(place, h / 2.0, theme.colours.stages[stage.at()]);
-    let at = (place.x + 7.0 * u, place.y + h / 2.0 + size * 0.36);
-    text.draw(canvas, at, words, size, kind.face, theme.colours.on_accent);
+    crate::style::draw_stage_badge(canvas, text, card, stage, theme, u);
 }
 
 /// An address without its scheme, as it is shown.

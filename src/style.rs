@@ -1,0 +1,662 @@
+//! **Multi-shell visual craft**: renders shared UI surfaces, hybrid ambient Hero backdrops,
+//! Hero + transparent Logo headers, compatibility indicators, focus rings, and signature no-art
+//! game cards across all four switchable [`UiStyle`] shells (`DECK`, `KART`, `FOLIO`, `FORGE-01`).
+
+use crate::draw::{Canvas, Face, Image, Rect, Rgba, Text};
+use crate::meta::Stage;
+use crate::theme::{Theme, UiStyle};
+
+/// Returns `true` when `bg` is a daylight/light surface (used to adapt glass and scrim opacity).
+#[must_use]
+pub fn is_light(bg: Rgba) -> bool {
+    let luma = 0.2126 * f32::from(bg.0) + 0.7152 * f32::from(bg.1) + 0.0722 * f32::from(bg.2);
+    luma > 132.0
+}
+
+/// Draws the full-window canvas background for the active [`UiStyle`], optionally washed with the
+/// highlighted game's cached blurred Hero/cover art when `theme.ambient_hero` is enabled.
+pub fn draw_backdrop(
+    canvas: &mut Canvas<'_>,
+    area: Rect,
+    theme: &Theme,
+    u: f32,
+    focused_blur: Option<&Image>,
+    system_col: Rgba,
+) {
+    let c = &theme.colours;
+    let light = is_light(c.background);
+    canvas.clear(c.background);
+
+    // 1. Optional hybrid ambient Hero / cover wash derived from the currently highlighted game.
+    if theme.ambient_hero
+        && let Some(blur) = focused_blur
+    {
+        match theme.style {
+            UiStyle::Deck => {
+                let wash = Rect::new(area.x, area.y, area.w, (area.h * 0.78).max(260.0 * u));
+                canvas.image_cover(wash, blur, if light { 0.22 } else { 0.44 });
+                canvas.fade_v(wash, c.background, false);
+                canvas.fill_grad_v(
+                    wash,
+                    c.background.alpha(if light { 110 } else { 85 }),
+                    c.background.alpha(248),
+                );
+            }
+            UiStyle::Kart => {
+                let wash = Rect::new(area.x, area.y, area.w, (area.h * 0.46).max(200.0 * u));
+                canvas.image_cover(wash, blur, if light { 0.14 } else { 0.24 });
+                canvas.fade_v(wash, c.background, false);
+                canvas.fill_grad_v(
+                    wash,
+                    c.background.alpha(if light { 150 } else { 135 }),
+                    c.background,
+                );
+            }
+            UiStyle::Folio => {
+                let wash = Rect::new(area.x, area.y, area.w, (area.h * 0.56).max(220.0 * u));
+                canvas.image_cover(wash, blur, if light { 0.12 } else { 0.24 });
+                canvas.fade_v(wash, c.background, false);
+                canvas.fill_grad_v(
+                    wash,
+                    c.background.alpha(if light { 165 } else { 130 }),
+                    c.background,
+                );
+            }
+            UiStyle::Forge01 => {
+                let wash = Rect::new(area.x, area.y, area.w, (area.h * 0.50).max(200.0 * u));
+                canvas.image_cover(wash, blur, if light { 0.12 } else { 0.20 });
+                canvas.fade_v(wash, c.background, false);
+                canvas.fill_grad_v(
+                    wash,
+                    c.background.alpha(if light { 170 } else { 150 }),
+                    c.background,
+                );
+            }
+        }
+    }
+
+    // 2. Signature per-style atmospheric lighting & surface texture (present even with no art!).
+    match theme.style {
+        UiStyle::Deck => {
+            let glow_r = area.w.max(area.h) * 0.52;
+            canvas.radial_glow(
+                (area.x + area.w * 0.22, area.y + area.h * 0.12),
+                glow_r,
+                system_col.alpha(if light { 26 } else { 42 }),
+            );
+            canvas.radial_glow(
+                (area.x + area.w * 0.85, area.y + area.h * 0.25),
+                glow_r * 0.72,
+                c.accent.alpha(if light { 20 } else { 28 }),
+            );
+        }
+        UiStyle::Kart => {
+            // Precision Japanese AV hardware top LED strip & subtle top-shelf sheen.
+            canvas.fill_grad_v(
+                Rect::new(area.x, area.y, area.w, 120.0 * u),
+                system_col.alpha(if light { 14 } else { 20 }),
+                system_col.alpha(0),
+            );
+            canvas.fill(Rect::new(area.x, area.y, area.w, (2.0 * u).max(2.0)), c.accent);
+        }
+        UiStyle::Folio => {
+            // Quiet museum gallery spotlight glow.
+            let glow_r = area.w.max(area.h) * 0.48;
+            canvas.radial_glow(
+                (area.x + area.w * 0.70, area.y + area.h * 0.14),
+                glow_r,
+                c.accent.alpha(if light { 18 } else { 22 }),
+            );
+        }
+        UiStyle::Forge01 => {
+            // Architectural technical dot-matrix surface + top voltage accent strip.
+            canvas.dot_grid(
+                area,
+                (18.0 * u).max(12.0),
+                if light { Rgba(20, 22, 28, 22) } else { Rgba(255, 255, 255, 18) },
+            );
+            canvas.fill(Rect::new(area.x, area.y, area.w, (2.0 * u).max(2.0)), c.accent);
+        }
+    }
+}
+
+/// Draws a style-tailored panel or card surface.
+pub fn draw_surface(
+    canvas: &mut Canvas<'_>,
+    rect: Rect,
+    theme: &Theme,
+    u: f32,
+    fill: Rgba,
+    elevated: bool,
+) {
+    let c = &theme.colours;
+    let light = is_light(c.background);
+    match theme.style {
+        UiStyle::Deck => {
+            let r = theme.sizes.panel_radius * u;
+            if elevated {
+                canvas.shadow(
+                    rect,
+                    r,
+                    10.0 * u,
+                    5.0 * u,
+                    if light { Rgba(15, 23, 42, 30) } else { Rgba(0, 0, 0, 95) },
+                );
+            }
+            canvas.rounded(rect, r, fill);
+            canvas.outline(
+                rect,
+                r,
+                1.0 * u,
+                if light { c.high } else { Rgba(255, 255, 255, 22) },
+            );
+        }
+        UiStyle::Kart => {
+            let r = theme.sizes.panel_radius * u;
+            canvas.rounded(rect, r, fill);
+            canvas.outline(rect, r, 1.0, c.high);
+            if elevated {
+                // Crisp top milled highlight edge.
+                canvas.hairline_h(
+                    rect.x + r,
+                    rect.y + 1.0,
+                    (rect.w - r * 2.0).max(0.0),
+                    if light { Rgba(255, 255, 255, 170) } else { Rgba(255, 255, 255, 28) },
+                );
+            }
+        }
+        UiStyle::Folio => {
+            let r = theme.sizes.panel_radius * u;
+            if elevated {
+                canvas.shadow(
+                    rect,
+                    r,
+                    8.0 * u,
+                    4.0 * u,
+                    if light { Rgba(25, 24, 22, 22) } else { Rgba(0, 0, 0, 75) },
+                );
+            }
+            canvas.rounded(rect, r, fill);
+            canvas.outline(
+                rect,
+                r,
+                1.0,
+                if light { Rgba(25, 24, 22, 26) } else { Rgba(255, 255, 255, 20) },
+            );
+        }
+        UiStyle::Forge01 => {
+            let cut = (6.0 * u).min(rect.h * 0.25);
+            canvas.chamfered(rect, cut, fill);
+            canvas.chamfered_outline(rect, cut, 1.0, c.high);
+        }
+    }
+}
+
+/// Draws an unmistakable style-tailored focus indicator around `rect`.
+pub fn draw_focus_ring(
+    canvas: &mut Canvas<'_>,
+    rect: Rect,
+    radius: f32,
+    accent: Rgba,
+    theme: &Theme,
+    u: f32,
+) {
+    match theme.style {
+        UiStyle::Deck => {
+            canvas.glow_outline(rect, radius, (2.6 * u).max(2.0), accent);
+        }
+        UiStyle::Kart => {
+            canvas.outline(rect, radius, (2.0 * u).max(1.5), accent);
+            // Crisp hardware LED indicator pip at top-left edge.
+            let pip = Rect::new(rect.x + 8.0 * u, rect.y + 1.0, (20.0 * u).min(rect.w * 0.3), 3.0 * u);
+            canvas.rounded(pip, 1.5 * u, accent);
+        }
+        UiStyle::Folio => {
+            canvas.outline(rect, radius, (1.8 * u).max(1.5), accent);
+        }
+        UiStyle::Forge01 => {
+            let cut = (6.0 * u).min(rect.h * 0.25);
+            canvas.chamfered_outline(rect, cut, (2.0 * u).max(1.5), accent);
+            // Tactical corner viewfinder ticks.
+            let t = (10.0 * u).min(rect.w * 0.18).min(rect.h * 0.18);
+            let w = (2.0 * u).max(1.5);
+            canvas.fill(Rect::new(rect.x + cut, rect.y, t, w), accent);
+            canvas.fill(Rect::new(rect.x + rect.w - cut - t, rect.y + rect.h - w, t, w), accent);
+        }
+    }
+}
+
+/// Draws a style-tailored interactive button with optional icon, primary fill, and focus halo.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_button(
+    canvas: &mut Canvas<'_>,
+    text: &mut Text,
+    rect: Rect,
+    icon: Option<&str>,
+    label: &str,
+    primary: bool,
+    focused: bool,
+    theme: &Theme,
+    u: f32,
+) {
+    let c = &theme.colours;
+    let lit = primary || focused;
+    let fill = if lit { c.accent } else { c.raised };
+    let fg = if lit { c.on_accent } else { c.text };
+    let r = match theme.style {
+        UiStyle::Deck => (rect.h * 0.36).min(12.0 * u),
+        UiStyle::Kart => 6.0 * u,
+        UiStyle::Folio => 7.0 * u,
+        UiStyle::Forge01 => 3.0 * u,
+    };
+    if theme.style == UiStyle::Forge01 {
+        let cut = (5.0 * u).min(rect.h * 0.28);
+        canvas.chamfered(rect, cut, fill);
+        canvas.chamfered_outline(
+            rect,
+            cut,
+            if focused { 2.0 * u } else { 1.0 },
+            if focused { c.text } else if primary { c.accent } else { c.high },
+        );
+    } else {
+        if primary && theme.style == UiStyle::Deck {
+            canvas.shadow(rect, r, 6.0 * u, 3.0 * u, c.accent.alpha(65));
+        }
+        canvas.rounded(rect, r, fill);
+        if focused {
+            draw_focus_ring(canvas, rect, r, if primary { c.text } else { c.accent }, theme, u);
+        } else if !primary {
+            canvas.outline(rect, r, 1.0, c.high);
+        }
+    }
+    let font_size = (rect.h * 0.41).clamp(12.0 * u, 15.0 * u);
+    let label_face = match theme.style {
+        UiStyle::Forge01 => Face::MonoBold,
+        _ => Face::Bold,
+    };
+    let by = rect.y + rect.h * 0.5 + font_size * 0.34;
+    if let Some(ic) = icon {
+        let ic_size = font_size * 1.06;
+        let iw = text.width(ic, ic_size, Face::Icons);
+        let lw = text.width(label, font_size, label_face);
+        let gap = 6.0 * u;
+        let start_x = rect.x + (rect.w - (iw + gap + lw)).max(8.0 * u) * 0.5;
+        let fit_w = (rect.x + rect.w - (start_x + iw + gap) - 6.0 * u).max(16.0 * u);
+        let fit_lbl = text.fit(label, font_size, label_face, fit_w);
+        text.draw(canvas, (start_x, by), ic, ic_size, Face::Icons, fg);
+        text.draw(canvas, (start_x + iw + gap, by), &fit_lbl, font_size, label_face, fg);
+    } else {
+        let fit_lbl = text.fit(label, font_size, label_face, (rect.w - 14.0 * u).max(12.0));
+        text.draw_centred(canvas, (rect.x + rect.w * 0.5, by), &fit_lbl, font_size, label_face, fg);
+    }
+}
+
+/// Draws the compatibility stage indicator in the active [`UiStyle`]'s language at the bottom-left
+/// of `card` (or at `(x, y)` inside details/metadata strips).
+pub fn draw_stage_badge(
+    canvas: &mut Canvas<'_>,
+    text: &mut Text,
+    card: Rect,
+    stage: Stage,
+    theme: &Theme,
+    u: f32,
+) {
+    let c = &theme.colours;
+    let col = c.stages[stage.at()];
+    let words = stage.words();
+    let pad = 7.0 * u;
+
+    match theme.style {
+        UiStyle::Deck => {
+            let sz = 11.5 * u;
+            let w = text.width(words, sz, Face::Bold) + 22.0 * u;
+            let h = 21.0 * u;
+            let r = Rect::new(card.x + pad, card.y + card.h - h - pad, w.min(card.w - pad * 2.0), h);
+            canvas.rounded(r, h * 0.5, Rgba(8, 12, 22, 210));
+            canvas.outline(r, h * 0.5, 1.0, col.alpha(200));
+            canvas.circle((r.x + 9.0 * u, r.y + r.h * 0.5), 3.5 * u, col);
+            let fit = text.fit(words, sz, Face::Bold, (r.w - 18.0 * u).max(8.0));
+            text.draw(canvas, (r.x + 16.0 * u, r.y + r.h * 0.5 + sz * 0.36), &fit, sz, Face::Bold, Rgba::hex(0xf8fafc));
+        }
+        UiStyle::Kart => {
+            let sz = 10.5 * u;
+            let upper = words.to_ascii_uppercase();
+            let w = text.width(&upper, sz, Face::MonoBold) + 18.0 * u;
+            let h = 19.0 * u;
+            let r = Rect::new(card.x + pad, card.y + card.h - h - pad, w.min(card.w - pad * 2.0), h);
+            canvas.rounded(r, 3.0 * u, Rgba(12, 13, 16, 225));
+            canvas.fill(Rect::new(r.x, r.y, 3.0 * u, r.h), col);
+            canvas.outline(r, 3.0 * u, 1.0, Rgba(255, 255, 255, 36));
+            let fit = text.fit(&upper, sz, Face::MonoBold, (r.w - 12.0 * u).max(8.0));
+            text.draw(canvas, (r.x + 8.0 * u, r.y + r.h * 0.5 + sz * 0.36), &fit, sz, Face::MonoBold, Rgba::hex(0xf0f2f5));
+        }
+        UiStyle::Folio => {
+            let sz = 10.5 * u;
+            let upper = words.to_ascii_uppercase();
+            let w = text.width(&upper, sz, Face::Bold) + 16.0 * u;
+            let h = 19.0 * u;
+            let r = Rect::new(card.x + pad, card.y + card.h - h - pad, w.min(card.w - pad * 2.0), h);
+            canvas.rounded(r, 4.0 * u, Rgba(14, 15, 18, 205));
+            canvas.outline(r, 4.0 * u, 1.0, col.alpha(180));
+            let fit = text.fit(&upper, sz, Face::Bold, (r.w - 10.0 * u).max(8.0));
+            text.draw_centred(canvas, (r.x + r.w * 0.5, r.y + r.h * 0.5 + sz * 0.36), &fit, sz, Face::Bold, col.lighten(0.35));
+        }
+        UiStyle::Forge01 => {
+            // Signature 5-segment discrete hardware LED compatibility meter!
+            let leds = (stage.at() + 1).min(5);
+            let sz = 10.0 * u;
+            let bar_w = 38.0 * u;
+            let upper = words.to_ascii_uppercase();
+            let tw = text.width(&upper, sz, Face::MonoBold);
+            let w = (bar_w + tw + 18.0 * u).min(card.w - pad * 2.0);
+            let h = 20.0 * u;
+            let r = Rect::new(card.x + pad, card.y + card.h - h - pad, w, h);
+            canvas.chamfered(r, 3.0 * u, Rgba(10, 12, 16, 232));
+            canvas.chamfered_outline(r, 3.0 * u, 1.0, col.alpha(180));
+            canvas.led_bar(
+                Rect::new(r.x + 6.0 * u, r.y + (r.h - 6.0 * u) * 0.5, bar_w, 6.0 * u),
+                leds,
+                5,
+                col,
+                Rgba(255, 255, 255, 34),
+                2.0 * u,
+            );
+            let tx = r.x + 10.0 * u + bar_w;
+            let rem = (r.x + r.w - tx - 5.0 * u).max(0.0);
+            if rem > 16.0 * u {
+                let fit = text.fit(&upper, sz, Face::MonoBold, rem);
+                text.draw(canvas, (tx, r.y + r.h * 0.5 + sz * 0.36), &fit, sz, Face::MonoBold, Rgba::hex(0xf4f6fa));
+            }
+        }
+    }
+}
+
+/// Draws a signature **No-Art Fallback Card** tailored to the active [`UiStyle`] so offline or
+/// unscraped libraries look intentionally crafted rather than empty placeholders.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_no_art_card(
+    canvas: &mut Canvas<'_>,
+    text: &mut Text,
+    card: Rect,
+    title: &str,
+    sys_label: &str,
+    sys_code: &str,
+    year: Option<u16>,
+    sys_logo: Option<&Image>,
+    sys_col: Rgba,
+    theme: &Theme,
+    u: f32,
+    big: bool,
+) {
+    let c = &theme.colours;
+    let light = is_light(c.background);
+    let r = theme.cards.radius * u;
+
+    match theme.style {
+        UiStyle::Deck => {
+            // Vibrant console-colored Hero Poster card with soft top-to-bottom gradient & bold type.
+            let top = if light { sys_col.lighten(0.25) } else { sys_col.darken(0.32) };
+            let bot = if light { c.panel } else { c.background.lerp(sys_col, 0.14) };
+            canvas.rounded(card, r, bot);
+            canvas.clip(card);
+            canvas.fill_grad_v(card, top.alpha(220), bot);
+            canvas.radial_glow(
+                (card.x + card.w * 0.85, card.y + card.h * 0.18),
+                card.w.max(card.h) * 0.72,
+                sys_col.alpha(80),
+            );
+            // Diagonal console accent bar at top
+            canvas.fill(Rect::new(card.x, card.y, card.w, (5.0 * u).max(3.0)), sys_col);
+
+            let badge = format!("{sys_code}{}", year.map(|y| format!("  {y}")).unwrap_or_default());
+            let bsz = (if big { 12.0 } else { 10.5 }) * u;
+            text.draw(canvas, (card.x + 12.0 * u, card.y + 22.0 * u), &badge, bsz, Face::MonoBold, Rgba::hex(0xffffff).alpha(200));
+
+            let tsz = (if big { 26.0 } else { 16.5 }) * u;
+            let lines = text.wrap(title, tsz, Face::Bold, (card.w - 24.0 * u).max(40.0), if big { 3 } else { 4 });
+            let lh = tsz * 1.2;
+            let mut ty = card.y + card.h * 0.48 - (lines.len() as f32 * lh) * 0.5 + tsz * 0.85;
+            let ink = if light { c.text } else { Rgba::hex(0xffffff) };
+            for line in lines {
+                text.draw_centred(canvas, (card.x + card.w * 0.5, ty), &line, tsz, Face::Bold, ink);
+                ty += lh;
+            }
+            if let Some(logo) = sys_logo {
+                let sz = (if big { 36.0 } else { 24.0 }) * u;
+                canvas.image(
+                    Rect::new(card.x + card.w - sz - 10.0 * u, card.y + card.h - sz - 10.0 * u, sz, sz),
+                    logo,
+                    0.85,
+                );
+            }
+            canvas.unclip();
+            canvas.outline(card, r, 1.0, sys_col.alpha(120));
+        }
+        UiStyle::Kart => {
+            // Physical Japanese cartridge / cassette shell with embossed top grip ridges & spec label.
+            let shell = if light { c.raised } else { c.panel.lighten(0.05) };
+            canvas.rounded(card, r, shell);
+            canvas.outline(card, r, 1.0, c.high);
+            // Top cartridge grip grooves
+            let groove_y = card.y + 7.0 * u;
+            let groove_col = if light { Rgba(0, 0, 0, 28) } else { Rgba(255, 255, 255, 22) };
+            for i in 0..3 {
+                canvas.fill(
+                    Rect::new(card.x + 12.0 * u, groove_y + i as f32 * 4.0 * u, (card.w - 24.0 * u).max(12.0), 1.5),
+                    groove_col,
+                );
+            }
+            // Recessed physical sticker label
+            let sticker = Rect::new(
+                card.x + 10.0 * u,
+                card.y + 22.0 * u,
+                (card.w - 20.0 * u).max(20.0),
+                (card.h - 32.0 * u).max(24.0),
+            );
+            canvas.rounded(sticker, 4.0 * u, c.background);
+            canvas.fill(Rect::new(sticker.x, sticker.y, sticker.w, (4.0 * u).max(3.0)), sys_col);
+            canvas.outline(sticker, 4.0 * u, 1.0, c.high);
+
+            let spec = format!(
+                "{sys_code} // {}",
+                year.map(|y| y.to_string()).unwrap_or_else(|| sys_label.to_ascii_uppercase())
+            );
+            let ssz = (if big { 11.5 } else { 9.5 }) * u;
+            let spec_fit = text.fit(&spec, ssz, Face::MonoBold, (sticker.w - 16.0 * u).max(16.0));
+            text.draw(canvas, (sticker.x + 8.0 * u, sticker.y + 19.0 * u), &spec_fit, ssz, Face::MonoBold, c.dim);
+
+            let tsz = (if big { 24.0 } else { 15.0 }) * u;
+            let lines = text.wrap(title, tsz, Face::Bold, (sticker.w - 16.0 * u).max(24.0), if big { 3 } else { 4 });
+            let lh = tsz * 1.22;
+            let mut ty = sticker.y + sticker.h * 0.52 - (lines.len() as f32 * lh) * 0.5 + tsz * 0.85;
+            for line in lines {
+                text.draw(canvas, (sticker.x + 8.0 * u, ty), &line, tsz, Face::Bold, c.text);
+                ty += lh;
+            }
+            if let Some(logo) = sys_logo {
+                let sz = (if big { 28.0 } else { 20.0 }) * u;
+                canvas.image(
+                    Rect::new(sticker.x + sticker.w - sz - 8.0 * u, sticker.y + sticker.h - sz - 8.0 * u, sz, sz),
+                    logo,
+                    0.9,
+                );
+            }
+        }
+        UiStyle::Folio => {
+            // Swiss-typographic Criterion / Penguin Classics archival sleeve.
+            let sleeve_bg = if light { Rgba::hex(0xfdfcf9) } else { Rgba::hex(0x14151a) };
+            canvas.rounded(card, r, sleeve_bg);
+            canvas.outline(card, r, 1.0, if light { Rgba(25, 24, 22, 34) } else { Rgba(255, 255, 255, 26) });
+            let inner = card.inset(9.0 * u);
+            canvas.outline(inner, 3.0 * u, 1.0, sys_col.alpha(if light { 120 } else { 95 }));
+
+            // Top archival catalog header + hairline rule
+            let head = format!(
+                "{}  ·  {}",
+                sys_label.to_ascii_uppercase(),
+                year.map(|y| y.to_string()).unwrap_or_else(|| "ARCHIVE".into())
+            );
+            let hsz = (if big { 11.0 } else { 9.5 }) * u;
+            let hfit = text.fit(&head, hsz, Face::Bold, (inner.w - 16.0 * u).max(16.0));
+            text.draw_centred(canvas, (inner.x + inner.w * 0.5, inner.y + 18.0 * u), &hfit, hsz, Face::Bold, sys_col);
+            canvas.hairline_h(inner.x + 12.0 * u, inner.y + 25.0 * u, (inner.w - 24.0 * u).max(0.0), c.high);
+
+            // Bold Noto Serif display title centered in breathing room
+            let tsz = (if big { 27.0 } else { 16.0 }) * u;
+            let lines = text.wrap(title, tsz, Face::SerifBold, (inner.w - 20.0 * u).max(24.0), if big { 3 } else { 4 });
+            let lh = tsz * 1.24;
+            let mut ty = inner.y + inner.h * 0.54 - (lines.len() as f32 * lh) * 0.5 + tsz * 0.85;
+            for line in lines {
+                text.draw_centred(canvas, (inner.x + inner.w * 0.5, ty), &line, tsz, Face::SerifBold, c.text);
+                ty += lh;
+            }
+            if let Some(logo) = sys_logo {
+                let sz = (if big { 26.0 } else { 18.0 }) * u;
+                canvas.image(
+                    Rect::new(inner.x + inner.w * 0.5 - sz * 0.5, inner.y + inner.h - sz - 8.0 * u, sz, sz),
+                    logo,
+                    0.85,
+                );
+            }
+        }
+        UiStyle::Forge01 => {
+            // Engineered ROM PCB Blueprint card with chamfered corners, dot-grid & gold edge pins!
+            let cut = (6.0 * u).min(card.h * 0.2);
+            let pcb_bg = if light { Rgba::hex(0xf4f2ea) } else { Rgba::hex(0x11141a) };
+            canvas.chamfered(card, cut, pcb_bg);
+            canvas.clip(card);
+            canvas.dot_grid(card, (10.0 * u).max(8.0), sys_col.alpha(if light { 26 } else { 32 }));
+
+            // Top bus header bar
+            let hdr_h = (if big { 24.0 } else { 18.0 }) * u;
+            canvas.fill(Rect::new(card.x, card.y, card.w, hdr_h), sys_col.alpha(if light { 35 } else { 52 }));
+            let hsz = (if big { 11.0 } else { 9.5 }) * u;
+            let bus = format!(
+                "ROM // {sys_code}{}",
+                year.map(|y| format!(" // {y}")).unwrap_or_default()
+            );
+            let bfit = text.fit(&bus, hsz, Face::MonoBold, (card.w - 18.0 * u).max(16.0));
+            text.draw(canvas, (card.x + 10.0 * u, card.y + hdr_h * 0.72), &bfit, hsz, Face::MonoBold, sys_col);
+
+            let tsz = (if big { 24.0 } else { 14.5 }) * u;
+            let lines = text.wrap(title, tsz, Face::MonoBold, (card.w - 20.0 * u).max(24.0), if big { 3 } else { 4 });
+            let lh = tsz * 1.24;
+            let mut ty = card.y + card.h * 0.50 - (lines.len() as f32 * lh) * 0.5 + tsz * 0.85;
+            for line in lines {
+                text.draw(canvas, (card.x + 10.0 * u, ty), &line, tsz, Face::MonoBold, c.text);
+                ty += lh;
+            }
+
+            // Gold PCB edge-connector pins along the bottom edge
+            let pin_h = (if big { 10.0 } else { 7.0 }) * u;
+            let pin_w = (if big { 5.0 } else { 4.0 }) * u;
+            let pin_gap = (if big { 4.0 } else { 3.0 }) * u;
+            let pin_y = card.y + card.h - pin_h - 4.0 * u;
+            let gold = Rgba::hex(0xe5a93c).alpha(190);
+            let mut px = card.x + 10.0 * u;
+            let max_px = card.x + card.w - 10.0 * u - pin_w;
+            while px <= max_px {
+                canvas.fill(Rect::new(px, pin_y, pin_w, pin_h), gold);
+                px += pin_w + pin_gap;
+            }
+            canvas.unclip();
+            canvas.chamfered_outline(card, cut, 1.0, sys_col.alpha(160));
+        }
+    }
+}
+
+/// Draws a unified **Hero Artwork Header** (used in both Hero Showcase and Details panels):
+///
+/// 1. When a SteamGridDB **Hero** banner exists: full-bleed aspect-fill banner + smooth bottom
+///    gradient scrim + composited transparent **Title Logo** (when available).
+/// 2. When no Hero exists but **Box Art** exists: blurred ambient fill behind sharp framed cover.
+/// 3. When no art exists at all: renders the active style's signature [`draw_no_art_card`].
+///
+/// Returns `true` when a transparent Title Logo was already rendered inside the Hero header (so
+/// callers can avoid duplicating the plain text title right beneath it if desired).
+#[allow(clippy::too_many_arguments)]
+pub fn draw_hero_header(
+    canvas: &mut Canvas<'_>,
+    text: &mut Text,
+    rect: Rect,
+    hero: Option<&Image>,
+    logo: Option<&Image>,
+    box_art: Option<&Image>,
+    blur: Option<&Image>,
+    title: &str,
+    sys_label: &str,
+    sys_code: &str,
+    year: Option<u16>,
+    sys_logo: Option<&Image>,
+    sys_col: Rgba,
+    stage: Option<Stage>,
+    theme: &Theme,
+    u: f32,
+) -> bool {
+    let c = &theme.colours;
+    let r = theme.cards.radius * u;
+    let mut drew_logo = false;
+
+    if let Some(hero_img) = hero {
+        // Tier 1: Full-bleed widescreen SteamGridDB Hero + smooth scrim + transparent Logo!
+        canvas.image_rounded(rect, r, hero_img, 1.0, true);
+        let scrim = Rect::new(rect.x, rect.y + rect.h * 0.36, rect.w, rect.h * 0.64);
+        canvas.fade_v(scrim, Rgba(8, 10, 16, 225), false);
+        if let Some(logo_img) = logo {
+            let max_w = (rect.w * 0.56).min(360.0 * u);
+            let max_h = (rect.h * 0.46).min(120.0 * u);
+            let logo_box = Rect::new(
+                rect.x + 18.0 * u,
+                rect.y + rect.h - max_h - 16.0 * u,
+                max_w,
+                max_h,
+            );
+            canvas.image_contain(logo_box, logo_img, 1.0);
+            drew_logo = true;
+        }
+        if theme.style == UiStyle::Forge01 {
+            canvas.chamfered_outline(rect, (6.0 * u).min(rect.h * 0.2), 1.0, sys_col.alpha(160));
+        } else {
+            canvas.outline(rect, r, 1.0, Rgba(255, 255, 255, 34));
+        }
+    } else if let Some(cover) = box_art {
+        // Tier 2: Ambient blurred cover wash + crisp inset box art with soft drop shadow.
+        canvas.rounded(rect, r, c.raised);
+        if let Some(b) = blur {
+            canvas.image_rounded(rect, r, b, 0.55, true);
+            canvas.fade_v(rect, c.background.alpha(145), false);
+        } else {
+            canvas.fill_grad_v(rect, sys_col.alpha(42), c.panel.alpha(220));
+        }
+        let inset = rect.inset(10.0 * u);
+        let shape = cover.shape().max(0.1);
+        let (mut w, mut h) = (inset.w, inset.w / shape);
+        if h > inset.h {
+            (w, h) = (inset.h * shape, inset.h);
+        }
+        let place = Rect::new(inset.x + (inset.w - w) * 0.5, inset.y + (inset.h - h) * 0.5, w, h);
+        canvas.shadow(place, 6.0 * u, 8.0 * u, 4.0 * u, Rgba(0, 0, 0, 120));
+        canvas.image_rounded(place, 6.0 * u, cover, 1.0, false);
+        if let Some(logo_img) = logo {
+            let lw = (rect.w * 0.34).min(180.0 * u);
+            let lh = (rect.h * 0.32).min(72.0 * u);
+            canvas.image_contain(
+                Rect::new(rect.x + rect.w - lw - 12.0 * u, rect.y + rect.h - lh - 10.0 * u, lw, lh),
+                logo_img,
+                1.0,
+            );
+            drew_logo = true;
+        }
+        canvas.outline(rect, r, 1.0, c.high);
+    } else {
+        // Tier 3: Signature style-crafted No-Art Card.
+        draw_no_art_card(
+            canvas, text, rect, title, sys_label, sys_code, year, sys_logo, sys_col, theme, u, true,
+        );
+    }
+
+    if let Some(st) = stage {
+        draw_stage_badge(canvas, text, rect, st, theme, u);
+    }
+    drew_logo
+}

@@ -3891,19 +3891,39 @@ fn draw_full(
     let gap = s.gap * u;
 
     // Lighter backdrop on Video settings so the player can preview scaling/shader changes live.
-    let shade = if shown.see_through { c.shade.alpha(110) } else { c.shade };
+    let shade = if shown.see_through { c.shade.alpha(90) } else { c.shade };
     canvas.clear_rgba(shade);
 
-    let wide = if shown.page.has_slots() || shown.page == Page::Controls {
+    let is_wide_page = shown.page.has_slots() || shown.page == Page::Controls;
+    let wide = if is_wide_page {
         theme.places.column.max(880.0)
     } else {
-        theme.places.menu.max(580.0)
+        match theme.style {
+            crate::theme::UiStyle::Deck => 500.0,
+            crate::theme::UiStyle::Kart => 520.0,
+            crate::theme::UiStyle::Folio => 600.0,
+            crate::theme::UiStyle::Forge01 => 620.0,
+        }
     };
     let width = (wide * u).min(size.0 - 2.0 * gap);
-    let panel = Rect::new((size.0 - width) / 2.0, gap, width, size.1 - 2.0 * gap);
-    let panel_bg = if shown.see_through { c.panel.alpha(228) } else { c.panel };
-    canvas.rounded(panel, s.panel_radius * u, panel_bg);
-    canvas.outline(panel, s.panel_radius * u, 1.0 * u, c.high);
+    let panel = match theme.style {
+        // DECK & KART dock the main pause menu as a sleek right-hand Quick Access Blade so
+        // the paused game stays vividly visible on the left!
+        crate::theme::UiStyle::Deck | crate::theme::UiStyle::Kart if !is_wide_page => {
+            Rect::new((size.0 - width - gap).max(gap), gap, width, size.1 - 2.0 * gap)
+        }
+        _ => Rect::new((size.0 - width) / 2.0, gap, width, size.1 - 2.0 * gap),
+    };
+    let panel_bg = if shown.see_through { c.panel.alpha(224) } else { c.panel };
+    crate::style::draw_surface(canvas, panel, theme, u, panel_bg, true);
+    if theme.style == crate::theme::UiStyle::Forge01 {
+        canvas.clip(panel);
+        canvas.dot_grid(panel, (16.0 * u).max(12.0), Rgba(255, 255, 255, 14));
+        canvas.unclip();
+        canvas.fill(Rect::new(panel.x + 6.0 * u, panel.y, (panel.w - 12.0 * u).max(0.0), 2.5 * u), c.accent);
+    } else if theme.style == crate::theme::UiStyle::Kart {
+        canvas.fill(Rect::new(panel.x + 8.0 * u, panel.y, (panel.w - 16.0 * u).max(0.0), 2.5 * u), c.accent);
+    }
     let inner = panel.inset(gap);
 
     // Header: optional Back pill + Page Title + Game Name
