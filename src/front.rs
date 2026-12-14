@@ -227,6 +227,7 @@ impl Front {
         self.setup = Some(setup);
         self.view = SetupView::default();
         self.view.display = self.display;
+        self.view.anim.trigger(self.home.gpu_accelerated);
         self.changed = true;
     }
 
@@ -551,7 +552,11 @@ impl View for Front {
             return self.after_home(flow);
         };
         let was_sidebar = setup.sidebar_focus;
+        let prev_cat = setup.category;
         let effect = setup.press(button, &mut self.settings);
+        if setup.category != prev_cat {
+            self.view.anim.trigger(self.home.gpu_accelerated);
+        }
         if was_sidebar && !setup.sidebar_focus && setup.category == Category::Controllers {
             setup.controller_editor.mode = match self.last_input {
                 InputSource::Gamepad => ControlUiMode::Gamepad,
@@ -572,6 +577,9 @@ impl View for Front {
         let settings = &mut self.settings;
         let effect = match hit {
             Hit::Category(cat) => {
+                if setup.category != cat {
+                    self.view.anim.trigger(self.home.gpu_accelerated);
+                }
                 setup.set_category(cat, settings);
                 if cat == Category::Controllers {
                     setup.sidebar_focus = false;
@@ -914,7 +922,7 @@ impl View for Front {
                 self.changed = true;
             }
         }
-        if self.setup.is_some() && self.view.tick(now) {
+        if self.setup.is_some() && self.view.tick(now, self.home.gpu_accelerated) {
             self.changed = true;
         }
         let flow = self.home.woken();
@@ -959,11 +967,7 @@ impl View for Front {
 
     fn next(&self) -> Option<Instant> {
         let home = self.home.next();
-        let setup_anim = if self.home.gpu_accelerated {
-            self.setup.as_ref().and_then(|_| self.view.next_frame())
-        } else {
-            None
-        };
+        let setup_anim = self.setup.as_ref().and_then(|_| self.view.next_frame(self.home.gpu_accelerated));
         let caret = self.typing().then(|| crate::draw::next_caret_blink(Instant::now()));
         [home, setup_anim, caret].into_iter().flatten().min()
     }

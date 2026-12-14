@@ -260,6 +260,7 @@ pub(crate) struct Search {
 
 /// The pictures that the home screen shows.
 pub(crate) struct Logos {
+    pub(crate) icon: Option<Image>,
     pub(crate) name: Option<Image>,
     pub(crate) systems: Vec<Option<Image>>,
 }
@@ -338,6 +339,9 @@ pub struct Home {
     /// Whether hardware GPU acceleration is active for UI rendering (`false` gates complex
     /// animations and heavy full-screen effects for software / GPU-less fallback).
     pub gpu_accelerated: bool,
+    /// GPU-only UI animation state (mini-zooms, smooth carousel glides, Hero crossfades, pop-ins).
+    /// Automatically snapped to resting state with zero timer wakeups on CPU fallback.
+    pub(crate) anim: crate::anim::HomeAnim,
     /// Host display scale, safe-area insets, and primary touch mode.
     pub display: DisplayMetrics,
     /// Bounds of the mobile horizontal system-chip strip for swipe scrolling.
@@ -376,6 +380,7 @@ impl Home {
     /// The home screen of a library.
     pub fn new(library: Library, empty: Vec<String>, touch: bool, data: Option<PathBuf>) -> Self {
         let logos = Logos {
+            icon: crate::DESKTOP.icon.and_then(Image::png),
             name: Image::png(crate::NAME_LOGO),
             systems: SYSTEMS.iter().map(|s| s.icon_png().and_then(|b| Image::png(&b))).collect(),
         };
@@ -437,6 +442,7 @@ impl Home {
             core_phase: crate::cores::UpdatePhase::Idle,
             pending_reports: 0,
             gpu_accelerated: true,
+            anim: crate::anim::HomeAnim::default(),
             display: DisplayMetrics { scale: 1.0, insets: [0.0; 4], touch, dark_mode: None },
             mobile_tab_strip: Rect::new(0.0, 0.0, 0.0, 0.0),
             tabs_max_scroll: 0.0,
@@ -488,6 +494,7 @@ impl Home {
         self.top = 0.0;
         self.seen = (1, 1);
         self.select(chosen);
+        self.anim.on_view_change(self.top, self.gpu_accelerated);
     }
 
     /// Updates the theme specification and resolves the active theme (including live per-system
@@ -930,11 +937,28 @@ impl Home {
         let count = self.visible().len();
         if count == 0 {
             self.chosen = 0;
+            self.anim.scroll.snap(0.0);
             return;
         }
-        self.chosen = at.min(count - 1);
+        let old = self.chosen;
+        let next = at.min(count - 1);
+        if next != old && self.gpu_accelerated {
+            let (prev_blur, prev_hero) = self
+                .chosen_group()
+                .cloned()
+                .map(|g| {
+                    let entry = self.entry(g.chosen()).clone();
+                    let (hero, _, _, blur) = self.artwork_of(&entry);
+                    (blur, hero)
+                })
+                .unwrap_or((None, None));
+            self.anim.on_focus_change(Some(old), prev_blur, prev_hero, true);
+        }
+        self.chosen = next;
         let (rows, columns) = self.seen;
-        if self.layout == Layout::Showcase {
+        let is_horizontal_strip = self.layout == Layout::Showcase
+            || (self.layout == Layout::Compact && self.theme.style == crate::theme::UiStyle::Deck);
+        if is_horizontal_strip {
             let vis = columns.max(1) as f32;
             let pos = self.chosen as f32;
             if pos < self.top {
@@ -942,6 +966,7 @@ impl Home {
             } else if pos >= self.top + vis {
                 self.top = (pos + 1.0 - vis).max(0.0);
             }
+            self.anim.scroll.set_target(self.top, self.gpu_accelerated);
             return;
         }
         let row = (self.chosen / columns.max(1)) as f32;
@@ -950,6 +975,7 @@ impl Home {
         } else if row >= self.top + rows as f32 {
             self.top = row + 1.0 - rows as f32;
         }
+        self.anim.scroll.set_target(self.top, self.gpu_accelerated);
     }
 
     fn move_by(&mut self, by: isize) {
@@ -970,7 +996,9 @@ impl Home {
             self.visible().iter().position(|&g| self.entry(self.groups[g].chosen()).path == path)
         });
         self.chosen = 0;
+        self.anim.scroll.snap(0.0);
         self.select(at.unwrap_or(0));
+        self.anim.view_fade.trigger(self.gpu_accelerated);
     }
 
     fn play_version(&mut self, version: Option<usize>) -> Flow {
@@ -1095,6 +1123,7 @@ impl Home {
         let cores = |g: &Group| SYSTEMS[g.system].cores.len();
         if self.chosen_group().is_some_and(|g| g.versions.len() > 1 || cores(g) > 1) {
             self.versions = Some(0);
+            self.anim.on_overlay_open(self.gpu_accelerated);
         }
     }
 
@@ -1115,6 +1144,7 @@ impl Home {
         self.context = None;
         self.search.open = true;
         self.search.keys = on_screen.then_some((0, 0));
+        self.anim.on_overlay_open(self.gpu_accelerated);
         self.changed = true;
     }
 
@@ -3900,6 +3930,9 @@ impl View for Home {
     fn set_gpu_accelerated(&mut self, on: bool) {
         if self.gpu_accelerated != on {
             self.gpu_accelerated = on;
+            if !on {
+                self.anim.snap_all();
+            }
             self.changed = true;
         }
     }
@@ -4526,6 +4559,7 @@ impl View for Home {
         } else {
             self.top = (self.top + by as f32 / step).max(0.0);
         }
+        self.anim.scroll.snap(self.top);
         self.changed = true;
         Flow::Stay
     }
@@ -4598,7 +4632,11 @@ impl View for Home {
             self.said = None;
             self.changed = true;
         }
-        if self.games_over.tick(now) | self.tabs_over.tick(now) | self.detail_over.tick(now) {
+        if self.games_over.tick(now)
+            | self.tabs_over.tick(now)
+            | self.detail_over.tick(now)
+            | self.anim.tick(now, self.gpu_accelerated)
+        {
             self.changed = true;
         }
         let path = self.chosen_path();
@@ -4657,6 +4695,7 @@ impl View for Home {
             self.games_over.next_frame(),
             self.tabs_over.next_frame(),
             self.detail_over.next_frame(),
+            self.anim.next_frame(true),
         ]
         .into_iter()
         .flatten()

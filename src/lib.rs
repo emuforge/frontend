@@ -17,6 +17,7 @@
 //!   for a game.
 #![deny(unsafe_code)]
 
+pub mod anim;
 pub mod browse;
 pub mod cards;
 pub mod controllers;

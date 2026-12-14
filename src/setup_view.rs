@@ -180,6 +180,8 @@ pub struct SetupView {
     pub display: DisplayMetrics,
     /// User-toggled Mobile Mode override (synced from `Settings::mobile_mode`).
     mobile_mode: bool,
+    /// GPU-only entrance fade when opening Settings or switching categories.
+    pub anim: crate::anim::SetupAnim,
     scrolled: f32,
     max_scroll: f32,
     scroll_over: crate::mobile::Overscroll,
@@ -576,31 +578,37 @@ impl SetupView {
         self.is_animating()
     }
 
-    /// Advances overscroll spring-back animations.
-    pub fn tick(&mut self, now: std::time::Instant) -> bool {
+    /// Advances overscroll spring-back and GPU panel fade animations.
+    pub fn tick(&mut self, now: std::time::Instant, gpu: bool) -> bool {
         self.scroll_over.tick(now)
             | self.cat_over.tick(now)
             | self.touch_sys_over.tick(now)
             | self.gamepad_scope_over.tick(now)
+            | self.anim.tick(now, gpu)
     }
 
-    /// Whether any elastic overscroll animation is currently running.
+    /// Whether any elastic overscroll or GPU animation is currently running.
     #[must_use]
     pub fn is_animating(&self) -> bool {
         self.scroll_over.is_animating()
             || self.cat_over.is_animating()
             || self.touch_sys_over.is_animating()
             || self.gamepad_scope_over.is_animating()
+            || self.anim.panel_fade.is_active()
     }
 
-    /// Monotonic deadline for the next overscroll spring-back frame.
+    /// Monotonic deadline for the next animation frame (strictly `None` when idle or on CPU).
     #[must_use]
-    pub fn next_frame(&self) -> Option<std::time::Instant> {
+    pub fn next_frame(&self, gpu: bool) -> Option<std::time::Instant> {
+        if !gpu {
+            return None;
+        }
         [
             self.scroll_over.next_frame(),
             self.cat_over.next_frame(),
             self.touch_sys_over.next_frame(),
             self.gamepad_scope_over.next_frame(),
+            self.anim.next_frame(true),
         ]
         .into_iter()
         .flatten()
