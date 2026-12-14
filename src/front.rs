@@ -330,7 +330,7 @@ impl Front {
             }
             Effect::RestartApp => {
                 self.keep();
-                #[cfg(not(target_os = "android"))]
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
                 if let Ok(exe) = std::env::current_exe() {
                     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
                     if let Err(e) = std::process::Command::new(exe).args(args).spawn() {
@@ -927,14 +927,18 @@ impl View for Front {
 
     fn picked_folder(&mut self, folder: Option<PickedFolder>) {
         let (Some(target), Some(folder)) = (self.picking.take(), folder) else { return };
+        #[cfg(target_os = "ios")]
+        let place = Place::Path(std::path::PathBuf::from(&folder.tree));
+        #[cfg(not(target_os = "ios"))]
+        let place = Place::Tree(folder.tree.clone());
         match target {
             PickTarget::RomRoot => {
                 log::info!(target: "app", "picked {} ({}) as ROMs root", folder.name, folder.tree);
                 if let Some(setup) = &mut self.setup {
-                    let effect = setup.add_rom_root(Place::Tree(folder.tree), &mut self.settings);
+                    let effect = setup.add_rom_root(place, &mut self.settings);
                     self.apply(effect);
                 } else {
-                    let added = self.settings.add_rom_root(Place::Tree(folder.tree));
+                    let added = self.settings.add_rom_root(place);
                     if added {
                         self.apply(Effect::Folders);
                         self.home.say(format!("Added ROM folder: {}", folder.name));
@@ -953,7 +957,7 @@ impl View for Front {
                     SYSTEMS[system].folder
                 );
                 let Some(setup) = &mut self.setup else { return };
-                let effect = setup.add(system, Place::Tree(folder.tree), &mut self.settings);
+                let effect = setup.add(system, place, &mut self.settings);
                 self.apply(effect);
             }
         }

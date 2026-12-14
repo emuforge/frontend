@@ -53,7 +53,9 @@ pub fn root(place: &Place) -> Option<PathBuf> {
         Place::Path(path) => Some(path.clone()),
         #[cfg(target_os = "android")]
         Place::Tree(tree) => Some(android::root(tree)),
-        #[cfg(not(target_os = "android"))]
+        #[cfg(target_os = "ios")]
+        Place::Tree(tree) => Some(PathBuf::from(tree)),
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         Place::Tree(_) => None,
     }
 }

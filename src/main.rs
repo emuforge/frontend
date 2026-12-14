@@ -53,6 +53,7 @@ fn main() -> ExitCode {
     if args.first().is_some_and(|arg| arg == "--play") {
         if let Some(data) = forge_app::files::default_data_dir("emuforge") {
             frontend::cores::load_installed(&data);
+            #[cfg(not(target_os = "ios"))]
             frontend::libretro::start(&data, Settings::read(&data).libretro.as_deref());
         }
         let Some(at) = args.get(1).and_then(|s| system(&s.to_string_lossy())) else {
@@ -155,12 +156,31 @@ fn main() -> ExitCode {
             }
         }
     }
+    #[cfg(not(target_os = "ios"))]
     forge_app::logger::init(log::LevelFilter::Info);
     let Some(data) = data else {
         eprintln!("emuforge: there is no data folder: give one with --data-dir");
         return ExitCode::FAILURE;
     };
+    #[cfg(target_os = "ios")]
+    {
+        let _ = std::fs::create_dir_all(&data);
+        if let Ok(log) = std::fs::File::create(data.join("log.txt")) {
+            forge_app::logger::init_file(log::LevelFilter::Info, log);
+        } else {
+            forge_app::logger::init(log::LevelFilter::Info);
+        }
+    }
     let mut settings = Settings::read(&data);
+    #[cfg(target_os = "ios")]
+    {
+        for system in SYSTEMS.iter() {
+            let _ = std::fs::create_dir_all(data.join("games").join(system.folder));
+        }
+        if !data.join("settings.txt").exists() {
+            settings.view = frontend::home::Layout::Tiles;
+        }
+    }
     let mut new = false;
     if let Some(folder) = libretro {
         let folder = std::fs::canonicalize(&folder).unwrap_or(folder);
@@ -170,6 +190,7 @@ fn main() -> ExitCode {
     // Load already-installed dynamic forge-c cores before scanning or adding libretro cores.
     frontend::cores::load_installed(&data);
     // The systems are known once the libretro cores are: a folder can be for one of theirs.
+    #[cfg(not(target_os = "ios"))]
     frontend::libretro::start(&data, settings.libretro.as_deref());
     for folder in rom_roots {
         let folder = std::fs::canonicalize(&folder).unwrap_or(folder);
@@ -194,20 +215,28 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    #[cfg(target_os = "ios")]
+    let empty = vec![
+        "Tap Add ROM Folder below to choose a folder in Files,".to_owned(),
+        "or copy games into On My iPad / emuforge / games/<system>/ in the Files app.".to_owned(),
+        format!("Folders: {}", SYSTEMS.iter().map(|s| s.folder).collect::<Vec<_>>().join(", ")),
+    ];
+    #[cfg(not(target_os = "ios"))]
     let empty = vec![
         "Click Add ROM Folder below to point emuforge at your ROMs directory.".to_owned(),
         "Console subfolders (nes, snes, megadrive, n64, mastersystem, sg-1000, xbox, or No-Intro names) are discovered automatically.".to_owned(),
         format!("Or place games directly in {}", data.join("games").join("<system>").display()),
     ];
-    let mut home = Home::new(library, empty, false, None);
+    let mobile = cfg!(target_os = "ios");
+    let mut home = Home::new(library, empty, mobile, mobile.then(|| data.clone()));
     // What providers know of the games: a game is listed and played without it.
     match frontend::meta::Meta::open(&data, &data.join("library.sqlite"), settings.online) {
         Ok(meta) => home = home.with_meta(meta),
         Err(e) => eprintln!("emuforge: what is known of the games: {e}"),
     }
     home.control = control;
-    let fullscreen = fullscreen || settings.fullscreen;
-    let mut front = Front::new(home, settings, data, false);
+    let fullscreen = mobile || fullscreen || settings.fullscreen;
+    let mut front = Front::new(home, settings, data, mobile);
     match forge_app::shell::run("emuforge", fullscreen, &mut front) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

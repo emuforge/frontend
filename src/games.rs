@@ -37,7 +37,7 @@ pub enum Player {
     /// `nativeLibraryDir` (Android) and updated automatically from the hub manifest.
     Dynamic(&'static crate::cores::CatalogEntry),
     /// A libretro core from the player's folder of cores, loaded when a game is played.
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     Libretro(&'static crate::libretro::Loadable),
 }
 
@@ -46,7 +46,7 @@ impl Player {
     pub fn name(&self) -> String {
         match self {
             Self::Dynamic(entry) => entry.emulator_id.to_owned(),
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             Self::Libretro(loadable) => format!("{}_libretro", loadable.found.name()),
         }
     }
@@ -55,7 +55,7 @@ impl Player {
     pub fn emulator_id(&self) -> Option<&'static str> {
         match self {
             Self::Dynamic(entry) => Some(entry.emulator_id),
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             Self::Libretro(_) => None,
         }
     }
@@ -64,7 +64,7 @@ impl Player {
     pub fn is_installed(&self) -> bool {
         match self {
             Self::Dynamic(entry) => crate::cores::loaded(entry.emulator_id).is_some(),
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             Self::Libretro(_) => true,
         }
     }
@@ -73,7 +73,7 @@ impl Player {
     pub fn kinds(&self) -> Vec<&'static str> {
         match self {
             Self::Dynamic(entry) => entry.extensions.to_vec(),
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             Self::Libretro(loadable) => loadable.kinds.clone(),
         }
     }
@@ -89,7 +89,7 @@ impl Player {
                     .ok_or_else(|| crate::cores::unavailable_reason(entry.emulator_id))?;
                 found.core()
             }
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             Self::Libretro(loadable) => loadable.found.core(),
         }
     }
@@ -100,7 +100,7 @@ impl Player {
             Self::Dynamic(entry) => {
                 (!self.is_installed()).then(|| crate::cores::unavailable_reason(entry.emulator_id))
             }
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             Self::Libretro(loadable) => loadable.note(),
         }
     }
@@ -109,11 +109,11 @@ impl Player {
 impl Player {
     /// Where it keeps its data, when that is not where its own app keeps it: a libretro core's
     /// is in the front end's data folder; an emuforge dynamic core shares its standalone app's
-    /// data folder on desktop (and `<frontend_data>/<emu>` on Android).
+    /// data folder on desktop (and `<frontend_data>/<emu>` on mobile).
     pub fn data_dir(&self) -> Option<std::path::PathBuf> {
         match self {
             Self::Dynamic(_) => None,
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             Self::Libretro(_) => crate::libretro::data_of(&self.name()),
         }
     }
@@ -123,7 +123,7 @@ impl Player {
 /// the system's cores that plays its kind of file, ours first.
 pub fn player_for(system: usize, game: &Path) -> Player {
     let system = &crate::SYSTEMS[system];
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     if let Some(name) = crate::libretro::choices().of(system.folder, game)
         && let Some(player) = system.cores.iter().find(|core| core.name() == name)
     {
@@ -135,9 +135,9 @@ pub fn player_for(system: usize, game: &Path) -> Player {
 }
 
 /// **Chooses a core** for a game, or for all of its system's games (and then none for the game
-/// itself). It is kept. On Android there is only one core for each system.
+/// itself). It is kept. On mobile there is only one core for each system.
 pub fn choose(system: usize, game: &Path, core: Option<&str>, for_system: bool) {
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     crate::libretro::change(|choices| {
         if for_system {
             choices.choose_system(crate::SYSTEMS[system].folder, core);
@@ -146,7 +146,7 @@ pub fn choose(system: usize, game: &Path, core: Option<&str>, for_system: bool) 
             choices.choose_game(game, core);
         }
     });
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_os = "ios"))]
     let _ = (system, game, core, for_system);
 }
 

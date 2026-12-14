@@ -506,6 +506,26 @@ pub fn load_installed(data_dir: &Path) -> usize {
             }
         }
     }
+    #[cfg(target_os = "ios")]
+    {
+        // On iOS, pre-built arm64 forge-c cores are bundled inside `App.app/Frameworks/` as
+        // signed `.framework` bundles (or `.dylib`s) so they pass Apple code-signature checks.
+        if let Ok(exe) = std::env::current_exe()
+            && let Some(frameworks) = exe.parent().map(|dir| dir.join("Frameworks"))
+        {
+            for found in Found::find(&frameworks) {
+                log::info!(
+                    target: "core",
+                    "loaded bundled iOS core {} {} ({})",
+                    found.name,
+                    found.version,
+                    found.library.display()
+                );
+                register(found);
+                count += 1;
+            }
+        }
+    }
     count
 }
 
@@ -632,6 +652,10 @@ pub fn current_platforms() -> &'static [&'static str] {
     {
         &["android-x86_64"]
     }
+    #[cfg(all(target_os = "ios", target_arch = "aarch64"))]
+    {
+        &["ios-arm64"]
+    }
     #[cfg(not(any(
         all(target_os = "linux", target_arch = "x86_64"),
         all(target_os = "linux", target_arch = "aarch64"),
@@ -641,6 +665,7 @@ pub fn current_platforms() -> &'static [&'static str] {
         all(target_os = "windows", target_arch = "aarch64"),
         all(target_os = "android", target_arch = "aarch64"),
         all(target_os = "android", target_arch = "x86_64"),
+        all(target_os = "ios", target_arch = "aarch64"),
     )))]
     {
         &[]
@@ -690,9 +715,11 @@ pub fn resolve_channel<'a>(
 
 /// Background worker implementing Chromium-style automatic core downloads and updates.
 pub struct CoreUpdater {
+    #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
     data_dir: PathBuf,
     state: Arc<Mutex<UpdateSnapshot>>,
     waker: Arc<Mutex<Option<Waker>>>,
+    #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
     manifest_url: String,
 }
 
@@ -748,12 +775,12 @@ impl CoreUpdater {
         needed_emulators: Vec<String>,
         channel_overrides: HashMap<String, Channel>,
     ) {
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", target_os = "ios"))]
         {
             let _ = (needed_emulators, channel_overrides);
             return;
         }
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         {
             let data_dir = self.data_dir.clone();
             let state = Arc::clone(&self.state);
@@ -774,14 +801,14 @@ impl CoreUpdater {
     }
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn wake(waker: &Arc<Mutex<Option<Waker>>>) {
     if let Some(w) = waker.lock().unwrap_or_else(PoisonError::into_inner).as_ref() {
         w.wake();
     }
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn run_sync(
     data_dir: &Path,
     manifest_url: &str,
@@ -941,7 +968,7 @@ fn run_sync(
     wake(waker);
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn fetch_manifest(url: &str) -> Result<Manifest, String> {
     let agent = ureq::Agent::config_builder()
         .timeout_global(Some(std::time::Duration::from_secs(15)))
@@ -956,7 +983,7 @@ fn fetch_manifest(url: &str) -> Result<Manifest, String> {
     serde_json::from_str(&body).map_err(|e| format!("invalid manifest JSON: {e}"))
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn download_and_install(
     data_dir: &Path,
     emulator_id: &str,
@@ -1062,6 +1089,7 @@ fn download_and_install(
     Ok(meta)
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn sanitize_tag(tag: &str) -> String {
     tag.chars()
         .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '_' })

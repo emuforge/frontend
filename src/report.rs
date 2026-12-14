@@ -367,6 +367,9 @@ pub fn open_browser(url: &str) -> Result<(), String> {
     #[cfg(target_os = "android")]
     let status: std::io::Result<std::process::Child> =
         Err(std::io::Error::other("open the URL from your browser on Android"));
+    #[cfg(target_os = "ios")]
+    let status: std::io::Result<std::process::Child> =
+        Err(std::io::Error::other("open the URL from Safari on iOS"));
     status.map(|_| ()).map_err(|e| format!("could not open browser: {e}"))
 }
 

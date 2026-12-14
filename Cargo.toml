@@ -51,7 +51,7 @@ forge-theme = { git = "https://github.com/emuforge/forge", rev = "cbe47e1c440e05
 forge-zip = { git = "https://github.com/emuforge/forge", rev = "cbe47e1c440e056ba4df2154a0e795a164597315" }
 
 # MPL-2.0: optional third-party libretro cores from the player's folder on desktop.
-[target.'cfg(not(target_os = "android"))'.dependencies]
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 forge-libretro = { git = "https://github.com/emuforge/forge", rev = "cbe47e1c440e056ba4df2154a0e795a164597315" }
 
 [dev-dependencies]
