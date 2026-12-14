@@ -586,9 +586,8 @@ impl<'a> Canvas<'a> {
             if py < inner.y || py >= inner.y + inner.h || inner.w <= 0.0 {
                 self.blend_span_alpha(y, ox0, ox1, color, col_a);
             } else {
-                let in_in = (inner_cut - (py - inner.y))
-                    .max(inner_cut - (inner.y + inner.h - py))
-                    .max(0.0);
+                let in_in =
+                    (inner_cut - (py - inner.y)).max(inner_cut - (inner.y + inner.h - py)).max(0.0);
                 let ix0 = ((inner.x + in_in).round() as i32).clamp(ox0, ox1);
                 let ix1 = ((inner.x + inner.w - in_in).round() as i32).clamp(ix0, ox1);
                 if ox0 < ix0 {
@@ -1162,7 +1161,14 @@ impl Canvas<'_> {
     /// Draws `image` clipped to a rounded rectangle with smooth anti-aliased corners.
     ///
     /// When `cover` is `true`, uses aspect-fill cropping; when `false`, stretches to `rect`.
-    pub fn image_rounded(&mut self, rect: Rect, radius: f32, image: &Image, alpha: f32, cover: bool) {
+    pub fn image_rounded(
+        &mut self,
+        rect: Rect,
+        radius: f32,
+        image: &Image,
+        alpha: f32,
+        cover: bool,
+    ) {
         let alpha_u32 = (alpha.clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
         if alpha_u32 == 0 || rect.w <= 0.0 || rect.h <= 0.0 {
             return;
@@ -1971,8 +1977,20 @@ mod tests {
             2.0,
         );
         let mut text = Text::new();
-        assert!(text.draw(&mut canvas, (4.0, 20.0), "SNES", 14.0, Face::MonoBold, Rgba::hex(0xffffff)) > 10.0);
-        assert!(text.draw(&mut canvas, (4.0, 56.0), "Folio", 16.0, Face::SerifBold, Rgba::hex(0xffffff)) > 10.0);
+        assert!(
+            text.draw(&mut canvas, (4.0, 20.0), "SNES", 14.0, Face::MonoBold, Rgba::hex(0xffffff))
+                > 10.0
+        );
+        assert!(
+            text.draw(
+                &mut canvas,
+                (4.0, 56.0),
+                "Folio",
+                16.0,
+                Face::SerifBold,
+                Rgba::hex(0xffffff)
+            ) > 10.0
+        );
         let img = Image::new(pixels.clone(), (64, 64));
         let blurred = img.blur_small(16, 16);
         assert_eq!(blurred.dimensions(), (16, 16));

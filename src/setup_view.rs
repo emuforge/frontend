@@ -2946,7 +2946,12 @@ impl SetupView {
                 0 => 0.0,
                 1 => style_block_h,
                 2 => style_block_h + 24.0 * u + layout_h + 18.0 * u,
-                3 => style_block_h + 24.0 * u + layout_h + 18.0 * u + mode_box_h - dyn_row_h - amb_row_h - box_pad,
+                3 => {
+                    style_block_h + 24.0 * u + layout_h + 18.0 * u + mode_box_h
+                        - dyn_row_h
+                        - amb_row_h
+                        - box_pad
+                }
                 4 => style_block_h + 24.0 * u + layout_h + 18.0 * u + mode_box_h + 16.0 * u,
                 _ => whole,
             };
@@ -3013,7 +3018,13 @@ impl SetupView {
                 canvas.chamfered_outline(
                     r,
                     6.0 * u,
-                    if foc { 2.5 * u } else if active { 2.0 * u } else { 1.0 * u },
+                    if foc {
+                        2.5 * u
+                    } else if active {
+                        2.0 * u
+                    } else {
+                        1.0 * u
+                    },
                     if active || foc { c.accent } else { c.high },
                 );
             } else {
@@ -3021,7 +3032,13 @@ impl SetupView {
                 canvas.outline(
                     r,
                     cr,
-                    if foc { 2.5 * u } else if active { 2.0 * u } else { 1.0 * u },
+                    if foc {
+                        2.5 * u
+                    } else if active {
+                        2.0 * u
+                    } else {
+                        1.0 * u
+                    },
                     if active || foc { c.accent } else { c.high },
                 );
             }
@@ -3343,11 +3360,8 @@ impl SetupView {
         let asw_col = if amb_on { c.accent } else { c.raised };
         canvas.rounded(asw_r, sw_h * 0.5, asw_col);
         canvas.outline(asw_r, sw_h * 0.5, 1.0 * u, if amb_on { asw_col } else { c.high });
-        let aknob_x = if amb_on {
-            asw_r.x + asw_r.w - knob_r - 3.0 * u
-        } else {
-            asw_r.x + knob_r + 3.0 * u
-        };
+        let aknob_x =
+            if amb_on { asw_r.x + asw_r.w - knob_r - 3.0 * u } else { asw_r.x + knob_r + 3.0 * u };
         canvas.circle(
             (aknob_x, asw_r.y + asw_r.h * 0.5),
             knob_r,
@@ -4366,21 +4380,42 @@ impl SetupView {
                     hits.push((Rect::new(r.x, y0, r.w, y1 - y0), h));
                 }
             };
-            text.draw(canvas, (scard.x + pad, scard.y + 26.0 * u), ui::IMAGE, 17.0 * u, Face::Icons, c.accent);
+            text.draw(
+                canvas,
+                (scard.x + pad, scard.y + 26.0 * u),
+                ui::IMAGE,
+                17.0 * u,
+                Face::Icons,
+                c.accent,
+            );
             let shdr = text.fit(
                 "SteamGridDB API v2 (Heroes & Logos)",
                 15.0 * u,
                 Face::Bold,
                 scard.w - pad * 2.0 - 26.0 * u,
             );
-            text.draw(canvas, (scard.x + pad + 24.0 * u, scard.y + 26.0 * u), &shdr, 15.0 * u, Face::Bold, c.text);
+            text.draw(
+                canvas,
+                (scard.x + pad + 24.0 * u, scard.y + 26.0 * u),
+                &shdr,
+                15.0 * u,
+                Face::Bold,
+                c.text,
+            );
             let stip = text.fit(
                 "Personal API key from steamgriddb.com/profile/preferences/api",
                 11.5 * u,
                 Face::Regular,
                 scard.w - pad * 2.0,
             );
-            text.draw(canvas, (scard.x + pad, scard.y + 46.0 * u), &stip, 11.5 * u, Face::Regular, c.dim);
+            text.draw(
+                canvas,
+                (scard.x + pad, scard.y + 46.0 * u),
+                &stip,
+                11.5 * u,
+                Face::Regular,
+                c.dim,
+            );
 
             let field_h = 40.0 * u;
             let paste_w = 68.0 * u;
@@ -4444,7 +4479,12 @@ impl SetupView {
             .into_iter()
             .enumerate()
             {
-                let pr = Rect::new(scard.x + pad + i as f32 * (pill_w + pill_gap), pill_y, pill_w, pill_h);
+                let pr = Rect::new(
+                    scard.x + pad + i as f32 * (pill_w + pill_gap),
+                    pill_y,
+                    pill_w,
+                    pill_h,
+                );
                 canvas.rounded(pr, 10.0 * u, if on { c.accent.alpha(42) } else { c.raised });
                 canvas.outline(pr, 10.0 * u, 1.0 * u, if on { c.accent } else { c.high });
                 let fit = text.fit(lbl, 12.5 * u, Face::Bold, (pr.w - 10.0 * u).max(20.0));
@@ -5341,7 +5381,14 @@ impl SetupView {
             if rem > 60.0 * u {
                 let st_col = if *ok { Rgba::hex(0x2f8f50) } else { c.danger };
                 let fit = text.fit(msg, 12.0 * u, Face::Regular, rem);
-                text.draw(canvas, (px + 4.0 * u, sy2 + 21.0 * u), &fit, 12.0 * u, Face::Regular, st_col);
+                text.draw(
+                    canvas,
+                    (px + 4.0 * u, sy2 + 21.0 * u),
+                    &fit,
+                    12.0 * u,
+                    Face::Regular,
+                    st_col,
+                );
             }
         }
 

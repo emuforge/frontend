@@ -3920,9 +3920,15 @@ fn draw_full(
         canvas.clip(panel);
         canvas.dot_grid(panel, (16.0 * u).max(12.0), Rgba(255, 255, 255, 14));
         canvas.unclip();
-        canvas.fill(Rect::new(panel.x + 6.0 * u, panel.y, (panel.w - 12.0 * u).max(0.0), 2.5 * u), c.accent);
+        canvas.fill(
+            Rect::new(panel.x + 6.0 * u, panel.y, (panel.w - 12.0 * u).max(0.0), 2.5 * u),
+            c.accent,
+        );
     } else if theme.style == crate::theme::UiStyle::Kart {
-        canvas.fill(Rect::new(panel.x + 8.0 * u, panel.y, (panel.w - 16.0 * u).max(0.0), 2.5 * u), c.accent);
+        canvas.fill(
+            Rect::new(panel.x + 8.0 * u, panel.y, (panel.w - 16.0 * u).max(0.0), 2.5 * u),
+            c.accent,
+        );
     }
     let inner = panel.inset(gap);
 

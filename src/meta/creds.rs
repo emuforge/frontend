@@ -100,10 +100,7 @@ impl Credentials {
             out.push_str(&format!("igdb_expires_at = {}\n", self.igdb_expires_at));
         }
         if !self.steamgriddb_api_key.is_empty() {
-            out.push_str(&format!(
-                "steamgriddb_api_key = {}\n",
-                quote(&self.steamgriddb_api_key)
-            ));
+            out.push_str(&format!("steamgriddb_api_key = {}\n", quote(&self.steamgriddb_api_key)));
         }
         out
     }

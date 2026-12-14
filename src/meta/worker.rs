@@ -456,11 +456,10 @@ fn load_and_fetch_picture(
     }
     let facts = record::join(&records);
     let resolve = |pic: Option<&Picture>, net: &mut Net| match pic {
-        Some(pic) if fetch_picture => {
-            small_copy(pic, net, store, folder).ok().flatten().or_else(|| {
-                cached_picture_file(pic, store, folder)
-            })
-        }
+        Some(pic) if fetch_picture => small_copy(pic, net, store, folder)
+            .ok()
+            .flatten()
+            .or_else(|| cached_picture_file(pic, store, folder)),
         Some(pic) => cached_picture_file(pic, store, folder),
         None => None,
     };

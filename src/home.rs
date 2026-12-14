@@ -1196,15 +1196,13 @@ impl Home {
             .map(|g| c.system(g.system))
             .or_else(|| self.active_tab_system().map(|s| c.system(s)))
             .unwrap_or(c.accent);
-        let focused_blur = self
-            .chosen_group()
-            .cloned()
-            .and_then(|g| {
-                let entry = self.entry(g.chosen()).clone();
-                entry.identity.as_ref().and_then(|id| {
-                    self.meta.as_mut().and_then(|m| m.hero_blur(entry.system, &id.id))
-                })
-            });
+        let focused_blur = self.chosen_group().cloned().and_then(|g| {
+            let entry = self.entry(g.chosen()).clone();
+            entry
+                .identity
+                .as_ref()
+                .and_then(|id| self.meta.as_mut().and_then(|m| m.hero_blur(entry.system, &id.id)))
+        });
         crate::style::draw_backdrop(
             canvas,
             Rect::new(0.0, 0.0, size.0, size.1),
@@ -1232,7 +1230,8 @@ impl Home {
             );
         }
         self.draw_tabs(canvas, Rect::new(0.0, 0.0, size.0, top_bar), u, use_folio_rail);
-        let mut content = Rect::new(rail_w, top_bar, size.0 - rail_w, size.1 - top_bar - bottom_bar);
+        let mut content =
+            Rect::new(rail_w, top_bar, size.0 - rail_w, size.1 - top_bar - bottom_bar);
 
         // Show the scrape progress / REG-Vault quota strip ONLY while actively scraping.
         let active_progress =
@@ -2439,7 +2438,9 @@ impl Home {
         let year = facts.as_ref().and_then(|f| f.year.as_ref()).map(|y| y.value);
         if let Some(image) = picture {
             cards::picture(canvas, card, &image, theme, u);
-            if let Some(stage) = stage && card.w >= 86.0 * u {
+            if let Some(stage) = stage
+                && card.w >= 86.0 * u
+            {
                 cards::stage(canvas, &mut self.text, card, stage, theme, u);
             }
             return;
@@ -2962,7 +2963,14 @@ impl Home {
 
         let pad = 14.0 * u;
         let mut y = rail.y + 14.0 * u;
-        self.text.draw(canvas, (rail.x + pad, y + 10.0 * u), "COLLECTION", 10.5 * u, Face::Bold, c.dim);
+        self.text.draw(
+            canvas,
+            (rail.x + pad, y + 10.0 * u),
+            "COLLECTION",
+            10.5 * u,
+            Face::Bold,
+            c.dim,
+        );
         y += 20.0 * u;
 
         let fav_col = Rgba::hex(0xd99b26);
@@ -3014,7 +3022,12 @@ impl Home {
             let cnt_str = count.to_string();
             let cw = self.text.width(&cnt_str, 11.5 * u, Face::Mono);
             let lbl_w = (r.x + r.w - tx - cw - 14.0 * u).max(24.0 * u);
-            let fit = self.text.fit(&label, 13.5 * u, if active { Face::Bold } else { Face::Regular }, lbl_w);
+            let fit = self.text.fit(
+                &label,
+                13.5 * u,
+                if active { Face::Bold } else { Face::Regular },
+                lbl_w,
+            );
             self.text.draw(
                 canvas,
                 (tx, baseline),
@@ -3044,7 +3057,12 @@ impl Home {
         match theme.style {
             crate::theme::UiStyle::Deck => {
                 canvas.fill(bar, c.panel.alpha(if light { 225 } else { 196 }));
-                canvas.hairline_h(bar.x, bar.y + bar.h - 1.0, bar.w, Rgba(255, 255, 255, if light { 0 } else { 18 }));
+                canvas.hairline_h(
+                    bar.x,
+                    bar.y + bar.h - 1.0,
+                    bar.w,
+                    Rgba(255, 255, 255, if light { 0 } else { 18 }),
+                );
             }
             crate::theme::UiStyle::Kart => {
                 canvas.fill(bar, c.panel.alpha(244));
@@ -3137,11 +3155,23 @@ impl Home {
             let fill = if lit || focused { c.accent } else { c.raised };
             if theme.style == crate::theme::UiStyle::Forge01 {
                 canvas.chamfered(pill, 4.0 * u, fill);
-                canvas.chamfered_outline(pill, 4.0 * u, if focused { 2.0 * u } else { 1.0 }, if focused { c.text } else { c.high });
+                canvas.chamfered_outline(
+                    pill,
+                    4.0 * u,
+                    if focused { 2.0 * u } else { 1.0 },
+                    if focused { c.text } else { c.high },
+                );
             } else {
                 canvas.rounded(pill, btn_r, fill);
                 if focused {
-                    crate::style::draw_focus_ring(canvas, pill, btn_r, Rgba::hex(0xffffff), theme, u);
+                    crate::style::draw_focus_ring(
+                        canvas,
+                        pill,
+                        btn_r,
+                        Rgba::hex(0xffffff),
+                        theme,
+                        u,
+                    );
                 } else if !lit {
                     canvas.outline(pill, btn_r, 1.0, c.high);
                 }
@@ -3257,7 +3287,15 @@ impl Home {
                     }
                     crate::theme::UiStyle::Kart => {
                         canvas.rounded(pill, 5.0 * u, c.raised);
-                        canvas.fill(Rect::new(pill.x + 4.0 * u, pill.y + pill.h - 3.0 * u, (pill.w - 8.0 * u).max(8.0), 3.0 * u), colour);
+                        canvas.fill(
+                            Rect::new(
+                                pill.x + 4.0 * u,
+                                pill.y + pill.h - 3.0 * u,
+                                (pill.w - 8.0 * u).max(8.0),
+                                3.0 * u,
+                            ),
+                            colour,
+                        );
                     }
                     crate::theme::UiStyle::Folio => {
                         canvas.rounded(pill, 7.0 * u, colour);
@@ -3272,16 +3310,16 @@ impl Home {
                 _ => None,
             };
             let image = system.and_then(|s| self.logos.systems[s].as_ref());
-        let ink_active = if self.theme.style == crate::theme::UiStyle::Kart {
-            c.text
-        } else {
-            Rgba::hex(0xffffff)
-        };
-        let label_face = if self.theme.style == crate::theme::UiStyle::Forge01 {
-            Face::MonoBold
-        } else {
-            Face::Bold
-        };
+            let ink_active = if self.theme.style == crate::theme::UiStyle::Kart {
+                c.text
+            } else {
+                Rgba::hex(0xffffff)
+            };
+            let label_face = if self.theme.style == crate::theme::UiStyle::Forge01 {
+                Face::MonoBold
+            } else {
+                Face::Bold
+            };
             if *kind == TabKind::Favorites {
                 let star_col = if at == self.tab { ink_active } else { fav_col };
                 if compact && at != self.tab {
@@ -3473,7 +3511,14 @@ impl Home {
     fn draw_bottom(&mut self, canvas: &mut Canvas<'_>, bar: Rect, u: f32) {
         let c = self.theme.colours;
         let light = crate::style::is_light(c.background);
-        canvas.fill(bar, c.panel.alpha(if self.theme.style == crate::theme::UiStyle::Deck { if light { 230 } else { 205 } } else { 242 }));
+        canvas.fill(
+            bar,
+            c.panel.alpha(if self.theme.style == crate::theme::UiStyle::Deck {
+                if light { 230 } else { 205 }
+            } else {
+                242
+            }),
+        );
         canvas.hairline_h(bar.x, bar.y, bar.w, c.high);
         let baseline = bar.y + bar.h / 2.0 + 5.5 * u;
         let size = 14.0 * u;
@@ -4185,16 +4230,35 @@ impl Home {
                 let bar = Rect::new(row.x + 2.0 * u, row.y + 8.0 * u, 3.5 * u, row.h - 16.0 * u);
                 canvas.rounded(bar, 2.0 * u, sys_col);
                 if theme.style == crate::theme::UiStyle::Deck {
-                    crate::style::draw_focus_ring(canvas, row, theme.sizes.radius * u, sys_col, theme, u);
+                    crate::style::draw_focus_ring(
+                        canvas,
+                        row,
+                        theme.sizes.radius * u,
+                        sys_col,
+                        theme,
+                        u,
+                    );
                 }
-            } else if theme.style == crate::theme::UiStyle::Kart || theme.style == crate::theme::UiStyle::Folio {
-                canvas.hairline_h(row.x + 12.0 * u, row.y + row.h + 1.0, (row.w - 24.0 * u).max(0.0), c.high.alpha(80));
+            } else if theme.style == crate::theme::UiStyle::Kart
+                || theme.style == crate::theme::UiStyle::Folio
+            {
+                canvas.hairline_h(
+                    row.x + 12.0 * u,
+                    row.y + row.h + 1.0,
+                    (row.w - 24.0 * u).max(0.0),
+                    c.high.alpha(80),
+                );
             }
             let (facts, _) = self.facts_of(&entry);
             let stage = facts.as_ref().and_then(|f| f.stage.as_ref()).map(|(s, _)| *s);
             let right_reserve = if stage.is_some() { 54.0 * u } else { 16.0 * u };
             let name = self.display_name(&entry);
-            let name = self.text.fit(&name, 17.5 * u, title_face, (row.w - 26.0 * u - right_reserve).max(60.0));
+            let name = self.text.fit(
+                &name,
+                17.5 * u,
+                title_face,
+                (row.w - 26.0 * u - right_reserve).max(60.0),
+            );
             self.text.draw(
                 canvas,
                 (row.x + 16.0 * u, row.y + 24.0 * u),
@@ -4204,7 +4268,12 @@ impl Home {
                 c.text,
             );
             let under = self.under(&group);
-            let under = self.text.fit(&under, 12.5 * u, sub_face, (row.w - 26.0 * u - right_reserve).max(60.0));
+            let under = self.text.fit(
+                &under,
+                12.5 * u,
+                sub_face,
+                (row.w - 26.0 * u - right_reserve).max(60.0),
+            );
             self.text.draw(
                 canvas,
                 (row.x + 16.0 * u, row.y + 42.0 * u),
@@ -4217,7 +4286,12 @@ impl Home {
                 let col = c.stages[st.at()];
                 if theme.style == crate::theme::UiStyle::Forge01 {
                     canvas.led_bar(
-                        Rect::new(row.x + row.w - 46.0 * u, row.y + (row.h - 6.0 * u) * 0.5, 36.0 * u, 6.0 * u),
+                        Rect::new(
+                            row.x + row.w - 46.0 * u,
+                            row.y + (row.h - 6.0 * u) * 0.5,
+                            36.0 * u,
+                            6.0 * u,
+                        ),
                         (st.at() + 1).min(5),
                         5,
                         col,
@@ -4496,7 +4570,14 @@ impl Home {
             );
             let group = self.groups[group_at].clone();
             let game = self.entry(group.chosen()).clone();
-            crate::style::draw_surface(canvas, tile, theme, u, c.panel.alpha(236), at == self.chosen);
+            crate::style::draw_surface(
+                canvas,
+                tile,
+                theme,
+                u,
+                c.panel.alpha(236),
+                at == self.chosen,
+            );
             self.draw_card(canvas, tile.inset(6.0 * u), &game, u, false);
             if group.versions.len() > 1 {
                 let badge = format!("{}", group.versions.len());
@@ -4537,7 +4618,8 @@ impl Home {
         let shown = self.visible();
         let inner = area.inset(16.0 * u);
         let strip_h = (inner.h * 0.37).clamp(152.0 * u, 232.0 * u);
-        let hero = Rect::new(inner.x, inner.y, inner.w, (inner.h - strip_h - 16.0 * u).max(160.0 * u));
+        let hero =
+            Rect::new(inner.x, inner.y, inner.w, (inner.h - strip_h - 16.0 * u).max(160.0 * u));
         let strip = Rect::new(inner.x, hero.y + hero.h + 16.0 * u, inner.w, strip_h);
 
         // Hero Stage Container
@@ -4592,10 +4674,23 @@ impl Home {
                 let art_w = (art_h * 0.80).min(hero.w * 0.32);
                 let art_rect = Rect::new(hero.x + pad, hero.y + pad, art_w, art_h);
                 if let Some(cover) = box_img.as_deref() {
-                    canvas.shadow(art_rect, theme.cards.radius * u, 10.0 * u, 5.0 * u, Rgba(0, 0, 0, 120));
+                    canvas.shadow(
+                        art_rect,
+                        theme.cards.radius * u,
+                        10.0 * u,
+                        5.0 * u,
+                        Rgba(0, 0, 0, 120),
+                    );
                     cards::picture(canvas, art_rect, cover, theme, u);
                     if let Some(st) = stage {
-                        crate::style::draw_stage_badge(canvas, &mut self.text, art_rect, st, theme, u);
+                        crate::style::draw_stage_badge(
+                            canvas,
+                            &mut self.text,
+                            art_rect,
+                            st,
+                            theme,
+                            u,
+                        );
                     }
                 } else {
                     crate::style::draw_no_art_card(
@@ -4613,7 +4708,14 @@ impl Home {
                         true,
                     );
                     if let Some(st) = stage {
-                        crate::style::draw_stage_badge(canvas, &mut self.text, art_rect, st, theme, u);
+                        crate::style::draw_stage_badge(
+                            canvas,
+                            &mut self.text,
+                            art_rect,
+                            st,
+                            theme,
+                            u,
+                        );
                     }
                 }
                 let ix = art_rect.x + art_rect.w + 26.0 * u;
@@ -4628,7 +4730,11 @@ impl Home {
             let pill_txt = sys.name;
             let pw = self.text.width(pill_txt, 12.5 * u, Face::Bold) + 20.0 * u;
             let pill = Rect::new(info_x, hero.y + pad, pw, 24.0 * u);
-            canvas.rounded(pill, if theme.style == crate::theme::UiStyle::Deck { 12.0 * u } else { 5.0 * u }, sys_col);
+            canvas.rounded(
+                pill,
+                if theme.style == crate::theme::UiStyle::Deck { 12.0 * u } else { 5.0 * u },
+                sys_col,
+            );
             self.text.draw_centred(
                 canvas,
                 (pill.x + pill.w * 0.5, pill.y + 16.0 * u),
@@ -4638,7 +4744,8 @@ impl Home {
                 Rgba::hex(0xffffff),
             );
             if has_widescreen_hero && let Some(st) = stage {
-                let sbox = Rect::new(pill.x + pill.w + 8.0 * u, pill.y - 4.0 * u, 160.0 * u, 32.0 * u);
+                let sbox =
+                    Rect::new(pill.x + pill.w + 8.0 * u, pill.y - 4.0 * u, 160.0 * u, 32.0 * u);
                 crate::style::draw_stage_badge(canvas, &mut self.text, sbox, st, theme, u);
             }
 
@@ -4684,7 +4791,11 @@ impl Home {
                 if y + 20.0 * u < max_desc_bottom {
                     let desc_theme = if hero_on_dark {
                         Theme {
-                            colours: crate::theme::Colours { text: fg_primary, dim: fg_muted, ..*c },
+                            colours: crate::theme::Colours {
+                                text: fg_primary,
+                                dim: fg_muted,
+                                ..*c
+                            },
                             ..*theme
                         }
                     } else {
@@ -4859,11 +4970,17 @@ impl Home {
             let by = row.y + row.h * 0.68;
             for (idx, ((_, share), val)) in cols.iter().zip(values.iter()).enumerate() {
                 let col_w = usable_w * *share - 10.0 * u;
-                if idx == 4 && theme.style == crate::theme::UiStyle::Forge01
+                if idx == 4
+                    && theme.style == crate::theme::UiStyle::Forge01
                     && let Some(st) = stage_opt
                 {
                     canvas.led_bar(
-                        Rect::new(tx, row.y + (row.h - 7.0 * u) * 0.5, (48.0 * u).min(col_w), 7.0 * u),
+                        Rect::new(
+                            tx,
+                            row.y + (row.h - 7.0 * u) * 0.5,
+                            (48.0 * u).min(col_w),
+                            7.0 * u,
+                        ),
                         (st.at() + 1).min(5),
                         5,
                         c.stages[st.at()],

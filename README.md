@@ -34,8 +34,7 @@ games.
   keyboard, or a click on "Versions") chooses another.
 - **Search,** for a gamepad first: Y opens a keyboard on the screen. With a keyboard, Ctrl+F or
   `/` opens it, and the search is typed. The closest names come first.
-- **Two views:** a list, with what is known of the chosen game beside it, and tiles. Each
-  system with games has a tab, with its emulator's icon.
+- **Four views & four switchable interface styles:** **Hero Showcase** (default), **List & Details**, **Box Art Grid**, and **Compact Table**, rendered across four live-switchable interface shells in **Settings -> Appearance**: **DECK** (default, 10-foot & handheld flow), **KART** (tactile hardware OS), **FOLIO** (editorial museum archive with left Atelier Rail), and **FORGE-01** (neo-retro command deck with 5-LED compatibility meters). Each style adapts automatically to Dark, Light, Custom, and all 21 official emulator palettes, plus optional **Ambient Hero Backdrops** that tint the background and details headers from the focused game's Hero artwork.
 - **Settings** (Start, Space, or "Settings" at the top): each system's folders of games, the
   view that it starts in, the order of regions for a game's usual version, fullscreen, and
   whether games are looked up online. A change applies at once and is kept.
@@ -71,6 +70,7 @@ so.** With `online = off` in `settings.txt` in the data folder, it sends nothing
 | [emuforge's hub](https://emuforge.org/hub/api/v1/emulators.json) | each emulator's list of titles, once a day while its games are seen | how far a game gets in our core, pictures of our runs, the docs |
 | [REG-Vault](https://regvault.org) | a cartridge's MD5, or a game's name | descriptions, box art, years, developers, genres, players |
 | [Hasheous](https://hasheous.org) | the MD5 of a cartridge that emuforge's lists do not know | the dump's name, regions and year |
+| [SteamGridDB API v2](https://www.steamgriddb.com/api/v2) *(optional, personal API key)* | a game's canonical title | static, safe-for-work widescreen Hero banners, transparent title Logos, and uniform 2:3 Grids |
 
 Requests name only the app (`emuforge-frontend/<version>`), and send what is in this table: the
 hashes of a game's data and its name, nothing of the player's. Each service has a budget a
@@ -135,7 +135,10 @@ emuforge --libretro ~/.config/retroarch/cores
 
 | Setting | What it does |
 |---|---|
-| View | a list, or tiles, when the app starts; Select changes it on the games too, and that is kept |
+| Interface style | live-switchable UI shell (`deck`, `kart`, `folio`, `forge01`); defaults to `deck` |
+| Ambient Hero backdrop | washes the background and details header with the highlighted game's Hero artwork (`ambient_hero = on`) |
+| View | Hero Showcase (default), List & Details, Box Art Grid, or Compact Table; Select/Tab cycles it too |
+| SteamGridDB artwork | optional personal API key in `credentials.toml`, with toggles for Heroes (`sgdb_heroes`), transparent Logos (`sgdb_logos`), and 2:3 Grids (`sgdb_grids`) |
 | Usual version | the order of regions: a game is played in the version of the first one that it has, unless another version was played last. A picks a region up, up and down move it, A puts it down |
 | Fullscreen | on the desktop; F11 and Alt+Enter change it too, and that is kept |
 | Look up games online | names, pictures and facts about games from the network; off looks nothing up |

@@ -144,12 +144,7 @@ pub fn draw_surface(
                 );
             }
             canvas.rounded(rect, r, fill);
-            canvas.outline(
-                rect,
-                r,
-                1.0 * u,
-                if light { c.high } else { Rgba(255, 255, 255, 22) },
-            );
+            canvas.outline(rect, r, 1.0 * u, if light { c.high } else { Rgba(255, 255, 255, 22) });
         }
         UiStyle::Kart => {
             let r = theme.sizes.panel_radius * u;
@@ -208,7 +203,8 @@ pub fn draw_focus_ring(
         UiStyle::Kart => {
             canvas.outline(rect, radius, (2.0 * u).max(1.5), accent);
             // Crisp hardware LED indicator pip at top-left edge.
-            let pip = Rect::new(rect.x + 8.0 * u, rect.y + 1.0, (20.0 * u).min(rect.w * 0.3), 3.0 * u);
+            let pip =
+                Rect::new(rect.x + 8.0 * u, rect.y + 1.0, (20.0 * u).min(rect.w * 0.3), 3.0 * u);
             canvas.rounded(pip, 1.5 * u, accent);
         }
         UiStyle::Folio => {
@@ -256,7 +252,13 @@ pub fn draw_button(
             rect,
             cut,
             if focused { 2.0 * u } else { 1.0 },
-            if focused { c.text } else if primary { c.accent } else { c.high },
+            if focused {
+                c.text
+            } else if primary {
+                c.accent
+            } else {
+                c.high
+            },
         );
     } else {
         if primary && theme.style == UiStyle::Deck {
@@ -311,35 +313,59 @@ pub fn draw_stage_badge(
             let sz = 11.5 * u;
             let w = text.width(words, sz, Face::Bold) + 22.0 * u;
             let h = 21.0 * u;
-            let r = Rect::new(card.x + pad, card.y + card.h - h - pad, w.min(card.w - pad * 2.0), h);
+            let r =
+                Rect::new(card.x + pad, card.y + card.h - h - pad, w.min(card.w - pad * 2.0), h);
             canvas.rounded(r, h * 0.5, Rgba(8, 12, 22, 210));
             canvas.outline(r, h * 0.5, 1.0, col.alpha(200));
             canvas.circle((r.x + 9.0 * u, r.y + r.h * 0.5), 3.5 * u, col);
             let fit = text.fit(words, sz, Face::Bold, (r.w - 18.0 * u).max(8.0));
-            text.draw(canvas, (r.x + 16.0 * u, r.y + r.h * 0.5 + sz * 0.36), &fit, sz, Face::Bold, Rgba::hex(0xf8fafc));
+            text.draw(
+                canvas,
+                (r.x + 16.0 * u, r.y + r.h * 0.5 + sz * 0.36),
+                &fit,
+                sz,
+                Face::Bold,
+                Rgba::hex(0xf8fafc),
+            );
         }
         UiStyle::Kart => {
             let sz = 10.5 * u;
             let upper = words.to_ascii_uppercase();
             let w = text.width(&upper, sz, Face::MonoBold) + 18.0 * u;
             let h = 19.0 * u;
-            let r = Rect::new(card.x + pad, card.y + card.h - h - pad, w.min(card.w - pad * 2.0), h);
+            let r =
+                Rect::new(card.x + pad, card.y + card.h - h - pad, w.min(card.w - pad * 2.0), h);
             canvas.rounded(r, 3.0 * u, Rgba(12, 13, 16, 225));
             canvas.fill(Rect::new(r.x, r.y, 3.0 * u, r.h), col);
             canvas.outline(r, 3.0 * u, 1.0, Rgba(255, 255, 255, 36));
             let fit = text.fit(&upper, sz, Face::MonoBold, (r.w - 12.0 * u).max(8.0));
-            text.draw(canvas, (r.x + 8.0 * u, r.y + r.h * 0.5 + sz * 0.36), &fit, sz, Face::MonoBold, Rgba::hex(0xf0f2f5));
+            text.draw(
+                canvas,
+                (r.x + 8.0 * u, r.y + r.h * 0.5 + sz * 0.36),
+                &fit,
+                sz,
+                Face::MonoBold,
+                Rgba::hex(0xf0f2f5),
+            );
         }
         UiStyle::Folio => {
             let sz = 10.5 * u;
             let upper = words.to_ascii_uppercase();
             let w = text.width(&upper, sz, Face::Bold) + 16.0 * u;
             let h = 19.0 * u;
-            let r = Rect::new(card.x + pad, card.y + card.h - h - pad, w.min(card.w - pad * 2.0), h);
+            let r =
+                Rect::new(card.x + pad, card.y + card.h - h - pad, w.min(card.w - pad * 2.0), h);
             canvas.rounded(r, 4.0 * u, Rgba(14, 15, 18, 205));
             canvas.outline(r, 4.0 * u, 1.0, col.alpha(180));
             let fit = text.fit(&upper, sz, Face::Bold, (r.w - 10.0 * u).max(8.0));
-            text.draw_centred(canvas, (r.x + r.w * 0.5, r.y + r.h * 0.5 + sz * 0.36), &fit, sz, Face::Bold, col.lighten(0.35));
+            text.draw_centred(
+                canvas,
+                (r.x + r.w * 0.5, r.y + r.h * 0.5 + sz * 0.36),
+                &fit,
+                sz,
+                Face::Bold,
+                col.lighten(0.35),
+            );
         }
         UiStyle::Forge01 => {
             // Signature 5-segment discrete hardware LED compatibility meter!
@@ -365,7 +391,14 @@ pub fn draw_stage_badge(
             let rem = (r.x + r.w - tx - 5.0 * u).max(0.0);
             if rem > 16.0 * u {
                 let fit = text.fit(&upper, sz, Face::MonoBold, rem);
-                text.draw(canvas, (tx, r.y + r.h * 0.5 + sz * 0.36), &fit, sz, Face::MonoBold, Rgba::hex(0xf4f6fa));
+                text.draw(
+                    canvas,
+                    (tx, r.y + r.h * 0.5 + sz * 0.36),
+                    &fit,
+                    sz,
+                    Face::MonoBold,
+                    Rgba::hex(0xf4f6fa),
+                );
             }
         }
     }
@@ -410,10 +443,23 @@ pub fn draw_no_art_card(
 
             let badge = format!("{sys_code}{}", year.map(|y| format!("  {y}")).unwrap_or_default());
             let bsz = (if big { 12.0 } else { 10.5 }) * u;
-            text.draw(canvas, (card.x + 12.0 * u, card.y + 22.0 * u), &badge, bsz, Face::MonoBold, Rgba::hex(0xffffff).alpha(200));
+            text.draw(
+                canvas,
+                (card.x + 12.0 * u, card.y + 22.0 * u),
+                &badge,
+                bsz,
+                Face::MonoBold,
+                Rgba::hex(0xffffff).alpha(200),
+            );
 
             let tsz = (if big { 26.0 } else { 16.5 }) * u;
-            let lines = text.wrap(title, tsz, Face::Bold, (card.w - 24.0 * u).max(40.0), if big { 3 } else { 4 });
+            let lines = text.wrap(
+                title,
+                tsz,
+                Face::Bold,
+                (card.w - 24.0 * u).max(40.0),
+                if big { 3 } else { 4 },
+            );
             let lh = tsz * 1.2;
             let mut ty = card.y + card.h * 0.48 - (lines.len() as f32 * lh) * 0.5 + tsz * 0.85;
             let ink = if light { c.text } else { Rgba::hex(0xffffff) };
@@ -424,7 +470,12 @@ pub fn draw_no_art_card(
             if let Some(logo) = sys_logo {
                 let sz = (if big { 36.0 } else { 24.0 }) * u;
                 canvas.image(
-                    Rect::new(card.x + card.w - sz - 10.0 * u, card.y + card.h - sz - 10.0 * u, sz, sz),
+                    Rect::new(
+                        card.x + card.w - sz - 10.0 * u,
+                        card.y + card.h - sz - 10.0 * u,
+                        sz,
+                        sz,
+                    ),
                     logo,
                     0.85,
                 );
@@ -442,7 +493,12 @@ pub fn draw_no_art_card(
             let groove_col = if light { Rgba(0, 0, 0, 28) } else { Rgba(255, 255, 255, 22) };
             for i in 0..3 {
                 canvas.fill(
-                    Rect::new(card.x + 12.0 * u, groove_y + i as f32 * 4.0 * u, (card.w - 24.0 * u).max(12.0), 1.5),
+                    Rect::new(
+                        card.x + 12.0 * u,
+                        groove_y + i as f32 * 4.0 * u,
+                        (card.w - 24.0 * u).max(12.0),
+                        1.5,
+                    ),
                     groove_col,
                 );
             }
@@ -463,12 +519,26 @@ pub fn draw_no_art_card(
             );
             let ssz = (if big { 11.5 } else { 9.5 }) * u;
             let spec_fit = text.fit(&spec, ssz, Face::MonoBold, (sticker.w - 16.0 * u).max(16.0));
-            text.draw(canvas, (sticker.x + 8.0 * u, sticker.y + 19.0 * u), &spec_fit, ssz, Face::MonoBold, c.dim);
+            text.draw(
+                canvas,
+                (sticker.x + 8.0 * u, sticker.y + 19.0 * u),
+                &spec_fit,
+                ssz,
+                Face::MonoBold,
+                c.dim,
+            );
 
             let tsz = (if big { 24.0 } else { 15.0 }) * u;
-            let lines = text.wrap(title, tsz, Face::Bold, (sticker.w - 16.0 * u).max(24.0), if big { 3 } else { 4 });
+            let lines = text.wrap(
+                title,
+                tsz,
+                Face::Bold,
+                (sticker.w - 16.0 * u).max(24.0),
+                if big { 3 } else { 4 },
+            );
             let lh = tsz * 1.22;
-            let mut ty = sticker.y + sticker.h * 0.52 - (lines.len() as f32 * lh) * 0.5 + tsz * 0.85;
+            let mut ty =
+                sticker.y + sticker.h * 0.52 - (lines.len() as f32 * lh) * 0.5 + tsz * 0.85;
             for line in lines {
                 text.draw(canvas, (sticker.x + 8.0 * u, ty), &line, tsz, Face::Bold, c.text);
                 ty += lh;
@@ -476,7 +546,12 @@ pub fn draw_no_art_card(
             if let Some(logo) = sys_logo {
                 let sz = (if big { 28.0 } else { 20.0 }) * u;
                 canvas.image(
-                    Rect::new(sticker.x + sticker.w - sz - 8.0 * u, sticker.y + sticker.h - sz - 8.0 * u, sz, sz),
+                    Rect::new(
+                        sticker.x + sticker.w - sz - 8.0 * u,
+                        sticker.y + sticker.h - sz - 8.0 * u,
+                        sz,
+                        sz,
+                    ),
                     logo,
                     0.9,
                 );
@@ -486,7 +561,12 @@ pub fn draw_no_art_card(
             // Swiss-typographic Criterion / Penguin Classics archival sleeve.
             let sleeve_bg = if light { Rgba::hex(0xfdfcf9) } else { Rgba::hex(0x14151a) };
             canvas.rounded(card, r, sleeve_bg);
-            canvas.outline(card, r, 1.0, if light { Rgba(25, 24, 22, 34) } else { Rgba(255, 255, 255, 26) });
+            canvas.outline(
+                card,
+                r,
+                1.0,
+                if light { Rgba(25, 24, 22, 34) } else { Rgba(255, 255, 255, 26) },
+            );
             let inner = card.inset(9.0 * u);
             canvas.outline(inner, 3.0 * u, 1.0, sys_col.alpha(if light { 120 } else { 95 }));
 
@@ -498,22 +578,52 @@ pub fn draw_no_art_card(
             );
             let hsz = (if big { 11.0 } else { 9.5 }) * u;
             let hfit = text.fit(&head, hsz, Face::Bold, (inner.w - 16.0 * u).max(16.0));
-            text.draw_centred(canvas, (inner.x + inner.w * 0.5, inner.y + 18.0 * u), &hfit, hsz, Face::Bold, sys_col);
-            canvas.hairline_h(inner.x + 12.0 * u, inner.y + 25.0 * u, (inner.w - 24.0 * u).max(0.0), c.high);
+            text.draw_centred(
+                canvas,
+                (inner.x + inner.w * 0.5, inner.y + 18.0 * u),
+                &hfit,
+                hsz,
+                Face::Bold,
+                sys_col,
+            );
+            canvas.hairline_h(
+                inner.x + 12.0 * u,
+                inner.y + 25.0 * u,
+                (inner.w - 24.0 * u).max(0.0),
+                c.high,
+            );
 
             // Bold Noto Serif display title centered in breathing room
             let tsz = (if big { 27.0 } else { 16.0 }) * u;
-            let lines = text.wrap(title, tsz, Face::SerifBold, (inner.w - 20.0 * u).max(24.0), if big { 3 } else { 4 });
+            let lines = text.wrap(
+                title,
+                tsz,
+                Face::SerifBold,
+                (inner.w - 20.0 * u).max(24.0),
+                if big { 3 } else { 4 },
+            );
             let lh = tsz * 1.24;
             let mut ty = inner.y + inner.h * 0.54 - (lines.len() as f32 * lh) * 0.5 + tsz * 0.85;
             for line in lines {
-                text.draw_centred(canvas, (inner.x + inner.w * 0.5, ty), &line, tsz, Face::SerifBold, c.text);
+                text.draw_centred(
+                    canvas,
+                    (inner.x + inner.w * 0.5, ty),
+                    &line,
+                    tsz,
+                    Face::SerifBold,
+                    c.text,
+                );
                 ty += lh;
             }
             if let Some(logo) = sys_logo {
                 let sz = (if big { 26.0 } else { 18.0 }) * u;
                 canvas.image(
-                    Rect::new(inner.x + inner.w * 0.5 - sz * 0.5, inner.y + inner.h - sz - 8.0 * u, sz, sz),
+                    Rect::new(
+                        inner.x + inner.w * 0.5 - sz * 0.5,
+                        inner.y + inner.h - sz - 8.0 * u,
+                        sz,
+                        sz,
+                    ),
                     logo,
                     0.85,
                 );
@@ -529,17 +639,33 @@ pub fn draw_no_art_card(
 
             // Top bus header bar
             let hdr_h = (if big { 24.0 } else { 18.0 }) * u;
-            canvas.fill(Rect::new(card.x, card.y, card.w, hdr_h), sys_col.alpha(if light { 35 } else { 52 }));
+            canvas.fill(
+                Rect::new(card.x, card.y, card.w, hdr_h),
+                sys_col.alpha(if light { 35 } else { 52 }),
+            );
             let hsz = (if big { 11.0 } else { 9.5 }) * u;
             let bus = format!(
                 "ROM // {sys_code}{}",
                 year.map(|y| format!(" // {y}")).unwrap_or_default()
             );
             let bfit = text.fit(&bus, hsz, Face::MonoBold, (card.w - 18.0 * u).max(16.0));
-            text.draw(canvas, (card.x + 10.0 * u, card.y + hdr_h * 0.72), &bfit, hsz, Face::MonoBold, sys_col);
+            text.draw(
+                canvas,
+                (card.x + 10.0 * u, card.y + hdr_h * 0.72),
+                &bfit,
+                hsz,
+                Face::MonoBold,
+                sys_col,
+            );
 
             let tsz = (if big { 24.0 } else { 14.5 }) * u;
-            let lines = text.wrap(title, tsz, Face::MonoBold, (card.w - 20.0 * u).max(24.0), if big { 3 } else { 4 });
+            let lines = text.wrap(
+                title,
+                tsz,
+                Face::MonoBold,
+                (card.w - 20.0 * u).max(24.0),
+                if big { 3 } else { 4 },
+            );
             let lh = tsz * 1.24;
             let mut ty = card.y + card.h * 0.50 - (lines.len() as f32 * lh) * 0.5 + tsz * 0.85;
             for line in lines {
@@ -605,12 +731,8 @@ pub fn draw_hero_header(
         if let Some(logo_img) = logo {
             let max_w = (rect.w * 0.56).min(360.0 * u);
             let max_h = (rect.h * 0.46).min(120.0 * u);
-            let logo_box = Rect::new(
-                rect.x + 18.0 * u,
-                rect.y + rect.h - max_h - 16.0 * u,
-                max_w,
-                max_h,
-            );
+            let logo_box =
+                Rect::new(rect.x + 18.0 * u, rect.y + rect.h - max_h - 16.0 * u, max_w, max_h);
             canvas.image_contain(logo_box, logo_img, 1.0);
             drew_logo = true;
         }

@@ -22,9 +22,7 @@ use crate::icons::ui;
 use crate::meta::ProviderChoice;
 use crate::meta::creds::Credentials;
 use crate::settings::{Place, PortConfig, Settings, region_name};
-use crate::theme::{
-    CustomSlot, CustomTheme, EMULATOR_THEMES, ThemeMode, hsv_to_rgb, rgb_to_hsv,
-};
+use crate::theme::{CustomSlot, CustomTheme, EMULATOR_THEMES, ThemeMode, hsv_to_rgb, rgb_to_hsv};
 
 /// Left-sidebar categories of the Settings screen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

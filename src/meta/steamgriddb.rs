@@ -75,7 +75,11 @@ fn path_encode(s: &str) -> String {
 
 /// Picks the best-matching SteamGridDB game ID from an autocomplete response JSON.
 #[must_use]
-pub fn pick_best_game(body: &Value, target_title: &str, target_year: Option<u16>) -> Option<(u64, String)> {
+pub fn pick_best_game(
+    body: &Value,
+    target_title: &str,
+    target_year: Option<u16>,
+) -> Option<(u64, String)> {
     if body.get("success").and_then(Value::as_bool) != Some(true) {
         return None;
     }
@@ -101,7 +105,8 @@ pub fn pick_best_game(body: &Value, target_title: &str, target_year: Option<u16>
         if entry.get("verified").and_then(Value::as_bool) == Some(true) {
             score += 8;
         }
-        if let (Some(want_y), Some(ts)) = (target_year, entry.get("release_date").and_then(Value::as_i64))
+        if let (Some(want_y), Some(ts)) =
+            (target_year, entry.get("release_date").and_then(Value::as_i64))
             && let Some(cand_y) = super::igdb::unix_year(ts)
         {
             let diff = want_y.abs_diff(cand_y);
@@ -169,9 +174,7 @@ pub fn test_key(api_key: &str, net: &mut Net, store: &Store) -> Result<String, S
                 Err("SteamGridDB rejected the request".into())
             }
         }
-        Ok(Answer::Unauthorized(_)) => {
-            Err("Invalid SteamGridDB API key (HTTP 401/403)".into())
-        }
+        Ok(Answer::Unauthorized(_)) => Err("Invalid SteamGridDB API key (HTTP 401/403)".into()),
         Ok(Answer::Missing | Answer::Same) => Err("SteamGridDB endpoint unavailable".into()),
         Err(Later::Off) => Err("Online lookups are turned off".into()),
         Err(Later::Waiting) => Err("Could not reach SteamGridDB (check connection)".into()),
@@ -299,7 +302,10 @@ mod tests {
             }"#,
         )
         .unwrap();
-        assert_eq!(pick_best_game(&json, "Super Metroid (USA)", Some(1994)), Some((42, "Super Metroid".into())));
+        assert_eq!(
+            pick_best_game(&json, "Super Metroid (USA)", Some(1994)),
+            Some((42, "Super Metroid".into()))
+        );
     }
 
     #[test]
@@ -315,7 +321,10 @@ mod tests {
             }"#,
         )
         .unwrap();
-        assert_eq!(pick_best_asset(&json).as_deref(), Some("https://cdn2.steamgriddb.com/hero/best.png"));
+        assert_eq!(
+            pick_best_asset(&json).as_deref(),
+            Some("https://cdn2.steamgriddb.com/hero/best.png")
+        );
         assert!(is_cdn_url("https://cdn2.steamgriddb.com/logo/x.png"));
         assert!(!is_cdn_url("https://evil.example/x.png"));
     }
