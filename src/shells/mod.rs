@@ -193,6 +193,25 @@ fn draw_overlays(home: &mut Home, canvas: &mut Canvas<'_>, overlay: Rect, u: f32
             home.hits.push((r, Hit::Research(h)));
         }
     }
+    if let Some((said, _)) = &home.said {
+        let c = home.theme.colours;
+        let max_w = (size.0 * 0.62).clamp(240.0 * u, 620.0 * u);
+        let fit = home.text.fit(said, 13.5 * u, Face::Bold, max_w - 32.0 * u);
+        let tw = home.text.width(&fit, 13.5 * u, Face::Bold);
+        let pw = (tw + 34.0 * u).min(max_w);
+        let ph = 34.0 * u;
+        let pill = Rect::new((size.0 - pw) * 0.5, size.1 - 92.0 * u, pw, ph);
+        canvas.rounded(pill, ph * 0.5, c.panel.alpha(242));
+        canvas.outline(pill, ph * 0.5, 1.2, c.accent);
+        home.text.draw_centred(
+            canvas,
+            (pill.x + pill.w * 0.5, pill.y + ph * 0.5 + 4.8 * u),
+            &fit,
+            13.5 * u,
+            Face::Bold,
+            c.text,
+        );
+    }
     if let Some(yes) = home.quit_confirm {
         home.draw_quit_confirm(canvas, Rect::new(0.0, 0.0, size.0, size.1), u, yes);
     }
@@ -205,7 +224,7 @@ pub(crate) fn draw_csd_if_windowed(
     bar: Rect,
     u: f32,
 ) -> f32 {
-    if !home.is_fullscreen && home.data.is_none() {
+    if !home.is_fullscreen && !cfg!(target_os = "android") {
         let c = home.theme.colours;
         let ([min_r, max_r, close_r], next_right) = crate::draw::draw_window_controls(
             canvas,

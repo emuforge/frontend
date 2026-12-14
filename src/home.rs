@@ -3882,6 +3882,9 @@ impl View for Home {
     }
 
     fn draw(&mut self, rgba: &mut [u8], size: (u32, u32)) {
+        if self.said.as_ref().is_some_and(|(_, at)| at.elapsed() >= SAID) {
+            self.said = None;
+        }
         let mut canvas = Canvas::new(rgba, size);
         self.draw_all(&mut canvas);
         self.changed = false;
@@ -4555,6 +4558,10 @@ impl View for Home {
 
     fn woken(&mut self) -> Flow {
         let now = Instant::now();
+        if self.said.as_ref().is_some_and(|(_, at)| at.elapsed() >= SAID) {
+            self.said = None;
+            self.changed = true;
+        }
         if self.games_over.tick(now) | self.tabs_over.tick(now) | self.detail_over.tick(now) {
             self.changed = true;
         }
@@ -5007,5 +5014,41 @@ mod tests {
         );
         assert_eq!(screen.chosen, chosen_before);
         assert!(screen.info_overlay.is_some());
+    }
+
+    #[test]
+    fn idle_after_toast_expires_does_not_spin_redraws() {
+        let home_dir = tempfile::tempdir().expect("a folder");
+        let nes_dir = home_dir.path().join("nes");
+        std::fs::create_dir_all(&nes_dir).expect("nes dir");
+        nes(&nes_dir, "Test Game");
+        let library = Library::in_memory(&[(0, nes_dir)]).expect("library");
+        let mut screen = Home::new(library, Vec::new(), false, None);
+        let mut pixels = vec![0u8; 1280 * 720 * 4];
+
+        for style in crate::theme::UiStyle::ALL {
+            let spec = crate::theme::ThemeSpec { style, ..Default::default() };
+            screen.set_theme_spec(spec);
+            screen.draw(&mut pixels, (1280, 720));
+            assert!(!screen.changed(), "{style:?} should be clean immediately after draw");
+
+            // Simulate an expired toast (`at.elapsed() >= SAID`): it must trigger one redraw to
+            // clear itself and then return cleanly to idle (`changed() == false`).
+            screen.said = Some((
+                "Status toast".into(),
+                Instant::now().checked_sub(SAID + Duration::from_secs(1)).unwrap(),
+            ));
+            assert!(screen.changed(), "{style:?} should request one redraw when toast expires");
+            screen.draw(&mut pixels, (1280, 720));
+            assert!(screen.said.is_none(), "{style:?} must clear expired toast on draw");
+            assert!(
+                !screen.changed(),
+                "{style:?} must NOT stay dirty and spin CPU after clearing expired toast"
+            );
+            assert!(
+                screen.next().is_none(),
+                "{style:?} must NOT schedule idle timer wakeups after toast clears"
+            );
+        }
     }
 }

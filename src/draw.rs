@@ -1220,9 +1220,15 @@ impl Canvas<'_> {
         let r_outer = radius + 0.5;
         let r_outer_sq = r_outer * r_outer;
         let src_stride = (w as usize) * 4;
+        let dst_stride = (self.width as usize) * 4;
+        let inv_draw_w = (w as f32) / draw_rect.w;
+        let inv_draw_h = (h as f32) / draw_rect.h;
+        let max_sx = (w - 1) as f32;
+        let max_sy = (h - 1) as f32;
+        let fast_opaque = image.opaque && alpha_u32 == 255;
         for y in y0..y1 {
             let py = y as f32 + 0.5;
-            let sy = ((py - draw_rect.y) / draw_rect.h * h as f32 - 0.5).clamp(0.0, (h - 1) as f32);
+            let sy = ((py - draw_rect.y) * inv_draw_h - 0.5).clamp(0.0, max_sy);
             let iy = sy as i32;
             let fy = (((sy - iy as f32) * 256.0 + 0.5) as u32).min(256);
             let jy = (iy + 1).min(h - 1);
@@ -1230,6 +1236,44 @@ impl Canvas<'_> {
             let row0 = &pixels[iy as usize * src_stride..(iy as usize + 1) * src_stride];
             let row1 = &pixels[jy as usize * src_stride..(jy as usize + 1) * src_stride];
             let dy = (top_r - py).max(py - bot_r).max(0.0);
+            if fast_opaque && dy == 0.0 {
+                // Fast opaque interior scanline: zero corner math, zero alpha blending.
+                let dst_row = &mut self.pixels[y as usize * dst_stride..];
+                for x in x0..x1 {
+                    let sx = ((x as f32 + 0.5 - draw_rect.x) * inv_draw_w - 0.5).clamp(0.0, max_sx);
+                    let ix = sx as i32;
+                    let fx = (((sx - ix as f32) * 256.0 + 0.5) as u32).min(256);
+                    let jx = (ix + 1).min(w - 1);
+                    let inv_fx = 256 - fx;
+                    let ix4 = (ix as usize) * 4;
+                    let jx4 = (jx as usize) * 4;
+                    let w00 = inv_fx * inv_fy;
+                    let w10 = fx * inv_fy;
+                    let w01 = inv_fx * fy;
+                    let w11 = fx * fy;
+                    let dst = (x as usize) * 4;
+                    dst_row[dst] = ((u32::from(row0[ix4]) * w00
+                        + u32::from(row0[jx4]) * w10
+                        + u32::from(row1[ix4]) * w01
+                        + u32::from(row1[jx4]) * w11
+                        + 32768)
+                        >> 16) as u8;
+                    dst_row[dst + 1] = ((u32::from(row0[ix4 + 1]) * w00
+                        + u32::from(row0[jx4 + 1]) * w10
+                        + u32::from(row1[ix4 + 1]) * w01
+                        + u32::from(row1[jx4 + 1]) * w11
+                        + 32768)
+                        >> 16) as u8;
+                    dst_row[dst + 2] = ((u32::from(row0[ix4 + 2]) * w00
+                        + u32::from(row0[jx4 + 2]) * w10
+                        + u32::from(row1[ix4 + 2]) * w01
+                        + u32::from(row1[jx4 + 2]) * w11
+                        + 32768)
+                        >> 16) as u8;
+                    dst_row[dst + 3] = 255;
+                }
+                continue;
+            }
             let dy_sq = dy * dy;
             for x in x0..x1 {
                 let px = x as f32 + 0.5;
@@ -1244,8 +1288,7 @@ impl Canvas<'_> {
                         mask = (r_outer - d_sq.sqrt()).clamp(0.0, 1.0);
                     }
                 }
-                let sx =
-                    ((px - draw_rect.x) / draw_rect.w * w as f32 - 0.5).clamp(0.0, (w - 1) as f32);
+                let sx = ((px - draw_rect.x) * inv_draw_w - 0.5).clamp(0.0, max_sx);
                 let ix = sx as i32;
                 let fx = (((sx - ix as f32) * 256.0 + 0.5) as u32).min(256);
                 let jx = (ix + 1).min(w - 1);
