@@ -28,7 +28,7 @@ use crate::meta_ui::{
 use crate::theme::{DARK, Theme, ThemeSpec};
 
 /// How long the bottom bar says something.
-const SAID: Duration = Duration::from_secs(6);
+pub(crate) const SAID: Duration = Duration::from_secs(6);
 
 /// A key of the keyboard on the screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -181,6 +181,10 @@ pub(crate) enum Hit {
     QuitOutside,
     QuitPanel,
     QuitConfirm(bool),
+    MobileLibraryTab,
+    MobileSystemsSheet,
+    MobileSystemsClose,
+    MobileSystemPick(usize),
     Outside,
 }
 
@@ -375,6 +379,14 @@ pub struct Home {
     detail_scroll: f32,
     /// Maximum vertical scroll offset inside the mobile game detail sheet.
     detail_max_scroll: f32,
+    /// Whether DECK Mobile's 2-column Systems touch sheet modal is open.
+    pub(crate) systems_sheet: bool,
+    /// Vertical scroll offset inside DECK Mobile's Systems sheet.
+    pub(crate) systems_sheet_scroll: f32,
+    /// Maximum vertical scroll offset inside DECK Mobile's Systems sheet.
+    pub(crate) systems_sheet_max: f32,
+    /// Bounds of DECK Mobile's horizontal carousel / hero strip for touch horizontal swiping.
+    pub(crate) mobile_carousel_rect: Rect,
 }
 
 impl Home {
@@ -460,6 +472,10 @@ impl Home {
             search_limit_to_tab: false,
             detail_scroll: 0.0,
             detail_max_scroll: 0.0,
+            systems_sheet: false,
+            systems_sheet_scroll: 0.0,
+            systems_sheet_max: 0.0,
+            mobile_carousel_rect: Rect::new(0.0, 0.0, 0.0, 0.0),
         }
     }
 
@@ -471,6 +487,7 @@ impl Home {
             || self.start_menu.is_some()
             || self.context.is_some()
             || self.quit_confirm.is_some()
+            || self.systems_sheet
     }
 
     /// Reloads dynamic system icons after newly downloaded `forge-c` cores register.
@@ -1242,6 +1259,10 @@ impl Home {
 
     /// Touch-first responsive layout for phones and small/touch screens (portrait & landscape).
     fn draw_mobile(&mut self, canvas: &mut Canvas<'_>, fm: crate::mobile::FrameMetrics) {
+        if self.theme.style == crate::theme::UiStyle::Deck {
+            crate::shells::deck::draw_mobile(self, canvas, fm);
+            return;
+        }
         let theme = &{ self.theme };
         let c = &theme.colours;
         let size = fm.size;
@@ -1889,7 +1910,7 @@ impl Home {
         canvas.unclip();
     }
 
-    fn draw_mobile_search_scope(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
+    pub(crate) fn draw_mobile_search_scope(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
         let c = self.theme.colours;
         let checked = self.search_limit_to_tab;
         let tab_name = self.active_tab_label();
@@ -1940,7 +1961,7 @@ impl Home {
         self.hits.push((area, Hit::SearchLimitToggle));
     }
 
-    fn draw_mobile_search_bar(&mut self, canvas: &mut Canvas<'_>, bar: Rect, u: f32) {
+    pub(crate) fn draw_mobile_search_bar(&mut self, canvas: &mut Canvas<'_>, bar: Rect, u: f32) {
         let c = self.theme.colours;
         canvas.rounded(bar, 12.0 * u, c.raised);
         if self.search.open {
@@ -1986,7 +2007,7 @@ impl Home {
         self.hits.push((close_r, Hit::SearchClose));
     }
 
-    fn draw_mobile_keyboard(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
+    pub(crate) fn draw_mobile_keyboard(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
         let c = self.theme.colours;
         let pad = 6.0 * u;
         let rows = keyboard();
@@ -2024,7 +2045,7 @@ impl Home {
         }
     }
 
-    fn draw_mobile_empty(
+    pub(crate) fn draw_mobile_empty(
         &mut self,
         canvas: &mut Canvas<'_>,
         area: Rect,
@@ -2457,7 +2478,7 @@ impl Home {
         canvas.unclip();
     }
 
-    fn draw_mobile_detail_sheet(
+    pub(crate) fn draw_mobile_detail_sheet(
         &mut self,
         canvas: &mut Canvas<'_>,
         fm: crate::mobile::FrameMetrics,
@@ -2795,7 +2816,7 @@ impl Home {
         }
     }
 
-    fn draw_mobile_versions(&mut self, canvas: &mut Canvas<'_>, fm: crate::mobile::FrameMetrics) {
+    pub(crate) fn draw_mobile_versions(&mut self, canvas: &mut Canvas<'_>, fm: crate::mobile::FrameMetrics) {
         let c = self.theme.colours;
         let u = fm.u;
         let Some(group) = self.chosen_group().cloned() else { return };
@@ -4105,6 +4126,18 @@ impl View for Home {
             return Flow::Stay;
         }
 
+        if self.systems_sheet {
+            let tabs = self.tabs().len().max(1);
+            match button {
+                Button::Left | Button::Up => self.change_tab((self.tab + tabs - 1) % tabs),
+                Button::Right | Button::Down => self.change_tab((self.tab + 1) % tabs),
+                Button::South | Button::East | Button::Start => self.systems_sheet = false,
+                _ => {}
+            }
+            self.changed = true;
+            return Flow::Stay;
+        }
+
         // 1. Edit Metadata modal
         if let Some(modal) = &mut self.edit_modal {
             match button {
@@ -4658,11 +4691,37 @@ impl View for Home {
                 self.select(line);
                 return self.play_version(None);
             }
+            Hit::MobileLibraryTab => {
+                self.systems_sheet = false;
+                if self.search.open {
+                    self.close_search(false);
+                }
+            }
+            Hit::MobileSystemsSheet => {
+                self.systems_sheet = !self.systems_sheet;
+                self.systems_sheet_scroll = 0.0;
+                if self.systems_sheet {
+                    self.anim.on_overlay_open(self.gpu_accelerated);
+                }
+            }
+            Hit::MobileSystemsClose => {
+                self.systems_sheet = false;
+            }
+            Hit::MobileSystemPick(tab) => {
+                self.change_tab(tab);
+                self.systems_sheet = false;
+            }
             Hit::Game(line) => {
                 let again = line == self.chosen;
                 self.select(line);
                 if how == Point::RightClick {
                     self.open_game_context(pos);
+                } else if self.theme.style == crate::theme::UiStyle::Deck && self.is_mobile_mode() {
+                    // DECK Mobile already shows the full Hero Stage above: first tap focuses,
+                    // second tap (or double-click) launches directly!
+                    if again || how == Point::DoubleClick {
+                        return self.play_version(None);
+                    }
                 } else if how == Point::Touch && self.display.touch {
                     self.info_overlay = Some(0);
                     self.detail_scroll = 0.0;
@@ -4699,6 +4758,14 @@ impl View for Home {
             }
             return Flow::Stay;
         }
+        if self.systems_sheet {
+            if self.systems_sheet_max > 0.0 {
+                self.systems_sheet_scroll =
+                    (self.systems_sheet_scroll + by as f32).clamp(0.0, self.systems_sheet_max);
+                self.changed = true;
+            }
+            return Flow::Stay;
+        }
         if self.has_modal() {
             return Flow::Stay;
         }
@@ -4717,10 +4784,19 @@ impl View for Home {
     }
 
     fn scroll_x(&mut self, origin: (f64, f64), by: f64) -> Flow {
+        if self.systems_sheet {
+            if self.systems_sheet_max > 0.0 {
+                self.systems_sheet_scroll =
+                    (self.systems_sheet_scroll + by as f32).clamp(0.0, self.systems_sheet_max);
+                self.changed = true;
+            }
+            return Flow::Stay;
+        }
         if self.has_modal() {
             return Flow::Stay;
         }
-        if self.mobile_tab_strip.contains((origin.0 as f32, origin.1 as f32)) {
+        let pt = (origin.0 as f32, origin.1 as f32);
+        if self.mobile_tab_strip.contains(pt) {
             self.tabs_follow = false;
             let u = self.last_u.max(1.0);
             if self.is_mobile_mode() {
@@ -4733,6 +4809,15 @@ impl View for Home {
             } else {
                 self.tabs_moved = (self.tabs_moved + by as f32).clamp(0.0, self.tabs_max_scroll);
             }
+            self.changed = true;
+        } else if self.mobile_carousel_rect.contains(pt)
+            && (self.layout == Layout::Showcase
+                || (self.layout == Layout::Compact
+                    && self.theme.style == crate::theme::UiStyle::Deck))
+        {
+            let step = self.scroll_step_px.max(110.0);
+            self.top = (self.top + by as f32 / step).clamp(0.0, self.games_max_top);
+            self.anim.scroll.snap(self.top);
             self.changed = true;
         }
         Flow::Stay
@@ -5320,5 +5405,59 @@ mod tests {
                 "{style:?} must NOT schedule idle timer wakeups after toast clears"
             );
         }
+    }
+
+    #[test]
+    fn deck_mobile_renders_all_four_views_bottom_nav_and_systems_sheet() {
+        let home_dir = tempfile::tempdir().expect("a folder");
+        let nes_dir = home_dir.path().join("nes");
+        std::fs::create_dir_all(&nes_dir).expect("nes dir");
+        nes(&nes_dir, "Super Mario Bros");
+        nes(&nes_dir, "Metroid");
+        let library = Library::in_memory(&[(0, nes_dir)]).expect("library");
+        let mut screen = Home::new(library, Vec::new(), false, None);
+        screen.mobile_mode = true;
+        screen.set_theme_spec(ThemeSpec { style: crate::theme::UiStyle::Deck, ..Default::default() });
+
+        for (w, h) in [(390u32, 844u32), (1280u32, 720u32)] {
+            let mut pixels = vec![0u8; (w * h * 4) as usize];
+            for layout in Layout::ALL {
+                screen.set_layout(layout);
+                screen.draw(&mut pixels, (w, h));
+                assert!(
+                    screen.hits.iter().any(|(_, h)| *h == Hit::MobileSystemsSheet),
+                    "DECK mobile ({w}x{h}, {layout:?}) must render Systems bottom nav tab"
+                );
+                assert!(
+                    screen.hits.iter().any(|(_, h)| *h == Hit::DetailPlay),
+                    "DECK mobile ({w}x{h}, {layout:?}) must render Hero Play CTA"
+                );
+            }
+        }
+
+        // Clicking Systems tab opens the 2-column Systems sheet, and picking a system closes it.
+        let mut pixels = vec![0u8; 390 * 844 * 4];
+        screen.draw(&mut pixels, (390, 844));
+        let sys_btn = screen
+            .hits
+            .iter()
+            .rev()
+            .find(|(_, h)| *h == Hit::MobileSystemsSheet)
+            .map(|(r, _)| (f64::from(r.x + r.w * 0.5), f64::from(r.y + r.h * 0.5)))
+            .expect("Systems tab hit");
+        screen.point(sys_btn, Point::Click);
+        assert!(screen.systems_sheet);
+
+        screen.draw(&mut pixels, (390, 844));
+        let pick_nes = screen
+            .hits
+            .iter()
+            .rev()
+            .find(|(_, h)| matches!(h, Hit::MobileSystemPick(1)))
+            .map(|(r, _)| (f64::from(r.x + r.w * 0.5), f64::from(r.y + r.h * 0.5)))
+            .expect("NES system tile rendered in Systems sheet");
+        screen.point(pick_nes, Point::Click);
+        assert!(!screen.systems_sheet);
+        assert_eq!(screen.tab, 1);
     }
 }
