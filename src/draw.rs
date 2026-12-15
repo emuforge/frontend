@@ -373,7 +373,19 @@ impl<'a> Canvas<'a> {
                 pixels.as_chunks_mut::<4>().0.fill([color.0, color.1, color.2, color.3]);
             }
             Target::Gpu(frame) => {
-                frame.clear = rgba_arr(color);
+                // Always emit a fullscreen quad (especially for translucent scrims composited
+                // over a paused game via `draw_ui_over`, where the color buffer is not cleared).
+                if color.3 > 0 {
+                    frame.commands.push(UiCmd::Rect {
+                        rect: [0.0, 0.0, self.width as f32, self.height as f32],
+                        radius: 0.0,
+                        chamfer: 0.0,
+                        stroke: 0.0,
+                        color0: rgba_arr(color),
+                        color1: rgba_arr(color),
+                        grad: UiGrad::Solid,
+                    });
+                }
             }
             Target::Inspect(rec) => {
                 let full = InspectRect::new(0.0, 0.0, self.width as f32, self.height as f32);

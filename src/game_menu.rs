@@ -4834,6 +4834,54 @@ impl InGame {
             self.hits.push((r, MenuHit::Item(idx)));
         }
     }
+
+    fn draw_on_canvas(&mut self, canvas: &mut Canvas<'_>, size: (u32, u32), game: &dyn Control) {
+        self.poll_compat_lookup();
+        self.changed = false;
+        if self.page == Page::Controls {
+            self.ensure_ctrl_editor(game);
+            self.ensure_touch_layout(game);
+        }
+        let fm = FrameMetrics::compute(
+            (size.0 as f32, size.1 as f32),
+            self.display,
+            self.ctx.android || self.ctx.mobile_mode,
+        );
+        self.last_fm = Some(fm);
+        let theme = self.theme;
+        // Fast-path fullscreen 1:1 touch layout editing: skip building `shown()` / core settings
+        // on every drag move so button repositioning runs at locked 60 fps.
+        if fm.mobile && self.page == Page::Controls && self.touch_fullscreen {
+            self.hits.clear();
+            self.touch_preview_rect = Rect::new(0.0, 0.0, 0.0, 0.0);
+            self.touch_preview_vp = None;
+            self.draw_mobile_touch_fullscreen(canvas, &theme, fm);
+            return;
+        }
+        let shown = self.shown(game);
+        if self.is_forge01() {
+            let fc = self.forge_ctx(game, &shown);
+            self.draw_forge01(canvas, &theme, fm, &shown, &fc);
+            return;
+        }
+        if fm.mobile {
+            self.draw_mobile(canvas, &theme, fm, &shown, game);
+            return;
+        }
+        let mut hits = Vec::new();
+        draw_full(
+            canvas,
+            &theme,
+            &mut self.text,
+            &shown,
+            &self.pictures,
+            self.ctrl_editor.as_ref(),
+            &mut self.ctrl_art,
+            &self.live_pads,
+            &mut hits,
+        );
+        self.hits = hits;
+    }
 }
 
 impl GameMenu for InGame {
@@ -4898,53 +4946,15 @@ impl GameMenu for InGame {
     }
 
     fn draw(&mut self, rgba: &mut [u8], size: (u32, u32), game: &dyn Control) {
-        self.poll_compat_lookup();
-        self.changed = false;
-        if self.page == Page::Controls {
-            self.ensure_ctrl_editor(game);
-            self.cached_store.borrow_mut().take();
-            self.ensure_touch_layout(game);
-        }
-        let fm = FrameMetrics::compute(
-            (size.0 as f32, size.1 as f32),
-            self.display,
-            self.ctx.android || self.ctx.mobile_mode,
-        );
-        self.last_fm = Some(fm);
-        let theme = self.theme;
         let mut canvas = Canvas::new(rgba, size);
-        // Fast-path fullscreen 1:1 touch layout editing: skip building `shown()` / core settings
-        // on every drag move so button repositioning runs at locked 60 fps.
-        if fm.mobile && self.page == Page::Controls && self.touch_fullscreen {
-            self.hits.clear();
-            self.touch_preview_rect = Rect::new(0.0, 0.0, 0.0, 0.0);
-            self.touch_preview_vp = None;
-            self.draw_mobile_touch_fullscreen(&mut canvas, &theme, fm);
-            return;
-        }
-        let shown = self.shown(game);
-        if self.is_forge01() {
-            let fc = self.forge_ctx(game, &shown);
-            self.draw_forge01(&mut canvas, &theme, fm, &shown, &fc);
-            return;
-        }
-        if fm.mobile {
-            self.draw_mobile(&mut canvas, &theme, fm, &shown, game);
-            return;
-        }
-        let mut hits = Vec::new();
-        draw_full(
-            &mut canvas,
-            &theme,
-            &mut self.text,
-            &shown,
-            &self.pictures,
-            self.ctrl_editor.as_ref(),
-            &mut self.ctrl_art,
-            &self.live_pads,
-            &mut hits,
-        );
-        self.hits = hits;
+        self.draw_on_canvas(&mut canvas, size, game);
+    }
+
+    fn draw_gpu(&mut self, frame: &mut forge_app::ui_gpu::UiFrame, game: &dyn Control) -> bool {
+        let size = frame.size;
+        let mut canvas = Canvas::recording(frame);
+        self.draw_on_canvas(&mut canvas, size, game);
+        true
     }
 
     fn press(&mut self, button: Button, game: &mut dyn Control) -> MenuFlow {

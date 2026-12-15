@@ -64,3 +64,14 @@ opt-level = 1
 lto = "thin"
 codegen-units = 4
 debug = "line-tables-only"
+
+# Local workspace path patch while shared `forge` performance commits are developed locally.
+# Before pushing `frontend`, push `forge` and bump the `rev` pins above, then remove this block.
+[patch."https://github.com/emuforge/forge"]
+forge-app = { path = "../forge/crates/forge-app" }
+forge-c = { path = "../forge/crates/forge-c" }
+forge-disc = { path = "../forge/crates/forge-disc" }
+forge-libretro = { path = "../forge/crates/forge-libretro" }
+forge-menu = { path = "../forge/crates/forge-menu" }
+forge-theme = { path = "../forge/crates/forge-theme" }
+forge-zip = { path = "../forge/crates/forge-zip" }
