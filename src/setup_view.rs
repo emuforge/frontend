@@ -998,7 +998,8 @@ impl SetupView {
         // In Landscape on Main page (non-DECK), use a left vertical sidebar for Back + Categories.
         // DECK Mobile uses the consistent top category pill rail + persistent bottom tab bar across
         // both portrait and landscape windows (matching deck-mobile-settings.png).
-        if !fm.portrait && matches!(setup.page, Page::Main) && !is_deck_main {
+        let f01 = theme.style == UiStyle::Forge01;
+        if !fm.portrait && matches!(setup.page, Page::Main) && !is_deck_main && !f01 {
             let side_w = 172.0 * u;
             let side_right = safe.x + side_w;
             canvas.fill(Rect::new(0.0, 0.0, side_right, size.1), c.panel);
@@ -1143,78 +1144,121 @@ impl SetupView {
         }
 
         // Portrait / DECK Mobile (or sub-pages): top header bar + horizontal category pills.
-        let header_h = 54.0 * u;
+        let header_h = if f01 { 56.0 * u } else { 54.0 * u };
         let header_bottom = safe.y + header_h;
         let light_bg = crate::style::is_light(c.background);
-        let hdr_fill = if is_deck_main {
-            if light_bg { Rgba(255, 255, 255, 232) } else { Rgba(13, 20, 34, 224) }
+        let f01_compact = f01 && !fm.portrait && safe.h < 480.0 * u;
+        let mut f01_rail = (0.0, 0.0);
+        if f01 {
+            f01_rail =
+                self.draw_f01_mobile_header(canvas, text, theme, setup, fm, header_h, f01_compact);
         } else {
-            c.panel
-        };
-        canvas.fill(Rect::new(0.0, 0.0, size.0, header_bottom), hdr_fill);
-        canvas.fill(Rect::new(0.0, header_bottom - 1.0, size.0, 1.0), c.high);
-        if !setup.facts.is_fullscreen && !setup.facts.android {
-            self.hits.push((Rect::new(0.0, 0.0, size.0, header_bottom), Hit::TitleBarDrag));
-        }
-        let back_s = 40.0 * u;
-        let back_r = Rect::new(safe.x + pad, safe.y + (header_h - back_s) * 0.5, back_s, back_s);
-        canvas.rounded(back_r, if is_deck_main { back_s * 0.5 } else { 12.0 * u }, c.raised);
-        text.draw_centred(
-            canvas,
-            (back_r.x + back_r.w * 0.5, back_r.y + back_r.h * 0.5 + 6.0 * u),
-            ui::ARROW_LEFT,
-            17.0 * u,
-            Face::Icons,
-            c.text,
-        );
-        self.hits.push((back_r, Hit::Back));
-
-        let title_right = if !fm.portrait && !setup.facts.is_fullscreen && !setup.facts.android {
-            let ([min_r, max_r, close_r], next_right) = crate::draw::draw_window_controls(
+            let hdr_fill = if is_deck_main {
+                if light_bg { Rgba(255, 255, 255, 232) } else { Rgba(13, 20, 34, 224) }
+            } else {
+                c.panel
+            };
+            canvas.fill(Rect::new(0.0, 0.0, size.0, header_bottom), hdr_fill);
+            canvas.fill(Rect::new(0.0, header_bottom - 1.0, size.0, 1.0), c.high);
+            if !setup.facts.is_fullscreen && !setup.facts.android {
+                self.hits.push((Rect::new(0.0, 0.0, size.0, header_bottom), Hit::TitleBarDrag));
+            }
+            let back_s = 40.0 * u;
+            let back_r =
+                Rect::new(safe.x + pad, safe.y + (header_h - back_s) * 0.5, back_s, back_s);
+            canvas.rounded(back_r, if is_deck_main { back_s * 0.5 } else { 12.0 * u }, c.raised);
+            text.draw_centred(
                 canvas,
-                text,
-                Rect::new(0.0, safe.y, size.0, header_h),
-                u,
-                setup.facts.is_maximized,
-                c,
+                (back_r.x + back_r.w * 0.5, back_r.y + back_r.h * 0.5 + 6.0 * u),
+                ui::ARROW_LEFT,
+                17.0 * u,
+                Face::Icons,
+                c.text,
             );
-            self.hits.push((min_r, Hit::WinMinimize));
-            self.hits.push((max_r, Hit::WinMaximize));
-            self.hits.push((close_r, Hit::WinClose));
-            next_right
-        } else {
-            safe.x + safe.w - pad
-        };
+            self.hits.push((back_r, Hit::Back));
 
-        let tx = back_r.x + back_r.w + 12.0 * u;
-        let title_w = (title_right - tx).max(80.0 * u);
-        let title = text.fit(&setup.title(), 19.0 * u, Face::Bold, title_w);
-        text.draw(
-            canvas,
-            (tx, safe.y + header_h * 0.5 + 6.5 * u),
-            &title,
-            19.0 * u,
-            Face::Bold,
-            c.text,
-        );
+            let title_right = if !fm.portrait && !setup.facts.is_fullscreen && !setup.facts.android
+            {
+                let ([min_r, max_r, close_r], next_right) = crate::draw::draw_window_controls(
+                    canvas,
+                    text,
+                    Rect::new(0.0, safe.y, size.0, header_h),
+                    u,
+                    setup.facts.is_maximized,
+                    c,
+                );
+                self.hits.push((min_r, Hit::WinMinimize));
+                self.hits.push((max_r, Hit::WinMaximize));
+                self.hits.push((close_r, Hit::WinClose));
+                next_right
+            } else {
+                safe.x + safe.w - pad
+            };
+
+            let tx = back_r.x + back_r.w + 12.0 * u;
+            let title_w = (title_right - tx).max(80.0 * u);
+            let title = text.fit(&setup.title(), 19.0 * u, Face::Bold, title_w);
+            text.draw(
+                canvas,
+                (tx, safe.y + header_h * 0.5 + 6.5 * u),
+                &title,
+                19.0 * u,
+                Face::Bold,
+                c.text,
+            );
+        }
 
         let mut cur_y = header_bottom;
 
         if matches!(setup.page, Page::Main) {
             // Horizontal swipeable category pill strip.
-            let strip_h = 48.0 * u;
-            let strip = Rect::new(safe.x, cur_y, safe.w, strip_h);
+            let strip_h = if f01_compact {
+                0.0
+            } else if f01 {
+                56.0 * u
+            } else {
+                48.0 * u
+            };
+            let strip = if f01_compact {
+                Rect::new(f01_rail.0, safe.y, (f01_rail.1 - f01_rail.0).max(80.0 * u), header_h)
+            } else {
+                Rect::new(safe.x, cur_y, safe.w, strip_h)
+            };
             self.mobile_cat_strip = strip;
-            self.draw_mobile_categories(
-                canvas,
-                text,
-                theme,
-                u,
-                strip,
-                setup.category,
-                setup.sidebar_focus,
-            );
+            if f01 {
+                self.draw_f01_mobile_rail(
+                    canvas,
+                    text,
+                    theme,
+                    u,
+                    strip,
+                    setup.category,
+                    setup.sidebar_focus,
+                    f01_compact,
+                );
+            } else {
+                self.draw_mobile_categories(
+                    canvas,
+                    text,
+                    theme,
+                    u,
+                    strip,
+                    setup.category,
+                    setup.sidebar_focus,
+                );
+            }
             cur_y += strip_h;
+            if f01 && (fm.portrait || safe.h > 600.0 * u) {
+                cur_y += 8.0 * u;
+                cur_y += self.draw_f01_mobile_head(
+                    canvas,
+                    text,
+                    theme,
+                    u,
+                    (safe.x + pad, cur_y, safe.w - pad * 2.0),
+                    setup.category,
+                );
+            }
 
             // Restart banner if needed.
             if !setup.facts.restart_required.is_empty() {
@@ -1872,8 +1916,8 @@ impl SetupView {
             (ctrl_area.x + 2.0 * u, cy + 12.0 * u),
             &sfit,
             11.5 * u,
-            Face::Bold,
-            c.dim,
+            section_face(theme),
+            section_col(theme, c.dim),
         );
         cy += 20.0 * u;
 
@@ -3122,8 +3166,12 @@ impl SetupView {
             (area.x + 4.0 * u, y + 15.0 * u),
             "INTERFACE STYLE",
             12.0 * u,
-            Face::Bold,
-            if sec_foc && setup.appearance_section == 0 { c.accent } else { c.dim },
+            section_face(theme),
+            if sec_foc && setup.appearance_section == 0 {
+                c.accent
+            } else {
+                section_col(theme, c.dim)
+            },
         );
         y += 24.0 * u;
         let style_cols: usize = if mobile { 2 } else { 4 };
@@ -3272,16 +3320,18 @@ impl SetupView {
                 c.dim,
             );
             let on = settings.mobile_mode;
-            canvas.rounded(sw_r, sw_h * 0.5, if on { c.accent } else { c.raised });
-            canvas.outline(sw_r, sw_h * 0.5, 1.0 * u, if on { c.accent } else { c.high });
-            let knob_r = (sw_h - 6.0 * u) * 0.5;
-            let knob_x =
-                if on { sw_r.x + sw_r.w - knob_r - 3.0 * u } else { sw_r.x + knob_r + 3.0 * u };
-            canvas.circle(
-                (knob_x, sw_r.y + sw_r.h * 0.5),
-                knob_r,
-                if on { c.on_accent } else { c.text },
-            );
+            if !f01_toggle_if(canvas, theme, sw_r, on, u) {
+                canvas.rounded(sw_r, sw_h * 0.5, if on { c.accent } else { c.raised });
+                canvas.outline(sw_r, sw_h * 0.5, 1.0 * u, if on { c.accent } else { c.high });
+                let knob_r = (sw_h - 6.0 * u) * 0.5;
+                let knob_x =
+                    if on { sw_r.x + sw_r.w - knob_r - 3.0 * u } else { sw_r.x + knob_r + 3.0 * u };
+                canvas.circle(
+                    (knob_x, sw_r.y + sw_r.h * 0.5),
+                    knob_r,
+                    if on { c.on_accent } else { c.text },
+                );
+            }
             if mm_r.y + mm_r.h > clip_top && mm_r.y < clip_bot {
                 self.hits.push((mm_r, Hit::ToggleMobileMode));
             }
@@ -3298,8 +3348,12 @@ impl SetupView {
             (area.x + 4.0 * u, y + 15.0 * u),
             if mobile { "LIBRARY VIEW" } else { "COLLECTION VIEW PRESET" },
             12.0 * u,
-            Face::Bold,
-            if sec_foc && setup.appearance_section == sec_layout { c.accent } else { c.dim },
+            section_face(theme),
+            if sec_foc && setup.appearance_section == sec_layout {
+                c.accent
+            } else {
+                section_col(theme, c.dim)
+            },
         );
         y += 24.0 * u;
         if mobile && theme.style != UiStyle::Deck {
@@ -3431,8 +3485,8 @@ impl SetupView {
             (mode_box.x + box_pad, my + 14.0 * u),
             "THEME MODE",
             12.0 * u,
-            Face::Bold,
-            c.dim,
+            section_face(theme),
+            section_col(theme, c.dim),
         );
         if settings.theme.mode.is_none() {
             let badge = "Auto (OS)";
@@ -3536,16 +3590,18 @@ impl SetupView {
         let dyn_on = settings.theme.dynamic_emulator;
         let sw_col =
             if dyn_on { if is_custom { c.accent.alpha(120) } else { c.accent } } else { c.raised };
-        canvas.rounded(sw_r, sw_h * 0.5, sw_col);
-        canvas.outline(sw_r, sw_h * 0.5, 1.0 * u, if dyn_on { sw_col } else { c.high });
         let knob_r = (sw_h - 6.0 * u) * 0.5;
-        let knob_x =
-            if dyn_on { sw_r.x + sw_r.w - knob_r - 3.0 * u } else { sw_r.x + knob_r + 3.0 * u };
-        canvas.circle(
-            (knob_x, sw_r.y + sw_r.h * 0.5),
-            knob_r,
-            if dyn_on { c.on_accent } else { c.text },
-        );
+        if !f01_toggle_if(canvas, theme, sw_r, dyn_on, u) {
+            canvas.rounded(sw_r, sw_h * 0.5, sw_col);
+            canvas.outline(sw_r, sw_h * 0.5, 1.0 * u, if dyn_on { sw_col } else { c.high });
+            let knob_x =
+                if dyn_on { sw_r.x + sw_r.w - knob_r - 3.0 * u } else { sw_r.x + knob_r + 3.0 * u };
+            canvas.circle(
+                (knob_x, sw_r.y + sw_r.h * 0.5),
+                knob_r,
+                if dyn_on { c.on_accent } else { c.text },
+            );
+        }
 
         let text_max = (sw_r.x - dyn_r.x - 18.0 * u).max(80.0 * u);
         let dyn_title =
@@ -3591,15 +3647,20 @@ impl SetupView {
         );
         let amb_on = settings.theme.ambient_hero;
         let asw_col = if amb_on { c.accent } else { c.raised };
-        canvas.rounded(asw_r, sw_h * 0.5, asw_col);
-        canvas.outline(asw_r, sw_h * 0.5, 1.0 * u, if amb_on { asw_col } else { c.high });
-        let aknob_x =
-            if amb_on { asw_r.x + asw_r.w - knob_r - 3.0 * u } else { asw_r.x + knob_r + 3.0 * u };
-        canvas.circle(
-            (aknob_x, asw_r.y + asw_r.h * 0.5),
-            knob_r,
-            if amb_on { c.on_accent } else { c.text },
-        );
+        if !f01_toggle_if(canvas, theme, asw_r, amb_on, u) {
+            canvas.rounded(asw_r, sw_h * 0.5, asw_col);
+            canvas.outline(asw_r, sw_h * 0.5, 1.0 * u, if amb_on { asw_col } else { c.high });
+            let aknob_x = if amb_on {
+                asw_r.x + asw_r.w - knob_r - 3.0 * u
+            } else {
+                asw_r.x + knob_r + 3.0 * u
+            };
+            canvas.circle(
+                (aknob_x, asw_r.y + asw_r.h * 0.5),
+                knob_r,
+                if amb_on { c.on_accent } else { c.text },
+            );
+        }
         let amb_title = text.fit("Ambient Hero backdrop", 13.5 * u, Face::Bold, text_max);
         text.draw(
             canvas,
@@ -3645,8 +3706,8 @@ impl SetupView {
             (emu_box.x + box_pad, ey + 14.0 * u),
             "EMULATOR THEMES",
             12.0 * u,
-            Face::Bold,
-            c.dim,
+            section_face(theme),
+            section_col(theme, c.dim),
         );
         if is_custom {
             let note = "Overridden by Custom";
@@ -3839,16 +3900,18 @@ impl SetupView {
                 sw_h,
             );
             let on = settings.fullscreen;
-            canvas.rounded(sw_r, sw_h * 0.5, if on { c.accent } else { c.raised });
-            canvas.outline(sw_r, sw_h * 0.5, 1.0 * u, if on { c.accent } else { c.high });
-            let knob_r = (sw_h - 6.0 * u) * 0.5;
-            let knob_x =
-                if on { sw_r.x + sw_r.w - knob_r - 3.0 * u } else { sw_r.x + knob_r + 3.0 * u };
-            canvas.circle(
-                (knob_x, sw_r.y + sw_r.h * 0.5),
-                knob_r,
-                if on { c.on_accent } else { c.text },
-            );
+            if !f01_toggle_if(canvas, theme, sw_r, on, u) {
+                canvas.rounded(sw_r, sw_h * 0.5, if on { c.accent } else { c.raised });
+                canvas.outline(sw_r, sw_h * 0.5, 1.0 * u, if on { c.accent } else { c.high });
+                let knob_r = (sw_h - 6.0 * u) * 0.5;
+                let knob_x =
+                    if on { sw_r.x + sw_r.w - knob_r - 3.0 * u } else { sw_r.x + knob_r + 3.0 * u };
+                canvas.circle(
+                    (knob_x, sw_r.y + sw_r.h * 0.5),
+                    knob_r,
+                    if on { c.on_accent } else { c.text },
+                );
+            }
             if fs_r.y + fs_r.h > clip_top && fs_r.y < clip_bot {
                 self.hits.push((fs_r, Hit::ToggleFullscreen));
             }
@@ -4070,7 +4133,14 @@ impl SetupView {
         let mut wy = wheel_r.y + wheel_r.h + 14.0 * u;
         let bx = wheel_panel.x + pad;
         let bw = (wheel_panel.w - pad * 2.0).max(80.0 * u);
-        text.draw(canvas, (bx, wy + 13.0 * u), "BRIGHTNESS", 11.5 * u, Face::Bold, c.dim);
+        text.draw(
+            canvas,
+            (bx, wy + 13.0 * u),
+            "BRIGHTNESS",
+            11.5 * u,
+            section_face(theme),
+            section_col(theme, c.dim),
+        );
         let pct = format!("{}%", (v * 100.0).round() as u32);
         let pw = text.width(&pct, 11.5 * u, Face::Bold);
         text.draw(canvas, (bx + bw - pw, wy + 13.0 * u), &pct, 11.5 * u, Face::Bold, c.text);
@@ -4132,7 +4202,14 @@ impl SetupView {
         let mut sy = slots_panel.y + pad;
         let sx0 = slots_panel.x + pad;
         let sw_inner = (slots_panel.w - pad * 2.0).max(120.0 * u);
-        text.draw(canvas, (sx0, sy + 14.0 * u), "UI ELEMENTS", 12.0 * u, Face::Bold, c.dim);
+        text.draw(
+            canvas,
+            (sx0, sy + 14.0 * u),
+            "UI ELEMENTS",
+            12.0 * u,
+            section_face(theme),
+            section_col(theme, c.dim),
+        );
         sy += 22.0 * u;
 
         let cell_w = (sw_inner - gap * 2.0) / 3.0;
@@ -4326,8 +4403,8 @@ impl SetupView {
                             (body.x + 4.0 * u, *y + 18.0 * u),
                             &row.label,
                             12.0 * u,
-                            Face::Bold,
-                            c.dim,
+                            section_face(theme),
+                            section_col(theme, c.dim),
                         );
                     }
                     *y += head_h + row_gap;
@@ -4389,9 +4466,15 @@ impl SetupView {
                                 sw,
                                 sh,
                             );
-                            canvas.rounded(sr, sh * 0.5, if on { c.accent } else { c.raised });
-                            let kx = if on { sr.x + sr.w - sh * 0.5 } else { sr.x + sh * 0.5 };
-                            canvas.circle((kx, sr.y + sh * 0.5), sh * 0.36, Rgba::hex(0xffffff));
+                            if !f01_toggle_if(canvas, theme, sr, on, u) {
+                                canvas.rounded(sr, sh * 0.5, if on { c.accent } else { c.raised });
+                                let kx = if on { sr.x + sr.w - sh * 0.5 } else { sr.x + sh * 0.5 };
+                                canvas.circle(
+                                    (kx, sr.y + sh * 0.5),
+                                    sh * 0.36,
+                                    Rgba::hex(0xffffff),
+                                );
+                            }
                         }
                         _ => {
                             if !row.value.is_empty() {
@@ -5855,8 +5938,8 @@ impl SetupView {
             (area.x + pad, y + 12.0 * u),
             "EMULATOR CORES",
             12.0 * u,
-            Face::Bold,
-            c.dim,
+            section_face(theme),
+            section_col(theme, c.dim),
         );
         y += 22.0 * u;
 
@@ -6698,6 +6781,16 @@ fn f01_chip(
     w
 }
 
+/// Face of an uppercase section heading inside a Settings module (mono in FORGE-01).
+pub(crate) fn section_face(theme: &Theme) -> Face {
+    if theme.style == UiStyle::Forge01 { Face::MonoBold } else { Face::Bold }
+}
+
+/// Colour of an uppercase section heading inside a Settings module (phosphor cyan in FORGE-01).
+pub(crate) fn section_col(theme: &Theme, normal: Rgba) -> Rgba {
+    if theme.style == UiStyle::Forge01 { F01::of(theme).accent2 } else { normal }
+}
+
 /// FORGE-01 industrial square toggle switch (44x22 at 1x, amber when on).
 pub(crate) fn f01_toggle(canvas: &mut Canvas<'_>, theme: &Theme, r: Rect, on: bool, u: f32) {
     let f = F01::of(theme);
@@ -7123,7 +7216,9 @@ impl SetupView {
         chosen: usize,
     ) {
         let f = F01::of(theme);
-        let row_h = 48.0 * u;
+        // Narrow (phone) panels stack the value under the label, like `.s-row` on mobile.
+        let stack = area.w < 520.0 * u;
+        let row_h_of = |r: &Row| if stack && !r.value.is_empty() { 60.0 * u } else { 48.0 * u };
         let head_h = 34.0 * u;
         let pad_b = 6.0 * u;
         let gap = 14.0 * u;
@@ -7140,7 +7235,7 @@ impl SetupView {
                 panels.push((y, y, (row.kind == Kind::Heading).then_some(i)));
             }
             starts.push(y);
-            y += if row.kind == Kind::Heading { head_h } else { row_h };
+            y += if row.kind == Kind::Heading { head_h } else { row_h_of(row) };
         }
         if let Some(last) = panels.last_mut() {
             last.1 = y + pad_b;
@@ -7150,7 +7245,8 @@ impl SetupView {
         if self.follow
             && let Some(&start) = starts.get(chosen)
         {
-            let h = if rows[chosen].kind == Kind::Heading { head_h } else { row_h };
+            let h =
+                if rows[chosen].kind == Kind::Heading { head_h } else { row_h_of(&rows[chosen]) };
             // Keep the panel title visible when the first row of a panel is chosen.
             let top = if chosen > 0 && rows[chosen - 1].kind == Kind::Heading {
                 starts[chosen - 1]
@@ -7204,6 +7300,7 @@ impl SetupView {
                 continue;
             }
             let y = off + starts[at];
+            let row_h = row_h_of(row);
             if y + row_h < area.y || y > area.y + area.h {
                 continue;
             }
@@ -7339,6 +7436,14 @@ impl SetupView {
                 }
                 _ => {}
             }
+            if stack && !row.value.is_empty() {
+                let top = rect.y + 25.0 * u;
+                let lbl = text.fit(&row.label, 14.0 * u, Face::Bold, (rx - lx).max(60.0 * u));
+                text.draw(canvas, (lx, top), &lbl, 14.0 * u, Face::Bold, f.ink);
+                let val_fit = text.fit(&row.value, 11.0 * u, Face::Mono, (rx - lx).max(60.0 * u));
+                text.draw(canvas, (lx, top + 18.0 * u), &val_fit, 11.0 * u, Face::Mono, f.dim);
+                continue;
+            }
             if !row.value.is_empty() {
                 let max_w = (rect.w * 0.42).max(80.0 * u);
                 let val_fit = text.fit(&row.value, 11.5 * u, Face::Mono, max_w);
@@ -7350,6 +7455,224 @@ impl SetupView {
             text.draw(canvas, (lx, by), &lbl, 14.0 * u, Face::Bold, f.ink);
         }
         canvas.unclip();
+    }
+}
+
+impl SetupView {
+    /// FORGE-01 mobile header: square back key, deck title and mono telemetry.
+    fn draw_f01_mobile_header(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        text: &mut Text,
+        theme: &Theme,
+        setup: &Setup,
+        fm: crate::mobile::FrameMetrics,
+        header_h: f32,
+        compact: bool,
+    ) -> (f32, f32) {
+        let f = F01::of(theme);
+        let (size, safe, u) = (fm.size, fm.safe, fm.u);
+        let pad = 12.0 * u;
+        let header_bottom = safe.y + header_h;
+        canvas.fill(Rect::new(0.0, 0.0, size.0, header_bottom), f.surface);
+        canvas.fill(Rect::new(0.0, header_bottom - 1.0, size.0, 1.0), f.border);
+        canvas.fill(Rect::new(0.0, 0.0, size.0, (2.0 * u).max(2.0)), f.accent);
+        if !setup.facts.is_fullscreen && !setup.facts.android {
+            self.hits.push((Rect::new(0.0, 0.0, size.0, header_bottom), Hit::TitleBarDrag));
+        }
+        let back_s = 44.0 * u;
+        let back_r = Rect::new(safe.x + pad, safe.y + (header_h - back_s) * 0.5, back_s, back_s);
+        canvas.rounded(back_r, 3.0 * u, f.surface2);
+        canvas.outline(back_r, 3.0 * u, 1.0, f.border_hi);
+        text.draw_centred(
+            canvas,
+            (back_r.x + back_r.w * 0.5, back_r.y + back_r.h * 0.5 + 6.0 * u),
+            ui::ARROW_LEFT,
+            17.0 * u,
+            Face::Icons,
+            f.ink,
+        );
+        self.hits.push((back_r, Hit::Back));
+
+        let title_right = if !fm.portrait && !setup.facts.is_fullscreen && !setup.facts.android {
+            let ([min_r, max_r, close_r], next_right) = crate::draw::draw_window_controls(
+                canvas,
+                text,
+                Rect::new(0.0, safe.y, size.0, header_h),
+                u,
+                setup.facts.is_maximized,
+                &theme.colours,
+            );
+            self.hits.push((min_r, Hit::WinMinimize));
+            self.hits.push((max_r, Hit::WinMaximize));
+            self.hits.push((close_r, Hit::WinClose));
+            next_right
+        } else {
+            safe.x + safe.w - pad
+        };
+        let main_page = matches!(setup.page, Page::Main);
+        let tx = back_r.x + back_r.w + 12.0 * u;
+        if compact && main_page {
+            // Short landscape phones: the module rail lives in the header row itself.
+            return (tx - 4.0 * u, title_right - 8.0 * u);
+        }
+        let title_w = (title_right - tx).max(80.0 * u);
+        let title =
+            if main_page { "SYSTEM ENGINEERING DECK".into() } else { setup.title().to_uppercase() };
+        let fit = text.fit(&title, 15.0 * u, Face::Bold, title_w);
+        text.draw(
+            canvas,
+            (tx, safe.y + header_h * 0.5 - 1.0 * u),
+            &fit,
+            15.0 * u,
+            Face::Bold,
+            f.ink,
+        );
+        let tele = if main_page {
+            format!("MODULE {:02}/08 \u{b7} AUTO-PERSISTED", f01_index(setup.category))
+        } else {
+            "SUBSYSTEM DETAIL \u{b7} AUTO-PERSISTED".into()
+        };
+        let tfit = text.fit(&tele, 9.5 * u, Face::Mono, title_w);
+        text.draw(
+            canvas,
+            (tx, safe.y + header_h * 0.5 + 14.0 * u),
+            &tfit,
+            9.5 * u,
+            Face::Mono,
+            if main_page { f.accent } else { f.dim },
+        );
+        (tx, title_right)
+    }
+
+    /// FORGE-01 mobile module rail: horizontally swipeable `01 Library` .. `08 About` keys.
+    fn draw_f01_mobile_rail(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        text: &mut Text,
+        theme: &Theme,
+        u: f32,
+        strip: Rect,
+        active: Category,
+        sidebar_focus: bool,
+        in_header: bool,
+    ) {
+        let f = F01::of(theme);
+        if !in_header {
+            canvas.fill(Rect::new(0.0, strip.y, canvas.size().0, strip.h), f.surface);
+            canvas.fill(Rect::new(0.0, strip.y + strip.h - 1.0, canvas.size().0, 1.0), f.border);
+        }
+        let pad = if in_header { 4.0 * u } else { 8.0 * u };
+        let gap = 6.0 * u;
+        let chip_h = 44.0 * u;
+        let chip_y = strip.y + (strip.h - chip_h) * 0.5;
+        let cats = Category::ALL;
+        let widths: Vec<f32> = cats
+            .iter()
+            .map(|cat| {
+                text.width(cat.label(), 12.5 * u, Face::Bold)
+                    + text.width("00", 10.0 * u, Face::Mono)
+                    + 34.0 * u
+            })
+            .collect();
+        let mut whole: f32 = widths.iter().map(|w| w + gap).sum::<f32>() - gap;
+        let view_w = (strip.w - pad * 2.0).max(40.0 * u);
+        // Wide handhelds: stretch the keys so the rail spans the whole row.
+        let mut widths = widths;
+        if whole < view_w {
+            let extra = (view_w - whole) / cats.len() as f32;
+            widths.iter_mut().for_each(|w| *w += extra);
+            whole = view_w;
+        }
+        self.cat_max_scroll = (whole - view_w).max(0.0);
+        if self.last_mobile_cat != Some(active) {
+            self.last_mobile_cat = Some(active);
+            let mut ax = 0.0f32;
+            for (&cat, &w) in cats.iter().zip(&widths) {
+                if cat == active {
+                    if ax < self.cat_scroll {
+                        self.cat_scroll = ax;
+                    } else if ax + w > self.cat_scroll + view_w {
+                        self.cat_scroll = ax + w - view_w;
+                    }
+                    break;
+                }
+                ax += w + gap;
+            }
+        }
+        self.cat_scroll = self.cat_scroll.clamp(0.0, self.cat_max_scroll);
+        let clip = Rect::new(strip.x + pad, strip.y, view_w, strip.h);
+        canvas.clip(clip);
+        let mut x = clip.x - (self.cat_scroll + self.cat_over.offset);
+        for (i, (&cat, &w)) in cats.iter().zip(&widths).enumerate() {
+            let key = Rect::new(x, chip_y, w, chip_h);
+            if key.x + key.w >= clip.x && key.x <= clip.x + clip.w {
+                let is_active = cat == active;
+                canvas.rounded(key, 3.0 * u, if is_active { f.surface2 } else { f.bg });
+                canvas.outline(key, 3.0 * u, 1.0, if is_active { f.border_hi } else { f.border });
+                if is_active {
+                    canvas.fill(Rect::new(key.x, key.y, 3.0 * u, key.h), f.accent);
+                    if sidebar_focus {
+                        canvas.outline(key, 3.0 * u, (2.0 * u).max(1.5), f.accent);
+                    }
+                }
+                let by = key.y + key.h * 0.5 + 4.5 * u;
+                let idx = format!("{:02}", i + 1);
+                let iw = text.draw(
+                    canvas,
+                    (key.x + 12.0 * u, by - 0.5 * u),
+                    &idx,
+                    10.0 * u,
+                    Face::Mono,
+                    if is_active { f.accent } else { f.muted },
+                );
+                text.draw(
+                    canvas,
+                    (key.x + 12.0 * u + iw + 8.0 * u, by),
+                    cat.label(),
+                    12.5 * u,
+                    Face::Bold,
+                    if is_active { f.ink } else { f.dim },
+                );
+                let x0 = key.x.max(clip.x);
+                let x1 = (key.x + key.w).min(clip.x + clip.w);
+                if x1 > x0 {
+                    self.hits.push((Rect::new(x0, strip.y, x1 - x0, strip.h), Hit::Category(cat)));
+                }
+            }
+            x += w + gap;
+        }
+        let fade_w = 22.0 * u;
+        if self.cat_scroll > 1.0 {
+            canvas.fade_h(Rect::new(clip.x, strip.y, fade_w, strip.h - 1.0), f.surface, true);
+        }
+        if self.cat_scroll < self.cat_max_scroll - 1.0 {
+            canvas.fade_h(
+                Rect::new(clip.x + clip.w - fade_w, strip.y, fade_w, strip.h - 1.0),
+                f.surface,
+                false,
+            );
+        }
+        canvas.unclip();
+    }
+
+    /// FORGE-01 compact mobile section head (`01 // LIBRARY & ROM FOLDERS`); returns its height.
+    fn draw_f01_mobile_head(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        text: &mut Text,
+        theme: &Theme,
+        u: f32,
+        (x, y, w): (f32, f32, f32),
+        cat: Category,
+    ) -> f32 {
+        let f = F01::of(theme);
+        let (head, _) = f01_section(cat);
+        let h2 = format!("{:02} // {}", f01_index(cat), head);
+        let fit = text.fit(&h2, 14.0 * u, Face::Bold, w);
+        text.draw(canvas, (x, y + 17.0 * u), &fit, 14.0 * u, Face::Bold, f.ink);
+        canvas.fill(Rect::new(x, y + 26.0 * u, w, (2.0 * u).max(2.0)), f.border);
+        36.0 * u
     }
 }
 

@@ -110,8 +110,8 @@ fn draw_core_list(
         (area.x, y + 18.0 * u),
         "CORE PROFILES & PER-GAME SETTINGS",
         12.0 * u,
-        Face::Bold,
-        c.dim,
+        crate::setup_view::section_face(theme),
+        crate::setup_view::section_col(theme, c.dim),
     );
     y += 26.0 * u;
     let hint = text.fit(
@@ -137,7 +137,12 @@ fn draw_core_list(
         text.draw(
             canvas,
             (card.x + 16.0 * u, card.y + 58.0 * u),
-            "Visit the Cores tab to download cores; their full settings appear here automatically.",
+            &text.fit(
+                "Visit the Cores tab to download cores; their full settings appear here automatically.",
+                12.5 * u,
+                Face::Regular,
+                card.w - 32.0 * u,
+            ),
             12.5 * u,
             Face::Regular,
             c.dim,
@@ -350,7 +355,14 @@ fn draw_core_hub(
     let mut ry = body.y - scroll;
 
     // Section 1: Profiles
-    text.draw(canvas, (body.x, ry + 16.0 * u), "PROFILES", 12.0 * u, Face::Bold, c.dim);
+    text.draw(
+        canvas,
+        (body.x, ry + 16.0 * u),
+        "PROFILES",
+        12.0 * u,
+        crate::setup_view::section_face(theme),
+        crate::setup_view::section_col(theme, c.dim),
+    );
     ry += 24.0 * u;
 
     // Default profile row (row 1)
@@ -553,8 +565,8 @@ fn draw_core_hub(
         (body.x, ry + 16.0 * u),
         "GAME PROFILES & CUSTOM OVERRIDES",
         12.0 * u,
-        Face::Bold,
-        c.dim,
+        crate::setup_view::section_face(theme),
+        crate::setup_view::section_col(theme, c.dim),
     );
     ry += 24.0 * u;
 
