@@ -97,6 +97,14 @@ THEMES = [
             "system_tab": "All",
             "layout": "tiles",
         },
+        "mobile_landscape": {
+            "slug": "mobile-landscape",
+            "title": "Mobile Landscape",
+            "caption": "Horizontal phone and handheld layout pairing wide cover browsing with thumb-reachable bottom navigation.",
+            "system_tab": "All",
+            "layout": "showcase",
+            "step_right": 9,
+        },
     },
     {
         "id": "kart",
@@ -154,6 +162,14 @@ THEMES = [
             "system_tab": "Mega Drive",
             "layout": "showcase",
         },
+        "mobile_landscape": {
+            "slug": "mobile-landscape",
+            "title": "Mobile Landscape",
+            "caption": "Wide landscape handheld rack keeping cartridge art, console tabs, and quick launch buttons within thumb reach.",
+            "system_tab": "All",
+            "layout": "showcase",
+            "step_right": 5,
+        },
     },
     {
         "id": "folio",
@@ -203,6 +219,14 @@ THEMES = [
             "system_tab": "Game Boy",
             "layout": "list",
         },
+        "mobile_landscape": {
+            "slug": "mobile-landscape",
+            "title": "Mobile Landscape",
+            "caption": "Horizontal editorial shelf adapting FOLIO's warm museum typography and framed art to widescreen phones.",
+            "system_tab": "All",
+            "layout": "showcase",
+            "step_right": 9,
+        },
     },
     {
         "id": "forge01",
@@ -250,6 +274,14 @@ THEMES = [
             "caption": "Industrial handheld layout with crisp telemetry badges and thumb-reachable controls.",
             "system_tab": "WonderSwan",
             "layout": "list",
+        },
+        "mobile_landscape": {
+            "slug": "mobile-landscape",
+            "title": "Mobile Landscape",
+            "caption": "Widescreen industrial handheld layout displaying chamfered cards and system telemetry in horizontal orientation.",
+            "system_tab": "All",
+            "layout": "tiles",
+            "step_right": 2,
         },
     },
 ]
@@ -859,6 +891,35 @@ def main():
             )
             print(f"  captured {mslug} ({pair['width']}x{pair['height']})")
 
+            # Mobile Landscape (932x430)
+            ml = theme.get("mobile_landscape")
+            if ml:
+                mlslug = f"{tid}-{ml['slug']}"
+                write_settings(data_dir, roms_dir, tid, ml["layout"], mobile=True)
+                agent = AgentSession(args.binary, data_dir, xdg_dir)
+                try:
+                    agent.send(
+                        {"cmd": "resize", "width": 932, "height": 430, "scale": 1.0, "touch": True, "dark_mode": True}
+                    )
+                    pump_artwork(agent, png_tmp, rounds=8)
+                    select_system_tab(agent, ml.get("system_tab", "All"), png_tmp)
+                    for _ in range(ml.get("step_right", 0)):
+                        agent.send({"cmd": "pad_press", "button": "right"})
+                    pump_artwork(agent, png_tmp, rounds=5)
+                    pair = capture_dark_light_pair(agent, png_tmp, out_dir, mlslug, 932, 430, touch=True)
+                finally:
+                    agent.close()
+                theme_out["shots"].append(
+                    {
+                        "id": mlslug,
+                        "title": ml["title"],
+                        "caption": ml["caption"],
+                        "kind": "mobile-landscape",
+                        **pair,
+                    }
+                )
+                print(f"  captured {mlslug} ({pair['width']}x{pair['height']})")
+
             manifest["themes"].append(theme_out)
 
         # 2. Capture shared feature highlights
@@ -884,6 +945,7 @@ def main():
         manifest["features"].append(
             {
                 "id": "feature-appearance",
+                "category": "Display & Themes",
                 "title": "Appearance & Dynamic Emulator Palettes",
                 "caption": "Switch live between all included interface shells, Dark/Light/Custom palettes, Ambient Hero backdrops, Mobile Mode, and 21 official emulator color schemes.",
                 "kind": "desktop",
@@ -891,6 +953,47 @@ def main():
             }
         )
         print("  captured feature-appearance")
+
+        # 2a-bis. In-game horizontal bezelled touch controls (932x430 landscape phone)
+        write_settings(data_dir, roms_dir, "deck", "showcase", mobile=True)
+        agent = AgentSession(args.binary, data_dir, xdg_dir)
+        try:
+            agent.send({"cmd": "resize", "width": 932, "height": 430, "scale": 1.0, "touch": True, "dark_mode": True})
+            launch_demo_game_and_pause(
+                agent,
+                png_tmp,
+                system_tab=args.demo_system,
+                game_name=args.demo_game,
+                create_savestate=False,
+            )
+            snap = agent.send({"cmd": "snapshot", "grid": False, "include_text": False})
+            cref = find_ref(snap, "Controls")
+            if cref:
+                agent.send({"cmd": "click_ref", "ref": cref})
+            snap2 = agent.send({"cmd": "snapshot", "grid": False, "include_text": False})
+            bref = find_ref(snap2, "TouchMode(Bezel)")
+            if bref:
+                agent.send({"cmd": "click_ref", "ref": bref})
+            snap3 = agent.send({"cmd": "snapshot", "grid": False, "include_text": False})
+            fref = find_ref(snap3, "TouchFullscreen(true)")
+            if fref:
+                agent.send({"cmd": "click_ref", "ref": fref})
+            pair = capture_dark_light_pair(
+                agent, png_tmp, out_dir, "feature-mobile-touch", 932, 430, touch=True
+            )
+        finally:
+            agent.close()
+        manifest["features"].append(
+            {
+                "id": "feature-mobile-touch",
+                "category": "Input & Mobile",
+                "title": "Bezelled Touch Controls & 1:1 Layout Editor",
+                "caption": "Console-themed landscape bezel and translucent overlay touch controls with direct 1:1 drag-and-resize editing over the live game.",
+                "kind": "mobile-landscape",
+                **pair,
+            }
+        )
+        print("  captured feature-mobile-touch")
 
         # 2b. Settings -> Controllers
         write_settings(data_dir, roms_dir, "deck", "showcase", mobile=False)
@@ -912,6 +1015,7 @@ def main():
         manifest["features"].append(
             {
                 "id": "feature-controllers",
+                "category": "Input & Mobile",
                 "title": "Controller Configuration & Per-Port Profiles",
                 "caption": "Configure up to four controller ports with deadzones, rumble strength, named profiles, and guided per-console remapping.",
                 "kind": "desktop",
@@ -938,6 +1042,7 @@ def main():
         manifest["features"].append(
             {
                 "id": "feature-savestates",
+                "category": "Saves & Library",
                 "title": "Visual Savestate Slots & Save Backups",
                 "caption": "Ten visual savestate slots per game with live captured thumbnails, timestamps, and automatic battery-save backups on load.",
                 "kind": "desktop",
@@ -968,6 +1073,7 @@ def main():
         manifest["features"].append(
             {
                 "id": "feature-ingame-controls",
+                "category": "Input & Mobile",
                 "title": "Live Console Controller Diagram",
                 "caption": "Every forge-c core ships its own SVG controller diagram directly to the frontend for visual button and analog remapping.",
                 "kind": "desktop",
@@ -1004,6 +1110,7 @@ def main():
         manifest["features"].append(
             {
                 "id": "feature-library",
+                "category": "Saves & Library",
                 "title": "Library Folders & Region Priority",
                 "caption": "Auto-discover ES-DE and No-Intro ROM folders, configure preferred region ordering, and control metadata providers and offline mode.",
                 "kind": "desktop",
