@@ -56,7 +56,7 @@ libretro cores (`emuforge --libretro /path/to/cores` or **Settings -> Cores**). 
   palettes, plus ambient Hero backdrops and portrait/landscape touch bezels. People and their agents
   are welcome to add new themes and features.
 - **As lean as our emulators:** hardware-accelerated 2D GPU rendering with smooth settle-to-zero
-  animations and automatic CPU/software fallback (`--cpu-only` or `EMUFORGE_SOFTWARE_UI=1`). Nothing
+  animations and automatic CPU/software fallback (`--cpu` or `EMUFORGE_SOFTWARE_UI=1`). Nothing
   redraws while nothing changes, keeping idle CPU near zero even with large SQLite-backed libraries.
 - **Works with any input:** gamepad-first navigation (including an on-screen keyboard), keyboard,
   mouse, and touch, with per-platform and per-game controller remapping on real console SVG diagrams
@@ -78,7 +78,7 @@ Windows (x86_64 `.zip`), Android (`.apk`), and iOS (`.ipa`) are published on
 
 ```sh
 emuforge --folder "nes=/path/to/nes" --folder "snes=/path/to/snes"
-emuforge --cpu-only          # force software UI rendering
+emuforge --cpu               # force software UI rendering
 emuforge --install-desktop   # Linux: install .desktop entry and icon
 emuforge --help
 ```
