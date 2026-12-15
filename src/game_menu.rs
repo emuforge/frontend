@@ -12,6 +12,10 @@
 //! - **Report Compatibility / Bug**: checks the game's current hub status, lets the player pick a
 //!   new stage or report a bug, and either saves the report to file later or opens a pre-filled
 //!   GitHub issue URL immediately.
+//!
+//! The FORGE-01 shell draws all of this as a tactical retro-BIOS HUD over the frozen frame: a rail
+//! (Resume, the pages, Screenshot, Quit) beside a detail pane, with a prompt bar under them, on
+//! desktop and on mobile (stacked in portrait). The other shells keep their own layouts.
 
 use std::path::PathBuf;
 use std::sync::mpsc;
@@ -273,6 +277,28 @@ enum MenuHit {
     MobileGamepadCancelCapture,
     MobileGamepadResetAll,
     ModalBackdrop,
+    /// An entry of FORGE-01's rail, by its place in [`InGame::forge_rail`].
+    Rail(usize),
+}
+
+/// One entry of FORGE-01's pause rail.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RailItem {
+    Resume,
+    Page(Page),
+    Screenshot,
+    Quit,
+}
+
+/// Whether two pages share one entry of FORGE-01's rail: all settings categories are one entry,
+/// "Core Settings", with the categories as tabs.
+fn same_rail_page(a: Page, b: Page) -> bool {
+    matches!((a, b), (Page::Settings(_), Page::Settings(_))) || a == b
+}
+
+/// Where a page is on FORGE-01's rail.
+fn rail_index_of(rail: &[RailItem], page: Page) -> Option<usize> {
+    rail.iter().position(|it| matches!(it, RailItem::Page(p) if same_rail_page(*p, page)))
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -351,6 +377,12 @@ pub struct InGame {
     pending_reset: Vec<String>,
     /// Cached live shortcut combos read from `hotkeys.txt` when the pause menu opens.
     shortcuts: Vec<(&'static str, String)>,
+    /// FORGE-01: the chosen entry of the rail (Resume, pages, Screenshot, Quit).
+    rail: usize,
+    /// FORGE-01: the engine line of the prompt bar (`CORE: NESEMU 0.1 · 60.10 FPS · 256x240`).
+    engine: String,
+    /// FORGE-01: the keyboard keys for Save State, Load State and Screenshot, from `hotkeys.txt`.
+    hot_keys: [String; 3],
 }
 
 impl Default for InGame {
@@ -438,7 +470,15 @@ impl InGame {
             active_game_title: String::new(),
             pending_reset: Vec::new(),
             shortcuts: Vec::new(),
+            rail: 0,
+            engine: String::new(),
+            hot_keys: Default::default(),
         }
+    }
+
+    /// Whether the FORGE-01 pause HUD is drawn.
+    fn is_forge01(&self) -> bool {
+        self.theme.style == crate::theme::UiStyle::Forge01
     }
 
     /// Applies the active frontend theme to the in-game pause menu.
@@ -765,6 +805,21 @@ impl InGame {
                 } else {
                     "Any setting or control change here applies only to this game (switching it to Custom). Edit core-wide profiles in Main Settings -> Core Settings."
                 };
+                if self.is_forge01() {
+                    // FORGE-01: Resume, the pages, Screenshot and Quit are on the rail, so this
+                    // page keeps only the profile and the reset lines.
+                    return vec![
+                        Row::new("Game Profile", Does::CycleProfile(1))
+                            .value(prof_label)
+                            .detail(prof_detail),
+                        Row::new("Reset Game to Core Default", Does::Ask(Ask::RestoreAllSettings))
+                            .detail("Clear this game's custom overrides back to core Default"),
+                        Row::new("Soft Reset", Does::Ask(Ask::SoftReset))
+                            .detail("Restart the game as if pressing Reset on the console"),
+                        Row::new("Power Cycle", Does::Ask(Ask::HardReset))
+                            .detail("Turn the console off and back on"),
+                    ];
+                }
                 if self.is_mobile_landscape() {
                     // Landscape Quick Menu: settings categories & Report are in the left sidebar,
                     // so keep the right pane strictly focused on quick actions in exact visual order.
@@ -3198,6 +3253,1469 @@ impl InGame {
     }
 }
 
+/// FORGE-01's palette for the pause HUD, taken from the active theme so emulator themes still
+/// apply; cyan is the shell's second accent.
+#[derive(Clone, Copy)]
+struct F01 {
+    bg: Rgba,
+    surface: Rgba,
+    surface2: Rgba,
+    border: Rgba,
+    border_hi: Rgba,
+    ink: Rgba,
+    dim: Rgba,
+    accent: Rgba,
+    accent_soft: Rgba,
+    on_accent: Rgba,
+    cyan: Rgba,
+    cyan_soft: Rgba,
+    danger: Rgba,
+    danger_soft: Rgba,
+    light: bool,
+}
+
+impl F01 {
+    fn of(theme: &Theme) -> Self {
+        let c = &theme.colours;
+        let light = crate::style::is_light(c.background);
+        let cyan = if light { Rgba::hex(0x02779e) } else { Rgba::hex(0x22d3ee) };
+        Self {
+            bg: c.background,
+            surface: c.panel,
+            surface2: c.raised,
+            border: c.raised.lerp(c.high, 0.55),
+            border_hi: c.high,
+            ink: c.text,
+            dim: c.dim,
+            accent: c.accent,
+            accent_soft: c.accent.alpha(36),
+            on_accent: c.on_accent,
+            cyan,
+            cyan_soft: cyan.alpha(34),
+            danger: c.danger,
+            danger_soft: c.danger.alpha(40),
+            light,
+        }
+    }
+}
+
+/// What FORGE-01's HUD needs from the running game, gathered once per draw so that the layout
+/// itself does not need a core.
+#[derive(Clone, Debug, Default)]
+struct ForgeCtx {
+    /// The rail's entries.
+    rail: Vec<RailItem>,
+    /// The settings categories that this core has (Core Settings' tabs).
+    cats: Vec<SettingCategory>,
+    /// For each row of the page: `Some(on)` when it is an on/off setting.
+    toggles: Vec<Option<bool>>,
+    /// The line under the game's name: the emulator and the release's region.
+    sub: String,
+    /// How many save state slots hold a state.
+    used_slots: usize,
+}
+
+/// Where FORGE-01's HUD puts things for one frame.
+#[derive(Clone, Copy, Debug)]
+struct ForgeLayout {
+    u: f32,
+    mobile: bool,
+    /// Portrait mobile: the rail is over the detail pane instead of beside it.
+    stacked: bool,
+    rail_cols: usize,
+    slot_cols: usize,
+    rail: Rect,
+    detail: Rect,
+    footer: Option<Rect>,
+    safe: Rect,
+}
+
+/// A button's label in FORGE-01's detail rows, and whether it is destructive.
+fn forge_action(does: Does) -> Option<(&'static str, bool)> {
+    Some(match does {
+        Does::Resume => ("RESUME", false),
+        Does::ApplyRestart => ("RESTART NOW", false),
+        Does::Open(_) => ("OPEN", false),
+        Does::Screenshot => ("CAPTURE", false),
+        Does::CreateSaveBackup => ("CREATE BACKUP", false),
+        Does::RestoreSaveBackup(_) => ("RESTORE", false),
+        Does::ExportSave => ("EXPORT", false),
+        Does::ImportSave(_) => ("IMPORT", false),
+        Does::ReportStage(_) => ("SELECT", false),
+        Does::ReportBug => ("FILE BUG", false),
+        Does::OpenHelp => ("OPEN", false),
+        Does::Ask(Ask::SoftReset) => ("SOFT RESET", false),
+        Does::Ask(Ask::HardReset) => ("POWER CYCLE", true),
+        Does::Ask(Ask::Quit) => ("QUIT", true),
+        Does::Ask(_) => ("RESET", true),
+        Does::Setting(_) | Does::CycleProfile(_) | Does::Nothing => return None,
+    })
+}
+
+/// The colour of a compatibility stage on FORGE-01's LED.
+fn stage_colour(theme: &Theme, stage: CompatStage) -> Rgba {
+    let s = &theme.colours.stages;
+    match stage {
+        CompatStage::Untested => theme.colours.dim,
+        CompatStage::Nothing => s[0],
+        CompatStage::Picture => s[1],
+        CompatStage::Responds => s[2],
+        CompatStage::InGame => s[3],
+        CompatStage::Playable => s[4],
+    }
+}
+
+impl InGame {
+    /// FORGE-01's rail: Resume, the pages (settings as one entry), Screenshot, Profile / Reset,
+    /// and Quit pinned last.
+    fn forge_rail(&self, game: &dyn Control) -> Vec<RailItem> {
+        let settings = forge_app::control::settings_of(game);
+        let cats = core_settings::present_categories(game.session().emulator().name, &settings);
+        let mut rail = vec![
+            RailItem::Resume,
+            RailItem::Page(Page::SaveStates),
+            RailItem::Page(Page::GameSaves),
+            RailItem::Page(Page::Controls),
+        ];
+        let first = cats
+            .iter()
+            .copied()
+            .find(|&c| Page::Settings(c) == self.page)
+            .or(cats.first().copied());
+        if let Some(cat) = first {
+            rail.push(RailItem::Page(Page::Settings(cat)));
+        }
+        rail.extend([
+            RailItem::Screenshot,
+            RailItem::Page(Page::Report),
+            RailItem::Page(Page::Main),
+            RailItem::Quit,
+        ]);
+        rail
+    }
+
+    fn forge_ctx(&self, game: &dyn Control, shown: &Shown) -> ForgeCtx {
+        let settings = forge_app::control::settings_of(game);
+        let emu = game.session().emulator().name;
+        let toggles = (shown.rows.iter())
+            .map(|r| match r.does {
+                Does::Setting(i) => settings
+                    .iter()
+                    .find(|s| s.index == i)
+                    .and_then(|s| matches!(s.values, Values::Toggle).then_some(s.value != 0)),
+                _ => None,
+            })
+            .collect();
+        let region = (self.ctx.release.as_deref())
+            .and_then(|r| r.split('-').next())
+            .filter(|r| !r.is_empty())
+            .map(str::to_uppercase);
+        let about = shown.about.to_uppercase();
+        let sub = match region {
+            Some(region) if !shown.stopped => format!("{about} \u{b7} {region}"),
+            _ => about,
+        };
+        ForgeCtx {
+            rail: self.forge_rail(game),
+            cats: core_settings::present_categories(emu, &settings),
+            toggles,
+            sub,
+            used_slots: game.session().slots().iter().filter(|s| s.saved.is_some()).count(),
+        }
+    }
+
+    /// Portrait mobile: the rail sits over the detail pane.
+    fn forge_stacked(&self) -> bool {
+        self.last_fm.is_some_and(|fm| fm.mobile && fm.portrait)
+    }
+
+    fn forge_rail_cols(&self) -> usize {
+        match self.last_fm {
+            Some(fm) if fm.mobile && fm.portrait => 4,
+            Some(fm) if fm.mobile => 2,
+            _ => 1,
+        }
+    }
+
+    fn forge_slot_cols(&self) -> usize {
+        match self.last_fm {
+            Some(fm) if fm.mobile && fm.portrait => 2,
+            Some(fm) if fm.mobile => 3,
+            _ => SLOTS.div_ceil(2),
+        }
+    }
+
+    /// Short (grid) or full (list) label of a rail entry.
+    fn rail_label(item: RailItem, short: bool) -> &'static str {
+        match (item, short) {
+            (RailItem::Resume, true) => "RESUME",
+            (RailItem::Resume, false) => "RESUME GAME",
+            (RailItem::Page(Page::SaveStates), true) => "STATES",
+            (RailItem::Page(Page::SaveStates), false) => "SAVE STATES",
+            (RailItem::Page(Page::GameSaves), true) => "SAVES",
+            (RailItem::Page(Page::GameSaves), false) => "GAME SAVES (SRM)",
+            (RailItem::Page(Page::Controls), _) => "CONTROLS",
+            (RailItem::Page(Page::Settings(_)), true) => "SETTINGS",
+            (RailItem::Page(Page::Settings(_)), false) => "CORE SETTINGS",
+            (RailItem::Screenshot, true) => "SHOT",
+            (RailItem::Screenshot, false) => "SCREENSHOT",
+            (RailItem::Page(Page::Report), true) => "REPORT",
+            (RailItem::Page(Page::Report), false) => "REPORT COMPAT / BUG",
+            (RailItem::Page(Page::Main), true) => "RESET",
+            (RailItem::Page(Page::Main), false) => "PROFILE / RESET",
+            (RailItem::Quit, _) => "QUIT TO LIBRARY",
+        }
+    }
+
+    /// Gives the rail the focus, on the entry of the page that is open.
+    fn focus_rail(&mut self, game: &dyn Control) {
+        let rail = self.forge_rail(game);
+        self.sidebar_focus = true;
+        if let Some(i) = rail_index_of(&rail, self.page) {
+            self.rail = i;
+        }
+    }
+
+    /// Does what a rail entry does: Resume, open a page (and go into it), Screenshot, or Quit.
+    fn activate_rail(&mut self, index: usize, game: &mut dyn Control) -> MenuFlow {
+        let rail = self.forge_rail(game);
+        let Some(&item) = rail.get(index) else { return MenuFlow::Stay };
+        self.rail = index;
+        self.sidebar_focus = true;
+        match item {
+            RailItem::Resume => MenuFlow::Resume,
+            RailItem::Page(page) => {
+                if !same_rail_page(page, self.page) {
+                    self.open_page(page, game);
+                }
+                self.sidebar_focus = false;
+                MenuFlow::Stay
+            }
+            RailItem::Screenshot => {
+                self.take_screenshot(game);
+                MenuFlow::Stay
+            }
+            RailItem::Quit => {
+                self.asking = Some((Ask::Quit, false));
+                MenuFlow::Stay
+            }
+        }
+    }
+
+    /// Moves the rail's cursor, opening the page under it so the detail pane follows.
+    fn move_rail(&mut self, to: usize, rail: &[RailItem], game: &dyn Control) {
+        self.rail = to.min(rail.len().saturating_sub(1));
+        if let Some(&RailItem::Page(page)) = rail.get(self.rail)
+            && !same_rail_page(page, self.page)
+        {
+            self.open_page(page, game);
+        }
+    }
+
+    /// FORGE-01's own gamepad handling: the rail, shoulder buttons, and the edges of the detail
+    /// pane. `None` leaves the press to the shared handling of the page's content.
+    fn press_forge01(&mut self, button: Button, game: &mut dyn Control) -> Option<MenuFlow> {
+        let rail = self.forge_rail(game);
+        let n = rail.len();
+        let cols = self.forge_rail_cols();
+        let stacked = self.forge_stacked();
+        let mobile = self.is_mobile();
+        let desktop_controls = !self.sidebar_focus && self.page == Page::Controls && !mobile;
+        if matches!(button, Button::L1 | Button::R1) && !desktop_controls {
+            let pages: Vec<Page> = (rail.iter())
+                .filter_map(|r| if let RailItem::Page(p) = r { Some(*p) } else { None })
+                .collect();
+            let cur = pages.iter().position(|&p| same_rail_page(p, self.page)).unwrap_or(0);
+            let len = pages.len().max(1);
+            let next = if button == Button::L1 { (cur + len - 1) % len } else { (cur + 1) % len };
+            if let Some(&page) = pages.get(next) {
+                self.open_page(page, game);
+                self.rail = rail_index_of(&rail, page).unwrap_or(self.rail);
+            }
+            return Some(MenuFlow::Stay);
+        }
+        if matches!(button, Button::L2 | Button::R2)
+            && let Page::Settings(cat) = self.page
+        {
+            let settings = forge_app::control::settings_of(game);
+            let cats = core_settings::present_categories(game.session().emulator().name, &settings);
+            if !cats.is_empty() {
+                let cur = cats.iter().position(|&c| c == cat).unwrap_or(0);
+                let len = cats.len();
+                let next =
+                    if button == Button::L2 { (cur + len - 1) % len } else { (cur + 1) % len };
+                self.open_page(Page::Settings(cats[next]), game);
+            }
+            return Some(MenuFlow::Stay);
+        }
+        if self.sidebar_focus {
+            let i = self.rail.min(n.saturating_sub(1));
+            let last = n.saturating_sub(1);
+            // Entries before Quit flow in `cols` columns; Quit takes a whole row under them.
+            let col = i % cols;
+            match button {
+                Button::Up if cols == 1 => self.move_rail((i + n - 1) % n, &rail, game),
+                Button::Down if cols == 1 => self.move_rail((i + 1) % n, &rail, game),
+                Button::Up if i == last => {
+                    self.move_rail((last.saturating_sub(1) / cols) * cols, &rail, game);
+                }
+                Button::Up if i >= cols => self.move_rail(i - cols, &rail, game),
+                Button::Down if i == last => {
+                    if stacked {
+                        self.sidebar_focus = false;
+                    }
+                }
+                Button::Down => self.move_rail((i + cols).min(last), &rail, game),
+                Button::Left if cols > 1 && i < last && col > 0 => {
+                    self.move_rail(i - 1, &rail, game);
+                }
+                Button::Right if cols > 1 && i < last && col < cols - 1 && i + 1 < last => {
+                    self.move_rail(i + 1, &rail, game);
+                }
+                Button::Right if !stacked => self.sidebar_focus = false,
+                Button::South => return Some(self.activate_rail(i, game)),
+                Button::East => return Some(MenuFlow::Resume),
+                Button::West => self.asking = Some((Ask::Quit, false)),
+                _ => {}
+            }
+            return Some(MenuFlow::Stay);
+        }
+        if button == Button::East {
+            self.focus_rail(game);
+            return Some(MenuFlow::Stay);
+        }
+        if self.page == Page::Controls {
+            return None;
+        }
+        let grid = self.page.has_slots();
+        let slot_cols = self.forge_slot_cols();
+        if stacked && button == Button::Up {
+            let top = if grid { self.chosen < slot_cols } else { self.chosen == 0 };
+            if top {
+                self.focus_rail(game);
+                return Some(MenuFlow::Stay);
+            }
+        }
+        if !stacked && button == Button::Left {
+            let edge = if grid {
+                self.chosen % slot_cols == 0
+            } else {
+                !matches!(
+                    self.rows(self.page, game).get(self.chosen).map(|r| r.does),
+                    Some(Does::Setting(_) | Does::CycleProfile(_))
+                )
+            };
+            if edge {
+                self.focus_rail(game);
+                return Some(MenuFlow::Stay);
+            }
+        }
+        None
+    }
+
+    fn forge_layout(&self, theme: &Theme, fm: FrameMetrics, size: (f32, f32)) -> ForgeLayout {
+        let mobile = fm.mobile;
+        let stacked = mobile && fm.portrait;
+        let u = if mobile { fm.u } else { theme.unit(size) };
+        let safe = if mobile { fm.safe } else { Rect::new(0.0, 0.0, size.0, size.1) };
+        let footer_h = if mobile { 0.0 } else { 32.0 * u };
+        let pad = if mobile { 10.0 * u } else { 16.0 * u };
+        let gap = if mobile { 10.0 * u } else { 14.0 * u };
+        let area = Rect::new(
+            safe.x + pad,
+            safe.y + pad,
+            (safe.w - 2.0 * pad).max(80.0 * u),
+            (safe.h - 2.0 * pad - footer_h).max(120.0 * u),
+        );
+        let rail_cols = if stacked {
+            4
+        } else if mobile {
+            2
+        } else {
+            1
+        };
+        let slot_cols = if stacked {
+            2
+        } else if mobile {
+            3
+        } else {
+            SLOTS.div_ceil(2)
+        };
+        let (rail, detail) = if stacked {
+            // Header, then Resume..Reset in two rows of four, then Quit: at most ~220 dp.
+            let rail_h =
+                (3.0 * u + 10.0 * u + 40.0 * u + 3.0 * 44.0 * u + 2.0 * 6.0 * u + 10.0 * u)
+                    .min(area.h * 0.5);
+            let rail = Rect::new(area.x, area.y, area.w, rail_h);
+            let top = rail.y + rail.h + gap;
+            (rail, Rect::new(area.x, top, area.w, (area.y + area.h - top).max(60.0 * u)))
+        } else {
+            let rail_w = if mobile {
+                (area.w * 0.3).clamp(200.0 * u, 250.0 * u)
+            } else {
+                (270.0 * u).min(area.w * 0.36)
+            };
+            let rail = Rect::new(area.x, area.y, rail_w, area.h);
+            let dx = rail.x + rail.w + gap;
+            (rail, Rect::new(dx, area.y, (area.x + area.w - dx).max(80.0 * u), area.h))
+        };
+        let footer = (!mobile).then(|| Rect::new(0.0, size.1 - footer_h, size.0, footer_h));
+        ForgeLayout { u, mobile, stacked, rail_cols, slot_cols, rail, detail, footer, safe }
+    }
+
+    /// **FORGE-01's pause HUD:** scrim and scanlines over the frozen frame, the rail, the detail
+    /// pane, the prompt bar, and any question over them.
+    fn draw_forge01(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        theme: &Theme,
+        fm: FrameMetrics,
+        shown: &Shown,
+        fc: &ForgeCtx,
+    ) {
+        use forge_app::ui_inspect::UiRegionKind;
+        self.hits.clear();
+        self.touch_preview_rect = Rect::new(0.0, 0.0, 0.0, 0.0);
+        self.touch_preview_vp = None;
+        let p = F01::of(theme);
+        let size = canvas.size();
+        let lay = self.forge_layout(theme, fm, size);
+        let u = lay.u;
+
+        // Translucent scrim (lighter on Video so scaling and shader changes show) and CRT lines.
+        let scrim = match (p.light, shown.see_through) {
+            (false, false) => Rgba(10, 12, 18, 184),
+            (false, true) => Rgba(10, 12, 18, 110),
+            (true, false) => Rgba(236, 234, 226, 214),
+            (true, true) => Rgba(236, 234, 226, 140),
+        };
+        canvas.clear_rgba(scrim);
+        if !canvas.is_inspecting() {
+            let step = (3.0 * u).round().max(3.0);
+            let line = Rgba(0, 0, 0, if p.light { 14 } else { 46 });
+            let mut y = 0.0;
+            while y < size.1 {
+                canvas.fill(Rect::new(0.0, y, size.0, 1.0), line);
+                y += step;
+            }
+        }
+
+        canvas.push_region(UiRegionKind::Rail, "pause_rail", "Pause rail", lay.rail);
+        canvas.push_region(UiRegionKind::Details, "pause_detail", shown.page.title(), lay.detail);
+        self.draw_forge01_rail(canvas, &p, &lay, shown, fc);
+        self.draw_forge01_detail(canvas, theme, &p, &lay, fm, shown, fc);
+
+        if let Some(bar) = lay.footer {
+            canvas.push_region(UiRegionKind::BottomBar, "pause_prompts", "Prompt bar", bar);
+            self.draw_forge01_footer(canvas, &p, u, bar, shown);
+        } else if !shown.said.is_empty() && shown.asking.is_none() {
+            let toast_h = 36.0 * u;
+            let max_w = (lay.safe.w - 24.0 * u).min(420.0 * u);
+            let fit = self.text.fit(&shown.said, 12.0 * u, Face::MonoBold, max_w - 24.0 * u);
+            let tw = (self.text.width(&fit, 12.0 * u, Face::MonoBold) + 24.0 * u).min(max_w);
+            let tr = Rect::new(
+                lay.safe.x + (lay.safe.w - tw) * 0.5,
+                lay.safe.y + lay.safe.h - toast_h - 10.0 * u,
+                tw,
+                toast_h,
+            );
+            canvas.push_region(UiRegionKind::Toast, "pause_toast", "Toast", tr);
+            canvas.chamfered(tr, 6.0 * u, p.accent);
+            self.text.draw_centred(
+                canvas,
+                (tr.x + tr.w * 0.5, tr.y + tr.h * 0.5 + 4.2 * u),
+                &fit,
+                12.0 * u,
+                Face::MonoBold,
+                p.on_accent,
+            );
+        }
+
+        if let Some((ask, yes)) = shown.asking {
+            self.hits.clear();
+            self.draw_forge01_confirm(canvas, &p, &lay, ask, yes);
+        }
+    }
+
+    fn draw_forge01_rail(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        p: &F01,
+        lay: &ForgeLayout,
+        shown: &Shown,
+        fc: &ForgeCtx,
+    ) {
+        let u = lay.u;
+        let r = lay.rail;
+        canvas.fill(r, p.surface);
+        canvas.outline(r, 0.0, 1.0, p.border_hi);
+        canvas.fill(Rect::new(r.x, r.y, r.w, 3.0 * u), p.accent);
+        let ip = if lay.mobile { 10.0 * u } else { 12.0 * u };
+        let x = r.x + ip;
+        let w = r.w - 2.0 * ip;
+        let mut y = r.y + 3.0 * u + ip;
+
+        // Header: status badge, the game, and the core and region.
+        let (badge, badge_col) = if shown.stopped {
+            ("EMULATION STOPPED", p.danger)
+        } else {
+            ("EMULATION PAUSED", p.accent)
+        };
+        let sub_col = if shown.stopped { p.danger } else { p.dim };
+        canvas.fill(Rect::new(x, y + 2.0 * u, 7.0 * u, 7.0 * u), badge_col);
+        let bw = self.text.draw(
+            canvas,
+            (x + 12.0 * u, y + 9.5 * u),
+            badge,
+            10.0 * u,
+            Face::MonoBold,
+            badge_col,
+        );
+        if lay.stacked {
+            let sx = x + 12.0 * u + bw + 12.0 * u;
+            let sfit = self.text.fit(&fc.sub, 10.0 * u, Face::Mono, (x + w - sx).max(0.0));
+            let sw = self.text.width(&sfit, 10.0 * u, Face::Mono);
+            self.text.draw(canvas, (x + w - sw, y + 9.5 * u), &sfit, 10.0 * u, Face::Mono, sub_col);
+            let tfit = self.text.fit(&shown.game, 15.0 * u, Face::Bold, w);
+            self.text.draw(canvas, (x, y + 29.0 * u), &tfit, 15.0 * u, Face::Bold, p.ink);
+            y += 40.0 * u;
+        } else {
+            let tfit = self.text.fit(&shown.game, 16.0 * u, Face::Bold, w);
+            self.text.draw(canvas, (x, y + 31.0 * u), &tfit, 16.0 * u, Face::Bold, p.ink);
+            let sfit = self.text.fit(&fc.sub, 10.0 * u, Face::Mono, w);
+            self.text.draw(canvas, (x, y + 46.0 * u), &sfit, 10.0 * u, Face::Mono, sub_col);
+            canvas.fill(Rect::new(x, y + 56.0 * u, w, 1.0), p.border);
+            y += 64.0 * u;
+        }
+
+        let n = fc.rail.len();
+        if n == 0 {
+            return;
+        }
+        let cols = lay.rail_cols;
+        let short = cols > 1;
+        let igap = 6.0 * u;
+        let bottom = r.y + r.h - ip;
+        let mut item_h = if lay.mobile { 44.0 * u } else { 34.0 * u };
+        let flow = n - 1;
+        let flow_rows = flow.div_ceil(cols);
+        if cols == 1 {
+            // Quit is pinned to the bottom; the rest shrink (never under 26) to fit above it.
+            let room = bottom - item_h - igap - y;
+            let need = flow as f32 * (item_h + igap);
+            if need > room {
+                item_h = ((room / flow as f32) - igap).max(26.0 * u);
+            }
+        }
+        let cell_w = (w - igap * (cols - 1) as f32) / cols as f32;
+        let (south_lbl, _, west_lbl, east_lbl) = pad_button_labels(&self.live_pads);
+        for (i, &item) in fc.rail.iter().enumerate() {
+            let rect = if i == n - 1 {
+                let qy = if cols == 1 {
+                    bottom - item_h
+                } else {
+                    y + flow_rows as f32 * (item_h + igap)
+                };
+                Rect::new(x, qy, w, item_h)
+            } else {
+                let (row, col) = (i / cols, i % cols);
+                Rect::new(
+                    x + col as f32 * (cell_w + igap),
+                    y + row as f32 * (item_h + igap),
+                    cell_w,
+                    item_h,
+                )
+            };
+            let active = matches!(item, RailItem::Page(pg) if same_rail_page(pg, shown.page));
+            let focused = self.sidebar_focus && self.rail == i && shown.asking.is_none();
+            let label = Self::rail_label(item, short);
+            let size = if short { 11.5 * u } else { 12.5 * u };
+            let mid = rect.y + rect.h * 0.5 + size * 0.36;
+            let right = match item {
+                RailItem::Resume => east_lbl.to_owned(),
+                RailItem::Quit => west_lbl.to_owned(),
+                RailItem::Page(Page::SaveStates) if !short => format!("{}/{SLOTS}", fc.used_slots),
+                RailItem::Screenshot if !short => self.hot_keys[2].clone(),
+                _ => String::new(),
+            };
+            let _ = south_lbl;
+            match item {
+                RailItem::Resume => {
+                    canvas.chamfered(rect, 7.0 * u, p.accent);
+                    if focused {
+                        canvas.chamfered_outline(rect.inset(-2.5 * u), 8.0 * u, 2.0 * u, p.ink);
+                    }
+                    let mut tx = rect.x + 10.0 * u;
+                    self.text.draw(canvas, (tx, mid), ui::PLAY, size, Face::Icons, p.on_accent);
+                    tx += size + 6.0 * u;
+                    let rw =
+                        if short { 0.0 } else { self.text.width(&right, 11.0 * u, Face::MonoBold) };
+                    let fit = self.text.fit(
+                        label,
+                        size,
+                        Face::Bold,
+                        (rect.x + rect.w - tx - rw - 14.0 * u).max(10.0),
+                    );
+                    self.text.draw(canvas, (tx, mid), &fit, size, Face::Bold, p.on_accent);
+                    if !short {
+                        self.text.draw(
+                            canvas,
+                            (rect.x + rect.w - rw - 12.0 * u, mid),
+                            &right,
+                            11.0 * u,
+                            Face::MonoBold,
+                            p.on_accent,
+                        );
+                    }
+                }
+                RailItem::Quit => {
+                    canvas.fill(rect, if focused { p.danger_soft } else { p.danger.alpha(14) });
+                    canvas.outline(rect, 0.0, 1.0, p.danger.alpha(110));
+                    if focused {
+                        canvas.outline(rect.inset(-2.0 * u), 0.0, 2.0 * u, p.danger);
+                    }
+                    let rw = self.text.width(&right, 11.0 * u, Face::MonoBold);
+                    let fit =
+                        self.text.fit(label, size, Face::Bold, (rect.w - rw - 34.0 * u).max(10.0));
+                    self.text.draw(
+                        canvas,
+                        (rect.x + 10.0 * u, mid),
+                        &fit,
+                        size,
+                        Face::Bold,
+                        p.danger,
+                    );
+                    self.text.draw(
+                        canvas,
+                        (rect.x + rect.w - rw - 10.0 * u, mid),
+                        &right,
+                        11.0 * u,
+                        Face::MonoBold,
+                        p.danger,
+                    );
+                }
+                RailItem::Page(_) | RailItem::Screenshot => {
+                    let (bg, edge, fg) = if active {
+                        (p.cyan_soft, p.cyan, p.cyan)
+                    } else {
+                        (p.surface2, p.border, p.ink)
+                    };
+                    canvas.fill(rect, bg);
+                    canvas.outline(rect, 0.0, 1.0, edge);
+                    if focused {
+                        canvas.outline(rect.inset(-2.0 * u), 0.0, 2.0 * u, p.accent);
+                    }
+                    let tx = if short { rect.x + 6.0 * u } else { rect.x + 10.0 * u };
+                    let rw = if right.is_empty() {
+                        if short { 0.0 } else { 12.0 * u }
+                    } else {
+                        self.text.width(&right, 10.5 * u, Face::MonoBold)
+                    };
+                    let room =
+                        (rect.x + rect.w - tx - rw - if short { 6.0 } else { 18.0 } * u).max(10.0);
+                    let fit = self.text.fit(label, size, Face::Bold, room);
+                    if short {
+                        let fw = self.text.width(&fit, size, Face::Bold);
+                        self.text.draw(
+                            canvas,
+                            (rect.x + (rect.w - fw) * 0.5, mid),
+                            &fit,
+                            size,
+                            Face::Bold,
+                            fg,
+                        );
+                    } else {
+                        self.text.draw(canvas, (tx, mid), &fit, size, Face::Bold, fg);
+                        if right.is_empty() {
+                            self.text.draw(
+                                canvas,
+                                (rect.x + rect.w - 20.0 * u, mid),
+                                ui::CARET_RIGHT,
+                                12.0 * u,
+                                Face::Icons,
+                                if active { p.cyan } else { p.dim },
+                            );
+                        } else {
+                            self.text.draw(
+                                canvas,
+                                (rect.x + rect.w - rw - 10.0 * u, mid),
+                                &right,
+                                10.5 * u,
+                                Face::MonoBold,
+                                if active { p.cyan } else { p.dim },
+                            );
+                        }
+                    }
+                }
+            }
+            self.hits.push((rect, MenuHit::Rail(i)));
+        }
+    }
+
+    /// The section head of the detail pane: title and description.
+    fn forge_head(shown: &Shown, fc: &ForgeCtx) -> (&'static str, String) {
+        let (south, north, west, _) = ("A", "Y", "X", "B");
+        match shown.page {
+            Page::SaveStates => (
+                "SAVE STATES // 10 VISUAL SLOTS",
+                format!(
+                    "{} of {SLOTS} used \u{b7} {south} save \u{b7} {north} load \u{b7} {west} delete",
+                    fc.used_slots
+                ),
+            ),
+            Page::GameSaves => (
+                "GAME SAVES (BATTERY SRM)",
+                "Back up, restore, export or import this game's own save data".into(),
+            ),
+            Page::Controls => (
+                "IN-GAME CONTROLS",
+                "Button mapping for this game only, applied live on resume".into(),
+            ),
+            Page::Settings(_) => (
+                "CORE SETTINGS // LIVE OVERRIDE",
+                "Changes apply to this game only (per-game override)".into(),
+            ),
+            Page::Report => (
+                "REPORT COMPATIBILITY / BUG",
+                "Say how far this game gets, or file a bug on GitHub".into(),
+            ),
+            Page::Main => (
+                "PROFILE / RESET // SESSION",
+                "Per-game profile, core defaults, and the console's reset lines".into(),
+            ),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_forge01_detail(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        theme: &Theme,
+        p: &F01,
+        lay: &ForgeLayout,
+        fm: FrameMetrics,
+        shown: &Shown,
+        fc: &ForgeCtx,
+    ) {
+        let u = lay.u;
+        let d = lay.detail;
+        canvas.fill(d, p.surface);
+        canvas.outline(d, 0.0, 1.0, p.border_hi);
+        let (ipx, ipy) = if lay.mobile { (12.0 * u, 12.0 * u) } else { (16.0 * u, 14.0 * u) };
+        let x = d.x + ipx;
+        let w = d.w - 2.0 * ipx;
+        let mut y = d.y + ipy;
+
+        if !(lay.mobile && shown.page == Page::Controls) {
+            let (title, desc) = Self::forge_head(shown, fc);
+            let ts = if lay.mobile { 15.0 * u } else { 18.0 * u };
+            let tfit = self.text.fit(title, ts, Face::Bold, w);
+            self.text.draw(canvas, (x, y + ts * 0.85), &tfit, ts, Face::Bold, p.ink);
+            let dy = y + ts * 0.85 + 15.0 * u;
+            let dfit = self.text.fit(&desc, 10.5 * u, Face::Mono, w);
+            self.text.draw(canvas, (x, dy), &dfit, 10.5 * u, Face::Mono, p.dim);
+            let line_y = dy + 9.0 * u;
+            canvas.fill(Rect::new(x, line_y, w, 2.0 * u), p.border);
+            y = line_y + 2.0 * u + 10.0 * u;
+        }
+
+        // Core Settings: the categories as a segmented control, stepped with LT / RT.
+        if let Page::Settings(cur) = shown.page
+            && !fc.cats.is_empty()
+        {
+            let h = if lay.mobile { 44.0 * u } else { 26.0 * u };
+            let fs = 10.5 * u;
+            let pad_in = 2.0 * u;
+            let widths: Vec<f32> = (fc.cats.iter())
+                .map(|c| self.text.width(&c.label().to_uppercase(), fs, Face::MonoBold) + 18.0 * u)
+                .collect();
+            let natural: f32 = widths.iter().sum::<f32>() + pad_in * (widths.len() + 1) as f32;
+            let scale = if natural > w { w / natural } else { 1.0 };
+            let strip = Rect::new(x, y, natural * scale, h);
+            canvas.fill(strip, p.bg);
+            canvas.outline(strip, 0.0, 1.0, p.border_hi);
+            let mut bx = strip.x + pad_in;
+            for (cat, bw) in fc.cats.iter().zip(widths) {
+                let bw = bw * scale;
+                let br = Rect::new(bx, strip.y + pad_in, bw, h - 2.0 * pad_in);
+                let on = *cat == cur;
+                if on {
+                    canvas.fill(br, p.accent);
+                }
+                let label = cat.label().to_uppercase();
+                let lfit = self.text.fit(&label, fs, Face::MonoBold, bw - 4.0 * u);
+                self.text.draw_centred(
+                    canvas,
+                    (br.x + br.w * 0.5, br.y + br.h * 0.5 + fs * 0.36),
+                    &lfit,
+                    fs,
+                    Face::MonoBold,
+                    if on { p.on_accent } else { p.dim },
+                );
+                self.hits.push((br, MenuHit::OpenPage(Page::Settings(*cat))));
+                bx += bw + pad_in;
+            }
+            if !lay.mobile && strip.x + strip.w + 90.0 * u < x + w {
+                self.text.draw(
+                    canvas,
+                    (strip.x + strip.w + 12.0 * u, strip.y + h * 0.5 + 3.8 * u),
+                    "LT / RT  TAB",
+                    10.0 * u,
+                    Face::Mono,
+                    p.dim,
+                );
+            }
+            y += h + 10.0 * u;
+        }
+
+        let body = Rect::new(x, y, w, (d.y + d.h - ipy - y).max(40.0 * u));
+        match shown.page {
+            Page::SaveStates => self.draw_forge01_slots(canvas, p, lay, shown, body),
+            Page::Controls => {
+                if lay.mobile {
+                    self.draw_mobile_controls(canvas, theme, fm, body);
+                } else if let Some(ed) = self.ctrl_editor.as_ref() {
+                    let mut chits = Vec::new();
+                    controllers_view::draw_scoped(
+                        canvas,
+                        &mut self.text,
+                        theme,
+                        u,
+                        body,
+                        &self.live_pads,
+                        ed,
+                        &mut self.ctrl_art,
+                        &mut chits,
+                    );
+                    for (r, h) in chits {
+                        self.hits.push((r, MenuHit::Ctrl(h)));
+                    }
+                }
+            }
+            _ => self.draw_forge01_rows(canvas, theme, p, lay, shown, fc, body),
+        }
+    }
+
+    /// Keeps the chosen item of a scrolled body in view while following, and returns the offset.
+    fn forge_scroll(&mut self, top: f32, h: f32, whole: f32, area_h: f32) -> f32 {
+        self.mobile_max_scroll = (whole - area_h).max(0.0);
+        if self.mobile_follow {
+            if top < self.mobile_scroll {
+                self.mobile_scroll = top;
+            } else if top + h > self.mobile_scroll + area_h {
+                self.mobile_scroll = top + h - area_h;
+            }
+            self.mobile_follow = false;
+        }
+        self.mobile_scroll = self.mobile_scroll.clamp(0.0, self.mobile_max_scroll);
+        self.mobile_scroll + self.scroll_over.offset
+    }
+
+    /// A thin scroll position mark on the right edge of a scrolled body.
+    fn forge_scrollbar(&self, canvas: &mut Canvas<'_>, p: &F01, u: f32, area: Rect, whole: f32) {
+        if self.mobile_max_scroll <= 0.0 || whole <= 0.0 {
+            return;
+        }
+        let track = Rect::new(area.x + area.w - 3.0 * u, area.y, 3.0 * u, area.h);
+        canvas.fill(track, p.border.alpha(120));
+        let th = (area.h * area.h / whole).max(18.0 * u);
+        let ty =
+            area.y + (area.h - th) * (self.mobile_scroll / self.mobile_max_scroll).clamp(0.0, 1.0);
+        canvas.fill(Rect::new(track.x, ty, track.w, th), p.accent);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_forge01_rows(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        theme: &Theme,
+        p: &F01,
+        lay: &ForgeLayout,
+        shown: &Shown,
+        fc: &ForgeCtx,
+        body: Rect,
+    ) {
+        let u = lay.u;
+        let row_h = if lay.mobile { 58.0 * u } else { 48.0 * u };
+        let n = shown.rows.len();
+        let whole = n as f32 * row_h;
+        let off = self.forge_scroll(shown.chosen as f32 * row_h, row_h, whole, body.h);
+        let panel = Rect::new(body.x, body.y, body.w, whole.min(body.h));
+        canvas.fill(panel, p.bg.alpha(110));
+        canvas.outline(panel, 0.0, 1.0, p.border);
+        let detail_focus = !self.sidebar_focus && shown.asking.is_none();
+        let label_fs = if lay.mobile { 14.0 * u } else { 13.0 * u };
+        let desc_fs = if lay.mobile { 11.0 * u } else { 10.5 * u };
+        canvas.clip(body);
+        for (i, row) in shown.rows.iter().enumerate() {
+            let r = Rect::new(body.x, body.y + i as f32 * row_h - off, body.w, row_h);
+            if r.y + r.h < body.y || r.y > body.y + body.h {
+                continue;
+            }
+            if i > 0 {
+                canvas.fill(Rect::new(r.x + 12.0 * u, r.y, r.w - 24.0 * u, 1.0), p.border);
+            }
+            let focused = detail_focus && i == shown.chosen;
+            if focused {
+                let fr = r.inset(2.0 * u);
+                canvas.fill(fr, p.cyan_soft);
+                canvas.outline(fr, 0.0, 1.5 * u, p.cyan);
+                canvas.fill(Rect::new(fr.x, fr.y, 3.0 * u, fr.h), p.cyan);
+            } else if i == shown.chosen && shown.asking.is_none() {
+                canvas.fill(
+                    Rect::new(r.x + 2.0 * u, r.y + 8.0 * u, 2.0 * u, r.h - 16.0 * u),
+                    p.cyan.alpha(120),
+                );
+            }
+
+            let y0 = r.y.max(body.y);
+            let y1 = (r.y + r.h).min(body.y + body.h);
+            let row_text_ok = r.y >= body.y - 1.0 && r.y + r.h <= body.y + body.h + 1.0;
+            if !row_text_ok {
+                // Partially scrolled-out row: draw its container only, skip clipped text/sliver hit.
+                continue;
+            }
+            let warn = Rgba::hex(0xd99b26);
+            let (lbl_col, led) = match row.does {
+                Does::Ask(Ask::HardReset | Ask::Quit) => (p.danger, None),
+                Does::ApplyRestart => (warn, None),
+                Does::ReportStage(stage) => (p.ink, Some(stage_colour(theme, stage))),
+                Does::Nothing => (p.ink, self.current_compat.map(|s| stage_colour(theme, s))),
+                _ => (p.ink, None),
+            };
+            let mut lx = r.x + 14.0 * u;
+            if let Some(col) = led {
+                let s = 10.0 * u;
+                canvas.fill(Rect::new(lx, r.y + (r.h - s) * 0.5, s, s), col);
+                lx += s + 9.0 * u;
+            }
+
+            // Right side: an industrial switch, a value stepper, or an action button.
+            let rx = r.x + r.w - 12.0 * u;
+            let overridden = row.value.starts_with("* ");
+            let value = row.value.trim_start_matches("* ");
+            let mut left_edge = rx;
+            match (fc.toggles.get(i).copied().flatten(), row.does) {
+                (Some(on), _) => {
+                    let (sw_w, sw_h) =
+                        if lay.mobile { (52.0 * u, 28.0 * u) } else { (44.0 * u, 22.0 * u) };
+                    let sw = Rect::new(rx - sw_w, r.y + (r.h - sw_h) * 0.5, sw_w, sw_h);
+                    canvas.fill(sw, if on { p.accent_soft } else { p.bg });
+                    canvas.outline(sw, 0.0, 1.0, if on { p.accent } else { p.border_hi });
+                    let k = sw_h - 6.0 * u;
+                    let kx = if on { sw.x + sw.w - k - 3.0 * u } else { sw.x + 3.0 * u };
+                    canvas.fill(
+                        Rect::new(kx, sw.y + 3.0 * u, k, k),
+                        if on { p.accent } else { p.dim },
+                    );
+                    left_edge = sw.x;
+                }
+                (None, Does::Setting(_) | Does::CycleProfile(_)) => {
+                    let fs = 11.0 * u;
+                    let max_w = (r.w * 0.42).max(80.0 * u);
+                    let vfit = self.text.fit(value, fs, Face::MonoBold, max_w - 40.0 * u);
+                    let vw = self.text.width(&vfit, fs, Face::MonoBold);
+                    let bw = (vw + 44.0 * u).max(96.0 * u).min(max_w);
+                    let bh = if lay.mobile { 32.0 * u } else { 26.0 * u };
+                    let b = Rect::new(rx - bw, r.y + (r.h - bh) * 0.5, bw, bh);
+                    canvas.fill(b, p.bg);
+                    canvas.outline(b, 0.0, 1.0, if focused { p.accent } else { p.border_hi });
+                    let caret = if focused { p.accent } else { p.dim };
+                    let cy = b.y + b.h * 0.5 + 4.2 * u;
+                    self.text.draw(
+                        canvas,
+                        (b.x + 6.0 * u, cy),
+                        ui::CARET_LEFT,
+                        11.0 * u,
+                        Face::Icons,
+                        caret,
+                    );
+                    self.text.draw(
+                        canvas,
+                        (b.x + b.w - 17.0 * u, cy),
+                        ui::CARET_RIGHT,
+                        11.0 * u,
+                        Face::Icons,
+                        caret,
+                    );
+                    self.text.draw_centred(
+                        canvas,
+                        (b.x + b.w * 0.5, b.y + b.h * 0.5 + fs * 0.36),
+                        &vfit,
+                        fs,
+                        Face::MonoBold,
+                        p.accent,
+                    );
+                    left_edge = b.x;
+                }
+                (None, does) => {
+                    if let Some((label, danger)) = forge_action(does) {
+                        let fs = 10.5 * u;
+                        let bw = self.text.width(label, fs, Face::MonoBold) + 22.0 * u;
+                        let bh = if lay.mobile { 32.0 * u } else { 26.0 * u };
+                        let b = Rect::new(rx - bw, r.y + (r.h - bh) * 0.5, bw, bh);
+                        let primary = matches!(does, Does::ApplyRestart);
+                        let (bg, edge, fg) = if primary {
+                            (warn, warn, p.on_accent)
+                        } else if danger {
+                            (p.danger_soft, p.danger, p.danger)
+                        } else if focused {
+                            (p.accent_soft, p.accent, p.accent)
+                        } else {
+                            (p.surface2, p.border_hi, p.ink)
+                        };
+                        canvas.fill(b, bg);
+                        canvas.outline(b, 0.0, 1.0, edge);
+                        self.text.draw_centred(
+                            canvas,
+                            (b.x + b.w * 0.5, b.y + b.h * 0.5 + fs * 0.36),
+                            label,
+                            fs,
+                            Face::MonoBold,
+                            fg,
+                        );
+                        left_edge = b.x;
+                        if !value.is_empty() {
+                            let vw = self.text.width(value, 10.5 * u, Face::MonoBold);
+                            left_edge = b.x - 10.0 * u - vw;
+                            self.text.draw(
+                                canvas,
+                                (left_edge, r.y + r.h * 0.5 + 3.8 * u),
+                                value,
+                                10.5 * u,
+                                Face::MonoBold,
+                                p.dim,
+                            );
+                        }
+                    }
+                }
+            }
+            if overridden {
+                let bw = self.text.width("OVR", 9.0 * u, Face::MonoBold) + 10.0 * u;
+                let b =
+                    Rect::new(left_edge - bw - 8.0 * u, r.y + r.h * 0.5 - 8.0 * u, bw, 16.0 * u);
+                canvas.fill(b, p.accent_soft);
+                canvas.outline(b, 0.0, 1.0, p.accent);
+                self.text.draw_centred(
+                    canvas,
+                    (b.x + b.w * 0.5, b.y + 11.5 * u),
+                    "OVR",
+                    9.0 * u,
+                    Face::MonoBold,
+                    p.accent,
+                );
+                left_edge = b.x;
+            }
+
+            let tw = (left_edge - 12.0 * u - lx).max(40.0 * u);
+            let lfit = self.text.fit(&row.label, label_fs, Face::Bold, tw);
+            if row.detail.is_empty() {
+                self.text.draw(
+                    canvas,
+                    (lx, r.y + r.h * 0.5 + label_fs * 0.36),
+                    &lfit,
+                    label_fs,
+                    Face::Bold,
+                    lbl_col,
+                );
+            } else {
+                let ly = r.y + r.h * 0.5 - 2.0 * u;
+                self.text.draw(canvas, (lx, ly), &lfit, label_fs, Face::Bold, lbl_col);
+                let dfit = self.text.fit(&row.detail, desc_fs, Face::Mono, tw);
+                self.text.draw(
+                    canvas,
+                    (lx, ly + desc_fs + 5.0 * u),
+                    &dfit,
+                    desc_fs,
+                    Face::Mono,
+                    p.dim,
+                );
+            }
+            let min_hit = if lay.mobile { 36.0 * u } else { 14.0 * u };
+            if y1 - y0 >= min_hit {
+                self.hits.push((Rect::new(r.x, y0, r.w, y1 - y0), MenuHit::Item(i)));
+            }
+        }
+        canvas.unclip();
+        self.forge_scrollbar(canvas, p, u, body, whole);
+    }
+
+    fn draw_forge01_slots(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        p: &F01,
+        lay: &ForgeLayout,
+        shown: &Shown,
+        body: Rect,
+    ) {
+        let u = lay.u;
+        let cols = lay.slot_cols.max(1);
+        let gap = if lay.mobile { 10.0 * u } else { 8.0 * u };
+        let rows = shown.slots.len().div_ceil(cols).max(1);
+        let cell_w = (body.w - gap * (cols - 1) as f32) / cols as f32;
+        let btn_h = if lay.mobile { 44.0 * u } else { 22.0 * u };
+        let meta_h = 6.0 * u + 12.0 * u + 13.0 * u + 6.0 * u + btn_h + 6.0 * u;
+        let mut thumb_h = cell_w * 0.75;
+        if lay.mobile {
+            thumb_h = thumb_h.min(if lay.stacked { 104.0 * u } else { 124.0 * u });
+        } else {
+            // On desktop all ten slots show at once: the thumbnails give way first.
+            let fit = (body.h - gap * (rows - 1) as f32) / rows as f32 - meta_h;
+            thumb_h = thumb_h.min(fit).max(40.0 * u);
+        }
+        let cell_h = thumb_h + meta_h;
+        let whole = rows as f32 * cell_h + (rows - 1) as f32 * gap;
+        let chosen_row = shown.chosen / cols;
+        let off = self.forge_scroll(chosen_row as f32 * (cell_h + gap), cell_h, whole, body.h);
+        let detail_focus = !self.sidebar_focus && shown.asking.is_none();
+        canvas.clip(body);
+        for (n, slot) in shown.slots.iter().enumerate() {
+            let (col, row) = (n % cols, n / cols);
+            let cell = Rect::new(
+                body.x + col as f32 * (cell_w + gap),
+                body.y + row as f32 * (cell_h + gap) - off,
+                cell_w,
+                cell_h,
+            );
+            if cell.y + cell.h < body.y || cell.y > body.y + body.h {
+                continue;
+            }
+            let chosen = n == shown.chosen;
+            canvas.fill(cell, p.bg);
+            canvas.outline(cell, 0.0, 1.0, if slot.used { p.border_hi } else { p.border });
+
+            let thumb = Rect::new(cell.x + 1.0, cell.y + 1.0, cell.w - 2.0, thumb_h - 1.0);
+            canvas.fill(thumb, p.surface2);
+            let in_body = |baseline: f32, size: f32| {
+                baseline - size >= body.y - 0.5 && baseline + size * 0.35 <= body.y + body.h + 0.5
+            };
+            let min_hit = if lay.mobile { 36.0 * u } else { 14.0 * u };
+            match self.pictures.get(slot.slot).and_then(Option::as_ref) {
+                Some(image) => {
+                    let shape = image.shape().max(0.1);
+                    let (iw, ih) = if thumb.w / thumb.h > shape {
+                        (thumb.h * shape, thumb.h)
+                    } else {
+                        (thumb.w, thumb.w / shape)
+                    };
+                    let at = Rect::new(
+                        thumb.x + (thumb.w - iw) / 2.0,
+                        thumb.y + (thumb.h - ih) / 2.0,
+                        iw,
+                        ih,
+                    );
+                    canvas.image(at, image, 1.0);
+                }
+                None => {
+                    let ey = thumb.y + thumb.h / 2.0 + 3.6 * u;
+                    if in_body(ey, 10.0 * u) {
+                        self.text.draw_centred(
+                            canvas,
+                            (thumb.x + thumb.w / 2.0, ey),
+                            "EMPTY",
+                            10.0 * u,
+                            Face::MonoBold,
+                            p.dim,
+                        );
+                    }
+                }
+            }
+            let tag = format!("SLOT {}", slot.slot);
+            let tw = self.text.width(&tag, 9.5 * u, Face::MonoBold) + 8.0 * u;
+            let tr = Rect::new(thumb.x + 4.0 * u, thumb.y + 4.0 * u, tw, 15.0 * u);
+            canvas.fill(tr, Rgba(10, 12, 16, 217));
+            if in_body(tr.y + 11.0 * u, 9.5 * u) {
+                self.text.draw(
+                    canvas,
+                    (tr.x + 4.0 * u, tr.y + 11.0 * u),
+                    &tag,
+                    9.5 * u,
+                    Face::MonoBold,
+                    Rgba::hex(0xffffff),
+                );
+            }
+
+            let mx = cell.x + 6.0 * u;
+            let mw = cell.w - 12.0 * u;
+            let l1 = thumb.y + thumb.h + 6.0 * u + 10.0 * u;
+            let (t1, c1, t2) = if slot.used {
+                (slot.when.to_uppercase(), p.ink, "STATE ON DISK")
+            } else {
+                ("NO SNAPSHOT".into(), p.dim, "SAVE TO FILL")
+            };
+            if in_body(l1, 10.0 * u) {
+                let f1 = self.text.fit(&t1, 10.0 * u, Face::MonoBold, mw);
+                self.text.draw(canvas, (mx, l1), &f1, 10.0 * u, Face::MonoBold, c1);
+            }
+            if in_body(l1 + 13.0 * u, 9.5 * u) {
+                let f2 = self.text.fit(t2, 9.5 * u, Face::Mono, mw);
+                self.text.draw(canvas, (mx, l1 + 13.0 * u), &f2, 9.5 * u, Face::Mono, p.dim);
+            }
+
+            // The card (above its buttons) selects; its buttons act.
+            let by = cell.y + cell.h - 6.0 * u - btn_h;
+            let (cy0, cy1) = (cell.y.max(body.y), (by - 2.0 * u).min(body.y + body.h));
+            if cy1 - cy0 >= min_hit {
+                self.hits.push((Rect::new(cell.x, cy0, cell.w, cy1 - cy0), MenuHit::Item(n)));
+            }
+            let bgap = 3.0 * u;
+            let fs = if lay.mobile { 11.0 * u } else { 9.5 * u };
+            let buttons: Vec<(&str, MenuHit, Rgba, f32)> = if slot.used {
+                let del_w = (mw * 0.26).max(if lay.mobile { 44.0 * u } else { 28.0 * u });
+                let half = (mw - del_w - 2.0 * bgap) / 2.0;
+                vec![
+                    ("LOAD", MenuHit::SlotLoad(slot.slot), p.accent, half),
+                    ("SAVE", MenuHit::SlotSave(slot.slot), p.ink, half),
+                    ("DEL", MenuHit::SlotDelete(slot.slot), p.danger, del_w),
+                ]
+            } else {
+                vec![("SAVE", MenuHit::SlotSave(slot.slot), p.accent, mw)]
+            };
+            let mut bx = mx;
+            for (label, hit, fg, bw) in buttons {
+                let b = Rect::new(bx, by, bw, btn_h);
+                canvas.fill(b, p.surface);
+                canvas.outline(b, 0.0, 1.0, fg.alpha(if fg == p.ink { 90 } else { 170 }));
+                let ty = b.y + b.h * 0.5 + fs * 0.36;
+                if in_body(ty, fs) {
+                    let lfit = self.text.fit(label, fs, Face::MonoBold, bw - 4.0 * u);
+                    self.text.draw_centred(
+                        canvas,
+                        (b.x + b.w * 0.5, ty),
+                        &lfit,
+                        fs,
+                        Face::MonoBold,
+                        fg,
+                    );
+                }
+                let y0 = b.y.max(body.y);
+                let y1 = (b.y + b.h).min(body.y + body.h);
+                if y1 - y0 >= min_hit {
+                    self.hits.push((Rect::new(b.x, y0, b.w, y1 - y0), hit));
+                }
+                bx += bw + bgap;
+            }
+            if chosen && shown.asking.is_none() {
+                if detail_focus {
+                    canvas.outline(cell.inset(-1.0 * u), 0.0, 2.0 * u, p.accent);
+                } else {
+                    canvas.outline(cell, 0.0, 1.0, p.accent.alpha(140));
+                }
+            }
+        }
+        canvas.unclip();
+        self.forge_scrollbar(canvas, p, u, body, whole);
+    }
+
+    /// The prompt bar: the buttons that work here (or what was just done), and the engine line.
+    fn draw_forge01_footer(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        p: &F01,
+        u: f32,
+        bar: Rect,
+        shown: &Shown,
+    ) {
+        canvas.fill(bar, p.surface);
+        canvas.fill(Rect::new(bar.x, bar.y, bar.w, 1.0), p.border_hi);
+        let cy = bar.y + bar.h * 0.5;
+        let engine_w = self.text.width(&self.engine, 10.5 * u, Face::Mono);
+        let right_x = bar.x + bar.w - 16.0 * u - engine_w;
+        let mut x = bar.x + 16.0 * u;
+        if !shown.said.is_empty() && shown.asking.is_none() {
+            let fit = self.text.fit(
+                &shown.said,
+                11.5 * u,
+                Face::MonoBold,
+                (right_x - x - 20.0 * u).max(40.0 * u),
+            );
+            self.text.draw(canvas, (x, cy + 4.0 * u), &fit, 11.5 * u, Face::MonoBold, p.accent);
+        } else {
+            let (south, north, west, east) = pad_button_labels(&self.live_pads);
+            let back = format!("{east} / ESC");
+            let mut chips: Vec<(String, &str, bool)> = Vec::new();
+            if self.sidebar_focus {
+                chips.push((back, "RESUME GAME", true));
+                chips.push((south.to_owned(), "OPEN", false));
+                chips.push(("LB / RB".into(), "PAGE", false));
+            } else {
+                match shown.page {
+                    Page::SaveStates => {
+                        chips.push((south.to_owned(), "SAVE", false));
+                        chips.push((north.to_owned(), "LOAD", false));
+                        chips.push((west.to_owned(), "DELETE", false));
+                    }
+                    Page::Settings(_) => {
+                        chips.push(("LEFT / RIGHT".into(), "CHANGE", false));
+                        chips.push(("LT / RT".into(), "TAB", false));
+                    }
+                    Page::Controls => {
+                        chips.push((south.to_owned(), "REMAP", false));
+                        chips.push((north.to_owned(), "MAP ALL", false));
+                        chips.push((west.to_owned(), "RESET", false));
+                    }
+                    _ => chips.push((south.to_owned(), "SELECT", false)),
+                }
+                chips.push((back, "BACK", true));
+                chips.push(("START".into(), "RESUME GAME", false));
+            }
+            let [save, load, shot] = self.hot_keys.clone();
+            let hot: Vec<(String, &str)> =
+                [(save, "QUICK SAVE"), (load, "QUICK LOAD"), (shot, "SCREENSHOT")]
+                    .into_iter()
+                    .filter(|(k, _)| !k.is_empty())
+                    .collect();
+            let mut fits = true;
+            for (key, label, hot) in chips {
+                let kw = self.text.width(&key, 10.0 * u, Face::MonoBold) + 12.0 * u;
+                let lw = self.text.width(label, 10.5 * u, Face::Mono);
+                if x + kw + 6.0 * u + lw > right_x - 20.0 * u {
+                    fits = false;
+                    break;
+                }
+                let kr = Rect::new(x, cy - 9.0 * u, kw, 18.0 * u);
+                canvas.fill(kr, if hot { p.accent_soft } else { p.surface2 });
+                canvas.outline(kr, 0.0, 1.0, if hot { p.accent } else { p.border_hi });
+                self.text.draw_centred(
+                    canvas,
+                    (kr.x + kr.w * 0.5, cy + 3.6 * u),
+                    &key,
+                    10.0 * u,
+                    Face::MonoBold,
+                    if hot { p.accent } else { p.ink },
+                );
+                x += kw + 6.0 * u;
+                self.text.draw(canvas, (x, cy + 3.8 * u), label, 10.5 * u, Face::Mono, p.dim);
+                x += lw + 16.0 * u;
+            }
+            // The game's own hotkeys work once it runs again, so they are marked as in game.
+            let tag_w = self.text.width("IN GAME", 9.5 * u, Face::MonoBold) + 10.0 * u;
+            if fits && !hot.is_empty() && x + tag_w < right_x - 20.0 * u {
+                canvas.fill(Rect::new(x - 6.0 * u, cy - 9.0 * u, 1.0, 18.0 * u), p.border_hi);
+                self.text.draw(
+                    canvas,
+                    (x + 4.0 * u, cy + 3.4 * u),
+                    "IN GAME",
+                    9.5 * u,
+                    Face::MonoBold,
+                    p.dim,
+                );
+                x += tag_w + 6.0 * u;
+                for (key, label) in hot {
+                    let kw = self.text.width(&key, 10.0 * u, Face::MonoBold) + 12.0 * u;
+                    let lw = self.text.width(label, 10.5 * u, Face::Mono);
+                    if x + kw + 6.0 * u + lw > right_x - 20.0 * u {
+                        break;
+                    }
+                    let kr = Rect::new(x, cy - 9.0 * u, kw, 18.0 * u);
+                    canvas.fill(kr, p.surface2);
+                    canvas.outline(kr, 0.0, 1.0, p.border_hi);
+                    self.text.draw_centred(
+                        canvas,
+                        (kr.x + kr.w * 0.5, cy + 3.6 * u),
+                        &key,
+                        10.0 * u,
+                        Face::MonoBold,
+                        p.ink,
+                    );
+                    x += kw + 6.0 * u;
+                    self.text.draw(canvas, (x, cy + 3.8 * u), label, 10.5 * u, Face::Mono, p.dim);
+                    x += lw + 16.0 * u;
+                }
+            }
+        }
+        if right_x > x {
+            self.text.draw(
+                canvas,
+                (right_x, cy + 3.8 * u),
+                &self.engine,
+                10.5 * u,
+                Face::Mono,
+                p.dim,
+            );
+        }
+    }
+
+    /// A question over the HUD, as a machined panel with square buttons.
+    fn draw_forge01_confirm(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        p: &F01,
+        lay: &ForgeLayout,
+        ask: Ask,
+        yes: bool,
+    ) {
+        let u = lay.u;
+        let size = canvas.size();
+        let full = Rect::new(0.0, 0.0, size.0, size.1);
+        canvas.fill(full, if p.light { Rgba(236, 234, 226, 170) } else { Rgba(6, 8, 12, 170) });
+        self.hits.push((full, MenuHit::ModalBackdrop));
+        let destructive = matches!(
+            ask,
+            Ask::Quit
+                | Ask::DeleteSlot(_)
+                | Ask::SoftReset
+                | Ask::HardReset
+                | Ask::RestoreAllSettings
+                | Ask::RestoreControls
+        );
+        let safe = lay.safe;
+        let w = (safe.w - 32.0 * u).min(460.0 * u);
+        let bh = if lay.mobile { 46.0 * u } else { 38.0 * u };
+        let h = 3.0 * u + 30.0 * u + 48.0 * u + bh + 18.0 * u;
+        let card = Rect::new(safe.x + (safe.w - w) * 0.5, safe.y + (safe.h - h) * 0.5, w, h);
+        canvas.fill(card, p.surface);
+        canvas.outline(card, 0.0, 1.0, p.border_hi);
+        let top = if destructive { p.danger } else { p.accent };
+        canvas.fill(Rect::new(card.x, card.y, card.w, 3.0 * u), top);
+        let x = card.x + 16.0 * u;
+        let iw = card.w - 32.0 * u;
+        self.text.draw(
+            canvas,
+            (x, card.y + 24.0 * u),
+            "CONFIRM ACTION",
+            10.0 * u,
+            Face::MonoBold,
+            top,
+        );
+        let mut ty = card.y + 48.0 * u;
+        for line in self.text.wrap(&ask.question(), 15.0 * u, Face::Bold, iw, 2) {
+            self.text.draw(canvas, (x, ty), &line, 15.0 * u, Face::Bold, p.ink);
+            ty += 20.0 * u;
+        }
+        let (left_lbl, right_lbl) = ask.buttons();
+        let gap = 10.0 * u;
+        let bw = (iw - gap) * 0.5;
+        let by = card.y + card.h - 16.0 * u - bh;
+        for (idx, lbl) in [left_lbl, right_lbl].into_iter().enumerate() {
+            let r = Rect::new(x + idx as f32 * (bw + gap), by, bw, bh);
+            let chosen = (idx == 1) == yes;
+            let (bg, edge, fg) = match (chosen, idx == 1 && destructive) {
+                (true, true) => (p.danger, p.danger, Rgba::hex(0xffffff)),
+                (true, false) => (p.accent, p.accent, p.on_accent),
+                (false, true) => (p.danger_soft, p.danger.alpha(150), p.danger),
+                (false, false) => (p.surface2, p.border_hi, p.ink),
+            };
+            canvas.fill(r, bg);
+            canvas.outline(r, 0.0, 1.0, edge);
+            if chosen {
+                canvas.outline(r.inset(-2.5 * u), 0.0, 1.5 * u, p.ink);
+            }
+            let label = lbl.to_uppercase();
+            let fit = self.text.fit(&label, 11.5 * u, Face::MonoBold, r.w - 12.0 * u);
+            self.text.draw_centred(
+                canvas,
+                (r.x + r.w * 0.5, r.y + r.h * 0.5 + 4.2 * u),
+                &fit,
+                11.5 * u,
+                Face::MonoBold,
+                fg,
+            );
+            self.hits.push((r, MenuHit::Item(idx)));
+        }
+    }
+}
+
 impl GameMenu for InGame {
     fn open(&mut self, game: &mut dyn Control) {
         self.page = Page::Main;
@@ -3222,6 +4740,29 @@ impl GameMenu for InGame {
         let hk = forge_app::hotkeys::Hotkeys::read(&self.ctx.frontend_data);
         self.shortcuts = crate::controllers::live_shortcut_summary(&hk);
         self.start_compat_lookup(game);
+        if self.is_forge01() {
+            use forge_app::hotkeys::HotkeyAction;
+            self.hot_keys = [
+                hk.key_for(HotkeyAction::SaveState).to_owned(),
+                hk.key_for(HotkeyAction::LoadState).to_owned(),
+                hk.key_for(HotkeyAction::Screenshot).to_owned(),
+            ];
+            let emulator = game.session().emulator();
+            let mut engine = format!("CORE: {} {}", emulator.name.to_uppercase(), emulator.version);
+            let fps = game.session_mut().console().frame_rate();
+            if fps.is_finite() && fps > 0.0 {
+                engine.push_str(&format!(" \u{b7} {fps:.2} FPS"));
+            }
+            let ((w, h), _) = game.picture();
+            if w > 0 && h > 0 {
+                engine.push_str(&format!(" \u{b7} {w}x{h}"));
+            }
+            self.engine = engine;
+            // The HUD opens on the save states beside the rail, with Resume chosen.
+            self.rail = 0;
+            self.sidebar_focus = true;
+            self.open_page(Page::SaveStates, game);
+        }
     }
 
     fn changed(&self) -> bool {
@@ -3260,6 +4801,11 @@ impl GameMenu for InGame {
             return;
         }
         let shown = self.shown(game);
+        if self.is_forge01() {
+            let fc = self.forge_ctx(game, &shown);
+            self.draw_forge01(&mut canvas, &theme, fm, &shown, &fc);
+            return;
+        }
         if fm.mobile {
             self.draw_mobile(&mut canvas, &theme, fm, &shown, game);
             return;
@@ -3313,6 +4859,10 @@ impl GameMenu for InGame {
 
         let mobile = self.is_mobile();
         let mobile_land = self.is_mobile_landscape();
+        let forge = self.is_forge01();
+        if forge && let Some(flow) = self.press_forge01(button, game) {
+            return flow;
+        }
 
         // Landscape mobile sidebar navigation (mirrors Landscape Settings).
         if mobile_land {
@@ -3409,18 +4959,27 @@ impl GameMenu for InGame {
                 return self.back(game);
             }
             let mut dirty = false;
+            let mut to_rail = false;
             if let Some(ed) = &mut self.ctrl_editor {
-                let _ = ed.press_in_content(button, false);
+                to_rail = ed.press_in_content(button, false);
                 dirty = ed.take_controls_dirty();
             }
             if dirty {
                 self.sync_in_game_controls(game);
             }
+            if forge && to_rail && !self.forge_stacked() {
+                self.focus_rail(game);
+            }
             return MenuFlow::Stay;
         }
 
-        let columns =
-            if mobile { if mobile_land { 3 } else { 2 } } else { THEME.places.slots as isize };
+        let columns = if forge {
+            self.forge_slot_cols() as isize
+        } else if mobile {
+            if mobile_land { 3 } else { 2 }
+        } else {
+            THEME.places.slots as isize
+        };
         let grid = self.page.has_slots();
         match button {
             Button::Up => self.move_by(if grid { -columns } else { -1 }, game),
@@ -3656,7 +5215,11 @@ impl GameMenu for InGame {
                 MenuFlow::Stay
             }
             MenuHit::ModalBackdrop => MenuFlow::Stay,
+            MenuHit::Rail(index) => self.activate_rail(index, game),
             MenuHit::Item(index) => {
+                if self.is_forge01() {
+                    self.sidebar_focus = false;
+                }
                 if self.page.has_slots() {
                     self.chosen = index;
                     if how == Point::RightClick && game.session().is_used(index) {
@@ -3687,6 +5250,7 @@ impl GameMenu for InGame {
             return MenuFlow::Stay;
         }
         self.scrolled += by;
+        self.mobile_follow = true;
         let row = f64::from(THEME.sizes.row);
         while self.scrolled.abs() >= row {
             let down = self.scrolled > 0.0;
@@ -3964,11 +5528,19 @@ impl GameMenu for InGame {
         self.last_fm = Some(fm);
         let theme = self.theme;
         let shown = self.shown(game);
+        let vp = InspectRect::new(0.0, 0.0, size.0 as f32, size.1 as f32);
+        if self.is_forge01() {
+            // FORGE-01 names its rail, detail pane and prompt bar inside the menu's region.
+            out.push_region(UiRegionKind::GameMenu, "in_game_menu", self.page.title(), vp);
+        }
         {
             let mut canvas = Canvas::inspecting(out, size);
             if fm.mobile && self.page == Page::Controls && self.touch_fullscreen {
                 self.hits.clear();
                 self.draw_mobile_touch_fullscreen(&mut canvas, &theme, fm);
+            } else if self.is_forge01() {
+                let fc = self.forge_ctx(game, &shown);
+                self.draw_forge01(&mut canvas, &theme, fm, &shown, &fc);
             } else if fm.mobile {
                 self.draw_mobile(&mut canvas, &theme, fm, &shown, game);
             } else {
@@ -3987,7 +5559,6 @@ impl GameMenu for InGame {
                 self.hits = hits;
             }
         }
-        let vp = InspectRect::new(0.0, 0.0, size.0 as f32, size.1 as f32);
         let mut stack = vec!["in_game".into(), format!("menu:{}", self.page.title())];
         if let Some((ask, _)) = self.asking {
             stack.push(format!("confirm:{ask:?}"));
@@ -4010,22 +5581,48 @@ impl GameMenu for InGame {
                 "emulator": game.session().emulator().name,
             }),
         });
-        out.push_region(UiRegionKind::GameMenu, "in_game_menu", self.page.title(), vp);
+        let forge = self.is_forge01();
+        if !forge {
+            out.push_region(UiRegionKind::GameMenu, "in_game_menu", self.page.title(), vp);
+        }
+        let rail = if forge { self.forge_rail(game) } else { Vec::new() };
         for &(rect, hit) in &self.hits {
             let ir = crate::draw::to_inspect_rect(rect);
             let mut m = UiElementMeta { pad_focusable: true, ..UiElementMeta::default() };
             match hit {
                 MenuHit::Item(i) => {
-                    m.role = UiRole::MenuItem;
-                    m.label = shown
-                        .rows
-                        .get(i)
-                        .map_or_else(|| format!("Item {}", i + 1), |r| r.label.clone());
-                    m.value = shown
-                        .rows
-                        .get(i)
-                        .and_then(|r| (!r.value.is_empty()).then(|| r.value.clone()));
-                    m.focused = self.asking.is_none() && self.chosen == i;
+                    if let Some((ask, yes)) = self.asking {
+                        let (left, right) = ask.buttons();
+                        m.role = UiRole::Button;
+                        m.label = if i == 1 { right } else { left }.into();
+                        m.focused = (i == 1) == yes;
+                    } else {
+                        m.role = UiRole::MenuItem;
+                        m.label = shown
+                            .rows
+                            .get(i)
+                            .map_or_else(|| format!("Item {}", i + 1), |r| r.label.clone());
+                        m.value = shown
+                            .rows
+                            .get(i)
+                            .and_then(|r| (!r.value.is_empty()).then(|| r.value.clone()));
+                        m.focused = self.chosen == i && !(forge && self.sidebar_focus);
+                        if forge && self.page.has_slots() {
+                            m.role = UiRole::Card;
+                            m.label = format!("Slot {i}");
+                        }
+                    }
+                }
+                MenuHit::Rail(i) => {
+                    let item = rail.get(i).copied().unwrap_or(RailItem::Resume);
+                    m.role = if matches!(item, RailItem::Page(_)) {
+                        UiRole::Tab
+                    } else {
+                        UiRole::Button
+                    };
+                    m.label = Self::rail_label(item, false).into();
+                    m.selected = matches!(item, RailItem::Page(p) if same_rail_page(p, self.page));
+                    m.focused = self.asking.is_none() && self.sidebar_focus && self.rail == i;
                 }
                 MenuHit::Resume => {
                     m.role = UiRole::Button;
@@ -4719,5 +6316,104 @@ mod tests {
         let mut canvas = Canvas::new(&mut pixels, size);
         let hits = draw(&mut canvas, THEME, &mut text, &asking, &[]);
         assert_eq!(hits.iter().map(|(_, n)| *n).collect::<Vec<_>>(), [0, 1]);
+    }
+
+    #[test]
+    fn forge01_pause_hud_draws_rail_slots_confirm_and_mobile_layout() {
+        let mut spec = crate::theme::ThemeSpec::default();
+        spec.style = crate::theme::UiStyle::Forge01;
+        let theme = spec.resolve(Some(true), None);
+        let mut menu = InGame::new();
+        menu.set_theme(theme);
+        menu.engine = "CORE: TESTEMU 0.1 \u{b7} 60.00 FPS \u{b7} 256x240".into();
+        menu.hot_keys = ["F2".into(), "F4".into(), "F12".into()];
+
+        let slots: Vec<SlotShown> = (0..SLOTS)
+            .map(|slot| SlotShown {
+                slot,
+                when: if slot == 0 { "Just now".into() } else { "Empty".into() },
+                used: slot == 0,
+            })
+            .collect();
+        let shown = Shown {
+            page: Page::SaveStates,
+            game: "Loop Runner".into(),
+            about: "testemu 0.1".into(),
+            stopped: false,
+            rows: Vec::new(),
+            slots,
+            chosen: 0,
+            asking: None,
+            said: String::new(),
+            hint: String::new(),
+            see_through: false,
+            pending_reset: Vec::new(),
+            shortcuts: Vec::new(),
+        };
+        let fc = ForgeCtx {
+            rail: vec![
+                RailItem::Resume,
+                RailItem::Page(Page::SaveStates),
+                RailItem::Page(Page::GameSaves),
+                RailItem::Page(Page::Controls),
+                RailItem::Page(Page::Settings(SettingCategory::Video)),
+                RailItem::Screenshot,
+                RailItem::Page(Page::Report),
+                RailItem::Page(Page::Main),
+                RailItem::Quit,
+            ],
+            cats: vec![SettingCategory::Video, SettingCategory::System],
+            toggles: Vec::new(),
+            sub: "TESTEMU 0.1 \u{b7} USA".into(),
+            used_slots: 1,
+        };
+
+        // Desktop 1280x720: rail + 10 slot cards + Save/Load/Del buttons + footer.
+        let size = (1280u32, 720u32);
+        let fm =
+            FrameMetrics::compute((size.0 as f32, size.1 as f32), DisplayMetrics::default(), false);
+        let mut pixels = vec![0u8; (size.0 * size.1 * 4) as usize];
+        let mut canvas = Canvas::new(&mut pixels, size);
+        menu.draw_forge01(&mut canvas, &theme, fm, &shown, &fc);
+        let rail_hits = menu.hits.iter().filter(|(_, h)| matches!(h, MenuHit::Rail(_))).count();
+        let slot_cards = menu.hits.iter().filter(|(_, h)| matches!(h, MenuHit::Item(_))).count();
+        let save_btns = menu.hits.iter().filter(|(_, h)| matches!(h, MenuHit::SlotSave(_))).count();
+        let load_btns = menu.hits.iter().filter(|(_, h)| matches!(h, MenuHit::SlotLoad(_))).count();
+        let del_btns =
+            menu.hits.iter().filter(|(_, h)| matches!(h, MenuHit::SlotDelete(_))).count();
+        assert_eq!(rail_hits, 9);
+        assert_eq!(slot_cards, SLOTS);
+        assert_eq!(save_btns, SLOTS);
+        assert_eq!(load_btns, 1);
+        assert_eq!(del_btns, 1);
+
+        // Mobile portrait 390x844: stacked rail, 2-column slots, all touch hits >= 36dp.
+        let msize = (390u32, 844u32);
+        let mfm = FrameMetrics::compute(
+            (msize.0 as f32, msize.1 as f32),
+            DisplayMetrics { touch: true, ..DisplayMetrics::default() },
+            true,
+        );
+        let mut mpixels = vec![0u8; (msize.0 * msize.1 * 4) as usize];
+        let mut mcanvas = Canvas::new(&mut mpixels, msize);
+        menu.draw_forge01(&mut mcanvas, &theme, mfm, &shown, &fc);
+        assert!(
+            menu.hits.iter().all(|(r, _)| r.w >= 36.0 && r.h >= 36.0),
+            "every mobile touch hit must be >= 36dp"
+        );
+
+        // Confirm dialog replaces hits with ModalBackdrop + 2 answer buttons.
+        let asking = Shown { asking: Some((Ask::Quit, true)), ..shown };
+        let mut acanvas = Canvas::new(&mut pixels, size);
+        menu.draw_forge01(&mut acanvas, &theme, fm, &asking, &fc);
+        let items: Vec<usize> = menu
+            .hits
+            .iter()
+            .filter_map(|(_, h)| match h {
+                MenuHit::Item(i) => Some(*i),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(items, [0, 1]);
     }
 }
