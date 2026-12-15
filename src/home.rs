@@ -32,7 +32,7 @@ pub(crate) const SAID: Duration = Duration::from_secs(6);
 
 /// A key of the keyboard on the screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Key {
+pub(crate) enum Key {
     Char(char),
     Space,
     Delete,
@@ -40,7 +40,7 @@ enum Key {
 }
 
 /// The keyboard on the screen: rows of keys, each with how many units wide it is (13 a row).
-fn keyboard() -> Vec<Vec<(Key, u32)>> {
+pub(crate) fn keyboard() -> Vec<Vec<(Key, u32)>> {
     let row = |text: &str| text.chars().map(|c| (Key::Char(c), 1)).collect::<Vec<_>>();
     vec![
         row("ABCDEFGHIJKLM"),
@@ -135,7 +135,39 @@ pub(crate) enum FocusZone {
     /// Navigating the top-right toolbar buttons: Search (0), Layout (1), Settings (2), Fullscreen (3).
     TopBar(usize),
     /// Navigating the Game Info / Details buttons: Play (0), Scrape (1), Re-search (2), Edit (3).
+    /// FORGE-01 uses its own order, see [`Home::forge_detail_hit`].
     Details(usize),
+    /// FORGE-01 library filter strip: stage chips All (0), Playable (1), In-Game+ (2),
+    /// Unscraped (3), and the Sort chip (4).
+    Filter(usize),
+    /// FORGE-01 per-row actions on the chosen game row: Favorite star (0) and More `...` (1).
+    Row(usize),
+}
+
+/// FORGE-01 library stage filters shown as chips above the game list.
+pub(crate) const FORGE_FILTERS: [&str; 4] = ["ALL", "PLAYABLE", "IN-GAME+", "UNSCRAPED"];
+/// FORGE-01 library sort orders cycled by the Sort chip.
+pub(crate) const FORGE_SORTS: [&str; 3] = ["TITLE A-Z", "YEAR", "COMPAT"];
+
+/// What the FORGE-01 shell drew this frame, so gamepad navigation follows the real geometry.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ForgeNav {
+    /// Highest focusable [`FocusZone::Details`] index drawn (0 when there is no action strip).
+    pub details_max: usize,
+    /// Whether the action strip sits below the games (compact dock or docked mobile bay).
+    pub details_below: bool,
+    /// Whether the action strip is laid out as PLAY on its own row above the other actions.
+    pub details_two_rows: bool,
+    /// Whether the filter strip was drawn.
+    pub filters: bool,
+    /// Whether per-row Favorite / More buttons were drawn on game rows.
+    pub row_actions: bool,
+    /// Whether the game collection is a horizontal shelf (Hero view).
+    pub shelf: bool,
+    /// Rows of header controls (2 on a portrait phone, where search has its own row).
+    pub header_rows: usize,
+    /// Where the chosen game's `...` button is, for opening its actions menu from the pad.
+    pub more_at: (i32, i32),
 }
 
 /// What can be pointed at on the home screen.
@@ -187,7 +219,42 @@ pub(crate) enum Hit {
     MobileSystemsClose,
     MobileSystemPick(usize),
     Outside,
+    /// FORGE-01 favorite star on a game row.
+    RowFavorite(usize),
+    /// FORGE-01 `...` game actions button on a game row.
+    RowMore(usize),
+    /// FORGE-01 stage filter chip.
+    StageFilter(usize),
+    /// FORGE-01 sort chip (cycles the sort order).
+    SortCycle,
+    /// FORGE-01 table column header sort (0 = title, 1 = year, 2 = compat).
+    SortBy(usize),
+    /// FORGE-01 command palette: jump to a matching game.
+    PaletteJump(usize),
+    /// FORGE-01 command palette quick command.
+    PaletteCmd(usize),
+    /// FORGE-01 hardware prompt bar shortcut (same action as its gamepad button).
+    Hint(usize),
 }
+
+/// FORGE-01 command palette quick commands: label and tag.
+pub(crate) const FORGE_COMMANDS: [(&str, &str); 5] = [
+    ("Scrape Current Game", "ACTION"),
+    ("Scrape All Missing Metadata", "BATCH"),
+    ("Rescan ROM Folders", "LIBRARY"),
+    ("Cycle Library View (Split / Hero / Wall / Table)", "VIEW"),
+    ("Open Settings (8 Modules)", "CONFIG"),
+];
+
+/// FORGE-01 hardware prompt bar entries: key cap and action label.
+pub(crate) const FORGE_HINTS: [(&str, &str); 6] = [
+    ("A", "PLAY"),
+    ("X", "VERSIONS"),
+    ("Y", "COMMANDS"),
+    ("START", "QUICK MENU"),
+    ("SEL", "VIEW"),
+    ("LB/RB", "SYSTEM"),
+];
 
 /// Action items shown in the controller-first Home Start menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -328,6 +395,12 @@ pub struct Home {
     pub wants_rescan: bool,
     /// Whether the player toggled fullscreen from the top bar or Start menu.
     pub wants_fullscreen: bool,
+    /// FORGE-01 stage filter (index into [`FORGE_FILTERS`]); 0 shows everything.
+    pub(crate) stage_filter: usize,
+    /// FORGE-01 sort order (index into [`FORGE_SORTS`]); 0 keeps the library's title order.
+    pub(crate) sort_mode: usize,
+    /// What the FORGE-01 shell drew last frame, for geometry-true gamepad navigation.
+    pub(crate) forge_nav: ForgeNav,
     /// Whether the window is currently fullscreen (for the top-bar icon and CSD chrome).
     pub is_fullscreen: bool,
     /// Whether the window is currently maximized (for the CSD maximize/restore glyph).
@@ -446,6 +519,9 @@ impl Home {
             wants_add_rom_folder: false,
             wants_rescan: false,
             wants_fullscreen: false,
+            stage_filter: 0,
+            sort_mode: 0,
+            forge_nav: ForgeNav::default(),
             is_fullscreen: false,
             is_maximized: false,
             window_cmd: None,
@@ -693,7 +769,7 @@ impl Home {
     }
 
     /// Short display label for the active tab (used by the search scope checkbox).
-    fn active_tab_label(&self) -> &'static str {
+    pub(crate) fn active_tab_label(&self) -> &'static str {
         match self.active_tab() {
             TabKind::Favorites => "Favorites",
             TabKind::All => "All",
@@ -726,11 +802,385 @@ impl Home {
                 }
             })
             .filter(|&at| groups::matches(&self.groups[at].plain, &self.search.query))
+            .filter(|&at| self.stage_filter == 0 || self.passes_stage_filter(at))
             .collect();
         if searching {
             shown.sort_by_key(|&at| groups::closeness(&self.groups[at].plain, &self.search.query));
+        } else if self.sort_mode == 1 {
+            shown.sort_by_key(|&at| std::cmp::Reverse(self.group_year(at)));
+        } else if self.sort_mode == 2 {
+            shown.sort_by_key(|&at| std::cmp::Reverse(self.group_stage(at).map(|s| s.at())));
         }
         shown
+    }
+
+    /// Facts of the chosen version of group `at`, without loading any pictures.
+    fn group_facts(&self, at: usize) -> Option<&meta::Facts> {
+        let entry = self.entry(self.groups[at].chosen());
+        let identity = entry.identity.as_ref()?;
+        self.meta.as_ref()?.facts(entry.system, &identity.id)
+    }
+
+    /// Compatibility stage measured for group `at`, if any.
+    pub(crate) fn group_stage(&self, at: usize) -> Option<meta::Stage> {
+        self.group_facts(at).and_then(|f| f.stage.as_ref()).map(|(s, _)| *s)
+    }
+
+    fn group_year(&self, at: usize) -> Option<u16> {
+        self.group_facts(at).and_then(|f| f.year.as_ref()).map(|y| y.value)
+    }
+
+    /// Whether group `at` has scraped metadata (a title, picture or description).
+    pub(crate) fn group_scraped(&self, at: usize) -> bool {
+        self.group_facts(at)
+            .is_some_and(|f| f.picture.is_some() || f.description.is_some() || f.year.is_some())
+    }
+
+    fn passes_stage_filter(&self, at: usize) -> bool {
+        match self.stage_filter {
+            1 => self.group_stage(at) == Some(meta::Stage::Playable),
+            2 => self.group_stage(at).is_some_and(|s| s.at() >= meta::Stage::InGame.at()),
+            3 => !self.group_scraped(at),
+            _ => true,
+        }
+    }
+
+    /// Sets the FORGE-01 stage filter and keeps the selection in range.
+    pub(crate) fn set_stage_filter(&mut self, filter: usize) {
+        self.stage_filter = filter.min(FORGE_FILTERS.len() - 1);
+        self.top = 0.0;
+        self.select(0);
+    }
+
+    /// Steps the FORGE-01 sort order.
+    pub(crate) fn cycle_sort(&mut self) {
+        self.sort_mode = (self.sort_mode + 1) % FORGE_SORTS.len();
+        self.top = 0.0;
+        self.select(0);
+    }
+
+    /// FORGE-01 view order: Split -> Hero -> Wall -> Table.
+    pub(crate) fn forge_cycle_layout(&mut self) {
+        let next = match self.layout {
+            Layout::List => Layout::Showcase,
+            Layout::Showcase => Layout::Tiles,
+            Layout::Tiles => Layout::Compact,
+            Layout::Compact => Layout::List,
+        };
+        self.set_layout(next);
+    }
+
+    /// The hit a FORGE-01 [`FocusZone::Details`] slot stands for.
+    pub(crate) const fn forge_detail_hit(slot: usize) -> Hit {
+        match slot {
+            0 => Hit::DetailPlay,
+            1 => Hit::Versions,
+            2 => Hit::DetailScrape,
+            3 => Hit::DetailEdit,
+            4 => Hit::DetailFavorite,
+            _ => Hit::DetailResearch,
+        }
+    }
+
+    /// Whether `hit` holds gamepad focus in the FORGE-01 shell (`None` when focus does not
+    /// depend on the shell for this kind of hit).
+    pub(crate) fn forge_focus_of(&self, hit: Hit) -> Option<bool> {
+        let f = self.focus;
+        Some(match hit {
+            Hit::Search => {
+                f == FocusZone::TopBar(0) || (self.search.open && self.search.keys.is_none())
+            }
+            Hit::SetLayout(l) => f == FocusZone::TopBar(1) && l == self.layout,
+            Hit::ViewCycle => f == FocusZone::TopBar(1),
+            Hit::Settings => f == FocusZone::TopBar(2),
+            Hit::StartMenu => f == FocusZone::TopBar(3),
+            Hit::StageFilter(i) => f == FocusZone::Filter(i),
+            Hit::SortCycle => f == FocusZone::Filter(FORGE_FILTERS.len()),
+            Hit::RowFavorite(line) => f == FocusZone::Row(0) && line == self.chosen,
+            Hit::RowMore(line) => f == FocusZone::Row(1) && line == self.chosen,
+            Hit::DetailPlay => f == FocusZone::Details(0),
+            Hit::Versions => f == FocusZone::Details(1),
+            Hit::DetailScrape => f == FocusZone::Details(2),
+            Hit::DetailEdit => f == FocusZone::Details(3),
+            Hit::DetailFavorite => f == FocusZone::Details(4),
+            Hit::DetailResearch => f == FocusZone::Details(5),
+            _ => return None,
+        })
+    }
+
+    /// Runs the FORGE-01 action behind a [`FocusZone::Details`] slot.
+    fn forge_detail_action(&mut self, slot: usize) -> Flow {
+        match Self::forge_detail_hit(slot) {
+            Hit::DetailPlay => return self.play_version(None),
+            Hit::Versions => self.forge_versions_or_actions(),
+            Hit::DetailScrape => self.scrape_chosen(),
+            Hit::DetailEdit => self.open_edit_modal(),
+            Hit::DetailFavorite => self.toggle_favorite_chosen(),
+            _ => self.open_research_modal(),
+        }
+        Flow::Stay
+    }
+
+    /// FORGE-01 `X`: the Versions & Core picker, or the game actions menu when there is only
+    /// one version and one core to choose from.
+    fn forge_versions_or_actions(&mut self) {
+        let cores = |g: &Group| SYSTEMS[g.system].cores.len();
+        if self.chosen_group().is_some_and(|g| g.versions.len() > 1 || cores(g) > 1) {
+            self.open_versions();
+        } else {
+            let at = (self.forge_nav.more_at.0 as f32, self.forge_nav.more_at.1 as f32);
+            self.open_game_context(at);
+        }
+    }
+
+    /// FORGE-01 gamepad navigation, following what the shell drew last frame
+    /// ([`ForgeNav`]). Returns `None` to fall back to the shared handling.
+    fn press_forge01(&mut self, button: Button) -> Option<Flow> {
+        let nav = self.forge_nav;
+        let tabs = self.tabs().len().max(1);
+        let count = self.visible().len();
+        let has_game = count > 0;
+        // Buttons that act the same in every zone.
+        match button {
+            Button::L1 | Button::R1 => {
+                if matches!(self.focus, FocusZone::Details(_) | FocusZone::Row(_)) {
+                    self.focus = FocusZone::Games;
+                }
+                let next = if button == Button::L1 {
+                    (self.tab + tabs - 1) % tabs
+                } else {
+                    (self.tab + 1) % tabs
+                };
+                self.change_tab(next);
+                return Some(Flow::Stay);
+            }
+            Button::Select if !self.is_mobile_mode() || self.focus == FocusZone::Games => {
+                self.forge_cycle_layout();
+                return Some(Flow::Stay);
+            }
+            Button::North => {
+                self.focus = FocusZone::Games;
+                self.open_search(true);
+                return Some(Flow::Stay);
+            }
+            Button::West if has_game => {
+                self.forge_versions_or_actions();
+                return Some(Flow::Stay);
+            }
+            Button::Start => {
+                self.focus = FocusZone::Games;
+                self.start_menu = Some(0);
+                self.anim.on_overlay_open(self.gpu_accelerated);
+                return Some(Flow::Stay);
+            }
+            _ => {}
+        }
+        let filter_home = FocusZone::Filter(self.stage_filter.min(FORGE_FILTERS.len() - 1));
+        match self.focus {
+            FocusZone::TopBar(idx) => {
+                // Visual order: Search, View switch, START MENU, Settings. On a portrait phone the
+                // search bar sits on its own row under the other three.
+                let order = [0usize, 1, 3, 2];
+                let pos = order.iter().position(|&o| o == idx).unwrap_or(0);
+                let two_rows = nav.header_rows > 1;
+                match button {
+                    Button::Left if two_rows && idx == 0 => {}
+                    Button::Right if two_rows && idx == 0 => {}
+                    Button::Left if pos > 0 && !(two_rows && pos == 1) => {
+                        self.focus = FocusZone::TopBar(order[pos - 1]);
+                    }
+                    Button::Right if pos + 1 < order.len() => {
+                        self.focus = FocusZone::TopBar(order[pos + 1]);
+                    }
+                    Button::Down if two_rows && idx != 0 => self.focus = FocusZone::TopBar(0),
+                    Button::Up if two_rows && idx == 0 => self.focus = FocusZone::TopBar(1),
+                    Button::Down => {
+                        self.focus = if nav.filters { filter_home } else { FocusZone::Games };
+                    }
+                    Button::South => match idx {
+                        0 => {
+                            self.focus = FocusZone::Games;
+                            self.open_search(true);
+                        }
+                        1 => self.forge_cycle_layout(),
+                        2 => {
+                            self.focus = FocusZone::Games;
+                            self.wants_settings = true;
+                        }
+                        _ => {
+                            self.focus = FocusZone::Games;
+                            self.start_menu = Some(0);
+                            self.anim.on_overlay_open(self.gpu_accelerated);
+                        }
+                    },
+                    Button::East => self.focus = FocusZone::Games,
+                    _ => {}
+                }
+                Some(Flow::Stay)
+            }
+            FocusZone::Filter(idx) => {
+                let last = FORGE_FILTERS.len();
+                match button {
+                    Button::Left if idx > 0 => self.focus = FocusZone::Filter(idx - 1),
+                    Button::Right if idx < last => self.focus = FocusZone::Filter(idx + 1),
+                    Button::Up => {
+                        self.focus = FocusZone::TopBar(0);
+                    }
+                    Button::Down => {
+                        self.focus = if nav.shelf && nav.details_max > 0 && has_game {
+                            FocusZone::Details(0)
+                        } else {
+                            FocusZone::Games
+                        };
+                    }
+                    Button::South if idx < last => self.set_stage_filter(idx),
+                    Button::South => self.cycle_sort(),
+                    Button::East => self.focus = FocusZone::Games,
+                    _ => {}
+                }
+                Some(Flow::Stay)
+            }
+            FocusZone::Row(k) => {
+                match button {
+                    Button::Up if self.chosen == 0 => {
+                        self.focus = if nav.filters { filter_home } else { FocusZone::TopBar(0) };
+                    }
+                    Button::Up => self.move_by(-1),
+                    Button::Down if self.chosen + 1 >= count && nav.details_below => {
+                        self.focus = FocusZone::Details(0);
+                    }
+                    Button::Down => self.move_by(1),
+                    Button::Right if k == 0 => self.focus = FocusZone::Games,
+                    Button::Right if nav.details_max > 0 && !nav.details_below && has_game => {
+                        self.focus = FocusZone::Details(0);
+                    }
+                    Button::Left if k == 1 => self.focus = FocusZone::Games,
+                    Button::South if k == 0 => self.toggle_favorite_chosen(),
+                    Button::South => {
+                        let at = (self.forge_nav.more_at.0 as f32, self.forge_nav.more_at.1 as f32);
+                        self.open_game_context(at);
+                    }
+                    Button::East => self.focus = FocusZone::Games,
+                    _ => {}
+                }
+                Some(Flow::Stay)
+            }
+            FocusZone::Details(idx) => {
+                if !has_game || nav.details_max == 0 {
+                    self.focus = FocusZone::Games;
+                    return Some(Flow::Stay);
+                }
+                let max = nav.details_max;
+                let idx = idx.min(max);
+                // The action row holds slots 0..=row_last; slot 5 (Re-search) sits below it.
+                let row_last = max.min(4);
+                match button {
+                    Button::South => return Some(self.forge_detail_action(idx)),
+                    Button::East => self.focus = FocusZone::Games,
+                    _ if nav.details_two_rows => match button {
+                        Button::Up if idx == 0 => self.focus = FocusZone::Games,
+                        Button::Up if idx <= 4 => self.focus = FocusZone::Details(0),
+                        Button::Up => self.focus = FocusZone::Details(row_last),
+                        Button::Down if idx == 0 && max >= 1 => self.focus = FocusZone::Details(1),
+                        Button::Down if (1..=4).contains(&idx) && max >= 5 => {
+                            self.focus = FocusZone::Details(5);
+                        }
+                        Button::Left if (2..=4).contains(&idx) => {
+                            self.focus = FocusZone::Details(idx - 1);
+                        }
+                        Button::Right if (1..row_last).contains(&idx) => {
+                            self.focus = FocusZone::Details(idx + 1);
+                        }
+                        _ => {}
+                    },
+                    Button::Left if idx == 0 || idx == 5 => {
+                        if !nav.details_below && !nav.shelf {
+                            self.focus =
+                                if nav.row_actions { FocusZone::Row(1) } else { FocusZone::Games };
+                        }
+                    }
+                    Button::Left => self.focus = FocusZone::Details(idx - 1),
+                    Button::Right if idx < row_last => self.focus = FocusZone::Details(idx + 1),
+                    Button::Down if idx <= 4 && max >= 5 => self.focus = FocusZone::Details(5),
+                    Button::Down if nav.shelf => self.focus = FocusZone::Games,
+                    Button::Up if idx == 5 => self.focus = FocusZone::Details(row_last),
+                    Button::Up if nav.details_below => self.focus = FocusZone::Games,
+                    Button::Up if nav.shelf => {
+                        self.focus = if nav.filters { filter_home } else { FocusZone::TopBar(0) };
+                    }
+                    Button::Up => self.focus = FocusZone::TopBar(1),
+                    _ => {}
+                }
+                Some(Flow::Stay)
+            }
+            FocusZone::Games => {
+                if !has_game {
+                    return match button {
+                        Button::Up => {
+                            self.focus =
+                                if nav.filters { filter_home } else { FocusZone::TopBar(0) };
+                            Some(Flow::Stay)
+                        }
+                        _ => None,
+                    };
+                }
+                let (_, columns) = self.seen;
+                let cols = columns.max(1);
+                let up_out = if nav.filters { filter_home } else { FocusZone::TopBar(0) };
+                match self.layout {
+                    _ if nav.shelf => match button {
+                        Button::Left => self.move_by(-1),
+                        Button::Right => self.move_by(1),
+                        Button::Up if nav.details_max > 0 => self.focus = FocusZone::Details(0),
+                        Button::Up => self.focus = up_out,
+                        Button::Down => {}
+                        _ => return None,
+                    },
+                    Layout::Tiles => match button {
+                        Button::Left => self.move_by(-1),
+                        Button::Right => self.move_by(1),
+                        Button::Up if self.chosen < cols => self.focus = up_out,
+                        Button::Up => self.move_by(-(cols as isize)),
+                        Button::Down if self.chosen / cols + 1 >= count.div_ceil(cols) => {
+                            if nav.details_max > 0 {
+                                self.focus = FocusZone::Details(0);
+                            }
+                        }
+                        Button::Down => {
+                            let next = (self.chosen + cols).min(count - 1);
+                            self.select(next);
+                        }
+                        _ => return None,
+                    },
+                    _ => match button {
+                        Button::Up if self.chosen == 0 => self.focus = up_out,
+                        Button::Up => self.move_by(-1),
+                        Button::Down if self.chosen + 1 >= count => {
+                            if nav.details_below && nav.details_max > 0 {
+                                self.focus = FocusZone::Details(0);
+                            }
+                        }
+                        Button::Down => self.move_by(1),
+                        Button::Left if nav.row_actions => self.focus = FocusZone::Row(0),
+                        Button::Right if nav.details_max > 0 && !nav.details_below => {
+                            self.focus = FocusZone::Details(0);
+                        }
+                        Button::Right if nav.row_actions => self.focus = FocusZone::Row(1),
+                        Button::Left | Button::Right => {}
+                        Button::L2 => {
+                            let rows = self.seen.0.max(1) as isize;
+                            self.move_by(-rows);
+                        }
+                        Button::R2 => {
+                            let rows = self.seen.0.max(1) as isize;
+                            self.move_by(rows);
+                        }
+                        _ => return None,
+                    },
+                }
+                Some(Flow::Stay)
+            }
+        }
     }
 
     pub(crate) fn chosen_group(&self) -> Option<&Group> {
@@ -1298,7 +1748,7 @@ impl Home {
         }
     }
 
-    fn key_at(row: usize, unit: u32) -> (usize, Key) {
+    pub(crate) fn key_at(row: usize, unit: u32) -> (usize, Key) {
         let keys = keyboard();
         let mut start = 0;
         for (at, &(key, width)) in keys[row].iter().enumerate() {
@@ -1371,6 +1821,10 @@ impl Home {
     fn draw_mobile(&mut self, canvas: &mut Canvas<'_>, fm: crate::mobile::FrameMetrics) {
         if self.theme.style == crate::theme::UiStyle::Deck {
             crate::shells::deck::draw_mobile(self, canvas, fm);
+            return;
+        }
+        if self.theme.style == crate::theme::UiStyle::Forge01 {
+            crate::shells::forge01::draw_mobile(self, canvas, fm);
             return;
         }
         let theme = &{ self.theme };
@@ -4700,6 +5154,13 @@ impl View for Home {
         if self.search.keys.is_some() {
             return self.press_keyboard(button);
         }
+        if self.theme.style == crate::theme::UiStyle::Forge01
+            && !self.library.games.is_empty()
+            && let Some(flow) = self.press_forge01(button)
+        {
+            self.changed = true;
+            return flow;
+        }
         // Top-right / left-rail toolbar controller focus:
         // Mobile has 3 buttons (0=Search, 1=Layout, 2=Settings); desktop adds 3=Fullscreen.
         if let FocusZone::TopBar(idx) = self.focus {
@@ -5080,7 +5541,13 @@ impl View for Home {
                 }
                 return Flow::Stay;
             }
-            Hit::Outside => self.versions = None,
+            Hit::Outside => {
+                if self.versions.is_some() {
+                    self.versions = None;
+                } else if self.search.open || self.search.keys.is_some() {
+                    self.close_search(false);
+                }
+            }
             Hit::Version(line) => {
                 if play || self.versions == Some(line) {
                     return self.play_version(Some(line));
@@ -5233,12 +5700,76 @@ impl View for Home {
                 self.change_tab(tab);
                 self.systems_sheet = false;
             }
+            Hit::RowFavorite(line) => {
+                self.select(line);
+                self.toggle_favorite_chosen();
+            }
+            Hit::RowMore(line) => {
+                self.select(line);
+                self.open_game_context(pos);
+            }
+            Hit::StageFilter(i) => self.set_stage_filter(i),
+            Hit::SortCycle => self.cycle_sort(),
+            Hit::SortBy(k) => {
+                self.sort_mode = k.min(FORGE_SORTS.len() - 1);
+                self.top = 0.0;
+                self.select(0);
+            }
+            Hit::PaletteJump(line) => {
+                let group = self.visible().get(line).copied();
+                self.close_search(true);
+                if let Some(group) = group {
+                    if self.stage_filter != 0 && !self.visible().contains(&group) {
+                        self.stage_filter = 0;
+                    }
+                    if !self.visible().contains(&group) {
+                        self.change_tab(
+                            self.tabs().iter().position(|t| *t == TabKind::All).unwrap_or(0),
+                        );
+                    }
+                    if let Some(at) = self.visible().iter().position(|&g| g == group) {
+                        self.select(at);
+                    }
+                }
+            }
+            Hit::PaletteCmd(i) if i >= FORGE_COMMANDS.len() => {
+                self.close_search(false);
+            }
+            Hit::PaletteCmd(i) => {
+                self.close_search(true);
+                match i {
+                    0 => self.scrape_chosen(),
+                    1 => self.scrape_system(None, true),
+                    2 => self.wants_rescan = true,
+                    3 => self.forge_cycle_layout(),
+                    _ => self.wants_settings = true,
+                }
+            }
+            Hit::Hint(i) => match i {
+                0 => return self.play_version(None),
+                1 => self.forge_versions_or_actions(),
+                2 => self.open_search(how == Point::Touch || self.is_mobile_mode()),
+                3 => {
+                    self.start_menu = Some(0);
+                    self.anim.on_overlay_open(self.gpu_accelerated);
+                }
+                4 => self.forge_cycle_layout(),
+                _ => {
+                    let len = self.tabs().len().max(1);
+                    self.change_tab((self.tab + 1) % len);
+                }
+            },
             Hit::Game(line) => {
                 let again = line == self.chosen;
                 self.select(line);
                 if how == Point::RightClick {
                     self.open_game_context(pos);
-                } else if self.theme.style == crate::theme::UiStyle::Deck && self.is_mobile_mode() {
+                } else if self.is_mobile_mode()
+                    && matches!(
+                        self.theme.style,
+                        crate::theme::UiStyle::Deck | crate::theme::UiStyle::Forge01
+                    )
+                {
                     // DECK Mobile already shows the full Hero Stage above: first tap focuses,
                     // second tap (or double-click) launches directly!
                     if again || how == Point::DoubleClick {

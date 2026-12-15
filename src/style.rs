@@ -118,14 +118,12 @@ pub fn draw_backdrop_crossfade(
             canvas.fill(Rect::new(area.x, area.y, area.w, (2.0 * u).max(2.0)), c.accent);
         }
         UiStyle::Forge01 => {
-            if canvas.is_gpu() {
-                canvas.dot_grid(
-                    area,
-                    (18.0 * u).max(12.0),
-                    if light { Rgba(20, 22, 28, 22) } else { Rgba(255, 255, 255, 18) },
-                );
-            }
-            canvas.fill(Rect::new(area.x, area.y, area.w, (2.0 * u).max(2.0)), c.accent);
+            // 16px architectural dot-matrix: (w/16)*(h/16) single-pixel blends, cheap on CPU too.
+            canvas.dot_grid(
+                area,
+                (16.0 * u).max(10.0),
+                if light { Rgba(20, 21, 24, 26) } else { Rgba(255, 255, 255, 14) },
+            );
         }
         UiStyle::Deck | UiStyle::Folio => {}
     }

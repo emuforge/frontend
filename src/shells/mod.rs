@@ -4,7 +4,7 @@
 
 pub(crate) mod deck;
 mod folio;
-mod forge01;
+pub(crate) mod forge01;
 mod kart;
 
 use crate::SYSTEMS;
@@ -291,7 +291,7 @@ pub(crate) fn draw_search_results(home: &mut Home, canvas: &mut Canvas<'_>, area
 }
 
 /// Draws shared modal overlays (Info, Start Menu, Versions, Context Menu, Edit, Re-search, Quit).
-fn draw_overlays(home: &mut Home, canvas: &mut Canvas<'_>, overlay: Rect, u: f32) {
+pub(crate) fn draw_overlays(home: &mut Home, canvas: &mut Canvas<'_>, overlay: Rect, u: f32) {
     let size = canvas.size();
     let theme = home.theme;
     if home.info_overlay.is_some() {
@@ -348,7 +348,9 @@ fn draw_overlays(home: &mut Home, canvas: &mut Canvas<'_>, overlay: Rect, u: f32
         }
         home.art_modal = Some(modal);
     }
-    if let Some((said, _)) = &home.said {
+    if let Some((said, _)) = &home.said
+        && theme.style != UiStyle::Forge01
+    {
         let c = home.theme.colours;
         let max_w = (size.0 * 0.62).clamp(240.0 * u, 620.0 * u);
         let fit = home.text.fit(said, 13.5 * u, Face::Bold, max_w - 32.0 * u);

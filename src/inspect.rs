@@ -56,6 +56,8 @@ pub(crate) fn inspect_home(home: &mut Home, size: (u32, u32), out: &mut UiRecord
         FocusZone::Games => "games",
         FocusZone::TopBar(_) => "top_bar",
         FocusZone::Details(_) => "details",
+        FocusZone::Filter(_) => "filters",
+        FocusZone::Row(_) => "row_actions",
     };
 
     let tabs = home.tabs();
@@ -89,6 +91,7 @@ pub(crate) fn inspect_home(home: &mut Home, size: (u32, u32), out: &mut UiRecord
     let mut det_hull: Option<InspectRect> = None;
     let mut bot_hull: Option<InspectRect> = None;
     let mut modal_hull: Option<InspectRect> = None;
+    let mut filter_hull: Option<InspectRect> = None;
 
     let vh = size.1 as f32;
     for &(rect, hit) in &home.hits {
@@ -111,8 +114,15 @@ pub(crate) fn inspect_home(home: &mut Home, size: (u32, u32), out: &mut UiRecord
             }
             HomeHit::Game(_)
             | HomeHit::GamePlay(_)
+            | HomeHit::RowFavorite(_)
+            | HomeHit::RowMore(_)
             | HomeHit::CarouselStep(_)
             | HomeHit::EmptyAddFolder => expand(&mut lib_hull, ir),
+            HomeHit::StageFilter(_) | HomeHit::SortCycle | HomeHit::SortBy(_) => {
+                expand(&mut filter_hull, ir)
+            }
+            HomeHit::Hint(_) => expand(&mut bot_hull, ir),
+            HomeHit::PaletteJump(_) | HomeHit::PaletteCmd(_) => expand(&mut modal_hull, ir),
             HomeHit::DetailPlay
             | HomeHit::DetailFavorite
             | HomeHit::DetailScrape
@@ -140,6 +150,9 @@ pub(crate) fn inspect_home(home: &mut Home, size: (u32, u32), out: &mut UiRecord
     }
     if let Some(r) = tab_hull {
         out.push_region(UiRegionKind::TabStrip, "tabs", "Systems", r);
+    }
+    if let Some(r) = filter_hull {
+        out.push_region(UiRegionKind::Other, "filters", "Library Filters", r);
     }
     if let Some(r) = lib_hull {
         out.push_region(UiRegionKind::Library, "library", "Game Library", r);
@@ -641,8 +654,82 @@ fn describe_home_hit(
             m.role = UiRole::Backdrop;
             m.label = "Backdrop".into();
         }
+        HomeHit::RowFavorite(i) => {
+            m.role = UiRole::Toggle;
+            m.group = Some("row_action".into());
+            m.label = format!("Favorite: {}", game_label(home, visible, i));
+            m.checked = visible.get(i).map(|&g| home.is_group_favorite(&home.groups[g]));
+            m.pad_focusable = true;
+        }
+        HomeHit::RowMore(i) => {
+            m.role = UiRole::Button;
+            m.group = Some("row_action".into());
+            m.label = format!("Game Actions: {}", game_label(home, visible, i));
+            m.pad_focusable = true;
+        }
+        HomeHit::StageFilter(i) => {
+            m.role = UiRole::Tab;
+            m.group = Some("filter".into());
+            m.label =
+                format!("Filter {}", crate::home::FORGE_FILTERS.get(i).copied().unwrap_or("?"));
+            m.selected = home.stage_filter == i;
+            m.pad_focusable = true;
+        }
+        HomeHit::SortCycle => {
+            m.role = UiRole::Choice;
+            m.group = Some("filter".into());
+            m.label = "Sort".into();
+            m.value = crate::home::FORGE_SORTS.get(home.sort_mode).map(|s| (*s).to_owned());
+            m.pad_focusable = true;
+        }
+        HomeHit::SortBy(k) => {
+            m.role = UiRole::Button;
+            m.group = Some("table_sort".into());
+            m.label =
+                format!("Sort by {}", crate::home::FORGE_SORTS.get(k).copied().unwrap_or("?"));
+            m.selected = home.sort_mode == k;
+            m.pad_focusable = true;
+        }
+        HomeHit::PaletteJump(i) => {
+            m.role = UiRole::MenuItem;
+            m.group = Some("palette".into());
+            m.label = format!("Jump: {}", game_label(home, visible, i));
+            m.selected = home.chosen == i;
+            m.pad_focusable = true;
+        }
+        HomeHit::PaletteCmd(i) => {
+            m.role = UiRole::MenuItem;
+            m.group = Some("palette".into());
+            m.label = crate::home::FORGE_COMMANDS
+                .get(i)
+                .map_or("Apply as Library Filter", |c| c.0)
+                .into();
+            m.pad_focusable = true;
+        }
+        HomeHit::Hint(i) => {
+            // Prompt bar shortcuts run the same action as the gamepad button they show.
+            m.role = UiRole::Button;
+            m.group = Some("prompt_bar".into());
+            m.label = crate::home::FORGE_HINTS
+                .get(i)
+                .map_or_else(|| "Hint".to_owned(), |(k, l)| format!("Hint {k}: {l}"));
+            m.pad_focusable = true;
+        }
+    }
+    if home.theme.style == crate::theme::UiStyle::Forge01
+        && let Some(focused) = home.forge_focus_of(hit)
+    {
+        m.focused = !modal_open && home.search.keys.is_none() && focused;
     }
     m
+}
+
+fn game_label(home: &Home, visible: &[usize], i: usize) -> String {
+    visible
+        .get(i)
+        .and_then(|&gi| home.groups.get(gi))
+        .map(|g| g.plain.clone())
+        .unwrap_or_else(|| format!("Game {i}"))
 }
 
 fn describe_setup_hit(
