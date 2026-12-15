@@ -508,10 +508,9 @@ fn draw_kart_rack(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f32) 
     let card_w = ((row_inner_w - col_gap * (cols - 1) as f32) / cols as f32).max(74.0 * u);
     let art_h = (card_w * 1.24).clamp(112.0 * u, 184.0 * u);
     let cap_h = 34.0 * u;
-    let tier_hdr_h = 18.0 * u;
     let ledge_h = 12.0 * u;
-    let tier_gap = 12.0 * u;
-    let tier_h = tier_hdr_h + 10.0 * u + art_h + 5.0 * u + cap_h + 6.0 * u + ledge_h + tier_gap;
+    let tier_gap = 14.0 * u;
+    let tier_h = 10.0 * u + art_h + 5.0 * u + cap_h + 6.0 * u + ledge_h + tier_gap;
 
     let rows_fit = ((inner.h + tier_gap) / tier_h).floor().max(1.0) as usize;
     let total_rows = shown.len().div_ceil(cols);
@@ -524,8 +523,6 @@ fn draw_kart_rack(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f32) 
     canvas.push_clip(shelves_r);
     let first_row = home.top.floor() as usize;
     let offset_y = (home.top - first_row as f32) * tier_h + home.games_over.offset;
-    let vis_top = shelves_r.y;
-    let vis_bot = shelves_r.y + shelves_r.h;
 
     for row_i in first_row..(first_row + rows_fit + 2).min(total_rows) {
         let ty = inner.y + (row_i - first_row) as f32 * tier_h - offset_y;
@@ -533,33 +530,8 @@ fn draw_kart_rack(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f32) 
         let row_end = (row_start + cols).min(shown.len());
         let row_count = row_end - row_start;
 
-        // Tier label (`SHELF 01` ... `4 TITLES`)
-        let lbl_y = ty + 12.0 * u;
-        if lbl_y - 10.0 * u >= vis_top && lbl_y + 3.0 * u <= vis_bot {
-            let left_lbl = format!("SHELF {:02}", row_i + 1);
-            let right_lbl =
-                if row_count == 1 { "1 TITLE".to_owned() } else { format!("{row_count} TITLES") };
-            let rw = home.text.width(&right_lbl, 9.2 * u, Face::Mono);
-            home.text.draw(
-                canvas,
-                (inner.x + 2.0 * u, lbl_y),
-                &left_lbl,
-                9.2 * u,
-                Face::MonoBold,
-                c.dim,
-            );
-            home.text.draw(
-                canvas,
-                (inner.x + inner.w - rw - 2.0 * u, lbl_y),
-                &right_lbl,
-                9.2 * u,
-                Face::Mono,
-                c.dim,
-            );
-        }
-
         // Illuminated shelf backdrop glow behind the row of cartridges.
-        let bay_top = ty + tier_hdr_h;
+        let bay_top = ty;
         let bay_h = 10.0 * u + art_h + 5.0 * u + cap_h + 6.0 * u;
         let bay_rect = Rect::new(inner.x, bay_top, inner.w, bay_h);
         let glow_top = if light { Rgba(255, 255, 255, 95) } else { Rgba(244, 185, 56, 18) };
@@ -820,7 +792,7 @@ fn draw_pvm_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, u: f32) {
     let game = home.entry(group.chosen()).clone();
     let display = home.display_name(&game);
     let (facts, _) = home.facts_of(&game);
-    let (_, _, box_img, _) = home.artwork_of(&game);
+    let (hero_img, _, box_img, _) = home.artwork_of(&game);
     let stage = facts.as_ref().and_then(|f| f.stage.as_ref()).map(|(s, _)| *s);
     let year = facts.as_ref().and_then(|f| f.year.as_ref()).map(|y| y.value);
     let sys = &SYSTEMS[game.system];
@@ -849,6 +821,10 @@ fn draw_pvm_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, u: f32) {
 
     let well = Rect::new(pvm_r.x + 9.0 * u, pvm_r.y + 9.0 * u, pvm_r.w - 18.0 * u, well_h);
     canvas.rounded(well, 8.0 * u, pvm_inner);
+    if let Some(himg) = hero_img.as_deref() {
+        canvas.image_rounded(well, 8.0 * u, himg, 0.36, true);
+        canvas.rounded_grad_h(well, 8.0 * u, Rgba(11, 9, 15, 206), Rgba(11, 9, 15, 168));
+    }
     canvas.outline(well, 8.0 * u, 2.0, Rgba(0, 0, 0, 195));
     // Subtle CRT phosphor scanlines inside screen well.
     canvas.push_clip(well);
@@ -1630,6 +1606,8 @@ fn draw_spines_list(home: &mut Home, canvas: &mut Canvas<'_>, wall: Rect, min_hi
         let entry = home.entry(group.chosen()).clone();
         let display = home.display_name(&entry);
         let (facts, _) = home.facts_of(&entry);
+        let (hero_img, _, _, _) = home.artwork_of(&entry);
+        let has_hero = hero_img.is_some();
         let stage = facts.as_ref().and_then(|f| f.stage.as_ref()).map(|(s, _)| *s);
         let year = facts.as_ref().and_then(|f| f.year.as_ref()).map(|y| y.value);
         let sys = &SYSTEMS[entry.system];
@@ -1637,14 +1615,23 @@ fn draw_spines_list(home: &mut Home, canvas: &mut Canvas<'_>, wall: Rect, min_hi
         let sys_code = short_system_code(sys.folder);
         let is_fav = home.is_group_favorite(&group);
 
-        // Tactile beveled horizontal spine cartridge body.
+        // Tactile beveled horizontal spine cartridge body (backed by widescreen Hero art when cached).
         let r = 6.0 * u;
         canvas.rounded(
             Rect::new(row.x, row.y + 2.0 * u, row.w, row.h - 1.0 * u),
             r,
             if light { Rgba(45, 38, 28, 48) } else { Rgba(0, 0, 0, 140) },
         );
-        if active {
+        if let Some(himg) = hero_img.as_deref() {
+            canvas.rounded(row, r, Rgba::hex(0x100d16));
+            canvas.image_rounded(row, r, himg, 1.0, true);
+            let left_a = if active { 218 } else { 232 };
+            let right_a = if active { 126 } else { 158 };
+            canvas.rounded_grad_h(row, r, Rgba(14, 11, 20, left_a), Rgba(14, 11, 20, right_a));
+            if active {
+                canvas.rounded_grad_h(row, r, c.accent.alpha(56), c.accent.alpha(0));
+            }
+        } else if active {
             canvas.rounded_grad_h(row, r, c.accent.alpha(if light { 34 } else { 54 }), c.raised);
         } else {
             canvas.rounded_grad_v(row, r, c.raised, c.panel);
@@ -1653,7 +1640,13 @@ fn draw_spines_list(home: &mut Home, canvas: &mut Canvas<'_>, wall: Rect, min_hi
             row.x + r,
             row.y + 1.0,
             (row.w - r * 2.0).max(0.0),
-            if light { Rgba(255, 255, 255, 195) } else { Rgba(255, 250, 240, 24) },
+            if has_hero {
+                Rgba(255, 250, 240, 38)
+            } else if light {
+                Rgba(255, 255, 255, 195)
+            } else {
+                Rgba(255, 250, 240, 24)
+            },
         );
         if focused {
             crate::style::draw_focus_ring(canvas, row, r, c.accent, &theme, u);
@@ -1666,8 +1659,13 @@ fn draw_spines_list(home: &mut Home, canvas: &mut Canvas<'_>, wall: Rect, min_hi
         // 3 molded grip notches on the left end of the spine.
         let nx = row.x + 8.0 * u;
         let ny0 = row.y + (row.h - 11.0 * u) * 0.5;
+        let notch_col = if has_hero { Rgba(245, 239, 224, 90) } else { c.high };
         for i in 0..3 {
-            canvas.rounded(Rect::new(nx, ny0 + i as f32 * 4.5 * u, 9.0 * u, 2.0 * u), 1.0, c.high);
+            canvas.rounded(
+                Rect::new(nx, ny0 + i as f32 * 4.5 * u, 9.0 * u, 2.0 * u),
+                1.0,
+                notch_col,
+            );
         }
 
         // Colored console spine bar.
@@ -1683,8 +1681,17 @@ fn draw_spines_list(home: &mut Home, canvas: &mut Canvas<'_>, wall: Rect, min_hi
             plate_w,
             plate_h,
         );
-        canvas.rounded(plate, 3.0 * u, well_bg(&theme));
-        canvas.outline(plate, 3.0 * u, 1.0, c.high.alpha(140));
+        canvas.rounded(
+            plate,
+            3.0 * u,
+            if has_hero { Rgba(12, 10, 16, 210) } else { well_bg(&theme) },
+        );
+        canvas.outline(
+            plate,
+            3.0 * u,
+            1.0,
+            if has_hero { Rgba(255, 250, 240, 62) } else { c.high.alpha(140) },
+        );
         let plate_bl = plate.y + plate_h * 0.5 + 3.2 * u;
         if plate_bl - 9.0 * u >= vis_top && plate_bl + 2.0 * u <= vis_bot {
             let pfit = home.text.fit(sys_code, 9.0 * u, Face::MonoBold, plate.w - 6.0 * u);
@@ -1694,7 +1701,7 @@ fn draw_spines_list(home: &mut Home, canvas: &mut Canvas<'_>, wall: Rect, min_hi
                 &pfit,
                 9.0 * u,
                 Face::MonoBold,
-                c.dim,
+                if has_hero { Rgba::hex(0xe8e0d0) } else { c.dim },
             );
         }
 
@@ -1709,7 +1716,7 @@ fn draw_spines_list(home: &mut Home, canvas: &mut Canvas<'_>, wall: Rect, min_hi
                     ui::STAR,
                     13.0 * u,
                     Face::Icons,
-                    kart_gold_ink(c.background),
+                    if has_hero { Rgba::hex(0xf4b938) } else { kart_gold_ink(c.background) },
                 );
                 rx -= 8.0 * u;
             }
@@ -1719,18 +1726,39 @@ fn draw_spines_list(home: &mut Home, canvas: &mut Canvas<'_>, wall: Rect, min_hi
                 let lbl = st.words().to_ascii_uppercase();
                 let sw = home.text.width(&lbl, 9.5 * u, Face::MonoBold) + 22.0 * u;
                 if rx - sw > plate.x + plate.w + 90.0 * u {
-                    let drawn_w = draw_compat_seal(
-                        canvas,
-                        &mut home.text,
-                        rx - sw,
-                        row.y + row.h * 0.5,
-                        sw + 2.0,
-                        st,
-                        &theme,
-                        u,
-                    );
-                    if drawn_w > 0.0 {
-                        rx -= drawn_w + 8.0 * u;
+                    if has_hero {
+                        let scol = c.stages[st.at()];
+                        let sr = Rect::new(rx - sw, row.y + (row.h - 20.0 * u) * 0.5, sw, 20.0 * u);
+                        canvas.rounded(sr, 10.0 * u, Rgba(12, 10, 16, 215));
+                        canvas.outline(sr, 10.0 * u, 1.2, scol);
+                        canvas.circle(
+                            (sr.x + 8.5 * u, sr.y + 10.0 * u),
+                            3.0 * u,
+                            scol.lighten(0.25),
+                        );
+                        home.text.draw(
+                            canvas,
+                            (sr.x + 15.0 * u, sr.y + 13.4 * u),
+                            &lbl,
+                            9.5 * u,
+                            Face::MonoBold,
+                            Rgba::hex(0xfffaf0),
+                        );
+                        rx -= sw + 8.0 * u;
+                    } else {
+                        let drawn_w = draw_compat_seal(
+                            canvas,
+                            &mut home.text,
+                            rx - sw,
+                            row.y + row.h * 0.5,
+                            sw + 2.0,
+                            st,
+                            &theme,
+                            u,
+                        );
+                        if drawn_w > 0.0 {
+                            rx -= drawn_w + 8.0 * u;
+                        }
                     }
                 }
             }
@@ -1741,9 +1769,11 @@ fn draw_spines_list(home: &mut Home, canvas: &mut Canvas<'_>, wall: Rect, min_hi
         let tw = (rx - tx - 6.0 * u).max(40.0 * u);
         let t_y = row.y + row.h * 0.44;
         let s_y = row.y + row.h * 0.78;
+        let title_col = if has_hero { Rgba::hex(0xfffaf0) } else { c.text };
+        let sub_col = if has_hero { Rgba::hex(0xd4ccc0) } else { c.dim };
         if t_y - 13.0 * u >= vis_top && t_y + 4.0 * u <= vis_bot {
             let tfit = home.text.fit(&display, 13.5 * u, Face::Bold, tw);
-            home.text.draw(canvas, (tx, t_y), &tfit, 13.5 * u, Face::Bold, c.text);
+            home.text.draw(canvas, (tx, t_y), &tfit, 13.5 * u, Face::Bold, title_col);
         }
         if s_y - 9.0 * u >= vis_top && s_y + 3.0 * u <= vis_bot {
             let pub_s = facts
@@ -1754,7 +1784,7 @@ fn draw_spines_list(home: &mut Home, canvas: &mut Canvas<'_>, wall: Rect, min_hi
                 .unwrap_or(sys.label);
             let sub = year.map(|yr| format!("{pub_s} · {yr}")).unwrap_or_else(|| pub_s.to_owned());
             let sfit = home.text.fit(&sub, 9.5 * u, Face::Mono, tw);
-            home.text.draw(canvas, (tx, s_y), &sfit, 9.5 * u, Face::Mono, c.dim);
+            home.text.draw(canvas, (tx, s_y), &sfit, 9.5 * u, Face::Mono, sub_col);
         }
 
         push_clipped_hit(&mut home.hits, row, wall, min_hit, Hit::Game(pos));

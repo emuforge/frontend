@@ -1922,6 +1922,7 @@ mod tests {
             "collector vault",
             "steamgriddb hero",
             "insert & play",
+            "shelf 01",
         ];
         for view_tab in ["Box Art Grid", "Hero Showcase", "List & Details", "Compact Table"] {
             let s0 = host.handle(&json!({ "cmd": "snapshot" }));
