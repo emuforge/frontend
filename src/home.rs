@@ -1333,8 +1333,9 @@ impl Home {
                         Button::L2 => self.move_by(-(cols as isize)),
                         Button::R2 => self.move_by(cols as isize),
                         Button::South => return Some(self.play_version(None)),
-                        Button::East if self.search.open => self.delete(),
-                        Button::East if !self.search.query.is_empty() => self.close_search(true),
+                        Button::East if self.search.open || !self.search.query.is_empty() => {
+                            self.close_search(true);
+                        }
                         Button::East => self.quit_confirm = Some(false),
                         _ => {}
                     }
@@ -1352,8 +1353,9 @@ impl Home {
                         Button::L2 => self.move_by(-(rows.max(1) as isize)),
                         Button::R2 => self.move_by(rows.max(1) as isize),
                         Button::South => return Some(self.play_version(None)),
-                        Button::East if self.search.open => self.delete(),
-                        Button::East if !self.search.query.is_empty() => self.close_search(true),
+                        Button::East if self.search.open || !self.search.query.is_empty() => {
+                            self.close_search(true);
+                        }
                         Button::East => self.quit_confirm = Some(false),
                         _ => {}
                     }
@@ -1377,8 +1379,9 @@ impl Home {
                         Button::L2 => self.move_by(-((rows.max(1) * cols) as isize)),
                         Button::R2 => self.move_by((rows.max(1) * cols) as isize),
                         Button::South => return Some(self.play_version(None)),
-                        Button::East if self.search.open => self.delete(),
-                        Button::East if !self.search.query.is_empty() => self.close_search(true),
+                        Button::East if self.search.open || !self.search.query.is_empty() => {
+                            self.close_search(true);
+                        }
                         Button::East => self.quit_confirm = Some(false),
                         _ => {}
                     }
@@ -1582,8 +1585,9 @@ impl Home {
                         Button::L2 => self.move_by(-(cols as isize)),
                         Button::R2 => self.move_by(cols as isize),
                         Button::South => return Some(self.play_version(None)),
-                        Button::East if self.search.open => self.delete(),
-                        Button::East if !self.search.query.is_empty() => self.close_search(true),
+                        Button::East if self.search.open || !self.search.query.is_empty() => {
+                            self.close_search(true);
+                        }
                         Button::East => self.quit_confirm = Some(false),
                         _ => {}
                     },
@@ -1602,8 +1606,9 @@ impl Home {
                         Button::L2 => self.move_by(-((rows.max(1) * cols) as isize)),
                         Button::R2 => self.move_by((rows.max(1) * cols) as isize),
                         Button::South => return Some(self.play_version(None)),
-                        Button::East if self.search.open => self.delete(),
-                        Button::East if !self.search.query.is_empty() => self.close_search(true),
+                        Button::East if self.search.open || !self.search.query.is_empty() => {
+                            self.close_search(true);
+                        }
                         Button::East => self.quit_confirm = Some(false),
                         _ => {}
                     },
@@ -1614,8 +1619,9 @@ impl Home {
                         Button::L2 => self.move_by(-(rows.max(1) as isize)),
                         Button::R2 => self.move_by(rows.max(1) as isize),
                         Button::South => return Some(self.play_version(None)),
-                        Button::East if self.search.open => self.delete(),
-                        Button::East if !self.search.query.is_empty() => self.close_search(true),
+                        Button::East if self.search.open || !self.search.query.is_empty() => {
+                            self.close_search(true);
+                        }
                         Button::East => self.quit_confirm = Some(false),
                         _ => {}
                     },
@@ -4231,10 +4237,16 @@ impl Home {
         let box_s = 16.0 * u;
         let lw = self.text.width(&scope_label, 13.5 * u, Face::Bold);
         let pill_w = box_s + lw + 24.0 * u;
-        let pill_h = bar.h - 14.0 * u;
-        let pill = Rect::new(count_x - pill_w - 14.0 * u, bar.y + 7.0 * u, pill_w, pill_h);
-        self.hits.push((bar, Hit::Search));
-        if pill.x > x + 16.0 * u {
+        let pill_h = (bar.h - 8.0 * u).max(38.0 * u).min(bar.h);
+        let pill = Rect::new(count_x - pill_w - 14.0 * u, bar.y + (bar.h - pill_h) * 0.5, pill_w, pill_h);
+        let show_pill = pill.x > x + 16.0 * u;
+        let search_hit = if show_pill {
+            Rect::new(bar.x, bar.y, (pill.x - bar.x - 4.0 * u).max(40.0 * u), bar.h)
+        } else {
+            bar
+        };
+        self.hits.push((search_hit, Hit::Search));
+        if show_pill {
             let checked = self.search_limit_to_tab;
             canvas.rounded(pill, 8.0 * u, if checked { c.accent.alpha(42) } else { c.panel });
             let box_r = Rect::new(pill.x + 8.0 * u, pill.y + (pill.h - box_s) * 0.5, box_s, box_s);

@@ -13,6 +13,12 @@ pub fn is_light(bg: Rgba) -> bool {
     luma > 132.0
 }
 
+/// Accessible status-green ink with >= 5:1 contrast on both dark and light surfaces.
+#[must_use]
+pub fn ok_ink(bg: Rgba) -> Rgba {
+    if is_light(bg) { Rgba::hex(0x15803d) } else { Rgba::hex(0x34c759) }
+}
+
 /// Draws the full-window canvas background for the active [`UiStyle`], optionally washed with the
 /// highlighted game's cached blurred Hero/cover art when `theme.ambient_hero` is enabled.
 ///

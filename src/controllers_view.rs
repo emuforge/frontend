@@ -428,14 +428,15 @@ pub fn draw(
     let conn_w = 128.0 * u;
     let conn_r =
         Rect::new(r1.x + r1.w - conn_w - 10.0 * u, r1.y + 7.0 * u, conn_w, row_h - 14.0 * u);
-    canvas.rounded(conn_r, 7.0 * u, if port.connected { LIVE_OK.alpha(55) } else { c.raised });
+    let ok_ink = crate::style::ok_ink(c.background);
+    canvas.rounded(conn_r, 7.0 * u, if port.connected { ok_ink.alpha(36) } else { c.raised });
     text.draw_centred(
         canvas,
         (conn_r.x + conn_r.w * 0.5, conn_r.y + conn_r.h * 0.67),
         conn_lbl,
         13.0 * u,
         Face::Bold,
-        if port.connected { LIVE_OK } else { c.dim },
+        if port.connected { ok_ink } else { c.dim },
     );
     hits.push((r1, CtrlHit::PortConnected(port_idx)));
     y += row_h + row_gap;

@@ -741,8 +741,10 @@ impl SetupView {
             Page::Main => ui::GEAR,
             _ => ui::FOLDER_OPEN,
         };
+        let is_folio = theme.style == UiStyle::Folio;
+        let head_face = if is_folio { Face::SerifBold } else { Face::Bold };
         text.draw(canvas, (gap * 1.3, by), head_icon, 22.0 * u, Face::Icons, c.accent);
-        text.draw(canvas, (gap * 1.3 + 30.0 * u, by), &setup.title(), 22.0 * u, Face::Bold, c.text);
+        text.draw(canvas, (gap * 1.3 + 30.0 * u, by), &setup.title(), 22.0 * u, head_face, c.text);
 
         // Client-side window buttons (hidden in fullscreen and on Android).
         let right_edge = if !setup.facts.is_fullscreen && !setup.facts.android {
@@ -765,7 +767,10 @@ impl SetupView {
         let back_label = setup.back_button_label();
         let bw = text.width(back_label, 14.5 * u, Face::Bold) + 46.0 * u;
         let back_r = Rect::new(right_edge - bw, bar.y + 13.0 * u, bw, 36.0 * u);
-        canvas.rounded(back_r, 9.0 * u, c.raised);
+        canvas.rounded(back_r, if is_folio { 7.0 * u } else { 9.0 * u }, c.raised);
+        if is_folio {
+            canvas.outline(back_r, 7.0 * u, 1.0, c.high);
+        }
         text.draw(
             canvas,
             (back_r.x + 12.0 * u, back_r.y + 24.0 * u),
@@ -995,11 +1000,12 @@ impl SetupView {
         let safe_bottom = (safe.y + safe.h - bottom_nav_h).max(safe.y + 140.0 * u);
         let row_sel = if setup.sidebar_focus { usize::MAX } else { setup.shown_chosen() };
 
-        // In Landscape on Main page (non-DECK), use a left vertical sidebar for Back + Categories.
-        // DECK Mobile uses the consistent top category pill rail + persistent bottom tab bar across
-        // both portrait and landscape windows (matching deck-mobile-settings.png).
+        // In Landscape on Main page (KART), use a left vertical sidebar for Back + Categories.
+        // DECK, FOLIO, and FORGE-01 use the top horizontal category ribbon on mobile across both
+        // portrait and landscape so all 8 categories stay inside safe-area insets with zero cutoff.
         let f01 = theme.style == UiStyle::Forge01;
-        if !fm.portrait && matches!(setup.page, Page::Main) && !is_deck_main && !f01 {
+        let is_folio_main = theme.style == UiStyle::Folio && matches!(setup.page, Page::Main);
+        if !fm.portrait && matches!(setup.page, Page::Main) && !is_deck_main && !f01 && !is_folio_main {
             let side_w = 172.0 * u;
             let side_right = safe.x + side_w;
             canvas.fill(Rect::new(0.0, 0.0, side_right, size.1), c.panel);
@@ -1728,7 +1734,7 @@ impl SetupView {
             &sfit,
             11.5 * u,
             Face::Bold,
-            c.dim,
+            Rgba::hex(0xb8c4d8),
         );
 
         let needed = pw_u as usize * ph_u as usize * 4;
@@ -2514,7 +2520,7 @@ impl SetupView {
             &sfit,
             11.5 * u,
             Face::Bold,
-            c.dim,
+            Rgba::hex(0xb8c4d8),
         );
 
         // Render exact WYSIWYG touch controls via `forge_app::touch_controls::render_rgba`.
@@ -3111,9 +3117,9 @@ impl SetupView {
         let emu_rows = EMULATOR_THEMES.len().div_ceil(emu_cols);
 
         // Compute total vertical height for smooth scrolling.
-        let is_deck_mobile_4 = mobile && theme.style == UiStyle::Deck;
+        let is_mobile_4 = mobile && matches!(theme.style, UiStyle::Deck | UiStyle::Folio);
         let style_h = if mobile { 154.0 * u } else { 88.0 * u };
-        let layout_h = if is_deck_mobile_4 && area.w < 460.0 * u { 156.0 * u } else { 80.0 * u };
+        let layout_h = if is_mobile_4 && area.w < 460.0 * u { 156.0 * u } else { 80.0 * u };
         let mode_card_h = if mobile { 84.0 * u } else { 82.0 * u };
         let dyn_row_h = if mobile { 58.0 * u } else { 52.0 * u };
         let amb_row_h = if mobile { 58.0 * u } else { 52.0 * u };
@@ -3384,7 +3390,7 @@ impl SetupView {
             },
         );
         y += 24.0 * u;
-        if mobile && theme.style != UiStyle::Deck {
+        if mobile && !matches!(theme.style, UiStyle::Deck | UiStyle::Folio) {
             let half_w = (area.w - gap) * 0.5;
             for (i, &layout) in [Layout::Tiles, Layout::List].iter().enumerate() {
                 let r = Rect::new(area.x + i as f32 * (half_w + gap), y, half_w, layout_h);
@@ -3422,12 +3428,12 @@ impl SetupView {
                 }
             }
         } else {
-            let layouts = if theme.style == UiStyle::Deck {
-                [Layout::Showcase, Layout::Compact, Layout::Tiles, Layout::List]
-            } else {
-                Layout::ALL
+            let layouts = match theme.style {
+                UiStyle::Deck => [Layout::Showcase, Layout::Compact, Layout::Tiles, Layout::List],
+                UiStyle::Folio => [Layout::Showcase, Layout::Tiles, Layout::List, Layout::Compact],
+                _ => Layout::ALL,
             };
-            let cols: usize = if is_deck_mobile_4 && area.w < 460.0 * u { 2 } else { 4 };
+            let cols: usize = if is_mobile_4 && area.w < 460.0 * u { 2 } else { 4 };
             let card_w = (area.w - gap * (cols - 1) as f32) / cols as f32;
             let row_h = if cols == 2 { (layout_h - gap) * 0.5 } else { layout_h };
             for (i, &layout) in layouts.iter().enumerate() {
@@ -3472,20 +3478,23 @@ impl SetupView {
                     Face::Icons,
                     if active { c.accent } else { c.dim },
                 );
-                let raw_lbl = if theme.style == UiStyle::Deck {
-                    crate::shells::deck::deck_view_label(layout)
-                } else {
-                    layout.label()
+                let raw_lbl = match theme.style {
+                    UiStyle::Deck => crate::shells::deck::deck_view_label(layout),
+                    UiStyle::Folio => crate::shells::folio::folio_view_label(layout),
+                    _ => layout.label(),
                 };
                 let lbl = text.fit(raw_lbl, 13.0 * u, Face::Bold, r.w - 12.0 * u);
-                text.draw_centred(
-                    canvas,
-                    (r.x + r.w * 0.5, r.y + row_h * 0.80),
-                    &lbl,
-                    13.0 * u,
-                    Face::Bold,
-                    if active { c.text } else { c.dim },
-                );
+                let ly = r.y + row_h * 0.80;
+                if ly - 13.0 * u >= clip_top && ly + 3.0 * u <= clip_bot {
+                    text.draw_centred(
+                        canvas,
+                        (r.x + r.w * 0.5, ly),
+                        &lbl,
+                        13.0 * u,
+                        Face::Bold,
+                        if active { c.text } else { c.dim },
+                    );
+                }
                 if r.y + r.h > clip_top && r.y < clip_bot {
                     self.hits.push((r, Hit::PickLayout(layout)));
                 }
@@ -4621,14 +4630,18 @@ impl SetupView {
 
             let paste1 = Rect::new(id_box.x + id_box.w + 8.0 * u, box1_y, paste_w, field_h);
             canvas.rounded(paste1, 9.0 * u, c.raised);
-            text.draw_centred(
-                canvas,
-                (paste1.x + paste1.w * 0.5, paste1.y + paste1.h * 0.5 + 4.5 * u),
-                "Paste",
-                12.5 * u,
-                Face::Bold,
-                c.accent,
-            );
+            let clip = canvas.clip_rect();
+            let py1 = paste1.y + paste1.h * 0.5 + 4.5 * u;
+            if py1 - 12.5 * u >= clip.y && py1 + 3.0 * u <= clip.y + clip.h {
+                text.draw_centred(
+                    canvas,
+                    (paste1.x + paste1.w * 0.5, py1),
+                    "Paste",
+                    12.5 * u,
+                    Face::Bold,
+                    c.accent,
+                );
+            }
             push_clipped(&mut self.hits, paste1, Hit::IgdbPaste(IgdbField::ClientId));
 
             // Client Secret
@@ -4665,14 +4678,18 @@ impl SetupView {
 
             let paste2 = Rect::new(sec_box.x + sec_box.w + 8.0 * u, box2_y, paste_w, field_h);
             canvas.rounded(paste2, 9.0 * u, c.raised);
-            text.draw_centred(
-                canvas,
-                (paste2.x + paste2.w * 0.5, paste2.y + paste2.h * 0.5 + 4.5 * u),
-                "Paste",
-                12.5 * u,
-                Face::Bold,
-                c.accent,
-            );
+            let clip = canvas.clip_rect();
+            let py2 = paste2.y + paste2.h * 0.5 + 4.5 * u;
+            if py2 - 12.5 * u >= clip.y && py2 + 3.0 * u <= clip.y + clip.h {
+                text.draw_centred(
+                    canvas,
+                    (paste2.x + paste2.w * 0.5, py2),
+                    "Paste",
+                    12.5 * u,
+                    Face::Bold,
+                    c.accent,
+                );
+            }
             push_clipped(&mut self.hits, paste2, Hit::IgdbPaste(IgdbField::ClientSecret));
 
             let eye_r = Rect::new(paste2.x + paste2.w + 8.0 * u, box2_y, eye_w, field_h);
@@ -4796,14 +4813,18 @@ impl SetupView {
 
             let spaste = Rect::new(key_box.x + key_box.w + 8.0 * u, box_y, paste_w, field_h);
             canvas.rounded(spaste, 9.0 * u, c.raised);
-            text.draw_centred(
-                canvas,
-                (spaste.x + spaste.w * 0.5, spaste.y + spaste.h * 0.5 + 4.5 * u),
-                "Paste",
-                12.5 * u,
-                Face::Bold,
-                c.accent,
-            );
+            let clip = canvas.clip_rect();
+            let spy = spaste.y + spaste.h * 0.5 + 4.5 * u;
+            if spy - 12.5 * u >= clip.y && spy + 3.0 * u <= clip.y + clip.h {
+                text.draw_centred(
+                    canvas,
+                    (spaste.x + spaste.w * 0.5, spy),
+                    "Paste",
+                    12.5 * u,
+                    Face::Bold,
+                    c.accent,
+                );
+            }
             push_clipped(&mut self.hits, spaste, Hit::IgdbPaste(IgdbField::SgdbApiKey));
 
             let seye = Rect::new(spaste.x + spaste.w + 8.0 * u, box_y, eye_w, field_h);
@@ -5025,7 +5046,7 @@ impl SetupView {
         settings: &Settings,
     ) {
         let c = &theme.colours;
-        let ok_col = Rgba::hex(0x34c759);
+        let ok_col = crate::style::ok_ink(c.background);
         let row_h = 62.0 * u;
         let gap = 8.0 * u;
         let banner_h = 52.0 * u;
@@ -5093,12 +5114,13 @@ impl SetupView {
                 );
                 if installed.is_some() && !setup.facts.android {
                     let ch = settings.channel_for(emu_id);
-                    let bw = 82.0 * u;
+                    let bw = 84.0 * u;
+                    let bh = 38.0 * u;
                     let br = Rect::new(
                         r.x + r.w - bw - 10.0 * u,
-                        r.y + (r.h - 34.0 * u) * 0.5,
+                        r.y + (r.h - bh) * 0.5,
                         bw,
-                        34.0 * u,
+                        bh,
                     );
                     canvas.rounded(br, 9.0 * u, c.raised);
                     text.draw_centred(
@@ -5250,26 +5272,31 @@ impl SetupView {
     ) {
         let c = &theme.colours;
         let is_deck = theme.style == UiStyle::Deck;
+        let is_folio = theme.style == UiStyle::Folio;
         let light = crate::style::is_light(c.background);
         let side_bg = if is_deck {
             if light { Rgba(255, 255, 255, 215) } else { Rgba(15, 22, 40, 208) }
+        } else if is_folio {
+            if light { c.background.darken(0.03) } else { c.panel.darken(0.16) }
         } else {
             c.panel
         };
-        canvas.rounded(area, if is_deck { 18.0 * u } else { 14.0 * u }, side_bg);
+        let side_r = if is_deck {
+            18.0 * u
+        } else if is_folio {
+            11.0 * u
+        } else {
+            14.0 * u
+        };
+        canvas.rounded(area, side_r, side_bg);
         if sidebar_focus {
+            canvas.outline(area, side_r, 1.5 * u, c.accent.alpha(140));
+        } else if is_deck || is_folio {
             canvas.outline(
                 area,
-                if is_deck { 18.0 * u } else { 14.0 * u },
-                1.5 * u,
-                c.accent.alpha(140),
-            );
-        } else if is_deck {
-            canvas.outline(
-                area,
-                18.0 * u,
+                side_r,
                 1.0,
-                if light { c.high } else { Rgba(255, 255, 255, 26) },
+                if light { c.high } else { Rgba(255, 255, 255, 24) },
             );
         }
         let pad = 10.0 * u;
@@ -5320,14 +5347,19 @@ impl SetupView {
                 );
             } else {
                 if is_active {
-                    canvas.rounded(r, 10.0 * u, if sidebar_focus { c.high } else { c.raised });
+                    let rr = if is_folio { 8.0 * u } else { 10.0 * u };
+                    canvas.rounded(r, rr, if sidebar_focus { c.high } else { c.raised });
                     canvas.rounded(
-                        Rect::new(r.x, r.y + 8.0 * u, 4.0 * u, r.h - 16.0 * u),
+                        Rect::new(r.x, r.y + 8.0 * u, if is_folio { 3.0 * u } else { 4.0 * u }, r.h - 16.0 * u),
                         2.0 * u,
                         c.accent,
                     );
                     if sidebar_focus {
-                        canvas.outline(r, 10.0 * u, 1.5 * u, c.accent);
+                        if is_folio {
+                            crate::style::draw_focus_ring(canvas, r, rr, c.accent, theme, u);
+                        } else {
+                            canvas.outline(r, rr, 1.5 * u, c.accent);
+                        }
                     }
                 }
                 let by = r.y + r.h * 0.65;
@@ -5886,7 +5918,7 @@ impl SetupView {
         settings: &Settings,
     ) {
         let c = &theme.colours;
-        let ok_col = Rgba::hex(0x34c759);
+        let ok_col = crate::style::ok_ink(c.background);
         canvas.rounded(area, 12.0 * u, c.panel);
         canvas.outline(area, 12.0 * u, 1.0 * u, c.high);
         let pad = 18.0 * u;
@@ -6827,9 +6859,9 @@ fn f01_chip(
     w
 }
 
-/// Face of an uppercase section heading inside a Settings module (mono in FORGE-01).
+/// Face of an uppercase section heading inside a Settings module (mono in FORGE-01 and FOLIO).
 pub(crate) fn section_face(theme: &Theme) -> Face {
-    if theme.style == UiStyle::Forge01 { Face::MonoBold } else { Face::Bold }
+    if matches!(theme.style, UiStyle::Forge01 | UiStyle::Folio) { Face::MonoBold } else { Face::Bold }
 }
 
 /// Colour of an uppercase section heading inside a Settings module (phosphor cyan in FORGE-01).

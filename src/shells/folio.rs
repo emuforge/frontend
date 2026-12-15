@@ -910,20 +910,11 @@ fn draw_folio_spotlight_and_gallery(
         home.text.draw(canvas, (ix, sp.y + 13.0 * u), &cat_fit, 10.5 * u, Face::Mono, c.dim);
 
         let mut ty = sp.y + 46.0 * u;
-        if let Some(limg) = logo_img.as_deref() {
-            let lh = 50.0 * u;
-            canvas.image_contain(
-                Rect::new(ix, sp.y + 20.0 * u, (iw * 0.62).min(270.0 * u), lh),
-                limg,
-                1.0,
-            );
-            ty = sp.y + 84.0 * u;
-        } else {
-            let title_sz = if spot_h < 230.0 * u { 26.0 * u } else { 30.0 * u };
-            for line in home.text.wrap(&display, title_sz, Face::SerifBold, iw, 2) {
-                home.text.draw(canvas, (ix, ty), &line, title_sz, Face::SerifBold, c.text);
-                ty += title_sz * 1.15;
-            }
+        let _ = logo_img;
+        let title_sz = if spot_h < 230.0 * u { 26.0 * u } else { 32.0 * u };
+        for line in home.text.wrap(&display, title_sz, Face::SerifBold, iw, 2) {
+            home.text.draw(canvas, (ix, ty), &line, title_sz, Face::SerifBold, c.text);
+            ty += title_sz * 1.15;
         }
 
         // Metadata line + inline museum Compatibility Seal.

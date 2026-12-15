@@ -1638,6 +1638,8 @@ impl InGame {
         let pad = 12.0 * u;
 
         let is_deck = theme.style == crate::theme::UiStyle::Deck;
+        let is_folio = theme.style == crate::theme::UiStyle::Folio;
+        let light = crate::style::is_light(c.background);
         let top_hud_h = if is_deck { 56.0 * u } else { 0.0 };
         if is_deck {
             // Floating frosted top HUD pill matching deck-mobile-ingame.png!
@@ -1702,19 +1704,34 @@ impl InGame {
                 (safe.h - 16.0 * u).max(200.0 * u),
             )
         };
-        let panel_r = if is_deck { 22.0 * u } else { 18.0 * u };
-        let panel_bg =
-            if shown.see_through { c.background.alpha(228) } else { c.background.alpha(244) };
+        let panel_r = if is_deck {
+            22.0 * u
+        } else if is_folio {
+            16.0 * u
+        } else {
+            18.0 * u
+        };
+        let panel_bg = if is_folio {
+            if light { Rgba(248, 246, 240, 236) } else { Rgba(18, 20, 25, 228) }
+        } else if shown.see_through {
+            c.background.alpha(228)
+        } else {
+            c.background.alpha(244)
+        };
         canvas.rounded(panel, panel_r, panel_bg);
         canvas.outline(
             panel,
             panel_r,
             1.0 * u,
-            if is_deck { Rgba(255, 255, 255, 38) } else { c.high },
+            if is_deck || is_folio {
+                if light { Rgba(25, 24, 22, 34) } else { Rgba(255, 255, 255, 38) }
+            } else {
+                c.high
+            },
         );
         canvas.push_region(
             forge_app::ui_inspect::UiRegionKind::GameMenu,
-            "pause_sheet",
+            if is_folio { "folio_pause_theater" } else { "pause_sheet" },
             shown.page.title(),
             panel,
         );
@@ -1891,9 +1908,20 @@ impl InGame {
                 c.accent,
             );
             sy += 12.0 * u;
+        } else if theme.style == crate::theme::UiStyle::Folio {
+            self.text.draw(
+                canvas,
+                (sx, sy + 9.5 * u),
+                "FOLIO THEATER",
+                9.0 * u,
+                Face::MonoBold,
+                c.accent,
+            );
+            sy += 12.0 * u;
         }
-        let gfit = self.text.fit(&shown.game, 14.0 * u, Face::Bold, sw);
-        self.text.draw(canvas, (sx, sy + 13.5 * u), &gfit, 14.0 * u, Face::Bold, c.text);
+        let gface = if theme.style == crate::theme::UiStyle::Folio { Face::SerifBold } else { Face::Bold };
+        let gfit = self.text.fit(&shown.game, 14.0 * u, gface, sw);
+        self.text.draw(canvas, (sx, sy + 13.5 * u), &gfit, 14.0 * u, gface, c.text);
         let sub_col = if shown.stopped { c.danger } else { c.dim };
         let afit = self.text.fit(&shown.about, 10.5 * u, Face::Regular, sw);
         self.text.draw(canvas, (sx, sy + 26.5 * u), &afit, 10.5 * u, Face::Regular, sub_col);
@@ -5646,6 +5674,11 @@ impl GameMenu for InGame {
                 "chosen": self.chosen,
                 "game": game.session().title(),
                 "emulator": game.session().emulator().name,
+                "theme_mode": if crate::style::is_light(self.theme.colours.background) {
+                    "light"
+                } else {
+                    "dark"
+                },
             }),
         });
         let forge = self.is_forge01();
@@ -5786,13 +5819,15 @@ fn draw_full(
 
     let is_wide_page = shown.page.has_slots() || shown.page == Page::Controls;
     let is_deck_blade = theme.style == crate::theme::UiStyle::Deck && !is_wide_page;
+    let is_folio = theme.style == crate::theme::UiStyle::Folio;
+    let light = crate::style::is_light(c.background);
     let wide = if is_wide_page {
         theme.places.column.max(880.0)
     } else {
         match theme.style {
             crate::theme::UiStyle::Deck => 436.0,
             crate::theme::UiStyle::Kart => 520.0,
-            crate::theme::UiStyle::Folio => 600.0,
+            crate::theme::UiStyle::Folio => 660.0,
             crate::theme::UiStyle::Forge01 => 620.0,
         }
     };
@@ -5802,6 +5837,16 @@ fn draw_full(
         // the paused game stays vividly visible on the left!
         crate::theme::UiStyle::Deck | crate::theme::UiStyle::Kart if !is_wide_page => {
             Rect::new((size.0 - width - gap).max(gap), gap, width, size.1 - 2.0 * gap)
+        }
+        // FOLIO floats a centered translucent Glass Theater Card over the dimmed frozen frame.
+        crate::theme::UiStyle::Folio => {
+            let max_h = (size.1 - gap * 3.0).max(320.0 * u);
+            let card_h = if is_wide_page {
+                max_h.min(640.0 * u)
+            } else {
+                max_h.min(590.0 * u)
+            };
+            Rect::new((size.0 - width) / 2.0, (size.1 - card_h) / 2.0, width, card_h)
         }
         _ => Rect::new((size.0 - width) / 2.0, gap, width, size.1 - 2.0 * gap),
     };
@@ -5842,17 +5887,48 @@ fn draw_full(
         );
     }
 
-    let panel_bg = if shown.see_through {
+    let panel_bg = if is_folio {
+        // Translucent frosted glass theater card (--glass: rgba(18,20,25,0.88) / rgba(248,246,240,0.92)).
+        let alpha = if shown.see_through { 206 } else if light { 234 } else { 224 };
+        if light { Rgba(248, 246, 240, alpha) } else { Rgba(18, 20, 25, alpha) }
+    } else if shown.see_through {
         c.panel.alpha(224)
     } else if is_deck_blade {
         c.panel.alpha(242)
     } else {
         c.panel
     };
-    crate::style::draw_surface(canvas, panel, theme, u, panel_bg, true);
+    if is_folio {
+        let r = 16.0 * u;
+        if canvas.is_gpu() {
+            canvas.shadow(panel, r, 22.0 * u, 10.0 * u, Rgba(0, 0, 0, if light { 46 } else { 145 }));
+        }
+        canvas.rounded(panel, r, panel_bg);
+        canvas.outline(
+            panel,
+            r,
+            1.0,
+            if light { Rgba(25, 24, 22, 36) } else { Rgba(255, 255, 255, 34) },
+        );
+        // Subtle top glass specular rim.
+        canvas.hairline_h(
+            panel.x + r,
+            panel.y + 1.0,
+            (panel.w - r * 2.0).max(0.0),
+            if light { Rgba(255, 255, 255, 190) } else { Rgba(255, 255, 255, 36) },
+        );
+    } else {
+        crate::style::draw_surface(canvas, panel, theme, u, panel_bg, true);
+    }
     canvas.push_region(
         forge_app::ui_inspect::UiRegionKind::GameMenu,
-        if is_deck_blade { "deck_pause_blade" } else { "pause_panel" },
+        if is_deck_blade {
+            "deck_pause_blade"
+        } else if is_folio {
+            "folio_pause_theater"
+        } else {
+            "pause_panel"
+        },
         shown.page.title(),
         panel,
     );
@@ -5889,11 +5965,30 @@ fn draw_full(
         text.draw(canvas, (inner.x, inner.y + 38.0 * u), &gfit, 20.0 * u, Face::Bold, c.text);
         canvas.hairline_h(inner.x, inner.y + 50.0 * u, inner.w, c.high);
         y = inner.y + 62.0 * u;
+    } else if is_folio && shown.page == Page::Main {
+        text.draw(
+            canvas,
+            (inner.x, inner.y + 12.0 * u),
+            "PAUSED  ·  FOLIO THEATER",
+            10.0 * u,
+            Face::MonoBold,
+            c.accent,
+        );
+        let gfit = text.fit(&shown.game, 23.0 * u, Face::SerifBold, inner.w);
+        text.draw(canvas, (inner.x, inner.y + 39.0 * u), &gfit, 23.0 * u, Face::SerifBold, c.text);
+        let about_colour = if shown.stopped { c.danger } else { c.dim };
+        let about = text.fit(&shown.about, 11.5 * u, Face::Mono, inner.w);
+        text.draw(canvas, (inner.x, inner.y + 57.0 * u), &about, 11.5 * u, Face::Mono, about_colour);
+        canvas.hairline_h(inner.x, inner.y + 68.0 * u, inner.w, c.high.alpha(160));
+        y = inner.y + 78.0 * u;
     } else {
         if shown.page != Page::Main {
             let back_w = 72.0 * u;
             let back_r = Rect::new(hx, inner.y + 2.0 * u, back_w, 32.0 * u);
             canvas.rounded(back_r, 8.0 * u, c.raised);
+            if is_folio {
+                canvas.outline(back_r, 8.0 * u, 1.0, c.high);
+            }
             text.draw_centred(
                 canvas,
                 (back_r.x + back_r.w / 2.0, back_r.y + 21.0 * u),
@@ -5905,12 +6000,13 @@ fn draw_full(
             hits.push((back_r, MenuHit::Back));
             hx += back_w + 12.0 * u;
         }
+        let page_face = if is_folio { Face::SerifBold } else { t.title.face };
         text.draw(
             canvas,
             (hx, y_title),
             shown.page.title(),
             t.title.size * u,
-            t.title.face,
+            page_face,
             c.text,
         );
 
@@ -6061,38 +6157,44 @@ fn draw_rows(
     let row_h = s.row * u;
     let fits = ((area.h / row_h).floor() as usize).max(1);
     let first = shown.chosen.saturating_sub(fits - 1).min(shown.rows.len().saturating_sub(fits));
-    canvas.clip(area);
+    canvas.clip(Rect::new(area.x - 4.0 * u, area.y - 4.0 * u, area.w + 8.0 * u, area.h + 8.0 * u));
     let is_deck = theme.style == crate::theme::UiStyle::Deck;
+    let is_folio = theme.style == crate::theme::UiStyle::Folio;
+    let styled_rows = is_deck || is_folio;
     for (line, row) in shown.rows.iter().enumerate().skip(first).take(fits) {
         let place = Rect::new(area.x, area.y + (line - first) as f32 * row_h, area.w, row_h);
         let r = Rect::new(place.x, place.y, place.w, place.h - 4.0 * u);
         let chosen = line == shown.chosen;
-        let is_resume = is_deck && row.does == Does::Resume;
-        let is_danger = is_deck && matches!(row.does, Does::Ask(Ask::Quit));
+        let is_resume = styled_rows && row.does == Does::Resume;
+        let is_danger = styled_rows && matches!(row.does, Does::Ask(Ask::Quit));
+        let rr = if is_folio { 8.0 * u } else { 12.0 * u };
         if is_resume {
-            canvas.rounded(r, 12.0 * u, c.accent);
+            canvas.rounded(r, rr, c.accent);
             if chosen {
-                crate::style::draw_focus_ring(canvas, r, 12.0 * u, c.accent, theme, u);
+                crate::style::draw_focus_ring(canvas, r, rr, c.accent, theme, u);
             }
         } else if is_danger {
             canvas.rounded(
                 r,
-                12.0 * u,
+                rr,
                 if chosen { c.danger.alpha(64) } else { c.danger.alpha(28) },
             );
             canvas.outline(
                 r,
-                12.0 * u,
+                rr,
                 if chosen { 2.0 * u } else { 1.0 * u },
                 if chosen { c.danger } else { c.danger.alpha(110) },
             );
         } else if chosen {
-            canvas.rounded(r, s.radius * u, c.raised);
-            if is_deck {
-                crate::style::draw_focus_ring(canvas, r, s.radius * u, c.accent, theme, u);
+            let cr = if is_folio { 8.0 * u } else { s.radius * u };
+            canvas.rounded(r, cr, c.raised);
+            if styled_rows {
+                crate::style::draw_focus_ring(canvas, r, cr, c.accent, theme, u);
             }
-            let bar = Rect::new(r.x, r.y + 10.0 * u, 4.0 * u, r.h - 20.0 * u);
+            let bar = Rect::new(r.x, r.y + 10.0 * u, if is_folio { 3.0 * u } else { 4.0 * u }, r.h - 20.0 * u);
             canvas.rounded(bar, 2.0 * u, c.accent);
+        } else if is_folio {
+            canvas.hairline_h(r.x + 12.0 * u, r.y + r.h + 1.0, (r.w - 24.0 * u).max(0.0), c.high.alpha(80));
         }
         let left = r.x + 18.0 * u;
         let value_w = if row.value.is_empty() {
@@ -6307,7 +6409,7 @@ fn draw_slots(
         }
 
         if chosen {
-            if theme.style == crate::theme::UiStyle::Deck {
+            if matches!(theme.style, crate::theme::UiStyle::Deck | crate::theme::UiStyle::Folio) {
                 crate::style::draw_focus_ring(canvas, cell, s.radius * u, c.accent, theme, u);
             } else {
                 canvas.outline(cell, s.radius * u, s.line * u * 1.5, c.accent);
@@ -6336,8 +6438,9 @@ fn draw_question(
     let middle = dialog.x + w / 2.0;
     let at = (middle, dialog.y + 56.0 * u);
     let q = ask.question();
-    let q_fit = text.fit(&q, t.heading.size * u, t.heading.face, w - 36.0 * u);
-    text.draw_centred(canvas, at, &q_fit, t.heading.size * u, t.heading.face, c.text);
+    let q_face = if theme.style == crate::theme::UiStyle::Folio { Face::SerifBold } else { t.heading.face };
+    let q_fit = text.fit(&q, t.heading.size * u, q_face, w - 36.0 * u);
+    text.draw_centred(canvas, at, &q_fit, t.heading.size * u, q_face, c.text);
     let (left_lbl, right_lbl) = ask.buttons();
     let bw = ((w - 60.0 * u) / 2.0).clamp(120.0 * u, 210.0 * u);
     let bh = 44.0 * u;
@@ -6349,7 +6452,7 @@ fn draw_question(
         let (back, front): (Rgba, Rgba) =
             if chosen { (c.accent, c.on_accent) } else { (c.raised, c.text) };
         canvas.rounded(r, s.radius * u, back);
-        if chosen && theme.style == crate::theme::UiStyle::Deck {
+        if chosen && matches!(theme.style, crate::theme::UiStyle::Deck | crate::theme::UiStyle::Folio) {
             crate::style::draw_focus_ring(canvas, r, s.radius * u, c.accent, theme, u);
         }
         let at = (r.x + r.w / 2.0, r.y + r.h / 2.0 + t.button.size * u / 3.0);
