@@ -294,6 +294,9 @@ pub(crate) fn draw_search_results(home: &mut Home, canvas: &mut Canvas<'_>, area
 pub(crate) fn draw_overlays(home: &mut Home, canvas: &mut Canvas<'_>, overlay: Rect, u: f32) {
     let size = canvas.size();
     let theme = home.theme;
+    if theme.style == UiStyle::Forge01 {
+        canvas.set_radius_cap(Some(3.0 * u));
+    }
     if home.info_overlay.is_some() {
         home.draw_info_overlay(canvas, overlay, u);
     }
@@ -371,6 +374,9 @@ pub(crate) fn draw_overlays(home: &mut Home, canvas: &mut Canvas<'_>, overlay: R
     }
     if let Some(yes) = home.quit_confirm {
         home.draw_quit_confirm(canvas, Rect::new(0.0, 0.0, size.0, size.1), u, yes);
+    }
+    if theme.style == UiStyle::Forge01 {
+        canvas.set_radius_cap(None);
     }
 }
 

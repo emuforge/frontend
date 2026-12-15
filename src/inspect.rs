@@ -1070,4 +1070,96 @@ mod tests {
             style
         );
     }
+
+    #[test]
+    fn forge01_desktop_mobile_and_all_inputs() {
+        let (_tmp, mut front) = make_front();
+        front.settings.theme.style = UiStyle::Forge01;
+        front.home.set_theme_spec(front.settings.theme.clone());
+        front.home.set_layout(crate::home::Layout::List);
+
+        let mut host = AgentHost::new(&mut front);
+        let presets = [
+            "desktop-1080p",
+            "desktop-720p",
+            "handheld-800p",
+            "mobile-portrait",
+            "mobile-landscape",
+        ];
+
+        // 1. Zero structural/touch lints across all 5 viewports in FORGE-01 Split Deck.
+        let m = host.handle(&json!({ "cmd": "audit_matrix", "presets": presets }));
+        for row in m["ok"]["matrix"].as_array().unwrap() {
+            assert_eq!(
+                row["lints"].as_array().unwrap().len(),
+                0,
+                "unexpected lints on {}: {:?}",
+                row["preset"],
+                row["lints"]
+            );
+        }
+
+        // 2. Gamepad 4-way navigation: Games -> Details (Play -> Versions) -> East -> L1/R1 tabs.
+        let _ = host.handle(&json!({ "cmd": "resize", "preset": "desktop-1080p" }));
+        let nav = host.handle(&json!({ "cmd": "audit_nav", "probe_directions": true }));
+        assert_eq!(nav["ok"]["counts"]["mouse_only"], 0);
+        let r = host.handle(&json!({ "cmd": "pad_press", "button": "right" }));
+        assert_eq!(r["ok"]["focus_delta"]["after_label"], "Play");
+        let r = host.handle(&json!({ "cmd": "pad_press", "button": "right" }));
+        assert_eq!(r["ok"]["focus_delta"]["after_label"], "Versions");
+        let _ = host.handle(&json!({ "cmd": "pad_press", "button": "east" }));
+
+        // 3. Keyboard search + filter + Command Palette + OSK.
+        let r = host.handle(&json!({ "cmd": "key_press", "key": "/" }));
+        assert_eq!(r["ok"]["typing"], true);
+        let _ = host.handle(&json!({ "cmd": "type_text", "text": "Zelda" }));
+        let snap = host.handle(&json!({ "cmd": "snapshot" }));
+        assert_eq!(snap["ok"]["state"]["extra"]["visible_games"], 1);
+        let close_ref = snap["ok"]["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["label"] == "Close Search")
+            .and_then(|e| e["id"].as_str())
+            .expect("Close Search button")
+            .to_owned();
+        let _ = host.handle(&json!({ "cmd": "click_ref", "ref": close_ref }));
+        let r = host.handle(&json!({ "cmd": "pad_press", "button": "north" }));
+        assert_eq!(r["ok"]["osk_open"], true);
+        let _ = host.handle(&json!({ "cmd": "pad_press", "button": "north" }));
+
+        // 4. Switch across all 4 FORGE-01 views (Hero, Wall, Table, Split) with 0 lints.
+        for label in ["Hero Showcase", "Box Art Grid", "Compact Table", "List & Details"] {
+            let snap = host.handle(&json!({ "cmd": "snapshot" }));
+            let id = snap["ok"]["elements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["label"] == label)
+                .and_then(|e| e["id"].as_str())
+                .unwrap_or_else(|| panic!("missing view tab {label}"))
+                .to_owned();
+            let _ = host.handle(&json!({ "cmd": "click_ref", "ref": id }));
+            let after = host.handle(&json!({ "cmd": "snapshot" }));
+            assert_eq!(
+                after["ok"]["lints"].as_array().unwrap().len(),
+                0,
+                "lints in FORGE-01 {label}: {:?}",
+                after["ok"]["lints"]
+            );
+        }
+
+        // 5. Mobile portrait & landscape touch swipe + tap_ref.
+        let _ = host.handle(&json!({ "cmd": "resize", "preset": "mobile-portrait" }));
+        let sw = host.handle(&json!({
+            "cmd": "swipe",
+            "from": [195.0, 420.0],
+            "to": [195.0, 220.0],
+            "steps": 6
+        }));
+        assert_eq!(sw["ok"]["swipe_gesture"], "vertical");
+        let _ = host.handle(&json!({ "cmd": "resize", "preset": "mobile-landscape" }));
+        let ml = host.handle(&json!({ "cmd": "snapshot" }));
+        assert_eq!(ml["ok"]["lints"].as_array().unwrap().len(), 0);
+    }
 }

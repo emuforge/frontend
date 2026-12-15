@@ -700,17 +700,14 @@ fn pcb_card(
     let inner = Rect::new(r.x + pad, r.y + pad, r.w - 2.0 * pad, r.h - 2.0 * pad);
     let hs = 9.0 * u;
     let head_y = inner.y + hs;
-    text.draw(
-        canvas,
-        (inner.x, head_y),
-        &format!("{code} // PCB-ROM"),
-        hs,
-        Face::MonoBold,
-        p.accent2,
-    );
     let region = if d.region == "-" { "ROM" } else { d.region.as_str() };
     let rw = text.width(region, hs, Face::MonoBold);
-    text.draw(canvas, (inner.x + inner.w - rw, head_y), region, hs, Face::MonoBold, p.accent2);
+    let head_raw = if inner.w < 110.0 * u { code.to_owned() } else { format!("{code} // PCB-ROM") };
+    let head_fit = text.fit(&head_raw, hs, Face::MonoBold, (inner.w - rw - 4.0 * u).max(14.0 * u));
+    text.draw(canvas, (inner.x, head_y), &head_fit, hs, Face::MonoBold, p.accent2);
+    if rw + 4.0 * u < inner.w {
+        text.draw(canvas, (inner.x + inner.w - rw, head_y), region, hs, Face::MonoBold, p.accent2);
+    }
     canvas.fill(Rect::new(inner.x, head_y + 5.0 * u, inner.w, 1.0), p.accent2.alpha(110));
     let ts = (16.0 * u).min(inner.w / 8.0).max(9.0 * u);
     let lines = text.wrap(&d.title.to_uppercase(), ts, Face::Bold, inner.w, 3);
@@ -1181,19 +1178,25 @@ fn draw_sys_rail(
         }
         tx += 17.0 * u + 7.0 * u;
         let (label, code, count) = &info[at];
-        tx += home.text.draw(
-            canvas,
-            (tx, cy + ls * 0.36),
-            label,
-            ls,
-            Face::Bold,
-            if active { p.ink } else { p.dim },
-        ) + 7.0 * u;
-        if !compact {
+        let vis_right = strip.x + strip.w;
+        let lbl_room = (vis_right - tx - 4.0 * u).max(0.0);
+        if lbl_room > 10.0 * u {
+            let lfit = home.text.fit(label, ls, Face::Bold, lbl_room);
+            tx += home.text.draw(
+                canvas,
+                (tx, cy + ls * 0.36),
+                &lfit,
+                ls,
+                Face::Bold,
+                if active { p.ink } else { p.dim },
+            ) + 7.0 * u;
+        }
+        if !compact && tx + 20.0 * u < vis_right {
+            let cfit = home.text.fit(code, cs, Face::Mono, (vis_right - tx - 4.0 * u).max(0.0));
             tx += home.text.draw(
                 canvas,
                 (tx, cy + cs * 0.36),
-                code,
+                &cfit,
                 cs,
                 Face::Mono,
                 if active { tab_col } else { p.muted },
@@ -1201,23 +1204,25 @@ fn draw_sys_rail(
         }
         let cw = home.text.width(count, ns, Face::MonoBold) + 10.0 * u;
         let cr = Rect::new(tx, cy - 8.0 * u, cw, 16.0 * u);
-        if active {
-            canvas.fill(cr, tab_col);
-        } else {
-            boxed(canvas, cr, p.s1, p.border);
+        if cr.x + cr.w <= vis_right + 1.0 {
+            if active {
+                canvas.fill(cr, tab_col);
+            } else {
+                boxed(canvas, cr, p.s1, p.border);
+            }
+            let ink = if active { readable_on(tab_col) } else { p.dim };
+            home.text.draw_centred(
+                canvas,
+                (cr.x + cw * 0.5, mid(cr, ns)),
+                count,
+                ns,
+                Face::MonoBold,
+                ink,
+            );
         }
-        let ink = if active { readable_on(tab_col) } else { p.dim };
-        home.text.draw_centred(
-            canvas,
-            (cr.x + cw * 0.5, mid(cr, ns)),
-            count,
-            ns,
-            Face::MonoBold,
-            ink,
-        );
         let x0 = r.x.max(strip.x);
         let x1 = (r.x + r.w).min(strip.x + strip.w);
-        if x1 > x0 {
+        if x1 - x0 >= if compact { 36.0 * u } else { 1.0 } {
             home.hits.push((Rect::new(x0, r.y, x1 - x0, r.h), Hit::Tab(at)));
         }
     }
@@ -1534,18 +1539,21 @@ fn draw_game_rows(
 
         let y0 = row.y.max(list.y);
         let y1 = (row.y + row.h).min(list.y + list.h);
-        if y1 > y0 {
+        let min_h = if touch { 36.0 * u } else { 1.0 };
+        if y1 - y0 >= min_h {
             let mid_x0 = fav.x + fav.w;
             let mid_x1 = more.x;
             let mid_w = (mid_x1 - mid_x0).max(1.0);
             home.hits.push((Rect::new(mid_x0, y0, mid_w, y1 - y0), Hit::Game(line)));
             let clipr =
                 |r: Rect| Rect::new(r.x, r.y.max(y0), r.w, (r.y + r.h).min(y1) - r.y.max(y0));
-            if fav.y + fav.h > y0 && fav.y < y1 {
-                home.hits.push((clipr(fav), Hit::RowFavorite(line)));
+            let fr = clipr(fav);
+            if fr.h >= min_h {
+                home.hits.push((fr, Hit::RowFavorite(line)));
             }
-            if more.y + more.h > y0 && more.y < y1 {
-                home.hits.push((clipr(more), Hit::RowMore(line)));
+            let mr = clipr(more);
+            if mr.h >= min_h {
+                home.hits.push((mr, Hit::RowMore(line)));
             }
         }
     }
@@ -1866,7 +1874,8 @@ fn draw_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, p: &Pal, u: f32
     if desc_h >= 56.0 * u {
         let r = Rect::new(inner.x, y, inner.w, desc_h);
         boxed(canvas, r, p.bg, p.border);
-        let credit_h = 28.0 * u;
+        let rb_h = if home.is_mobile_mode() { 36.0 * u } else { 22.0 * u };
+        let credit_h = if home.is_mobile_mode() { 42.0 * u } else { 28.0 * u };
         let body_h = r.h - credit_h - 12.0 * u;
         let lines_fit = (body_h / (17.0 * u)).floor().max(0.0) as usize;
         if lines_fit > 0 {
@@ -1888,7 +1897,7 @@ fn draw_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, p: &Pal, u: f32
                 );
             }
         }
-        let cy = r.y + r.h - credit_h * 0.5 - 3.0 * u;
+        let cy = r.y + r.h - credit_h * 0.5 - 2.0 * u;
         let dash_y = r.y + r.h - credit_h - 2.0 * u;
         let mut x = r.x + 10.0 * u;
         while x < r.x + r.w - 10.0 * u {
@@ -1896,8 +1905,8 @@ fn draw_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, p: &Pal, u: f32
                 .fill(Rect::new(x, dash_y, (4.0 * u).min(r.x + r.w - 10.0 * u - x), 1.0), p.border);
             x += 7.0 * u;
         }
-        let rb_w = home.text.width("RE-SEARCH", 9.5 * u, Face::MonoBold) + 14.0 * u;
-        let rb = Rect::new(r.x + r.w - 10.0 * u - rb_w, cy - 11.0 * u, rb_w, 22.0 * u);
+        let rb_w = (home.text.width("RE-SEARCH", 9.5 * u, Face::MonoBold) + 14.0 * u).max(rb_h);
+        let rb = Rect::new(r.x + r.w - 10.0 * u - rb_w, cy - rb_h * 0.5, rb_w, rb_h);
         let credit = home.text.fit(d.credit(), 9.5 * u, Face::Mono, rb.x - r.x - 20.0 * u);
         home.text.draw(
             canvas,
@@ -2269,46 +2278,55 @@ fn draw_schematic(text: &mut Text, canvas: &mut Canvas<'_>, r: Rect, d: &Dossier
         canvas.fill(Rect::new(r.x, y.round(), r.w, 1.0), grid);
         y += step;
     }
-    let bw = (r.w * 0.29).clamp(150.0 * u, 300.0 * u);
-    let bx =
-        Rect::new(r.x + r.w - bw - r.w * 0.04, r.y + r.h * 0.12, bw, (r.h * 0.5).min(200.0 * u));
-    let dash = 6.0 * u;
-    let col = d.sys_col.alpha(120);
-    let mut xx = bx.x;
-    while xx < bx.x + bx.w {
-        let w = dash.min(bx.x + bx.w - xx);
-        canvas.fill(Rect::new(xx, bx.y, w, 2.0 * u), col);
-        canvas.fill(Rect::new(xx, bx.y + bx.h - 2.0 * u, w, 2.0 * u), col);
-        xx += dash + 4.0 * u;
-    }
-    let mut yy = bx.y;
-    while yy < bx.y + bx.h {
-        let h = dash.min(bx.y + bx.h - yy);
-        canvas.fill(Rect::new(bx.x, yy, 2.0 * u, h), col);
-        canvas.fill(Rect::new(bx.x + bx.w - 2.0 * u, yy, 2.0 * u, h), col);
-        yy += dash + 4.0 * u;
-    }
-    let tx = bx.x + 18.0 * u;
-    let mut ty = bx.y + 30.0 * u;
-    let code = format!("{} // SCHEMATIC", console_bus_code(d.sys().folder));
-    text.draw(canvas, (tx, ty), &code, 13.0 * u, Face::MonoBold, d.sys_col.alpha(200));
-    for line in [
-        format!("BUS: {}", bus_spec(d.sys().folder)),
-        format!("CRC32: {} / {}", d.crc, d.region),
-        format!("CORE: {}", d.core.to_uppercase()),
-    ] {
-        ty += 22.0 * u;
-        if ty > bx.y + bx.h - 6.0 * u {
-            break;
+    if r.w >= 260.0 * u && r.h >= 110.0 * u {
+        let bw = (r.w * 0.29).clamp(150.0 * u, 300.0 * u);
+        let bx = Rect::new(
+            r.x + r.w - bw - r.w * 0.04,
+            r.y + r.h * 0.12,
+            bw,
+            (r.h * 0.5).min(200.0 * u),
+        );
+        let dash = 6.0 * u;
+        let col = d.sys_col.alpha(120);
+        let mut xx = bx.x;
+        while xx < bx.x + bx.w {
+            let w = dash.min(bx.x + bx.w - xx);
+            canvas.fill(Rect::new(xx, bx.y, w, 2.0 * u), col);
+            canvas.fill(Rect::new(xx, bx.y + bx.h - 2.0 * u, w, 2.0 * u), col);
+            xx += dash + 4.0 * u;
         }
-        let f = text.fit(&line, 11.0 * u, Face::Mono, bx.w - 30.0 * u);
-        text.draw(canvas, (tx, ty), &f, 11.0 * u, Face::Mono, p.dim);
+        let mut yy = bx.y;
+        while yy < bx.y + bx.h {
+            let h = dash.min(bx.y + bx.h - yy);
+            canvas.fill(Rect::new(bx.x, yy, 2.0 * u, h), col);
+            canvas.fill(Rect::new(bx.x + bx.w - 2.0 * u, yy, 2.0 * u, h), col);
+            yy += dash + 4.0 * u;
+        }
+        let tx = bx.x + 18.0 * u;
+        let mut ty = bx.y + 30.0 * u;
+        let code = format!("{} // SCHEMATIC", console_bus_code(d.sys().folder));
+        text.draw(canvas, (tx, ty), &code, 13.0 * u, Face::MonoBold, d.sys_col.alpha(200));
+        for line in [
+            format!("BUS: {}", bus_spec(d.sys().folder)),
+            format!("CRC32: {} / {}", d.crc, d.region),
+            format!("CORE: {}", d.core.to_uppercase()),
+        ] {
+            ty += 22.0 * u;
+            if ty > bx.y + bx.h - 6.0 * u {
+                break;
+            }
+            let f = text.fit(&line, 11.0 * u, Face::Mono, bx.w - 30.0 * u);
+            text.draw(canvas, (tx, ty), &f, 11.0 * u, Face::Mono, p.dim);
+        }
     }
-    let pins_y = r.y + r.h - 26.0 * u;
-    let mut px = r.x + 24.0 * u;
-    while px + 20.0 * u < r.x + r.w {
-        canvas.fill(Rect::new(px, pins_y, 20.0 * u, 26.0 * u), Rgba::hex(0xd49b2a).alpha(140));
-        px += 35.0 * u;
+    let pins_h = (26.0 * u).min(r.h * 0.35);
+    let pins_y = r.y + r.h - pins_h;
+    let mut px = r.x + 12.0 * u;
+    let step_p = if r.w < 260.0 * u { 16.0 * u } else { 35.0 * u };
+    let pin_w = if r.w < 260.0 * u { 9.0 * u } else { 20.0 * u };
+    while px + pin_w < r.x + r.w {
+        canvas.fill(Rect::new(px, pins_y, pin_w, pins_h), Rgba::hex(0xd49b2a).alpha(140));
+        px += step_p;
     }
 }
 
@@ -2358,14 +2376,7 @@ fn draw_hero_shelf(
         if let Some(h) = hero.or(box_art) {
             canvas.image_cover(art, &h, 1.0);
         } else {
-            draw_schematic(
-                &mut home.text,
-                canvas,
-                Rect::new(art.x, art.y, art.w.max(320.0 * u), art.h),
-                &d,
-                p,
-                u * 0.45,
-            );
+            draw_schematic(&mut home.text, canvas, art, &d, p, u * 0.45);
         }
         canvas.unclip();
         canvas.clip(strip);
