@@ -401,6 +401,34 @@ jobs:
           pattern: dist-*
           path: dist
           merge-multiple: true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.label.outputs.stable == 'true'
+        with:
+          path: _sc_frontend
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.label.outputs.stable == 'true'
+        with:
+          repository: emuforge/homebrew
+          path: _sc_homebrew
+          persist-credentials: false
+      - name: Capture showcase gallery (stable release asset)
+        if: needs.label.outputs.stable == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq python3-pil unzip
+          mkdir -p _sc_bin _sc_cores _sc_out
+          tar -xzf dist/*x86_64-linux-glibc.tar.gz -C _sc_bin
+          emu_bin=$(find _sc_bin -maxdepth 3 -type f -name emuforge | head -n1)
+          chmod +x "$emu_bin" _sc_frontend/tools/fetch-showcase-cores.sh
+          _sc_frontend/tools/fetch-showcase-cores.sh _sc_cores
+          python3 _sc_frontend/tools/capture-showcase.py \
+            --homebrew-dir _sc_homebrew \
+            --cores-dir _sc_cores \
+            --binary "$emu_bin" \
+            --out-dir _sc_out \
+            --tarball dist/emuforge-showcase.tar.gz
       - name: Combine SHA256SUMS
         run: |
           cd dist
