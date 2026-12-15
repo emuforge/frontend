@@ -1328,7 +1328,7 @@ pub(crate) fn draw_deck_portrait_carousel(
     home.top = home.top.clamp(0.0, max_top);
     let vis_top = if gpu { home.anim.scroll.value().clamp(0.0, max_top) } else { home.top };
 
-    let clip_pad_x = if mobile { 4.0 * u } else { 14.0 * u };
+    let clip_pad_x = ((card_w * zoom_delta * 0.5 + 10.0 * u).ceil()).min(strip.x);
     let clip_pad_y = if compact_strip { 6.0 * u } else { 14.0 * u };
     let clip_r = Rect::new(
         (strip.x - clip_pad_x).max(0.0),
@@ -1644,20 +1644,36 @@ pub(crate) fn draw_deck_grid_inner(
     } else {
         (((area.w + gap) / (136.0 * u + gap)).floor() as usize).max(3)
     };
-    let tile_w = (area.w - gap * (cols.saturating_sub(1) as f32)) / cols as f32;
+    let zoom_delta = 0.04f32;
+    let lift_px = 4.0 * u;
+    let ring_pad = 5.0 * u;
+    let raw_tile_w = (area.w - gap * (cols.saturating_sub(1) as f32)) / cols as f32;
+    let zoom_pad_x = (raw_tile_w * (zoom_delta * 0.5) + ring_pad).ceil();
+    let clip_pad_x = (zoom_pad_x + 12.0 * u).min(area.x);
+    let inner_pad_x = (zoom_pad_x - clip_pad_x).max(0.0);
+    let grid_x = area.x + inner_pad_x;
+    let grid_w = (area.w - inner_pad_x * 2.0).max(80.0 * u);
+    let tile_w = (grid_w - gap * (cols.saturating_sub(1) as f32)) / cols as f32;
     let frame_h = tile_w * 1.32;
+    let zoom_pad_y = (lift_px + frame_h * (zoom_delta * 0.5) + ring_pad).ceil();
     let step_y = frame_h + caption_h + gap;
     home.scroll_step_px = step_y;
 
     let total_rows = shown.len().div_ceil(cols);
-    let rows_fit = ((area.h + gap) / step_y).max(1.0);
+    let avail_h = (area.h - zoom_pad_y).max(step_y);
+    let rows_fit = ((avail_h + gap) / step_y).max(1.0);
     home.seen = (rows_fit.floor().max(1.0) as usize, cols);
     let max_top = (total_rows as f32 - rows_fit).max(0.0);
     home.games_max_top = max_top;
     home.top = home.top.clamp(0.0, max_top);
     let vis_top = if gpu { home.anim.scroll.value().clamp(0.0, max_top) } else { home.top };
 
-    canvas.push_clip(Rect::new((area.x - 8.0 * u).max(0.0), area.y, area.w + 16.0 * u, area.h));
+    canvas.push_clip(Rect::new(
+        (area.x - clip_pad_x).max(0.0),
+        area.y,
+        area.w + clip_pad_x * 2.0,
+        area.h,
+    ));
     let first = vis_top.floor() as usize;
     let offset =
         (vis_top - first as f32) * step_y + if mobile { home.games_over.offset } else { 0.0 };
@@ -1667,8 +1683,8 @@ pub(crate) fn draw_deck_grid_inner(
 
     for (at, &group_at) in shown.iter().enumerate().skip(first * cols).take(take_n) {
         let (row, col) = (at / cols - first, at % cols);
-        let x = area.x + col as f32 * (tile_w + gap);
-        let y = area.y + 4.0 * u + row as f32 * step_y - offset;
+        let x = grid_x + col as f32 * (tile_w + gap);
+        let y = area.y + zoom_pad_y + row as f32 * step_y - offset;
         let base_r = Rect::new(x, y, tile_w, frame_h);
         if base_r.y + frame_h + caption_h <= area.y + 2.0 || base_r.y >= area.y + area.h - 2.0 {
             continue;
@@ -1679,8 +1695,8 @@ pub(crate) fn draw_deck_grid_inner(
         }
         let focus_t = home.anim.card_focus_t(at, home.chosen, gpu);
         let draw_r = scale_rect(
-            Rect::new(base_r.x, base_r.y - 4.0 * u * focus_t, base_r.w, base_r.h),
-            1.0 + 0.04 * focus_t,
+            Rect::new(base_r.x, base_r.y - lift_px * focus_t, base_r.w, base_r.h),
+            1.0 + zoom_delta * focus_t,
         );
         let group = home.groups[group_at].clone();
         let is_fav = home.is_group_favorite(&group);
@@ -1698,8 +1714,8 @@ pub(crate) fn draw_deck_grid_inner(
     if let Some((at, base_r, group_at)) = deferred_focused {
         let focus_t = home.anim.card_focus_t(at, home.chosen, gpu);
         let draw_r = scale_rect(
-            Rect::new(base_r.x, base_r.y - 4.0 * u * focus_t, base_r.w, base_r.h),
-            1.0 + 0.04 * focus_t,
+            Rect::new(base_r.x, base_r.y - lift_px * focus_t, base_r.w, base_r.h),
+            1.0 + zoom_delta * focus_t,
         );
         let group = home.groups[group_at].clone();
         let is_fav = home.is_group_favorite(&group);
@@ -1757,27 +1773,40 @@ pub(crate) fn draw_deck_couch_list_inner(
 
     let row_h = if mobile { 68.0 * u } else { 72.0 * u };
     let gap = 10.0 * u;
+    let zoom_delta = 0.01f32;
+    let ring_pad = 4.0 * u;
+    let zoom_pad_x = (area.w * (zoom_delta * 0.5) + ring_pad).ceil();
+    let zoom_pad_y = (row_h * (zoom_delta * 0.5) + ring_pad + 2.0 * u).ceil();
+    let row_x = area.x + zoom_pad_x;
+    let row_w = (area.w - zoom_pad_x * 2.0).max(120.0 * u);
     let step = row_h + gap;
     home.scroll_step_px = step;
 
-    let rows_fit = ((area.h + gap) / step).max(1.0);
+    let avail_h = (area.h - zoom_pad_y).max(step);
+    let rows_fit = ((avail_h + gap) / step).max(1.0);
     home.seen = (rows_fit.floor().max(1.0) as usize, 1);
     let max_top = (shown.len() as f32 - rows_fit).max(0.0);
     home.games_max_top = max_top;
     home.top = home.top.clamp(0.0, max_top);
     let vis_top = if gpu { home.anim.scroll.value().clamp(0.0, max_top) } else { home.top };
 
-    canvas.push_clip(area);
+    let glow_pad_x = (14.0 * u).min(area.x);
+    canvas.push_clip(Rect::new(
+        (area.x - glow_pad_x).max(0.0),
+        area.y,
+        area.w + glow_pad_x * 2.0,
+        area.h,
+    ));
     let first = vis_top.floor() as usize;
     let offset =
         (vis_top - first as f32) * step + if mobile { home.games_over.offset } else { 0.0 };
     let take_n = rows_fit.ceil() as usize + 2;
-    let show_meta_cols = !mobile && area.w >= 680.0 * u;
+    let show_meta_cols = !mobile && row_w >= 680.0 * u;
     let min_hit = if mobile { 36.0 * u } else { 1.0 };
 
     for (line, &group_at) in shown.iter().enumerate().skip(first).take(take_n) {
-        let y = area.y + 4.0 * u + (line - first) as f32 * step - offset;
-        let base_row = Rect::new(area.x, y, area.w, row_h);
+        let y = area.y + zoom_pad_y + (line - first) as f32 * step - offset;
+        let base_row = Rect::new(row_x, y, row_w, row_h);
         // Skip rows completely outside or clipped to a thin sliver that would cut off text/buttons.
         if base_row.y + row_h <= area.y + 10.0 * u || base_row.y >= area.y + area.h - 2.0 {
             continue;
@@ -1790,7 +1819,7 @@ pub(crate) fn draw_deck_couch_list_inner(
         let active = line == home.chosen;
         let focus_t = home.anim.card_focus_t(line, home.chosen, gpu);
         let row = if gpu && focus_t > 0.01 {
-            scale_rect(base_row, 1.0 + 0.01 * focus_t)
+            scale_rect(base_row, 1.0 + zoom_delta * focus_t)
         } else {
             base_row
         };
@@ -2964,4 +2993,83 @@ fn draw_mobile_systems_sheet(home: &mut Home, canvas: &mut Canvas<'_>, fm: Frame
         }
     }
     canvas.unclip();
+}
+
+#[cfg(test)]
+mod tests {
+    use forge_app::shell::View;
+    use forge_app::ui_gpu::{UiCmd, UiFrame};
+
+    use crate::home::{Home, Layout};
+    use crate::library::Library;
+    use crate::theme::UiStyle;
+
+    fn sample_deck_home(layout: Layout) -> (tempfile::TempDir, Home) {
+        let root = tempfile::tempdir().expect("tempdir");
+        let nes_dir = root.path().join("nes");
+        std::fs::create_dir_all(&nes_dir).expect("nes dir");
+        let mut rom = b"NES\x1a".to_vec();
+        rom.resize(16 + 64, 1);
+        for i in 0..12 {
+            std::fs::write(nes_dir.join(format!("Game {i:02} (USA).nes")), &rom).expect("rom");
+        }
+        let lib = Library::in_memory(&[(0, nes_dir)]).expect("library");
+        let mut home = Home::new(lib, Vec::new(), false, None);
+        home.set_gpu_accelerated(true);
+        home.theme.style = UiStyle::Deck;
+        home.set_layout(layout);
+        (root, home)
+    }
+
+    #[test]
+    fn deck_big_grid_and_couch_list_zoomed_cards_stay_inside_clip() {
+        for layout in [Layout::Tiles, Layout::List] {
+            let (_root, mut home) = sample_deck_home(layout);
+            let mut frame = UiFrame::default();
+            frame.begin((1280, 720), 1);
+            assert!(home.draw_gpu(&mut frame));
+
+            // Find the library clip region and verify every non-shadow Rect inside it (including
+            // zoomed focused cards/rows and their focus outlines) stays inside the clip bounds.
+            let mut active_clip: Option<[i32; 4]> = None;
+            let mut checked = 0usize;
+            for cmd in &frame.commands {
+                match *cmd {
+                    UiCmd::Clip(c) => active_clip = Some(c),
+                    UiCmd::Unclip => active_clip = None,
+                    UiCmd::Rect { rect, stroke, .. } => {
+                        let Some([cx, cy, cw, ch]) = active_clip else { continue };
+                        // Only inspect the library clip (starts below top bar and is tall).
+                        if cy < 80 || ch < 200 {
+                            continue;
+                        }
+                        // Focus rings and card bodies have height >= 50px.
+                        if rect[3] < 50.0 {
+                            continue;
+                        }
+                        let half_stroke = stroke * 0.5;
+                        assert!(
+                            rect[0] - half_stroke >= cx as f32 - 0.5,
+                            "{layout:?}: left edge {} clipped by clip_x {cx}",
+                            rect[0] - half_stroke
+                        );
+                        assert!(
+                            rect[0] + rect[2] + half_stroke <= (cx + cw) as f32 + 0.5,
+                            "{layout:?}: right edge {} clipped by clip_right {}",
+                            rect[0] + rect[2] + half_stroke,
+                            cx + cw
+                        );
+                        assert!(
+                            rect[1] - half_stroke >= cy as f32 - 0.5,
+                            "{layout:?}: top edge {} clipped by clip_y {cy}",
+                            rect[1] - half_stroke
+                        );
+                        checked += 1;
+                    }
+                    _ => {}
+                }
+            }
+            assert!(checked >= 4, "{layout:?}: expected to verify zoomed cards/rows");
+        }
+    }
 }
