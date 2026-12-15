@@ -913,9 +913,7 @@ fn draw_folio_spotlight_and_gallery(home: &mut Home, canvas: &mut Canvas<'_>, ar
             home.anim.prev_hero.as_deref(),
             &home.anim,
             if light { 0.22 } else { 0.38 },
-            c.panel,
-            true,
-            false,
+            [0.68, 0.0, 0.0, 0.0],
         );
         if canvas.is_gpu() {
             canvas.radial_glow(
@@ -1312,9 +1310,7 @@ fn draw_folio_hero_exhibition(home: &mut Home, canvas: &mut Canvas<'_>, area: Re
                 home.anim.prev_hero.as_deref(),
                 &home.anim,
                 1.0,
-                Rgba::hex(0x0a0b0f),
-                false,
-                false,
+                [0.0; 4],
             );
             let scrim_col = Rgba::hex(0x0a0b0f);
             canvas.rounded_grad_h(banner, r, scrim_col.alpha(238), scrim_col.alpha(28));
@@ -1667,9 +1663,7 @@ fn draw_folio_dossier(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f
             home.anim.prev_hero.as_deref(),
             &home.anim,
             if light { 0.22 } else { 0.36 },
-            c.panel,
-            false,
-            true,
+            [0.0, 0.0, 0.0, 0.76],
         );
         canvas.push_clip(inner);
 
@@ -1831,9 +1825,7 @@ fn draw_folio_table(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f32
             home.anim.prev_hero.as_deref(),
             &home.anim,
             if light { 0.20 } else { 0.34 },
-            c.panel,
-            true,
-            false,
+            [0.68, 0.0, 0.0, 0.0],
         );
         let acts_w = (inner_w * 0.54).clamp(240.0 * u, 460.0 * u);
         let title_w = (inner_w - acts_w - 30.0 * u).max(90.0 * u);
@@ -2568,9 +2560,7 @@ fn draw_mobile_content(
                     home.anim.prev_hero.as_deref(),
                     &home.anim,
                     if light { 0.20 } else { 0.34 },
-                    c.panel,
-                    true,
-                    false,
+                    [0.68, 0.0, 0.0, 0.0],
                 );
 
                 let sp = spot.inset(12.0 * u);

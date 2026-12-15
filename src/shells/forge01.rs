@@ -1632,9 +1632,7 @@ fn draw_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, p: &Pal, u: f32
             home.anim.prev_hero.as_deref(),
             &home.anim,
             if p.light { 0.20 } else { 0.34 },
-            p.bg,
-            true,
-            false,
+            [0.68, 0.0, 0.0, 0.0],
         );
         vf_corners(canvas, vp, p.accent, u);
         let ah = (vh - 16.0 * u).max(56.0 * u);
@@ -1670,9 +1668,7 @@ fn draw_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, p: &Pal, u: f32
             home.anim.prev_hero.as_deref(),
             &home.anim,
             if p.light { 0.20 } else { 0.32 },
-            p.bg,
-            false,
-            true,
+            [0.0, 0.0, 0.0, 0.68],
         );
         vf_corners(canvas, vp, p.accent, u);
         let (_, pic) = home.facts_of(&d.entry);
@@ -2043,9 +2039,7 @@ fn draw_hero_stage(
         home.anim.prev_hero.as_deref(),
         &home.anim,
         1.0,
-        p.bg,
-        false,
-        false,
+        [0.0; 4],
     );
     if !drew_hero {
         draw_schematic(&mut home.text, canvas, inner, &d, p, u);
@@ -2962,9 +2956,7 @@ fn draw_dock(home: &mut Home, canvas: &mut Canvas<'_>, r: Rect, p: &Pal, u: f32)
             home.anim.prev_hero.as_deref(),
             &home.anim,
             if p.light { 0.18 } else { 0.30 },
-            p.s1,
-            true,
-            false,
+            [0.68, 0.0, 0.0, 0.0],
         );
     }
     home.forge_nav.details_below = true;

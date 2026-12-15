@@ -1251,8 +1251,12 @@ pub fn draw_hero_header(
 }
 
 /// Draws a Hero artwork banner inside `rect` (rounded to `radius`) with GPU-only smooth
-/// debounced crossfade (`prev_hero -> hero`), arrival fade-in (`art_alpha`), and optional soft
-/// left/bottom edge blending into `blend_bg`.
+/// debounced crossfade (`prev_hero -> hero`), arrival fade-in (`art_alpha`), and true per-pixel
+/// smoothstep alpha feathering `fade = [left, right, top, bottom]` (`0.0..=1.0`).
+///
+/// Because feathering modulates the image's own alpha directly to `0.0`, frameless embeds melt
+/// seamlessly into any ambient backdrop, gradient, or glass surface with zero hard edges or
+/// scrim color mismatch.
 ///
 /// Returns `true` when any hero image (incoming or outgoing) was drawn.
 #[allow(clippy::too_many_arguments)]
@@ -1264,9 +1268,7 @@ pub fn draw_blended_hero(
     prev_hero: Option<&Image>,
     anim: &crate::anim::HomeAnim,
     max_alpha: f32,
-    blend_bg: Rgba,
-    fade_left: bool,
-    fade_bottom: bool,
+    fade: [f32; 4],
 ) -> bool {
     let gpu = canvas.is_gpu();
     let in_a = anim.hero_in_alpha(gpu);
@@ -1276,35 +1278,13 @@ pub fn draw_blended_hero(
     if !draw_prev && !draw_cur {
         return false;
     }
-    canvas.push_clip(rect);
     if draw_prev && let Some(prev) = prev_hero {
-        let a = max_alpha * out_a;
-        if radius > 0.5 {
-            canvas.image_rounded(rect, radius, prev, a, true);
-        } else {
-            canvas.image_cover(rect, prev, a);
-        }
+        canvas.image_feathered(rect, radius, prev, max_alpha * out_a, true, fade);
     }
     if draw_cur && let Some(cur) = hero {
         let arrive = anim.art_alpha(cur.tex_id(), gpu);
-        let a = max_alpha * in_a * arrive;
-        if radius > 0.5 {
-            canvas.image_rounded(rect, radius, cur, a, true);
-        } else {
-            canvas.image_cover(rect, cur, a);
-        }
+        canvas.image_feathered(rect, radius, cur, max_alpha * in_a * arrive, true, fade);
     }
-    if fade_left {
-        canvas.fade_h(Rect::new(rect.x, rect.y, rect.w * 0.62, rect.h), blend_bg, true);
-    }
-    if fade_bottom {
-        canvas.fade_v(
-            Rect::new(rect.x, rect.y + rect.h * 0.48, rect.w, rect.h * 0.52),
-            blend_bg,
-            false,
-        );
-    }
-    canvas.pop_clip();
     true
 }
 

@@ -536,10 +536,11 @@ pub(crate) fn draw_deck_hero_stage(
     // Background layer for Full vs framed Banner vs top-right blended Compact (Couch List).
     match mode {
         HeroMode::Full => {
-            // Open borderless full-bleed Hero wash with GPU crossfade & arrival fade-in!
+            // Open borderless full-bleed Hero wash with true smoothstep alpha feathering
+            // (melts organically into the ambient blurred backdrop with zero scrim seams).
             let full_stage = Rect::new(stage.x, stage.y - 66.0 * u, stage.w, stage.h + 110.0 * u);
             let target_a = if light { 0.36 } else { 0.62 };
-            let drew_hero = crate::style::draw_blended_hero(
+            let _ = crate::style::draw_blended_hero(
                 canvas,
                 full_stage,
                 0.0,
@@ -547,27 +548,8 @@ pub(crate) fn draw_deck_hero_stage(
                 home.anim.prev_hero.as_deref(),
                 &home.anim,
                 target_a,
-                c.background,
-                false,
-                false,
+                [0.72, 0.0, 0.0, 0.68],
             );
-            if drew_hero {
-                canvas.fade_h(
-                    Rect::new(full_stage.x, full_stage.y, full_stage.w * 0.74, full_stage.h),
-                    c.background,
-                    true,
-                );
-                canvas.fade_v(
-                    Rect::new(
-                        full_stage.x,
-                        full_stage.y + full_stage.h * 0.42,
-                        full_stage.w,
-                        full_stage.h * 0.58,
-                    ),
-                    c.background,
-                    false,
-                );
-            }
         }
         HeroMode::Banner => {
             // Framed rounded 22px SteamGridDB Widescreen Hero Banner Card!
@@ -604,15 +586,16 @@ pub(crate) fn draw_deck_hero_stage(
             inner = card_r.inset(if mobile || stage.h < 150.0 * u { 12.0 * u } else { 24.0 * u });
         }
         HeroMode::Compact => {
-            // Couch List: embed Hero art softly in the top-right with blended left & bottom edges!
-            let hero_w = (stage.w * 0.60).min(stage.w - pad_x);
+            // Couch List: frameless top-right Hero art with aggressive per-pixel smoothstep alpha
+            // feathering on left & bottom so it melts completely into any ambient backdrop.
+            let hero_w = (stage.w * 0.68).min(stage.w - pad_x);
             let hero_r = Rect::new(
                 stage.x + stage.w - hero_w,
                 stage.y - 66.0 * u,
                 hero_w,
-                stage.h + 76.0 * u,
+                stage.h + 88.0 * u,
             );
-            let target_a = if light { 0.34 } else { 0.56 };
+            let target_a = if light { 0.32 } else { 0.54 };
             let _ = crate::style::draw_blended_hero(
                 canvas,
                 hero_r,
@@ -621,9 +604,7 @@ pub(crate) fn draw_deck_hero_stage(
                 home.anim.prev_hero.as_deref(),
                 &home.anim,
                 target_a,
-                c.background,
-                true,
-                true,
+                [0.74, 0.0, 0.0, 0.78],
             );
         }
     }
@@ -1506,9 +1487,7 @@ fn draw_deck_slim_inspector(
             home.anim.prev_hero.as_deref(),
             &home.anim,
             if light { 0.22 } else { 0.40 },
-            glass,
-            true,
-            false,
+            [0.68, 0.0, 0.0, 0.0],
         );
     }
     canvas.outline(bar, rad, 1.0, border);

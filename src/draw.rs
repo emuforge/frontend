@@ -1833,6 +1833,7 @@ impl Canvas<'_> {
                 tint: [255, 255, 255, 255],
                 tex_id: BACKDROP_TEX_ID,
                 mask: false,
+                fade: [0.0; 4],
             });
             return;
         }
@@ -1913,6 +1914,7 @@ impl Canvas<'_> {
                 tint: [255, 255, 255, alpha_u32.min(255) as u8],
                 tex_id,
                 mask: false,
+                fade: [0.0; 4],
             });
             return;
         }
@@ -2149,6 +2151,7 @@ impl Canvas<'_> {
                 tint: [255, 255, 255, alpha_u8],
                 tex_id,
                 mask: false,
+                fade: [0.0; 4],
             });
             return;
         }
@@ -2213,6 +2216,22 @@ impl Canvas<'_> {
         alpha: f32,
         cover: bool,
     ) {
+        self.image_feathered(rect, radius, image, alpha, cover, [0.0; 4]);
+    }
+
+    /// Draws `image` inside `rect` with optional rounded corners (`radius`) and true per-pixel
+    /// smoothstep alpha edge feathering `fade = [left, right, top, bottom]` (`0.0..=1.0` of the
+    /// rect width/height). Works identically on GPU (OpenGL/Metal) and CPU software mode without
+    /// hard edges or scrim color mismatch against ambient backdrops.
+    pub fn image_feathered(
+        &mut self,
+        rect: Rect,
+        radius: f32,
+        image: &Image,
+        alpha: f32,
+        cover: bool,
+        fade: [f32; 4],
+    ) {
         let alpha_u32 = (alpha.clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
         if alpha_u32 == 0 || rect.w <= 0.0 || rect.h <= 0.0 {
             return;
@@ -2221,6 +2240,13 @@ impl Canvas<'_> {
             return;
         }
         let radius = radius.min(rect.w * 0.5).min(rect.h * 0.5).max(0.0);
+        let fade = [
+            fade[0].clamp(0.0, 1.0),
+            fade[1].clamp(0.0, 1.0),
+            fade[2].clamp(0.0, 1.0),
+            fade[3].clamp(0.0, 1.0),
+        ];
+        let has_fade = fade.iter().any(|&f| f > 0.001);
         if let Target::Gpu(frame) = &mut self.target {
             let uv = if cover {
                 let img_shape = image.shape().max(0.01);
@@ -2245,10 +2271,11 @@ impl Canvas<'_> {
                 tint: [255, 255, 255, alpha_u32.min(255) as u8],
                 tex_id,
                 mask: false,
+                fade,
             });
             return;
         }
-        if radius <= 0.5 {
+        if radius <= 0.5 && !has_fade {
             if cover {
                 self.image_cover(rect, image, alpha);
             } else {
@@ -2269,9 +2296,6 @@ impl Canvas<'_> {
         } else {
             rect
         };
-        if matches!(self.target, Target::Inspect(_)) {
-            return;
-        }
         let (cx0, cy0, cx1, cy1) = self.clip;
         let x0 = (rect.x.floor() as i32).max(cx0);
         let y0 = (rect.y.floor() as i32).max(cy0);
@@ -2280,6 +2304,42 @@ impl Canvas<'_> {
         if x0 >= x1 || y0 >= y1 {
             return;
         }
+        let smoothstep = |edge: f32, v: f32| -> f32 {
+            let t = (v / edge).clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
+        };
+        let span = (x1 - x0) as usize;
+        let x_fade: Vec<f32> = if fade[0] > 0.001 || fade[1] > 0.001 {
+            (0..span)
+                .map(|i| {
+                    let u = ((x0 + i as i32) as f32 + 0.5 - rect.x) / rect.w;
+                    let mut m = 1.0f32;
+                    if fade[0] > 0.001 {
+                        m *= smoothstep(fade[0], u);
+                    }
+                    if fade[1] > 0.001 {
+                        m *= smoothstep(fade[1], 1.0 - u);
+                    }
+                    m
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let y_fade_at = |py: f32| -> f32 {
+            if fade[2] <= 0.001 && fade[3] <= 0.001 {
+                return 1.0;
+            }
+            let v = (py - rect.y) / rect.h;
+            let mut m = 1.0f32;
+            if fade[2] > 0.001 {
+                m *= smoothstep(fade[2], v);
+            }
+            if fade[3] > 0.001 {
+                m *= smoothstep(fade[3], 1.0 - v);
+            }
+            m
+        };
         let left_r = rect.x + radius;
         let right_r = rect.x + rect.w - radius;
         let top_r = rect.y + radius;
@@ -2287,7 +2347,7 @@ impl Canvas<'_> {
         let r_outer = radius + 0.5;
         let r_outer_sq = r_outer * r_outer;
         let dst_stride = (self.width as usize) * 4;
-        let fast_opaque = image.opaque && alpha_u32 == 255;
+        let fast_opaque = image.opaque && alpha_u32 == 255 && !has_fade;
 
         // Fast cached 1:1 path for cards/thumbnails/heroes (<= 1MP): zero per-frame bilinear math!
         let dw = draw_rect.w.round().max(1.0) as u32;
@@ -2303,9 +2363,13 @@ impl Canvas<'_> {
             image.with_scaled(dw, dh, |scaled| {
                 for y in y0..y1 {
                     let py = y as f32 + 0.5;
+                    let yf = y_fade_at(py);
+                    if yf <= 0.002 {
+                        continue;
+                    }
                     let sy = (y - ry0).clamp(0, dh_i - 1) as usize;
                     let src_row = &scaled[sy * src_stride..(sy + 1) * src_stride];
-                    let dy = (top_r - py).max(py - bot_r).max(0.0);
+                    let dy = if radius > 0.5 { (top_r - py).max(py - bot_r).max(0.0) } else { 0.0 };
                     if fast_opaque && dy == 0.0 {
                         let bx0 = x0.max(rx0);
                         let bx1 = x1.min(rx0 + dw_i);
@@ -2338,16 +2402,22 @@ impl Canvas<'_> {
                         if fast_opaque { [(x0, mid_x0), (mid_x1, x1)] } else { [(x0, x1), (0, 0)] };
                     for (rx_a, rx_b) in ranges {
                         for x in rx_a..rx_b {
-                            let px = x as f32 + 0.5;
-                            let mut mask = 1.0f32;
+                            let mut mask = yf;
+                            if !x_fade.is_empty() {
+                                mask *= x_fade[(x - x0) as usize];
+                                if mask <= 0.002 {
+                                    continue;
+                                }
+                            }
                             if dy > 0.0 {
+                                let px = x as f32 + 0.5;
                                 let dx = (left_r - px).max(px - right_r).max(0.0);
                                 if dx > 0.0 {
                                     let d_sq = dx * dx + dy_sq;
                                     if d_sq >= r_outer_sq {
                                         continue;
                                     }
-                                    mask = (r_outer - d_sq.sqrt()).clamp(0.0, 1.0);
+                                    mask *= (r_outer - d_sq.sqrt()).clamp(0.0, 1.0);
                                 }
                             }
                             let sx = (x - rx0).clamp(0, dw_i - 1) as usize * 4;
@@ -2378,7 +2448,6 @@ impl Canvas<'_> {
         let inv_draw_h = (h as f32) / draw_rect.h;
         let max_sx = (w - 1) as f32;
         let max_sy = (h - 1) as f32;
-        let span = (x1 - x0) as usize;
         let mut x_table = Vec::with_capacity(span);
         for i in 0..span {
             let x = x0 + i as i32;
@@ -2390,6 +2459,10 @@ impl Canvas<'_> {
         }
         for y in y0..y1 {
             let py = y as f32 + 0.5;
+            let yf = y_fade_at(py);
+            if yf <= 0.002 {
+                continue;
+            }
             let sy = ((py - draw_rect.y) * inv_draw_h - 0.5).clamp(0.0, max_sy);
             let iy = sy as i32;
             let fy = (((sy - iy as f32) * 256.0 + 0.5) as u32).min(256);
@@ -2397,7 +2470,7 @@ impl Canvas<'_> {
             let inv_fy = 256 - fy;
             let row0 = &pixels[iy as usize * src_stride..(iy as usize + 1) * src_stride];
             let row1 = &pixels[jy as usize * src_stride..(jy as usize + 1) * src_stride];
-            let dy = (top_r - py).max(py - bot_r).max(0.0);
+            let dy = if radius > 0.5 { (top_r - py).max(py - bot_r).max(0.0) } else { 0.0 };
             if fast_opaque && dy == 0.0 {
                 let dst_start = y as usize * dst_stride + (x0 as usize) * 4;
                 if let Target::Cpu(dst_pixels) = &mut self.target {
@@ -2435,17 +2508,23 @@ impl Canvas<'_> {
             }
             let dy_sq = dy * dy;
             for (i, &(ix4, jx4, fx)) in x_table.iter().enumerate() {
+                let mut mask = yf;
+                if !x_fade.is_empty() {
+                    mask *= x_fade[i];
+                    if mask <= 0.002 {
+                        continue;
+                    }
+                }
                 let x = x0 + i as i32;
-                let px = x as f32 + 0.5;
-                let mut mask = 1.0f32;
                 if dy > 0.0 {
+                    let px = x as f32 + 0.5;
                     let dx = (left_r - px).max(px - right_r).max(0.0);
                     if dx > 0.0 {
                         let d_sq = dx * dx + dy_sq;
                         if d_sq >= r_outer_sq {
                             continue;
                         }
-                        mask = (r_outer - d_sq.sqrt()).clamp(0.0, 1.0);
+                        mask *= (r_outer - d_sq.sqrt()).clamp(0.0, 1.0);
                     }
                 }
                 let inv_fx = 256 - fx;
@@ -2514,6 +2593,7 @@ impl Canvas<'_> {
                 tint: [255, 255, 255, 255],
                 tex_id: BLIT_TEX_ID,
                 mask: false,
+                fade: [0.0; 4],
             });
             return;
         }
@@ -3173,6 +3253,7 @@ impl Text {
                             tint: rgba_arr(color),
                             tex_id: self.atlas.tex_id,
                             mask: true,
+                            fade: [0.0; 4],
                         });
                     }
                     pen += advance;
@@ -3512,5 +3593,53 @@ mod tests {
         let mut cpu = Canvas::new(&mut pixels, (64, 64));
         cpu.image_rounded(Rect::new(0.0, 0.0, 20.0, 20.0), 4.0, &img, 1.0, false);
         assert!(img.mips.get().is_some(), "CPU downscale should lazily build mips");
+    }
+
+    #[test]
+    fn image_feathered_melts_edges_to_zero_on_cpu_and_records_fade_on_gpu() {
+        let solid = Image::new(vec![255u8; 32 * 32 * 4], (32, 32));
+        // GPU path records fade directly in UiCmd::Image without extra scrim quads.
+        let mut frame = UiFrame { size: (64, 64), epoch: 1, ..UiFrame::default() };
+        {
+            let mut gpu = Canvas::recording(&mut frame);
+            gpu.image_feathered(
+                Rect::new(0.0, 0.0, 64.0, 64.0),
+                0.0,
+                &solid,
+                1.0,
+                true,
+                [0.7, 0.0, 0.0, 0.75],
+            );
+        }
+        assert_eq!(frame.commands.len(), 1);
+        match frame.commands[0] {
+            UiCmd::Image { fade, .. } => assert_eq!(fade, [0.7, 0.0, 0.0, 0.75]),
+            ref other => panic!("expected UiCmd::Image, got {other:?}"),
+        }
+
+        // CPU path melts left and bottom edges smoothly to background while keeping top-right bright.
+        let mut pixels = vec![0u8; 64 * 64 * 4];
+        {
+            let mut cpu = Canvas::new(&mut pixels, (64, 64));
+            cpu.clear(Rgba::hex(0x102030));
+            cpu.image_feathered(
+                Rect::new(0.0, 0.0, 64.0, 64.0),
+                0.0,
+                &solid,
+                1.0,
+                true,
+                [0.7, 0.0, 0.0, 0.75],
+            );
+        }
+        let px = |x: usize, y: usize| pixels[(y * 64 + x) * 4];
+        // Left edge & bottom edge should be untouched background (0x10 = 16).
+        assert!(px(0, 10) <= 20, "left edge must melt to background (got {})", px(0, 10));
+        assert!(px(50, 63) <= 20, "bottom edge must melt to background (got {})", px(50, 63));
+        // Bottom-left corner must be completely melted to background.
+        assert_eq!(px(0, 63), 0x10);
+        // Top-right interior should be bright white (~255).
+        assert!(px(60, 4) >= 245, "top-right should remain vivid (got {})", px(60, 4));
+        // Midpoint along horizontal fade should be strictly between edge and interior.
+        assert!(px(24, 4) > 40 && px(24, 4) < 220);
     }
 }

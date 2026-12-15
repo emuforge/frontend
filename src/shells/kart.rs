@@ -842,9 +842,7 @@ fn draw_pvm_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, u: f32) {
         home.anim.prev_hero.as_deref(),
         &home.anim,
         0.42,
-        pvm_inner,
-        false,
-        false,
+        [0.0; 4],
     ) {
         canvas.rounded_grad_h(well, 8.0 * u, Rgba(11, 9, 15, 206), Rgba(11, 9, 15, 162));
     }
@@ -1295,9 +1293,7 @@ fn draw_kart_marquee(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f3
             home.anim.prev_hero.as_deref(),
             &home.anim,
             1.0,
-            Rgba::hex(0x0d0b12),
-            false,
-            false,
+            [0.0; 4],
         );
         if drew_marquee_hero {
             canvas.rounded_grad_h(lightbox, r, Rgba(13, 10, 17, 240), Rgba(13, 10, 17, 48));
@@ -1731,8 +1727,9 @@ fn draw_spines_list(home: &mut Home, canvas: &mut Canvas<'_>, wall: Rect, min_hi
             if light { Rgba(45, 38, 28, 48) } else { Rgba(0, 0, 0, 140) },
         );
         if let Some(himg) = hero_img.as_deref() {
+            let a = home.anim.art_alpha(himg.tex_id(), canvas.is_gpu());
             canvas.rounded(row, r, Rgba::hex(0x100d16));
-            canvas.image_rounded(row, r, himg, 1.0, true);
+            canvas.image_rounded(row, r, himg, a, true);
             let left_a = if active { 218 } else { 232 };
             let right_a = if active { 126 } else { 158 };
             canvas.rounded_grad_h(row, r, Rgba(14, 11, 20, left_a), Rgba(14, 11, 20, right_a));
@@ -1930,9 +1927,7 @@ fn draw_kart_catalog(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f3
                 home.anim.prev_hero.as_deref(),
                 &home.anim,
                 if light { 0.22 } else { 0.38 },
-                c.panel,
-                true,
-                false,
+                [0.68, 0.0, 0.0, 0.0],
             );
         }
         let stage = facts.as_ref().and_then(|f| f.stage.as_ref()).map(|(s, _)| *s);
