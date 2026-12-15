@@ -434,6 +434,12 @@ pub fn loaded(emulator_id: &str) -> Option<&'static Found> {
     registry().read().unwrap_or_else(PoisonError::into_inner).get(emulator_id).copied()
 }
 
+/// Count of currently loaded `forge-c` cores (O(1), zero allocation).
+#[must_use]
+pub fn loaded_count() -> usize {
+    registry().read().unwrap_or_else(PoisonError::into_inner).len()
+}
+
 /// Lists all currently loaded `forge-c` cores.
 #[must_use]
 pub fn all_loaded() -> Vec<&'static Found> {
@@ -718,6 +724,7 @@ pub struct CoreUpdater {
     #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
     data_dir: PathBuf,
     state: Arc<Mutex<UpdateSnapshot>>,
+    version: Arc<std::sync::atomic::AtomicU64>,
     waker: Arc<Mutex<Option<Waker>>>,
     #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
     manifest_url: String,
@@ -752,9 +759,16 @@ impl CoreUpdater {
         Self {
             data_dir,
             state: Arc::new(Mutex::new(UpdateSnapshot { phase, cores })),
+            version: Arc::new(std::sync::atomic::AtomicU64::new(1)),
             waker: Arc::new(Mutex::new(None)),
             manifest_url,
         }
+    }
+
+    /// Monotonic version counter bumped whenever the snapshot changes (lock-free O(1)).
+    #[must_use]
+    pub fn version(&self) -> u64 {
+        self.version.load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// Attaches the UI waker so background progress refreshes the screen smoothly.
@@ -784,10 +798,19 @@ impl CoreUpdater {
         {
             let data_dir = self.data_dir.clone();
             let state = Arc::clone(&self.state);
+            let version = Arc::clone(&self.version);
             let waker = Arc::clone(&self.waker);
             let url = self.manifest_url.clone();
             std::thread::spawn(move || {
-                run_sync(&data_dir, &url, &state, &waker, needed_emulators, channel_overrides);
+                run_sync(
+                    &data_dir,
+                    &url,
+                    &state,
+                    &version,
+                    &waker,
+                    needed_emulators,
+                    channel_overrides,
+                );
             });
         }
     }
@@ -802,7 +825,8 @@ impl CoreUpdater {
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-fn wake(waker: &Arc<Mutex<Option<Waker>>>) {
+fn wake(version: &std::sync::atomic::AtomicU64, waker: &Arc<Mutex<Option<Waker>>>) {
+    version.fetch_add(1, std::sync::atomic::Ordering::Release);
     if let Some(w) = waker.lock().unwrap_or_else(PoisonError::into_inner).as_ref() {
         w.wake();
     }
@@ -813,6 +837,7 @@ fn run_sync(
     data_dir: &Path,
     manifest_url: &str,
     state: &Arc<Mutex<UpdateSnapshot>>,
+    version: &std::sync::atomic::AtomicU64,
     waker: &Arc<Mutex<Option<Waker>>>,
     mut targets: Vec<String>,
     channel_overrides: HashMap<String, Channel>,
@@ -836,7 +861,7 @@ fn run_sync(
         let mut snap = state.lock().unwrap_or_else(PoisonError::into_inner);
         snap.phase = UpdatePhase::Checking;
     }
-    wake(waker);
+    wake(version, waker);
 
     let manifest = match fetch_manifest(manifest_url) {
         Ok(m) => m,
@@ -844,7 +869,7 @@ fn run_sync(
             log::warn!(target: "core", "manifest check failed: {why}");
             let mut snap = state.lock().unwrap_or_else(PoisonError::into_inner);
             snap.phase = UpdatePhase::Offline(why);
-            wake(waker);
+            wake(version, waker);
             return;
         }
     };
@@ -915,7 +940,7 @@ fn run_sync(
             }
         }
     }
-    wake(waker);
+    wake(version, waker);
 
     let total = work.len();
     for (idx, (id, channel, release, asset)) in work.into_iter().enumerate() {
@@ -923,7 +948,7 @@ fn run_sync(
             let mut snap = state.lock().unwrap_or_else(PoisonError::into_inner);
             snap.phase = UpdatePhase::Updating { current: id.clone(), done: idx, total };
         }
-        wake(waker);
+        wake(version, waker);
 
         let result = download_and_install(data_dir, &id, channel, &release, &asset);
         core_downloading_set().write().unwrap_or_else(PoisonError::into_inner).remove(&id);
@@ -949,10 +974,10 @@ fn run_sync(
                 }
             }
         }
-        wake(waker);
+        wake(version, waker);
     }
 
-    let installed_count = all_loaded().len();
+    let installed_count = loaded_count();
     {
         let mut snap = state.lock().unwrap_or_else(PoisonError::into_inner);
         let issues = targets
@@ -965,7 +990,7 @@ fn run_sync(
             UpdatePhase::UpToDate { count: installed_count }
         };
     }
-    wake(waker);
+    wake(version, waker);
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]

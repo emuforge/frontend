@@ -689,11 +689,7 @@ impl Meta {
     /// when available, otherwise from its box art). Computed once per cached image file.
     pub fn hero_blur(&mut self, system: usize, id: &str) -> Option<Arc<Image>> {
         let files = self.picture_files.get(&system)?.get(id)?;
-        let file = files
-            .hero
-            .as_deref()
-            .or(files.grid.as_deref())
-            .or(files.box_art.as_deref())?;
+        let file = files.hero.as_deref().or(files.grid.as_deref()).or(files.box_art.as_deref())?;
         if let Some((blur, used)) = self.blurs.get_mut(file) {
             *used = self.frame;
             return Some(blur.clone());

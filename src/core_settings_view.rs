@@ -35,6 +35,7 @@ pub fn draw(
     mobile: bool,
     setup: &Setup,
     art: &mut ControllerArt,
+    summaries: &mut std::collections::HashMap<String, String>,
     scrolled: &mut f32,
     follow: bool,
     max_scroll: &mut f32,
@@ -42,7 +43,9 @@ pub fn draw(
 ) -> Option<EditBody> {
     let touch_body = match &setup.core_settings.page {
         CoreSettingsPage::CoreList => {
-            draw_core_list(canvas, text, theme, u, area, setup, scrolled, follow, max_scroll, hits);
+            draw_core_list(
+                canvas, text, theme, u, area, setup, summaries, scrolled, follow, max_scroll, hits,
+            );
             None
         }
         CoreSettingsPage::CoreHub { emulator, display_name, .. } => {
@@ -96,6 +99,7 @@ fn draw_core_list(
     u: f32,
     area: Rect,
     setup: &Setup,
+    summaries: &mut std::collections::HashMap<String, String>,
     scrolled: &mut f32,
     follow: bool,
     max_scroll: &mut f32,
@@ -179,25 +183,27 @@ fn draw_core_list(
             let dot = Rect::new(r.x + 14.0 * u, r.y + (r.h - 10.0 * u) * 0.5, 10.0 * u, 10.0 * u);
             canvas.rounded(dot, 5.0 * u, c.system(*sys_idx));
 
-            let store = CoreProfileStore::load(&setup.facts.data, emu_id);
-            let prof_n = store.profiles.len();
-            let game_n = store.games.len();
-            let mut sub_parts = vec![format!("Default: {}", store.default.summary())];
-            if prof_n > 0 {
-                sub_parts.push(if prof_n == 1 {
-                    "1 profile".into()
-                } else {
-                    format!("{prof_n} profiles")
-                });
-            }
-            if game_n > 0 {
-                sub_parts.push(if game_n == 1 {
-                    "1 custom game".into()
-                } else {
-                    format!("{game_n} custom games")
-                });
-            }
-            let sub = sub_parts.join(" · ");
+            let sub = summaries.entry((*emu_id).to_owned()).or_insert_with(|| {
+                let store = CoreProfileStore::load(&setup.facts.data, emu_id);
+                let prof_n = store.profiles.len();
+                let game_n = store.games.len();
+                let mut sub_parts = vec![format!("Default: {}", store.default.summary())];
+                if prof_n > 0 {
+                    sub_parts.push(if prof_n == 1 {
+                        "1 profile".into()
+                    } else {
+                        format!("{prof_n} profiles")
+                    });
+                }
+                if game_n > 0 {
+                    sub_parts.push(if game_n == 1 {
+                        "1 custom game".into()
+                    } else {
+                        format!("{game_n} custom games")
+                    });
+                }
+                sub_parts.join(" · ")
+            });
 
             let tx = r.x + 34.0 * u;
             let max_w = (r.w - 80.0 * u).max(80.0 * u);
@@ -213,7 +219,7 @@ fn draw_core_list(
             text.draw(
                 canvas,
                 (tx, r.y + 44.0 * u),
-                &text.fit(&sub, 12.0 * u, Face::Regular, max_w),
+                &text.fit(sub, 12.0 * u, Face::Regular, max_w),
                 12.0 * u,
                 Face::Regular,
                 c.dim,

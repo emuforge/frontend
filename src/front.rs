@@ -48,6 +48,7 @@ pub struct Front {
     picking: Option<PickTarget>,
     last_input: InputSource,
     updater: crate::cores::CoreUpdater,
+    last_updater_version: u64,
     last_loaded_cores: usize,
     restart_required: Vec<String>,
     wants_quit_for_restart: bool,
@@ -73,8 +74,9 @@ impl Front {
         home.frontend_data = data.clone();
         home.pending_reports = crate::report::load_pending(&data).len();
         let updater = crate::cores::CoreUpdater::new(data.clone());
+        let last_updater_version = updater.version();
         home.core_phase = updater.snapshot().phase;
-        let last_loaded_cores = crate::cores::all_loaded().len();
+        let last_loaded_cores = crate::cores::loaded_count();
         let display =
             DisplayMetrics { scale: 1.0, insets: [0.0; 4], touch: android, dark_mode: None };
         let mut view = SetupView::default();
@@ -95,6 +97,7 @@ impl Front {
             picking: None,
             last_input: InputSource::MouseKeyboard,
             updater,
+            last_updater_version,
             last_loaded_cores,
             restart_required: Vec::new(),
             wants_quit_for_restart: false,
@@ -225,7 +228,7 @@ impl Front {
             setup.set_category(cat, &self.settings);
         }
         self.setup = Some(setup);
-        self.view = SetupView::default();
+        self.view.reset_navigation();
         self.view.display = self.display;
         self.view.anim.trigger(self.home.gpu_accelerated);
         self.changed = true;
@@ -593,6 +596,7 @@ impl View for Front {
             Hit::Places => setup.browser_button(true, settings),
             Hit::Answer(yes) => {
                 self.view.clear_state_thumbs();
+                self.view.clear_core_summaries();
                 setup.answer(yes, settings)
             }
             Hit::Outside => setup.answer(false, settings),
@@ -814,7 +818,10 @@ impl View for Front {
                 .and_then(|s| s.emulator_id())
                 .map_or(Effect::None, |id| Effect::SwitchCoreChannel(id.to_owned())),
             Hit::CheckCoreUpdates => Effect::CheckCoreUpdates,
-            Hit::CoreSettings(cs) => setup.apply_core_settings_hit(cs),
+            Hit::CoreSettings(cs) => {
+                self.view.clear_core_summaries();
+                setup.apply_core_settings_hit(cs)
+            }
             Hit::Saves(sh) => {
                 self.view.clear_state_thumbs();
                 setup.apply_saves_hit(sh)
@@ -939,17 +946,25 @@ impl View for Front {
             self.changed = true;
         }
         let flow = self.home.woken();
-        let snap = self.updater.snapshot();
-        if self.home.core_phase != snap.phase {
-            self.home.core_phase = snap.phase.clone();
-            self.changed = true;
-        }
-        let loaded_now = crate::cores::all_loaded().len();
+        let updater_ver = self.updater.version();
+        let snap = if updater_ver != self.last_updater_version {
+            self.last_updater_version = updater_ver;
+            let s = self.updater.snapshot();
+            if self.home.core_phase != s.phase {
+                self.home.core_phase = s.phase.clone();
+                self.changed = true;
+            }
+            Some(s)
+        } else {
+            None
+        };
+        let loaded_now = crate::cores::loaded_count();
         if loaded_now != self.last_loaded_cores {
             self.last_loaded_cores = loaded_now;
             self.home.refresh_system_icons();
             crate::controllers::invalidate_dynamic_specs();
             self.view.clear_art();
+            self.view.clear_core_summaries();
             self.changed = true;
         }
         if let Some(res) = self.home.meta.as_mut().and_then(Meta::take_igdb_test) {
@@ -968,8 +983,9 @@ impl View for Front {
                 setup.facts.regvault_limit = regvault_limit;
                 self.changed = true;
             }
-            if setup.facts.core_snapshot.phase != snap.phase
-                || setup.facts.core_snapshot.cores.len() != snap.cores.len()
+            if let Some(snap) = snap
+                && (setup.facts.core_snapshot.phase != snap.phase
+                    || setup.facts.core_snapshot.cores.len() != snap.cores.len())
             {
                 setup.facts.core_snapshot = snap;
                 self.changed = true;
@@ -1130,7 +1146,7 @@ impl View for Front {
 
     fn pads(&mut self, pads: &[PadSnapshot]) {
         if let Some(setup) = &mut self.setup {
-            if setup.live_pads != pads {
+            if pads_meaningfully_changed(&setup.live_pads, pads) {
                 setup.live_pads = pads.to_vec();
                 if pads.is_empty() {
                     setup.mobile_ctrl_tab_pinned = false;
@@ -1209,6 +1225,20 @@ impl View for Front {
             None => crate::inspect::inspect_home(&mut self.home, size, out),
         }
     }
+}
+
+/// Compares two gamepad snapshot lists while ignoring sub-2% analog stick/trigger noise so
+/// resting controllers never trigger 60 fps full Settings / Pause Menu repaints.
+pub(crate) fn pads_meaningfully_changed(a: &[PadSnapshot], b: &[PadSnapshot]) -> bool {
+    if a.len() != b.len() {
+        return true;
+    }
+    a.iter().zip(b.iter()).any(|(x, y)| {
+        x.buttons != y.buttons
+            || x.name != y.name
+            || x.sticks.iter().zip(y.sticks.iter()).any(|(u, v)| (u - v).abs() > 0.025)
+            || x.triggers.iter().zip(y.triggers.iter()).any(|(u, v)| (u - v).abs() > 0.025)
+    })
 }
 
 fn open_local_folder(path: &std::path::Path) -> Result<(), String> {

@@ -380,7 +380,7 @@ pub(crate) fn btn_tac(
         text.draw_centred(canvas, (r.x + r.w * 0.5, mid(r, s1)), top, s1, top_face, fg);
     } else {
         let t1 = if matches!(top_face, Face::Icons) {
-            top.to_owned()
+            std::borrow::Cow::Borrowed(top)
         } else {
             text.fit(top, s1, top_face, r.w - 6.0 * u)
         };
@@ -1634,7 +1634,8 @@ fn draw_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, p: &Pal, u: f32
             home.text.draw(canvas, (tx, ty), l, 15.0 * u, Face::Bold, p.ink);
             ty += 18.0 * u;
         }
-        let sub = home.text.fit(&d.subline(), 10.0 * u, Face::Mono, tw);
+        let sub_raw = d.subline();
+        let sub = home.text.fit(&sub_raw, 10.0 * u, Face::Mono, tw);
         home.text.draw(canvas, (tx, ty), &sub, 10.0 * u, Face::Mono, p.dim);
         ty += 15.0 * u;
         if ty + 18.0 * u < vp.y + vp.h {
@@ -1683,7 +1684,8 @@ fn draw_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, p: &Pal, u: f32
             y += 3.0 * u;
         }
         y += 13.0 * u;
-        let sub = home.text.fit(&d.subline(), 10.5 * u, Face::Mono, inner.w);
+        let sub_raw = d.subline();
+        let sub = home.text.fit(&sub_raw, 10.5 * u, Face::Mono, inner.w);
         home.text.draw(canvas, (inner.x, y), &sub, 10.5 * u, Face::Mono, p.dim);
         y += gap;
     }
@@ -2192,12 +2194,8 @@ fn draw_hero_stage(
         let ts = if phone { 18.0 * u } else { 24.0 * u };
         let t = home.text.fit(&d.title, ts, Face::Bold, left.x + left.w - tx);
         home.text.draw(canvas, (tx, br.y + br.h * 0.5), &t, ts, Face::Bold, p.ink);
-        let sub = home.text.fit(
-            &format!("{} \u{b7} REG-VAULT BOX ART", d.subline()),
-            10.5 * u,
-            Face::Mono,
-            left.x + left.w - tx,
-        );
+        let sub_raw = format!("{} \u{b7} REG-VAULT BOX ART", d.subline());
+        let sub = home.text.fit(&sub_raw, 10.5 * u, Face::Mono, left.x + left.w - tx);
         home.text.draw(
             canvas,
             (tx, br.y + br.h * 0.5 + 18.0 * u),
@@ -2209,12 +2207,8 @@ fn draw_hero_stage(
     } else if avail_h >= 16.0 * u {
         let ts = (if phone { 18.0 * u } else { 26.0 * u }).min(avail_h * 0.72).max(14.0 * u);
         if avail_h >= ts + 16.0 * u {
-            let sub = home.text.fit(
-                &format!("{} \u{b7} {}", d.subline(), bus_spec(d.sys().folder)),
-                10.5 * u,
-                Face::Mono,
-                left.w,
-            );
+            let sub_raw = format!("{} \u{b7} {}", d.subline(), bus_spec(d.sys().folder));
+            let sub = home.text.fit(&sub_raw, 10.5 * u, Face::Mono, left.w);
             home.text.draw(canvas, (left.x, y), &sub, 10.5 * u, Face::Mono, p.dim);
             let max_lines = if avail_h >= ts * 2.3 + 18.0 * u { 2 } else { 1 };
             let lines = home.text.wrap(&d.title.to_uppercase(), ts, Face::Bold, left.w, max_lines);
@@ -2224,7 +2218,8 @@ fn draw_hero_stage(
                 ty -= ts * 1.12;
             }
         } else {
-            let t = home.text.fit(&d.title.to_uppercase(), ts, Face::Bold, left.w);
+            let t_up = d.title.to_uppercase();
+            let t = home.text.fit(&t_up, ts, Face::Bold, left.w);
             home.text.draw(canvas, (left.x, y), &t, ts, Face::Bold, p.ink);
         }
     }
@@ -2779,12 +2774,8 @@ fn draw_table(home: &mut Home, canvas: &mut Canvas<'_>, work: Rect, p: &Pal, u: 
                     }
                 }
                 2 => {
-                    let s = home.text.fit(
-                        &d.sys().label.to_uppercase(),
-                        11.0 * u,
-                        Face::MonoBold,
-                        room,
-                    );
+                    let sys_up = d.sys().label.to_uppercase();
+                    let s = home.text.fit(&sys_up, 11.0 * u, Face::MonoBold, room);
                     home.text.draw(
                         canvas,
                         (tx, ty),
@@ -2795,12 +2786,8 @@ fn draw_table(home: &mut Home, canvas: &mut Canvas<'_>, work: Rect, p: &Pal, u: 
                     );
                 }
                 3 => {
-                    let s = home.text.fit(
-                        &format!("{} ({})", d.region, d.versions),
-                        11.0 * u,
-                        Face::Mono,
-                        room,
-                    );
+                    let reg_raw = format!("{} ({})", d.region, d.versions);
+                    let s = home.text.fit(&reg_raw, 11.0 * u, Face::Mono, room);
                     home.text.draw(canvas, (tx, ty), &s, 11.0 * u, Face::Mono, p.ink);
                 }
                 4 => {
@@ -2833,8 +2820,8 @@ fn draw_table(home: &mut Home, canvas: &mut Canvas<'_>, work: Rect, p: &Pal, u: 
                     home.text.draw(canvas, (tx, ty), &s, 11.0 * u, Face::Mono, p.dim);
                 }
                 8 => {
-                    let s =
-                        home.text.fit(&format!("{}x", d.entry.plays), 11.0 * u, Face::Mono, room);
+                    let plays_raw = format!("{}x", d.entry.plays);
+                    let s = home.text.fit(&plays_raw, 11.0 * u, Face::Mono, room);
                     home.text.draw(canvas, (tx, ty), &s, 11.0 * u, Face::Mono, p.ink);
                 }
                 9 => {
@@ -3245,7 +3232,8 @@ fn draw_palette(
             p,
             u,
         );
-        let lf = home.text.fit(&format!("> {label}"), 11.0 * u, Face::Mono, r.w - tw - 30.0 * u);
+        let lf_raw = format!("> {label}");
+        let lf = home.text.fit(&lf_raw, 11.0 * u, Face::Mono, r.w - tw - 30.0 * u);
         home.text.draw(
             canvas,
             (r.x + 10.0 * u, mid(r, 11.0 * u)),

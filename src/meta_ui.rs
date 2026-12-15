@@ -310,12 +310,8 @@ pub fn draw_edit_modal(
         Face::Icons,
         c.accent,
     );
-    let heading = text.fit(
-        &format!("Edit Metadata  -  {}", modal.original_name),
-        20.0 * u,
-        Face::Bold,
-        w - pad * 2.0 - 34.0 * u,
-    );
+    let heading_raw = format!("Edit Metadata  -  {}", modal.original_name);
+    let heading = text.fit(&heading_raw, 20.0 * u, Face::Bold, w - pad * 2.0 - 34.0 * u);
     text.draw(
         canvas,
         (panel.x + pad + 30.0 * u, panel.y + 38.0 * u),
@@ -564,12 +560,8 @@ pub fn draw_research_modal(
         Face::Icons,
         c.accent,
     );
-    let title = text.fit(
-        &format!("Re-search Metadata  -  {}", modal.game_name),
-        20.0 * u,
-        Face::Bold,
-        w - pad * 2.0 - 70.0 * u,
-    );
+    let title_raw = format!("Re-search Metadata  -  {}", modal.game_name);
+    let title = text.fit(&title_raw, 20.0 * u, Face::Bold, w - pad * 2.0 - 70.0 * u);
     text.draw(
         canvas,
         (panel.x + pad + 30.0 * u, panel.y + 38.0 * u),
@@ -694,12 +686,8 @@ pub fn draw_research_modal(
                 canvas.rounded(row, 8.0 * u, c.high);
             }
             let year_str = cand.year.map(|y| format!(" ({y})")).unwrap_or_default();
-            let head = text.fit(
-                &format!("{}{year_str}", cand.title),
-                16.0 * u,
-                Face::Bold,
-                row.w - 24.0 * u,
-            );
+            let head_raw = format!("{}{year_str}", cand.title);
+            let head = text.fit(&head_raw, 16.0 * u, Face::Bold, row.w - 24.0 * u);
             text.draw(
                 canvas,
                 (row.x + 12.0 * u, row.y + 22.0 * u),
@@ -1057,8 +1045,9 @@ pub fn draw_art_modal(
 
     let hdr_baseline = y + 18.0 * u;
     text.draw(canvas, (panel.x + pad, hdr_baseline), ui::IMAGE, 19.0 * u, Face::Icons, c.accent);
+    let heading_raw = format!("Change Artwork  -  {}", modal.game_name);
     let heading = text.fit(
-        &format!("Change Artwork  -  {}", modal.game_name),
+        &heading_raw,
         if narrow { 16.0 * u } else { 19.0 * u },
         Face::Bold,
         (close_r.x - (panel.x + pad + 28.0 * u) - 10.0 * u).max(80.0 * u),

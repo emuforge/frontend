@@ -216,9 +216,39 @@ pub struct SetupView {
     custom_dragging: Option<CustomDrag>,
     wheel_cache: Option<WheelCache>,
     state_thumbs: crate::saves_view::StateThumbCache,
+    core_summaries: std::collections::HashMap<String, String>,
 }
 
 impl SetupView {
+    /// Resets transient scroll/drag/focus navigation when reopening Settings while preserving
+    /// expensive rasterized caches (controller SVGs, system PNGs, color wheel, touch buffer).
+    pub fn reset_navigation(&mut self) {
+        self.hits.clear();
+        self.scrolled = 0.0;
+        self.max_scroll = 0.0;
+        self.scroll_over = crate::mobile::Overscroll::default();
+        self.follow = false;
+        self.page.clear();
+        self.cat_scroll = 0.0;
+        self.cat_max_scroll = 0.0;
+        self.cat_over = crate::mobile::Overscroll::default();
+        self.last_mobile_cat = None;
+        self.touch_sys_scroll = 0.0;
+        self.touch_sys_max_scroll = 0.0;
+        self.touch_sys_over = crate::mobile::Overscroll::default();
+        self.gamepad_scope_scroll = 0.0;
+        self.gamepad_scope_max_scroll = 0.0;
+        self.gamepad_scope_over = crate::mobile::Overscroll::default();
+        self.touch_dragging = None;
+        self.custom_dragging = None;
+        self.state_thumbs.clear();
+        self.core_summaries.clear();
+    }
+
+    /// Invalidates cached core-profile summary text after Core Settings mutations.
+    pub fn clear_core_summaries(&mut self) {
+        self.core_summaries.clear();
+    }
     /// Whether this view is currently rendering in mobile handheld layout.
     #[must_use]
     pub fn is_mobile_mode(&self) -> bool {
@@ -1224,7 +1254,8 @@ impl SetupView {
 
             let tx = back_r.x + back_r.w + 12.0 * u;
             let title_w = (title_right - tx).max(80.0 * u);
-            let title = text.fit(&setup.title(), 19.0 * u, Face::Bold, title_w);
+            let title_raw = setup.title();
+            let title = text.fit(&title_raw, 19.0 * u, Face::Bold, title_w);
             text.draw(
                 canvas,
                 (tx, safe.y + header_h * 0.5 + 6.5 * u),
@@ -2163,8 +2194,9 @@ impl SetupView {
                 act_h - 8.0 * u,
             );
             let label = spec.hotspots.get(ci).map_or("control", |h| h.label);
+            let press_raw = format!("Press {label}...");
             let pfit = text.fit(
-                &format!("Press {label}..."),
+                &press_raw,
                 12.0 * u,
                 Face::Bold,
                 (cancel_r.x - banner.x - 14.0 * u).max(40.0),
@@ -4067,12 +4099,8 @@ impl SetupView {
 
         let title_max = (dark_r.x - hdr.x - 18.0 * u).max(40.0 * u);
         if title_max >= 80.0 * u {
-            let head_lbl = text.fit(
-                &format!("{}  {}", slot.label(), active_hex),
-                13.5 * u,
-                Face::Bold,
-                title_max - 22.0 * u,
-            );
+            let head_raw = format!("{}  {}", slot.label(), active_hex);
+            let head_lbl = text.fit(&head_raw, 13.5 * u, Face::Bold, title_max - 22.0 * u);
             canvas.circle((hdr.x + 18.0 * u, hdr.y + hdr.h * 0.5), 8.0 * u, active_col);
             canvas.ring((hdr.x + 18.0 * u, hdr.y + hdr.h * 0.5), 8.0 * u, 1.2 * u, c.high);
             text.draw(
@@ -6639,6 +6667,7 @@ impl SetupView {
             mobile,
             setup,
             &mut self.art,
+            &mut self.core_summaries,
             &mut scroll_pos,
             self.follow,
             &mut self.max_scroll,
@@ -7324,7 +7353,8 @@ impl SetupView {
         let sx = foot.x + foot.w - 16.0 * u - sw;
         let mut x = foot.x + 16.0 * u;
         if let Some(said) = &setup.said {
-            let fit = text.fit(&said.to_uppercase(), 10.5 * u, Face::MonoBold, sx - x - 40.0 * u);
+            let said_up = said.to_uppercase();
+            let fit = text.fit(&said_up, 10.5 * u, Face::MonoBold, sx - x - 40.0 * u);
             canvas.fill(Rect::new(x, mid - 4.0 * u, 8.0 * u, 8.0 * u), f.accent);
             text.draw(
                 canvas,

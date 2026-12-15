@@ -803,7 +803,8 @@ pub(crate) fn draw_deck_hero_stage(
         }
     }
     let meta_sz = if mobile { 12.0 * u } else { 13.5 * u };
-    let mline = home.text.fit(&bits.join("   ·   "), meta_sz, Face::Regular, info_w);
+    let mline_raw = bits.join("   ·   ");
+    let mline = home.text.fit(&mline_raw, meta_sz, Face::Regular, info_w);
     home.text.draw(
         canvas,
         (left_x, y),
@@ -2163,8 +2164,8 @@ fn draw_deck_cover_card(
                 } else {
                     sub_bits.push(sys.label.to_owned());
                 }
-                let sfit =
-                    home.text.fit(&sub_bits.join("  ·  "), 11.0 * u, Face::Regular, vis_cap_w);
+                let sub_raw = sub_bits.join("  ·  ");
+                let sfit = home.text.fit(&sub_raw, 11.0 * u, Face::Regular, vis_cap_w);
                 home.text.draw(canvas, (cap_x, sub_y), &sfit, 11.0 * u, Face::Regular, c.dim);
             }
         }

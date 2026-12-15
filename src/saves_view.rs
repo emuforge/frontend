@@ -13,20 +13,76 @@ use crate::theme::Theme;
 
 const LIVE_OK: Rgba = Rgba::hex(0x34c759);
 
-/// Cache of decoded `.bmp` savestate slot thumbnails for `Saves` detail view.
+/// Maximum decoded `.bmp` savestate thumbnails kept resident in Settings -> Saves.
+const MAX_STATE_THUMBS: usize = 64;
+
+/// Cache of decoded `.bmp` savestate slot thumbnails and filesystem scan results for `Saves`,
+/// eliminating recursive directory walks on every render frame.
 #[derive(Default)]
 pub struct StateThumbCache {
     cache: HashMap<PathBuf, Option<Image>>,
+    cores_scan: Option<Vec<CoreSavesSummary>>,
+    core_games: HashMap<(PathBuf, String), Vec<GameSaveEntry>>,
+    game_slots: HashMap<(PathBuf, String), Vec<saves::SlotSummary>>,
+    backups: HashMap<(PathBuf, String), Vec<saves::SaveBackup>>,
+    imports: HashMap<PathBuf, Vec<saves::SaveBackup>>,
 }
 
 impl StateThumbCache {
-    /// Clears cached thumbnails (e.g. after deleting a slot).
+    /// Clears cached thumbnails and directory scans (e.g. after deleting/importing/restoring).
     pub fn clear(&mut self) {
         self.cache.clear();
+        self.cores_scan = None;
+        self.core_games.clear();
+        self.game_slots.clear();
+        self.backups.clear();
+        self.imports.clear();
+    }
+
+    fn cores(&mut self, setup: &Setup) -> &[CoreSavesSummary] {
+        self.cores_scan.get_or_insert_with(|| {
+            saves::scan_cores(&setup.facts.data, setup.facts.android, &setup.facts.game_titles)
+        })
+    }
+
+    fn games_for(
+        &mut self,
+        core_dir: &std::path::Path,
+        emulator: &str,
+        setup: &Setup,
+    ) -> &[GameSaveEntry] {
+        let key = (core_dir.to_path_buf(), emulator.to_owned());
+        self.core_games.entry(key).or_insert_with(|| {
+            saves::scan_core_games_in_dir(
+                core_dir,
+                &setup.facts.data,
+                emulator,
+                &setup.facts.game_titles,
+            )
+        })
+    }
+
+    fn slots_for(&mut self, core_dir: &std::path::Path, game_id: &str) -> &[saves::SlotSummary] {
+        let key = (core_dir.to_path_buf(), game_id.to_owned());
+        self.game_slots.entry(key).or_insert_with(|| saves::list_game_slots(core_dir, game_id))
+    }
+
+    fn backups_for(&mut self, core_dir: &std::path::Path, game_id: &str) -> &[saves::SaveBackup] {
+        let key = (core_dir.to_path_buf(), game_id.to_owned());
+        self.backups.entry(key).or_insert_with(|| saves::list_backups(core_dir, game_id))
+    }
+
+    fn imports_for(&mut self, core_dir: &std::path::Path) -> &[saves::SaveBackup] {
+        self.imports
+            .entry(core_dir.to_path_buf())
+            .or_insert_with(|| saves::list_importable(core_dir))
     }
 
     fn get(&mut self, bmp_path: &PathBuf) -> Option<&Image> {
         if !self.cache.contains_key(bmp_path) {
+            if self.cache.len() >= MAX_STATE_THUMBS {
+                self.cache.clear();
+            }
             let loaded = std::fs::read(bmp_path)
                 .ok()
                 .and_then(|bytes| forge_app::files::read_bmp(&bytes))
@@ -56,7 +112,8 @@ pub fn draw(
     match &setup.saves.page {
         SavesPage::CoreList => {
             draw_core_list(
-                canvas, text, theme, u, area, mobile, setup, scrolled, follow, max_scroll, hits,
+                canvas, text, theme, u, area, mobile, setup, thumbs, scrolled, follow, max_scroll,
+                hits,
             );
         }
         SavesPage::CoreGames { emulator, display_name, core_dir, .. } => {
@@ -71,6 +128,7 @@ pub fn draw(
                 display_name,
                 core_dir,
                 setup,
+                thumbs,
                 scrolled,
                 follow,
                 max_scroll,
@@ -111,14 +169,14 @@ fn draw_core_list(
     area: Rect,
     mobile: bool,
     setup: &Setup,
+    thumbs: &mut StateThumbCache,
     scrolled: &mut f32,
     follow: bool,
     max_scroll: &mut f32,
     hits: &mut Vec<(Rect, Hit)>,
 ) {
     let c = &theme.colours;
-    let cores: Vec<CoreSavesSummary> =
-        saves::scan_cores(&setup.facts.data, setup.facts.android, &setup.facts.game_titles);
+    let cores: Vec<CoreSavesSummary> = thumbs.cores(setup).to_vec();
     let mut y = area.y;
 
     // Top storage summary card
@@ -322,6 +380,7 @@ fn draw_core_games(
     display_name: &str,
     core_dir: &std::path::Path,
     setup: &Setup,
+    thumbs: &mut StateThumbCache,
     scrolled: &mut f32,
     follow: bool,
     max_scroll: &mut f32,
@@ -390,12 +449,7 @@ fn draw_core_games(
     );
     y += hdr_h + 12.0 * u;
 
-    let games: Vec<GameSaveEntry> = saves::scan_core_games_in_dir(
-        core_dir,
-        &setup.facts.data,
-        emulator,
-        &setup.facts.game_titles,
-    );
+    let games: Vec<GameSaveEntry> = thumbs.games_for(core_dir, emulator, setup).to_vec();
     if games.is_empty() {
         let card = Rect::new(area.x, y, area.w, 64.0 * u);
         canvas.rounded(card, 10.0 * u, c.panel);
@@ -595,7 +649,7 @@ fn draw_game_detail(
         text.draw(canvas, (tx, y + tab_h * 0.68), prompt::RB, 15.0 * u, Face::Prompts, c.dim);
     }
 
-    let slots = saves::list_game_slots(core_dir, game_id);
+    let slots = thumbs.slots_for(core_dir, game_id).to_vec();
     if tab == SavesTab::SaveStates && !slots.is_empty() {
         let cw = 136.0 * u;
         let cr = Rect::new(area.x + area.w - cw, y, cw, tab_h);
@@ -624,8 +678,8 @@ fn draw_game_detail(
     match tab {
         SavesTab::BatterySaves => {
             draw_battery_saves_tab(
-                canvas, text, theme, u, body, emulator, core_dir, game_id, setup, scrolled, follow,
-                max_scroll, hits,
+                canvas, text, theme, u, body, emulator, core_dir, game_id, setup, thumbs, scrolled,
+                follow, max_scroll, hits,
             );
         }
         SavesTab::SaveStates => {
@@ -648,21 +702,17 @@ fn draw_battery_saves_tab(
     core_dir: &std::path::Path,
     game_id: &str,
     setup: &Setup,
+    thumbs: &mut StateThumbCache,
     scrolled: &mut f32,
     follow: bool,
     max_scroll: &mut f32,
     hits: &mut Vec<(Rect, Hit)>,
 ) {
     let c = &theme.colours;
-    let games = saves::scan_core_games_in_dir(
-        core_dir,
-        &setup.facts.data,
-        emulator,
-        &setup.facts.game_titles,
-    );
-    let game_entry = games.into_iter().find(|g| g.game_id == game_id);
-    let backups = saves::list_backups(core_dir, game_id);
-    let imports = saves::list_importable(core_dir);
+    let game_entry =
+        thumbs.games_for(core_dir, emulator, setup).iter().find(|g| g.game_id == game_id).cloned();
+    let backups = thumbs.backups_for(core_dir, game_id).to_vec();
+    let imports = thumbs.imports_for(core_dir).to_vec();
 
     let active_h = 74.0 * u;
     let row_h = 52.0 * u;

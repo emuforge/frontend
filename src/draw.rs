@@ -2648,6 +2648,8 @@ pub enum Face {
 }
 
 const ATLAS_SIZE: u32 = 1024;
+/// Upper bound on cached CPU glyph bitmaps before resetting on font-size churn.
+const MAX_CPU_GLYPHS: usize = 4096;
 
 /// GPU shelf-packed `Alpha8` glyph atlas shared across all faces inside a [`Text`] instance.
 struct GlyphAtlas {
@@ -2657,6 +2659,10 @@ struct GlyphAtlas {
     cursor_y: u32,
     row_h: u32,
     uvs: HashMap<(Face, GlyphId, u32), [f32; 4]>,
+    /// Previous atlas textures rotated out mid-frame; freed on the next frame so earlier draw
+    /// commands in the current frame keep valid texture references.
+    retired: Vec<u64>,
+    last_frame_cmds: usize,
 }
 
 impl GlyphAtlas {
@@ -2668,10 +2674,16 @@ impl GlyphAtlas {
             cursor_y: 1,
             row_h: 0,
             uvs: HashMap::new(),
+            retired: Vec::new(),
+            last_frame_cmds: 0,
         }
     }
 
-    fn reset(&mut self, frame: &mut UiFrame) {
+    fn reset(&mut self, frame: &mut UiFrame, rotate_tex: bool) {
+        if rotate_tex && self.epoch == frame.epoch {
+            self.retired.push(self.tex_id);
+            self.tex_id = next_tex_id();
+        }
         self.epoch = frame.epoch;
         self.cursor_x = 1;
         self.cursor_y = 1;
@@ -2697,8 +2709,14 @@ impl GlyphAtlas {
         if gw == 0 || gh == 0 || gw + 2 > ATLAS_SIZE || gh + 2 > ATLAS_SIZE {
             return None;
         }
+        // Release retired mid-frame overflow textures once a new frame has begun.
+        if !self.retired.is_empty() && frame.commands.len() < self.last_frame_cmds {
+            frame.releases.append(&mut self.retired);
+        }
+        self.last_frame_cmds = frame.commands.len();
         if self.epoch != frame.epoch {
-            self.reset(frame);
+            self.retired.clear();
+            self.reset(frame, false);
         }
         if let Some(&uv) = self.uvs.get(&key) {
             return Some(uv);
@@ -2709,7 +2727,8 @@ impl GlyphAtlas {
             self.row_h = 0;
         }
         if self.cursor_y + gh + 1 > ATLAS_SIZE {
-            self.reset(frame);
+            // Rotate to a fresh texture ID so earlier glyph commands in this frame are not wiped.
+            self.reset(frame, !frame.commands.is_empty());
         }
         let (ax, ay) = (self.cursor_x, self.cursor_y);
         self.cursor_x += gw + 1;
@@ -2735,11 +2754,13 @@ impl Drop for GlyphAtlas {
         if self.epoch != 0 {
             queue_tex_release(self.tex_id);
         }
+        for id in self.retired.drain(..) {
+            queue_tex_release(id);
+        }
     }
 }
 
-/// Text: its fonts, and the glyphs made so far.
-pub struct Text {
+struct SharedFonts {
     regular: FontRef<'static>,
     bold: FontRef<'static>,
     mono: FontRef<'static>,
@@ -2748,6 +2769,28 @@ pub struct Text {
     serif_bold: FontRef<'static>,
     icons: FontRef<'static>,
     prompts: FontRef<'static>,
+}
+
+fn shared_fonts() -> &'static SharedFonts {
+    static FONTS: std::sync::OnceLock<SharedFonts> = std::sync::OnceLock::new();
+    FONTS.get_or_init(|| {
+        let font = |bytes| FontRef::try_from_slice(bytes).expect("the built-in font is a font");
+        SharedFonts {
+            regular: font(include_bytes!("../assets/fonts/NotoSans-Regular.ttf")),
+            bold: font(include_bytes!("../assets/fonts/NotoSans-Bold.ttf")),
+            mono: font(include_bytes!("../assets/fonts/NotoSansMono-Regular.ttf")),
+            mono_bold: font(include_bytes!("../assets/fonts/NotoSansMono-Bold.ttf")),
+            serif: font(include_bytes!("../assets/fonts/NotoSerif-Regular.ttf")),
+            serif_bold: font(include_bytes!("../assets/fonts/NotoSerif-Bold.ttf")),
+            icons: font(include_bytes!("../assets/fonts/Phosphor.ttf")),
+            prompts: font(include_bytes!("../assets/fonts/PromptFont.ttf")),
+        }
+    })
+}
+
+/// Text: its fonts, and the glyphs made so far.
+pub struct Text {
+    fonts: &'static SharedFonts,
     glyphs: HashMap<(Face, GlyphId, u32), Option<Glyph>>,
     atlas: GlyphAtlas,
 }
@@ -2761,31 +2804,19 @@ impl Default for Text {
 impl Text {
     /// Built-in fonts: Noto Sans, Noto Sans Mono, Noto Serif, Phosphor Icons, and PromptFont.
     pub fn new() -> Self {
-        let font = |bytes| FontRef::try_from_slice(bytes).expect("the built-in font is a font");
-        Self {
-            regular: font(include_bytes!("../assets/fonts/NotoSans-Regular.ttf")),
-            bold: font(include_bytes!("../assets/fonts/NotoSans-Bold.ttf")),
-            mono: font(include_bytes!("../assets/fonts/NotoSansMono-Regular.ttf")),
-            mono_bold: font(include_bytes!("../assets/fonts/NotoSansMono-Bold.ttf")),
-            serif: font(include_bytes!("../assets/fonts/NotoSerif-Regular.ttf")),
-            serif_bold: font(include_bytes!("../assets/fonts/NotoSerif-Bold.ttf")),
-            icons: font(include_bytes!("../assets/fonts/Phosphor.ttf")),
-            prompts: font(include_bytes!("../assets/fonts/PromptFont.ttf")),
-            glyphs: HashMap::new(),
-            atlas: GlyphAtlas::new(),
-        }
+        Self { fonts: shared_fonts(), glyphs: HashMap::new(), atlas: GlyphAtlas::new() }
     }
 
     fn font(&self, face: Face) -> &FontRef<'static> {
         match face {
-            Face::Regular => &self.regular,
-            Face::Bold => &self.bold,
-            Face::Mono => &self.mono,
-            Face::MonoBold => &self.mono_bold,
-            Face::Serif => &self.serif,
-            Face::SerifBold => &self.serif_bold,
-            Face::Icons => &self.icons,
-            Face::Prompts => &self.prompts,
+            Face::Regular => &self.fonts.regular,
+            Face::Bold => &self.fonts.bold,
+            Face::Mono => &self.fonts.mono,
+            Face::MonoBold => &self.fonts.mono_bold,
+            Face::Serif => &self.fonts.serif,
+            Face::SerifBold => &self.fonts.serif_bold,
+            Face::Icons => &self.fonts.icons,
+            Face::Prompts => &self.fonts.prompts,
         }
     }
 
@@ -2811,10 +2842,17 @@ impl Text {
         (font.ascent(), -font.descent())
     }
 
-    /// `text`, cut to `width` pixels with "…" when it is wider.
-    pub fn fit(&self, text: &str, size: f32, face: Face, width: f32) -> String {
+    /// `text`, cut to `width` pixels with "…" when it is wider (zero allocation when it fits).
+    pub fn fit<'a>(
+        &self,
+        text: &'a str,
+        size: f32,
+        face: Face,
+        width: f32,
+    ) -> std::borrow::Cow<'a, str> {
+        use std::borrow::Cow;
         if width <= 0.0 || text.is_empty() {
-            return String::new();
+            return Cow::Borrowed("");
         }
         let font = self.font(face).as_scaled(PxScale::from(size));
         let ell_id = font.glyph_id('…');
@@ -2830,21 +2868,21 @@ impl Text {
             total += font.h_advance(id);
             before = Some(id);
             let end = idx + c.len_utf8();
-            if total + font.kern(id, ell_id) + ell_w <= width {
+            if total + ell_w <= width && total + font.kern(id, ell_id) + ell_w <= width {
                 best_end = Some(end);
             }
         }
         if total <= width {
-            return text.to_owned();
+            return Cow::Borrowed(text);
         }
         let Some(end) = best_end else {
-            return if ell_w <= width { "…".to_owned() } else { String::new() };
+            return if ell_w <= width { Cow::Borrowed("…") } else { Cow::Borrowed("") };
         };
         let trimmed = text[..end].trim_end();
         let mut out = String::with_capacity(trimmed.len() + '…'.len_utf8());
         out.push_str(trimmed);
         out.push('…');
-        out
+        Cow::Owned(out)
     }
 
     /// Returns the rightmost slice of `text` that fits within `width` pixels so an actively edited
@@ -2874,29 +2912,80 @@ impl Text {
     }
 
     /// `text` broken into lines no wider than `width`, at most `lines` of them; the last one is
-    /// cut when there is more.
+    /// cut when there is more (linear in character count).
     pub fn wrap(&self, text: &str, size: f32, face: Face, width: f32, lines: usize) -> Vec<String> {
-        let mut all: Vec<String> = Vec::new();
+        if lines == 0 || width <= 0.0 || text.is_empty() {
+            return Vec::new();
+        }
+        let font = self.font(face).as_scaled(PxScale::from(size));
+        let space_id = font.glyph_id(' ');
+        let space_w = font.h_advance(space_id);
+
+        let measure_word = |word: &str| -> (f32, Option<GlyphId>, Option<GlyphId>) {
+            let mut w = 0.0f32;
+            let mut first = None;
+            let mut prev = None;
+            for c in word.chars() {
+                let id = font.glyph_id(c);
+                if first.is_none() {
+                    first = Some(id);
+                }
+                if let Some(p) = prev {
+                    w += font.kern(p, id);
+                }
+                w += font.h_advance(id);
+                prev = Some(id);
+            }
+            (w, first, prev)
+        };
+
+        let mut all: Vec<String> = Vec::with_capacity(lines.min(8));
         let mut line = String::new();
+        let mut line_w = 0.0f32;
+        let mut line_last: Option<GlyphId> = None;
+        let mut overflowed = false;
+
         for word in text.split_whitespace() {
-            let tried = if line.is_empty() { word.to_owned() } else { format!("{line} {word}") };
-            if line.is_empty() || self.width(&tried, size, face) <= width {
-                line = tried;
+            if all.len() + 1 == lines && overflowed {
+                line.push(' ');
+                line.push_str(word);
                 continue;
             }
-            all.push(std::mem::take(&mut line));
-            line = word.to_owned();
+            let (word_w, first_id, last_id) = measure_word(word);
+            if line.is_empty() {
+                line.push_str(word);
+                line_w = word_w;
+                line_last = last_id;
+                continue;
+            }
+            let join_w = line_last.map_or(0.0, |p| font.kern(p, space_id))
+                + space_w
+                + first_id.map_or(0.0, |n| font.kern(space_id, n))
+                + word_w;
+            if line_w + join_w <= width {
+                line.push(' ');
+                line.push_str(word);
+                line_w += join_w;
+                line_last = last_id;
+            } else if all.len() + 1 == lines {
+                // On the final allowed line, append the remaining word(s) so `fit` adds "…" cleanly.
+                line.push(' ');
+                line.push_str(word);
+                overflowed = true;
+            } else {
+                all.push(std::mem::take(&mut line));
+                line.push_str(word);
+                line_w = word_w;
+                line_last = last_id;
+            }
         }
         if !line.is_empty() {
             all.push(line);
         }
-        if all.len() > lines {
-            let rest = all[lines - 1..].join(" ");
-            all.truncate(lines - 1);
-            all.push(rest);
-        }
-        if let Some(last) = all.last_mut() {
-            *last = self.fit(last, size, face, width);
+        if let Some(last) = all.last_mut()
+            && (overflowed || line_w > width)
+        {
+            *last = self.fit(last, size, face, width).into_owned();
         }
         all
     }
@@ -2946,6 +3035,9 @@ impl Text {
             let advance = scaled.h_advance(id);
             let kern = before.map_or(0.0, |b| scaled.kern(b, id));
             pen += kern;
+            if self.glyphs.len() >= MAX_CPU_GLYPHS && !self.glyphs.contains_key(&(face, id, key)) {
+                self.glyphs.clear();
+            }
             let glyph = self.glyphs.entry((face, id, key)).or_insert_with(|| {
                 let outline = font.outline_glyph(id.with_scale(scale))?;
                 let bounds = outline.px_bounds();

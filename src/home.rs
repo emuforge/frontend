@@ -791,10 +791,7 @@ impl Home {
         self.favorites_index.clear();
         for key in &self.favorites {
             if let Some((folder, name)) = key.split_once(':') {
-                self.favorites_index
-                    .entry(folder.to_owned())
-                    .or_default()
-                    .insert(name.to_owned());
+                self.favorites_index.entry(folder.to_owned()).or_default().insert(name.to_owned());
             }
         }
         self.favorites_gen = self.favorites_gen.wrapping_add(1);
@@ -4161,7 +4158,8 @@ impl Home {
                 tx += 19.0 * u;
                 tw = (tw - 19.0 * u).max(40.0 * u);
             }
-            let title = self.text.fit(&self.display_name(&game), 15.0 * u, Face::Bold, tw);
+            let title_raw = self.display_name(&game);
+            let title = self.text.fit(&title_raw, 15.0 * u, Face::Bold, tw);
             self.text.draw(canvas, (tx, card.y + 30.0 * u), &title, 15.0 * u, Face::Bold, c.text);
             let under_x = thumb.x + thumb.w + 12.0 * u;
             let under_w = (play_r.x - under_x - 10.0 * u).max(60.0 * u);
@@ -4463,12 +4461,9 @@ impl Home {
                 ty += 21.5 * u;
             }
             let file = game.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            let file_fit = self.text.fit(
-                &format!("{file} ({})", bytes(game.size)),
-                12.5 * u,
-                Face::Regular,
-                safe.x + safe.w - pad - ix,
-            );
+            let file_raw = format!("{file} ({})", bytes(game.size));
+            let file_fit =
+                self.text.fit(&file_raw, 12.5 * u, Face::Regular, safe.x + safe.w - pad - ix);
             self.text.draw(canvas, (ix, ty + 4.0 * u), &file_fit, 12.5 * u, Face::Regular, c.dim);
 
             // Scrollable facts + full description between art row and fixed action buttons.
@@ -4601,12 +4596,8 @@ impl Home {
                 ty += 23.0 * u;
             }
             let file = game.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            let file_fit = self.text.fit(
-                &format!("{file} ({})", bytes(game.size)),
-                12.5 * u,
-                Face::Regular,
-                iw,
-            );
+            let file_raw = format!("{file} ({})", bytes(game.size));
+            let file_fit = self.text.fit(&file_raw, 12.5 * u, Face::Regular, iw);
             self.text.draw(canvas, (ix, ty + 4.0 * u), &file_fit, 12.5 * u, Face::Regular, c.dim);
 
             let sec_h = 40.0 * u;
@@ -5391,7 +5382,7 @@ impl Home {
             );
             let max_badge_w = (r.w * 0.38).max(60.0 * u);
             let badge_fit = if badge.is_empty() {
-                String::new()
+                std::borrow::Cow::Borrowed("")
             } else {
                 self.text.fit(badge, badge_fs, Face::Regular, max_badge_w)
             };
@@ -5539,12 +5530,8 @@ impl Home {
         let file = game.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         if y <= panel.y + panel.h - 76.0 * u {
             self.text.draw(canvas, (ix, y), "File", 13.5 * u, Face::Bold, c.dim);
-            let ff = self.text.fit(
-                &format!("{file} ({})", bytes(game.size)),
-                13.5 * u,
-                Face::Regular,
-                iw - 105.0 * u,
-            );
+            let file_raw = format!("{file} ({})", bytes(game.size));
+            let ff = self.text.fit(&file_raw, 13.5 * u, Face::Regular, iw - 105.0 * u);
             self.text.draw(canvas, (ix + 105.0 * u, y), &ff, 13.5 * u, Face::Regular, c.text);
         }
 
@@ -5604,8 +5591,14 @@ impl Home {
         }
         let shown = self.visible();
         let vis_gen = self.lib_cache.borrow().visible_gen;
-        let key =
-            (self.groups_gen, vis_gen, self.chosen, self.seen.0, self.seen.1, self.top.floor() as i32);
+        let key = (
+            self.groups_gen,
+            vis_gen,
+            self.chosen,
+            self.seen.0,
+            self.seen.1,
+            self.top.floor() as i32,
+        );
         if self.last_want_seen == Some(key) {
             if let Some(meta) = &mut self.meta {
                 meta.drawn();
@@ -5711,7 +5704,8 @@ impl Home {
         let box_art = meta
             .grid(game.system, &identity.id)
             .or_else(|| meta.picture(game.system, &identity.id));
-        let blur = if self.gpu_accelerated { meta.hero_blur(game.system, &identity.id) } else { None };
+        let blur =
+            if self.gpu_accelerated { meta.hero_blur(game.system, &identity.id) } else { None };
         (hero, logo, box_art, blur)
     }
 

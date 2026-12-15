@@ -383,6 +383,9 @@ pub struct InGame {
     engine: String,
     /// FORGE-01: the keyboard keys for Save State, Load State and Screenshot, from `hotkeys.txt`.
     hot_keys: [String; 3],
+    /// Cached `CoreProfileStore` for the active emulator so `rows()` / `draw()` do not re-read
+    /// TOML from disk on every redraw.
+    cached_store: std::cell::RefCell<Option<(String, core_settings::CoreProfileStore)>>,
 }
 
 impl Default for InGame {
@@ -473,6 +476,7 @@ impl InGame {
             rail: 0,
             engine: String::new(),
             hot_keys: Default::default(),
+            cached_store: std::cell::RefCell::new(None),
         }
     }
 
@@ -510,10 +514,25 @@ impl InGame {
     }
 
     fn load_store(&self, game: &dyn Control) -> core_settings::CoreProfileStore {
-        core_settings::CoreProfileStore::load(
-            &self.ctx.frontend_data,
-            game.session().emulator().name,
-        )
+        let emu = game.session().emulator().name;
+        let mut slot = self.cached_store.borrow_mut();
+        if let Some((cached_emu, store)) = slot.as_ref()
+            && cached_emu == emu
+        {
+            return store.clone();
+        }
+        let store = core_settings::CoreProfileStore::load(&self.ctx.frontend_data, emu);
+        *slot = Some((emu.to_owned(), store.clone()));
+        store
+    }
+
+    fn save_store(
+        &self,
+        emu: &str,
+        store: &core_settings::CoreProfileStore,
+    ) -> std::io::Result<()> {
+        *self.cached_store.borrow_mut() = Some((emu.to_owned(), store.clone()));
+        store.save(&self.ctx.frontend_data, emu)
     }
 
     fn ensure_touch_layout(&mut self, game: &dyn Control) {
@@ -545,7 +564,7 @@ impl InGame {
                 &self.active_game_title,
                 Some(layout.to_text()),
             );
-            if let Err(e) = store.save(&self.ctx.frontend_data, &self.active_emulator) {
+            if let Err(e) = self.save_store(&self.active_emulator, &store) {
                 self.said = format!("Could not save touch layout: {e}");
             }
             self.needs_sync_touch = true;
@@ -588,7 +607,7 @@ impl InGame {
         let title = self.clean_game_title(game);
         let mut store = self.load_store(game);
         store.set_game_controls_override(&key, &title, Some(text.clone()));
-        let _ = store.save(&self.ctx.frontend_data, emu);
+        let _ = self.save_store(emu, &store);
         game.set_controls_text(&text);
     }
 
@@ -656,7 +675,7 @@ impl InGame {
             choices[(idx + by).rem_euclid(choices.len() as isize) as usize].clone()
         };
         store.assign_game_profile(&key, &title, next.as_deref());
-        let _ = store.save(&self.ctx.frontend_data, emu);
+        let _ = self.save_store(emu, &store);
         let resolved = store.resolve_for_game(&key);
         self.apply_resolved_profile(game, &resolved);
         let label = next.as_deref().unwrap_or(core_settings::DEFAULT_PROFILE);
@@ -778,13 +797,20 @@ impl InGame {
         });
     }
 
-    fn poll_compat_lookup(&mut self) {
-        if let Some(rx) = &self.compat_rx
-            && let Ok(status) = rx.try_recv()
-        {
-            self.current_compat = Some(status);
-            self.compat_rx = None;
-            self.changed = true;
+    fn poll_compat_lookup(&mut self) -> bool {
+        let Some(rx) = &self.compat_rx else { return false };
+        match rx.try_recv() {
+            Ok(status) => {
+                self.current_compat = Some(status);
+                self.compat_rx = None;
+                self.changed = true;
+                true
+            }
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.compat_rx = None;
+                false
+            }
+            Err(mpsc::TryRecvError::Empty) => false,
         }
     }
 
@@ -1104,6 +1130,7 @@ impl InGame {
             self.refresh_saves(game);
         } else if page == Page::Controls {
             self.ensure_ctrl_editor(game);
+            self.cached_store.borrow_mut().take();
             self.ensure_touch_layout(game);
             self.mobile_ctrl_tab_pinned = false;
             if !self.live_pads.is_empty() {
@@ -1152,7 +1179,7 @@ impl InGame {
             let title = self.clean_game_title(game);
             let mut store = self.load_store(game);
             store.set_game_setting_override(&key, &title, &name, &persisted);
-            let _ = store.save(&self.ctx.frontend_data, emu);
+            let _ = self.save_store(emu, &store);
             if at_reset && !self.pending_reset.contains(&name) {
                 self.pending_reset.push(name);
             }
@@ -1434,7 +1461,7 @@ impl InGame {
                 let title = self.clean_game_title(game);
                 let mut store = self.load_store(game);
                 store.set_game_controls_override(&key, &title, None);
-                let _ = store.save(&self.ctx.frontend_data, emu);
+                let _ = self.save_store(emu, &store);
                 let resolved = store.resolve_for_game(&key);
                 let core_dir = self.core_data_dir(game);
                 let ctrl_text = core_settings::resolve_launch_controls(&resolved, Some(&core_dir));
@@ -1453,7 +1480,7 @@ impl InGame {
                 let key = self.game_id_key(game);
                 let mut store = self.load_store(game);
                 store.clear_game(&key);
-                let _ = store.save(&self.ctx.frontend_data, emu);
+                let _ = self.save_store(emu, &store);
                 let resolved = store.resolve_for_game(&key);
                 self.apply_resolved_profile(game, &resolved);
                 if self.said.is_empty() || !self.said.contains("restart") {
@@ -3099,8 +3126,9 @@ impl InGame {
                 act_h - 8.0 * u,
             );
             let label = spec.hotspots.get(ci).map_or("control", |h| h.label);
+            let press_msg = format!("Press {label}...");
             let pfit = self.text.fit(
-                &format!("Press {label}..."),
+                &press_msg,
                 12.0 * u,
                 Face::Bold,
                 (cancel_r.x - banner.x - 14.0 * u).max(40.0),
@@ -4828,6 +4856,7 @@ impl GameMenu for InGame {
         if !self.live_pads.is_empty() {
             self.mobile_ctrl_tab = MobileCtrlTab::Gamepad;
         }
+        self.cached_store.borrow_mut().take();
         self.ensure_touch_layout(game);
         let hk = forge_app::hotkeys::Hotkeys::read(&self.ctx.frontend_data);
         self.shortcuts = crate::controllers::live_shortcut_summary(&hk);
@@ -4858,7 +4887,7 @@ impl GameMenu for InGame {
     }
 
     fn changed(&self) -> bool {
-        self.changed || self.compat_rx.is_some() || self.scroll_over.is_animating()
+        self.changed || self.scroll_over.is_animating()
     }
 
     fn display_metrics(&mut self, metrics: DisplayMetrics) {
@@ -4873,6 +4902,7 @@ impl GameMenu for InGame {
         self.changed = false;
         if self.page == Page::Controls {
             self.ensure_ctrl_editor(game);
+            self.cached_store.borrow_mut().take();
             self.ensure_touch_layout(game);
         }
         let fm = FrameMetrics::compute(
@@ -4991,6 +5021,7 @@ impl GameMenu for InGame {
 
         if self.page == Page::Controls {
             self.ensure_ctrl_editor(game);
+            self.cached_store.borrow_mut().take();
             self.ensure_touch_layout(game);
             if mobile {
                 if button == Button::East {
@@ -5175,6 +5206,7 @@ impl GameMenu for InGame {
                 MenuFlow::Stay
             }
             MenuHit::TouchEnabled => {
+                self.cached_store.borrow_mut().take();
                 self.ensure_touch_layout(game);
                 if let Some(layout) = &mut self.touch_layout {
                     layout.enabled = !layout.enabled;
@@ -5188,6 +5220,7 @@ impl GameMenu for InGame {
                 MenuFlow::Stay
             }
             MenuHit::TouchMode(mode) => {
+                self.cached_store.borrow_mut().take();
                 self.ensure_touch_layout(game);
                 if let Some(layout) = &mut self.touch_layout {
                     layout.enabled = true;
@@ -5201,6 +5234,7 @@ impl GameMenu for InGame {
                 MenuFlow::Stay
             }
             MenuHit::TouchOpacity(delta) => {
+                self.cached_store.borrow_mut().take();
                 self.ensure_touch_layout(game);
                 if let Some(layout) = &mut self.touch_layout {
                     layout.opacity = (layout.opacity + delta as f32 * 0.1).clamp(0.15, 1.0);
@@ -5211,6 +5245,7 @@ impl GameMenu for InGame {
                 MenuFlow::Stay
             }
             MenuHit::TouchScale(delta) => {
+                self.cached_store.borrow_mut().take();
                 self.ensure_touch_layout(game);
                 let orient = if self.is_mobile_landscape() {
                     TouchOrientation::Landscape
@@ -5271,7 +5306,7 @@ impl GameMenu for InGame {
                 let title = self.clean_game_title(game);
                 let mut store = self.load_store(game);
                 store.set_game_touch_override(&key, &title, None);
-                let _ = store.save(&self.ctx.frontend_data, emu);
+                let _ = self.save_store(emu, &store);
                 let resolved = store.resolve_for_game(&key);
                 let layout =
                     core_settings::resolve_launch_touch(&resolved, &self.ctx.frontend_data, sys);
@@ -5526,15 +5561,18 @@ impl GameMenu for InGame {
     }
 
     fn next(&self) -> Option<Instant> {
-        self.scroll_over.next_frame()
+        let compat =
+            self.compat_rx.as_ref().map(|_| Instant::now() + std::time::Duration::from_millis(120));
+        [self.scroll_over.next_frame(), compat].into_iter().flatten().min()
     }
 
     fn tick(&mut self) -> bool {
+        let mut dirty = self.poll_compat_lookup();
         if self.scroll_over.tick(Instant::now()) {
             self.changed = true;
-            return true;
+            dirty = true;
         }
-        false
+        dirty
     }
 
     fn wants_pads(&self) -> bool {
@@ -5542,7 +5580,7 @@ impl GameMenu for InGame {
     }
 
     fn pads(&mut self, pads: &[PadSnapshot]) {
-        if self.live_pads != pads {
+        if crate::front::pads_meaningfully_changed(&self.live_pads, pads) {
             self.live_pads = pads.to_vec();
             if pads.is_empty() {
                 self.mobile_ctrl_tab_pinned = false;
@@ -5610,6 +5648,7 @@ impl GameMenu for InGame {
         };
         if self.page == Page::Controls {
             self.ensure_ctrl_editor(game);
+            self.cached_store.borrow_mut().take();
             self.ensure_touch_layout(game);
         }
         let fm = FrameMetrics::compute(
