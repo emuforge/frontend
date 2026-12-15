@@ -18,7 +18,7 @@
 //! desktop and on mobile (stacked in portrait). The other shells keep their own layouts.
 
 use std::path::PathBuf;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::Instant;
 
 use forge_app::control::{Control, Target};
@@ -230,8 +230,8 @@ pub struct Shown {
 }
 
 /// Context passed from [`crate::home::Home`] when a game launches so the pause menu knows the
-/// system index, frontend data dir, canonical game identity, and session start time.
-#[derive(Clone, Debug, Default)]
+/// system index, frontend data dir, canonical game identity, cached artwork, and session start time.
+#[derive(Clone, Default)]
 pub struct MenuContext {
     /// System index in [`crate::SYSTEMS`], if known.
     pub system_idx: Option<usize>,
@@ -249,6 +249,35 @@ pub struct MenuContext {
     pub release: Option<String>,
     /// Timestamp when the running game session started.
     pub started_at: Option<Instant>,
+    /// Cached game Hero artwork from the frontend library, if available.
+    pub hero: Option<Arc<Image>>,
+    /// Cached transparent game Logo artwork from the frontend library, if available.
+    pub logo: Option<Arc<Image>>,
+    /// Cached game Cover / Box artwork from the frontend library, if available.
+    pub cover: Option<Arc<Image>>,
+}
+
+/// Resolves the lazily rasterized emulator text wordmark (`<id>-text.svg`) for the active session.
+fn resolve_pause_wordmark(ctx: &MenuContext, about: &str) -> Option<Arc<Image>> {
+    ctx.system_idx
+        .and_then(|s| crate::SYSTEMS.get(s))
+        .and_then(|s| crate::style::emulator_wordmark_by_folder(s.folder))
+        .or_else(|| {
+            about.split_whitespace().next().and_then(crate::style::emulator_wordmark_by_folder)
+        })
+}
+
+/// Draws a transparent game logo (left-aligned, aspect-fitted) inside `rect`.
+fn draw_pause_logo(canvas: &mut Canvas<'_>, rect: Rect, logo: &Image) {
+    let shape = logo.shape().max(0.2);
+    let mut h = rect.h;
+    let mut w = h * shape;
+    if w > rect.w {
+        w = rect.w;
+        h = (w / shape).min(rect.h);
+    }
+    let place = Rect::new(rect.x, rect.y + (rect.h - h) * 0.5, w, h);
+    canvas.image(place, logo, 1.0);
 }
 
 /// Hit targets inside the in-game pause menu.
@@ -1667,9 +1696,10 @@ impl InGame {
         let is_deck = theme.style == crate::theme::UiStyle::Deck;
         let is_folio = theme.style == crate::theme::UiStyle::Folio;
         let light = crate::style::is_light(c.background);
-        let top_hud_h = if is_deck { 56.0 * u } else { 0.0 };
+        let wm = resolve_pause_wordmark(&self.ctx, &shown.about);
+        let top_hud_h = if is_deck { 60.0 * u } else { 0.0 };
         if is_deck {
-            // Floating frosted top HUD pill matching deck-mobile-ingame.png!
+            // Floating frosted top HUD pill leaving the paused game visible below.
             let hud_r = Rect::new(
                 safe.x + 10.0 * u,
                 safe.y + 8.0 * u,
@@ -1677,18 +1707,58 @@ impl InGame {
                 top_hud_h - 6.0 * u,
             );
             canvas.rounded(hud_r, 15.0 * u, Rgba(10, 14, 26, 218));
+            if let Some(hero) = self.ctx.hero.as_deref() {
+                let hw = hud_r.w * 0.58;
+                canvas.image_feathered(
+                    Rect::new(hud_r.x + hud_r.w - hw, hud_r.y, hw, hud_r.h),
+                    15.0 * u,
+                    hero,
+                    0.34,
+                    true,
+                    [0.72, 0.0, 0.0, 0.0],
+                );
+            }
             canvas.outline(hud_r, 15.0 * u, 1.0, Rgba(255, 255, 255, 36));
-            canvas.circle(
-                (hud_r.x + 18.0 * u, hud_r.y + hud_r.h * 0.5),
-                5.0 * u,
-                Rgba::hex(0xf59e0b),
-            );
-            let htx = hud_r.x + 32.0 * u;
-            let htw = (hud_r.w - 44.0 * u).max(80.0 * u);
+            let mut htx = hud_r.x + 12.0 * u;
+            if let Some(cov) = self.ctx.cover.as_deref() {
+                let ch = hud_r.h - 12.0 * u;
+                let cw = (ch * 0.78).max(26.0 * u);
+                let cr = Rect::new(htx, hud_r.y + 6.0 * u, cw, ch);
+                canvas.image_contain_rounded(cr, 5.0 * u, cov, 1.0);
+                canvas.outline(cr, 5.0 * u, 1.0, Rgba(255, 255, 255, 34));
+                htx += cw + 10.0 * u;
+            } else {
+                canvas.circle(
+                    (hud_r.x + 18.0 * u, hud_r.y + hud_r.h * 0.5),
+                    5.0 * u,
+                    Rgba::hex(0xf59e0b),
+                );
+                htx = hud_r.x + 32.0 * u;
+            }
+            let mut hud_right = hud_r.x + hud_r.w - 10.0 * u;
+            if let Some(wm_img) = wm.as_deref()
+                && hud_r.w >= 240.0 * u
+            {
+                let wm_h = 18.0 * u;
+                let max_w = (hud_r.w * 0.28).min(76.0 * u);
+                let w = (wm_h * wm_img.shape().clamp(1.2, 5.0)).min(max_w);
+                let drawn = crate::style::draw_wordmark_badge(
+                    canvas,
+                    wm_img,
+                    hud_right - w,
+                    hud_r.y + (hud_r.h - wm_h) * 0.5,
+                    wm_h,
+                    max_w,
+                );
+                if drawn > 0.0 {
+                    hud_right -= drawn + 8.0 * u;
+                }
+            }
+            let htw = (hud_right - htx).max(70.0 * u);
             let tfit = self.text.fit(&shown.game, 14.0 * u, Face::Bold, htw);
             self.text.draw(
                 canvas,
-                (htx, hud_r.y + 21.0 * u),
+                (htx, hud_r.y + 22.0 * u),
                 &tfit,
                 14.0 * u,
                 Face::Bold,
@@ -1698,7 +1768,7 @@ impl InGame {
             let sfit = self.text.fit(&sub, 11.0 * u, Face::Regular, htw);
             self.text.draw(
                 canvas,
-                (htx, hud_r.y + 39.0 * u),
+                (htx, hud_r.y + 40.0 * u),
                 &sfit,
                 11.0 * u,
                 Face::Regular,
@@ -1768,6 +1838,17 @@ impl InGame {
         let hdr = Rect::new(panel.x, panel.y, panel.w, hdr_h);
         canvas.rounded(Rect::new(hdr.x, hdr.y, hdr.w, hdr.h), panel_r, c.panel);
         canvas.fill(Rect::new(hdr.x, hdr.y + hdr.h - panel_r, hdr.w, panel_r), c.panel);
+        if let Some(hero) = self.ctx.hero.as_deref() {
+            let hw = hdr.w * 0.56;
+            canvas.image_feathered(
+                Rect::new(hdr.x + hdr.w - hw, hdr.y, hw, hdr.h),
+                0.0,
+                hero,
+                if light { 0.16 } else { 0.28 },
+                true,
+                [0.72, 0.0, 0.0, 0.0],
+            );
+        }
         canvas.fill(Rect::new(hdr.x, hdr.y + hdr.h - 1.0, hdr.w, 1.0), c.high);
 
         let resume_w = if shown.page == Page::Main { 104.0 * u } else { 42.0 * u };
@@ -1828,7 +1909,7 @@ impl InGame {
 
         let title_w = (resume_r.x - hx - 10.0 * u).max(60.0 * u);
         if shown.page == Page::Main && is_deck {
-            self.text.draw(
+            let pw = self.text.draw(
                 canvas,
                 (hx, hdr.y + 21.0 * u),
                 "PAUSED",
@@ -1836,14 +1917,54 @@ impl InGame {
                 Face::Bold,
                 c.accent,
             );
+            if let Some(wm_img) = wm.as_deref()
+                && title_w - pw >= 62.0 * u
+            {
+                let _ = crate::style::draw_wordmark_badge(
+                    canvas,
+                    wm_img,
+                    hx + pw + 8.0 * u,
+                    hdr.y + 8.0 * u,
+                    16.0 * u,
+                    (title_w - pw - 10.0 * u).min(68.0 * u),
+                );
+            }
             let tfit = self.text.fit(&shown.game, 17.0 * u, Face::Bold, title_w);
             self.text.draw(canvas, (hx, hdr.y + 44.0 * u), &tfit, 17.0 * u, Face::Bold, c.text);
         } else if shown.page == Page::Main {
+            let mut sub_x = hx;
+            if let Some(wm_img) = wm.as_deref()
+                && title_w >= 130.0 * u
+            {
+                let drawn = crate::style::draw_wordmark_badge(
+                    canvas,
+                    wm_img,
+                    sub_x,
+                    hdr.y + 33.0 * u,
+                    16.0 * u,
+                    66.0 * u,
+                );
+                if drawn > 0.0 {
+                    sub_x += drawn + 6.0 * u;
+                }
+            }
             let tfit = self.text.fit(&shown.game, 16.5 * u, Face::Bold, title_w);
             self.text.draw(canvas, (hx, hdr.y + 25.0 * u), &tfit, 16.5 * u, Face::Bold, c.text);
             let sub_col = if shown.stopped { c.danger } else { c.dim };
-            let sfit = self.text.fit(&shown.about, 11.5 * u, Face::Regular, title_w);
-            self.text.draw(canvas, (hx, hdr.y + 44.0 * u), &sfit, 11.5 * u, Face::Regular, sub_col);
+            let sfit = self.text.fit(
+                &shown.about,
+                11.5 * u,
+                Face::Regular,
+                (hx + title_w - sub_x).max(40.0 * u),
+            );
+            self.text.draw(
+                canvas,
+                (sub_x, hdr.y + 45.0 * u),
+                &sfit,
+                11.5 * u,
+                Face::Regular,
+                sub_col,
+            );
         } else {
             let tfit = self.text.fit(shown.page.title(), 17.5 * u, Face::Bold, title_w);
             self.text.draw(
@@ -1920,12 +2041,24 @@ impl InGame {
             side,
         );
 
-        // Sidebar header: Game Title + Emulator + Full-width Resume button.
+        // Sidebar header: Emulator wordmark + Game Title + Emulator + Full-width Resume button.
         let mut sy = side.y + pad;
         let sx = side.x + pad;
         let sw = side.w - pad * 2.0;
 
-        if theme.style == crate::theme::UiStyle::Deck {
+        if let Some(wm_img) = resolve_pause_wordmark(&self.ctx, &shown.about) {
+            let drawn = crate::style::draw_wordmark_badge(
+                canvas,
+                &wm_img,
+                sx,
+                sy,
+                18.0 * u,
+                sw.min(82.0 * u),
+            );
+            if drawn > 0.0 {
+                sy += 22.0 * u;
+            }
+        } else if theme.style == crate::theme::UiStyle::Deck {
             self.text.draw(canvas, (sx, sy + 9.5 * u), "PAUSED", 9.0 * u, Face::Bold, c.accent);
             sy += 12.0 * u;
         } else if theme.style == crate::theme::UiStyle::Folio {
@@ -3868,6 +4001,18 @@ impl InGame {
         let u = lay.u;
         let r = lay.rail;
         canvas.fill(r, p.surface);
+        let wm = resolve_pause_wordmark(&self.ctx, &shown.about);
+        if let Some(hero) = self.ctx.hero.as_deref() {
+            let hero_h = if lay.stacked { 56.0 * u } else { 104.0 * u };
+            canvas.image_feathered(
+                Rect::new(r.x + 1.0, r.y + 3.0 * u, (r.w - 2.0).max(1.0), hero_h.min(r.h * 0.45)),
+                0.0,
+                hero,
+                if p.light { 0.16 } else { 0.28 },
+                true,
+                [0.0, 0.0, 0.0, 0.82],
+            );
+        }
         canvas.outline(r, 0.0, 1.0, p.border_hi);
         canvas.fill(Rect::new(r.x, r.y, r.w, 3.0 * u), p.accent);
         let ip = if lay.mobile { 10.0 * u } else { 12.0 * u };
@@ -3875,7 +4020,7 @@ impl InGame {
         let w = r.w - 2.0 * ip;
         let mut y = r.y + 3.0 * u + ip;
 
-        // Header: status badge, the game, and the core and region.
+        // Header: status badge, emulator wordmark, cover/logo/title, and core + region.
         let (badge, badge_col) = if shown.stopped {
             ("EMULATION STOPPED", p.danger)
         } else {
@@ -3892,20 +4037,86 @@ impl InGame {
             badge_col,
         );
         if lay.stacked {
-            let sx = x + 12.0 * u + bw + 12.0 * u;
-            let sfit = self.text.fit(&fc.sub, 10.0 * u, Face::Mono, (x + w - sx).max(0.0));
-            let sw = self.text.width(&sfit, 10.0 * u, Face::Mono);
-            self.text.draw(canvas, (x + w - sw, y + 9.5 * u), &sfit, 10.0 * u, Face::Mono, sub_col);
+            let mut right_edge = x + w;
+            if let Some(wm_img) = wm.as_deref()
+                && w >= 220.0 * u
+            {
+                let wm_h = 18.0 * u;
+                let max_w = 72.0 * u;
+                let est_w = (wm_h * wm_img.shape().clamp(1.2, 5.0)).min(max_w);
+                let drawn = crate::style::draw_wordmark_badge(
+                    canvas,
+                    wm_img,
+                    right_edge - est_w,
+                    y - 2.0 * u,
+                    wm_h,
+                    max_w,
+                );
+                if drawn > 0.0 {
+                    right_edge -= drawn + 8.0 * u;
+                }
+            }
+            let sx = x + 12.0 * u + bw + 10.0 * u;
+            if right_edge > sx + 30.0 * u {
+                let sfit = self.text.fit(&fc.sub, 10.0 * u, Face::Mono, right_edge - sx);
+                let sw = self.text.width(&sfit, 10.0 * u, Face::Mono);
+                self.text.draw(
+                    canvas,
+                    (right_edge - sw, y + 9.5 * u),
+                    &sfit,
+                    10.0 * u,
+                    Face::Mono,
+                    sub_col,
+                );
+            }
             let tfit = self.text.fit(&shown.game, 15.0 * u, Face::Bold, w);
-            self.text.draw(canvas, (x, y + 29.0 * u), &tfit, 15.0 * u, Face::Bold, p.ink);
-            y += 40.0 * u;
+            self.text.draw(canvas, (x, y + 31.0 * u), &tfit, 15.0 * u, Face::Bold, p.ink);
+            y += 42.0 * u;
         } else {
-            let tfit = self.text.fit(&shown.game, 16.0 * u, Face::Bold, w);
-            self.text.draw(canvas, (x, y + 31.0 * u), &tfit, 16.0 * u, Face::Bold, p.ink);
-            let sfit = self.text.fit(&fc.sub, 10.0 * u, Face::Mono, w);
-            self.text.draw(canvas, (x, y + 46.0 * u), &sfit, 10.0 * u, Face::Mono, sub_col);
-            canvas.fill(Rect::new(x, y + 56.0 * u, w, 1.0), p.border);
-            y += 64.0 * u;
+            y += 16.0 * u;
+            if let Some(wm_img) = wm.as_deref() {
+                let drawn = crate::style::draw_wordmark_badge(
+                    canvas,
+                    wm_img,
+                    x,
+                    y,
+                    20.0 * u,
+                    w.min(92.0 * u),
+                );
+                if drawn > 0.0 {
+                    y += 26.0 * u;
+                }
+            }
+            let mut tx = x;
+            let mut tw = w;
+            let cov_h = 46.0 * u;
+            if let Some(cov) = self.ctx.cover.as_deref()
+                && w >= 180.0 * u
+            {
+                let cw = 35.0 * u;
+                let cr = Rect::new(x, y, cw, cov_h);
+                canvas.fill(cr, p.bg);
+                canvas.image_contain(cr, cov, 1.0);
+                canvas.outline(cr, 0.0, 1.0, p.border_hi);
+                tx += cw + 10.0 * u;
+                tw = (w - cw - 10.0 * u).max(60.0 * u);
+            }
+            if let Some(logo) = self.ctx.logo.as_deref() {
+                draw_pause_logo(canvas, Rect::new(tx, y, tw, 26.0 * u), logo);
+                let sfit = self.text.fit(&fc.sub, 10.0 * u, Face::Mono, tw);
+                self.text.draw(canvas, (tx, y + 40.0 * u), &sfit, 10.0 * u, Face::Mono, sub_col);
+                let block_h = if self.ctx.cover.is_some() { cov_h } else { 44.0 * u };
+                canvas.fill(Rect::new(x, y + block_h + 8.0 * u, w, 1.0), p.border);
+                y += block_h + 16.0 * u;
+            } else {
+                let tfit = self.text.fit(&shown.game, 15.5 * u, Face::Bold, tw);
+                self.text.draw(canvas, (tx, y + 18.0 * u), &tfit, 15.5 * u, Face::Bold, p.ink);
+                let sfit = self.text.fit(&fc.sub, 10.0 * u, Face::Mono, tw);
+                self.text.draw(canvas, (tx, y + 34.0 * u), &sfit, 10.0 * u, Face::Mono, sub_col);
+                let block_h = if self.ctx.cover.is_some() { cov_h } else { 40.0 * u };
+                canvas.fill(Rect::new(x, y + block_h + 8.0 * u, w, 1.0), p.border);
+                y += block_h + 16.0 * u;
+            }
         }
 
         let n = fc.rail.len();
@@ -4874,6 +5085,7 @@ impl InGame {
             &theme,
             &mut self.text,
             &shown,
+            &self.ctx,
             &self.pictures,
             self.ctrl_editor.as_ref(),
             &mut self.ctrl_art,
@@ -5691,6 +5903,7 @@ impl GameMenu for InGame {
                     &theme,
                     &mut self.text,
                     &shown,
+                    &self.ctx,
                     &self.pictures,
                     self.ctrl_editor.as_ref(),
                     &mut self.ctrl_art,
@@ -5833,7 +6046,8 @@ pub fn draw(
 ) -> Vec<(Rect, usize)> {
     let mut hits = Vec::new();
     let mut art = ControllerArt::default();
-    draw_full(canvas, theme, text, shown, pictures, None, &mut art, &[], &mut hits);
+    let ctx = MenuContext::default();
+    draw_full(canvas, theme, text, shown, &ctx, pictures, None, &mut art, &[], &mut hits);
     hits.into_iter()
         .filter_map(|(r, h)| match h {
             MenuHit::Item(i) => Some((r, i)),
@@ -5848,6 +6062,7 @@ fn draw_full(
     theme: &Theme,
     text: &mut Text,
     shown: &Shown,
+    ctx: &MenuContext,
     pictures: &[Option<Image>],
     ctrl_editor: Option<&ControllerEditor>,
     ctrl_art: &mut ControllerArt,
@@ -5894,21 +6109,68 @@ fn draw_full(
         _ => Rect::new((size.0 - width) / 2.0, gap, width, size.1 - 2.0 * gap),
     };
 
-    // DECK floating top-left frosted HUD pill showing paused game & status over gameplay!
+    let wm = resolve_pause_wordmark(ctx, &shown.about);
+
+    // DECK floating top-left frosted HUD pill showing paused game, cover, emulator wordmark & hero!
     if is_deck_blade && panel.x > 260.0 * u {
-        let hud_w = (panel.x - gap * 2.5).min(360.0 * u);
-        let hud_r = Rect::new(gap * 1.2, gap * 1.1, hud_w, 52.0 * u);
-        canvas.rounded(hud_r, 15.0 * u, Rgba(10, 14, 26, 212));
+        let hud_w = (panel.x - gap * 2.5).min(410.0 * u);
+        let hud_h = if ctx.cover.is_some() || wm.is_some() { 64.0 * u } else { 52.0 * u };
+        let hud_r = Rect::new(gap * 1.2, gap * 1.1, hud_w, hud_h);
+        canvas.rounded(hud_r, 15.0 * u, Rgba(10, 14, 26, 218));
+        if let Some(hero) = ctx.hero.as_deref() {
+            let hw = hud_r.w * 0.62;
+            canvas.image_feathered(
+                Rect::new(hud_r.x + hud_r.w - hw, hud_r.y, hw, hud_r.h),
+                15.0 * u,
+                hero,
+                0.36,
+                true,
+                [0.72, 0.0, 0.0, 0.0],
+            );
+        }
         canvas.outline(hud_r, 15.0 * u, 1.0, Rgba(255, 255, 255, 36));
-        canvas.circle((hud_r.x + 18.0 * u, hud_r.y + hud_r.h * 0.5), 5.0 * u, Rgba::hex(0xf59e0b));
-        let htx = hud_r.x + 32.0 * u;
-        let htw = (hud_r.w - 42.0 * u).max(80.0 * u);
-        let tfit = text.fit(&shown.game, 14.0 * u, Face::Bold, htw);
+        let mut htx = hud_r.x + 12.0 * u;
+        if let Some(cov) = ctx.cover.as_deref() {
+            let ch = hud_r.h - 12.0 * u;
+            let cw = (ch * 0.76).max(30.0 * u);
+            let cr = Rect::new(htx, hud_r.y + 6.0 * u, cw, ch);
+            canvas.image_contain_rounded(cr, 6.0 * u, cov, 1.0);
+            canvas.outline(cr, 6.0 * u, 1.0, Rgba(255, 255, 255, 38));
+            htx += cw + 10.0 * u;
+        } else {
+            canvas.circle(
+                (hud_r.x + 18.0 * u, hud_r.y + hud_r.h * 0.5),
+                5.0 * u,
+                Rgba::hex(0xf59e0b),
+            );
+            htx = hud_r.x + 32.0 * u;
+        }
+        let mut hud_right = hud_r.x + hud_r.w - 12.0 * u;
+        if let Some(wm_img) = wm.as_deref()
+            && hud_r.w >= 260.0 * u
+        {
+            let wm_h = 20.0 * u;
+            let max_w = (hud_r.w * 0.28).min(86.0 * u);
+            let est_w = (wm_h * wm_img.shape().clamp(1.2, 5.0)).min(max_w);
+            let drawn = crate::style::draw_wordmark_badge(
+                canvas,
+                wm_img,
+                hud_right - est_w,
+                hud_r.y + (hud_r.h - wm_h) * 0.5,
+                wm_h,
+                max_w,
+            );
+            if drawn > 0.0 {
+                hud_right -= drawn + 10.0 * u;
+            }
+        }
+        let htw = (hud_right - htx).max(80.0 * u);
+        let tfit = text.fit(&shown.game, 14.5 * u, Face::Bold, htw);
         text.draw(
             canvas,
-            (htx, hud_r.y + 22.0 * u),
+            (htx, hud_r.y + hud_r.h * 0.42),
             &tfit,
-            14.0 * u,
+            14.5 * u,
             Face::Bold,
             Rgba::hex(0xf8fafc),
         );
@@ -5916,7 +6178,7 @@ fn draw_full(
         let sfit = text.fit(&sub, 11.0 * u, Face::Regular, htw);
         text.draw(
             canvas,
-            (htx, hud_r.y + 40.0 * u),
+            (htx, hud_r.y + hud_r.h * 0.76),
             &sfit,
             11.0 * u,
             Face::Regular,
@@ -5989,6 +6251,21 @@ fn draw_full(
         shown.page.title(),
         panel,
     );
+    // Subtle edge-feathered Hero header wash inside the pause card when Main page is shown.
+    if shown.page == Page::Main
+        && let Some(hero) = ctx.hero.as_deref()
+    {
+        let hdr_rad = if is_folio { 16.0 * u } else { theme.sizes.panel_radius * u };
+        let hero_h = (118.0 * u).min(panel.h * 0.34);
+        canvas.image_feathered(
+            Rect::new(panel.x + 1.0, panel.y + 1.0, (panel.w - 2.0).max(1.0), hero_h),
+            hdr_rad,
+            hero,
+            if light { 0.18 } else { 0.34 },
+            true,
+            [0.0, 0.0, 0.0, 0.84],
+        );
+    }
     if theme.style == crate::theme::UiStyle::Forge01 {
         canvas.clip(panel);
         canvas.dot_grid(panel, (16.0 * u).max(12.0), Rgba(255, 255, 255, 14));
@@ -6005,62 +6282,145 @@ fn draw_full(
     }
     let inner = panel.inset(gap);
 
-    // Header: optional Back pill + Page Title + Game Name
+    // Header: optional Back pill + Page Title + Emulator Wordmark + Game Cover/Logo/Title
     let mut hx = inner.x;
     let y_title = inner.y + t.title.size * u;
     let mut y;
     if is_deck_blade && shown.page == Page::Main {
-        text.draw(canvas, (inner.x, inner.y + 13.0 * u), "PAUSED", 10.5 * u, Face::Bold, c.accent);
-        let gfit = text.fit(&shown.game, 20.0 * u, Face::Bold, inner.w);
-        text.draw(canvas, (inner.x, inner.y + 38.0 * u), &gfit, 20.0 * u, Face::Bold, c.text);
-        canvas.hairline_h(inner.x, inner.y + 50.0 * u, inner.w, c.high);
-        y = inner.y + 62.0 * u;
+        text.draw(canvas, (inner.x, inner.y + 14.0 * u), "PAUSED", 10.5 * u, Face::Bold, c.accent);
+        if let Some(wm_img) = wm.as_deref() {
+            let wm_h = 20.0 * u;
+            let max_w = (inner.w * 0.42).min(96.0 * u);
+            let est_w = (wm_h * wm_img.shape().clamp(1.2, 5.0)).min(max_w);
+            let _ = crate::style::draw_wordmark_badge(
+                canvas,
+                wm_img,
+                inner.x + inner.w - est_w,
+                inner.y - 1.0 * u,
+                wm_h,
+                max_w,
+            );
+        }
+        if let Some(logo) = ctx.logo.as_deref() {
+            draw_pause_logo(
+                canvas,
+                Rect::new(inner.x, inner.y + 24.0 * u, inner.w * 0.85, 36.0 * u),
+                logo,
+            );
+            canvas.hairline_h(inner.x, inner.y + 66.0 * u, inner.w, c.high);
+            y = inner.y + 78.0 * u;
+        } else {
+            let gfit = text.fit(&shown.game, 20.0 * u, Face::Bold, inner.w);
+            text.draw(canvas, (inner.x, inner.y + 44.0 * u), &gfit, 20.0 * u, Face::Bold, c.text);
+            canvas.hairline_h(inner.x, inner.y + 56.0 * u, inner.w, c.high);
+            y = inner.y + 68.0 * u;
+        }
     } else if is_folio && shown.page == Page::Main {
         text.draw(
             canvas,
-            (inner.x, inner.y + 12.0 * u),
+            (inner.x, inner.y + 13.0 * u),
             "PAUSED",
             10.0 * u,
             Face::MonoBold,
             c.accent,
         );
-        let gfit = text.fit(&shown.game, 23.0 * u, Face::SerifBold, inner.w);
-        text.draw(canvas, (inner.x, inner.y + 39.0 * u), &gfit, 23.0 * u, Face::SerifBold, c.text);
+        if let Some(wm_img) = wm.as_deref() {
+            let wm_h = 22.0 * u;
+            let max_w = (inner.w * 0.34).min(104.0 * u);
+            let est_w = (wm_h * wm_img.shape().clamp(1.2, 5.0)).min(max_w);
+            let _ = crate::style::draw_wordmark_badge(
+                canvas,
+                wm_img,
+                inner.x + inner.w - est_w,
+                inner.y - 1.0 * u,
+                wm_h,
+                max_w,
+            );
+        }
+        let body_y = inner.y + 24.0 * u;
+        let mut tx = inner.x;
+        let mut tw = inner.w;
+        let cov_h = 58.0 * u;
+        if let Some(cov) = ctx.cover.as_deref() {
+            let cw = 44.0 * u;
+            let cr = Rect::new(inner.x, body_y, cw, cov_h);
+            canvas.image_contain_rounded(cr, 6.0 * u, cov, 1.0);
+            canvas.outline(cr, 6.0 * u, 1.0, c.high.alpha(180));
+            tx += cw + 14.0 * u;
+            tw = (inner.w - cw - 14.0 * u).max(120.0 * u);
+        }
+        if let Some(logo) = ctx.logo.as_deref() {
+            draw_pause_logo(canvas, Rect::new(tx, body_y, tw.min(280.0 * u), 36.0 * u), logo);
+        } else {
+            let gfit = text.fit(&shown.game, 23.0 * u, Face::SerifBold, tw);
+            text.draw(canvas, (tx, body_y + 24.0 * u), &gfit, 23.0 * u, Face::SerifBold, c.text);
+        }
         let about_colour = if shown.stopped { c.danger } else { c.dim };
-        let about = text.fit(&shown.about, 11.5 * u, Face::Mono, inner.w);
+        let about = text.fit(&shown.about, 11.5 * u, Face::Mono, tw);
         text.draw(
             canvas,
-            (inner.x, inner.y + 57.0 * u),
+            (tx, body_y + if ctx.logo.is_some() { 51.0 * u } else { 44.0 * u }),
             &about,
             11.5 * u,
             Face::Mono,
             about_colour,
         );
-        canvas.hairline_h(inner.x, inner.y + 68.0 * u, inner.w, c.high.alpha(160));
-        y = inner.y + 78.0 * u;
+        let div_y = body_y + if ctx.cover.is_some() { cov_h + 10.0 * u } else { 56.0 * u };
+        canvas.hairline_h(inner.x, div_y, inner.w, c.high.alpha(160));
+        y = div_y + 10.0 * u;
     } else if is_kart && shown.page == Page::Main {
         text.draw(
             canvas,
-            (inner.x, inner.y + 12.0 * u),
+            (inner.x, inner.y + 13.0 * u),
             "SERVICE MENU // PAUSED",
             10.0 * u,
             Face::MonoBold,
             crate::style::kart_gold_ink(c.background),
         );
-        let gfit = text.fit(&shown.game, 21.0 * u, Face::Bold, inner.w);
-        text.draw(canvas, (inner.x, inner.y + 38.0 * u), &gfit, 21.0 * u, Face::Bold, c.text);
+        if let Some(wm_img) = wm.as_deref() {
+            let wm_h = 20.0 * u;
+            let max_w = (inner.w * 0.36).min(96.0 * u);
+            let est_w = (wm_h * wm_img.shape().clamp(1.2, 5.0)).min(max_w);
+            let _ = crate::style::draw_wordmark_badge(
+                canvas,
+                wm_img,
+                inner.x + inner.w - est_w,
+                inner.y - 1.0 * u,
+                wm_h,
+                max_w,
+            );
+        }
+        let body_y = inner.y + 24.0 * u;
+        let mut tx = inner.x;
+        let mut tw = inner.w;
+        let cov_h = 56.0 * u;
+        if let Some(cov) = ctx.cover.as_deref() {
+            let cw = 42.0 * u;
+            let cr = Rect::new(inner.x, body_y, cw, cov_h);
+            canvas.image_contain_rounded(cr, 5.0 * u, cov, 1.0);
+            canvas.outline(cr, 5.0 * u, 1.4 * u, crate::style::kart_gold(c.background));
+            tx += cw + 12.0 * u;
+            tw = (inner.w - cw - 12.0 * u).max(120.0 * u);
+        }
+        if let Some(logo) = ctx.logo.as_deref() {
+            draw_pause_logo(canvas, Rect::new(tx, body_y, tw.min(260.0 * u), 34.0 * u), logo);
+        } else {
+            let gfit = text.fit(&shown.game, 20.5 * u, Face::Bold, tw);
+            text.draw(canvas, (tx, body_y + 22.0 * u), &gfit, 20.5 * u, Face::Bold, c.text);
+        }
         let about_colour = if shown.stopped { c.danger } else { c.dim };
-        let about = text.fit(&shown.about, 11.0 * u, Face::Mono, inner.w);
+        let about = text.fit(&shown.about, 11.0 * u, Face::Mono, tw);
         text.draw(
             canvas,
-            (inner.x, inner.y + 56.0 * u),
+            (tx, body_y + if ctx.logo.is_some() { 49.0 * u } else { 42.0 * u }),
             &about,
             11.0 * u,
             Face::Mono,
             about_colour,
         );
-        canvas.hairline_h(inner.x, inner.y + 68.0 * u, inner.w, c.high);
-        y = inner.y + 78.0 * u;
+        let div_y = body_y + if ctx.cover.is_some() { cov_h + 10.0 * u } else { 54.0 * u };
+        canvas.hairline_h(inner.x, div_y, inner.w, c.high);
+        y = div_y + 10.0 * u;
     } else {
         if shown.page != Page::Main {
             let back_w = 72.0 * u;
@@ -6083,9 +6443,28 @@ fn draw_full(
         let page_face = if is_folio { Face::SerifBold } else { t.title.face };
         text.draw(canvas, (hx, y_title), shown.page.title(), t.title.size * u, page_face, c.text);
 
-        let game = text.fit(&shown.game, t.heading.size * u, t.heading.face, inner.w * 0.45);
+        let mut right_edge = inner.x + inner.w;
+        if let Some(wm_img) = wm.as_deref()
+            && inner.w >= 460.0 * u
+        {
+            let wm_h = 20.0 * u;
+            let max_w = 88.0 * u;
+            let est_w = (wm_h * wm_img.shape().clamp(1.2, 5.0)).min(max_w);
+            let drawn = crate::style::draw_wordmark_badge(
+                canvas,
+                wm_img,
+                right_edge - est_w,
+                inner.y + 6.0 * u,
+                wm_h,
+                max_w,
+            );
+            if drawn > 0.0 {
+                right_edge -= drawn + 10.0 * u;
+            }
+        }
+        let game = text.fit(&shown.game, t.heading.size * u, t.heading.face, inner.w * 0.38);
         let game_w = text.width(&game, t.heading.size * u, t.heading.face);
-        let at = (inner.x + inner.w - game_w, y_title);
+        let at = (right_edge - game_w, y_title);
         text.draw(canvas, at, &game, t.heading.size * u, t.heading.face, c.dim);
 
         y = y_title + t.detail.size * u + gap * 0.55;
@@ -6747,6 +7126,93 @@ mod tests {
                 let mut canvas = Canvas::new(&mut pixels, size);
                 let hits = draw(&mut canvas, &theme, &mut text, shown, &[]);
                 assert!(!hits.is_empty(), "KART pause menu should produce hits (dark={dark})");
+            }
+        }
+    }
+
+    #[test]
+    fn all_four_pause_menus_render_with_wordmarks_and_game_artwork() {
+        let hero = Arc::new(Image::new(vec![160u8; 64 * 32 * 4], (64, 32)));
+        let logo = Arc::new(Image::new(vec![240u8; 48 * 16 * 4], (48, 16)));
+        let cover = Arc::new(Image::new(vec![120u8; 32 * 44 * 4], (32, 44)));
+        let nes = crate::SYSTEMS.iter().position(|s| s.folder == "nes");
+        let ctx = MenuContext {
+            system_idx: nes,
+            hero: Some(hero),
+            logo: Some(logo),
+            cover: Some(cover),
+            ..MenuContext::default()
+        };
+        let main = Shown {
+            page: Page::Main,
+            game: "Metroid".into(),
+            about: "nesemu 0.4".into(),
+            stopped: false,
+            rows: vec![
+                Row::new("Resume", Does::Resume),
+                Row::new("Save States", Does::Open(Page::SaveStates)),
+                Row::new("Controls", Does::Open(Page::Controls)),
+                Row::new("Quit", Does::Ask(Ask::Quit)),
+            ],
+            slots: Vec::new(),
+            chosen: 0,
+            asking: None,
+            said: String::new(),
+            hint: "A  Select".into(),
+            see_through: false,
+            pending_reset: Vec::new(),
+            shortcuts: Vec::new(),
+        };
+        let size = (1280, 720);
+        let mut pixels = vec![0u8; (size.0 * size.1 * 4) as usize];
+        let mut text = Text::new();
+        let mut art = ControllerArt::default();
+        for style in crate::theme::UiStyle::ALL {
+            let spec = crate::theme::ThemeSpec { style, ..Default::default() };
+            for dark in [true, false] {
+                let theme = spec.resolve(Some(dark), None);
+                if style == crate::theme::UiStyle::Forge01 {
+                    let mut menu = InGame::new();
+                    menu.set_theme(theme);
+                    menu.set_context(ctx.clone());
+                    let fc = ForgeCtx {
+                        rail: vec![
+                            RailItem::Resume,
+                            RailItem::Page(Page::SaveStates),
+                            RailItem::Page(Page::Main),
+                            RailItem::Quit,
+                        ],
+                        sub: "NESEMU 0.4".into(),
+                        ..ForgeCtx::default()
+                    };
+                    let fm = FrameMetrics::compute(
+                        (size.0 as f32, size.1 as f32),
+                        DisplayMetrics::default(),
+                        false,
+                    );
+                    let mut canvas = Canvas::new(&mut pixels, size);
+                    menu.draw_forge01(&mut canvas, &theme, fm, &main, &fc);
+                    assert!(!menu.hits.is_empty());
+                } else {
+                    let mut hits = Vec::new();
+                    let mut canvas = Canvas::new(&mut pixels, size);
+                    draw_full(
+                        &mut canvas,
+                        &theme,
+                        &mut text,
+                        &main,
+                        &ctx,
+                        &[],
+                        None,
+                        &mut art,
+                        &[],
+                        &mut hits,
+                    );
+                    assert!(
+                        !hits.is_empty(),
+                        "pause menu {style:?} (dark={dark}) should produce hits"
+                    );
+                }
             }
         }
     }

@@ -2859,7 +2859,8 @@ impl Home {
     fn play_version(&mut self, version: Option<usize>) -> Flow {
         let Some(group) = self.chosen_group() else { return Flow::Stay };
         let at = version.and_then(|v| group.versions.get(v).copied()).unwrap_or(group.chosen());
-        let game = self.entry(at);
+        let entry_snapshot = self.entry(at).clone();
+        let game = &entry_snapshot;
         let play = Play { system: game.system, path: game.path.clone(), name: game.name() };
         let known_title = game.title;
         let fallback_tags = game.tags();
@@ -2952,6 +2953,7 @@ impl Home {
             &self.frontend_data,
             sys_folder,
         );
+        let (art_hero, art_logo, art_cover, _) = self.artwork_of(&entry_snapshot);
         self.in_game.set_context(crate::game_menu::MenuContext {
             system_idx: Some(play.system),
             frontend_data: self.frontend_data.clone(),
@@ -2961,6 +2963,9 @@ impl Home {
             game_name,
             release,
             started_at: Some(std::time::Instant::now()),
+            hero: art_hero,
+            logo: art_logo,
+            cover: art_cover,
         });
         self.game = Some(
             Game::new(core, args)
