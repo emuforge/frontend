@@ -94,6 +94,9 @@ def main():
     docs_systems = ROOT / "docs" / "systems.md"
     if docs_systems.exists():
         ok &= sync_file(docs_systems, render_table(entries, link_site=True), check)
+    readme = ROOT / "README.md"
+    if readme.exists():
+        ok &= sync_file(readme, render_table(entries, link_site=False), check)
     if not ok:
         raise SystemExit(1)
     print(f"Synced {len(entries)} catalog systems from src/cores.rs.")
