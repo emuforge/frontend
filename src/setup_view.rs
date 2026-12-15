@@ -1005,7 +1005,12 @@ impl SetupView {
         // portrait and landscape so all 8 categories stay inside safe-area insets with zero cutoff.
         let f01 = theme.style == UiStyle::Forge01;
         let is_folio_main = theme.style == UiStyle::Folio && matches!(setup.page, Page::Main);
-        if !fm.portrait && matches!(setup.page, Page::Main) && !is_deck_main && !f01 && !is_folio_main {
+        if !fm.portrait
+            && matches!(setup.page, Page::Main)
+            && !is_deck_main
+            && !f01
+            && !is_folio_main
+        {
             let side_w = 172.0 * u;
             let side_right = safe.x + side_w;
             canvas.fill(Rect::new(0.0, 0.0, side_right, size.1), c.panel);
@@ -1521,7 +1526,8 @@ impl SetupView {
                         if is_active { c.on_accent } else { c.dim },
                     );
                     let lbl_x = ibox.x + ibox.w + 7.0 * u;
-                    let lbl_room = (clip_right - lbl_x - 4.0 * u).min(pill.x + pill.w - lbl_x - 4.0 * u);
+                    let lbl_room =
+                        (clip_right - lbl_x - 4.0 * u).min(pill.x + pill.w - lbl_x - 4.0 * u);
                     if lbl_x >= clip.x && lbl_room >= 14.0 * u {
                         let lfit = text.fit(cat.label(), 13.0 * u, Face::Bold, lbl_room);
                         text.draw(
@@ -1548,7 +1554,8 @@ impl SetupView {
                         fg,
                     );
                     let lbl_x = pill.x + 31.0 * u;
-                    let lbl_room = (clip_right - lbl_x - 4.0 * u).min(pill.x + pill.w - lbl_x - 4.0 * u);
+                    let lbl_room =
+                        (clip_right - lbl_x - 4.0 * u).min(pill.x + pill.w - lbl_x - 4.0 * u);
                     if lbl_x >= clip.x && lbl_room >= 14.0 * u {
                         let lfit = text.fit(cat.label(), 13.5 * u, Face::Bold, lbl_room);
                         text.draw(canvas, (lbl_x, baseline), &lfit, 13.5 * u, Face::Bold, fg);
@@ -1929,12 +1936,10 @@ impl SetupView {
         if cy + 20.0 * u + bh <= mid_limit {
             let sel_txt = match setup.touch_selected.as_deref() {
                 Some("screen") => {
-                    let pct = (setup
-                        .touch_layout
-                        .screen(setup.touch_orient)
-                        .map_or(1.0, |s| s.scale)
-                        * 100.0)
-                        .round() as i32;
+                    let pct =
+                        (setup.touch_layout.screen(setup.touch_orient).map_or(1.0, |s| s.scale)
+                            * 100.0)
+                            .round() as i32;
                     format!("Screen ({pct}%)")
                 }
                 Some("bezel") => "Bezel deck".to_owned(),
@@ -3725,10 +3730,7 @@ impl SetupView {
             let y0 = amb_r.y.max(clip_top);
             let y1 = (amb_r.y + amb_r.h).min(clip_bot);
             if y1 - y0 >= if mobile { 36.0 * u } else { 1.0 } {
-                self.hits.push((
-                    Rect::new(amb_r.x, y0, amb_r.w, y1 - y0),
-                    Hit::ToggleAmbientHero,
-                ));
+                self.hits.push((Rect::new(amb_r.x, y0, amb_r.w, y1 - y0), Hit::ToggleAmbientHero));
             }
         }
 
@@ -5116,12 +5118,7 @@ impl SetupView {
                     let ch = settings.channel_for(emu_id);
                     let bw = 84.0 * u;
                     let bh = 38.0 * u;
-                    let br = Rect::new(
-                        r.x + r.w - bw - 10.0 * u,
-                        r.y + (r.h - bh) * 0.5,
-                        bw,
-                        bh,
-                    );
+                    let br = Rect::new(r.x + r.w - bw - 10.0 * u, r.y + (r.h - bh) * 0.5, bw, bh);
                     canvas.rounded(br, 9.0 * u, c.raised);
                     text.draw_centred(
                         canvas,
@@ -5292,12 +5289,7 @@ impl SetupView {
         if sidebar_focus {
             canvas.outline(area, side_r, 1.5 * u, c.accent.alpha(140));
         } else if is_deck || is_folio {
-            canvas.outline(
-                area,
-                side_r,
-                1.0,
-                if light { c.high } else { Rgba(255, 255, 255, 24) },
-            );
+            canvas.outline(area, side_r, 1.0, if light { c.high } else { Rgba(255, 255, 255, 24) });
         }
         let pad = 10.0 * u;
         let row_h = if is_deck { 48.0 * u } else { 44.0 * u };
@@ -5350,7 +5342,12 @@ impl SetupView {
                     let rr = if is_folio { 8.0 * u } else { 10.0 * u };
                     canvas.rounded(r, rr, if sidebar_focus { c.high } else { c.raised });
                     canvas.rounded(
-                        Rect::new(r.x, r.y + 8.0 * u, if is_folio { 3.0 * u } else { 4.0 * u }, r.h - 16.0 * u),
+                        Rect::new(
+                            r.x,
+                            r.y + 8.0 * u,
+                            if is_folio { 3.0 * u } else { 4.0 * u },
+                            r.h - 16.0 * u,
+                        ),
                         2.0 * u,
                         c.accent,
                     );
@@ -6387,7 +6384,9 @@ impl SetupView {
             let h = height(row);
             let vis_top = y.max(area.y);
             let vis_bot = (y + h).min(area.y + area.h);
-            if vis_bot - vis_top < (h * 0.78).max(if row.kind == Kind::Heading { 18.0 * u } else { touch_min }) {
+            if vis_bot - vis_top
+                < (h * 0.78).max(if row.kind == Kind::Heading { 18.0 * u } else { touch_min })
+            {
                 continue;
             }
             let rect = Rect::new(area.x, y, area.w, h);
@@ -6468,8 +6467,7 @@ impl SetupView {
                     let bw = 36.0 * u;
                     let bh = (rect.h - 10.0 * u).max(36.0 * u);
                     let dn = Rect::new(rx - bw, rect.y + (rect.h - bh) * 0.5, bw, bh);
-                    let up =
-                        Rect::new(dn.x - bw - 6.0 * u, rect.y + (rect.h - bh) * 0.5, bw, bh);
+                    let up = Rect::new(dn.x - bw - 6.0 * u, rect.y + (rect.h - bh) * 0.5, bw, bh);
                     canvas.rounded(up, 6.0 * u, c.raised);
                     canvas.rounded(dn, 6.0 * u, c.raised);
                     text.draw_centred(
@@ -6508,7 +6506,12 @@ impl SetupView {
             }
             if vis_bot > vis_top {
                 self.hits.push((
-                    Rect::new(rect.x, vis_top, (row_hit_right - rect.x).max(24.0 * u), vis_bot - vis_top),
+                    Rect::new(
+                        rect.x,
+                        vis_top,
+                        (row_hit_right - rect.x).max(24.0 * u),
+                        vis_bot - vis_top,
+                    ),
                     Hit::Row(at, Part::Row),
                 ));
             }
@@ -6861,7 +6864,11 @@ fn f01_chip(
 
 /// Face of an uppercase section heading inside a Settings module (mono in FORGE-01 and FOLIO).
 pub(crate) fn section_face(theme: &Theme) -> Face {
-    if matches!(theme.style, UiStyle::Forge01 | UiStyle::Folio) { Face::MonoBold } else { Face::Bold }
+    if matches!(theme.style, UiStyle::Forge01 | UiStyle::Folio) {
+        Face::MonoBold
+    } else {
+        Face::Bold
+    }
 }
 
 /// Colour of an uppercase section heading inside a Settings module (phosphor cyan in FORGE-01).
@@ -7539,6 +7546,7 @@ impl SetupView {
 
 impl SetupView {
     /// FORGE-01 mobile header: square back key, deck title and mono telemetry.
+    #[allow(clippy::too_many_arguments)]
     fn draw_f01_mobile_header(
         &mut self,
         canvas: &mut Canvas<'_>,
@@ -7625,6 +7633,7 @@ impl SetupView {
     }
 
     /// FORGE-01 mobile module rail: horizontally swipeable `01 Library` .. `08 About` keys.
+    #[allow(clippy::too_many_arguments)]
     fn draw_f01_mobile_rail(
         &mut self,
         canvas: &mut Canvas<'_>,

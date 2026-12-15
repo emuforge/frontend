@@ -244,12 +244,8 @@ pub fn draw_focus_ring(
         UiStyle::Folio => {
             // Double-ring 10-foot editorial focus indicator (inner ground separator + outer brass ring).
             canvas.outline(rect, radius, (2.0 * u).max(1.5), theme.colours.background);
-            let outer = Rect::new(
-                rect.x - 2.0 * u,
-                rect.y - 2.0 * u,
-                rect.w + 4.0 * u,
-                rect.h + 4.0 * u,
-            );
+            let outer =
+                Rect::new(rect.x - 2.0 * u, rect.y - 2.0 * u, rect.w + 4.0 * u, rect.h + 4.0 * u);
             canvas.outline(outer, radius + 2.0 * u, (2.0 * u).max(1.5), accent);
         }
         UiStyle::Forge01 => {
@@ -553,13 +549,7 @@ pub fn draw_no_art_card(
 
                 // Bold left-aligned hero display title.
                 let tsz = (if big { 26.0 } else { 16.5 }) * u;
-                let lines = text.wrap(
-                    title,
-                    tsz,
-                    Face::Bold,
-                    text_room,
-                    if big { 3 } else { 4 },
-                );
+                let lines = text.wrap(title, tsz, Face::Bold, text_room, if big { 3 } else { 4 });
                 let lh = tsz * 1.16;
                 let mut ty = card.y + 52.0 * u + tsz * 0.72;
                 let ink = Rgba::hex(0xffffff);
@@ -693,10 +683,7 @@ pub fn draw_no_art_card(
             let body_r = Rect::new(card.x, card.y + band_h, card.w, (card.h - band_h).max(0.0));
             canvas.rounded_grad_v(body_r, cr, sleeve_top, sleeve_bot);
             // Flatten top corners of the body right underneath the colored folio band.
-            canvas.fill(
-                Rect::new(card.x, card.y + band_h, card.w, cr.min(body_r.h)),
-                sleeve_top,
-            );
+            canvas.fill(Rect::new(card.x, card.y + band_h, card.w, cr.min(body_r.h)), sleeve_top);
             canvas.push_clip(card);
             let clip = canvas.clip_rect();
             let vis_right = (clip.x + clip.w).min(card.x + card.w);
@@ -731,21 +718,26 @@ pub fn draw_no_art_card(
                 if hdr_y - hsz >= clip.y && rule_y <= vis_bottom {
                     let yr_s = year.map(|y| y.to_string()).unwrap_or_default();
                     let yw = if yr_s.is_empty() { 0.0 } else { text.width(&yr_s, hsz, Face::Mono) };
-                    let code_room = if yr_s.is_empty() {
-                        iw
-                    } else {
-                        (iw - yw - 8.0 * u).max(16.0 * u)
-                    };
+                    let code_room =
+                        if yr_s.is_empty() { iw } else { (iw - yw - 8.0 * u).max(16.0 * u) };
                     let cfit = text.fit(sys_code, hsz, Face::MonoBold, code_room);
                     text.draw(canvas, (ix, hdr_y), &cfit, hsz, Face::MonoBold, sleeve_dim);
                     if !yr_s.is_empty() && ix + iw - yw > ix + 18.0 * u {
-                        text.draw(canvas, (ix + iw - yw, hdr_y), &yr_s, hsz, Face::Mono, sleeve_dim);
+                        text.draw(
+                            canvas,
+                            (ix + iw - yw, hdr_y),
+                            &yr_s,
+                            hsz,
+                            Face::Mono,
+                            sleeve_dim,
+                        );
                     }
                     canvas.hairline_h(ix, rule_y, iw, sleeve_rule);
                 }
 
                 // Footer zone reserved at the bottom (hairline + system label + framed crest).
-                let foot_h = if ih >= 110.0 * u { (if big { 34.0 } else { 28.0 }) * u } else { 0.0 };
+                let foot_h =
+                    if ih >= 110.0 * u { (if big { 34.0 } else { 28.0 }) * u } else { 0.0 };
                 let foot_top = card.y + card.h - pad - foot_h;
 
                 // Oversized left-aligned editorial serif title.

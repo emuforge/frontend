@@ -461,6 +461,7 @@ pub(crate) fn draw_art_or_no_art(
 /// Draws an inline museum/archival compatibility seal pill at `(x, cy)` (vertically centered)
 /// with WCAG-AA contrast in both dark and light modes, returning its painted width (`0.0` if
 /// `max_w` is too narrow).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_compat_seal(
     canvas: &mut Canvas<'_>,
     text: &mut Text,

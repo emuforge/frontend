@@ -157,6 +157,7 @@ pub(crate) fn vf_corners(canvas: &mut Canvas<'_>, r: Rect, color: Rgba, u: f32) 
 }
 
 /// A keyboard-style key cap chip (`[A]`, `[START]`, `[Y / CTRL+K]`); returns its width.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn kbd_chip(
     canvas: &mut Canvas<'_>,
     text: &mut Text,
@@ -198,6 +199,7 @@ pub(crate) enum Chip {
 }
 
 /// A small mono tag chip; returns its width.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn tag_chip(
     canvas: &mut Canvas<'_>,
     text: &mut Text,
@@ -230,6 +232,7 @@ fn chip_w(text: &Text, label: &str, u: f32) -> f32 {
 }
 
 /// The iconic 5-segment LED compatibility meter, optionally with its stage label; returns width.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn led_meter(
     canvas: &mut Canvas<'_>,
     text: &mut Text,
@@ -298,6 +301,7 @@ fn stage_word(st: Stage) -> &'static str {
 }
 
 /// A header-style machined button (`hdr-btn`).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn hdr_btn(
     canvas: &mut Canvas<'_>,
     text: &mut Text,
@@ -397,6 +401,7 @@ pub(crate) fn btn_tac(
 }
 
 /// A filter chip button (`chip-btn`).
+#[allow(clippy::too_many_arguments)]
 fn chip_btn(
     canvas: &mut Canvas<'_>,
     text: &mut Text,
@@ -822,7 +827,7 @@ fn telemetry(home: &Home) -> (String, String) {
     let systems = home.tabs().iter().filter(|t| matches!(t, TabKind::System(_))).count();
     let scraped = (0..n).filter(|&g| home.group_scraped(g)).count();
     let playable = (0..n).filter(|&g| home.group_stage(g) == Some(Stage::Playable)).count();
-    let pct = if n == 0 { 0 } else { playable * 100 / n };
+    let pct = (playable * 100).checked_div(n).unwrap_or(0);
     (
         format!("{n} ROMS \u{b7} {systems} SYSTEMS \u{b7} "),
         format!("{scraped}/{n} SCRAPED \u{b7} {pct}% PLAYABLE"),
@@ -1684,7 +1689,7 @@ fn draw_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, p: &Pal, u: f32
     }
 
     // Action deck.
-    let ah = if compact_head { 40.0 * u } else { 40.0 * u };
+    let ah = 40.0 * u;
     let g = 5.0 * u;
     let two_rows = docked && bay.w < 520.0 * u;
     let mut slots: Vec<(Rect, usize)> = Vec::with_capacity(5);
@@ -2025,12 +2030,8 @@ fn draw_hero_stage(
     vf_corners(canvas, card, p.accent, u);
 
     // Top bar: hardware bus, region, and CRC identity readout.
-    let ident = format!(
-        "{} \u{b7} {} \u{b7} CRC {}",
-        console_bus_code(d.sys().folder),
-        d.region,
-        d.crc
-    );
+    let ident =
+        format!("{} \u{b7} {} \u{b7} CRC {}", console_bus_code(d.sys().folder), d.region, d.crc);
     let ps = if phone { 9.0 * u } else { 10.0 * u };
     let pw = home.text.width(&ident, ps, Face::MonoBold) + 16.0 * u;
     let pill = Rect::new(
@@ -2041,7 +2042,14 @@ fn draw_hero_stage(
     );
     boxed(canvas, pill, scrim.alpha(200), p.accent2);
     let identf = home.text.fit(&ident, ps, Face::MonoBold, pill.w - 12.0 * u);
-    home.text.draw(canvas, (pill.x + 8.0 * u, mid(pill, ps)), &identf, ps, Face::MonoBold, p.accent2);
+    home.text.draw(
+        canvas,
+        (pill.x + 8.0 * u, mid(pill, ps)),
+        &identf,
+        ps,
+        Face::MonoBold,
+        p.accent2,
+    );
 
     // Content grid: left story column and right telemetry box (desktop only).
     let pad = if phone { 12.0 * u } else { 24.0 * u };

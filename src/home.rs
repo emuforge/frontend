@@ -1115,7 +1115,9 @@ impl Home {
         let nav = self.folio_nav;
         Some(match hit {
             Hit::ToggleSidebar => nav.rail_has_toggle && f == FocusZone::Sidebar(0),
-            Hit::Tab(i) => nav.has_rail && i < nav.rail_tabs && f == FocusZone::Sidebar(nav.rail_tab_slot(i)),
+            Hit::Tab(i) => {
+                nav.has_rail && i < nav.rail_tabs && f == FocusZone::Sidebar(nav.rail_tab_slot(i))
+            }
             Hit::Search => {
                 (nav.has_rail && f == FocusZone::Sidebar(nav.rail_search_slot()))
                     || (!nav.has_rail && f == FocusZone::TopBar(1))
@@ -1198,7 +1200,8 @@ impl Home {
                             self.focus = FocusZone::Games;
                             self.wants_settings = true;
                         } else {
-                            let tab_idx = cur.saturating_sub(if nav.rail_has_toggle { 1 } else { 0 });
+                            let tab_idx =
+                                cur.saturating_sub(if nav.rail_has_toggle { 1 } else { 0 });
                             if tab_idx < nav.rail_tabs {
                                 self.change_tab(tab_idx);
                             }
@@ -1359,7 +1362,7 @@ impl Home {
                 } else {
                     // Multi-column gallery grid (Showcase desktop/mobile).
                     match button {
-                        Button::Left if self.chosen % cols == 0 && nav.has_rail => {
+                        Button::Left if self.chosen.is_multiple_of(cols) && nav.has_rail => {
                             self.focus = FocusZone::Sidebar(active_rail_slot);
                         }
                         Button::Left => self.move_by(-1),
@@ -2259,7 +2262,9 @@ impl Home {
     pub(crate) fn is_horizontal_games_strip(&self) -> bool {
         match self.theme.style {
             crate::theme::UiStyle::Folio => self.layout == Layout::Tiles,
-            crate::theme::UiStyle::Deck => matches!(self.layout, Layout::Showcase | Layout::Compact),
+            crate::theme::UiStyle::Deck => {
+                matches!(self.layout, Layout::Showcase | Layout::Compact)
+            }
             crate::theme::UiStyle::Kart | crate::theme::UiStyle::Forge01 => {
                 self.layout == Layout::Showcase
             }
@@ -4234,7 +4239,8 @@ impl Home {
         let lw = self.text.width(&scope_label, 13.5 * u, Face::Bold);
         let pill_w = box_s + lw + 24.0 * u;
         let pill_h = (bar.h - 8.0 * u).max(38.0 * u).min(bar.h);
-        let pill = Rect::new(count_x - pill_w - 14.0 * u, bar.y + (bar.h - pill_h) * 0.5, pill_w, pill_h);
+        let pill =
+            Rect::new(count_x - pill_w - 14.0 * u, bar.y + (bar.h - pill_h) * 0.5, pill_w, pill_h);
         let show_pill = pill.x > x + 16.0 * u;
         let search_hit = if show_pill {
             Rect::new(bar.x, bar.y, (pill.x - bar.x - 4.0 * u).max(40.0 * u), bar.h)
@@ -4766,13 +4772,13 @@ impl Home {
             return;
         }
 
-        let show_quota = self.provider == ProviderChoice::RegVault
-            && crate::shells::has_active_scrape(self);
+        let show_quota =
+            self.provider == ProviderChoice::RegVault && crate::shells::has_active_scrape(self);
         let quota_h = if show_quota { 34.0 * u } else { 0.0 };
         let header_and_pad = 72.0 * u + quota_h + 16.0 * u;
         let max_panel_h = (area.h - 24.0 * u).max(180.0 * u);
-        let row_h = ((max_panel_h - header_and_pad) / items.len().max(1) as f32)
-            .clamp(32.0 * u, 44.0 * u);
+        let row_h =
+            ((max_panel_h - header_and_pad) / items.len().max(1) as f32).clamp(32.0 * u, 44.0 * u);
         let w = (area.w * 0.48).clamp(420.0 * u, 540.0 * u).min(area.w - 28.0 * u);
         let h = (header_and_pad + items.len() as f32 * row_h).min(max_panel_h);
         let panel = Rect::new(area.x + (area.w - w) / 2.0, area.y + (area.h - h) / 2.0, w, h);
@@ -4828,8 +4834,14 @@ impl Home {
             }
             let by = r.y + r.h * 0.5 + item_fs * 0.34;
             let ic_col = if i == chosen { c.accent } else { c.dim };
-            let iw =
-                self.text.draw(canvas, (r.x + 16.0 * u, by), icon, item_fs + 0.5 * u, Face::Icons, ic_col);
+            let iw = self.text.draw(
+                canvas,
+                (r.x + 16.0 * u, by),
+                icon,
+                item_fs + 0.5 * u,
+                Face::Icons,
+                ic_col,
+            );
             let max_badge_w = (r.w * 0.38).max(60.0 * u);
             let badge_fit = if badge.is_empty() {
                 String::new()
@@ -4841,7 +4853,10 @@ impl Home {
             } else {
                 self.text.width(&badge_fit, badge_fs, Face::Regular)
             };
-            let label_max = (r.w - (16.0 * u + iw + 12.0 * u) - if bw > 0.0 { bw + 26.0 * u } else { 14.0 * u }).max(48.0 * u);
+            let label_max = (r.w
+                - (16.0 * u + iw + 12.0 * u)
+                - if bw > 0.0 { bw + 26.0 * u } else { 14.0 * u })
+            .max(48.0 * u);
             let lfit = self.text.fit(
                 label,
                 item_fs,

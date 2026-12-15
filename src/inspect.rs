@@ -1370,18 +1370,16 @@ mod tests {
         // L1/R1 switch system capsules.
         let tab0 = snap["ok"]["state"]["extra"]["active_tab"].as_str().unwrap().to_owned();
         let _ = host.handle(&json!({ "cmd": "pad_press", "button": "r1" }));
-        let tab1 =
-            host.handle(&json!({ "cmd": "snapshot" }))["ok"]["state"]["extra"]["active_tab"]
-                .as_str()
-                .unwrap()
-                .to_owned();
+        let tab1 = host.handle(&json!({ "cmd": "snapshot" }))["ok"]["state"]["extra"]["active_tab"]
+            .as_str()
+            .unwrap()
+            .to_owned();
         assert_ne!(tab0, tab1);
         let _ = host.handle(&json!({ "cmd": "pad_press", "button": "l1" }));
-        let tab2 =
-            host.handle(&json!({ "cmd": "snapshot" }))["ok"]["state"]["extra"]["active_tab"]
-                .as_str()
-                .unwrap()
-                .to_owned();
+        let tab2 = host.handle(&json!({ "cmd": "snapshot" }))["ok"]["state"]["extra"]["active_tab"]
+            .as_str()
+            .unwrap()
+            .to_owned();
         assert_eq!(tab0, tab2);
 
         // Select opens game_info, Start opens start_menu, North opens Search + OSK.
@@ -1641,7 +1639,10 @@ mod tests {
                 .iter()
                 .filter_map(|t| t["text"].as_str())
                 .collect();
-            assert!(menu_texts.contains(&"Hero"), "Start Menu Switch View must show 'Hero': {menu_texts:?}");
+            assert!(
+                menu_texts.contains(&"Hero"),
+                "Start Menu Switch View must show 'Hero': {menu_texts:?}"
+            );
             assert!(
                 !menu_texts.iter().any(|s| s.to_ascii_lowercase().contains("reg-vault")),
                 "Start Menu must not show idle REG-Vault quota: {menu_texts:?}"

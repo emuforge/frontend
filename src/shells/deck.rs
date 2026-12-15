@@ -606,7 +606,8 @@ pub(crate) fn draw_deck_hero_stage(
         if mode == HeroMode::Banner { inner.x + inner.w } else { stage.x + stage.w - pad_x };
     let total_w = (right_edge - left_x).max(160.0 * u);
 
-    let show_stats = !mobile && mode != HeroMode::Compact && total_w >= 720.0 * u && stage.h >= 150.0 * u;
+    let show_stats =
+        !mobile && mode != HeroMode::Compact && total_w >= 720.0 * u && stage.h >= 150.0 * u;
     let compact_side_cta = !mobile && stage.h < 145.0 * u;
     let stats_w = (308.0 * u).min(total_w * 0.32);
     let info_w = if show_stats {
@@ -763,7 +764,15 @@ pub(crate) fn draw_deck_hero_stage(
             bar_h * 0.5,
             c.accent,
         );
-        y = bar_y + bar_h + (if compact_side_cta { 11.0 * u } else if mobile { 13.0 * u } else { 18.0 * u });
+        y = bar_y
+            + bar_h
+            + (if compact_side_cta {
+                11.0 * u
+            } else if mobile {
+                13.0 * u
+            } else {
+                18.0 * u
+            });
     }
 
     // 3. Metadata line (`1994 · Nintendo · Action-Adventure · 1 Player`)
@@ -863,7 +872,14 @@ pub(crate) fn draw_deck_hero_stage(
         }
         canvas.rounded(play_r, cta_h * 0.5, c.accent);
         if home.focus == FocusZone::Details(0) {
-            crate::style::draw_focus_ring(canvas, play_r, cta_h * 0.5, Rgba::hex(0xffffff), &theme, u);
+            crate::style::draw_focus_ring(
+                canvas,
+                play_r,
+                cta_h * 0.5,
+                Rgba::hex(0xffffff),
+                &theme,
+                u,
+            );
         }
         let pw_txt = home.text.width(play_lbl, 14.0 * u, Face::Bold);
         let pstart = play_r.x + (play_r.w - (16.0 * u + pw_txt)) * 0.5;
@@ -1016,12 +1032,7 @@ pub(crate) fn draw_deck_hero_stage(
             if fav_foc {
                 crate::style::draw_focus_ring(canvas, fr, cta_h * 0.5, c.accent, &theme, u);
             } else {
-                canvas.outline(
-                    fr,
-                    cta_h * 0.5,
-                    1.2,
-                    if is_fav { fav_col } else { glass_border },
-                );
+                canvas.outline(fr, cta_h * 0.5, 1.2, if is_fav { fav_col } else { glass_border });
             }
             home.text.draw(
                 canvas,
@@ -1646,12 +1657,7 @@ pub(crate) fn draw_deck_grid_inner(
     home.top = home.top.clamp(0.0, max_top);
     let vis_top = if gpu { home.anim.scroll.value().clamp(0.0, max_top) } else { home.top };
 
-    canvas.push_clip(Rect::new(
-        (area.x - 8.0 * u).max(0.0),
-        area.y,
-        area.w + 16.0 * u,
-        area.h,
-    ));
+    canvas.push_clip(Rect::new((area.x - 8.0 * u).max(0.0), area.y, area.w + 16.0 * u, area.h));
     let first = vis_top.floor() as usize;
     let offset =
         (vis_top - first as f32) * step_y + if mobile { home.games_over.offset } else { 0.0 };
@@ -2672,7 +2678,12 @@ fn draw_deck_mobile_body(
             );
             home.mobile_carousel_rect = strip;
             home.scroll_step_px = 148.0 * u;
-            canvas.push_region(UiRegionKind::Library, "deck_mobile_carousel", "Cover Carousel", strip);
+            canvas.push_region(
+                UiRegionKind::Library,
+                "deck_mobile_carousel",
+                "Cover Carousel",
+                strip,
+            );
             draw_deck_portrait_carousel(home, canvas, strip, &shown, true, u);
         }
         Layout::Compact => {
@@ -2702,7 +2713,12 @@ fn draw_deck_mobile_body(
             );
             home.mobile_carousel_rect = strip;
             home.scroll_step_px = 148.0 * u;
-            canvas.push_region(UiRegionKind::Library, "deck_mobile_hero_shelf", "Cover Shelf", strip);
+            canvas.push_region(
+                UiRegionKind::Library,
+                "deck_mobile_hero_shelf",
+                "Cover Shelf",
+                strip,
+            );
             draw_deck_portrait_carousel(home, canvas, strip, &shown, true, u);
         }
         Layout::Tiles => {
