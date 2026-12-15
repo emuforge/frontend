@@ -19,16 +19,17 @@
 use crate::SYSTEMS;
 use crate::anim::{fade_alpha, scale_rect};
 use crate::draw::{Canvas, Face, Rect, Rgba};
-use crate::home::{FocusZone, Hit, Home, Layout, TabKind, ago, short_system_code};
+use crate::home::{DeckNav, FocusZone, Hit, Home, Layout, TabKind, ago, short_system_code};
 use crate::icons::ui;
 
 use crate::meta::Meta;
 use crate::meta_ui::{self, ArtHit, EditHit, QuotaBarHit, ResearchHit};
 use crate::mobile::FrameMetrics;
+use forge_app::ui_inspect::UiRegionKind;
 
 use super::{
-    draw_csd_if_windowed, draw_empty_or_no_match, draw_search_results, draw_top_strips_after,
-    reserve_top_strips, tab_info,
+    draw_contained_cover, draw_csd_if_windowed, draw_empty_or_no_match, draw_search_results,
+    draw_top_strips_after, push_clipped_hit, reserve_top_strips, tab_info,
 };
 
 /// How the DECK Hero Stage is presented for the active view.
@@ -58,6 +59,7 @@ pub fn draw(home: &mut Home, canvas: &mut Canvas<'_>, u: f32) -> Rect {
     let size = canvas.size();
     let top_h = 66.0 * u;
     let bottom_pad = 58.0 * u;
+    home.deck_nav = DeckNav::default();
 
     let mut content = Rect::new(0.0, top_h, size.0, (size.1 - top_h - bottom_pad).max(140.0 * u));
     let strips = reserve_top_strips(home, &mut content, u);
@@ -79,7 +81,9 @@ pub fn draw(home: &mut Home, canvas: &mut Canvas<'_>, u: f32) -> Rect {
     draw_top_strips_after(home, canvas, strips, u);
 
     // 1. Floating translucent pill header bar drawn ON TOP of the full-bleed Hero stage!
-    draw_floating_topbar(home, canvas, Rect::new(0.0, 0.0, size.0, top_h), u);
+    let top_bar = Rect::new(0.0, 0.0, size.0, top_h);
+    canvas.push_region(UiRegionKind::TopBar, "deck_top_bar", "DECK Top Bar", top_bar);
+    draw_floating_topbar(home, canvas, top_bar, u);
 
     // 2. Floating centered clickable glass bottom prompt capsule!
     draw_floating_prompt_capsule(home, canvas, size, u);
@@ -105,11 +109,16 @@ fn draw_floating_topbar(home: &mut Home, canvas: &mut Canvas<'_>, bar: Rect, u: 
     // Left clickable Brand pill (`[icon] emuforge`) -> opens DECK Quick Menu drawer!
     let brand_w = 140.0 * u;
     let brand_r = Rect::new(pad_x, py, brand_w, pill_h);
+    let brand_foc = home.focus == FocusZone::TopBar(5);
     if canvas.is_gpu() {
         canvas.shadow(brand_r, pill_h * 0.5, 8.0 * u, 3.0 * u, Rgba(0, 0, 0, 50));
     }
-    canvas.rounded(brand_r, pill_h * 0.5, glass);
-    canvas.outline(brand_r, pill_h * 0.5, 1.0, border);
+    canvas.rounded(brand_r, pill_h * 0.5, if brand_foc { c.accent.alpha(42) } else { glass });
+    if brand_foc {
+        crate::style::draw_focus_ring(canvas, brand_r, pill_h * 0.5, c.accent, &theme, u);
+    } else {
+        canvas.outline(brand_r, pill_h * 0.5, 1.0, border);
+    }
     let mut bx = brand_r.x + 8.0 * u;
     if let Some(ic) = &home.logos.icon {
         let isz = 26.0 * u;
@@ -186,17 +195,23 @@ fn draw_floating_topbar(home: &mut Home, canvas: &mut Canvas<'_>, bar: Rect, u: 
     draw_circle_pill(home, canvas, &mut right, ui::GEAR, Hit::Settings, false, 2);
 
     // Quick `★ Hero View` pill (visible on spacious desktop widths >= 1020u)
-    if bar.w >= 1020.0 * u {
+    home.deck_nav.hero_view_btn = bar.w >= 1020.0 * u;
+    if home.deck_nav.hero_view_btn {
         let hero_on = home.layout == Layout::Compact;
+        let hero_foc = home.focus == FocusZone::TopBar(4);
         let h_lbl = "Hero View";
         let hw = home.text.width(h_lbl, 13.0 * u, Face::Bold) + 40.0 * u;
         let hr = Rect::new(right - hw, py, hw, pill_h);
-        if hero_on && canvas.is_gpu() {
+        if (hero_on || hero_foc) && canvas.is_gpu() {
             canvas.shadow(hr, pill_h * 0.5, 8.0 * u, 2.0 * u, c.accent.alpha(75));
         }
-        canvas.rounded(hr, pill_h * 0.5, if hero_on { c.accent } else { glass });
-        canvas.outline(hr, pill_h * 0.5, 1.0, if hero_on { c.accent } else { border });
-        let hfg = if hero_on { c.on_accent } else { c.text };
+        canvas.rounded(hr, pill_h * 0.5, if hero_on || hero_foc { c.accent } else { glass });
+        if hero_foc {
+            crate::style::draw_focus_ring(canvas, hr, pill_h * 0.5, c.text, &theme, u);
+        } else {
+            canvas.outline(hr, pill_h * 0.5, 1.0, if hero_on { c.accent } else { border });
+        }
+        let hfg = if hero_on || hero_foc { c.on_accent } else { c.text };
         home.text.draw(canvas, (hr.x + 12.0 * u, baseline), ui::STAR, 14.0 * u, Face::Icons, hfg);
         home.text.draw(canvas, (hr.x + 30.0 * u, baseline), h_lbl, 13.0 * u, Face::Bold, hfg);
         home.hits.push((hr, Hit::HeroViewToggle));
@@ -238,6 +253,7 @@ fn draw_floating_topbar(home: &mut Home, canvas: &mut Canvas<'_>, bar: Rect, u: 
     let rail_x = brand_r.x + brand_r.w + 14.0 * u;
     let rail_w = (right - rail_x - 8.0 * u).max(160.0 * u);
     let rail = Rect::new(rail_x, py, rail_w, pill_h);
+    canvas.push_region(UiRegionKind::TabStrip, "deck_tabs", "System Capsules", rail);
     if canvas.is_gpu() {
         canvas.shadow(rail, pill_h * 0.5, 10.0 * u, 3.0 * u, Rgba(0, 0, 0, 55));
     }
@@ -298,7 +314,7 @@ pub(crate) fn draw_system_pills_inside(
         let has_glyph_icon = is_fav || is_all || img.is_some();
         let show_txt = active || (!compact_mobile && tabs.len() <= 6);
         let w = if !show_txt && has_glyph_icon {
-            icon_sz + 18.0 * u
+            if compact_mobile { (icon_sz + 24.0 * u).max(38.0 * u) } else { icon_sz + 18.0 * u }
         } else {
             let short = if is_fav {
                 "Favs".to_owned()
@@ -493,11 +509,8 @@ pub(crate) fn draw_system_pills_inside(
                 );
             }
         }
-        let x0 = r.x.max(inner.x);
-        let x1 = (r.x + r.w).min(inner.x + inner.w);
-        if x1 > x0 {
-            home.hits.push((Rect::new(x0, r.y, x1 - x0, r.h), Hit::Tab(at)));
-        }
+        let min_hit = if compact_mobile { 36.0 * u } else { 1.0 };
+        push_clipped_hit(&mut home.hits, r, inner, min_hit, Hit::Tab(at));
     }
     canvas.unclip();
 }
@@ -513,6 +526,7 @@ pub(crate) fn draw_deck_hero_stage(
     u: f32,
 ) {
     let Some(group) = home.chosen_group().cloned() else { return };
+    canvas.push_region(UiRegionKind::Details, "deck_hero", "Hero Stage", stage);
     let theme = home.theme;
     let c = theme.colours;
     let light = crate::style::is_light(c.background);
@@ -575,7 +589,7 @@ pub(crate) fn draw_deck_hero_stage(
                 stage.x + pad_x,
                 stage.y + 4.0 * u,
                 (stage.w - pad_x * 2.0).max(160.0 * u),
-                (stage.h - 10.0 * u).max(140.0 * u),
+                (stage.h - 10.0 * u).max(88.0 * u),
             );
             let rad = if mobile { 18.0 * u } else { 22.0 * u };
             if gpu {
@@ -599,7 +613,7 @@ pub(crate) fn draw_deck_hero_stage(
             canvas.rounded_grad_h(card_r, rad, Rgba(8, 12, 24, 218), Rgba(8, 12, 24, 44));
             canvas.rounded_grad_v(card_r, rad, Rgba(8, 12, 24, 18), Rgba(8, 12, 24, 216));
             canvas.outline(card_r, rad, 1.2, Rgba(255, 255, 255, 48));
-            inner = card_r.inset(if mobile { 14.0 * u } else { 24.0 * u });
+            inner = card_r.inset(if mobile || stage.h < 150.0 * u { 12.0 * u } else { 24.0 * u });
         }
         HeroMode::Compact => {}
     }
@@ -609,9 +623,16 @@ pub(crate) fn draw_deck_hero_stage(
         if mode == HeroMode::Banner { inner.x + inner.w } else { stage.x + stage.w - pad_x };
     let total_w = (right_edge - left_x).max(160.0 * u);
 
-    let show_stats = !mobile && mode != HeroMode::Compact && total_w >= 720.0 * u;
+    let show_stats = !mobile && mode != HeroMode::Compact && total_w >= 720.0 * u && stage.h >= 150.0 * u;
+    let compact_side_cta = !mobile && stage.h < 145.0 * u;
     let stats_w = (308.0 * u).min(total_w * 0.32);
-    let info_w = if show_stats { (total_w - stats_w - 24.0 * u).max(240.0 * u) } else { total_w };
+    let info_w = if show_stats {
+        (total_w - stats_w - 24.0 * u).max(240.0 * u)
+    } else if compact_side_cta {
+        (total_w * 0.48).clamp(180.0 * u, 420.0 * u)
+    } else {
+        total_w
+    };
 
     let glass = if dark_banner_ink {
         Rgba(12, 18, 34, 185)
@@ -722,26 +743,36 @@ pub(crate) fn draw_deck_hero_stage(
     }
 
     // 2. Massive Display Title or Composited Transparent SteamGridDB Logo!
-    let mut y = pill_y + ph + if mode == HeroMode::Compact { 8.0 * u } else { 12.0 * u } + settle_y;
-    let cta_h = if mobile || mode == HeroMode::Compact { 42.0 * u } else { 48.0 * u };
+    let mut y = pill_y + ph + if mode == HeroMode::Compact { 6.0 * u } else { 12.0 * u } + settle_y;
+    let cta_h = if mobile {
+        44.0 * u
+    } else if mode == HeroMode::Compact {
+        42.0 * u
+    } else {
+        48.0 * u
+    };
     let bottom_limit = if mode == HeroMode::Banner { inner.y + inner.h } else { stage.y + stage.h };
 
     if let Some(limg) = logo_img.as_deref() {
         let lh = if mobile {
-            46.0 * u
+            42.0 * u
+        } else if compact_side_cta {
+            34.0 * u
         } else if mode == HeroMode::Compact {
-            48.0 * u
+            46.0 * u
         } else {
             (stage.h * 0.25).clamp(50.0 * u, 82.0 * u)
         };
         let lw = (info_w * 0.78).min(if mobile { 240.0 * u } else { 380.0 * u });
         canvas.image_contain(Rect::new(left_x, y, lw, lh), limg, content_alpha);
-        y += lh + if mode == HeroMode::Compact { 10.0 * u } else { 14.0 * u };
+        y += lh + if mode == HeroMode::Compact { 8.0 * u } else { 14.0 * u };
     } else {
         let tsz = if mobile {
-            24.0 * u
+            23.0 * u
+        } else if compact_side_cta {
+            22.0 * u
         } else if mode == HeroMode::Compact {
-            29.0 * u
+            28.0 * u
         } else {
             42.0 * u
         };
@@ -763,7 +794,7 @@ pub(crate) fn draw_deck_hero_stage(
             bar_h * 0.5,
             c.accent,
         );
-        y = bar_y + bar_h + (if mobile { 15.0 * u } else { 18.0 * u });
+        y = bar_y + bar_h + (if compact_side_cta { 11.0 * u } else if mobile { 13.0 * u } else { 18.0 * u });
     }
 
     // 3. Metadata line (`1994 · Nintendo · Action-Adventure · 1 Player`)
@@ -806,12 +837,14 @@ pub(crate) fn draw_deck_hero_stage(
     y += if mode == HeroMode::Compact { 16.0 * u } else { 22.0 * u };
 
     // 4. Concise 2-line Description (Full & Banner modes only)
-    let cta_rows_h = if mobile { cta_h * 2.0 + 8.0 * u } else { cta_h };
+    let row2_h_mob = 40.0 * u;
+    let cta_rows_h = if mobile { cta_h + 8.0 * u + row2_h_mob } else { cta_h };
     let max_cta_y =
-        (bottom_limit - cta_rows_h - if mode == HeroMode::Banner { 2.0 * u } else { 14.0 * u })
-            .max(y + 4.0 * u);
+        (bottom_limit - cta_rows_h - if mode == HeroMode::Banner { 2.0 * u } else { 6.0 * u })
+            .max(stage.y + 4.0 * u);
 
     if mode != HeroMode::Compact
+        && !compact_side_cta
         && let Some(f) = &facts
         && let Some(desc) = &f.description
         && y + 18.0 * u < max_cta_y
@@ -827,27 +860,42 @@ pub(crate) fn draw_deck_hero_stage(
     }
 
     // Group the CTA button row directly beneath the title, metadata, and description
-    // instead of stranding it at the bottom edge of the Hero stage!
-    let cta_gap = if mode == HeroMode::Compact { 6.0 * u } else { 14.0 * u };
-    let cta_y = (y + cta_gap).min(max_cta_y);
+    // (or centered on the right in short compact landscape headers).
+    let cta_gap = if mode == HeroMode::Compact { 6.0 * u } else { 12.0 * u };
+    let cta_y = if compact_side_cta {
+        if mode == HeroMode::Banner {
+            inner.y + (inner.h - cta_h) * 0.5
+        } else {
+            stage.y + (stage.h - cta_h) * 0.5
+        }
+    } else {
+        (y + cta_gap).min(max_cta_y)
+    };
 
     // 5. Glowing Pill CTA Row(s)
     let play_lbl = if game.plays > 0 { "CONTINUE" } else { "PLAY" };
     let fav_col = Rgba::hex(0xf5b942);
     let fav_lbl = if is_fav { "Favorited" } else { "Favorite" };
+    home.deck_nav.has_details = true;
+    home.deck_nav.is_slim_grid = false;
 
     if mobile {
         // Mobile layout (matches deck-mobile-carousel.png):
         // Row 1: wide [▶ CONTINUE] + [★ Favorited]
         // Row 2: [Versions & Core] + [... Actions]
+        home.deck_nav.details_two_rows = true;
+        home.deck_nav.details_max = 3;
         let gap = 8.0 * u;
-        let fav_w = (home.text.width(fav_lbl, 12.5 * u, Face::Bold) + 40.0 * u).min(info_w * 0.40);
+        let fav_w = (home.text.width(fav_lbl, 12.5 * u, Face::Bold) + 40.0 * u).min(info_w * 0.42);
         let play_w = (info_w - fav_w - gap).max(110.0 * u);
         let play_r = Rect::new(left_x, cta_y, play_w, cta_h);
         if gpu {
             canvas.shadow(play_r, cta_h * 0.5, 10.0 * u, 3.0 * u, c.accent.alpha(85));
         }
         canvas.rounded(play_r, cta_h * 0.5, c.accent);
+        if home.focus == FocusZone::Details(0) {
+            crate::style::draw_focus_ring(canvas, play_r, cta_h * 0.5, Rgba::hex(0xffffff), &theme, u);
+        }
         let pw_txt = home.text.width(play_lbl, 14.0 * u, Face::Bold);
         let pstart = play_r.x + (play_r.w - (16.0 * u + pw_txt)) * 0.5;
         home.text.draw(
@@ -869,8 +917,13 @@ pub(crate) fn draw_deck_hero_stage(
         home.hits.push((play_r, Hit::DetailPlay));
 
         let fav_r = Rect::new(play_r.x + play_r.w + gap, cta_y, fav_w, cta_h);
+        let fav_foc = home.focus == FocusZone::Details(1);
         canvas.rounded(fav_r, cta_h * 0.5, if is_fav { fav_col.alpha(34) } else { glass });
-        canvas.outline(fav_r, cta_h * 0.5, 1.2, if is_fav { fav_col } else { glass_border });
+        if fav_foc {
+            crate::style::draw_focus_ring(canvas, fav_r, cta_h * 0.5, c.accent, &theme, u);
+        } else {
+            canvas.outline(fav_r, cta_h * 0.5, 1.2, if is_fav { fav_col } else { glass_border });
+        }
         home.text.draw(
             canvas,
             (fav_r.x + 12.0 * u, fav_r.y + cta_h * 0.5 + 4.5 * u),
@@ -891,11 +944,17 @@ pub(crate) fn draw_deck_hero_stage(
         home.hits.push((fav_r, Hit::DetailFavorite));
 
         let row2_y = cta_y + cta_h + 8.0 * u;
-        let row2_h = 36.0 * u;
-        let vw = home.text.width("Versions & Core", 12.5 * u, Face::Bold) + 26.0 * u;
-        let vr = Rect::new(left_x, row2_y, vw.min(info_w * 0.54), row2_h);
+        let row2_h = row2_h_mob;
+        let vw = (home.text.width("Versions & Core", 12.5 * u, Face::Bold) + 26.0 * u)
+            .min(info_w * 0.56);
+        let vr = Rect::new(left_x, row2_y, vw, row2_h);
+        let ver_foc = home.focus == FocusZone::Details(2);
         canvas.rounded(vr, row2_h * 0.5, glass);
-        canvas.outline(vr, row2_h * 0.5, 1.0, glass_border);
+        if ver_foc {
+            crate::style::draw_focus_ring(canvas, vr, row2_h * 0.5, c.accent, &theme, u);
+        } else {
+            canvas.outline(vr, row2_h * 0.5, 1.0, glass_border);
+        }
         home.text.draw_centred(
             canvas,
             (vr.x + vr.w * 0.5, vr.y + row2_h * 0.5 + 4.2 * u),
@@ -906,10 +965,16 @@ pub(crate) fn draw_deck_hero_stage(
         );
         home.hits.push((vr, Hit::Versions));
 
-        let aw = home.text.width("... Actions", 12.5 * u, Face::Bold) + 26.0 * u;
-        let ar = Rect::new(vr.x + vr.w + gap, row2_y, aw.min(info_w - vr.w - gap), row2_h);
+        let aw = (home.text.width("... Actions", 12.5 * u, Face::Bold) + 26.0 * u)
+            .min(info_w - vr.w - gap);
+        let ar = Rect::new(vr.x + vr.w + gap, row2_y, aw, row2_h);
+        let act_foc = home.focus == FocusZone::Details(3);
         canvas.rounded(ar, row2_h * 0.5, glass);
-        canvas.outline(ar, row2_h * 0.5, 1.0, glass_border);
+        if act_foc {
+            crate::style::draw_focus_ring(canvas, ar, row2_h * 0.5, c.accent, &theme, u);
+        } else {
+            canvas.outline(ar, row2_h * 0.5, 1.0, glass_border);
+        }
         home.text.draw_centred(
             canvas,
             (ar.x + ar.w * 0.5, ar.y + row2_h * 0.5 + 4.2 * u),
@@ -920,10 +985,14 @@ pub(crate) fn draw_deck_hero_stage(
         );
         home.hits.push((ar, Hit::DetailActions));
     } else {
-        // Desktop single-row CTA bar: [(A) ▶ CONTINUE] [★ Favorited] [(X) Versions & Core] [... Actions]
-        let mut cx = left_x;
-        let play_w = home.text.width(play_lbl, 15.0 * u, Face::Bold) + 86.0 * u;
-        let play_r = Rect::new(cx, cta_y, play_w, cta_h);
+        // Desktop / Landscape single-row CTA bar:
+        // [(A) ▶ CONTINUE] [★ Favorited] [(X) Versions & Core] [... Actions]
+        home.deck_nav.details_two_rows = false;
+        let mut details_max = 0usize;
+        let mut cx = if compact_side_cta { left_x + info_w + 14.0 * u } else { left_x };
+        let cta_right = right_edge;
+        let play_w = home.text.width(play_lbl, 15.0 * u, Face::Bold) + 82.0 * u;
+        let play_r = Rect::new(cx, cta_y, play_w.min((cta_right - cx).max(100.0 * u)), cta_h);
         let play_foc = home.focus == FocusZone::Details(0);
         if gpu {
             canvas.shadow(play_r, cta_h * 0.5, 12.0 * u, 3.0 * u, c.accent.alpha(80));
@@ -956,37 +1025,35 @@ pub(crate) fn draw_deck_hero_stage(
             Face::Icons,
             c.on_accent,
         );
+        let pfit = home.text.fit(play_lbl, 15.0 * u, Face::Bold, (play_r.w - 72.0 * u).max(24.0));
         home.text.draw(
             canvas,
             (play_r.x + 62.0 * u, play_r.y + cta_h * 0.5 + 5.5 * u),
-            play_lbl,
+            &pfit,
             15.0 * u,
             Face::Bold,
             c.on_accent,
         );
         home.hits.push((play_r, Hit::DetailPlay));
-        cx += play_w + 10.0 * u;
+        cx += play_r.w + 10.0 * u;
 
         let fw = home.text.width(fav_lbl, 13.5 * u, Face::Bold) + 46.0 * u;
-        if cx + fw <= left_x + info_w + 40.0 * u {
+        let fav_limit = if compact_side_cta { cta_right } else { left_x + info_w + 40.0 * u };
+        if cx + fw <= fav_limit {
+            details_max = 1;
             let fr = Rect::new(cx, cta_y, fw, cta_h);
             let fav_foc = home.focus == FocusZone::Details(1);
-            if fav_foc && gpu {
-                canvas.focus_glow(fr, cta_h * 0.5, 10.0 * u, c.accent.alpha(145));
-            }
             canvas.rounded(fr, cta_h * 0.5, if is_fav { fav_col.alpha(34) } else { glass });
-            canvas.outline(
-                fr,
-                cta_h * 0.5,
-                if fav_foc { 2.4 * u } else { 1.2 },
-                if fav_foc {
-                    c.accent
-                } else if is_fav {
-                    fav_col
-                } else {
-                    glass_border
-                },
-            );
+            if fav_foc {
+                crate::style::draw_focus_ring(canvas, fr, cta_h * 0.5, c.accent, &theme, u);
+            } else {
+                canvas.outline(
+                    fr,
+                    cta_h * 0.5,
+                    1.2,
+                    if is_fav { fav_col } else { glass_border },
+                );
+            }
             home.text.draw(
                 canvas,
                 (fr.x + 15.0 * u, fr.y + cta_h * 0.5 + 5.0 * u),
@@ -1009,19 +1076,17 @@ pub(crate) fn draw_deck_hero_stage(
 
         let v_lbl = "Versions & Core";
         let vw = home.text.width(v_lbl, 13.5 * u, Face::Bold) + 48.0 * u;
-        if cx + vw <= left_x + info_w + 80.0 * u {
+        let ver_limit = if compact_side_cta { cta_right } else { left_x + info_w + 80.0 * u };
+        if cx + vw <= ver_limit {
+            details_max = 2;
             let vr = Rect::new(cx, cta_y, vw, cta_h);
             let ver_foc = home.focus == FocusZone::Details(2);
-            if ver_foc && gpu {
-                canvas.focus_glow(vr, cta_h * 0.5, 10.0 * u, c.accent.alpha(145));
-            }
             canvas.rounded(vr, cta_h * 0.5, glass);
-            canvas.outline(
-                vr,
-                cta_h * 0.5,
-                if ver_foc { 2.4 * u } else { 1.0 },
-                if ver_foc { c.accent } else { glass_border },
-            );
+            if ver_foc {
+                crate::style::draw_focus_ring(canvas, vr, cta_h * 0.5, c.accent, &theme, u);
+            } else {
+                canvas.outline(vr, cta_h * 0.5, 1.0, glass_border);
+            }
             canvas.circle(
                 (vr.x + 20.0 * u, vr.y + cta_h * 0.5),
                 9.5 * u,
@@ -1048,19 +1113,16 @@ pub(crate) fn draw_deck_hero_stage(
         }
 
         let act_w = 104.0 * u;
-        if cx + act_w <= right_edge {
+        if cx + act_w <= cta_right {
+            details_max = 3;
             let ar = Rect::new(cx, cta_y, act_w, cta_h);
             let act_foc = home.focus == FocusZone::Details(3);
-            if act_foc && gpu {
-                canvas.focus_glow(ar, cta_h * 0.5, 10.0 * u, c.accent.alpha(145));
-            }
             canvas.rounded(ar, cta_h * 0.5, glass);
-            canvas.outline(
-                ar,
-                cta_h * 0.5,
-                if act_foc { 2.4 * u } else { 1.0 },
-                if act_foc { c.accent } else { glass_border },
-            );
+            if act_foc {
+                crate::style::draw_focus_ring(canvas, ar, cta_h * 0.5, c.accent, &theme, u);
+            } else {
+                canvas.outline(ar, cta_h * 0.5, 1.0, glass_border);
+            }
             home.text.draw_centred(
                 canvas,
                 (ar.x + ar.w * 0.5, ar.y + cta_h * 0.5 + 5.0 * u),
@@ -1071,6 +1133,7 @@ pub(crate) fn draw_deck_hero_stage(
             );
             home.hits.push((ar, Hit::DetailActions));
         }
+        home.deck_nav.details_max = details_max;
     }
 
     // 6. Floating Glass Right-Side Stats Card (`PLAYS | LAST RUN | REGION` + `Active Core`)
@@ -1209,7 +1272,7 @@ pub(crate) fn draw_rail_header(
 fn draw_deck_carousel_view(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
     let shown = home.visible();
     let pad_x = 32.0 * u;
-    let carousel_h = (area.h * 0.46).clamp(192.0 * u, 286.0 * u);
+    let carousel_h = (area.h * 0.48).clamp(210.0 * u, 310.0 * u);
     let hdr_h = 30.0 * u;
     let stage_h = (area.h - carousel_h - hdr_h - 6.0 * u).max(175.0 * u);
 
@@ -1219,12 +1282,14 @@ fn draw_deck_carousel_view(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect,
     let hdr = Rect::new(area.x + pad_x, stage.y + stage.h + 2.0 * u, area.w - pad_x * 2.0, hdr_h);
     draw_rail_header(home, canvas, hdr, shown.len(), true, u);
 
+    let strip_y = hdr.y + hdr.h + 6.0 * u;
     let strip = Rect::new(
         area.x + pad_x,
-        hdr.y + hdr.h + 6.0 * u,
+        strip_y,
         area.w - pad_x * 2.0,
-        (area.y + area.h - (hdr.y + hdr.h + 6.0 * u)).max(130.0 * u),
+        (area.y + area.h - strip_y).max(120.0 * u),
     );
+    canvas.push_region(UiRegionKind::Library, "deck_carousel", "Cover Carousel", strip);
     draw_deck_portrait_carousel(home, canvas, strip, &shown, false, u);
 }
 
@@ -1238,16 +1303,43 @@ pub(crate) fn draw_deck_portrait_carousel(
     u: f32,
 ) {
     let gpu = canvas.is_gpu();
-    let caption_h = if mobile { 32.0 * u } else { 36.0 * u };
-    let lift_room = if mobile { 16.0 * u } else { 22.0 * u };
-    let gap = if mobile { 14.0 * u } else { 20.0 * u };
-    let zoom_delta = if mobile { 0.045 } else { 0.068 };
-    let lift_px = if mobile { -5.0 * u } else { -7.0 * u };
-    let frame_h = (strip.h - caption_h - lift_room).clamp(112.0 * u, 232.0 * u);
-    let card_w = if mobile {
-        (frame_h * 0.75).clamp(116.0 * u, 148.0 * u)
+    let compact_strip = mobile && strip.h < 156.0 * u;
+    let caption_h = if compact_strip {
+        22.0 * u
+    } else if mobile {
+        32.0 * u
     } else {
-        (frame_h * 0.75).clamp(144.0 * u, 192.0 * u)
+        36.0 * u
+    };
+    let lift_room = if compact_strip {
+        8.0 * u
+    } else if mobile {
+        14.0 * u
+    } else {
+        20.0 * u
+    };
+    let gap = if mobile { 12.0 * u } else { 20.0 * u };
+    let zoom_delta = if compact_strip {
+        0.025
+    } else if mobile {
+        0.045
+    } else {
+        0.068
+    };
+    let lift_px = if compact_strip {
+        -2.5 * u
+    } else if mobile {
+        -5.0 * u
+    } else {
+        -7.0 * u
+    };
+    let frame_h = (strip.h - caption_h - lift_room).clamp(64.0 * u, 246.0 * u);
+    let card_w = if compact_strip {
+        (frame_h * 0.80).clamp(72.0 * u, 118.0 * u)
+    } else if mobile {
+        (frame_h * 0.75).clamp(112.0 * u, 152.0 * u)
+    } else {
+        (frame_h * 0.75).clamp(146.0 * u, 198.0 * u)
     };
     let cols = (((strip.w + gap) / (card_w + gap)).floor() as usize).max(1);
     home.seen = (1, cols);
@@ -1256,22 +1348,27 @@ pub(crate) fn draw_deck_portrait_carousel(
     home.top = home.top.clamp(0.0, max_top);
     let vis_top = if gpu { home.anim.scroll.value().clamp(0.0, max_top) } else { home.top };
 
-    let clip_pad_x = 24.0 * u;
-    let clip_pad_y = 22.0 * u;
-    canvas.clip(Rect::new(
+    let clip_pad_x = if mobile { 4.0 * u } else { 14.0 * u };
+    let clip_pad_y = if compact_strip { 6.0 * u } else { 14.0 * u };
+    let clip_r = Rect::new(
         (strip.x - clip_pad_x).max(0.0),
-        strip.y - clip_pad_y,
+        (strip.y - clip_pad_y).max(0.0),
         strip.w + clip_pad_x * 2.0,
-        strip.h + clip_pad_y * 2.0,
-    ));
+        strip.h + clip_pad_y,
+    );
+    canvas.push_clip(clip_r);
 
     let first = vis_top.floor() as usize;
     let offset = (vis_top - first as f32) * (card_w + gap);
     let mut deferred_focused: Option<(usize, Rect, usize)> = None;
+    let min_hit = if mobile { 36.0 * u } else { 1.0 };
 
     for (at, &group_at) in shown.iter().enumerate().skip(first).take(cols + 2) {
         let x = strip.x + (at - first) as f32 * (card_w + gap) - offset;
         let base_rect = Rect::new(x, strip.y + lift_room * 0.85, card_w, frame_h);
+        if base_rect.x + base_rect.w <= strip.x + 2.0 || base_rect.x >= strip.x + strip.w - 2.0 {
+            continue;
+        }
         if at == home.chosen {
             deferred_focused = Some((at, base_rect, group_at));
             continue;
@@ -1285,7 +1382,13 @@ pub(crate) fn draw_deck_portrait_carousel(
         let is_fav = home.is_group_favorite(&group);
         let game = home.entry(group.chosen()).clone();
         draw_deck_cover_card(home, canvas, draw_r, &game, is_fav, false, focus_t, caption_h, u);
-        home.hits.push((Rect::new(base_rect.x, strip.y, base_rect.w, strip.h), Hit::Game(at)));
+        push_clipped_hit(
+            &mut home.hits,
+            Rect::new(base_rect.x, strip.y, base_rect.w, strip.h),
+            strip,
+            min_hit,
+            Hit::Game(at),
+        );
     }
 
     // Draw focused card LAST so its GPU mini-zoom & glow pop cleanly over neighbors!
@@ -1299,16 +1402,23 @@ pub(crate) fn draw_deck_portrait_carousel(
         let is_fav = home.is_group_favorite(&group);
         let game = home.entry(group.chosen()).clone();
         draw_deck_cover_card(home, canvas, draw_r, &game, is_fav, true, focus_t, caption_h, u);
-        home.hits.push((Rect::new(draw_r.x, strip.y, draw_r.w, strip.h), Hit::Game(at)));
+        push_clipped_hit(
+            &mut home.hits,
+            Rect::new(draw_r.x, strip.y, draw_r.w, strip.h),
+            strip,
+            min_hit,
+            Hit::Game(at),
+        );
     }
-    canvas.unclip();
+    canvas.pop_clip();
 }
 
-/// View 2 (Hero Banner): Framed widescreen Hero Banner card + 16:9 Widescreen Hero Strip.
+/// View 2 (Hero Banner): Framed widescreen Hero Banner (`ArtSlot::Hero` + Logo) above an uncropped
+/// Cover/Icon shelf (`ArtSlot::Cover`), avoiding redundant Hero art in both places.
 fn draw_deck_hero_banner_view(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
     let shown = home.visible();
     let pad_x = 32.0 * u;
-    let strip_h = (area.h * 0.37).clamp(156.0 * u, 212.0 * u);
+    let strip_h = (area.h * 0.44).clamp(198.0 * u, 286.0 * u);
     let hdr_h = 30.0 * u;
     let stage_h = (area.h - strip_h - hdr_h - 6.0 * u).max(200.0 * u);
 
@@ -1318,81 +1428,15 @@ fn draw_deck_hero_banner_view(home: &mut Home, canvas: &mut Canvas<'_>, area: Re
     let hdr = Rect::new(area.x + pad_x, stage.y + stage.h + 2.0 * u, area.w - pad_x * 2.0, hdr_h);
     draw_rail_header(home, canvas, hdr, shown.len(), true, u);
 
+    let strip_y = hdr.y + hdr.h + 4.0 * u;
     let strip = Rect::new(
         area.x + pad_x,
-        hdr.y + hdr.h + 2.0 * u,
+        strip_y,
         area.w - pad_x * 2.0,
-        (area.y + area.h - (hdr.y + hdr.h + 2.0 * u)).max(118.0 * u),
+        (area.y + area.h - strip_y).max(120.0 * u),
     );
-    draw_deck_widescreen_strip(home, canvas, strip, &shown, false, u);
-}
-
-/// Shared 16:9 widescreen Hero card strip used by Desktop and Mobile Hero Banner view.
-pub(crate) fn draw_deck_widescreen_strip(
-    home: &mut Home,
-    canvas: &mut Canvas<'_>,
-    strip: Rect,
-    shown: &[usize],
-    mobile: bool,
-    u: f32,
-) {
-    let gpu = canvas.is_gpu();
-    let lift_room = if mobile { 10.0 * u } else { 14.0 * u };
-    let gap = if mobile { 12.0 * u } else { 18.0 * u };
-    let card_h = (strip.h - lift_room * 1.4).clamp(104.0 * u, 168.0 * u);
-    let card_w =
-        (card_h * (16.0 / 9.0)).clamp(if mobile { 208.0 * u } else { 246.0 * u }, 300.0 * u);
-    let cols = (((strip.w + gap) / (card_w + gap)).floor() as usize).max(1);
-    home.seen = (1, cols);
-    let max_top = shown.len().saturating_sub(cols) as f32;
-    home.games_max_top = max_top;
-    home.top = home.top.clamp(0.0, max_top);
-    let vis_top = if gpu { home.anim.scroll.value().clamp(0.0, max_top) } else { home.top };
-
-    let clip_pad = 24.0 * u;
-    canvas.clip(Rect::new(
-        (strip.x - clip_pad).max(0.0),
-        strip.y - clip_pad,
-        strip.w + clip_pad * 2.0,
-        strip.h + clip_pad * 2.0,
-    ));
-
-    let first = vis_top.floor() as usize;
-    let offset = (vis_top - first as f32) * (card_w + gap);
-    let mut deferred_focused: Option<(usize, Rect, usize)> = None;
-
-    for (at, &group_at) in shown.iter().enumerate().skip(first).take(cols + 2) {
-        let x = strip.x + (at - first) as f32 * (card_w + gap) - offset;
-        let base_rect = Rect::new(x, strip.y + lift_room * 0.75, card_w, card_h);
-        if at == home.chosen {
-            deferred_focused = Some((at, base_rect, group_at));
-            continue;
-        }
-        let focus_t = home.anim.card_focus_t(at, home.chosen, gpu);
-        let draw_r = scale_rect(
-            Rect::new(base_rect.x, base_rect.y - 6.5 * u * focus_t, base_rect.w, base_rect.h),
-            1.0 + 0.06 * focus_t,
-        );
-        let group = home.groups[group_at].clone();
-        let is_fav = home.is_group_favorite(&group);
-        let game = home.entry(group.chosen()).clone();
-        draw_deck_wide_hero_card(home, canvas, draw_r, &game, is_fav, false, focus_t, u);
-        home.hits.push((base_rect, Hit::Game(at)));
-    }
-
-    if let Some((at, base_rect, group_at)) = deferred_focused {
-        let focus_t = home.anim.card_focus_t(at, home.chosen, gpu);
-        let draw_r = scale_rect(
-            Rect::new(base_rect.x, base_rect.y - 6.5 * u * focus_t, base_rect.w, base_rect.h),
-            1.0 + 0.06 * focus_t,
-        );
-        let group = home.groups[group_at].clone();
-        let is_fav = home.is_group_favorite(&group);
-        let game = home.entry(group.chosen()).clone();
-        draw_deck_wide_hero_card(home, canvas, draw_r, &game, is_fav, true, focus_t, u);
-        home.hits.push((draw_r, Hit::Game(at)));
-    }
-    canvas.unclip();
+    canvas.push_region(UiRegionKind::Library, "deck_hero_shelf", "Cover Shelf", strip);
+    draw_deck_portrait_carousel(home, canvas, strip, &shown, false, u);
 }
 
 /// Slim single-row inspector strip for Big Grid so the cover wall gets 2.5 to 3+ full rows
@@ -1406,7 +1450,9 @@ fn draw_deck_slim_inspector(
     u: f32,
 ) {
     let Some(group) = home.chosen_group().cloned() else { return };
-    let c = home.theme.colours;
+    canvas.push_region(UiRegionKind::Details, "deck_slim_inspector", "Selected Game", bar);
+    let theme = home.theme;
+    let c = theme.colours;
     let light = crate::style::is_light(c.background);
     let glass = if light { Rgba(255, 255, 255, 214) } else { Rgba(15, 22, 38, 198) };
     let border = if light { c.high } else { Rgba(255, 255, 255, 30) };
@@ -1421,17 +1467,32 @@ fn draw_deck_slim_inspector(
     canvas.outline(bar, rad, 1.0, border);
 
     let pad = 10.0 * u;
-    let btn_h = (bar.h - 14.0 * u).clamp(28.0 * u, 34.0 * u);
+    let btn_h = if mobile {
+        (bar.h - 10.0 * u).clamp(38.0 * u, 42.0 * u)
+    } else {
+        (bar.h - 14.0 * u).clamp(30.0 * u, 36.0 * u)
+    };
     let btn_y = bar.y + (bar.h - btn_h) * 0.5;
     let cy = bar.y + bar.h * 0.5;
 
-    // Right side: compact Play + Actions (+ Favorite/Edit on desktop)
+    let show_extra = !mobile && bar.w >= 620.0 * u;
+    home.deck_nav.has_details = true;
+    home.deck_nav.is_slim_grid = true;
+    home.deck_nav.details_two_rows = false;
+    home.deck_nav.details_max = if show_extra { 2 } else { 0 };
+
+    // Right side: compact Play + Favorite + Actions (drawn right-to-left: Actions=2, Fav=1, Play=0)
     let mut right = bar.x + bar.w - pad;
-    if !mobile && bar.w >= 620.0 * u {
+    if show_extra {
         let act_w = 88.0 * u;
         let ar = Rect::new(right - act_w, btn_y, act_w, btn_h);
+        let act_foc = home.focus == FocusZone::Details(2);
         canvas.rounded(ar, btn_h * 0.5, c.raised);
-        canvas.outline(ar, btn_h * 0.5, 1.0, border);
+        if act_foc {
+            crate::style::draw_focus_ring(canvas, ar, btn_h * 0.5, c.accent, &theme, u);
+        } else {
+            canvas.outline(ar, btn_h * 0.5, 1.0, border);
+        }
         home.text.draw_centred(
             canvas,
             (ar.x + ar.w * 0.5, cy + 4.2 * u),
@@ -1445,8 +1506,13 @@ fn draw_deck_slim_inspector(
 
         let fav_col = Rgba::hex(0xf5b942);
         let fr = Rect::new(right - btn_h, btn_y, btn_h, btn_h);
+        let fav_foc = home.focus == FocusZone::Details(1);
         canvas.rounded(fr, btn_h * 0.5, if is_fav { fav_col.alpha(38) } else { c.raised });
-        canvas.outline(fr, btn_h * 0.5, 1.0, if is_fav { fav_col } else { border });
+        if fav_foc {
+            crate::style::draw_focus_ring(canvas, fr, btn_h * 0.5, c.accent, &theme, u);
+        } else {
+            canvas.outline(fr, btn_h * 0.5, 1.0, if is_fav { fav_col } else { border });
+        }
         home.text.draw_centred(
             canvas,
             (fr.x + fr.w * 0.5, cy + 4.5 * u),
@@ -1460,9 +1526,17 @@ fn draw_deck_slim_inspector(
     }
 
     let play_lbl = if game.plays > 0 { "Continue" } else { "Play" };
-    let play_w = home.text.width(play_lbl, 12.5 * u, Face::Bold) + 34.0 * u;
+    let play_w = (home.text.width(play_lbl, 12.5 * u, Face::Bold) + 34.0 * u).max(if mobile {
+        76.0 * u
+    } else {
+        64.0 * u
+    });
     let pr = Rect::new(right - play_w, btn_y, play_w, btn_h);
+    let play_foc = home.focus == FocusZone::Details(0);
     canvas.rounded(pr, btn_h * 0.5, c.accent);
+    if play_foc {
+        crate::style::draw_focus_ring(canvas, pr, btn_h * 0.5, Rgba::hex(0xffffff), &theme, u);
+    }
     let ps = pr.x + 11.0 * u;
     home.text.draw(canvas, (ps, cy + 4.5 * u), ui::PLAY, 12.5 * u, Face::Icons, c.on_accent);
     home.text.draw(
@@ -1561,6 +1635,7 @@ fn draw_deck_grid_view(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: 
         area.w - pad_x * 2.0,
         (area.y + area.h - grid_y).max(120.0 * u),
     );
+    canvas.push_region(UiRegionKind::Library, "deck_grid", "Big Grid", grid_area);
     draw_deck_grid_inner(home, canvas, grid_area, &shown, false, u);
 }
 
@@ -1602,26 +1677,25 @@ pub(crate) fn draw_deck_grid_inner(
     home.top = home.top.clamp(0.0, max_top);
     let vis_top = if gpu { home.anim.scroll.value().clamp(0.0, max_top) } else { home.top };
 
-    canvas.clip(Rect::new(
-        (area.x - 10.0 * u).max(0.0),
-        area.y - 6.0 * u,
-        area.w + 20.0 * u,
-        area.h + 10.0 * u,
+    canvas.push_clip(Rect::new(
+        (area.x - 8.0 * u).max(0.0),
+        area.y,
+        area.w + 16.0 * u,
+        area.h,
     ));
     let first = vis_top.floor() as usize;
     let offset =
         (vis_top - first as f32) * step_y + if mobile { home.games_over.offset } else { 0.0 };
     let take_n = (rows_fit.ceil() as usize + 2) * cols;
     let mut deferred_focused: Option<(usize, Rect, usize)> = None;
+    let min_hit = if mobile { 36.0 * u } else { 1.0 };
 
     for (at, &group_at) in shown.iter().enumerate().skip(first * cols).take(take_n) {
         let (row, col) = (at / cols - first, at % cols);
         let x = area.x + col as f32 * (tile_w + gap);
         let y = area.y + 4.0 * u + row as f32 * step_y - offset;
         let base_r = Rect::new(x, y, tile_w, frame_h);
-        if base_r.y + frame_h + caption_h < area.y - 20.0 * u
-            || base_r.y > area.y + area.h + 20.0 * u
-        {
+        if base_r.y + frame_h + caption_h <= area.y + 2.0 || base_r.y >= area.y + area.h - 2.0 {
             continue;
         }
         if at == home.chosen {
@@ -1637,11 +1711,13 @@ pub(crate) fn draw_deck_grid_inner(
         let is_fav = home.is_group_favorite(&group);
         let game = home.entry(group.chosen()).clone();
         draw_deck_cover_card(home, canvas, draw_r, &game, is_fav, false, focus_t, caption_h, u);
-        let hy0 = base_r.y.max(area.y);
-        let hy1 = (base_r.y + frame_h + caption_h).min(area.y + area.h);
-        if hy1 > hy0 {
-            home.hits.push((Rect::new(base_r.x, hy0, base_r.w, hy1 - hy0), Hit::Game(at)));
-        }
+        push_clipped_hit(
+            &mut home.hits,
+            Rect::new(base_r.x, base_r.y, base_r.w, frame_h + caption_h),
+            area,
+            min_hit,
+            Hit::Game(at),
+        );
     }
 
     if let Some((at, base_r, group_at)) = deferred_focused {
@@ -1654,13 +1730,15 @@ pub(crate) fn draw_deck_grid_inner(
         let is_fav = home.is_group_favorite(&group);
         let game = home.entry(group.chosen()).clone();
         draw_deck_cover_card(home, canvas, draw_r, &game, is_fav, true, focus_t, caption_h, u);
-        let hy0 = draw_r.y.max(area.y);
-        let hy1 = (draw_r.y + draw_r.h + caption_h).min(area.y + area.h);
-        if hy1 > hy0 {
-            home.hits.push((Rect::new(draw_r.x, hy0, draw_r.w, hy1 - hy0), Hit::Game(at)));
-        }
+        push_clipped_hit(
+            &mut home.hits,
+            Rect::new(draw_r.x, draw_r.y, draw_r.w, draw_r.h + caption_h),
+            area,
+            min_hit,
+            Hit::Game(at),
+        );
     }
-    canvas.unclip();
+    canvas.pop_clip();
 }
 
 /// View 4 (Couch List): Compact Hero stage header + full-width single-column Couch List.
@@ -1682,6 +1760,7 @@ fn draw_deck_couch_list_view(home: &mut Home, canvas: &mut Canvas<'_>, area: Rec
         area.w - pad_x * 2.0,
         (area.y + area.h - (hdr.y + hdr.h + 6.0 * u)).max(100.0 * u),
     );
+    canvas.push_region(UiRegionKind::Library, "deck_list", "Couch List", list_area);
     draw_deck_couch_list_inner(home, canvas, list_area, &shown, false, u);
 }
 
@@ -1713,22 +1792,24 @@ pub(crate) fn draw_deck_couch_list_inner(
     home.top = home.top.clamp(0.0, max_top);
     let vis_top = if gpu { home.anim.scroll.value().clamp(0.0, max_top) } else { home.top };
 
-    canvas.clip(Rect::new(
-        (area.x - 8.0 * u).max(0.0),
-        area.y - 4.0 * u,
-        area.w + 16.0 * u,
-        area.h + 8.0 * u,
-    ));
+    canvas.push_clip(area);
     let first = vis_top.floor() as usize;
     let offset =
         (vis_top - first as f32) * step + if mobile { home.games_over.offset } else { 0.0 };
     let take_n = rows_fit.ceil() as usize + 2;
     let show_meta_cols = !mobile && area.w >= 680.0 * u;
+    let min_hit = if mobile { 36.0 * u } else { 1.0 };
 
     for (line, &group_at) in shown.iter().enumerate().skip(first).take(take_n) {
         let y = area.y + 4.0 * u + (line - first) as f32 * step - offset;
         let base_row = Rect::new(area.x, y, area.w, row_h);
-        if base_row.y + row_h < area.y - 10.0 * u || base_row.y > area.y + area.h + 10.0 * u {
+        // Skip rows completely outside or clipped to a thin sliver that would cut off text/buttons.
+        if base_row.y + row_h <= area.y + 10.0 * u || base_row.y >= area.y + area.h - 2.0 {
+            continue;
+        }
+        let vis_top_y = base_row.y.max(area.y);
+        let vis_bot_y = (base_row.y + base_row.h).min(area.y + area.h);
+        if vis_bot_y - vis_top_y < (row_h * 0.72).max(min_hit) {
             continue;
         }
         let active = line == home.chosen;
@@ -1771,8 +1852,8 @@ pub(crate) fn draw_deck_couch_list_inner(
         super::draw_mini_thumb(home, canvas, thumb, &entry, 9.0 * u, u);
 
         // Right-aligned glowing `▶ Play` pill button
-        let play_w = if mobile { 78.0 * u } else { 94.0 * u };
-        let play_h = 36.0 * u;
+        let play_w = if mobile { 82.0 * u } else { 94.0 * u };
+        let play_h = if mobile { 40.0 * u } else { 36.0 * u };
         let play_r = Rect::new(
             row.x + row.w - play_w - 14.0 * u,
             row.y + (row.h - play_h) * 0.5,
@@ -1911,18 +1992,22 @@ pub(crate) fn draw_deck_couch_list_inner(
             c.dim,
         );
 
-        let y0 = base_row.y.max(area.y);
-        let y1 = (base_row.y + base_row.h).min(area.y + area.h);
-        if y1 > y0 {
-            home.hits
-                .push((Rect::new(base_row.x, y0, play_r.x - base_row.x, y1 - y0), Hit::Game(line)));
-            home.hits.push((
-                Rect::new(play_r.x, y0, base_row.x + base_row.w - play_r.x, y1 - y0),
-                Hit::GamePlay(line),
-            ));
-        }
+        push_clipped_hit(
+            &mut home.hits,
+            Rect::new(base_row.x, base_row.y, play_r.x - base_row.x, base_row.h),
+            area,
+            min_hit,
+            Hit::Game(line),
+        );
+        push_clipped_hit(
+            &mut home.hits,
+            Rect::new(play_r.x, base_row.y, base_row.x + base_row.w - play_r.x, base_row.h),
+            area,
+            min_hit,
+            Hit::GamePlay(line),
+        );
     }
-    canvas.unclip();
+    canvas.pop_clip();
 }
 
 /// Portrait DECK cover card matching `deck-desktop-carousel.png` & `deck-desktop-grid.png`:
@@ -1965,7 +2050,9 @@ fn draw_deck_cover_card(
     }
 
     if let Some(img) = pic {
-        canvas.image_rounded(frame, r, &img, 1.0, true);
+        let light = crate::style::is_light(c.background);
+        let cover_bg = if light { c.raised } else { Rgba(12, 18, 32, 244) };
+        draw_contained_cover(canvas, frame, r, &img, cover_bg, 3.0 * u);
     } else {
         crate::style::draw_no_art_card(
             canvas,
@@ -1982,6 +2069,10 @@ fn draw_deck_cover_card(
             false,
         );
     }
+
+    let clip = canvas.clip_rect();
+    let clip_right = clip.x + clip.w;
+    let clip_bottom = clip.y + clip.h;
 
     // Top-left compatibility stage dot (`compat-dot`)
     if let Some(st) = stage {
@@ -2006,7 +2097,7 @@ fn draw_deck_cover_card(
         );
     }
 
-    // Bottom-left frosted dark system chip (`[icon] SNES`)
+    // Bottom-left frosted dark system chip (`[icon] SNES`), only drawn when fully inside clip.
     let scode = short_system_code(sys.folder);
     let has_ic = home.logos.systems[game.system].is_some();
     let chip_h = 20.0 * u;
@@ -2015,217 +2106,68 @@ fn draw_deck_cover_card(
         + if has_ic { 15.0 * u } else { 0.0 })
     .min(frame.w - 16.0 * u);
     let cr = Rect::new(frame.x + 8.0 * u, frame.y + frame.h - chip_h - 8.0 * u, chip_w, chip_h);
-    canvas.rounded(cr, 7.0 * u, Rgba(10, 14, 26, 206));
-    canvas.outline(cr, 7.0 * u, 1.0, Rgba(255, 255, 255, 36));
-    let mut ctx_x = cr.x + 6.0 * u;
-    if let Some(im) = &home.logos.systems[game.system] {
-        canvas.image(Rect::new(ctx_x, cr.y + 3.5 * u, 12.5 * u, 12.5 * u), im, 1.0);
-        ctx_x += 15.5 * u;
+    if cr.x >= clip.x - 1.0
+        && cr.x + cr.w <= clip_right + 1.0
+        && cr.y >= clip.y - 1.0
+        && cr.y + cr.h <= clip_bottom + 1.0
+    {
+        canvas.rounded(cr, 7.0 * u, Rgba(10, 14, 26, 206));
+        canvas.outline(cr, 7.0 * u, 1.0, Rgba(255, 255, 255, 36));
+        let mut ctx_x = cr.x + 6.0 * u;
+        if let Some(im) = &home.logos.systems[game.system] {
+            canvas.image(Rect::new(ctx_x, cr.y + 3.5 * u, 12.5 * u, 12.5 * u), im, 1.0);
+            ctx_x += 15.5 * u;
+        }
+        home.text.draw(
+            canvas,
+            (ctx_x, cr.y + 13.5 * u),
+            scode,
+            9.8 * u,
+            Face::Bold,
+            Rgba::hex(0xf8fafc),
+        );
     }
-    home.text.draw(
-        canvas,
-        (ctx_x, cr.y + 13.5 * u),
-        scode,
-        9.8 * u,
-        Face::Bold,
-        Rgba::hex(0xf8fafc),
-    );
 
-    // Glowing 3px 10-foot focus ring!
+    // Glowing 3px 10-foot focus ring (GPU SDF glow or CPU 3-ring alpha glow)!
     if active || focus_t > 0.05 {
         let col = c.accent.alpha(fade_alpha(255, focus_t.max(if active { 1.0 } else { 0.0 })));
-        if gpu {
-            canvas.glow_outline(frame, r, 3.0 * u, col);
-        } else if active {
-            canvas.outline(frame, r, 3.0 * u, c.accent);
-        }
+        crate::style::draw_focus_ring(canvas, frame, r, col, &theme, u);
     } else {
         canvas.outline(frame, r, 1.2, Rgba(255, 255, 255, 30));
     }
 
-    // Caption below the cover frame (Title + `1994 · Playable`)
-    if caption_h >= 24.0 * u {
-        let cap_y = frame.y + frame.h + 15.0 * u;
-        let tfit = home.text.fit(&display, 13.0 * u, Face::Bold, frame.w - 4.0 * u);
-        home.text.draw(canvas, (frame.x + 2.0 * u, cap_y), &tfit, 13.0 * u, Face::Bold, c.text);
+    // Caption below the cover frame (Title + `1994 · Playable`), fit strictly inside visible clip.
+    if caption_h >= 18.0 * u {
+        let cap_x = frame.x + 2.0 * u;
+        let vis_cap_w = (clip_right - cap_x - 4.0 * u).min(frame.w - 4.0 * u);
+        if cap_x >= clip.x - 1.0 && vis_cap_w >= 28.0 * u {
+            let cap_y = frame.y + frame.h + 15.0 * u;
+            if cap_y - 11.0 * u >= clip.y && cap_y + 4.0 * u <= clip_bottom {
+                let tfit = home.text.fit(&display, 13.0 * u, Face::Bold, vis_cap_w);
+                home.text.draw(canvas, (cap_x, cap_y), &tfit, 13.0 * u, Face::Bold, c.text);
+            }
 
-        let mut sub_bits = Vec::new();
-        if let Some(yr) = year {
-            sub_bits.push(yr.to_string());
+            let sub_y = cap_y + 15.0 * u;
+            if caption_h >= 28.0 * u && sub_y - 10.0 * u >= clip.y && sub_y + 4.0 * u <= clip_bottom
+            {
+                let mut sub_bits = Vec::new();
+                if let Some(yr) = year {
+                    sub_bits.push(yr.to_string());
+                }
+                if let Some(st) = stage {
+                    sub_bits.push(st.words().to_owned());
+                } else {
+                    sub_bits.push(sys.label.to_owned());
+                }
+                let sfit =
+                    home.text.fit(&sub_bits.join("  ·  "), 11.0 * u, Face::Regular, vis_cap_w);
+                home.text.draw(canvas, (cap_x, sub_y), &sfit, 11.0 * u, Face::Regular, c.dim);
+            }
         }
-        if let Some(st) = stage {
-            sub_bits.push(st.words().to_owned());
-        } else {
-            sub_bits.push(sys.label.to_owned());
-        }
-        let sfit =
-            home.text.fit(&sub_bits.join("  ·  "), 11.0 * u, Face::Regular, frame.w - 4.0 * u);
-        home.text.draw(
-            canvas,
-            (frame.x + 2.0 * u, cap_y + 15.0 * u),
-            &sfit,
-            11.0 * u,
-            Face::Regular,
-            c.dim,
-        );
     }
 }
 
-/// 16:9 Widescreen Hero Strip card matching `deck-desktop-hero.png` & `deck-mobile-hero.png`.
-#[allow(clippy::too_many_arguments)]
-fn draw_deck_wide_hero_card(
-    home: &mut Home,
-    canvas: &mut Canvas<'_>,
-    rect: Rect,
-    game: &crate::library::Entry,
-    is_fav: bool,
-    active: bool,
-    focus_t: f32,
-    u: f32,
-) {
-    let theme = home.theme;
-    let c = theme.colours;
-    let gpu = canvas.is_gpu();
-    let r = 15.0 * u;
-    let display = home.display_name(game);
-    let (facts, _) = home.facts_of(game);
-    let (hero_img, logo_img, box_img, blur_img) = home.artwork_of(game);
-    let stage = facts.as_ref().and_then(|f| f.stage.as_ref()).map(|(s, _)| *s);
-    let sys = &SYSTEMS[game.system];
-    let sys_col = c.system(game.system);
-
-    if gpu {
-        if active || focus_t > 0.08 {
-            canvas.focus_glow(
-                rect,
-                r,
-                16.0 * u,
-                c.accent.alpha(fade_alpha(135, focus_t.max(if active { 1.0 } else { 0.0 }))),
-            );
-        } else {
-            canvas.shadow(rect, r, 10.0 * u, 4.0 * u, Rgba(0, 0, 0, 78));
-        }
-    }
-
-    canvas.rounded(rect, r, Rgba::hex(0x0b1020));
-    let art_tag = if let Some(himg) = hero_img.as_deref() {
-        canvas.image_rounded(rect, r, himg, 1.0, true);
-        "SGDB Hero"
-    } else if let Some(bimg) = blur_img.as_deref().or(box_img.as_deref()) {
-        canvas.image_rounded(rect, r, bimg, 0.85, true);
-        "Box Art"
-    } else {
-        canvas.rounded_grad_h(rect, r, sys_col.darken(0.22), c.accent.darken(0.35));
-        if let Some(im) = &home.logos.systems[game.system] {
-            let sz = (rect.h * 0.56).min(64.0 * u);
-            canvas.image(
-                Rect::new(rect.x + rect.w - sz - 10.0 * u, rect.y + rect.h - sz - 8.0 * u, sz, sz),
-                im,
-                0.22,
-            );
-        }
-        "No-Art Cartridge"
-    };
-
-    // Rounded bottom dark gradient scrim (zero square corners!)
-    canvas.rounded_grad_v(rect, r, Rgba(6, 10, 20, 12), Rgba(6, 10, 20, 220));
-    canvas.clip(rect);
-
-    // Top-left system chip
-    let scode = short_system_code(sys.folder);
-    let has_ic = home.logos.systems[game.system].is_some();
-    let chip_h = 20.0 * u;
-    let chip_w = home.text.width(scode, 9.8 * u, Face::Bold)
-        + 14.0 * u
-        + if has_ic { 15.0 * u } else { 0.0 };
-    let cr = Rect::new(rect.x + 10.0 * u, rect.y + 10.0 * u, chip_w, chip_h);
-    canvas.rounded(cr, 7.0 * u, Rgba(10, 14, 26, 205));
-    canvas.outline(cr, 7.0 * u, 1.0, Rgba(255, 255, 255, 36));
-    let mut ctx_x = cr.x + 6.0 * u;
-    if let Some(im) = &home.logos.systems[game.system] {
-        canvas.image(Rect::new(ctx_x, cr.y + 3.5 * u, 12.5 * u, 12.5 * u), im, 1.0);
-        ctx_x += 15.5 * u;
-    }
-    home.text.draw(
-        canvas,
-        (ctx_x, cr.y + 13.5 * u),
-        scode,
-        9.8 * u,
-        Face::Bold,
-        Rgba::hex(0xf8fafc),
-    );
-
-    // Top-right compat dot + fav star
-    let mut rx = rect.x + rect.w - 10.0 * u;
-    if is_fav {
-        let bs = 20.0 * u;
-        let fr = Rect::new(rx - bs, rect.y + 10.0 * u, bs, bs);
-        canvas.rounded(fr, bs * 0.5, Rgba(10, 14, 26, 195));
-        home.text.draw_centred(
-            canvas,
-            (fr.x + fr.w * 0.5, fr.y + fr.h * 0.5 + 3.8 * u),
-            ui::STAR,
-            11.0 * u,
-            Face::Icons,
-            Rgba::hex(0xfbbf24),
-        );
-        rx = fr.x - 8.0 * u;
-    }
-    if let Some(st) = stage {
-        let dc = (rx - 6.0 * u, rect.y + 20.0 * u);
-        canvas.circle(dc, 6.0 * u, Rgba(8, 12, 22, 220));
-        canvas.circle(dc, 4.3 * u, c.stages[st.at()]);
-    }
-
-    // Bottom: miniature transparent logo or bold title + `SGDB Hero · Playable`
-    let sub_y = rect.y + rect.h - 11.0 * u;
-    let sub_txt = match stage {
-        Some(st) => format!("{art_tag}  ·  {}", st.words()),
-        None => art_tag.to_owned(),
-    };
-    let sfit = home.text.fit(&sub_txt, 10.5 * u, Face::Bold, rect.w - 24.0 * u);
-    home.text.draw(
-        canvas,
-        (rect.x + 12.0 * u, sub_y),
-        &sfit,
-        10.5 * u,
-        Face::Bold,
-        Rgba::hex(0xcbd5e1),
-    );
-    if let Some(limg) = logo_img.as_deref() {
-        let lw = rect.w * 0.72;
-        let lh = (rect.h * 0.34).min(42.0 * u);
-        canvas.image_contain(
-            Rect::new(rect.x + 12.0 * u, sub_y - lh - 14.0 * u, lw, lh),
-            limg,
-            1.0,
-        );
-    } else {
-        let tfit = home.text.fit(&display, 14.5 * u, Face::Bold, rect.w - 24.0 * u);
-        home.text.draw(
-            canvas,
-            (rect.x + 12.0 * u, sub_y - 16.0 * u),
-            &tfit,
-            14.5 * u,
-            Face::Bold,
-            Rgba::hex(0xffffff),
-        );
-    }
-    canvas.unclip();
-
-    if active || focus_t > 0.05 {
-        let col = c.accent.alpha(fade_alpha(255, focus_t.max(if active { 1.0 } else { 0.0 })));
-        if gpu {
-            canvas.glow_outline(rect, r, 3.0 * u, col);
-        } else if active {
-            canvas.outline(rect, r, 3.0 * u, c.accent);
-        }
-    } else {
-        canvas.outline(rect, r, 1.2, Rgba(255, 255, 255, 34));
-    }
-}
-
-/// Floating centered clickable glass bottom prompt capsule (`(A) Play  (X) Versions & Core ...`).
+/// Floating centered clickable glass bottom prompt capsule (`(A) Play  (X) Versions ...`).
 fn draw_floating_prompt_capsule(
     home: &mut Home,
     canvas: &mut Canvas<'_>,
@@ -2260,11 +2202,11 @@ fn draw_floating_prompt_capsule(
     }
 
     let items: [(&str, Rgba, &str, bool, Hit); 5] = [
-        ("A", Rgba::hex(0x22c55e), "Play", true, Hit::DetailPlay),
-        ("X", Rgba::hex(0x3b82f6), "Actions", true, Hit::DetailActions),
-        ("Y", Rgba::hex(0xeab308), "Search", true, Hit::Search),
-        ("Select", c.raised, "Info & Edit", false, Hit::DetailEdit),
-        ("Start", c.raised, "Menu", false, Hit::StartMenu),
+        ("A", Rgba::hex(0x22c55e), "Play", true, Hit::Hint(0)),
+        ("X", Rgba::hex(0x3b82f6), "Versions", true, Hit::Hint(1)),
+        ("Y", Rgba::hex(0xeab308), "Search", true, Hit::Hint(2)),
+        ("Select", c.raised, "Details", false, Hit::Hint(4)),
+        ("Start", c.raised, "Menu", false, Hit::Hint(3)),
     ];
     let mut total_w = 24.0 * u;
     for (badge, _, lbl, round, _) in items {
@@ -2274,6 +2216,7 @@ fn draw_floating_prompt_capsule(
     }
     let cap_w = total_w.min(size.0 - 32.0 * u);
     let cap = Rect::new((size.0 - cap_w) * 0.5, size.1 - cap_h - 10.0 * u, cap_w, cap_h);
+    canvas.push_region(UiRegionKind::BottomBar, "deck_prompts", "Gamepad Prompts", cap);
     if canvas.is_gpu() {
         canvas.shadow(cap, cap_h * 0.5, 12.0 * u, 4.0 * u, Rgba(0, 0, 0, 100));
     }
@@ -2340,6 +2283,7 @@ pub fn draw_mobile(home: &mut Home, canvas: &mut Canvas<'_>, fm: FrameMetrics) {
     let u = fm.u;
     home.last_u = u;
     home.hits.clear();
+    home.deck_nav = DeckNav::default();
     home.mobile_carousel_rect = Rect::new(0.0, 0.0, 0.0, 0.0);
 
     let active_sys_col = home
@@ -2368,7 +2312,7 @@ pub fn draw_mobile(home: &mut Home, canvas: &mut Canvas<'_>, fm: FrameMetrics) {
     );
 
     let wide_mobile = safe.w >= 640.0 * u;
-    let top_h = if wide_mobile { 56.0 * u } else { 52.0 * u };
+    let top_h = if wide_mobile { 56.0 * u } else { 54.0 * u };
     let nav_h = 62.0 * u;
     let safe_bottom = safe.y + safe.h;
     let nav_top = (safe_bottom - nav_h).max(safe.y + top_h + 100.0 * u);
@@ -2480,7 +2424,9 @@ pub fn draw_mobile(home: &mut Home, canvas: &mut Canvas<'_>, fm: FrameMetrics) {
     }
 
     // Floating compact top pill bar drawn over the full-bleed Hero stage!
-    draw_deck_mobile_topbar(home, canvas, Rect::new(safe.x, safe.y, safe.w, top_h), wide_mobile, u);
+    let top_r = Rect::new(safe.x, safe.y, safe.w, top_h);
+    canvas.push_region(UiRegionKind::TopBar, "deck_mobile_top", "Mobile Top Bar", top_r);
+    draw_deck_mobile_topbar(home, canvas, top_r, wide_mobile, u);
 
     // Floating toast notice clear of the bottom tab bar.
     if home.said.as_ref().is_some_and(|(_, at)| at.elapsed() >= crate::home::SAID) {
@@ -2508,7 +2454,9 @@ pub fn draw_mobile(home: &mut Home, canvas: &mut Canvas<'_>, fm: FrameMetrics) {
     }
 
     // Persistent Thumb-Zone Bottom Navigation Bar (`Library`, `Systems`, `Search`, `Settings`).
-    draw_mobile_bottom_nav(home, canvas, Rect::new(safe.x, nav_top, safe.w, nav_h), size, u);
+    let nav_r = Rect::new(safe.x, nav_top, safe.w, nav_h);
+    canvas.push_region(UiRegionKind::BottomBar, "deck_mobile_nav", "Mobile Navigation", nav_r);
+    draw_mobile_bottom_nav(home, canvas, nav_r, size, u);
 
     // Modals & bottom sheets on top of everything.
     let full = Rect::new(0.0, 0.0, size.0, size.1);
@@ -2568,7 +2516,8 @@ fn draw_deck_mobile_topbar(
     wide_mobile: bool,
     u: f32,
 ) {
-    let c = home.theme.colours;
+    let theme = home.theme;
+    let c = theme.colours;
     let light = crate::style::is_light(c.background);
     let glass = if light { Rgba(255, 255, 255, 232) } else { Rgba(13, 20, 34, 224) };
     let border = if light { c.high } else { Rgba(255, 255, 255, 36) };
@@ -2578,15 +2527,20 @@ fn draw_deck_mobile_topbar(
     }
 
     let pad = if wide_mobile { 16.0 * u } else { 10.0 * u };
-    let pill_h = 38.0 * u;
+    let pill_h = 42.0 * u;
     let py = bar.y + (bar.h - pill_h) * 0.5;
     let cy = py + pill_h * 0.5;
     let baseline = cy + 4.5 * u;
 
     // Left circular emuforge icon pill -> opens DECK Quick Menu drawer!
     let brand_r = Rect::new(bar.x + pad, py, pill_h, pill_h);
-    canvas.rounded(brand_r, pill_h * 0.5, glass);
-    canvas.outline(brand_r, pill_h * 0.5, 1.0, border);
+    let brand_foc = home.focus == FocusZone::TopBar(5);
+    canvas.rounded(brand_r, pill_h * 0.5, if brand_foc { c.accent.alpha(42) } else { glass });
+    if brand_foc {
+        crate::style::draw_focus_ring(canvas, brand_r, pill_h * 0.5, c.accent, &theme, u);
+    } else {
+        canvas.outline(brand_r, pill_h * 0.5, 1.0, border);
+    }
     if let Some(ic) = &home.logos.icon {
         let isz = 24.0 * u;
         canvas.image_rounded(
@@ -2617,15 +2571,20 @@ fn draw_deck_mobile_topbar(
 
     // Settings circle pill
     let gear_r = Rect::new(right - pill_h, py, pill_h, pill_h);
-    canvas.rounded(gear_r, pill_h * 0.5, glass);
-    canvas.outline(gear_r, pill_h * 0.5, 1.0, border);
+    let gear_foc = home.focus == FocusZone::TopBar(2);
+    canvas.rounded(gear_r, pill_h * 0.5, if gear_foc { c.accent } else { glass });
+    if gear_foc {
+        crate::style::draw_focus_ring(canvas, gear_r, pill_h * 0.5, c.text, &theme, u);
+    } else {
+        canvas.outline(gear_r, pill_h * 0.5, 1.0, border);
+    }
     home.text.draw_centred(
         canvas,
         (gear_r.x + gear_r.w * 0.5, baseline),
         ui::GEAR,
         16.0 * u,
         Face::Icons,
-        c.text,
+        if gear_foc { c.on_accent } else { c.text },
     );
     home.hits.push((gear_r, Hit::Settings));
     right = gear_r.x - 7.0 * u;
@@ -2634,26 +2593,37 @@ fn draw_deck_mobile_topbar(
     let vlbl = deck_view_label(home.layout);
     let vw = (home.text.width(vlbl, 12.0 * u, Face::Bold) + 36.0 * u).min(126.0 * u);
     let view_r = Rect::new(right - vw, py, vw, pill_h);
-    canvas.rounded(view_r, pill_h * 0.5, glass);
-    canvas.outline(view_r, pill_h * 0.5, 1.0, border);
+    let view_foc = home.focus == FocusZone::TopBar(1);
+    canvas.rounded(view_r, pill_h * 0.5, if view_foc { c.accent } else { glass });
+    if view_foc {
+        crate::style::draw_focus_ring(canvas, view_r, pill_h * 0.5, c.text, &theme, u);
+    } else {
+        canvas.outline(view_r, pill_h * 0.5, 1.0, border);
+    }
+    let vfg = if view_foc { c.on_accent } else { c.text };
     home.text.draw(
         canvas,
         (view_r.x + 11.0 * u, baseline),
         home.layout.icon(),
         13.5 * u,
         Face::Icons,
-        c.text,
+        vfg,
     );
     let vfit = home.text.fit(vlbl, 12.0 * u, Face::Bold, (vw - 34.0 * u).max(20.0));
-    home.text.draw(canvas, (view_r.x + 28.0 * u, baseline), &vfit, 12.0 * u, Face::Bold, c.text);
+    home.text.draw(canvas, (view_r.x + 28.0 * u, baseline), &vfit, 12.0 * u, Face::Bold, vfg);
     home.hits.push((view_r, Hit::ViewCycle));
     right = view_r.x - 7.0 * u;
 
     // Search circle pill
-    let search_lit = home.search.open || !home.search.query.is_empty();
+    let search_foc = home.focus == FocusZone::TopBar(0);
+    let search_lit = home.search.open || !home.search.query.is_empty() || search_foc;
     let search_r = Rect::new(right - pill_h, py, pill_h, pill_h);
     canvas.rounded(search_r, pill_h * 0.5, if search_lit { c.accent } else { glass });
-    canvas.outline(search_r, pill_h * 0.5, 1.0, if search_lit { c.accent } else { border });
+    if search_foc {
+        crate::style::draw_focus_ring(canvas, search_r, pill_h * 0.5, c.text, &theme, u);
+    } else {
+        canvas.outline(search_r, pill_h * 0.5, 1.0, if search_lit { c.accent } else { border });
+    }
     home.text.draw_centred(
         canvas,
         (search_r.x + search_r.w * 0.5, baseline),
@@ -2671,13 +2641,14 @@ fn draw_deck_mobile_topbar(
     if rail_w >= 56.0 * u {
         let rail = Rect::new(rail_x, py, rail_w, pill_h);
         home.mobile_tab_strip = rail;
+        canvas.push_region(UiRegionKind::TabStrip, "deck_mobile_tabs", "System Capsules", rail);
         canvas.rounded(rail, pill_h * 0.5, glass);
         canvas.outline(rail, pill_h * 0.5, 1.0, border);
         let inner = Rect::new(
-            rail.x + 4.0 * u,
-            rail.y + 3.0 * u,
-            (rail.w - 8.0 * u).max(20.0),
-            rail.h - 6.0 * u,
+            rail.x + 3.0 * u,
+            rail.y + 2.0 * u,
+            (rail.w - 6.0 * u).max(20.0),
+            rail.h - 4.0 * u,
         );
         draw_system_pills_inside(home, canvas, inner, u, true);
     } else {
@@ -2694,7 +2665,8 @@ fn draw_deck_mobile_body(
 ) {
     let shown = home.visible();
     let pad = if wide_mobile { 22.0 * u } else { 14.0 * u };
-    let hdr_h = 26.0 * u;
+    let short_landscape = wide_mobile && body.h < 340.0 * u;
+    let hdr_h = if short_landscape { 22.0 * u } else { 26.0 * u };
     let stacked_hero = !wide_mobile;
 
     let has_desc = shown.get(home.chosen).copied().is_some_and(|gi| {
@@ -2705,59 +2677,67 @@ fn draw_deck_mobile_body(
 
     match home.layout {
         Layout::Showcase => {
-            let stage_h = if wide_mobile {
-                let carousel_h = (body.h * 0.45).clamp(172.0 * u, 244.0 * u);
-                (body.h - carousel_h - hdr_h - 10.0 * u).max(168.0 * u)
+            let (stage_h, hero_mode) = if short_landscape {
+                ((body.h * 0.42).clamp(92.0 * u, 114.0 * u), HeroMode::Compact)
+            } else if wide_mobile {
+                let carousel_h = (body.h * 0.48).clamp(192.0 * u, 280.0 * u);
+                ((body.h - carousel_h - hdr_h - 8.0 * u).max(160.0 * u), HeroMode::Full)
             } else if has_desc {
-                (body.h * 0.39).clamp(228.0 * u, 286.0 * u)
+                ((body.h * 0.41).clamp(242.0 * u, 294.0 * u), HeroMode::Full)
             } else {
-                (body.h * 0.31).clamp(198.0 * u, 232.0 * u)
+                ((body.h * 0.35).clamp(216.0 * u, 248.0 * u), HeroMode::Full)
             };
             let stage = Rect::new(body.x, body.y, body.w, stage_h);
-            draw_deck_hero_stage(home, canvas, stage, HeroMode::Full, stacked_hero, u);
+            draw_deck_hero_stage(home, canvas, stage, hero_mode, stacked_hero, u);
 
             let hdr =
-                Rect::new(body.x + pad, stage.y + stage.h + 4.0 * u, body.w - pad * 2.0, hdr_h);
-            draw_rail_header(home, canvas, hdr, shown.len(), wide_mobile, u);
+                Rect::new(body.x + pad, stage.y + stage.h + 2.0 * u, body.w - pad * 2.0, hdr_h);
+            draw_rail_header(home, canvas, hdr, shown.len(), false, u);
 
+            let strip_y = hdr.y + hdr.h + 4.0 * u;
             let strip = Rect::new(
                 body.x + pad,
-                hdr.y + hdr.h + 6.0 * u,
+                strip_y,
                 body.w - pad * 2.0,
-                (body.y + body.h - (hdr.y + hdr.h + 6.0 * u)).max(118.0 * u),
+                (body.y + body.h - strip_y).max(0.0),
             );
             home.mobile_carousel_rect = strip;
             home.scroll_step_px = 148.0 * u;
+            canvas.push_region(UiRegionKind::Library, "deck_mobile_carousel", "Cover Carousel", strip);
             draw_deck_portrait_carousel(home, canvas, strip, &shown, true, u);
         }
         Layout::Compact => {
-            let stage_h = if wide_mobile {
-                let strip_h = (body.h * 0.36).clamp(132.0 * u, 190.0 * u);
-                (body.h - strip_h - hdr_h - 10.0 * u).max(190.0 * u)
+            let stage_h = if short_landscape {
+                (body.h * 0.45).clamp(100.0 * u, 122.0 * u)
+            } else if wide_mobile {
+                let strip_h = (body.h * 0.46).clamp(182.0 * u, 260.0 * u);
+                (body.h - strip_h - hdr_h - 8.0 * u).max(176.0 * u)
             } else if has_desc {
-                (body.h * 0.43).clamp(250.0 * u, 316.0 * u)
+                (body.h * 0.43).clamp(254.0 * u, 316.0 * u)
             } else {
-                (body.h * 0.36).clamp(222.0 * u, 258.0 * u)
+                (body.h * 0.38).clamp(230.0 * u, 268.0 * u)
             };
             let stage = Rect::new(body.x, body.y, body.w, stage_h);
             draw_deck_hero_stage(home, canvas, stage, HeroMode::Banner, stacked_hero, u);
 
             let hdr =
-                Rect::new(body.x + pad, stage.y + stage.h + 4.0 * u, body.w - pad * 2.0, hdr_h);
-            draw_rail_header(home, canvas, hdr, shown.len(), wide_mobile, u);
+                Rect::new(body.x + pad, stage.y + stage.h + 2.0 * u, body.w - pad * 2.0, hdr_h);
+            draw_rail_header(home, canvas, hdr, shown.len(), false, u);
 
+            let strip_y = hdr.y + hdr.h + 4.0 * u;
             let strip = Rect::new(
                 body.x + pad,
-                hdr.y + hdr.h + 6.0 * u,
+                strip_y,
                 body.w - pad * 2.0,
-                (body.y + body.h - (hdr.y + hdr.h + 6.0 * u)).max(106.0 * u),
+                (body.y + body.h - strip_y).max(0.0),
             );
             home.mobile_carousel_rect = strip;
-            home.scroll_step_px = 224.0 * u;
-            draw_deck_widescreen_strip(home, canvas, strip, &shown, true, u);
+            home.scroll_step_px = 148.0 * u;
+            canvas.push_region(UiRegionKind::Library, "deck_mobile_hero_shelf", "Cover Shelf", strip);
+            draw_deck_portrait_carousel(home, canvas, strip, &shown, true, u);
         }
         Layout::Tiles => {
-            let bar_h = 46.0 * u;
+            let bar_h = 52.0 * u;
             let bar = Rect::new(body.x + pad, body.y + 4.0 * u, body.w - pad * 2.0, bar_h);
             draw_deck_slim_inspector(home, canvas, bar, shown.len(), true, u);
 
@@ -2766,13 +2746,16 @@ fn draw_deck_mobile_body(
                 body.x + pad,
                 grid_y,
                 body.w - pad * 2.0,
-                (body.y + body.h - grid_y).max(100.0 * u),
+                (body.y + body.h - grid_y).max(0.0),
             );
+            canvas.push_region(UiRegionKind::Library, "deck_mobile_grid", "Big Grid", grid_area);
             draw_deck_grid_inner(home, canvas, grid_area, &shown, true, u);
         }
         Layout::List => {
-            let stage_h = if stacked_hero {
-                (212.0 * u).min(body.h * 0.36)
+            let stage_h = if short_landscape {
+                (body.h * 0.40).clamp(92.0 * u, 112.0 * u)
+            } else if stacked_hero {
+                (226.0 * u).min(body.h * 0.40)
             } else {
                 (148.0 * u).min(body.h * 0.34)
             };
@@ -2783,12 +2766,14 @@ fn draw_deck_mobile_body(
                 Rect::new(body.x + pad, stage.y + stage.h + 2.0 * u, body.w - pad * 2.0, hdr_h);
             draw_rail_header(home, canvas, hdr, shown.len(), false, u);
 
+            let list_y = hdr.y + hdr.h + 4.0 * u;
             let list_area = Rect::new(
                 body.x + pad,
-                hdr.y + hdr.h + 4.0 * u,
+                list_y,
                 body.w - pad * 2.0,
-                (body.y + body.h - (hdr.y + hdr.h + 4.0 * u)).max(100.0 * u),
+                (body.y + body.h - list_y).max(0.0),
             );
+            canvas.push_region(UiRegionKind::Library, "deck_mobile_list", "Couch List", list_area);
             draw_deck_couch_list_inner(home, canvas, list_area, &shown, true, u);
         }
     }
@@ -2895,6 +2880,7 @@ fn draw_mobile_systems_sheet(home: &mut Home, canvas: &mut Canvas<'_>, fm: Frame
     }
     canvas.rounded(modal, 22.0 * u, glass);
     canvas.outline(modal, 22.0 * u, 1.2, border);
+    canvas.push_region(UiRegionKind::Modal, "deck_systems_sheet", "Systems", modal);
     // Eat clicks inside the modal panel so they don't hit MobileSystemsClose behind it.
     home.hits.push((modal, Hit::InfoPanel));
 
@@ -2907,9 +2893,9 @@ fn draw_mobile_systems_sheet(home: &mut Home, canvas: &mut Canvas<'_>, fm: Frame
         Face::Bold,
         c.text,
     );
-    let close_s = 34.0 * u;
+    let close_s = 40.0 * u;
     let close_r =
-        Rect::new(modal.x + modal.w - close_s - 14.0 * u, modal.y + 11.0 * u, close_s, close_s);
+        Rect::new(modal.x + modal.w - close_s - 12.0 * u, modal.y + 8.0 * u, close_s, close_s);
     canvas.rounded(close_r, close_s * 0.5, c.raised);
     canvas.outline(close_r, close_s * 0.5, 1.0, border);
     home.text.draw_centred(

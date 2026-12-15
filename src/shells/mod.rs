@@ -406,7 +406,43 @@ pub(crate) fn draw_csd_if_windowed(
     }
 }
 
-/// Draws a crisp miniature square/portrait cover thumbnail (used in KART & FORGE-01 list rows).
+/// Draws `image` (`ArtSlot::Cover`) aspect-fitted and uncropped inside a rounded card frame,
+/// keeping both 2:3 portrait box art and 1:1 square icons completely visible without cropping.
+pub(crate) fn draw_contained_cover(
+    canvas: &mut Canvas<'_>,
+    frame: Rect,
+    radius: f32,
+    image: &Image,
+    backdrop: Rgba,
+    pad: f32,
+) {
+    canvas.rounded(frame, radius, backdrop);
+    let inner = frame.inset(pad);
+    let inner_r = (radius - pad).max(4.0).min(radius);
+    canvas.image_contain_rounded(inner, inner_r, image, 1.0);
+}
+
+/// Clips `rect` to `bounds` and pushes `(clipped, hit)` only when both dimensions meet `min_dim`
+/// (use `36.0 * u` on touch layouts so scrolled slivers never emit tiny touch-target lints).
+pub(crate) fn push_clipped_hit(
+    hits: &mut Vec<(Rect, Hit)>,
+    rect: Rect,
+    bounds: Rect,
+    min_dim: f32,
+    hit: Hit,
+) {
+    let x0 = rect.x.max(bounds.x);
+    let y0 = rect.y.max(bounds.y);
+    let x1 = (rect.x + rect.w).min(bounds.x + bounds.w);
+    let y1 = (rect.y + rect.h).min(bounds.y + bounds.h);
+    let w = x1 - x0;
+    let h = y1 - y0;
+    if w >= min_dim && h >= min_dim {
+        hits.push((Rect::new(x0, y0, w, h), hit));
+    }
+}
+
+/// Draws a crisp miniature square/portrait cover thumbnail (used in DECK, KART & FORGE-01 rows).
 pub(crate) fn draw_mini_thumb(
     home: &mut Home,
     canvas: &mut Canvas<'_>,
@@ -419,7 +455,7 @@ pub(crate) fn draw_mini_thumb(
     let sys_col = c.system(game.system);
     let (_, pic) = home.facts_of(game);
     if let Some(img) = pic {
-        canvas.image_rounded(rect, radius, &img, 1.0, true);
+        draw_contained_cover(canvas, rect, radius, &img, c.panel, 1.5 * u);
         canvas.outline(rect, radius, 1.0, Rgba(255, 255, 255, 28));
         return;
     }

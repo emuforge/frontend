@@ -128,7 +128,14 @@ pub(crate) fn inspect_home(home: &mut Home, size: (u32, u32), out: &mut UiRecord
             | HomeHit::DetailScrape
             | HomeHit::DetailResearch
             | HomeHit::DetailEdit
-            | HomeHit::Versions => expand(&mut det_hull, ir),
+            | HomeHit::DetailInfo
+            | HomeHit::Versions => {
+                if rect.y > vh * 0.84 {
+                    expand(&mut bot_hull, ir);
+                } else {
+                    expand(&mut det_hull, ir);
+                }
+            }
             HomeHit::MobileLibraryTab | HomeHit::MobileSystemsSheet => expand(&mut bot_hull, ir),
             HomeHit::Version(_)
             | HomeHit::StartItem(_)
@@ -408,6 +415,11 @@ fn describe_home_hit(
         HomeHit::DetailActions => {
             m.role = UiRole::Button;
             m.label = "Game Actions".into();
+            m.pad_focusable = true;
+        }
+        HomeHit::DetailInfo => {
+            m.role = UiRole::Button;
+            m.label = "Game Details".into();
             m.pad_focusable = true;
         }
         HomeHit::Settings => {
@@ -716,9 +728,7 @@ fn describe_home_hit(
             m.pad_focusable = true;
         }
     }
-    if home.theme.style == crate::theme::UiStyle::Forge01
-        && let Some(focused) = home.forge_focus_of(hit)
-    {
+    if let Some(focused) = home.shell_focus_of(hit) {
         m.focused = !modal_open && home.search.keys.is_none() && focused;
     }
     m

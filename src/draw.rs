@@ -189,6 +189,8 @@ pub struct Canvas<'a> {
     height: i32,
     /// Nothing is drawn outside of it.
     clip: (i32, i32, i32, i32),
+    /// Saved parent clip rects for nested [`Canvas::push_clip`] / [`Canvas::pop_clip`] scopes.
+    clip_stack: Vec<(i32, i32, i32, i32)>,
     /// Largest corner radius any rounded primitive may use (see [`Canvas::set_radius_cap`]).
     radius_cap: f32,
 }
@@ -203,6 +205,7 @@ impl<'a> Canvas<'a> {
             width,
             height,
             clip: (0, 0, width, height),
+            clip_stack: Vec::new(),
             radius_cap: f32::INFINITY,
         }
     }
@@ -216,6 +219,7 @@ impl<'a> Canvas<'a> {
             width,
             height,
             clip: (0, 0, width, height),
+            clip_stack: Vec::new(),
             radius_cap: f32::INFINITY,
         }
     }
@@ -229,6 +233,7 @@ impl<'a> Canvas<'a> {
             width,
             height,
             clip: (0, 0, width, height),
+            clip_stack: Vec::new(),
             radius_cap: f32::INFINITY,
         }
     }
@@ -271,6 +276,13 @@ impl<'a> Canvas<'a> {
         (self.width as f32, self.height as f32)
     }
 
+    /// Active clip rectangle in pixels.
+    #[must_use]
+    pub fn clip_rect(&self) -> Rect {
+        let (x0, y0, x1, y1) = self.clip;
+        Rect::new(x0 as f32, y0 as f32, (x1 - x0).max(0) as f32, (y1 - y0).max(0) as f32)
+    }
+
     /// Draws only in `rect` from now on, until [`Canvas::unclip`].
     pub fn clip(&mut self, rect: Rect) {
         let x0 = (rect.x.floor() as i32).clamp(0, self.width);
@@ -283,8 +295,42 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// Pushes the active clip rect and intersects it with `rect` so nested widgets never clobber
+    /// an outer scroll container's clip. Pair with [`Canvas::pop_clip`].
+    pub fn push_clip(&mut self, rect: Rect) {
+        let prev = self.clip;
+        self.clip_stack.push(prev);
+        let x0 = (rect.x.floor() as i32).clamp(prev.0, prev.2);
+        let y0 = (rect.y.floor() as i32).clamp(prev.1, prev.3);
+        let x1 = ((rect.x + rect.w).ceil() as i32).clamp(x0, prev.2);
+        let y1 = ((rect.y + rect.h).ceil() as i32).clamp(y0, prev.3);
+        self.clip = (x0, y0, x1, y1);
+        if let Target::Gpu(frame) = &mut self.target {
+            frame.commands.push(UiCmd::Clip([x0, y0, (x1 - x0).max(0), (y1 - y0).max(0)]));
+        }
+    }
+
+    /// Restores the clip rect saved by the matching [`Canvas::push_clip`].
+    pub fn pop_clip(&mut self) {
+        let restored = self.clip_stack.pop().unwrap_or((0, 0, self.width, self.height));
+        self.clip = restored;
+        if let Target::Gpu(frame) = &mut self.target {
+            if restored == (0, 0, self.width, self.height) {
+                frame.commands.push(UiCmd::Unclip);
+            } else {
+                frame.commands.push(UiCmd::Clip([
+                    restored.0,
+                    restored.1,
+                    (restored.2 - restored.0).max(0),
+                    (restored.3 - restored.1).max(0),
+                ]));
+            }
+        }
+    }
+
     /// Draws in all of it again.
     pub fn unclip(&mut self) {
+        self.clip_stack.clear();
         self.clip = (0, 0, self.width, self.height);
         if let Target::Gpu(frame) = &mut self.target {
             frame.commands.push(UiCmd::Unclip);
@@ -2035,6 +2081,20 @@ impl Canvas<'_> {
         self.image(place, image, alpha);
     }
 
+    /// Draws `image` aspect-fitted centered inside `rect` with rounded corners and zero cropping.
+    pub fn image_contain_rounded(&mut self, rect: Rect, radius: f32, image: &Image, alpha: f32) {
+        if rect.w <= 0.0 || rect.h <= 0.0 {
+            return;
+        }
+        let shape = image.shape().max(0.01);
+        let (mut w, mut h) = (rect.w, rect.w / shape);
+        if h > rect.h {
+            (w, h) = (rect.h * shape, rect.h);
+        }
+        let place = Rect::new(rect.x + (rect.w - w) * 0.5, rect.y + (rect.h - h) * 0.5, w, h);
+        self.image_rounded(place, radius.min(self.radius_cap), image, alpha, false);
+    }
+
     /// Draws `image` clipped to a rounded rectangle with smooth anti-aliased corners.
     ///
     /// When `cover` is `true`, uses aspect-fill cropping; when `false`, stretches to `rect`.
@@ -2859,17 +2919,19 @@ impl Text {
         if matches!(canvas.target, Target::Inspect(_)) {
             let w = self.width(text, size, face);
             let clip = canvas.clip_inspect_rect();
-            if let Target::Inspect(rec) = &mut canvas.target {
-                // Skip pure icon-font glyphs so icon codes do not show up as unreadable text lints.
-                if face != Face::Icons {
-                    rec.push_text(
-                        text,
-                        InspectRect::new(x, y - size * 0.82, w, size * 1.1),
-                        size,
-                        rgba_arr(color),
-                        clip,
-                    );
-                }
+            let rect = InspectRect::new(x, y - size * 0.82, w, size * 1.1);
+            // Skip text runs completely outside the active clip rect (culled by the rasterizer).
+            let in_clip = clip.w > 0.0
+                && clip.h > 0.0
+                && rect.x + rect.w > clip.x
+                && rect.x < clip.x + clip.w
+                && rect.y + rect.h > clip.y
+                && rect.y < clip.y + clip.h;
+            if in_clip
+                && face != Face::Icons
+                && let Target::Inspect(rec) = &mut canvas.target
+            {
+                rec.push_text(text, rect, size, rgba_arr(color), clip);
             }
             return w;
         }

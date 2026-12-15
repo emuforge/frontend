@@ -170,6 +170,21 @@ pub(crate) struct ForgeNav {
     pub more_at: (i32, i32),
 }
 
+/// What the DECK shell drew this frame, so gamepad navigation follows the real geometry.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct DeckNav {
+    /// Whether the TopBar `Hero View` quick toggle pill was drawn.
+    pub hero_view_btn: bool,
+    /// Whether a Hero CTA / Slim Inspector details bar was drawn above the games.
+    pub has_details: bool,
+    /// Highest focusable [`FocusZone::Details`] index drawn (`0..=3`).
+    pub details_max: usize,
+    /// Whether the Details CTAs are stacked in 2 rows (portrait mobile: `0/1` over `2/3`).
+    pub details_two_rows: bool,
+    /// Whether the Details bar is the Big Grid slim inspector (`0=Play, 1=Fav, 2=Actions`).
+    pub is_slim_grid: bool,
+}
+
 /// What can be pointed at on the home screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Hit {
@@ -193,6 +208,7 @@ pub(crate) enum Hit {
     SetLayout(Layout),
     StartMenu,
     DetailActions,
+    DetailInfo,
     FullscreenToggle,
     Settings,
     DetailPlay,
@@ -401,6 +417,8 @@ pub struct Home {
     pub(crate) sort_mode: usize,
     /// What the FORGE-01 shell drew last frame, for geometry-true gamepad navigation.
     pub(crate) forge_nav: ForgeNav,
+    /// What the DECK shell drew last frame, for geometry-true gamepad navigation.
+    pub(crate) deck_nav: DeckNav,
     /// Whether the window is currently fullscreen (for the top-bar icon and CSD chrome).
     pub is_fullscreen: bool,
     /// Whether the window is currently maximized (for the CSD maximize/restore glyph).
@@ -522,6 +540,7 @@ impl Home {
             stage_filter: 0,
             sort_mode: 0,
             forge_nav: ForgeNav::default(),
+            deck_nav: DeckNav::default(),
             is_fullscreen: false,
             is_maximized: false,
             window_cmd: None,
@@ -921,16 +940,336 @@ impl Home {
         Flow::Stay
     }
 
-    /// FORGE-01 `X`: the Versions & Core picker, or the game actions menu when there is only
-    /// one version and one core to choose from.
-    fn forge_versions_or_actions(&mut self) {
+    /// Opens the standard game details/options overlay (`game_info`) for the chosen game.
+    pub(crate) fn open_game_info(&mut self) {
+        if self.chosen_group().is_some() {
+            self.info_overlay = Some(0);
+            self.detail_scroll = 0.0;
+            self.detail_max_scroll = 0.0;
+        }
+    }
+
+    /// Cycles the active library layout in the active shell's natural view order.
+    pub(crate) fn cycle_layout(&mut self) {
+        if self.is_mobile_mode()
+            && !matches!(
+                self.theme.style,
+                crate::theme::UiStyle::Deck | crate::theme::UiStyle::Forge01
+            )
+        {
+            let next = if self.layout == Layout::List { Layout::Tiles } else { Layout::List };
+            self.set_layout(next);
+        } else if self.theme.style == crate::theme::UiStyle::Deck {
+            let next = match self.layout {
+                Layout::Showcase => Layout::Compact,
+                Layout::Compact => Layout::Tiles,
+                Layout::Tiles => Layout::List,
+                Layout::List => Layout::Showcase,
+            };
+            self.set_layout(next);
+        } else if self.theme.style == crate::theme::UiStyle::Forge01 {
+            self.forge_cycle_layout();
+        } else {
+            self.set_layout(self.layout.step(1));
+        }
+    }
+
+    /// Opens the Versions & Core picker when a game has multiple versions or cores, or falls back
+    /// to the game actions menu when there is only one version and one core.
+    pub(crate) fn versions_or_actions(&mut self, at: (f32, f32)) {
         let cores = |g: &Group| SYSTEMS[g.system].cores.len();
         if self.chosen_group().is_some_and(|g| g.versions.len() > 1 || cores(g) > 1) {
             self.open_versions();
         } else {
-            let at = (self.forge_nav.more_at.0 as f32, self.forge_nav.more_at.1 as f32);
             self.open_game_context(at);
         }
+    }
+
+    /// Whether `hit` holds gamepad focus in the active shell (`None` when focus falls back to the
+    /// default element metadata in `inspect.rs`).
+    pub(crate) fn shell_focus_of(&self, hit: Hit) -> Option<bool> {
+        match self.theme.style {
+            crate::theme::UiStyle::Forge01 => self.forge_focus_of(hit),
+            crate::theme::UiStyle::Deck => self.deck_focus_of(hit),
+            _ => None,
+        }
+    }
+
+    /// Whether `hit` holds gamepad focus in the DECK shell.
+    pub(crate) fn deck_focus_of(&self, hit: Hit) -> Option<bool> {
+        let f = self.focus;
+        let slim = self.deck_nav.is_slim_grid;
+        Some(match hit {
+            Hit::StartMenu => f == FocusZone::TopBar(5),
+            Hit::Search => {
+                f == FocusZone::TopBar(0) || (self.search.open && self.search.keys.is_none())
+            }
+            Hit::ViewCycle => f == FocusZone::TopBar(1),
+            Hit::HeroViewToggle => f == FocusZone::TopBar(4),
+            Hit::Settings => f == FocusZone::TopBar(2),
+            Hit::FullscreenToggle => f == FocusZone::TopBar(3),
+            Hit::DetailPlay => f == FocusZone::Details(0),
+            Hit::DetailFavorite => f == FocusZone::Details(1),
+            Hit::Versions => !slim && f == FocusZone::Details(2),
+            Hit::DetailActions => {
+                if slim {
+                    f == FocusZone::Details(2)
+                } else {
+                    f == FocusZone::Details(3)
+                }
+            }
+            Hit::DetailScrape | Hit::DetailResearch | Hit::DetailEdit => false,
+            _ => return None,
+        })
+    }
+
+    /// DECK gamepad navigation following the actual rendered top-to-bottom geometry
+    /// (`TopBar` <-> `Details` <-> `Games`) across all 4 layouts and desktop/mobile.
+    fn press_deck(&mut self, button: Button) -> Option<Flow> {
+        let nav = self.deck_nav;
+        let tabs = self.tabs().len().max(1);
+        let count = self.visible().len();
+        let has_game = count > 0;
+        let mobile = self.is_mobile_mode();
+
+        // Global shortcuts consistent across all zones.
+        match button {
+            Button::L1 | Button::R1 => {
+                if matches!(self.focus, FocusZone::Details(_)) {
+                    self.focus = FocusZone::Games;
+                }
+                let next = if button == Button::L1 {
+                    (self.tab + tabs - 1) % tabs
+                } else {
+                    (self.tab + 1) % tabs
+                };
+                self.change_tab(next);
+                return Some(Flow::Stay);
+            }
+            Button::Select => {
+                self.focus = FocusZone::Games;
+                self.open_game_info();
+                return Some(Flow::Stay);
+            }
+            Button::North => {
+                self.focus = FocusZone::Games;
+                self.open_search(true);
+                return Some(Flow::Stay);
+            }
+            Button::West if has_game => {
+                self.versions_or_actions((260.0, 220.0));
+                return Some(Flow::Stay);
+            }
+            Button::Start => {
+                self.focus = FocusZone::Games;
+                self.start_menu = Some(0);
+                self.anim.on_overlay_open(self.gpu_accelerated);
+                return Some(Flow::Stay);
+            }
+            _ => {}
+        }
+
+        match self.focus {
+            FocusZone::TopBar(idx) => {
+                // Visual left-to-right order:
+                // Brand/StartMenu(5), Search(0), ViewCycle(1), [HeroView(4)], Settings(2), [Fullscreen(3)]
+                let mut order = Vec::with_capacity(6);
+                order.push(5usize);
+                order.push(0);
+                order.push(1);
+                if !mobile && nav.hero_view_btn {
+                    order.push(4);
+                }
+                order.push(2);
+                if !mobile {
+                    order.push(3);
+                }
+                let pos = order.iter().position(|&o| o == idx).unwrap_or(1);
+                match button {
+                    Button::Left if pos > 0 => {
+                        self.focus = FocusZone::TopBar(order[pos - 1]);
+                    }
+                    Button::Right if pos + 1 < order.len() => {
+                        self.focus = FocusZone::TopBar(order[pos + 1]);
+                    }
+                    Button::Down => {
+                        if has_game && nav.has_details {
+                            self.focus = FocusZone::Details(0);
+                        } else {
+                            self.focus = FocusZone::Games;
+                        }
+                    }
+                    Button::East => self.focus = FocusZone::Games,
+                    Button::South => match idx {
+                        5 => {
+                            self.focus = FocusZone::Games;
+                            self.start_menu = Some(0);
+                            self.anim.on_overlay_open(self.gpu_accelerated);
+                        }
+                        0 => {
+                            self.focus = FocusZone::Games;
+                            self.open_search(true);
+                        }
+                        1 => self.cycle_layout(),
+                        4 => {
+                            let next = if self.layout == Layout::Compact {
+                                Layout::Showcase
+                            } else {
+                                Layout::Compact
+                            };
+                            self.set_layout(next);
+                        }
+                        2 => {
+                            self.focus = FocusZone::Games;
+                            self.wants_settings = true;
+                        }
+                        3 => {
+                            self.focus = FocusZone::Games;
+                            self.wants_fullscreen = true;
+                        }
+                        _ => {}
+                    },
+                    _ => {}
+                }
+                Some(Flow::Stay)
+            }
+            FocusZone::Details(idx) => {
+                if !has_game || !nav.has_details {
+                    self.focus = FocusZone::Games;
+                    return Some(Flow::Stay);
+                }
+                let max = nav.details_max;
+                let idx = idx.min(max);
+                match button {
+                    Button::East => self.focus = FocusZone::Games,
+                    Button::South => {
+                        self.focus = FocusZone::Games;
+                        if nav.is_slim_grid {
+                            match idx {
+                                0 => return Some(self.play_version(None)),
+                                1 => self.toggle_favorite_chosen(),
+                                _ => self.open_game_context((260.0, 220.0)),
+                            }
+                        } else {
+                            match idx {
+                                0 => return Some(self.play_version(None)),
+                                1 => self.toggle_favorite_chosen(),
+                                2 => self.open_versions(),
+                                _ => self.open_game_context((260.0, 220.0)),
+                            }
+                        }
+                    }
+                    _ if nav.details_two_rows => match button {
+                        Button::Left if idx == 1 => self.focus = FocusZone::Details(0),
+                        Button::Left if idx == 3 => self.focus = FocusZone::Details(2),
+                        Button::Right if idx == 0 && max >= 1 => {
+                            self.focus = FocusZone::Details(1);
+                        }
+                        Button::Right if idx == 2 && max >= 3 => {
+                            self.focus = FocusZone::Details(3);
+                        }
+                        Button::Up if idx <= 1 => self.focus = FocusZone::TopBar(0),
+                        Button::Up if idx == 2 => self.focus = FocusZone::Details(0),
+                        Button::Up => self.focus = FocusZone::Details(1.min(max)),
+                        Button::Down if idx == 0 && max >= 2 => {
+                            self.focus = FocusZone::Details(2);
+                        }
+                        Button::Down if idx == 1 && max >= 3 => {
+                            self.focus = FocusZone::Details(3);
+                        }
+                        Button::Down => self.focus = FocusZone::Games,
+                        _ => {}
+                    },
+                    Button::Left if idx > 0 => self.focus = FocusZone::Details(idx - 1),
+                    Button::Right if idx < max => self.focus = FocusZone::Details(idx + 1),
+                    Button::Up => self.focus = FocusZone::TopBar(0),
+                    Button::Down => self.focus = FocusZone::Games,
+                    _ => {}
+                }
+                Some(Flow::Stay)
+            }
+            FocusZone::Games => {
+                if !has_game {
+                    return match button {
+                        Button::Up => {
+                            self.focus = FocusZone::TopBar(0);
+                            Some(Flow::Stay)
+                        }
+                        _ => None,
+                    };
+                }
+                let (rows, columns) = self.seen;
+                let cols = columns.max(1);
+                let up_zone = if nav.has_details {
+                    FocusZone::Details(if nav.details_two_rows && nav.details_max >= 2 {
+                        2
+                    } else {
+                        0
+                    })
+                } else {
+                    FocusZone::TopBar(0)
+                };
+                match self.layout {
+                    Layout::Showcase | Layout::Compact => match button {
+                        Button::Left => self.move_by(-1),
+                        Button::Right => self.move_by(1),
+                        Button::Up => self.focus = up_zone,
+                        Button::Down => {}
+                        Button::L2 => self.move_by(-(cols as isize)),
+                        Button::R2 => self.move_by(cols as isize),
+                        Button::South => return Some(self.play_version(None)),
+                        Button::East if self.search.open => self.delete(),
+                        Button::East if !self.search.query.is_empty() => self.close_search(true),
+                        Button::East => self.quit_confirm = Some(false),
+                        _ => {}
+                    },
+                    Layout::Tiles => match button {
+                        Button::Left => self.move_by(-1),
+                        Button::Right => self.move_by(1),
+                        Button::Up if self.chosen < cols => self.focus = up_zone,
+                        Button::Up => self.move_by(-(cols as isize)),
+                        Button::Down => {
+                            if self.chosen + cols < count {
+                                self.move_by(cols as isize);
+                            } else if self.chosen / cols + 1 < count.div_ceil(cols) {
+                                self.select(count - 1);
+                            }
+                        }
+                        Button::L2 => self.move_by(-((rows.max(1) * cols) as isize)),
+                        Button::R2 => self.move_by((rows.max(1) * cols) as isize),
+                        Button::South => return Some(self.play_version(None)),
+                        Button::East if self.search.open => self.delete(),
+                        Button::East if !self.search.query.is_empty() => self.close_search(true),
+                        Button::East => self.quit_confirm = Some(false),
+                        _ => {}
+                    },
+                    Layout::List => match button {
+                        Button::Up if self.chosen == 0 => self.focus = up_zone,
+                        Button::Up => self.move_by(-1),
+                        Button::Down => self.move_by(1),
+                        Button::L2 => self.move_by(-(rows.max(1) as isize)),
+                        Button::R2 => self.move_by(rows.max(1) as isize),
+                        Button::South => return Some(self.play_version(None)),
+                        Button::East if self.search.open => self.delete(),
+                        Button::East if !self.search.query.is_empty() => self.close_search(true),
+                        Button::East => self.quit_confirm = Some(false),
+                        _ => {}
+                    },
+                }
+                Some(Flow::Stay)
+            }
+            FocusZone::Filter(_) | FocusZone::Row(_) => {
+                self.focus = FocusZone::Games;
+                Some(Flow::Stay)
+            }
+        }
+    }
+
+    /// FORGE-01 `X`: the Versions & Core picker, or the game actions menu when there is only
+    /// one version and one core to choose from.
+    fn forge_versions_or_actions(&mut self) {
+        let at = (self.forge_nav.more_at.0 as f32, self.forge_nav.more_at.1 as f32);
+        self.versions_or_actions(at);
     }
 
     /// FORGE-01 gamepad navigation, following what the shell drew last frame
@@ -5166,6 +5505,13 @@ impl View for Home {
             self.changed = true;
             return flow;
         }
+        if self.theme.style == crate::theme::UiStyle::Deck
+            && !self.library.games.is_empty()
+            && let Some(flow) = self.press_deck(button)
+        {
+            self.changed = true;
+            return flow;
+        }
         // Top-right / left-rail toolbar controller focus:
         // Mobile has 3 buttons (0=Search, 1=Layout, 2=Settings); desktop adds 3=Fullscreen.
         if let FocusZone::TopBar(idx) = self.focus {
@@ -5590,24 +5936,7 @@ impl View for Home {
                 self.top = 0.0;
                 self.select(0);
             }
-            Hit::ViewCycle => {
-                if self.is_mobile_mode() && self.theme.style != crate::theme::UiStyle::Deck {
-                    let next =
-                        if self.layout == Layout::List { Layout::Tiles } else { Layout::List };
-                    self.set_layout(next);
-                } else if self.theme.style == crate::theme::UiStyle::Deck {
-                    // DECK mockup cycle order: Carousel -> Hero Banner -> Big Grid -> Couch List
-                    let next = match self.layout {
-                        Layout::Showcase => Layout::Compact,
-                        Layout::Compact => Layout::Tiles,
-                        Layout::Tiles => Layout::List,
-                        Layout::List => Layout::Showcase,
-                    };
-                    self.set_layout(next);
-                } else {
-                    self.set_layout(self.layout.step(1));
-                }
-            }
+            Hit::ViewCycle => self.cycle_layout(),
             Hit::HeroViewToggle => {
                 let next =
                     if self.layout == Layout::Compact { Layout::Showcase } else { Layout::Compact };
@@ -5618,6 +5947,7 @@ impl View for Home {
                 self.start_menu = Some(0);
                 self.anim.on_overlay_open(self.gpu_accelerated);
             }
+            Hit::DetailInfo => self.open_game_info(),
             Hit::DetailActions => {
                 if let Some(group) = self.chosen_group().cloned() {
                     let entry = self.entry(group.chosen()).clone();
@@ -6239,6 +6569,8 @@ mod tests {
         nes(&folder, "Super Mario Bros");
         let library = Library::in_memory(&[(0, folder)]).expect("a library");
         let mut screen = Home::new(library, Vec::new(), false, None);
+        screen
+            .set_theme_spec(ThemeSpec { style: crate::theme::UiStyle::Kart, ..Default::default() });
         screen.set_layout(Layout::List);
         let mut pixels = vec![0u8; 960 * 720 * 4];
         screen.draw(&mut pixels, (960, 720));
@@ -6766,7 +7098,8 @@ mod tests {
         let mut pixels = vec![0u8; 1280 * 720 * 4];
 
         // 1. Both DECK Carousel (Showcase) and DECK Hero Banner (Compact):
-        // Down focuses Details(0), Up/Down returns cleanly to Games without moving chosen!
+        // Up focuses Details(0) -> Up focuses TopBar -> Down returns to Details -> Down returns
+        // cleanly to Games without moving chosen, and Down from Games never jumps backward!
         for layout in [Layout::Showcase, Layout::Compact] {
             screen.set_layout(layout);
             screen.draw(&mut pixels, (1280, 720));
@@ -6774,28 +7107,34 @@ mod tests {
             let before = screen.chosen;
             assert!(before >= 1);
 
+            // Down from bottom carousel/shelf stays on Games (no reversed upward jump).
             screen.press(Button::Down);
+            assert_eq!(screen.focus, FocusZone::Games);
+
+            // Up enters Hero Stage CTAs (Details), Right steps to Favorite, Up enters TopBar.
+            screen.press(Button::Up);
             assert_eq!(screen.focus, FocusZone::Details(0));
             screen.press(Button::Right);
             assert_eq!(screen.focus, FocusZone::Details(1));
             screen.press(Button::Up);
             assert_eq!(
                 screen.focus,
-                FocusZone::Games,
-                "{layout:?}: Up from Details must return to Games"
-            );
-            assert_eq!(
-                screen.chosen, before,
-                "{layout:?}: Up from Details must not move carousel left"
+                FocusZone::TopBar(0),
+                "{layout:?}: Up from Details must reach TopBar"
             );
 
+            // Down steps cleanly TopBar -> Details(0) -> Games without changing chosen!
             screen.press(Button::Down);
             assert_eq!(screen.focus, FocusZone::Details(0));
             screen.press(Button::Down);
             assert_eq!(
                 screen.focus,
                 FocusZone::Games,
-                "{layout:?}: Down again from Details must exit cleanly back to Games"
+                "{layout:?}: Down from Details must return cleanly to Games"
+            );
+            assert_eq!(
+                screen.chosen, before,
+                "{layout:?}: vertical focus navigation must not move carousel"
             );
         }
 

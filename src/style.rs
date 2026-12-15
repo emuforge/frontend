@@ -208,9 +208,24 @@ pub fn draw_focus_ring(
     match theme.style {
         UiStyle::Deck => {
             if canvas.is_gpu() {
-                canvas.glow_outline(rect, radius, (2.6 * u).max(2.0), accent);
+                canvas.glow_outline(rect, radius, (3.0 * u).max(2.5), accent);
             } else {
-                canvas.outline(rect, radius, (2.6 * u).max(2.0), accent);
+                // 3-ring concentric alpha glow approximation (deck-notes.md §4.3).
+                let outer2 = Rect::new(
+                    rect.x - 4.0 * u,
+                    rect.y - 4.0 * u,
+                    rect.w + 8.0 * u,
+                    rect.h + 8.0 * u,
+                );
+                let outer1 = Rect::new(
+                    rect.x - 2.0 * u,
+                    rect.y - 2.0 * u,
+                    rect.w + 4.0 * u,
+                    rect.h + 4.0 * u,
+                );
+                canvas.outline(outer2, radius + 4.0 * u, (2.0 * u).max(1.5), accent.alpha(34));
+                canvas.outline(outer1, radius + 2.0 * u, (2.0 * u).max(1.5), accent.alpha(76));
+                canvas.outline(rect, radius, (3.0 * u).max(2.5), accent);
             }
         }
         UiStyle::Kart => {
@@ -455,7 +470,20 @@ pub fn draw_no_art_card(
             if canvas.is_gpu() {
                 canvas.rounded_grad_h(card, r, Rgba(255, 255, 255, 14), sys_col.alpha(34));
             }
-            canvas.clip(card);
+            canvas.push_clip(card);
+            let clip = canvas.clip_rect();
+            let vis_w = (clip.x + clip.w - card.x).min(card.w).max(0.0);
+            let vis_bottom = (clip.y + clip.h).min(card.y + card.h);
+
+            // Subtle console-striped cartridge sheen bands (matching deck-big-picture.html).
+            let stripe_col = Rgba(255, 255, 255, if light { 22 } else { 15 });
+            let band_step = (26.0 * u).max(14.0);
+            let band_h = (8.0 * u).max(4.0);
+            let mut sy = card.y + 22.0 * u;
+            while sy < card.y + card.h - 24.0 * u {
+                canvas.fill(Rect::new(card.x, sy, card.w, band_h), stripe_col);
+                sy += band_step;
+            }
 
             // 5 small pill ridges along the top cartridge grip edge.
             let pad_x = (12.0 * u).min(card.w * 0.1);
@@ -481,65 +509,78 @@ pub fn draw_no_art_card(
                 );
             }
 
-            // System · Year uppercase eyebrow.
-            let badge = format!(
-                "{}{}",
-                sys_label.to_ascii_uppercase(),
-                year.map(|y| format!("  ·  {y}")).unwrap_or_default()
-            );
-            let bsz = (if big { 11.5 } else { 9.8 }) * u;
-            let bfit = text.fit(&badge, bsz, Face::Bold, (card.w - pad_x * 2.0).max(24.0));
-            text.draw(
-                canvas,
-                (card.x + pad_x, card.y + 34.0 * u),
-                &bfit,
-                bsz,
-                Face::Bold,
-                Rgba::hex(0xffffff).alpha(215),
-            );
-
-            // Bold left-aligned hero display title.
-            let tsz = (if big { 26.0 } else { 16.5 }) * u;
-            let lines = text.wrap(
-                title,
-                tsz,
-                Face::Bold,
-                (card.w - pad_x * 2.0).max(40.0),
-                if big { 3 } else { 4 },
-            );
-            let lh = tsz * 1.16;
-            let mut ty = card.y + 52.0 * u + tsz * 0.72;
-            let ink = Rgba::hex(0xffffff);
-            for line in lines {
-                if ty > card.y + card.h - 46.0 * u {
-                    break;
-                }
-                text.draw(canvas, (card.x + pad_x, ty), &line, tsz, Face::Bold, ink);
-                ty += lh;
-            }
-
-            // Compact UNSCRAPED ROM pill above bottom edge (leaves room for DECK's system chip).
-            if card.h >= 120.0 * u {
-                let pill_lbl = "UNSCRAPED ROM";
-                let psz = (if big { 10.0 } else { 8.5 }) * u;
-                let pw = (text.width(pill_lbl, psz, Face::MonoBold) + 14.0 * u)
-                    .min(card.w - pad_x * 2.0);
-                let ph = 18.0 * u;
-                let pr = Rect::new(card.x + pad_x, card.y + card.h - ph - 32.0 * u, pw, ph);
-                canvas.rounded(pr, 5.0 * u, Rgba(0, 0, 0, 96));
-                canvas.outline(pr, 5.0 * u, 1.0, Rgba(255, 255, 255, 68));
-                let pfit = text.fit(pill_lbl, psz, Face::MonoBold, (pw - 8.0 * u).max(12.0));
-                text.draw_centred(
-                    canvas,
-                    (pr.x + pr.w * 0.5, pr.y + ph * 0.5 + psz * 0.36),
-                    &pfit,
-                    psz,
-                    Face::MonoBold,
-                    Rgba::hex(0xf8fafc),
+            let text_room = (vis_w - pad_x * 2.0).max(0.0);
+            let draw_x = card.x + pad_x;
+            // Only paint text inside the visible portion of the clip so peeking cards never clip.
+            if text_room >= 24.0 * u && draw_x >= clip.x - 1.0 {
+                // System · Year uppercase eyebrow.
+                let badge = format!(
+                    "{}{}",
+                    sys_label.to_ascii_uppercase(),
+                    year.map(|y| format!("  ·  {y}")).unwrap_or_default()
                 );
+                let bsz = (if big { 11.5 } else { 9.8 }) * u;
+                let badge_y = card.y + 34.0 * u;
+                if badge_y - bsz >= clip.y && badge_y + bsz * 0.3 <= vis_bottom {
+                    let bfit = text.fit(&badge, bsz, Face::Bold, text_room);
+                    text.draw(
+                        canvas,
+                        (draw_x, badge_y),
+                        &bfit,
+                        bsz,
+                        Face::Bold,
+                        Rgba::hex(0xffffff).alpha(215),
+                    );
+                }
+
+                // Bold left-aligned hero display title.
+                let tsz = (if big { 26.0 } else { 16.5 }) * u;
+                let lines = text.wrap(
+                    title,
+                    tsz,
+                    Face::Bold,
+                    text_room,
+                    if big { 3 } else { 4 },
+                );
+                let lh = tsz * 1.16;
+                let mut ty = card.y + 52.0 * u + tsz * 0.72;
+                let ink = Rgba::hex(0xffffff);
+                let max_ty = (card.y + card.h - 54.0 * u).min(vis_bottom - tsz * 0.35);
+                for line in lines {
+                    if ty > max_ty {
+                        break;
+                    }
+                    if ty - tsz * 0.85 >= clip.y {
+                        text.draw(canvas, (draw_x, ty), &line, tsz, Face::Bold, ink);
+                    }
+                    ty += lh;
+                }
+
+                // Compact UNSCRAPED ROM pill above bottom edge (leaves room for DECK's system chip).
+                if card.h >= 120.0 * u && text_room >= 60.0 * u {
+                    let pill_lbl = "UNSCRAPED ROM";
+                    let psz = (if big { 10.0 } else { 8.5 }) * u;
+                    let pw = (text.width(pill_lbl, psz, Face::MonoBold) + 14.0 * u).min(text_room);
+                    let ph = 18.0 * u;
+                    let pr = Rect::new(draw_x, card.y + card.h - ph - 32.0 * u, pw, ph);
+                    if pr.y >= clip.y && pr.y + pr.h <= vis_bottom {
+                        canvas.rounded(pr, 5.0 * u, Rgba(0, 0, 0, 96));
+                        canvas.outline(pr, 5.0 * u, 1.0, Rgba(255, 255, 255, 68));
+                        let pfit =
+                            text.fit(pill_lbl, psz, Face::MonoBold, (pw - 8.0 * u).max(12.0));
+                        text.draw_centred(
+                            canvas,
+                            (pr.x + pr.w * 0.5, pr.y + ph * 0.5 + psz * 0.36),
+                            &pfit,
+                            psz,
+                            Face::MonoBold,
+                            Rgba::hex(0xf8fafc),
+                        );
+                    }
+                }
             }
             let _ = sys_code;
-            canvas.unclip();
+            canvas.pop_clip();
             canvas.outline(card, r, 1.0, sys_col.alpha(128));
         }
         UiStyle::Kart => {
@@ -693,7 +734,7 @@ pub fn draw_no_art_card(
             let cut = (6.0 * u).min(card.h * 0.2);
             let pcb_bg = if light { Rgba::hex(0xf4f2ea) } else { Rgba::hex(0x11141a) };
             canvas.chamfered(card, cut, pcb_bg);
-            canvas.clip(card);
+            canvas.push_clip(card);
             canvas.dot_grid(card, (10.0 * u).max(8.0), sys_col.alpha(if light { 26 } else { 32 }));
 
             // Top bus header bar
@@ -744,7 +785,7 @@ pub fn draw_no_art_card(
                 canvas.fill(Rect::new(px, pin_y, pin_w, pin_h), gold);
                 px += pin_w + pin_gap;
             }
-            canvas.unclip();
+            canvas.pop_clip();
             canvas.chamfered_outline(card, cut, 1.0, sys_col.alpha(160));
         }
     }
