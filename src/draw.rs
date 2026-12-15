@@ -442,11 +442,22 @@ impl<'a> Canvas<'a> {
             pixels[start..end].as_chunks_mut::<4>().0.fill([color.0, color.1, color.2, 255]);
             return;
         }
+        let chunks = pixels[start..end].as_chunks_mut::<4>().0;
         let inv = 255 - a;
         let sr = u32::from(color.0) * a;
         let sg = u32::from(color.1) * a;
         let sb = u32::from(color.2) * a;
-        for pixel in pixels[start..end].as_chunks_mut::<4>().0 {
+        // Fast branchless auto-vectorizable path when destination span is fully opaque
+        // (the common case on software framebuffers).
+        if chunks.len() >= 8 && chunks.iter().all(|px| px[3] == 255) {
+            for pixel in chunks {
+                pixel[0] = div255(u32::from(pixel[0]) * inv + sr);
+                pixel[1] = div255(u32::from(pixel[1]) * inv + sg);
+                pixel[2] = div255(u32::from(pixel[2]) * inv + sb);
+            }
+            return;
+        }
+        for pixel in chunks {
             let below = u32::from(pixel[3]);
             if below == 255 {
                 pixel[0] = div255(u32::from(pixel[0]) * inv + sr);
@@ -766,6 +777,10 @@ impl<'a> Canvas<'a> {
         let bot_r = rect.y + rect.h - radius;
         let full_x0 = (rect.x.ceil() as i32).clamp(x0, x1);
         let full_x1 = ((rect.x + rect.w).floor() as i32).clamp(full_x0, x1);
+        let mid_x0 = ((rect.x + radius).ceil() as i32).clamp(x0, x1);
+        let mid_x1 = ((rect.x + rect.w - radius).floor() as i32).clamp(mid_x0, x1);
+        let corner_hx = hx - radius;
+        let corner_hy = hy - radius;
         for y in y0..y1 {
             let py = y as f32 + 0.5;
             let t = ((py - rect.y) / rect.h).clamp(0.0, 1.0);
@@ -784,11 +799,21 @@ impl<'a> Canvas<'a> {
                     }
                 }
             } else {
-                let dy = (py - rcy).abs() - (hy - radius);
-                for x in x0..x1 {
+                let dy = (py - rcy).abs() - corner_hy;
+                let dy2 = dy * dy;
+                // Flat interior span between the two corners has dx <= 0 and constant coverage.
+                if mid_x0 < mid_x1 {
+                    let cov = (0.5 - (dy - radius)).clamp(0.0, 1.0);
+                    let a = (f32::from(col.3) * cov) as u32;
+                    if a > 0 {
+                        self.blend_span_alpha(y, mid_x0, mid_x1, col, a);
+                    }
+                }
+                for x in (x0..mid_x0).chain(mid_x1..x1) {
                     let px = x as f32 + 0.5;
-                    let dx = (px - rcx).abs() - (hx - radius);
-                    let d = dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0) - radius;
+                    let dx = (px - rcx).abs() - corner_hx;
+                    let dxp = dx.max(0.0);
+                    let d = (dxp * dxp + dy2).sqrt() - radius;
                     let cov = (0.5 - d).clamp(0.0, 1.0);
                     let a = (f32::from(col.3) * cov) as u32;
                     if a > 0 {
@@ -851,6 +876,12 @@ impl<'a> Canvas<'a> {
         let rcy = rect.y + hy;
         let top_r = rect.y + radius;
         let bot_r = rect.y + rect.h - radius;
+        let mid_x0 = ((rect.x + radius).ceil() as i32).clamp(x0, x1);
+        let mid_x1 = ((rect.x + rect.w - radius).floor() as i32).clamp(mid_x0, x1);
+        let mid_i0 = (mid_x0 - x0) as usize;
+        let mid_i1 = (mid_x1 - x0) as usize;
+        let corner_hx = hx - radius;
+        let corner_hy = hy - radius;
         for y in y0..y1 {
             let py = y as f32 + 0.5;
             if py >= top_r && py <= bot_r {
@@ -860,15 +891,33 @@ impl<'a> Canvas<'a> {
                     }
                 }
             } else {
-                let dy = (py - rcy).abs() - (hy - radius);
-                for (i, &col) in lut.iter().enumerate() {
+                let dy = (py - rcy).abs() - corner_hy;
+                let dy2 = dy * dy;
+                // Flat interior span between the left and right corners needs no sqrt.
+                if mid_i0 < mid_i1 {
+                    let cov = (0.5 - (dy - radius)).clamp(0.0, 1.0);
+                    if cov > 0.0 {
+                        for (i, &col) in lut[mid_i0..mid_i1].iter().enumerate() {
+                            if col.3 == 0 {
+                                continue;
+                            }
+                            let a = (f32::from(col.3) * cov) as u32;
+                            if a > 0 {
+                                self.blend_alpha_unchecked(mid_x0 + i as i32, y, col, a);
+                            }
+                        }
+                    }
+                }
+                for i in (0..mid_i0).chain(mid_i1..span) {
+                    let col = lut[i];
                     if col.3 == 0 {
                         continue;
                     }
                     let x = x0 + i as i32;
                     let px = x as f32 + 0.5;
-                    let dx = (px - rcx).abs() - (hx - radius);
-                    let d = dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0) - radius;
+                    let dx = (px - rcx).abs() - corner_hx;
+                    let dxp = dx.max(0.0);
+                    let d = (dxp * dxp + dy2).sqrt() - radius;
                     let cov = (0.5 - d).clamp(0.0, 1.0);
                     let a = (f32::from(col.3) * cov) as u32;
                     if a > 0 {
@@ -1446,18 +1495,65 @@ impl<'a> Canvas<'a> {
     }
 }
 
-/// Maximum pixel count eligible for the per-image 1-slot scaled surface cache (~4 MB RGBA).
+/// Maximum pixel count eligible for the per-image 2-slot scaled surface cache (~4 MB RGBA).
 const SCALED_CACHE_MAX_PIXELS: usize = 1_048_576;
 
-/// A picture, with smaller copies of it made once, so that it is drawn small without flicker.
+struct ScaledCache {
+    slots: [Option<(u32, u32, Vec<u8>)>; 2],
+    next_evict: usize,
+}
+
+impl ScaledCache {
+    fn new() -> Self {
+        Self { slots: [None, None], next_evict: 0 }
+    }
+}
+
+fn build_mips(top: &(u32, u32, Vec<u8>)) -> Vec<(u32, u32, Vec<u8>)> {
+    let mut mips = Vec::new();
+    let mut cur_w = top.0;
+    let mut cur_h = top.1;
+    let mut cur_pixels: &[u8] = &top.2;
+    while cur_w >= 16 && cur_h >= 16 {
+        let (nw, nh) = (cur_w / 2, cur_h / 2);
+        let mut half = vec![0u8; (nw * nh * 4) as usize];
+        for y in 0..nh {
+            let row0 = (y * 2 * cur_w * 4) as usize;
+            let row1 = ((y * 2 + 1) * cur_w * 4) as usize;
+            let dst_row = (y * nw * 4) as usize;
+            for x in 0..nw {
+                let x0 = (x * 2 * 4) as usize;
+                let x1 = x0 + 4;
+                let di = dst_row + (x * 4) as usize;
+                for c in 0..4 {
+                    let sum = u32::from(cur_pixels[row0 + x0 + c])
+                        + u32::from(cur_pixels[row0 + x1 + c])
+                        + u32::from(cur_pixels[row1 + x0 + c])
+                        + u32::from(cur_pixels[row1 + x1 + c]);
+                    half[di + c] = (sum >> 2) as u8;
+                }
+            }
+        }
+        mips.push((nw, nh, half));
+        let last = mips.last().unwrap();
+        cur_w = last.0;
+        cur_h = last.1;
+        cur_pixels = &last.2;
+    }
+    mips
+}
+
+/// A picture, with lazily built mipmaps for software downscales and zero CPU mip overhead on GPU.
 pub struct Image {
-    /// Its sizes, each half of the one before, down to a few pixels: width, height and RGBA.
-    levels: Vec<(u32, u32, Vec<u8>)>,
+    /// Top-level width, height, and RGBA8 pixels.
+    top: (u32, u32, Vec<u8>),
+    /// Half-resolution mipmap chain built lazily only when software downscaling or `blur_small` needs it.
+    mips: OnceLock<Vec<(u32, u32, Vec<u8>)>>,
     /// True when every pixel has alpha 255 (enables zero-blend fast path for cover art).
     opaque: bool,
-    /// One-slot cache of the last bilinearly scaled `(width, height, rgba)` copy so repeated
-    /// frames at the same layout size blit via `copy_from_slice` instead of resampling per pixel.
-    scaled: Mutex<Option<(u32, u32, Vec<u8>)>>,
+    /// Two-slot cache of bilinearly scaled `(width, height, rgba)` copies so repeated frames at
+    /// up to two layout sizes (e.g. grid tile + detail preview) blit via `copy_from_slice`.
+    scaled: Mutex<ScaledCache>,
     /// Stable VRAM texture ID used on the GPU fast path.
     tex_id: u64,
     /// Last GPU context epoch for which this image's top-level RGBA data was uploaded to VRAM.
@@ -1476,33 +1572,37 @@ impl Image {
     /// A picture of `size`, with four bytes for each pixel.
     pub fn new(rgba: Vec<u8>, (width, height): (u32, u32)) -> Self {
         let opaque = rgba.as_chunks::<4>().0.iter().all(|px| px[3] == 255);
-        let mut levels = vec![(width, height, rgba)];
-        while let Some((w, h, pixels)) = levels.last()
-            && *w >= 16
-            && *h >= 16
-        {
-            let (nw, nh) = (w / 2, h / 2);
-            let mut half = vec![0u8; (nw * nh * 4) as usize];
-            for y in 0..nh {
-                for x in 0..nw {
-                    for c in 0..4 {
-                        let at = |dx: u32, dy: u32| {
-                            u32::from(pixels[(((y * 2 + dy) * w + x * 2 + dx) * 4 + c) as usize])
-                        };
-                        half[((y * nw + x) * 4 + c) as usize] =
-                            ((at(0, 0) + at(1, 0) + at(0, 1) + at(1, 1)) / 4) as u8;
-                    }
-                }
-            }
-            levels.push((nw, nh, half));
-        }
         Self {
-            levels,
+            top: (width, height, rgba),
+            mips: OnceLock::new(),
             opaque,
-            scaled: Mutex::new(None),
+            scaled: Mutex::new(ScaledCache::new()),
             tex_id: next_tex_id(),
             uploaded_epoch: AtomicU64::new(0),
         }
+    }
+
+    /// Picks the smallest mipmap level at least `(min_w, min_h)`, lazily generating mips only
+    /// when a half-size level can actually satisfy the request.
+    fn mip_for(&self, min_w: f32, min_h: f32) -> &(u32, u32, Vec<u8>) {
+        if ((self.top.0 / 2) as f32) < min_w || ((self.top.1 / 2) as f32) < min_h {
+            return &self.top;
+        }
+        let mips = self.mips.get_or_init(|| build_mips(&self.top));
+        mips.iter()
+            .rev()
+            .find(|(w, h, _)| *w as f32 >= min_w && *h as f32 >= min_h)
+            .unwrap_or(&self.top)
+    }
+
+    fn exact_level(&self, tw: u32, th: u32) -> Option<&[u8]> {
+        if self.top.0 == tw && self.top.1 == th {
+            return Some(&self.top.2);
+        }
+        self.mips
+            .get()
+            .and_then(|mips| mips.iter().find(|(w, h, _)| *w == tw && *h == th))
+            .map(|(_, _, p)| p.as_slice())
     }
 
     /// A PNG's picture.
@@ -1512,14 +1612,12 @@ impl Image {
 
     /// Its width for its height.
     pub fn shape(&self) -> f32 {
-        let (w, h, _) = &self.levels[0];
-        *w as f32 / (*h).max(1) as f32
+        self.top.0 as f32 / self.top.1.max(1) as f32
     }
 
     /// Its top-level dimensions in pixels.
     pub fn dimensions(&self) -> (u32, u32) {
-        let (w, h, _) = &self.levels[0];
-        (*w, *h)
+        (self.top.0, self.top.1)
     }
 
     /// Builds a tiny, smooth box-blurred ambient copy of this image (e.g. `64x36`) once so
@@ -1528,12 +1626,7 @@ impl Image {
     pub fn blur_small(&self, target_w: u32, target_h: u32) -> Self {
         let tw = target_w.clamp(8, 128);
         let th = target_h.clamp(8, 128);
-        let (sw, sh, src) = self
-            .levels
-            .iter()
-            .rev()
-            .find(|(w, h, _)| *w >= tw && *h >= th)
-            .unwrap_or(&self.levels[0]);
+        let (sw, sh, src) = self.mip_for(tw as f32, th as f32);
         let (sw, sh) = ((*sw).max(1), (*sh).max(1));
         let mut buf = vec![0u8; (tw * th * 4) as usize];
         for y in 0..th {
@@ -1588,9 +1681,10 @@ impl Image {
             }
         }
         Self {
-            levels: vec![(tw, th, buf)],
+            top: (tw, th, buf),
+            mips: OnceLock::new(),
             opaque: true,
-            scaled: Mutex::new(None),
+            scaled: Mutex::new(ScaledCache::new()),
             tex_id: next_tex_id(),
             uploaded_epoch: AtomicU64::new(0),
         }
@@ -1601,7 +1695,7 @@ impl Image {
     fn ensure_gpu_uploaded(&self, frame: &mut UiFrame) -> u64 {
         let epoch = frame.epoch;
         if epoch != 0 && self.uploaded_epoch.load(Ordering::Acquire) != epoch {
-            let (w, h, ref rgba) = self.levels[0];
+            let (w, h, ref rgba) = self.top;
             frame.uploads.push(UiTextureUpload::Full {
                 id: self.tex_id,
                 width: w,
@@ -1614,21 +1708,22 @@ impl Image {
         self.tex_id
     }
 
-    /// Runs `f` with a bilinearly scaled RGBA buffer of exact size `(tw, th)`, reusing a 1-slot
-    /// cache so repeated draws at the same display size avoid resampling every pixel.
+    /// Runs `f` with a bilinearly scaled RGBA buffer of exact size `(tw, th)`, reusing a 2-slot
+    /// cache so repeated draws at up to two display sizes avoid resampling every pixel.
     fn with_scaled<R>(&self, tw: u32, th: u32, f: impl FnOnce(&[u8]) -> R) -> R {
-        if let Some((_, _, pixels)) = self.levels.iter().find(|(w, h, _)| *w == tw && *h == th) {
+        if let Some(pixels) = self.exact_level(tw, th) {
             return f(pixels);
         }
         let mut guard = self.scaled.lock().unwrap_or_else(PoisonError::into_inner);
-        let hit = guard.as_ref().is_some_and(|(cw, ch, _)| *cw == tw && *ch == th);
-        if !hit {
-            let (sw, sh, src) = self
-                .levels
-                .iter()
-                .rev()
-                .find(|(w, h, _)| *w >= tw && *h >= th)
-                .unwrap_or(&self.levels[0]);
+        let hit_idx = guard
+            .slots
+            .iter()
+            .position(|slot| slot.as_ref().is_some_and(|(cw, ch, _)| *cw == tw && *ch == th));
+        let idx = if let Some(i) = hit_idx {
+            guard.next_evict = 1 - i;
+            i
+        } else {
+            let (sw, sh, src) = self.mip_for(tw as f32, th as f32);
             let (sw, sh) = ((*sw as i32).max(1), (*sh as i32).max(1));
             let tw_u = tw as usize;
             let th_u = th as usize;
@@ -1704,9 +1799,12 @@ impl Image {
                     }
                 }
             }
-            *guard = Some((tw, th, out));
-        }
-        let (_, _, ref buf) = *guard.as_ref().unwrap();
+            let evict = guard.slots.iter().position(Option::is_none).unwrap_or(guard.next_evict);
+            guard.slots[evict] = Some((tw, th, out));
+            guard.next_evict = 1 - evict;
+            evict
+        };
+        let (_, _, ref buf) = *guard.slots[idx].as_ref().unwrap();
         f(buf)
     }
 }
@@ -1894,12 +1992,7 @@ impl Canvas<'_> {
             return;
         }
         // Fallback for >1MP uncached images: precomputed x_table bilinear pass.
-        let (w, h, pixels) = image
-            .levels
-            .iter()
-            .rev()
-            .find(|(w, h, _)| *w as f32 >= rect.w && *h as f32 >= rect.h)
-            .unwrap_or(&image.levels[0]);
+        let (w, h, pixels) = image.mip_for(rect.w, rect.h);
         let (w, h) = (*w as i32, *h as i32);
         if w <= 0 || h <= 0 {
             return;
@@ -2273,12 +2366,7 @@ impl Canvas<'_> {
             return;
         }
 
-        let (w, h, pixels) = image
-            .levels
-            .iter()
-            .rev()
-            .find(|(w, h, _)| *w as f32 >= draw_rect.w && *h as f32 >= draw_rect.h)
-            .unwrap_or(&image.levels[0]);
+        let (w, h, pixels) = image.mip_for(draw_rect.w, draw_rect.h);
         let (w, h) = (*w as i32, *h as i32);
         if w <= 0 || h <= 0 {
             return;
@@ -3386,5 +3474,41 @@ mod tests {
         let img = Image::new(pixels.clone(), (64, 64));
         let blurred = img.blur_small(16, 16);
         assert_eq!(blurred.dimensions(), (16, 16));
+    }
+
+    #[test]
+    fn lazy_mips_and_rounded_gradients_work() {
+        let rgba = vec![200u8; 64 * 64 * 4];
+        let img = Image::new(rgba, (64, 64));
+        assert!(img.mips.get().is_none(), "GPU-only Image::new must not eagerly build CPU mips");
+        // Uploading to GPU must also leave CPU mips unbuilt.
+        let mut frame = UiFrame { size: (64, 64), epoch: 1, ..UiFrame::default() };
+        let mut gpu = Canvas::recording(&mut frame);
+        gpu.image_rounded(Rect::new(0.0, 0.0, 32.0, 32.0), 4.0, &img, 1.0, false);
+        assert!(img.mips.get().is_none(), "GPU draw must not trigger CPU mipmap generation");
+        // CPU downscale lazily populates mips and 2-slot scaled cache.
+        let mut pixels = vec![0u8; 64 * 64 * 4];
+        {
+            let mut cpu = Canvas::new(&mut pixels, (64, 64));
+            cpu.clear(Rgba::hex(0x000000));
+            cpu.rounded_grad_v(
+                Rect::new(4.0, 4.0, 56.0, 24.0),
+                6.0,
+                Rgba::hex(0xff0000),
+                Rgba::hex(0x00ff00),
+            );
+            cpu.rounded_grad_h(
+                Rect::new(4.0, 34.0, 56.0, 24.0),
+                6.0,
+                Rgba::hex(0x0000ff),
+                Rgba::hex(0xffff00),
+            );
+        }
+        // Corner pixel outside radius should stay black; interior pixel should be filled.
+        assert_eq!(&pixels[(4 * 64 + 4) * 4..(4 * 64 + 4) * 4 + 3], &[0, 0, 0]);
+        assert!(pixels[(10 * 64 + 32) * 4] > 100);
+        let mut cpu = Canvas::new(&mut pixels, (64, 64));
+        cpu.image_rounded(Rect::new(0.0, 0.0, 20.0, 20.0), 4.0, &img, 1.0, false);
+        assert!(img.mips.get().is_some(), "CPU downscale should lazily build mips");
     }
 }

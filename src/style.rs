@@ -384,7 +384,7 @@ pub fn draw_button(
             canvas.outline(face_r, r, 1.0, if primary { Rgba(255, 255, 255, 56) } else { c.high });
         }
     } else {
-        if primary && theme.style == UiStyle::Deck {
+        if primary && theme.style == UiStyle::Deck && canvas.is_gpu() {
             canvas.shadow(rect, r, 6.0 * u, 3.0 * u, c.accent.alpha(65));
         }
         canvas.rounded(rect, r, fill);
@@ -1220,7 +1220,9 @@ pub fn draw_hero_header(
             (w, h) = (inset.h * shape, inset.h);
         }
         let place = Rect::new(inset.x + (inset.w - w) * 0.5, inset.y + (inset.h - h) * 0.5, w, h);
-        canvas.shadow(place, 6.0 * u, 8.0 * u, 4.0 * u, Rgba(0, 0, 0, 120));
+        if canvas.is_gpu() {
+            canvas.shadow(place, 6.0 * u, 8.0 * u, 4.0 * u, Rgba(0, 0, 0, 120));
+        }
         canvas.image_rounded(place, 6.0 * u, cover, 1.0, false);
         if let Some(logo_img) = logo {
             let lw = (rect.w * 0.34).min(180.0 * u);

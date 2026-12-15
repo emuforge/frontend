@@ -46,6 +46,67 @@ pub fn list(folder: &Path) -> Vec<Item> {
         .collect()
 }
 
+/// Like [`list`], but skips `stat()` calls for directories and regular files whose extension
+/// cannot match `kinds`, `.cue`, `.m3u`, or `noload.txt`.
+pub fn list_for_games(folder: &Path, kinds: &[&str]) -> Vec<Item> {
+    #[cfg(target_os = "android")]
+    if let Some(items) = android::list(folder) {
+        return items;
+    }
+    let Ok(entries) = std::fs::read_dir(folder) else { return Vec::new() };
+    let matches_game_file = |path: &Path| -> bool {
+        let Some(ext) = path.extension() else { return false };
+        ext.eq_ignore_ascii_case("cue")
+            || ext.eq_ignore_ascii_case("m3u")
+            || kinds.iter().any(|k| ext.eq_ignore_ascii_case(k))
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            let name_lossy = name.to_string_lossy();
+            if name_lossy.starts_with('.') {
+                return None;
+            }
+            let is_noload = name_lossy.eq_ignore_ascii_case("noload.txt");
+            drop(name_lossy);
+            let path = entry.path();
+            if let Ok(ft) = entry.file_type() {
+                if ft.is_dir() {
+                    return Some(Item { path, folder: true, size: 0, modified: 0 });
+                }
+                if ft.is_file() {
+                    if is_noload {
+                        return Some(Item { path, folder: false, size: 0, modified: 0 });
+                    }
+                    if !matches_game_file(&path) {
+                        return None;
+                    }
+                    let meta = entry.metadata().ok()?;
+                    let modified = meta
+                        .modified()
+                        .ok()
+                        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map_or(0, |d| d.as_secs() as i64);
+                    return Some(Item { path, folder: false, size: meta.len(), modified });
+                }
+            }
+            // Symlink or filesystem without d_type: fall back to metadata().
+            let meta = std::fs::metadata(&path).ok()?;
+            let is_dir = meta.is_dir();
+            if !is_dir && !is_noload && !matches_game_file(&path) {
+                return None;
+            }
+            let modified = meta
+                .modified()
+                .ok()
+                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_secs() as i64);
+            Some(Item { path, folder: is_dir, size: meta.len(), modified })
+        })
+        .collect()
+}
+
 /// **The path that the library knows a place by:** a folder's own, or the one that a picked
 /// folder has here. `None` for a picked folder where there is no picker (on the desktop).
 pub fn root(place: &Place) -> Option<PathBuf> {

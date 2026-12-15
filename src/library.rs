@@ -7,14 +7,15 @@
 //! - Nothing that was found is ever deleted: a file that is gone is not listed, and what is known
 //!   of it comes back with it.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use forge_app::standalone::Waker;
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 
 use crate::identify::{Hashes, Identity};
 use crate::titles::{self, Title};
@@ -22,6 +23,8 @@ use crate::{SYSTEMS, games};
 
 /// The version of the file's tables.
 const SCHEMA: i64 = 1;
+
+type CachedFileRow = (i64, i64, Option<Identity>, Option<String>);
 
 /// A game in the library.
 #[derive(Clone, Debug)]
@@ -142,6 +145,7 @@ impl Library {
     }
 
     fn with(db: Connection, folders: &[(usize, PathBuf)]) -> Result<Self, String> {
+        db.busy_timeout(Duration::from_secs(5)).map_err(|e| e.to_string())?;
         db.execute_batch(
             "PRAGMA journal_mode = WAL;
              PRAGMA synchronous = NORMAL;
@@ -197,8 +201,11 @@ impl Library {
         Ok(())
     }
 
-    /// Lists the games in the folders.
+    /// Lists the games in the folders, hydrating cached identities and play counts in two bulk
+    /// SQLite queries instead of 2N per-file round-trips.
     fn scan(&mut self, folders: &[(usize, PathBuf)]) -> Result<(), String> {
+        let mut cached_files = self.load_cached_files().map_err(|e| e.to_string())?;
+        let cached_played = self.load_cached_played().map_err(|e| e.to_string())?;
         let mut games = Vec::new();
         let mut seen = std::collections::HashSet::new();
         for (system, folder) in folders {
@@ -209,9 +216,10 @@ impl Library {
                     continue;
                 }
                 let (path, size, modified) = (item.path, item.size, item.modified);
+                let key = path.to_string_lossy();
                 let mut entry = Entry {
                     system: *system,
-                    path,
+                    path: PathBuf::new(),
                     size,
                     modified,
                     identity: None,
@@ -220,7 +228,22 @@ impl Library {
                     plays: 0,
                     played: None,
                 };
-                self.read(&mut entry).map_err(|e| e.to_string())?;
+                if let Some((c_size, c_mod, identity, failed)) = cached_files.remove(key.as_ref())
+                    && c_size as u64 == size
+                    && c_mod == modified
+                {
+                    entry.title = identity
+                        .as_ref()
+                        .and_then(|i| titles::find(SYSTEMS[*system].folder, &i.id));
+                    entry.identity = identity;
+                    entry.failed = failed;
+                }
+                if let Some(&(plays, last)) = cached_played.get(key.as_ref()) {
+                    entry.plays = plays;
+                    entry.played = Some(last);
+                }
+                drop(key);
+                entry.path = path;
                 if entry.identity.is_none() && entry.failed.is_none() {
                     self.queue.push((*system, entry.path.clone(), size, modified));
                 }
@@ -232,68 +255,62 @@ impl Library {
         Ok(())
     }
 
-    /// Fills in what the file knows of an entry, if its size and time of change are the same.
-    fn read(&self, entry: &mut Entry) -> rusqlite::Result<()> {
-        let path = entry.path.to_string_lossy();
-        let row = self
-            .db
-            .query_row(
-                "SELECT size, modified, id, failed, crc32, md5, sha1, sha256,
-                        data_crc32, data_md5, data_sha1, data_sha256,
-                        label, serial, region, version
-                 FROM files WHERE path = ?1",
-                [&path],
-                |row| {
-                    let hashes = |at: usize| -> rusqlite::Result<Option<Hashes>> {
-                        let crc32: Option<String> = row.get(at)?;
-                        Ok(match crc32 {
-                            Some(crc32) => Some(Hashes {
-                                crc32,
-                                md5: row.get(at + 1)?,
-                                sha1: row.get(at + 2)?,
-                                sha256: row.get(at + 3)?,
-                            }),
-                            None => None,
-                        })
-                    };
-                    let id: Option<String> = row.get(2)?;
-                    let identity = match id {
-                        Some(id) => Some(Identity {
-                            id,
-                            file: hashes(4)?,
-                            data: hashes(8)?,
-                            label: row.get(12)?,
-                            serial: row.get(13)?,
-                            region: row.get(14)?,
-                            version: row.get(15)?,
-                        }),
-                        None => None,
-                    };
-                    let failed: Option<String> = row.get(3)?;
-                    Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, identity, failed))
-                },
-            )
-            .optional()?;
-        if let Some((size, modified, identity, failed)) = row
-            && size as u64 == entry.size
-            && modified == entry.modified
-        {
-            entry.title =
-                identity.as_ref().and_then(|i| titles::find(SYSTEMS[entry.system].folder, &i.id));
-            entry.identity = identity;
-            entry.failed = failed;
+    fn load_cached_files(&self) -> rusqlite::Result<HashMap<String, CachedFileRow>> {
+        let mut stmt = self.db.prepare(
+            "SELECT path, size, modified, id, failed, crc32, md5, sha1, sha256,
+                    data_crc32, data_md5, data_sha1, data_sha256,
+                    label, serial, region, version
+             FROM files",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let hashes = |at: usize| -> rusqlite::Result<Option<Hashes>> {
+                let crc32: Option<String> = row.get(at)?;
+                Ok(match crc32 {
+                    Some(crc32) => Some(Hashes {
+                        crc32,
+                        md5: row.get(at + 1)?,
+                        sha1: row.get(at + 2)?,
+                        sha256: row.get(at + 3)?,
+                    }),
+                    None => None,
+                })
+            };
+            let path: String = row.get(0)?;
+            let id: Option<String> = row.get(3)?;
+            let identity = match id {
+                Some(id) => Some(Identity {
+                    id,
+                    file: hashes(5)?,
+                    data: hashes(9)?,
+                    label: row.get(13)?,
+                    serial: row.get(14)?,
+                    region: row.get(15)?,
+                    version: row.get(16)?,
+                }),
+                None => None,
+            };
+            let failed: Option<String> = row.get(4)?;
+            Ok((path, (row.get::<_, i64>(1)?, row.get::<_, i64>(2)?, identity, failed)))
+        })?;
+        let mut map = HashMap::new();
+        for row in rows {
+            let (path, value) = row?;
+            map.insert(path, value);
         }
-        let played = self
-            .db
-            .query_row("SELECT plays, last FROM played WHERE path = ?1", [&path], |row| {
-                Ok((row.get::<_, u32>(0)?, row.get::<_, i64>(1)?))
-            })
-            .optional()?;
-        if let Some((plays, last)) = played {
-            entry.plays = plays;
-            entry.played = Some(last);
+        Ok(map)
+    }
+
+    fn load_cached_played(&self) -> rusqlite::Result<HashMap<String, (u32, i64)>> {
+        let mut stmt = self.db.prepare("SELECT path, plays, last FROM played")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, (row.get::<_, u32>(1)?, row.get::<_, i64>(2)?)))
+        })?;
+        let mut map = HashMap::new();
+        for row in rows {
+            let (path, value) = row?;
+            map.insert(path, value);
         }
-        Ok(())
+        Ok(map)
     }
 
     /// Sorts the games by name, and then by system and file.
@@ -325,14 +342,32 @@ impl Library {
         let (send, results): (Sender<Found>, _) = channel();
         self.results = Some(results);
         let spawned = std::thread::Builder::new().name("identify".into()).spawn(move || {
+            const IMMEDIATE_WAKES: usize = 8;
+            const WAKE_BATCH: usize = 32;
+            const WAKE_INTERVAL: Duration = Duration::from_millis(150);
+            let mut sent = 0usize;
+            let mut since_wake = 0usize;
+            let mut last_wake = Instant::now();
             for (system, path, size, modified) in queue {
                 while paused.load(Ordering::Acquire) {
-                    std::thread::sleep(std::time::Duration::from_millis(200));
+                    std::thread::sleep(Duration::from_millis(200));
                 }
                 let result = crate::identify::identify(SYSTEMS[system].kind, &path);
                 if send.send(Found { path, size, modified, result }).is_err() {
                     return;
                 }
+                sent += 1;
+                since_wake += 1;
+                if sent <= IMMEDIATE_WAKES
+                    || since_wake >= WAKE_BATCH
+                    || last_wake.elapsed() >= WAKE_INTERVAL
+                {
+                    waker.lock().unwrap_or_else(PoisonError::into_inner).wake();
+                    since_wake = 0;
+                    last_wake = Instant::now();
+                }
+            }
+            if since_wake > 0 {
                 waker.lock().unwrap_or_else(PoisonError::into_inner).wake();
             }
         });
@@ -355,16 +390,32 @@ impl Library {
         if let Err(e) = self.keep(&found) {
             log::error!(target: "library", "cannot keep what was found: {e}");
         }
-        for found in found {
-            let Some(entry) = self.games.iter_mut().find(|g| g.path == found.path) else {
-                continue;
-            };
-            match found.result {
-                Ok(identity) => {
-                    entry.title = titles::find(SYSTEMS[entry.system].folder, &identity.id);
-                    entry.identity = Some(identity);
+        if found.len() > 4 {
+            let index: HashMap<PathBuf, usize> =
+                self.games.iter().enumerate().map(|(i, g)| (g.path.clone(), i)).collect();
+            for found in found {
+                let Some(&idx) = index.get(&found.path) else { continue };
+                let entry = &mut self.games[idx];
+                match found.result {
+                    Ok(identity) => {
+                        entry.title = titles::find(SYSTEMS[entry.system].folder, &identity.id);
+                        entry.identity = Some(identity);
+                    }
+                    Err(why) => entry.failed = Some(why),
                 }
-                Err(why) => entry.failed = Some(why),
+            }
+        } else {
+            for found in found {
+                let Some(entry) = self.games.iter_mut().find(|g| g.path == found.path) else {
+                    continue;
+                };
+                match found.result {
+                    Ok(identity) => {
+                        entry.title = titles::find(SYSTEMS[entry.system].folder, &identity.id);
+                        entry.identity = Some(identity);
+                    }
+                    Err(why) => entry.failed = Some(why),
+                }
             }
         }
         self.sort();
@@ -372,6 +423,8 @@ impl Library {
     }
 
     fn keep(&mut self, found: &[Found]) -> rusqlite::Result<()> {
+        let index: Option<HashMap<&Path, usize>> = (found.len() > 4)
+            .then(|| self.games.iter().enumerate().map(|(i, g)| (g.path.as_path(), i)).collect());
         let transaction = self.db.transaction()?;
         {
             let mut insert = transaction.prepare(
@@ -382,11 +435,15 @@ impl Library {
                      ?15, ?16, ?17, ?18, ?19)",
             )?;
             for found in found {
-                let system = self
-                    .games
-                    .iter()
-                    .find(|g| g.path == found.path)
-                    .map_or("", |g| SYSTEMS[g.system].folder);
+                let system = if let Some(ref map) = index {
+                    map.get(found.path.as_path())
+                        .map_or("", |&i| SYSTEMS[self.games[i].system].folder)
+                } else {
+                    self.games
+                        .iter()
+                        .find(|g| g.path == found.path)
+                        .map_or("", |g| SYSTEMS[g.system].folder)
+                };
                 let (identity, failed) = match &found.result {
                     Ok(identity) => (Some(identity), None),
                     Err(why) => (None, Some(why.as_str())),

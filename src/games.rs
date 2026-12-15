@@ -206,7 +206,7 @@ pub fn find(folder: &Path, kinds: &[&str]) -> Vec<PathBuf> {
 /// ([`crate::places::list`]): a folder that Android's picker gave is not read by its paths.
 pub fn find_items(folder: &Path, kinds: &[&str]) -> Vec<Item> {
     let mut found = Vec::new();
-    walk(folder, 0, &mut found);
+    walk(folder, kinds, 0, &mut found);
     let mut hidden: HashSet<PathBuf> = found.iter().flat_map(|item| tracks(&item.path)).collect();
     for item in &found {
         hidden.extend(m3u_discs(&item.path));
@@ -221,8 +221,8 @@ pub fn find_items(folder: &Path, kinds: &[&str]) -> Vec<Item> {
     games
 }
 
-fn walk(folder: &Path, depth: usize, found: &mut Vec<Item>) {
-    let items = crate::places::list(folder);
+fn walk(folder: &Path, kinds: &[&str], depth: usize, found: &mut Vec<Item>) {
+    let items = crate::places::list_for_games(folder, kinds);
     // ES-DE convention: a subfolder containing `noload.txt` is skipped entirely.
     if depth > 0
         && items.iter().any(|item| {
@@ -241,7 +241,7 @@ fn walk(folder: &Path, depth: usize, found: &mut Vec<Item>) {
         return;
     }
     for inner in folders {
-        walk(&inner.path, depth + 1, found);
+        walk(&inner.path, kinds, depth + 1, found);
     }
 }
 

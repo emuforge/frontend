@@ -889,11 +889,13 @@ fn draw_folio_spotlight_and_gallery(home: &mut Home, canvas: &mut Canvas<'_>, ar
             );
             canvas.fade_h(spot, c.panel.alpha(244), true);
         }
-        canvas.radial_glow(
-            (spot.x + spot.w * 0.18, spot.y + spot.h * 0.42),
-            spot.w * 0.42,
-            sys_col.alpha(if light { 22 } else { 30 }),
-        );
+        if canvas.is_gpu() {
+            canvas.radial_glow(
+                (spot.x + spot.w * 0.18, spot.y + spot.h * 0.42),
+                spot.w * 0.42,
+                sys_col.alpha(if light { 22 } else { 30 }),
+            );
+        }
         canvas.pop_clip();
 
         let sp = spot.inset(20.0 * u);
@@ -1322,11 +1324,13 @@ fn draw_folio_hero_exhibition(home: &mut Home, canvas: &mut Canvas<'_>, area: Re
             // Tier 2 & Tier 3: Widescreen Exhibition Placard with uncropped Box Art or Archival Sleeve.
             crate::style::draw_surface(canvas, banner, &theme, u, c.panel, true);
             canvas.push_clip(banner);
-            canvas.radial_glow(
-                (banner.x + banner.w * 0.2, banner.y + banner.h * 0.45),
-                banner.w * 0.48,
-                sys_col.alpha(if light { 22 } else { 32 }),
-            );
+            if canvas.is_gpu() {
+                canvas.radial_glow(
+                    (banner.x + banner.w * 0.2, banner.y + banner.h * 0.45),
+                    banner.w * 0.48,
+                    sys_col.alpha(if light { 22 } else { 32 }),
+                );
+            }
             canvas.pop_clip();
 
             let sp = banner.inset(24.0 * u);
