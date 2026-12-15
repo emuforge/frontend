@@ -2380,7 +2380,7 @@ impl Home {
             self.draw_mobile_search_bar(canvas, sbar, u);
             cur_y += sh + 8.0 * u;
 
-            let scope_h = 34.0 * u;
+            let scope_h = 38.0 * u;
             let scope_r = Rect::new(content_x + pad, cur_y, content_w - pad * 2.0, scope_h);
             self.draw_mobile_search_scope(canvas, scope_r, u);
             cur_y += scope_h + 6.0 * u;

@@ -352,7 +352,7 @@ pub(crate) fn draw_overlays(home: &mut Home, canvas: &mut Canvas<'_>, overlay: R
         home.art_modal = Some(modal);
     }
     if let Some((said, _)) = &home.said
-        && theme.style != UiStyle::Forge01
+        && !matches!(theme.style, UiStyle::Deck | UiStyle::Forge01)
     {
         let c = home.theme.colours;
         let max_w = (size.0 * 0.62).clamp(240.0 * u, 620.0 * u);

@@ -1187,7 +1187,12 @@ mod tests {
         assert_eq!(sw["ok"]["swipe_gesture"], "vertical");
         let _ = host.handle(&json!({ "cmd": "resize", "preset": "mobile-landscape" }));
         let ml = host.handle(&json!({ "cmd": "snapshot" }));
-        assert_eq!(ml["ok"]["lints"].as_array().unwrap().len(), 0);
+        assert_eq!(
+            ml["ok"]["lints"].as_array().unwrap().len(),
+            0,
+            "unexpected DECK mobile-landscape lints: {:?}",
+            ml["ok"]["lints"]
+        );
 
         // 6. Mobile Wall view in both portrait and landscape (compact multi-column grid, 0 lints).
         let wall_id = ml["ok"]["elements"]
@@ -1212,5 +1217,239 @@ mod tests {
                 row["lints"]
             );
         }
+    }
+
+    #[test]
+    fn deck_desktop_mobile_and_all_inputs() {
+        let (_tmp, mut front) = make_front();
+        front.settings.theme.style = UiStyle::Deck;
+        front.home.set_theme_spec(front.settings.theme.clone());
+        front.home.set_layout(crate::home::Layout::Showcase);
+
+        let mut host = AgentHost::new(&mut front);
+        let presets = [
+            "desktop-1080p",
+            "desktop-720p",
+            "handheld-800p",
+            "mobile-portrait",
+            "mobile-landscape",
+        ];
+
+        // 1. All 4 DECK views (Carousel, Hero Banner, Big Grid, Couch List) x all 5 presets = 0 lints.
+        let _ = host.handle(&json!({ "cmd": "resize", "preset": "desktop-1080p" }));
+        for expected_layout in ["showcase", "compact", "tiles", "list"] {
+            let snap = host.handle(&json!({ "cmd": "snapshot" }));
+            assert_eq!(snap["ok"]["state"]["layout"], expected_layout);
+            let mat = host.handle(&json!({ "cmd": "audit_matrix", "presets": presets }));
+            for row in mat["ok"]["matrix"].as_array().unwrap() {
+                assert_eq!(
+                    row["lints"].as_array().unwrap().len(),
+                    0,
+                    "unexpected DECK {expected_layout} lints on {}: {:?}",
+                    row["preset"],
+                    row["lints"]
+                );
+            }
+            let _ = host.handle(&json!({ "cmd": "resize", "preset": "desktop-1080p" }));
+            let snap = host.handle(&json!({ "cmd": "snapshot" }));
+            let switch_ref = snap["ok"]["elements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["label"] == "Switch View")
+                .and_then(|e| e["id"].as_str())
+                .expect("Switch View button")
+                .to_owned();
+            let _ = host.handle(&json!({ "cmd": "click_ref", "ref": switch_ref }));
+        }
+        // Back on Showcase; toggle into Hero Banner (compact) via Hero View pill.
+        let snap = host.handle(&json!({ "cmd": "snapshot" }));
+        assert_eq!(snap["ok"]["state"]["layout"], "showcase");
+        let hero_ref = snap["ok"]["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["label"] == "Toggle Hero View")
+            .and_then(|e| e["id"].as_str())
+            .expect("Toggle Hero View pill")
+            .to_owned();
+        let _ = host.handle(&json!({ "cmd": "click_ref", "ref": hero_ref }));
+        let snap = host.handle(&json!({ "cmd": "snapshot" }));
+        assert_eq!(snap["ok"]["state"]["layout"], "compact");
+
+        // 2. Idle REG-Vault quota pill must not appear when no scrape is active.
+        let snap_txt = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+        let has_quota = snap_txt["ok"]["texts"].as_array().is_some_and(|arr| {
+            arr.iter().any(|t| {
+                t["text"].as_str().is_some_and(|s| {
+                    let lo = s.to_ascii_lowercase();
+                    lo.contains("reg-vault") || lo.contains("quota") || lo.contains("/day")
+                })
+            })
+        });
+        assert!(!has_quota, "REG-Vault quota indicator must be hidden when idle");
+
+        // 3. Gamepad 4-way navigation audit + TopBar <-> Details <-> Games + L1/R1 + Select/Start/Y.
+        let nav = host.handle(&json!({ "cmd": "audit_nav", "probe_directions": true }));
+        assert_eq!(nav["ok"]["counts"]["mouse_only"], 0);
+        let reversed_count = nav["ok"]["direction_probes"]
+            .as_array()
+            .map_or(0, |a| a.iter().filter(|p| p["direction_match"] == "reversed").count());
+        assert_eq!(reversed_count, 0, "DECK gamepad nav must have no reversed jumps");
+
+        // Up from Games -> Details (Play) -> Up -> TopBar -> Down -> Details -> Down -> Games.
+        let r = host.handle(&json!({ "cmd": "pad_press", "button": "up" }));
+        assert_eq!(r["ok"]["focus_delta"]["after_label"], "Play");
+        let _ = host.handle(&json!({ "cmd": "pad_press", "button": "up" }));
+        let snap_top = host.handle(&json!({ "cmd": "snapshot" }));
+        assert!(
+            snap_top["ok"]["state"]["focus_zone"]
+                .as_str()
+                .is_some_and(|z| z.starts_with("top_bar")),
+            "expected top_bar focus zone, got {:?}",
+            snap_top["ok"]["state"]["focus_zone"]
+        );
+        let r = host.handle(&json!({ "cmd": "pad_press", "button": "down" }));
+        assert_eq!(r["ok"]["focus_delta"]["after_label"], "Play");
+        let _ = host.handle(&json!({ "cmd": "pad_press", "button": "down" }));
+        let snap = host.handle(&json!({ "cmd": "snapshot" }));
+        assert_eq!(snap["ok"]["state"]["focus_zone"], "games");
+
+        // L1/R1 switch system capsules.
+        let tab0 = snap["ok"]["state"]["extra"]["active_tab"].as_str().unwrap().to_owned();
+        let _ = host.handle(&json!({ "cmd": "pad_press", "button": "r1" }));
+        let tab1 =
+            host.handle(&json!({ "cmd": "snapshot" }))["ok"]["state"]["extra"]["active_tab"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+        assert_ne!(tab0, tab1);
+        let _ = host.handle(&json!({ "cmd": "pad_press", "button": "l1" }));
+        let tab2 =
+            host.handle(&json!({ "cmd": "snapshot" }))["ok"]["state"]["extra"]["active_tab"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+        assert_eq!(tab0, tab2);
+
+        // Select opens game_info, Start opens start_menu, North opens Search + OSK.
+        let r_sel = host.handle(&json!({ "cmd": "pad_press", "button": "select" }));
+        assert!(
+            r_sel["ok"]["screen_stack"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s.as_str() == Some("game_info"))
+        );
+        let _ = host.handle(&json!({ "cmd": "pad_press", "button": "east" }));
+
+        let r_start = host.handle(&json!({ "cmd": "pad_press", "button": "start" }));
+        assert!(
+            r_start["ok"]["screen_stack"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s.as_str() == Some("start_menu"))
+        );
+        let _ = host.handle(&json!({ "cmd": "pad_press", "button": "east" }));
+
+        let r_osk = host.handle(&json!({ "cmd": "pad_press", "button": "north" }));
+        assert_eq!(r_osk["ok"]["osk_open"], true);
+        let _ = host.handle(&json!({ "cmd": "pad_press", "button": "east" }));
+
+        // 4. Keyboard input: '/' search -> type_text -> filter -> Escape.
+        let r = host.handle(&json!({ "cmd": "key_press", "key": "/" }));
+        assert_eq!(r["ok"]["typing"], true);
+        let _ = host.handle(&json!({ "cmd": "type_text", "text": "Zelda" }));
+        let snap = host.handle(&json!({ "cmd": "snapshot" }));
+        assert_eq!(snap["ok"]["state"]["extra"]["visible_games"], 1);
+        let _ = host.handle(&json!({ "cmd": "key_press", "key": "Escape" }));
+
+        // 5. Mouse input: right_click context menu + scroll + click Settings (0 lints across all 5 presets).
+        let snap = host.handle(&json!({ "cmd": "snapshot" }));
+        let card = snap["ok"]["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["group"] == "game")
+            .expect("game card in DECK");
+        let rect = card["rect"].as_array().unwrap();
+        let cx = rect[0].as_f64().unwrap() + rect[2].as_f64().unwrap() * 0.5;
+        let cy = rect[1].as_f64().unwrap() + rect[3].as_f64().unwrap() * 0.5;
+        let rc = host.handle(&json!({ "cmd": "right_click", "x": cx, "y": cy }));
+        assert!(
+            rc["ok"]["screen_stack"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s.as_str() == Some("context_menu"))
+        );
+        let _ = host.handle(&json!({ "cmd": "key_press", "key": "Escape" }));
+        let _ = host.handle(&json!({ "cmd": "scroll", "x": cx, "y": cy, "by": -2.0 }));
+
+        let settings_ref = snap["ok"]["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["label"] == "Settings")
+            .and_then(|e| e["id"].as_str())
+            .expect("Settings button")
+            .to_owned();
+        let _ = host.handle(&json!({ "cmd": "click_ref", "ref": settings_ref }));
+        let set_mat = host.handle(&json!({ "cmd": "audit_matrix", "presets": presets }));
+        for row in set_mat["ok"]["matrix"].as_array().unwrap() {
+            assert_eq!(
+                row["lints"].as_array().unwrap().len(),
+                0,
+                "unexpected DECK Settings lints on {}: {:?}",
+                row["preset"],
+                row["lints"]
+            );
+        }
+        let _ = host.handle(&json!({ "cmd": "resize", "preset": "desktop-1080p" }));
+        let _ = host.handle(&json!({ "cmd": "pad_press", "button": "east" }));
+
+        // 6. Touch input on mobile-portrait and mobile-landscape: swipe, drag, and Systems touch sheet.
+        let _ = host.handle(&json!({ "cmd": "resize", "preset": "mobile-portrait" }));
+        let sw_h = host.handle(&json!({
+            "cmd": "swipe",
+            "from": [320.0, 620.0],
+            "to": [70.0, 620.0],
+            "steps": 6
+        }));
+        assert_eq!(sw_h["ok"]["swipe_gesture"], "horizontal");
+        let sw_v = host.handle(&json!({
+            "cmd": "swipe",
+            "from": [195.0, 620.0],
+            "to": [195.0, 320.0],
+            "steps": 6
+        }));
+        assert_eq!(sw_v["ok"]["swipe_gesture"], "vertical");
+        let mob = host.handle(&json!({ "cmd": "snapshot" }));
+        let sys_ref = mob["ok"]["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["label"] == "Systems")
+            .and_then(|e| e["id"].as_str())
+            .expect("Mobile Systems dock button")
+            .to_owned();
+        let tap = host.handle(&json!({ "cmd": "tap_ref", "ref": sys_ref }));
+        assert!(
+            tap["ok"]["screen_stack"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s.as_str() == Some("systems_sheet"))
+        );
+        let _ = host.handle(&json!({ "cmd": "pad_press", "button": "east" }));
+        let _ = host.handle(&json!({ "cmd": "resize", "preset": "mobile-landscape" }));
+        let ml = host.handle(&json!({ "cmd": "snapshot" }));
+        assert_eq!(
+            ml["ok"]["lints"].as_array().unwrap().len(),
+            0,
+            "unexpected DECK mobile-landscape lints: {:?}",
+            ml["ok"]["lints"]
+        );
     }
 }

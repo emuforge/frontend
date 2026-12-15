@@ -364,10 +364,17 @@ pub(crate) fn draw_system_pills_inside(
     for (at, &kind) in tabs.iter().enumerate() {
         let x = inner.x + starts[at] - scroll_vis;
         let r = Rect::new(x, inner.y, widths[at], inner.h);
-        if r.x + r.w < inner.x || r.x > inner.x + inner.w {
+        let vis_x0 = r.x.max(inner.x);
+        let vis_x1 = (r.x + r.w).min(inner.x + inner.w);
+        let vis_w = (vis_x1 - vis_x0).max(0.0);
+        if vis_w < 1.0 {
             continue;
         }
         let active = at == home.tab;
+        // On narrow mobile capsules, hide partially chopped neighbor pills so no clipped icon peeks out.
+        if compact_mobile && !active && vis_w < 34.0 * u {
+            continue;
+        }
         let (lbl, cnt, img, is_fav) = tab_info(home, kind);
         let pill_col = match kind {
             TabKind::Favorites => fav_col,
@@ -2369,7 +2376,7 @@ pub fn draw_mobile(home: &mut Home, canvas: &mut Canvas<'_>, fm: FrameMetrics) {
         home.draw_mobile_search_bar(canvas, sbar, u);
         cur_y += sh + 6.0 * u;
 
-        let scope_h = 32.0 * u;
+        let scope_h = 38.0 * u;
         let scope_r = Rect::new(safe.x + pad, cur_y, safe.w - pad * 2.0, scope_h);
         home.draw_mobile_search_scope(canvas, scope_r, u);
         cur_y += scope_h + 6.0 * u;
