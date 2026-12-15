@@ -2,10 +2,10 @@
 
 Versioned release notes for the emuforge frontend.
 
-## 0.1.0 - Alpha baseline
+## 0.1.1 - Alpha baseline
 
 First alpha baseline release of the emuforge frontend across Linux, macOS, Windows, Android, and
-iOS.
+iOS. (Supersedes untagged/unpublished `0.1.0` after fixing Apple release artifact packaging.)
 
 ### Highlights
 
