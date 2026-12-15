@@ -233,7 +233,7 @@ pub fn lists_record(title: &Title) -> Record {
 }
 
 /// Local cached WebP filenames for a game's artwork classes (`data/pictures/<file>`).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub(super) struct PictureFiles {
     /// Primary card cover (box front, hub run, or screenshot).
     pub box_art: Option<String>,
@@ -276,20 +276,23 @@ pub(super) enum Back {
 /// The most small copies of pictures that are kept in memory: about 24 MB.
 const IMAGES: usize = 64;
 
+/// Maximum cached 64x36 smooth-blurred ambient backdrops kept in memory.
+const BLURS: usize = 24;
+
 /// **The metadata of the library**, for the home screen and settings screen.
 pub struct Meta {
     to_worker: Sender<worker::Job>,
     back: Receiver<Back>,
     to_pictures: Sender<(String, PathBuf)>,
-    facts: HashMap<(usize, String), Arc<Facts>>,
+    facts: HashMap<usize, HashMap<String, Arc<Facts>>>,
     /// The small copy of each game's artwork files, by its system and id.
-    picture_files: HashMap<(usize, String), PictureFiles>,
+    picture_files: HashMap<usize, HashMap<String, PictureFiles>>,
     /// Groups of versions, by system and id: from the providers' groups.
-    groups: HashMap<(usize, String), String>,
-    asked: std::collections::HashSet<(usize, String)>,
+    groups: HashMap<usize, HashMap<String, String>>,
+    asked: HashMap<usize, std::collections::HashSet<String>>,
     images: HashMap<String, (Option<Arc<Image>>, u64)>,
-    /// Cached 64x36 smooth-blurred ambient backdrops keyed by source picture filename.
-    blurs: HashMap<String, Arc<Image>>,
+    /// Cached 64x36 smooth-blurred ambient backdrops keyed by source picture filename with LRU frame.
+    blurs: HashMap<String, (Arc<Image>, u64)>,
     frame: u64,
     online: Arc<AtomicBool>,
     paused: Arc<AtomicBool>,
@@ -315,10 +318,10 @@ impl Meta {
     pub fn open(data: &Path, file: &Path, online: bool) -> Result<Self, String> {
         let store = store::Store::open(file)?;
         let regvault_today = store.requests(net::REGVAULT.name, net::today());
-        let mut groups = HashMap::new();
+        let mut groups: HashMap<usize, HashMap<String, String>> = HashMap::new();
         for (system, game, group) in store.groups() {
             if let Some(at) = crate::system(&system) {
-                groups.insert((at, game), group);
+                groups.entry(at).or_default().insert(game, group);
             }
         }
         let online = Arc::new(AtomicBool::new(online));
@@ -392,7 +395,13 @@ impl Meta {
 
     /// Loads only locally cached metadata and local pictures for these games (zero network calls).
     pub fn want(&mut self, games: Vec<Game>) {
-        let new: Vec<Game> = games.into_iter().filter(|g| self.asked.insert(g.key())).collect();
+        let new: Vec<Game> = games
+            .into_iter()
+            .filter(|g| {
+                let (sys, id) = g.key();
+                self.asked.entry(sys).or_default().insert(id)
+            })
+            .collect();
         if !new.is_empty() {
             let _ = self.to_worker.send(worker::Job::LoadCached(new));
         }
@@ -537,9 +546,19 @@ impl Meta {
         self.last_notice.take()
     }
 
+    /// Whether any provider-supplied cross-region version groups are stored.
+    pub fn has_groups(&self) -> bool {
+        self.groups.values().any(|m| !m.is_empty())
+    }
+
+    /// Whether a game's cached metadata was loaded (zero-allocation borrowed lookup).
+    pub fn was_asked_id(&self, system: usize, id: &str) -> bool {
+        self.asked.get(&system).is_some_and(|set| set.contains(id))
+    }
+
     /// Whether a game's cached metadata was loaded.
     pub fn was_asked(&self, key: &(usize, String)) -> bool {
-        self.asked.contains(key)
+        self.was_asked_id(key.0, &key.1)
     }
 
     /// Takes what was found, and says whether anything changed, and whether a group did.
@@ -549,15 +568,18 @@ impl Meta {
             changed = true;
             match back {
                 Back::Facts(system, ids, facts, files) => {
+                    let sys_groups = self.groups.entry(system).or_default();
+                    let sys_files = self.picture_files.entry(system).or_default();
+                    let sys_facts = self.facts.entry(system).or_default();
                     for id in ids {
                         if let Some(group) = &facts.group
-                            && self.groups.get(&(system, id.clone())) != Some(group)
+                            && sys_groups.get(&id) != Some(group)
                         {
-                            self.groups.insert((system, id.clone()), group.clone());
+                            sys_groups.insert(id.clone(), group.clone());
                             grouped = true;
                         }
-                        self.picture_files.insert((system, id.clone()), files.clone());
-                        self.facts.insert((system, id), facts.clone());
+                        sys_files.insert(id.clone(), files.clone());
+                        sys_facts.insert(id, facts.clone());
                     }
                 }
                 Back::Image(file, image) => {
@@ -595,67 +617,97 @@ impl Meta {
 
     /// What is known of a version, by its system and id.
     pub fn facts(&self, system: usize, id: &str) -> Option<&Facts> {
-        self.facts.get(&(system, id.to_owned())).map(|f| &**f)
+        self.facts.get(&system)?.get(id).map(|f| &**f)
+    }
+
+    /// Shared handle to what is known of a version without cloning [`Facts`].
+    pub fn facts_arc(&self, system: usize, id: &str) -> Option<Arc<Facts>> {
+        self.facts.get(&system)?.get(id).cloned()
     }
 
     /// The provider's group of a version, which joins it to others.
     pub fn group(&self, system: usize, id: &str) -> Option<&str> {
-        self.groups.get(&(system, id.to_owned())).map(String::as_str)
+        self.groups.get(&system)?.get(id).map(String::as_str)
     }
 
-    fn load_image_file(&mut self, file: String) -> Option<Arc<Image>> {
-        match self.images.get_mut(&file) {
-            Some((image, used)) => {
-                *used = self.frame;
-                image.clone()
-            }
-            None => {
-                self.images.insert(file.clone(), (None, self.frame));
-                let _ = self.to_pictures.send((file.clone(), self.folder.join(&file)));
-                None
-            }
+    fn load_image_file(&mut self, file: &str) -> Option<Arc<Image>> {
+        if let Some((image, used)) = self.images.get_mut(file) {
+            *used = self.frame;
+            return image.clone();
         }
+        let owned = file.to_owned();
+        self.images.insert(owned.clone(), (None, self.frame));
+        let _ = self.to_pictures.send((owned, self.folder.join(file)));
+        None
     }
 
     /// **The picture of a version**, when its small copy was read; it is read when asked for.
     pub fn picture(&mut self, system: usize, id: &str) -> Option<Arc<Image>> {
-        let file = self.picture_files.get(&(system, id.to_owned()))?.box_art.clone()?;
-        self.load_image_file(file)
+        let file = self.picture_files.get(&system)?.get(id)?.box_art.as_deref()?;
+        if let Some((image, used)) = self.images.get_mut(file) {
+            *used = self.frame;
+            return image.clone();
+        }
+        let file = file.to_owned();
+        self.load_image_file(&file)
     }
 
     /// Uniform 2:3 SteamGridDB grid cover of a version, when cached.
     pub fn grid(&mut self, system: usize, id: &str) -> Option<Arc<Image>> {
-        let file = self.picture_files.get(&(system, id.to_owned()))?.grid.clone()?;
-        self.load_image_file(file)
+        let file = self.picture_files.get(&system)?.get(id)?.grid.as_deref()?;
+        if let Some((image, used)) = self.images.get_mut(file) {
+            *used = self.frame;
+            return image.clone();
+        }
+        let file = file.to_owned();
+        self.load_image_file(&file)
     }
 
     /// Widescreen Hero banner of a version (SteamGridDB Hero or fanart), when cached.
     pub fn hero(&mut self, system: usize, id: &str) -> Option<Arc<Image>> {
-        let file = self.picture_files.get(&(system, id.to_owned()))?.hero.clone()?;
-        self.load_image_file(file)
+        let file = self.picture_files.get(&system)?.get(id)?.hero.as_deref()?;
+        if let Some((image, used)) = self.images.get_mut(file) {
+            *used = self.frame;
+            return image.clone();
+        }
+        let file = file.to_owned();
+        self.load_image_file(&file)
     }
 
     /// Transparent game title wordmark logo of a version (SteamGridDB Logo), when cached.
     pub fn logo(&mut self, system: usize, id: &str) -> Option<Arc<Image>> {
-        let file = self.picture_files.get(&(system, id.to_owned()))?.logo.clone()?;
-        self.load_image_file(file)
+        let file = self.picture_files.get(&system)?.get(id)?.logo.as_deref()?;
+        if let Some((image, used)) = self.images.get_mut(file) {
+            *used = self.frame;
+            return image.clone();
+        }
+        let file = file.to_owned();
+        self.load_image_file(&file)
     }
 
     /// Cached 64x36 smooth-blurred ambient backdrop for a version (derived from its Hero banner
     /// when available, otherwise from its box art). Computed once per cached image file.
     pub fn hero_blur(&mut self, system: usize, id: &str) -> Option<Arc<Image>> {
-        let files = self.picture_files.get(&(system, id.to_owned()))?;
-        let file =
-            files.hero.clone().or_else(|| files.grid.clone()).or_else(|| files.box_art.clone())?;
-        if let Some(blur) = self.blurs.get(&file) {
+        let files = self.picture_files.get(&system)?.get(id)?;
+        let file = files
+            .hero
+            .as_deref()
+            .or(files.grid.as_deref())
+            .or(files.box_art.as_deref())?;
+        if let Some((blur, used)) = self.blurs.get_mut(file) {
+            *used = self.frame;
             return Some(blur.clone());
         }
-        let img = self.load_image_file(file.clone())?;
+        let file_owned = file.to_owned();
+        let img = self.load_image_file(&file_owned)?;
         let blurred = Arc::new(img.blur_small(64, 36));
-        if self.blurs.len() >= 24 {
-            self.blurs.clear();
+        if self.blurs.len() >= BLURS
+            && let Some(oldest) =
+                self.blurs.iter().min_by_key(|(_, (_, u))| *u).map(|(k, _)| k.clone())
+        {
+            self.blurs.remove(&oldest);
         }
-        self.blurs.insert(file, blurred.clone());
+        self.blurs.insert(file_owned, (blurred.clone(), self.frame));
         Some(blurred)
     }
 

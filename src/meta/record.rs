@@ -50,7 +50,7 @@ impl How {
 }
 
 /// Whom a record is from, and what its source asks for.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Credit {
     /// The name that it is credited by ("REG-Vault").
     pub name: String,
@@ -197,7 +197,7 @@ pub struct ArtBrowseOutcome {
 }
 
 /// A picture that a provider has of a game.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Picture {
     /// What it shows.
     pub kind: Kind,
@@ -206,7 +206,7 @@ pub struct Picture {
 }
 
 /// How far a game gets in our core, as the compatibility database says.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Stage {
     /// No picture.
@@ -297,7 +297,7 @@ impl Record {
 }
 
 /// A value, and whom it is from.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Sourced<T> {
     /// The value.
     pub value: T,
@@ -311,7 +311,7 @@ pub struct Sourced<T> {
 
 /// **What is shown of a game**: the surest value of each field, from all its records. It is data,
 /// apart from how it is drawn.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Facts {
     /// A custom or provider-supplied display title (only overrides the list/file name when the
     /// player edited it).

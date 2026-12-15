@@ -1827,7 +1827,7 @@ pub(crate) fn draw_deck_couch_list_inner(
         let is_fav = home.is_group_favorite(&group);
         let entry = home.entry(group.chosen()).clone();
         let sys = &SYSTEMS[entry.system];
-        let (facts, _) = home.facts_of(&entry);
+        let facts = home.facts_only_of(&entry);
         let stage = facts.as_ref().and_then(|f| f.stage.as_ref()).map(|(s, _)| *s);
         let year = facts.as_ref().and_then(|f| f.year.as_ref()).map(|y| y.value);
         let dev = facts
@@ -2295,13 +2295,17 @@ pub fn draw_mobile(home: &mut Home, canvas: &mut Canvas<'_>, fm: FrameMetrics) {
         .map(|g| c.system(g.system))
         .or_else(|| home.active_tab_system().map(|s| c.system(s)))
         .unwrap_or(c.accent);
-    let focused_blur = home.chosen_group().cloned().and_then(|g| {
-        let entry = home.entry(g.chosen()).clone();
-        entry
-            .identity
-            .as_ref()
-            .and_then(|id| home.meta.as_mut().and_then(|m| m.hero_blur(entry.system, &id.id)))
-    });
+    let focused_blur = if canvas.is_gpu() {
+        home.chosen_group().cloned().and_then(|g| {
+            let entry = home.entry(g.chosen()).clone();
+            entry
+                .identity
+                .as_ref()
+                .and_then(|id| home.meta.as_mut().and_then(|m| m.hero_blur(entry.system, &id.id)))
+        })
+    } else {
+        None
+    };
     let prev_blur = if canvas.is_gpu() { home.anim.prev_blur.clone() } else { None };
     let fade_t = if canvas.is_gpu() { home.anim.hero_fade.eased() } else { 1.0 };
     crate::style::draw_backdrop_crossfade(
@@ -2675,8 +2679,7 @@ fn draw_deck_mobile_body(
 
     let has_desc = shown.get(home.chosen).copied().is_some_and(|gi| {
         let entry = home.entry(home.groups[gi].chosen()).clone();
-        let (facts, _) = home.facts_of(&entry);
-        facts.as_ref().and_then(|f| f.description.as_ref()).is_some()
+        home.facts_only_of(&entry).as_ref().and_then(|f| f.description.as_ref()).is_some()
     });
 
     match home.layout {

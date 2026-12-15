@@ -502,7 +502,7 @@ fn bus_spec(folder: &str) -> &'static str {
 struct Dossier {
     entry: Entry,
     title: String,
-    facts: Option<Facts>,
+    facts: Option<std::sync::Arc<Facts>>,
     stage: Option<Stage>,
     year: Option<u16>,
     dev: String,
@@ -524,7 +524,7 @@ impl Dossier {
         let group = home.groups[group_at].clone();
         let entry = home.entry(group.chosen()).clone();
         let title = home.display_name(&entry);
-        let (facts, _) = home.facts_of(&entry);
+        let facts = home.facts_only_of(&entry);
         let stage = facts.as_ref().and_then(|f| f.stage.as_ref()).map(|(s, _)| *s);
         let year = facts.as_ref().and_then(|f| f.year.as_ref()).map(|y| y.value);
         let dev = facts
@@ -2394,7 +2394,8 @@ fn draw_hero_shelf(
         canvas.fill(Rect::new(r.x, r.y, r.w, 2.0 * u), d.sys_col);
         let art = Rect::new(r.x + 1.0, r.y + 2.0 * u, r.w - 2.0, art_h);
         // Bottom shelf shows the full cover/icon artwork uncropped (contain), distinct from Hero.
-        let (hero, _, box_art, _) = home.artwork_of(&d.entry);
+        let box_art = home.cover_of(&d.entry);
+        let hero = if box_art.is_none() { home.hero_of(&d.entry) } else { None };
         let art_clip = Rect::new(
             art.x.max(strip.x),
             art.y,
@@ -2525,7 +2526,7 @@ fn draw_wall(home: &mut Home, canvas: &mut Canvas<'_>, work: Rect, p: &Pal, u: f
         }
         canvas.fill(Rect::new(r.x, r.y, r.w, 3.0 * u), d.sys_col);
         let art = Rect::new(r.x + 1.0, r.y + 3.0 * u, r.w - 2.0, art_h - 3.0 * u);
-        let has_pic = home.facts_of(&d.entry).1.is_some();
+        let has_pic = home.cover_of(&d.entry).is_some();
         cover_art(home, canvas, art, &d, p, if phone { u * 0.82 } else { u }, phone && !has_pic);
         // `pcb_card` resets the single clip slot via `unclip()`, so restore `grid` clipping.
         canvas.clip(grid);

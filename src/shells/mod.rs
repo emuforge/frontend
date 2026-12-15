@@ -74,13 +74,17 @@ pub fn draw_desktop(home: &mut Home, canvas: &mut Canvas<'_>) {
         .map(|g| theme.colours.system(g.system))
         .or_else(|| home.active_tab_system().map(|s| theme.colours.system(s)))
         .unwrap_or(theme.colours.accent);
-    let focused_blur = home.chosen_group().cloned().and_then(|g| {
-        let entry = home.entry(g.chosen()).clone();
-        entry
-            .identity
-            .as_ref()
-            .and_then(|id| home.meta.as_mut().and_then(|m| m.hero_blur(entry.system, &id.id)))
-    });
+    let focused_blur = if canvas.is_gpu() {
+        home.chosen_group().cloned().and_then(|g| {
+            let entry = home.entry(g.chosen()).clone();
+            entry
+                .identity
+                .as_ref()
+                .and_then(|id| home.meta.as_mut().and_then(|m| m.hero_blur(entry.system, &id.id)))
+        })
+    } else {
+        None
+    };
     let prev_blur = if canvas.is_gpu() { home.anim.prev_blur.clone() } else { None };
     let fade_t = if canvas.is_gpu() { home.anim.hero_fade.eased() } else { 1.0 };
     crate::style::draw_backdrop_crossfade(
@@ -660,7 +664,7 @@ pub(crate) fn tab_info(home: &Home, kind: TabKind) -> (String, usize, Option<&Im
         TabKind::Favorites => ("Favorites".to_owned(), home.favorite_count(), None, true),
         TabKind::All => ("All Games".to_owned(), home.groups.len(), None, false),
         TabKind::System(s) => {
-            let cnt = home.groups.iter().filter(|g| g.system == s).count();
+            let cnt = home.system_count(s);
             (SYSTEMS[s].label.to_owned(), cnt, home.logos.systems[s].as_ref(), false)
         }
     }

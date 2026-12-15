@@ -253,6 +253,12 @@ pub fn choices() -> Choices {
         .unwrap_or_default()
 }
 
+/// Looks up the chosen libretro core name for `system` / `game` without cloning [`Choices`].
+pub fn choice_of(system: &str, game: &Path) -> Option<String> {
+    let kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+    kept.as_ref()?.choices.of(system, game).map(str::to_owned)
+}
+
 /// Changes what was chosen, and keeps it.
 pub fn change(how: impl FnOnce(&mut Choices)) {
     let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);

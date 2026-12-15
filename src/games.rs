@@ -124,7 +124,7 @@ impl Player {
 pub fn player_for(system: usize, game: &Path) -> Player {
     let system = &crate::SYSTEMS[system];
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    if let Some(name) = crate::libretro::choices().of(system.folder, game)
+    if let Some(name) = crate::libretro::choice_of(system.folder, game)
         && let Some(player) = system.cores.iter().find(|core| core.name() == name)
     {
         return *player;

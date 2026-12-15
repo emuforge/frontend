@@ -643,8 +643,7 @@ fn draw_shelf_cartridge(
     let group = home.groups[group_at].clone();
     let entry = home.entry(group.chosen()).clone();
     let display = home.display_name(&entry);
-    let (facts, _) = home.facts_of(&entry);
-    let (_, _, box_img, _) = home.artwork_of(&entry);
+    let (facts, box_img) = home.facts_of(&entry);
     let stage = facts.as_ref().and_then(|f| f.stage.as_ref()).map(|(s, _)| *s);
     let year = facts.as_ref().and_then(|f| f.year.as_ref()).map(|y| y.value);
     let sys = &SYSTEMS[entry.system];
@@ -1502,8 +1501,7 @@ fn draw_cartridge_caddy(
         let group = home.groups[group_at].clone();
         let entry = home.entry(group.chosen()).clone();
         let display = home.display_name(&entry);
-        let (facts, _) = home.facts_of(&entry);
-        let (_, _, box_img, _) = home.artwork_of(&entry);
+        let (facts, box_img) = home.facts_of(&entry);
         let year = facts.as_ref().and_then(|f| f.year.as_ref()).map(|y| y.value);
         let sys = &SYSTEMS[entry.system];
         let sys_code = short_system_code(sys.folder);
@@ -1605,8 +1603,8 @@ fn draw_spines_list(home: &mut Home, canvas: &mut Canvas<'_>, wall: Rect, min_hi
         let group = home.groups[group_at].clone();
         let entry = home.entry(group.chosen()).clone();
         let display = home.display_name(&entry);
-        let (facts, _) = home.facts_of(&entry);
-        let (hero_img, _, _, _) = home.artwork_of(&entry);
+        let facts = home.facts_only_of(&entry);
+        let hero_img = home.hero_of(&entry);
         let has_hero = hero_img.is_some();
         let stage = facts.as_ref().and_then(|f| f.stage.as_ref()).map(|(s, _)| *s);
         let year = facts.as_ref().and_then(|f| f.year.as_ref()).map(|y| y.value);
@@ -1977,7 +1975,7 @@ fn draw_kart_catalog(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f3
         let group = home.groups[group_at].clone();
         let entry = home.entry(group.chosen()).clone();
         let display = home.display_name(&entry);
-        let (facts, _) = home.facts_of(&entry);
+        let facts = home.facts_only_of(&entry);
         let stage = facts.as_ref().and_then(|f| f.stage.as_ref()).map(|(s, _)| *s);
         let year = facts.as_ref().and_then(|f| f.year.as_ref()).map(|y| y.value);
         let sys = &SYSTEMS[entry.system];
@@ -2908,7 +2906,7 @@ fn draw_mobile_content(
                 let group = home.groups[group_at].clone();
                 let entry = home.entry(group.chosen()).clone();
                 let display = home.display_name(&entry);
-                let (facts, _) = home.facts_of(&entry);
+                let facts = home.facts_only_of(&entry);
                 let stage = facts.as_ref().and_then(|f| f.stage.as_ref()).map(|(s, _)| *s);
                 let sys = &SYSTEMS[entry.system];
 

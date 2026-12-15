@@ -61,9 +61,21 @@ fn fold(c: char) -> char {
 
 /// Whether a plain name has every word of a search, each at the start of one of its words.
 pub fn matches(plain_name: &str, search: &str) -> bool {
-    let words: Vec<&str> = plain_name.split(' ').collect();
-    plain(search).split(' ').filter(|w| !w.is_empty()).all(|wanted| {
-        words.iter().any(|word| word.starts_with(wanted))
+    if search.trim().is_empty() {
+        return true;
+    }
+    let query = plain(search);
+    matches_plain(plain_name, &query)
+}
+
+/// Like [`matches`], taking an already-normalized [`plain`] search query so callers scanning a
+/// large library normalize the query once instead of once per game.
+pub fn matches_plain(plain_name: &str, plain_search: &str) -> bool {
+    if plain_search.is_empty() {
+        return true;
+    }
+    plain_search.split(' ').filter(|w| !w.is_empty()).all(|wanted| {
+        plain_name.split(' ').any(|word| word.starts_with(wanted))
             // "mario 3" finds "super mario bros 3", and "smb" does not need to.
             || (wanted.len() > 3 && plain_name.contains(wanted))
     })
@@ -166,10 +178,14 @@ pub fn group_with(
 /// How well a plain name answers a search: less is better. A name that starts with it comes
 /// first, then one that has it as it was typed, then one that has all of its words.
 pub fn closeness(plain_name: &str, search: &str) -> u8 {
-    let search = plain(search);
-    if plain_name.starts_with(&search) {
+    closeness_plain(plain_name, &plain(search))
+}
+
+/// Like [`closeness`], taking an already-normalized [`plain`] search query.
+pub fn closeness_plain(plain_name: &str, plain_search: &str) -> u8 {
+    if plain_name.starts_with(plain_search) {
         0
-    } else if plain_name.contains(&search) {
+    } else if plain_name.contains(plain_search) {
         1
     } else {
         2

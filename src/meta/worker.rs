@@ -97,7 +97,7 @@ fn run(store: &Store, jobs: &Receiver<Job>, send: &Sender<Back>, shared: &Shared
     let mut cached_queue: VecDeque<Game> = VecDeque::new();
     let mut thumb_queue: VecDeque<(String, ArtSlot)> = VecDeque::new();
     let mut batch: Option<ActiveBatch> = None;
-    let mut sent: HashMap<(usize, String), (record::Facts, PictureFiles)> = HashMap::new();
+    let mut sent: HashMap<(usize, String), u64> = HashMap::new();
 
     // Send initial daily quota reading immediately.
     let _ = send.send(Back::Quota {
@@ -537,20 +537,29 @@ fn send_quota(store: &Store, send: &Sender<Back>) {
     });
 }
 
+fn facts_fingerprint(facts: &record::Facts, files: &PictureFiles) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    facts.hash(&mut hasher);
+    files.hash(&mut hasher);
+    hasher.finish()
+}
+
 fn emit_facts(
     game: &Game,
     facts: record::Facts,
     files: PictureFiles,
-    sent: &mut HashMap<(usize, String), (record::Facts, PictureFiles)>,
+    sent: &mut HashMap<(usize, String), u64>,
     send: &Sender<Back>,
     shared: &Shared,
     force: bool,
 ) {
     let key = game.key();
-    if !force && sent.get(&key).is_some_and(|(f, p)| *f == facts && *p == files) {
+    let fp = facts_fingerprint(&facts, &files);
+    if !force && sent.get(&key) == Some(&fp) {
         return;
     }
-    sent.insert(key, (facts.clone(), files.clone()));
+    sent.insert(key, fp);
     let system = game.first().system;
     let ids = game.versions.iter().map(|v| v.identity.id.clone()).collect();
     if send.send(Back::Facts(system, ids, Arc::new(facts), files)).is_ok() {

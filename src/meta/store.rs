@@ -92,6 +92,8 @@ impl Store {
                  system TEXT NOT NULL, game TEXT NOT NULL, provider TEXT NOT NULL, key TEXT,
                  how TEXT NOT NULL, grp TEXT, day INTEGER NOT NULL,
                  PRIMARY KEY (system, game, provider));
+             CREATE INDEX IF NOT EXISTS idx_meta_matches_grp
+                 ON meta_matches(grp) WHERE grp IS NOT NULL;
              CREATE TABLE IF NOT EXISTS meta_player (
                  system TEXT NOT NULL, game TEXT NOT NULL, field TEXT NOT NULL, value TEXT NOT NULL,
                  PRIMARY KEY (system, game, field));

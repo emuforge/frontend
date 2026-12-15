@@ -1510,7 +1510,7 @@ fn draw_folio_dossier(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f
         let nfit = home.text.fit(&name, 15.5 * u, Face::SerifBold, max_tw);
         home.text.draw(canvas, (tx, row.y + 24.0 * u), &nfit, 15.5 * u, Face::SerifBold, c.text);
 
-        let (facts, _) = home.facts_of(&entry);
+        let facts = home.facts_only_of(&entry);
         let year = facts.as_ref().and_then(|f| f.year.as_ref()).map(|y| y.value);
         let stage = facts.as_ref().and_then(|f| f.stage.as_ref()).map(|(s, _)| *s);
         let sub = match year {
@@ -1814,7 +1814,7 @@ fn draw_folio_table(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f32
         let sfit = home.text.fit(SYSTEMS[entry.system].label, 12.0 * u, Face::Regular, col_sys_w);
         home.text.draw(canvas, (col_sys, rbl), &sfit, 12.0 * u, Face::Regular, c.dim);
 
-        let (facts, _) = home.facts_of(&entry);
+        let facts = home.facts_only_of(&entry);
         let yr = facts
             .as_ref()
             .and_then(|f| f.year.as_ref())

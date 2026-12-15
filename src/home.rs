@@ -437,6 +437,28 @@ pub(crate) struct Logos {
     pub(crate) systems: Vec<Option<Image>>,
 }
 
+/// Cached derived tab counts and filtered/sorted visible group indices so rendering and input
+/// stay O(1) across 50,000+ game libraries instead of rescanning every frame.
+#[derive(Default)]
+struct LibraryCache {
+    tabs_gen: (u64, u64),
+    tabs_valid: bool,
+    tabs: Vec<TabKind>,
+    system_counts: Vec<usize>,
+    favorite_count: usize,
+    vis_valid: bool,
+    vis_groups_gen: u64,
+    vis_favorites_gen: u64,
+    vis_meta_gen: u64,
+    vis_tab: usize,
+    vis_query: String,
+    vis_limit_to_tab: bool,
+    vis_stage_filter: usize,
+    vis_sort_mode: usize,
+    visible: std::sync::Arc<[usize]>,
+    visible_gen: u64,
+}
+
 /// The home screen.
 pub struct Home {
     /// The library.
@@ -551,6 +573,16 @@ pub struct Home {
     pub(crate) scroll_step_px: f32,
     /// Favorited game keys (`"<system_folder>:<canonical_name>"`).
     favorites: Vec<String>,
+    /// O(1) zero-allocation favorites lookup indexed by `system_folder -> plain_name`.
+    favorites_index: std::collections::HashMap<String, std::collections::HashSet<String>>,
+    /// Generation counters for automatic cache validation.
+    groups_gen: u64,
+    favorites_gen: u64,
+    meta_gen: u64,
+    /// Cached tabs, per-system counts, and filtered/sorted visible game list.
+    lib_cache: std::cell::RefCell<LibraryCache>,
+    /// Last viewport key passed to `want_seen()` so unchanged frames skip rebuilding `meta::Game`s.
+    last_want_seen: Option<(u64, u64, usize, usize, usize, i32)>,
     /// Dirty flag read by `Front` to persist updated favorites to `settings.txt`.
     favorites_changed: bool,
     /// Whether initial tab selection has already landed on Favorites when present.
@@ -657,6 +689,12 @@ impl Home {
             tabs_follow: true,
             scroll_step_px: 56.0,
             favorites: Vec::new(),
+            favorites_index: std::collections::HashMap::new(),
+            groups_gen: 1,
+            favorites_gen: 1,
+            meta_gen: 1,
+            lib_cache: std::cell::RefCell::new(LibraryCache::default()),
+            last_want_seen: None,
             favorites_changed: false,
             landed_favorites: false,
             search_limit_to_tab: false,
@@ -742,13 +780,30 @@ impl Home {
 
     /// Chooses each game's usual version by this order of regions from now on.
     pub fn set_regions(&mut self, regions: Vec<String>) {
+        if self.regions == regions {
+            return;
+        }
         self.regions = regions;
         self.regroup();
+    }
+
+    fn rebuild_favorites_index(&mut self) {
+        self.favorites_index.clear();
+        for key in &self.favorites {
+            if let Some((folder, name)) = key.split_once(':') {
+                self.favorites_index
+                    .entry(folder.to_owned())
+                    .or_default()
+                    .insert(name.to_owned());
+            }
+        }
+        self.favorites_gen = self.favorites_gen.wrapping_add(1);
     }
 
     /// Loads persisted favorites and lands on the Favorites tab by default when non-empty.
     pub fn set_favorites(&mut self, favorites: Vec<String>) {
         self.favorites = favorites;
+        self.rebuild_favorites_index();
         if !self.landed_favorites && self.favorite_count() > 0 {
             self.tab = 0;
             self.tabs_follow = true;
@@ -769,12 +824,53 @@ impl Home {
     }
 
     pub(crate) fn is_group_favorite(&self, group: &Group) -> bool {
-        let key = favorite_key(group.system, &group.plain);
-        self.favorites.iter().any(|k| k == &key)
+        self.favorites_index
+            .get(SYSTEMS[group.system].folder)
+            .is_some_and(|names| names.contains(group.plain.as_str()))
+    }
+
+    fn ensure_tabs_cache(&self) {
+        let mut cache = self.lib_cache.borrow_mut();
+        let version = (self.groups_gen, self.favorites_gen);
+        if cache.tabs_valid && cache.tabs_gen == version {
+            return;
+        }
+        cache.system_counts.clear();
+        cache.system_counts.resize(SYSTEMS.len(), 0);
+        let mut fav_count = 0usize;
+        for g in &self.groups {
+            if let Some(slot) = cache.system_counts.get_mut(g.system) {
+                *slot += 1;
+            }
+            if self.is_group_favorite(g) {
+                fav_count += 1;
+            }
+        }
+        cache.favorite_count = fav_count;
+        let LibraryCache { system_counts, tabs, .. } = &mut *cache;
+        tabs.clear();
+        if fav_count > 0 {
+            tabs.push(TabKind::Favorites);
+        }
+        tabs.push(TabKind::All);
+        for (s, &count) in system_counts.iter().enumerate() {
+            if count > 0 {
+                tabs.push(TabKind::System(s));
+            }
+        }
+        cache.tabs_gen = version;
+        cache.tabs_valid = true;
     }
 
     pub(crate) fn favorite_count(&self) -> usize {
-        self.groups.iter().filter(|g| self.is_group_favorite(g)).count()
+        self.ensure_tabs_cache();
+        self.lib_cache.borrow().favorite_count
+    }
+
+    /// Cached count of grouped games belonging to system `s` (O(1)).
+    pub(crate) fn system_count(&self, s: usize) -> usize {
+        self.ensure_tabs_cache();
+        self.lib_cache.borrow().system_counts.get(s).copied().unwrap_or(0)
     }
 
     /// Stars or unstars the currently selected game while keeping the player on their current tab
@@ -791,6 +887,7 @@ impl Home {
             self.favorites.push(key);
             true
         };
+        self.rebuild_favorites_index();
         self.favorites_changed = true;
         let display = self.display_name(self.entry(group.chosen()));
         self.say(if added {
@@ -844,36 +941,25 @@ impl Home {
 
     /// Attaches the metadata subsystem.
     pub fn with_meta(mut self, meta: Meta) -> Self {
+        let needs_regroup = meta.has_groups();
         self.meta = Some(meta);
-        self.regroup();
+        self.meta_gen = self.meta_gen.wrapping_add(1);
+        if needs_regroup {
+            self.regroup();
+        }
         self
-    }
-
-    /// The systems that have games, by their places in [`SYSTEMS`].
-    fn systems(&self) -> Vec<usize> {
-        let mut all: Vec<usize> = self.groups.iter().map(|g| g.system).collect();
-        all.sort_unstable();
-        all.dedup();
-        all
     }
 
     /// All top-bar tabs in display order (`Favorites` first when non-empty, then `All`, then systems).
     pub(crate) fn tabs(&self) -> Vec<TabKind> {
-        let mut out = Vec::new();
-        if self.favorite_count() > 0 {
-            out.push(TabKind::Favorites);
-        }
-        out.push(TabKind::All);
-        for s in self.systems() {
-            out.push(TabKind::System(s));
-        }
-        out
+        self.ensure_tabs_cache();
+        self.lib_cache.borrow().tabs.clone()
     }
 
     /// The logical kind of the currently active tab.
     fn active_tab(&self) -> TabKind {
-        let tabs = self.tabs();
-        tabs.get(self.tab).copied().unwrap_or(TabKind::All)
+        self.ensure_tabs_cache();
+        self.lib_cache.borrow().tabs.get(self.tab).copied().unwrap_or(TabKind::All)
     }
 
     /// Short display label for the active tab (used by the search scope checkbox).
@@ -893,9 +979,27 @@ impl Home {
         }
     }
 
-    /// The games that are shown, by their places in `groups`.
-    pub(crate) fn visible(&self) -> Vec<usize> {
-        let searching = !self.search.query.trim().is_empty();
+    /// The games that are shown, by their places in `groups` (cached in O(1) across frames).
+    pub(crate) fn visible(&self) -> std::sync::Arc<[usize]> {
+        let meta_matters = self.stage_filter != 0 || self.sort_mode != 0;
+        let relevant_meta = if meta_matters { self.meta_gen } else { 0 };
+        {
+            let cache = self.lib_cache.borrow();
+            if cache.vis_valid
+                && cache.vis_groups_gen == self.groups_gen
+                && cache.vis_favorites_gen == self.favorites_gen
+                && cache.vis_meta_gen == relevant_meta
+                && cache.vis_tab == self.tab
+                && cache.vis_limit_to_tab == self.search_limit_to_tab
+                && cache.vis_stage_filter == self.stage_filter
+                && cache.vis_sort_mode == self.sort_mode
+                && cache.vis_query == self.search.query
+            {
+                return std::sync::Arc::clone(&cache.visible);
+            }
+        }
+        let plain_query = groups::plain(&self.search.query);
+        let searching = !plain_query.is_empty();
         let tab = self.active_tab();
         let filter_by_tab = !searching || self.search_limit_to_tab;
         let mut shown: Vec<usize> = (0..self.groups.len())
@@ -909,17 +1013,31 @@ impl Home {
                     TabKind::System(s) => self.groups[at].system == s,
                 }
             })
-            .filter(|&at| groups::matches(&self.groups[at].plain, &self.search.query))
+            .filter(|&at| !searching || groups::matches_plain(&self.groups[at].plain, &plain_query))
             .filter(|&at| self.stage_filter == 0 || self.passes_stage_filter(at))
             .collect();
         if searching {
-            shown.sort_by_key(|&at| groups::closeness(&self.groups[at].plain, &self.search.query));
+            shown.sort_by_key(|&at| groups::closeness_plain(&self.groups[at].plain, &plain_query));
         } else if self.sort_mode == 1 {
             shown.sort_by_key(|&at| std::cmp::Reverse(self.group_year(at)));
         } else if self.sort_mode == 2 {
             shown.sort_by_key(|&at| std::cmp::Reverse(self.group_stage(at).map(|s| s.at())));
         }
-        shown
+        let arc: std::sync::Arc<[usize]> = shown.into();
+        let mut cache = self.lib_cache.borrow_mut();
+        cache.vis_valid = true;
+        cache.vis_groups_gen = self.groups_gen;
+        cache.vis_favorites_gen = self.favorites_gen;
+        cache.vis_meta_gen = relevant_meta;
+        cache.vis_tab = self.tab;
+        cache.vis_query.clear();
+        cache.vis_query.push_str(&self.search.query);
+        cache.vis_limit_to_tab = self.search_limit_to_tab;
+        cache.vis_stage_filter = self.stage_filter;
+        cache.vis_sort_mode = self.sort_mode;
+        cache.visible = std::sync::Arc::clone(&arc);
+        cache.visible_gen = cache.visible_gen.wrapping_add(1);
+        arc
     }
 
     /// Facts of the chosen version of group `at`, without loading any pictures.
@@ -2594,6 +2712,8 @@ impl Home {
             let id = &entry.identity.as_ref()?.id;
             meta?.group(entry.system, id).map(str::to_owned)
         });
+        self.groups_gen = self.groups_gen.wrapping_add(1);
+        self.last_want_seen = None;
         if let Some(path) = path
             && let Some(at) = self.visible().iter().position(|&g| {
                 self.groups[g].versions.iter().any(|&v| self.library.games[v].path == path)
@@ -3426,7 +3546,7 @@ impl Home {
                     (kind, format!("All  {}", self.groups.len()), "All".to_owned(), false)
                 }
                 TabKind::System(s) => {
-                    let count = self.groups.iter().filter(|g| g.system == s).count();
+                    let count = self.system_count(s);
                     let full = format!("{}  {count}", SYSTEMS[s].label);
                     let short = short_system_code(SYSTEMS[s].folder).to_owned();
                     let has_img = self.logos.systems[s].is_some();
@@ -3900,6 +4020,8 @@ impl Home {
         let offset_y = (self.top - first_row as f32) * step_y + self.games_over.offset;
         let last_row = (first_row + rows_fit.ceil() as usize + 1).min(total_rows);
 
+        let show_sys_badge = matches!(self.active_tab(), TabKind::All | TabKind::Favorites)
+            || (!self.search.query.trim().is_empty() && !self.search_limit_to_tab);
         for row in first_row..last_row {
             let y = area.y + pad + (row - first_row) as f32 * step_y - offset_y;
             for col in 0..cols {
@@ -3918,8 +4040,6 @@ impl Home {
                 }
 
                 // System badge in top-left corner when showing multiple systems (All, Favorites, or global search).
-                let show_sys_badge = matches!(self.active_tab(), TabKind::All | TabKind::Favorites)
-                    || (!self.search.query.trim().is_empty() && !self.search_limit_to_tab);
                 if show_sys_badge {
                     let sys_lbl = SYSTEMS[system].label;
                     let bw = self.text.width(sys_lbl, 10.5 * u, Face::Bold) + 12.0 * u;
@@ -4360,7 +4480,7 @@ impl Home {
             if play_y > desc_y + 20.0 * u {
                 let body =
                     Rect::new(safe.x + pad, desc_y, safe.w - pad * 2.0, play_y - desc_y - 10.0 * u);
-                self.draw_mobile_detail_body(canvas, body, facts.as_ref(), u);
+                self.draw_mobile_detail_body(canvas, body, facts.as_deref(), u);
             } else {
                 self.detail_max_scroll = 0.0;
                 self.detail_scroll = 0.0;
@@ -4496,7 +4616,7 @@ impl Home {
             let body_y = ty + 16.0 * u;
             if play_y > body_y + 24.0 * u {
                 let body = Rect::new(ix, body_y, iw, play_y - body_y - 8.0 * u);
-                self.draw_mobile_detail_body(canvas, body, facts.as_ref(), u);
+                self.draw_mobile_detail_body(canvas, body, facts.as_deref(), u);
             } else {
                 self.detail_max_scroll = 0.0;
                 self.detail_scroll = 0.0;
@@ -5479,8 +5599,21 @@ impl Home {
     /// Loads ONLY locally cached SQLite metadata and local picture files for visible games
     /// (zero automatic online API calls).
     fn want_seen(&mut self) {
-        let Some(meta) = &self.meta else { return };
+        if self.meta.is_none() {
+            return;
+        }
         let shown = self.visible();
+        let vis_gen = self.lib_cache.borrow().visible_gen;
+        let key =
+            (self.groups_gen, vis_gen, self.chosen, self.seen.0, self.seen.1, self.top.floor() as i32);
+        if self.last_want_seen == Some(key) {
+            if let Some(meta) = &mut self.meta {
+                meta.drawn();
+            }
+            return;
+        }
+        self.last_want_seen = Some(key);
+        let Some(meta) = &self.meta else { return };
         let (rows, columns) = (self.seen.0.max(1), self.seen.1.max(1));
         let mut seen: Vec<usize> = shown.get(self.chosen).copied().into_iter().collect();
         if self.is_horizontal_games_strip() {
@@ -5495,19 +5628,23 @@ impl Home {
             let first = (self.top.floor() as usize).saturating_sub(1) * columns;
             seen.extend(shown.iter().skip(first).take((rows + 3) * columns).copied());
         }
-        let mut asked_here = std::collections::HashSet::new();
+        let mut asked_here = std::collections::HashSet::with_capacity(seen.len());
         let mut games = Vec::new();
         for at in seen {
             if !asked_here.insert(at) {
                 continue;
             }
             let group = &self.groups[at];
-            let Some(chosen) = meta::Version::of(&self.library.games[group.chosen()]) else {
+            let chosen_entry = &self.library.games[group.chosen()];
+            let Some(identity) = chosen_entry.identity.as_ref() else {
                 continue;
             };
-            if meta.was_asked(&(chosen.system, chosen.identity.id.clone())) {
+            if meta.was_asked_id(chosen_entry.system, &identity.id) {
                 continue;
             }
+            let Some(chosen) = meta::Version::of(chosen_entry) else {
+                continue;
+            };
             let mut versions = vec![chosen];
             for &v in group.versions.iter().skip(1) {
                 if let Some(ver) = meta::Version::of(&self.library.games[v]) {
@@ -5517,22 +5654,42 @@ impl Home {
             games.push(meta::Game { versions });
         }
         if let Some(meta) = &mut self.meta {
-            meta.want(games);
+            if !games.is_empty() {
+                meta.want(games);
+            }
             meta.drawn();
         }
+    }
+
+    /// Returns cached metadata [`meta::Facts`] without cloning or triggering any image decodes.
+    pub(crate) fn facts_only_of(&self, game: &Entry) -> Option<std::sync::Arc<meta::Facts>> {
+        let identity = game.identity.as_ref()?;
+        self.meta.as_ref()?.facts_arc(game.system, &identity.id)
+    }
+
+    /// Returns only the primary cover/grid image for `game` (no hero/logo/blur loads).
+    pub(crate) fn cover_of(&mut self, game: &Entry) -> Option<std::sync::Arc<Image>> {
+        let (meta, identity) = (self.meta.as_mut()?, game.identity.as_ref()?);
+        meta.grid(game.system, &identity.id).or_else(|| meta.picture(game.system, &identity.id))
+    }
+
+    /// Returns only the widescreen Hero banner image for `game` (no blur/logo/cover loads).
+    pub(crate) fn hero_of(&mut self, game: &Entry) -> Option<std::sync::Arc<Image>> {
+        let (meta, identity) = (self.meta.as_mut()?, game.identity.as_ref()?);
+        meta.hero(game.system, &identity.id)
     }
 
     pub(crate) fn facts_of(
         &mut self,
         game: &Entry,
-    ) -> (Option<meta::Facts>, Option<std::sync::Arc<Image>>) {
+    ) -> (Option<std::sync::Arc<meta::Facts>>, Option<std::sync::Arc<Image>>) {
         let (Some(meta), Some(identity)) = (self.meta.as_mut(), game.identity.as_ref()) else {
             return (None, None);
         };
         let picture = meta
             .grid(game.system, &identity.id)
             .or_else(|| meta.picture(game.system, &identity.id));
-        (meta.facts(game.system, &identity.id).cloned(), picture)
+        (meta.facts_arc(game.system, &identity.id), picture)
     }
 
     /// Returns `(hero, logo, box_art, blurred_backdrop)` cached images for `game`.
@@ -5554,7 +5711,7 @@ impl Home {
         let box_art = meta
             .grid(game.system, &identity.id)
             .or_else(|| meta.picture(game.system, &identity.id));
-        let blur = meta.hero_blur(game.system, &identity.id);
+        let blur = if self.gpu_accelerated { meta.hero_blur(game.system, &identity.id) } else { None };
         (hero, logo, box_art, blur)
     }
 
@@ -7152,6 +7309,9 @@ impl View for Home {
         let mut finished_note = None;
         if let Some(meta) = &mut self.meta {
             let (changed, grouped) = meta.take_found();
+            if changed {
+                self.meta_gen = self.meta_gen.wrapping_add(1);
+            }
             self.changed |= changed;
             regroup |= grouped;
             if let Some(res) = meta.take_search()
