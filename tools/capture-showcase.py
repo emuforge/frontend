@@ -654,6 +654,41 @@ def select_system_tab(agent: AgentSession, tab_name: str, tmp_dir: Path | None =
             pump_artwork(agent, tmp_dir, rounds=6)
 
 
+def align_portrait_bezel_game_frame(bezel_png: Path, raw_game_png: Path):
+    """Aligns the live paused game frame into the top-half portrait bezel cutout.
+
+    On Android/iOS, the platform renderer positions the game SurfaceView directly at
+    `vp.game_rect`; headless `AgentHost::render_png` centers the game framebuffer vertically,
+    so in portrait bezel mode we blit the exact live captured game frame into the detected
+    cutout box while keeping the bezel chrome and corner handles intact.
+    """
+    im = Image.open(bezel_png).convert("RGB")
+    w, h = im.size
+    px = im.load()
+    xs, ys = [], []
+    for y in range(85, min(h, 460)):
+        for x in range(w):
+            r, g, b = px[x, y]
+            if b > 170 and g > 130 and r < 110:
+                xs.append(x)
+                ys.append(y)
+    if not xs or not ys:
+        return
+    ix0, iy0, ix1, iy1 = min(xs) + 3, min(ys) + 3, max(xs) - 2, max(ys) - 2
+    iw, ih = ix1 - ix0, iy1 - iy0
+    if iw < 100 or ih < 80:
+        return
+
+    game = Image.open(raw_game_png).convert("RGB")
+    # Crop black pillarboxes from the raw live game frame.
+    bbox = game.getbbox()
+    if bbox:
+        game = game.crop(bbox)
+    game_fit = game.resize((iw, ih), Image.Resampling.NEAREST)
+    im.paste(game_fit, (ix0, iy0))
+    im.save(bezel_png)
+
+
 def capture_dark_light_pair(
     agent: AgentSession,
     tmp_dir: Path,
@@ -664,6 +699,7 @@ def capture_dark_light_pair(
     scale: float = 1.0,
     touch: bool = False,
     redact_terms: list[str] | None = None,
+    portrait_game_frame: Path | None = None,
 ) -> dict:
     dims = (width, height)
     for polarity, dark in (("dark", True), ("light", False)):
@@ -680,6 +716,8 @@ def capture_dark_light_pair(
         png_path = tmp_dir / f"{slug}-{polarity}.png"
         agent.send({"cmd": "settle"})
         agent.send({"cmd": "render_png", "path": str(png_path), "annotate": False})
+        if portrait_game_frame is not None and portrait_game_frame.is_file():
+            align_portrait_bezel_game_frame(png_path, portrait_game_frame)
         if redact_terms is not None:
             snap = agent.send({"cmd": "snapshot", "grid": False, "include_text": True})
             redact_sensitive_regions(png_path, snap, redact_terms)
@@ -954,7 +992,7 @@ def main():
         )
         print("  captured feature-appearance")
 
-        # 2a-bis. In-game horizontal bezelled touch controls (932x430 landscape phone)
+        # 2a-bis. In-game portrait and landscape bezelled touch controls
         write_settings(data_dir, roms_dir, "deck", "showcase", mobile=True)
         agent = AgentSession(args.binary, data_dir, xdg_dir)
         try:
@@ -966,6 +1004,13 @@ def main():
                 game_name=args.demo_game,
                 create_savestate=False,
             )
+            # Capture the clean live gameplay frame right before entering the touch bezel overlay
+            # so portrait bezel mode aligns the game viewport accurately inside the top cutout.
+            raw_game_png = png_tmp / "_touch_live_game.png"
+            agent.send({"cmd": "close_game_menu"})
+            agent.send({"cmd": "render_png", "path": str(raw_game_png), "annotate": False})
+            agent.send({"cmd": "open_game_menu"})
+
             snap = agent.send({"cmd": "snapshot", "grid": False, "include_text": False})
             cref = find_ref(snap, "Controls")
             if cref:
@@ -978,22 +1023,43 @@ def main():
             fref = find_ref(snap3, "TouchFullscreen(true)")
             if fref:
                 agent.send({"cmd": "click_ref", "ref": fref})
-            pair = capture_dark_light_pair(
-                agent, png_tmp, out_dir, "feature-mobile-touch", 932, 430, touch=True
+            pair_land = capture_dark_light_pair(
+                agent, png_tmp, out_dir, "feature-mobile-touch-landscape", 932, 430, touch=True
             )
+            pair_port = capture_dark_light_pair(
+                agent,
+                png_tmp,
+                out_dir,
+                "feature-mobile-touch-portrait",
+                430,
+                932,
+                touch=True,
+                portrait_game_frame=raw_game_png,
+            )
+            raw_game_png.unlink(missing_ok=True)
         finally:
             agent.close()
         manifest["features"].append(
             {
-                "id": "feature-mobile-touch",
-                "category": "Input & Mobile",
-                "title": "Bezelled Touch Controls & 1:1 Layout Editor",
-                "caption": "Console-themed landscape bezel and translucent overlay touch controls with direct 1:1 drag-and-resize editing over the live game.",
-                "kind": "mobile-landscape",
-                **pair,
+                "id": "feature-mobile-touch-portrait",
+                "category": "Touch Controls",
+                "title": "Portrait Bezel Touch Controls",
+                "caption": "Console-themed portrait handheld deck with tactile D-pad, face buttons, shoulders, and live 1:1 layout editing.",
+                "kind": "mobile",
+                **pair_port,
             }
         )
-        print("  captured feature-mobile-touch")
+        manifest["features"].append(
+            {
+                "id": "feature-mobile-touch-landscape",
+                "category": "Touch Controls",
+                "title": "Landscape Bezel Touch Controls",
+                "caption": "Widescreen horizontal bezel and translucent overlay touch controls with direct 1:1 drag-and-resize editing over the live game.",
+                "kind": "mobile-landscape",
+                **pair_land,
+            }
+        )
+        print("  captured feature-mobile-touch-portrait + feature-mobile-touch-landscape")
 
         # 2b. Settings -> Controllers
         write_settings(data_dir, roms_dir, "deck", "showcase", mobile=False)
@@ -1015,7 +1081,7 @@ def main():
         manifest["features"].append(
             {
                 "id": "feature-controllers",
-                "category": "Input & Mobile",
+                "category": "Controllers & Per-Platform Input",
                 "title": "Controller Configuration & Per-Port Profiles",
                 "caption": "Configure up to four controller ports with deadzones, rumble strength, named profiles, and guided per-console remapping.",
                 "kind": "desktop",
@@ -1073,9 +1139,9 @@ def main():
         manifest["features"].append(
             {
                 "id": "feature-ingame-controls",
-                "category": "Input & Mobile",
+                "category": "Controllers & Per-Platform Input",
                 "title": "Live Console Controller Diagram",
-                "caption": "Every forge-c core ships its own SVG controller diagram directly to the frontend for visual button and analog remapping.",
+                "caption": "Every forge-c core ships its own SVG controller diagram directly to the frontend for visual button and analog remapping per game or platform.",
                 "kind": "desktop",
                 **pair,
             }
