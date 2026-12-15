@@ -7388,7 +7388,8 @@ impl SetupView {
                 }
                 Kind::Folder => {
                     let rw = 86.0 * u;
-                    let rr = Rect::new(rx - rw, rect.y + 9.0 * u, rw, rect.h - 18.0 * u);
+                    let rh = 38.0 * u;
+                    let rr = Rect::new(rx - rw, rect.y + (rect.h - rh) * 0.5, rw, rh);
                     canvas.rounded(rr, 2.0 * u, f.danger.alpha(22));
                     canvas.outline(rr, 2.0 * u, 1.0, f.danger.alpha(170));
                     text.draw_centred(
@@ -7407,15 +7408,15 @@ impl SetupView {
                     let bh = rect.h - 14.0 * u;
                     let dn = Rect::new(rx - bw, rect.y + 7.0 * u, bw, bh);
                     let up = Rect::new(dn.x - bw - 4.0 * u, rect.y + 7.0 * u, bw, bh);
-                    for (r, glyph) in [(up, "\u{25b2}"), (dn, "\u{25bc}")] {
+                    for (r, glyph) in [(up, "^"), (dn, "v")] {
                         canvas.rounded(r, 2.0 * u, f.surface2);
                         canvas.outline(r, 2.0 * u, 1.0, f.border_hi);
                         text.draw_centred(
                             canvas,
                             (r.x + r.w * 0.5, r.y + r.h * 0.5 + 4.0 * u),
                             glyph,
-                            11.0 * u,
-                            Face::Bold,
+                            12.0 * u,
+                            Face::MonoBold,
                             f.ink,
                         );
                     }
@@ -7636,7 +7637,8 @@ impl SetupView {
                 );
                 let x0 = key.x.max(clip.x);
                 let x1 = (key.x + key.w).min(clip.x + clip.w);
-                if x1 > x0 {
+                // Keys scrolled almost out of the rail stay visible but untappable slivers.
+                if x1 - x0 >= 36.0 * u {
                     self.hits.push((Rect::new(x0, strip.y, x1 - x0, strip.h), Hit::Category(cat)));
                 }
             }
