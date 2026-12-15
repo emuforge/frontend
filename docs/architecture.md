@@ -1,0 +1,45 @@
+# Architecture and performance
+
+emuforge is a single Rust codebase targeting Linux, macOS, Windows, Android, and iOS on top of
+`forge-app` and `forge-c`. Its design prioritizes fast startup, massive-library scaling (10,000+
+games), and near-zero idle CPU in both GPU-accelerated and pure-software rendering modes.
+
+## Module layout
+
+- **`src/front.rs`:** top-level `forge_app::shell::View` implementation coordinating the home
+  library, Settings (`SetupView`), active game session (`Game`), and in-game pause menu (`InGame`).
+- **`src/home.rs` and `src/shells/`:** library state, O(1) cached indices (`visible`, `tabs`,
+  `favorites`, `system_counts`), input handling, and the four theme shells (`deck.rs`, `kart.rs`,
+  `folio.rs`, `forge01.rs`).
+- **`src/draw.rs` and `src/anim.rs`:** unified `Canvas` painter supporting both GPU display-list
+  recording (`forge-app::ui_gpu` over OpenGL/GLES and Metal) and pure-CPU software rasterization,
+  plus debounced GPU-only UI animations (`HomeAnim`).
+- **`src/cores.rs` and `src/libretro.rs`:** 21-system `CATALOG`, dynamic `forge-c` core registry,
+  hub manifest updater, and optional desktop libretro host.
+- **`src/library.rs`, `src/groups.rs`, `src/identify.rs`, `src/meta/`:** SQLite library storage,
+  background ROM hashing, region/version grouping, and rate-limited metadata/artwork workers.
+- **`src/game_menu.rs` and `src/controllers*.rs`:** theme-matched in-game pause overlays, savestate
+  grid, live core settings, visual SVG controller remapping, and mobile touch layout editor.
+- **`src/inspect.rs`:** zero-rasterization semantic UI inspector powering `emuforge --agent`.
+
+## Permanent performance invariants
+
+These rules are documented in [`AGENTS.md`](../AGENTS.md) and guarded by automated unit tests:
+
+1. **Zero idle wakeups:** once toasts and GPU animations settle, `Front::next_wake()` returns
+   `None` and the event loop blocks cleanly until user input or a worker notification arrives.
+2. **O(1) library rendering:** `Home` caches `visible`, `tabs`, `favorites`, and `system_counts`
+   behind a generation counter (`massive_library_10k_cached_lookups_are_o1` verifies 10,000-game
+   lookups stay constant-time).
+3. **Zero per-frame disk I/O or eager SVG decode:** cover/hero/logo textures, mip levels, and
+   emulator text wordmarks (`OnceLock` cache in `src/style.rs`) are decoded once on demand and
+   reused by `Arc<Image>`.
+4. **Batched GPU UI with true per-pixel alpha feathering:** `forge-app`'s OpenGL and Metal UI
+   shaders merge compatible primitives into minimal instanced batches, reuse VBO rings, and
+   feather frameless hero edges in the fragment shader without multi-pass blur or scrim overlays.
+5. **Fast pure-CPU mode (`--cpu`):** animations snap immediately, expensive GPU-only effects
+   (`shadow`, `glow_outline`, `radial_glow`, blur) are skipped, and row/gradient spans use tight
+   integer blending loops.
+6. **Zero-allocation audio and idle gamepad sleep:** `forge-app`'s cache-line-padded batched audio
+   ring avoids per-sample atomics, and gamepad hot-plug scanning sleeps at 2 Hz when no pads are
+   connected.

@@ -1,0 +1,100 @@
+# Getting started and using
+
+emuforge is designed so you only need your own game files. No console BIOS, firmware, or manual
+core unpacking is required for any official emuforge system.
+
+## First launch and adding ROM folders
+
+1. Open **Settings** (`Start` on a gamepad, `Space` on a keyboard, or the **Settings** button in
+   the toolbar).
+2. Open **Library** and choose **Add ROM root folder** (for an organized directory containing
+   per-system subfolders such as `nes/`, `snes/`, `md/`, `n64/`, `psx/`) or add a folder for a
+   single system.
+3. emuforge scans up to three directory levels deep, recognizes standard ES-DE and No-Intro folder
+   aliases automatically, and hides helper files such as individual `.bin` tracks referenced by a
+   `.cue` sheet.
+
+On desktop, you can also pass folders once on the command line; they are saved to `settings.txt`:
+
+```sh
+emuforge --roms ~/Roms
+emuforge --folder "md=/games/Mega Drive" --folder snes=/games/snes
+```
+
+On Android, adding a folder opens the system Storage Access Framework picker and requests access
+only to that folder. Each system also checks `<data_dir>/games/<system>` automatically.
+
+## Automatic core downloads and updates
+
+Desktop builds link zero emulator crates at compile time:
+
+- Whenever games are found for an official system, emuforge reads
+  `https://emuforge.org/hub/api/v1/manifest.json`, downloads the matching platform core archive,
+  verifies its SHA-256 checksum, and hot-loads it without restarting.
+- Official cores default to the **Stable** release channel (falling back to **Nightly** only when a
+  system has no stable tag yet). You can switch any installed system between Stable and Nightly in
+  **Settings -> Cores**.
+- On Android and iOS, platform restrictions disallow downloading executable libraries at runtime,
+  so official cores are packaged with the app build.
+
+## Navigation and shortcuts
+
+| Action | Gamepad | Keyboard | Mouse / Touch |
+|---|---|---|---|
+| Move selection | D-pad, left stick | Arrows, `W A S D` | Scroll wheel, swipe / drag |
+| Launch game / select | South (`A` / Cross) | `Enter`, `Z` | Double click / tap |
+| Versions and core picker | West (`X` / Square) | `C` | **Versions** button |
+| Search library | North (`Y` / Triangle) | `Ctrl+F`, `/`, `V` | **Search** button |
+| Switch system tab | `L1` / `R1` | `1` / `2` | Click / tap tab |
+| Page jump | `L2` / `R2` | `Page Up` / `Page Down`, `Q` / `E` | Scroll bar |
+| Cycle view layout | `Select` / Back | `Tab` | View button |
+| Open Settings | `Start` | `Space` | **Settings** button |
+| Toggle fullscreen | | `F11`, `Alt+Enter` | Window button |
+| Open in-game pause menu | Home / Guide | `F1`, `Escape` | Top bar / Back |
+
+## In-game pause menu
+
+While playing, pressing the gamepad Home/Guide button (or `F1` / `Escape`) pauses emulation over
+the live game frame and opens a theme-matched pause overlay showing the running emulator's text
+wordmark, cached game artwork, and quick access to:
+
+- **Resume**, **Reset**, and **Quit to Library**
+- **Save States:** 10 visual slots with live thumbnails and automatic battery-save backups
+- **Controls:** per-game or per-core button and analog remapping
+- **Core Settings:** live-applied emulator options and extras (shaders, overscan, speed, filters)
+- **Report Compatibility:** opens a pre-filled compatibility or bug report link for the running
+  emulator
+
+## Command-line options
+
+```text
+emuforge [--roms FOLDER]... [--folder SYSTEM=FOLDER]... [--libretro FOLDER]
+         [--fullscreen] [--cpu | --software] [--data-dir FOLDER]
+         [--control] [--agent]
+emuforge --play SYSTEM GAME [core options]...
+emuforge --install-desktop
+emuforge --version
+```
+
+- `--cpu` / `--software`: forces pure-CPU software rendering with animations snapped off, useful
+  for low-power machines, VMs, or deterministic headless testing.
+- `--play SYSTEM GAME`: launches a single game directly in the system's core without opening the
+  library shell.
+- `--libretro FOLDER`: registers an optional desktop folder of third-party `*_libretro` shared
+  libraries (each with its matching `.info` file). Official emuforge cores remain the default; use
+  the Versions / Core picker on any game to switch cores per game or per system.
+- `--data-dir FOLDER`: overrides the default data directory (`~/.local/share/emuforge` on Linux,
+  `~/Library/Application Support/emuforge` on macOS, `%APPDATA%\emuforge` on Windows).
+
+## Data directory layout
+
+All user configuration stays inside `<data_dir>`:
+
+- `settings.txt`: human-readable `key = value` configuration (unknown keys are preserved across
+  updates).
+- `library.sqlite`: indexed games, hashes, metadata cache, and player overrides (`meta_player`).
+- `pictures/`: resized cached artwork (covers, heroes, logos, and screenshots).
+- `cores/<id>/`: dynamically installed `forge-c` shared libraries and `installed.json` metadata.
+- `core_settings/`: per-core profiles and per-game overrides.
+- `credentials.toml`: optional personal API keys (for example SteamGridDB or IGDB), stored with
+  restricted file permissions and never synced or uploaded.

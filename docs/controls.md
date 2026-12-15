@@ -1,0 +1,38 @@
+# Controls and touch overlay
+
+emuforge supports four input methods simultaneously across every menu and game: **gamepad**,
+**keyboard**, **mouse**, and **touchscreen**.
+
+## Gamepad handling and hot-plugging
+
+- Gamepads work out of the box using standard positional bindings (South = confirm/play, East =
+  back, West = versions/context, North = search, `L1`/`R1` = systems, `L2`/`R2` = page jump,
+  `Select` = cycle view, `Start` = settings, Home/Guide = in-game pause menu).
+- Up to four controller ports can be configured independently in **Settings -> Controllers** with
+  per-port device selection, analog deadzones, rumble strength, and named controller profiles.
+- When no gamepads are connected, hot-plug polling sleeps at a low 2 Hz cadence so the app stays
+  idle without spinning CPU threads.
+
+## Visual controller remapping
+
+Each loaded `forge-c` core serves its own console controller SVG diagram and logical button layout
+to the frontend:
+
+- Open **Settings -> Controllers** (or **Controls** inside the in-game pause menu) to inspect live
+  controller diagrams and rebind individual buttons, D-pads, analog sticks, and triggers.
+- A **Guided Wizard** walks through every control for the active console in order and saves
+  bindings cleanly to the core's `controls.txt`.
+- Analog capture requires deliberate deflection and center-return settle, rejecting accidental stick
+  drift or brief grazes.
+- Per-game overrides layer cleanly over named profiles and core defaults without duplicating
+  settings.
+
+## Touch overlay for mobile and touch PCs
+
+On Android, iOS, and desktop Mobile Mode, emuforge renders an interactive touch controller overlay:
+
+- Automatic portrait and landscape layouts adapt to console aspect ratios (including vertical
+  placement for dual-screen handhelds such as Nintendo DS so the game stays clear of thumbs).
+- Multi-touch D-pad diagonals and simultaneous button presses work natively.
+- Fullscreen 1:1 touch layout editing inside the pause menu lets you drag, resize, and reposition
+  controls directly over the paused game and persists changes per system and orientation.
