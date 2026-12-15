@@ -1804,7 +1804,7 @@ impl InGame {
             self.text.draw(
                 canvas,
                 (hx, hdr.y + 21.0 * u),
-                "QUICK ACCESS BLADE",
+                "PAUSED",
                 10.5 * u,
                 Face::Bold,
                 c.accent,
@@ -1902,7 +1902,7 @@ impl InGame {
             self.text.draw(
                 canvas,
                 (sx, sy + 9.5 * u),
-                "QUICK ACCESS BLADE",
+                "PAUSED",
                 9.0 * u,
                 Face::Bold,
                 c.accent,
@@ -1912,7 +1912,7 @@ impl InGame {
             self.text.draw(
                 canvas,
                 (sx, sy + 9.5 * u),
-                "FOLIO THEATER",
+                "PAUSED",
                 9.0 * u,
                 Face::MonoBold,
                 c.accent,
@@ -5956,7 +5956,7 @@ fn draw_full(
         text.draw(
             canvas,
             (inner.x, inner.y + 13.0 * u),
-            "QUICK ACCESS BLADE",
+            "PAUSED",
             10.5 * u,
             Face::Bold,
             c.accent,
@@ -5969,7 +5969,7 @@ fn draw_full(
         text.draw(
             canvas,
             (inner.x, inner.y + 12.0 * u),
-            "PAUSED  ·  FOLIO THEATER",
+            "PAUSED",
             10.0 * u,
             Face::MonoBold,
             c.accent,

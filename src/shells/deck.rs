@@ -734,20 +734,6 @@ pub(crate) fn draw_deck_hero_stage(
         let vlbl = format!("{} Versions", group.versions.len());
         push_pill(canvas, home, &mut bx, &mut pill_y, &vlbl, glass, glass_border, ink_soft, None);
     }
-    if has_hero {
-        let hlbl = if logo_img.is_some() { "SGDB Hero + Logo" } else { "SGDB Hero" };
-        push_pill(
-            canvas,
-            home,
-            &mut bx,
-            &mut pill_y,
-            hlbl,
-            c.accent.alpha(42),
-            c.accent.alpha(150),
-            if dark_banner_ink { Rgba::hex(0x7dd3fc) } else { c.accent },
-            None,
-        );
-    }
 
     // 2. Massive Display Title or Composited Transparent SteamGridDB Logo!
     let mut y = pill_y + ph + if mode == HeroMode::Compact { 6.0 * u } else { 12.0 * u } + settle_y;
@@ -1532,7 +1518,7 @@ fn draw_deck_slim_inspector(
         right = fr.x - 6.0 * u;
     }
 
-    let play_lbl = if game.plays > 0 { "Continue" } else { "Play" };
+    let play_lbl = "Play";
     let play_w = (home.text.width(play_lbl, 12.5 * u, Face::Bold) + 34.0 * u).max(if mobile {
         76.0 * u
     } else {

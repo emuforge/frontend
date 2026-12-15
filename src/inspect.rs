@@ -183,10 +183,20 @@ pub(crate) fn inspect_home(home: &mut Home, size: (u32, u32), out: &mut UiRecord
         || home.systems_sheet;
 
     // Emit interactive elements in draw order so z-order and focus match real hit-testing.
+    // When a modal overlay is open, its backdrop intercepts clicks on underlying Home elements,
+    // so emit only the active top-most modal layer to avoid spurious overlap lints.
     let hits = home.hits.clone();
     for (rect, hit) in hits {
+        if modal_open && !is_active_modal_hit(home, hit) {
+            continue;
+        }
         let ir = to_inspect_rect(rect);
-        let meta = describe_home_hit(home, &tabs, &visible, hit, modal_open);
+        let mut meta = describe_home_hit(home, &tabs, &visible, hit, modal_open);
+        if matches!(hit, HomeHit::MobileSystemsClose) && ir.w * ir.h > vp.w * vp.h * 0.5 {
+            meta.role = UiRole::Backdrop;
+            meta.label = "Backdrop".into();
+            meta.pad_focusable = false;
+        }
         out.push_element(ir, vp, meta);
     }
 
@@ -194,6 +204,31 @@ pub(crate) fn inspect_home(home: &mut Home, size: (u32, u32), out: &mut UiRecord
     if modal_open && let Some(r) = modal_hull {
         let label = out.state_mut().screen_stack.last().cloned().unwrap_or_else(|| "modal".into());
         out.push_region(UiRegionKind::Modal, label.clone(), label, r);
+    }
+}
+
+/// Whether `hit` belongs to the currently active top-most modal layer in [`Home`].
+fn is_active_modal_hit(home: &Home, hit: HomeHit) -> bool {
+    if home.quit_confirm.is_some() {
+        matches!(hit, HomeHit::QuitConfirm(_) | HomeHit::QuitPanel | HomeHit::QuitOutside)
+    } else if home.art_modal.is_some() {
+        matches!(hit, HomeHit::Art(_))
+    } else if home.research_modal.is_some() {
+        matches!(hit, HomeHit::Research(_))
+    } else if home.edit_modal.is_some() {
+        matches!(hit, HomeHit::Edit(_))
+    } else if home.context.is_some() {
+        matches!(hit, HomeHit::Context(_))
+    } else if home.info_overlay.is_some() {
+        matches!(hit, HomeHit::InfoAction(_) | HomeHit::InfoPanel | HomeHit::InfoOutside)
+    } else if home.start_menu.is_some() {
+        matches!(hit, HomeHit::StartItem(_) | HomeHit::StartOutside)
+    } else if home.versions.is_some() {
+        matches!(hit, HomeHit::Version(_) | HomeHit::Outside)
+    } else if home.systems_sheet {
+        matches!(hit, HomeHit::MobileSystemPick(_) | HomeHit::MobileSystemsClose | HomeHit::Outside)
+    } else {
+        true
     }
 }
 
@@ -1462,6 +1497,13 @@ mod tests {
                 .iter()
                 .any(|s| s.as_str() == Some("systems_sheet"))
         );
+        let sheet_snap = host.handle(&json!({ "cmd": "snapshot" }));
+        assert_eq!(
+            sheet_snap["ok"]["lints"].as_array().unwrap().len(),
+            0,
+            "unexpected FOLIO mobile Systems sheet lints: {:?}",
+            sheet_snap["ok"]["lints"]
+        );
         let _ = host.handle(&json!({ "cmd": "pad_press", "button": "east" }));
         let _ = host.handle(&json!({ "cmd": "resize", "preset": "mobile-landscape" }));
         let ml = host.handle(&json!({ "cmd": "snapshot" }));
@@ -1543,17 +1585,85 @@ mod tests {
             .to_owned();
         let _ = host.handle(&json!({ "cmd": "click_ref", "ref": gal_ref }));
 
-        // 2. Idle REG-Vault quota rule: hidden whenever no scrape is active.
-        let snap_txt = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
-        let has_quota = snap_txt["ok"]["texts"].as_array().is_some_and(|arr| {
-            arr.iter().any(|t| {
-                t["text"].as_str().is_some_and(|s| {
+        // 2. Idle REG-Vault quota & clean product copy check (Gallery + Hero + Start Menu):
+        //    no idle REG-Vault quota, no mockup-note labels, and primary launch says "Play".
+        let forbidden = [
+            "reg-vault",
+            "quota",
+            "/day",
+            "hero showcase",
+            "index & dossier",
+            "exhibition filmstrip",
+            "curated collection shelf",
+            "hero + logo",
+            "hero exhibition",
+            "exhibition placard",
+            "emuforge archive",
+            "continue",
+        ];
+        for view_tab in ["Hero Showcase", "Box Art Grid"] {
+            let s0 = host.handle(&json!({ "cmd": "snapshot" }));
+            let tref = s0["ok"]["elements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["label"] == view_tab)
+                .and_then(|e| e["id"].as_str())
+                .unwrap()
+                .to_owned();
+            let _ = host.handle(&json!({ "cmd": "click_ref", "ref": tref }));
+            let snap_txt = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+            for t in snap_txt["ok"]["texts"].as_array().unwrap() {
+                if let Some(s) = t["text"].as_str() {
                     let lo = s.to_ascii_lowercase();
-                    lo.contains("reg-vault") || lo.contains("quota") || lo.contains("/day")
-                })
-            })
-        });
-        assert!(!has_quota, "FOLIO must hide REG-Vault quota when idle");
+                    for bad in forbidden {
+                        assert!(
+                            !lo.contains(bad),
+                            "FOLIO {view_tab} rendered forbidden mockup/quota copy '{s}' (matched '{bad}')"
+                        );
+                    }
+                }
+            }
+        }
+        // Verify Hero view Start Menu renders cleanly with 0 lints in BOTH dark & light modes,
+        // displays "Hero" (not "Box Art Grid"), and hides idle REG-Vault quota.
+        for dark_flag in [true, false] {
+            let _ = host.handle(&json!({ "cmd": "resize", "preset": "desktop-720p" }));
+            let _ = host.handle(&json!({ "cmd": "resize", "dark_mode": dark_flag }));
+            let _ = host.handle(&json!({ "cmd": "pad_press", "button": "start" }));
+            let sm = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+            assert_eq!(
+                sm["ok"]["lints"].as_array().unwrap().len(),
+                0,
+                "unexpected FOLIO Hero Start Menu lints dark={dark_flag}: {:?}",
+                sm["ok"]["lints"]
+            );
+            let menu_texts: Vec<&str> = sm["ok"]["texts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|t| t["text"].as_str())
+                .collect();
+            assert!(menu_texts.contains(&"Hero"), "Start Menu Switch View must show 'Hero': {menu_texts:?}");
+            assert!(
+                !menu_texts.iter().any(|s| s.to_ascii_lowercase().contains("reg-vault")),
+                "Start Menu must not show idle REG-Vault quota: {menu_texts:?}"
+            );
+            let _ = host.handle(&json!({ "cmd": "pad_press", "button": "east" }));
+        }
+        // Return to Gallery 1080p dark for nav checks.
+        let _ = host.handle(&json!({ "cmd": "resize", "preset": "desktop-1080p" }));
+        let _ = host.handle(&json!({ "cmd": "resize", "dark_mode": true }));
+        let s_back = host.handle(&json!({ "cmd": "snapshot" }));
+        let gal_back = s_back["ok"]["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["label"] == "Hero Showcase")
+            .and_then(|e| e["id"].as_str())
+            .unwrap()
+            .to_owned();
+        let _ = host.handle(&json!({ "cmd": "click_ref", "ref": gal_back }));
 
         // 3. Gamepad 4-way nav: audit_nav (0 mouse_only, 0 reversed), Atelier Rail collapse/expand,
         //    Atelier Rail <-> TopBar <-> Details <-> Games, L1/R1, Select, Start, North, West.
@@ -1713,6 +1823,13 @@ mod tests {
                 .unwrap()
                 .iter()
                 .any(|s| s.as_str() == Some("systems_sheet"))
+        );
+        let sheet_snap = host.handle(&json!({ "cmd": "snapshot" }));
+        assert_eq!(
+            sheet_snap["ok"]["lints"].as_array().unwrap().len(),
+            0,
+            "unexpected FOLIO mobile Systems sheet lints: {:?}",
+            sheet_snap["ok"]["lints"]
         );
         let _ = host.handle(&json!({ "cmd": "pad_press", "button": "east" }));
         let _ = host.handle(&json!({ "cmd": "resize", "preset": "mobile-landscape" }));

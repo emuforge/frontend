@@ -1,32 +1,30 @@
-//! **FOLIO: Living Museum & Editorial Shelf** (matches `folio-editorial-archive.html` and
-//! `folio-notes.md`).
+//! **FOLIO: Editorial Library Shell** (matches `folio-editorial-archive.html` and `folio-notes.md`).
 //!
 //! Spatial architecture:
 //! - **Collapsible Full-Height Left Atelier Rail (`228px` expanded / `64px` icon rail)** housing
-//!   the `FOLIO / EMUFORGE ARCHIVE` serif masthead, collapse toggle, `Favorites`, `All Games`,
-//!   every owned system with live count, and pinned bottom `Search Archive`, `Settings`, plus a
-//!   quiet `REG-Vault` progress meter **only while a scrape/scan is active**.
+//!   the `FOLIO` serif masthead, collapse toggle, `Favorites`, `All Games`, scrollable list of
+//!   every owned system with live count, and pinned bottom `Search`, `Settings`, plus a quiet
+//!   `REG-Vault` progress meter **only while a scrape/scan is active**.
 //! - **Right Editorial Canvas**:
 //!   - Hairline editorial header with active collection serif title, mono title count, inline
-//!     4-tab view switcher (`Gallery | Hero Showcase | Index & Dossier | Table`), and `Menu`.
+//!     4-tab view switcher (`Gallery | Hero | Dossier | Table`), and `Menu`.
 //!   - **Four Switchable Views**:
-//!     1. **Gallery + Editorial Spotlight (`Layout::Showcase`)**: ambient-washed Spotlight card
-//!        (uncropped cover or Swiss-typographic Archival Sleeve, catalog ID, serif display title,
-//!        museum Compatibility Seal, synopsis, and focusable Play / Favorite / Versions / More
-//!        actions) flowing into a curated multi-column cover gallery.
-//!     2. **Hero Exhibition Showcase (`Layout::Tiles`)**: Criterion screening-room widescreen Hero
-//!        banner (+ transparent Logo when available, with 3-tier archival placard fallback) above
-//!        a tall exhibition filmstrip displaying full uncropped `ArtSlot::Cover` icons.
-//!     3. **Index & Dossier (`Layout::List`)**: 54/46 split pairing a numbered editorial catalog
-//!        list with a sticky Curatorial Dossier reading pane and archival facts grid.
-//!     4. **Archival Table (`Layout::Compact`)**: compact selected-title action header above a
-//!        sortable Swiss tabular catalog.
+//!     1. **Gallery (`Layout::Showcase`)**: ambient-washed Spotlight card (uncropped cover or
+//!        Swiss-typographic sleeve, system/year line, serif display title, Compatibility Seal,
+//!        synopsis, and focusable Play / Favorite / Versions / More actions) above a multi-column
+//!        cover wall.
+//!     2. **Hero (`Layout::Tiles`)**: widescreen Hero banner (+ transparent Logo when available,
+//!        with cover/sleeve fallback) above a tall strip of full uncropped `ArtSlot::Cover` icons.
+//!     3. **Dossier (`Layout::List`)**: 54/46 split pairing a numbered game list with a sticky
+//!        detail reading pane and facts grid.
+//!     4. **Table (`Layout::Compact`)**: compact selected-title action header above a sortable
+//!        tabular catalog.
 //!   - Quiet contextual keycap prompt footer (displaying toasts inline on desktop).
 //! - **Mobile & Handheld Touch Adaptation ([`draw_mobile`])**:
 //!   - Portrait: compact editorial top bar, horizontal scrollable system pill strip, compact
 //!     Spotlight / Hero + 2-column cover wall or touch rows, and a 62dp bottom navigation dock
 //!     with Systems sheet.
-//!   - Landscape: compact left Atelier Rail beside the right multi-column editorial canvas.
+//!   - Landscape: compact scrollable left Atelier Rail beside the right multi-column canvas.
 
 use forge_app::ui_inspect::UiRegionKind;
 
@@ -49,8 +47,8 @@ use super::{
 pub(crate) const fn folio_view_label(layout: Layout) -> &'static str {
     match layout {
         Layout::Showcase => "Gallery",
-        Layout::Tiles => "Hero Showcase",
-        Layout::List => "Index & Dossier",
+        Layout::Tiles => "Hero",
+        Layout::List => "Dossier",
         Layout::Compact => "Table",
     }
 }
@@ -139,7 +137,7 @@ pub fn draw(home: &mut Home, canvas: &mut Canvas<'_>, u: f32) -> Rect {
         u,
     );
 
-    Rect::new(main_x, top_h, main_w, size.1 - top_h - bot_h)
+    Rect::new(0.0, 0.0, size.0, size.1)
 }
 
 fn draw_atelier_rail(
@@ -193,7 +191,7 @@ fn draw_atelier_rail(
         home.text.draw(
             canvas,
             (mark.x + mark.w + 9.0 * u, rail.y + 42.5 * u),
-            "EMUFORGE ARCHIVE",
+            "EMUFORGE",
             8.5 * u,
             Face::Mono,
             c.dim,
@@ -224,46 +222,79 @@ fn draw_atelier_rail(
     let foot_y = rail.y + rail.h - foot_h;
     canvas.hairline_h(rail.x, foot_y, rail.w, c.high.alpha(135));
 
-    // Scrollable collection & systems index in middle.
+    // Scrollable collection & systems index in middle (supports all systems cleanly).
     let list_area = Rect::new(
         rail.x,
         mast.y + mast.h + 8.0 * u,
         rail.w,
         (foot_y - (mast.y + mast.h + 16.0 * u)).max(48.0 * u),
     );
-    canvas.push_clip(list_area);
-    let mut y = list_area.y;
     let row_h = 34.0 * u;
     let tabs = home.tabs();
-    let mut drew_sys_heading = false;
-    let mut shown_tabs = 0usize;
-
-    for (at, &kind) in tabs.iter().enumerate() {
-        if matches!(kind, TabKind::System(_)) && !drew_sys_heading {
-            drew_sys_heading = true;
+    let mut row_offsets = Vec::with_capacity(tabs.len());
+    let mut heading_y = None;
+    let mut cur_y = 0.0_f32;
+    let mut saw_sys = false;
+    for &kind in &tabs {
+        if matches!(kind, TabKind::System(_)) && !saw_sys {
+            saw_sys = true;
             if !collapsed {
-                y += 8.0 * u;
-                if y + 20.0 * u <= list_area.y + list_area.h {
-                    home.text.draw(
-                        canvas,
-                        (rail.x + pad, y + 11.0 * u),
-                        "SYSTEMS",
-                        9.5 * u,
-                        Face::MonoBold,
-                        c.dim,
-                    );
-                }
-                y += 20.0 * u;
+                cur_y += 8.0 * u;
+                heading_y = Some(cur_y);
+                cur_y += 20.0 * u;
             } else {
-                y += 6.0 * u;
-                canvas.hairline_h(rail.x + 14.0 * u, y, rail.w - 28.0 * u, c.high.alpha(120));
-                y += 7.0 * u;
+                cur_y += 6.0 * u;
+                heading_y = Some(cur_y);
+                cur_y += 7.0 * u;
             }
         }
-        if y + row_h > list_area.y + list_area.h {
-            break;
+        row_offsets.push(cur_y);
+        cur_y += row_h + 2.0 * u;
+    }
+    let total_h = cur_y;
+    home.mobile_tab_strip = list_area;
+    home.tabs_max_scroll = (total_h - list_area.h).max(0.0);
+
+    // Keep the active tab (or keyboard/gamepad focused sidebar tab) cleanly inside list_area.
+    let target_tab = match home.focus {
+        FocusZone::Sidebar(slot) if slot >= 1 && slot - 1 < tabs.len() => slot - 1,
+        _ => home.tab.min(tabs.len().saturating_sub(1)),
+    };
+    if let Some(&ty) = row_offsets.get(target_tab)
+        && (home.tabs_follow || matches!(home.focus, FocusZone::Sidebar(_)))
+    {
+        if ty < home.tabs_moved {
+            home.tabs_moved = ty;
+        } else if ty + row_h > home.tabs_moved + list_area.h {
+            home.tabs_moved = ty + row_h - list_area.h;
         }
-        shown_tabs = at + 1;
+    }
+    home.tabs_moved = home.tabs_moved.clamp(0.0, home.tabs_max_scroll);
+
+    canvas.push_clip(list_area);
+    if let Some(hy) = heading_y {
+        let draw_hy = list_area.y + hy - home.tabs_moved;
+        if !collapsed {
+            if draw_hy >= list_area.y - 0.5 && draw_hy + 16.0 * u <= list_area.y + list_area.h {
+                home.text.draw(
+                    canvas,
+                    (rail.x + pad, draw_hy + 11.0 * u),
+                    "SYSTEMS",
+                    9.5 * u,
+                    Face::MonoBold,
+                    c.dim,
+                );
+            }
+        } else if draw_hy >= list_area.y && draw_hy <= list_area.y + list_area.h {
+            canvas.hairline_h(rail.x + 14.0 * u, draw_hy, rail.w - 28.0 * u, c.high.alpha(120));
+        }
+    }
+
+    for (at, (&kind, &off_y)) in tabs.iter().zip(row_offsets.iter()).enumerate() {
+        let y = list_area.y + off_y - home.tabs_moved;
+        if y < list_area.y - 0.5 || y + row_h > list_area.y + list_area.h + 0.5 {
+            continue;
+        }
         let r = Rect::new(rail.x + 8.0 * u, y, rail.w - 16.0 * u, row_h);
         let active = at == home.tab;
         let focused = home.focus == FocusZone::Sidebar(home.folio_nav.rail_tab_slot(at));
@@ -352,12 +383,21 @@ fn draw_atelier_rail(
             );
         }
         push_clipped_hit(&mut home.hits, r, list_area, 16.0 * u, Hit::Tab(at));
-        y += row_h + 2.0 * u;
+    }
+    if home.tabs_max_scroll > 0.5 {
+        let thumb_h = ((list_area.h / total_h.max(1.0)) * list_area.h).clamp(24.0 * u, list_area.h * 0.7);
+        let frac = (home.tabs_moved / home.tabs_max_scroll).clamp(0.0, 1.0);
+        let thumb_y = list_area.y + frac * (list_area.h - thumb_h);
+        canvas.rounded(
+            Rect::new(rail.x + rail.w - 4.0 * u, thumb_y, 2.5 * u, thumb_h),
+            1.25 * u,
+            c.dim.alpha(110),
+        );
     }
     canvas.pop_clip();
-    home.folio_nav.rail_tabs = shown_tabs;
+    home.folio_nav.rail_tabs = tabs.len();
 
-    // Pinned bottom actions: Search Archive + Settings.
+    // Pinned bottom actions: Search + Settings.
     let s_r = Rect::new(rail.x + 8.0 * u, foot_y + 8.0 * u, rail.w - 16.0 * u, 32.0 * u);
     let s_foc = home.focus == FocusZone::Sidebar(home.folio_nav.rail_search_slot());
     if home.search.open || s_foc {
@@ -387,7 +427,7 @@ fn draw_atelier_rail(
         home.text.draw(
             canvas,
             (s_r.x + 34.0 * u, s_r.y + 20.5 * u),
-            "Search Archive",
+            "Search",
             12.5 * u,
             Face::Regular,
             if s_foc { c.text } else { c.dim },
@@ -508,33 +548,20 @@ fn draw_editorial_topbar(home: &mut Home, canvas: &mut Canvas<'_>, bar: Rect, u:
 
     // Decide whether the 4-tab inline View Switcher fits cleanly without crowding the title.
     let lx = bar.x + 24.0 * u;
-    let full_tabs = [
-        ("Gallery", Layout::Showcase),
-        ("Hero Showcase", Layout::Tiles),
-        ("Index & Dossier", Layout::List),
-        ("Table", Layout::Compact),
-    ];
-    let short_tabs = [
+    let view_tabs = [
         ("Gallery", Layout::Showcase),
         ("Hero", Layout::Tiles),
         ("Dossier", Layout::List),
         ("Table", Layout::Compact),
     ];
-    let measure = |text: &mut crate::draw::Text, spec: [(&str, Layout); 4]| -> (Vec<f32>, f32) {
-        let ws: Vec<f32> =
-            spec.iter().map(|(l, _)| text.width(l, 12.0 * u, Face::Bold) + 20.0 * u).collect();
-        let sum = ws.iter().sum::<f32>() + 6.0 * u;
-        (ws, sum)
-    };
-    let (full_w_list, full_w) = measure(&mut home.text, full_tabs);
-    let (short_w_list, short_w) = measure(&mut home.text, short_tabs);
+    let widths: Vec<f32> =
+        view_tabs.iter().map(|(l, _)| home.text.width(l, 12.0 * u, Face::Bold) + 20.0 * u).collect();
+    let tabs_w = widths.iter().sum::<f32>() + 6.0 * u;
     let title_min = 130.0 * u;
     let pill_right = mr.x - 10.0 * u;
 
-    let use_tabs = if pill_right - full_w >= lx + title_min {
-        Some((full_tabs, full_w_list, full_w))
-    } else if pill_right - short_w >= lx + title_min {
-        Some((short_tabs, short_w_list, short_w))
+    let use_tabs = if pill_right - tabs_w >= lx + title_min {
+        Some((view_tabs, widths, tabs_w))
     } else {
         None
     };
@@ -713,7 +740,7 @@ fn draw_folio_action_row(
 
     let btn_fs = (btn_h * 0.41).clamp(12.0 * u, 15.0 * u);
 
-    // 0: Primary warm brass Play / Continue.
+    // 0: Primary warm brass Play button.
     let pw = (home.text.width(play_lbl, btn_fs, Face::Bold) + 46.0 * u).min(max_w);
     let pr = Rect::new(bx, y, pw, btn_h);
     crate::style::draw_button(
@@ -899,13 +926,10 @@ fn draw_folio_spotlight_and_gallery(
         // Right editorial typography column.
         let ix = art_r.x + art_r.w + 26.0 * u;
         let iw = (sp.x + sp.w - ix).max(180.0 * u);
-        let cat_id = format!(
-            "EF-{}-{:02}  /  {}  /  {}",
-            short_system_code(sys.folder),
-            home.chosen + 1,
-            sys.label.to_ascii_uppercase(),
-            year.map(|v| v.to_string()).unwrap_or_else(|| "ARCHIVE".into())
-        );
+        let cat_id = match year {
+            Some(v) => format!("{}  ·  {v}", sys.name.to_ascii_uppercase()),
+            None => sys.name.to_ascii_uppercase(),
+        };
         let cat_fit = home.text.fit(&cat_id, 10.5 * u, Face::Mono, iw);
         home.text.draw(canvas, (ix, sp.y + 13.0 * u), &cat_fit, 10.5 * u, Face::Mono, c.dim);
 
@@ -974,7 +998,6 @@ fn draw_folio_spotlight_and_gallery(
             );
         }
 
-        let play_lbl = if game.plays > 0 { "Continue" } else { "Play" };
         let max_idx = draw_folio_action_row(
             home,
             canvas,
@@ -982,7 +1005,7 @@ fn draw_folio_spotlight_and_gallery(
             btn_y,
             iw,
             btn_h,
-            play_lbl,
+            "Play",
             is_fav,
             group.versions.len(),
             u,
@@ -992,29 +1015,18 @@ fn draw_folio_spotlight_and_gallery(
         home.folio_nav.details_max = max_idx;
     }
 
-    // 2. Curated Collection Gallery Wall below Spotlight.
-    let shelf_head_y = spot.y + spot.h + 24.0 * u;
-    home.text.draw(
-        canvas,
-        (area.x + pad, shelf_head_y),
-        "Curated Collection Shelf",
-        16.5 * u,
-        Face::SerifBold,
-        c.text,
-    );
+    // 2. Multi-column Gallery Wall below Spotlight.
     let shown = home.visible();
-    let note = format!("{} IN ARCHIVE", shown.len());
-    let nw = home.text.width(&note, 10.5 * u, Face::Mono);
-    home.text.draw(canvas, (area.x + pad + inner_w - nw, shelf_head_y), &note, 10.5 * u, Face::Mono, c.dim);
-    canvas.hairline_h(area.x + pad, shelf_head_y + 8.0 * u, inner_w, c.high.alpha(120));
+    let shelf_head_y = spot.y + spot.h + 12.0 * u;
+    canvas.hairline_h(area.x + pad, shelf_head_y, inner_w, c.high.alpha(120));
 
     let shelf = Rect::new(
         area.x + pad,
-        shelf_head_y + 18.0 * u,
+        shelf_head_y + 12.0 * u,
         inner_w,
-        (area.y + area.h - (shelf_head_y + 24.0 * u)).max(150.0 * u),
+        (area.y + area.h - (shelf_head_y + 18.0 * u)).max(150.0 * u),
     );
-    canvas.push_region(UiRegionKind::Library, "folio_gallery", "Curated Collection Gallery", shelf);
+    canvas.push_region(UiRegionKind::Library, "folio_gallery", "Library Gallery", shelf);
 
     // Multi-column gallery grid with full uncropped cover frames (2:3 portrait + 1:1 icons fit cleanly).
     let gap_x = 18.0 * u;
@@ -1201,11 +1213,11 @@ fn draw_folio_hero_exhibition(
     let pad = 24.0 * u;
     let inner_w = (area.w - pad * 2.0).max(200.0 * u);
 
-    // Reserve generous vertical height for the lower cover filmstrip so 2:3 & 1:1 covers never crop.
-    let strip_h = (area.h * 0.42).clamp(192.0 * u, 250.0 * u);
-    let stage_h = (area.h - strip_h - 46.0 * u).max(195.0 * u);
-    let banner = Rect::new(area.x + pad, area.y + 16.0 * u, inner_w, stage_h);
-    canvas.push_region(UiRegionKind::Details, "folio_hero_stage", "Hero Exhibition Stage", banner);
+    // Reserve generous vertical height for the lower cover strip so 2:3 & 1:1 covers never crop.
+    let strip_h = (area.h * 0.42).clamp(196.0 * u, 256.0 * u);
+    let stage_h = (area.h - strip_h - 32.0 * u).max(195.0 * u);
+    let banner = Rect::new(area.x + pad, area.y + 14.0 * u, inner_w, stage_h);
+    canvas.push_region(UiRegionKind::Details, "folio_hero_stage", "Hero Stage", banner);
 
     if let Some(group) = home.chosen_group().cloned() {
         let game = home.entry(group.chosen()).clone();
@@ -1232,21 +1244,6 @@ fn draw_folio_hero_exhibition(
             let hero_ink = Rgba::hex(0xf2efe9);
             let hero_dim = Rgba::hex(0xc4bfb5);
 
-            // Source indicator pill in top-right corner.
-            let pill_lbl = if logo_img.is_some() { "HERO + LOGO" } else { "HERO EXHIBITION" };
-            let pw = home.text.width(pill_lbl, 9.5 * u, Face::MonoBold) + 16.0 * u;
-            let pr_pill = Rect::new(banner.x + banner.w - pw - 16.0 * u, banner.y + 14.0 * u, pw, 22.0 * u);
-            canvas.rounded(pr_pill, 11.0 * u, Rgba(14, 15, 18, 208));
-            canvas.outline(pr_pill, 11.0 * u, 1.0, Rgba(255, 255, 255, 42));
-            home.text.draw_centred(
-                canvas,
-                (pr_pill.x + pr_pill.w * 0.5, pr_pill.y + 14.5 * u),
-                pill_lbl,
-                9.5 * u,
-                Face::MonoBold,
-                hero_ink,
-            );
-
             let sp = banner.inset(24.0 * u);
             let col_w = (sp.w * 0.66).min(620.0 * u).max(240.0 * u);
             let btn_h = 36.0 * u;
@@ -1259,7 +1256,7 @@ fn draw_folio_hero_exhibition(
                 btn_y,
                 col_w,
                 btn_h,
-                if game.plays > 0 { "Continue" } else { "Play" },
+                "Play",
                 is_fav,
                 group.versions.len(),
                 u,
@@ -1270,13 +1267,10 @@ fn draw_folio_hero_exhibition(
 
             // Anchor editorial stack cleanly above the action buttons.
             let meta_y = btn_y - 18.0 * u;
-            let meta_line = format!(
-                "EF-{}-{:02}  ·  {}  ·  {}",
-                short_system_code(sys.folder),
-                home.chosen + 1,
-                sys.name,
-                year.map(|v| v.to_string()).unwrap_or_else(|| "Archive".into())
-            );
+            let meta_line = match year {
+                Some(v) => format!("{}  ·  {v}", sys.name),
+                None => sys.name.to_owned(),
+            };
             let seal_r = if stage.is_some() { 114.0 * u } else { 0.0 };
             let mfit = home.text.fit(&meta_line, 12.5 * u, Face::Regular, (col_w - seal_r).max(90.0 * u));
             let mw = home.text.draw(canvas, (sp.x, meta_y), &mfit, 12.5 * u, Face::Regular, hero_dim);
@@ -1350,11 +1344,10 @@ fn draw_folio_hero_exhibition(
 
             let ix = art_r.x + art_r.w + 28.0 * u;
             let iw = (sp.x + sp.w - ix).max(180.0 * u);
-            let kicker = format!(
-                "{}  /  EXHIBITION PLACARD  /  {}",
-                sys.label.to_ascii_uppercase(),
-                year.map(|v| v.to_string()).unwrap_or_else(|| "ARCHIVE".into())
-            );
+            let kicker = match year {
+                Some(v) => format!("{}  ·  {v}", sys.name.to_ascii_uppercase()),
+                None => sys.name.to_ascii_uppercase(),
+            };
             home.text.draw(canvas, (ix, sp.y + 14.0 * u), &kicker, 10.5 * u, Face::Mono, c.dim);
             let mut ty = sp.y + 50.0 * u;
             for line in home.text.wrap(&display, 30.0 * u, Face::SerifBold, iw, 2) {
@@ -1379,7 +1372,7 @@ fn draw_folio_hero_exhibition(
                 btn_y,
                 iw,
                 btn_h,
-                if game.plays > 0 { "Continue" } else { "Play" },
+                "Play",
                 is_fav,
                 group.versions.len(),
                 u,
@@ -1390,17 +1383,16 @@ fn draw_folio_hero_exhibition(
         }
     }
 
-    // Lower Exhibition Filmstrip (full uncropped ArtSlot::Cover icons, never Hero banners).
-    let head_y = banner.y + banner.h + 20.0 * u;
-    home.text.draw(canvas, (area.x + pad, head_y), "Exhibition Filmstrip", 15.0 * u, Face::SerifBold, c.text);
+    // Lower cover strip (full uncropped ArtSlot::Cover icons, never Hero banners).
     let shown = home.visible();
+    let strip_y = banner.y + banner.h + 14.0 * u;
     let strip = Rect::new(
         area.x + pad,
-        head_y + 10.0 * u,
+        strip_y,
         inner_w,
-        (area.y + area.h - (head_y + 16.0 * u)).max(150.0 * u),
+        (area.y + area.h - strip_y - 6.0 * u).max(150.0 * u),
     );
-    canvas.push_region(UiRegionKind::Library, "folio_hero_filmstrip", "Exhibition Filmstrip", strip);
+    canvas.push_region(UiRegionKind::Library, "folio_hero_filmstrip", "Library Strip", strip);
     home.mobile_carousel_rect = strip;
     home.folio_nav.horizontal_strip = true;
 
@@ -1452,6 +1444,9 @@ fn draw_folio_dossier(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f
     for (line, &at) in shown.iter().enumerate().skip(first).take(rows + 1) {
         let y = list.y + (line - first) as f32 * row_h - offset;
         let row = Rect::new(list.x, y, list.w, row_h - 4.0 * u);
+        if row.y < list.y - 0.5 || row.y + row.h > list.y + list.h + 0.5 {
+            continue;
+        }
         let group = home.groups[at].clone();
         let entry = home.entry(group.chosen()).clone();
         let active = line == home.chosen;
@@ -1551,7 +1546,10 @@ fn draw_folio_dossier(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f
 
         let tx = cov_r.x + cov_r.w + 16.0 * u;
         let tw = (inner.x + inner.w - tx).max(100.0 * u);
-        let cat_id = format!("EF-{}-{:02}", short_system_code(sys.folder), home.chosen + 1);
+        let cat_id = match year {
+            Some(v) => format!("{}  ·  {v}", sys.label.to_ascii_uppercase()),
+            None => sys.label.to_ascii_uppercase(),
+        };
         home.text.draw(canvas, (tx, inner.y + 13.0 * u), &cat_id, 10.0 * u, Face::Mono, c.dim);
         let mut ty = inner.y + 39.0 * u;
         for line in home.text.wrap(&display, 21.0 * u, Face::SerifBold, tw, 3) {
@@ -1572,7 +1570,7 @@ fn draw_folio_dossier(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f
             y,
             inner.w,
             btn_h,
-            if game.plays > 0 { "Continue" } else { "Play" },
+            "Play",
             is_fav,
             group.versions.len(),
             u,
@@ -1651,7 +1649,6 @@ fn draw_folio_table(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f32
         let game = home.entry(group.chosen()).clone();
         let disp = home.display_name(&game);
         let is_fav = home.is_group_favorite(&group);
-        let play_lbl = if game.plays > 0 { "Continue" } else { "Play" };
         let acts_w = (inner_w * 0.54).clamp(240.0 * u, 460.0 * u);
         let title_w = (inner_w - acts_w - 30.0 * u).max(90.0 * u);
         let tfit = home.text.fit(&disp, 16.5 * u, Face::SerifBold, title_w);
@@ -1664,7 +1661,7 @@ fn draw_folio_table(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f32
             bar.y + (bar.h - 34.0 * u) * 0.5,
             acts_w,
             34.0 * u,
-            play_lbl,
+            "Play",
             is_fav,
             group.versions.len(),
             u,
@@ -1746,6 +1743,9 @@ fn draw_folio_table(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f32
     for (line, &at) in shown.iter().enumerate().skip(first).take(rows + 1) {
         let y = body.y + (line - first) as f32 * row_h - offset;
         let row = Rect::new(body.x + 2.0, y, body.w - 4.0, row_h);
+        if row.y < body.y - 0.5 || row.y + row.h > body.y + body.h + 0.5 {
+            continue;
+        }
         let group = home.groups[at].clone();
         let entry = home.entry(group.chosen()).clone();
         let active = line == home.chosen;
@@ -1828,6 +1828,8 @@ pub(crate) fn draw_mobile(home: &mut Home, canvas: &mut Canvas<'_>, fm: FrameMet
     if fm.portrait {
         draw_mobile_portrait(home, canvas, fm, min_touch);
     } else {
+        // Mobile landscape already displays the left Atelier Rail, so close portrait Systems sheet.
+        home.systems_sheet = false;
         draw_mobile_landscape(home, canvas, fm, min_touch);
     }
 
@@ -1862,7 +1864,7 @@ fn draw_mobile_portrait(
 
     let title = match home.tabs().get(home.tab).copied() {
         Some(TabKind::Favorites) => "Favorites",
-        Some(TabKind::All) => "FOLIO Archive",
+        Some(TabKind::All) => "All Games",
         Some(TabKind::System(s)) => SYSTEMS[s].label,
         None => "FOLIO",
     };
@@ -1975,16 +1977,32 @@ fn draw_mobile_landscape(
     canvas.hairline_h(rail.x, bot_y, rail.w, c.high.alpha(120));
 
     let list_r = Rect::new(rail.x, rail.y + head_h + 4.0 * u, rail.w, (bot_y - (rail.y + head_h + 8.0 * u)).max(min_touch));
-    canvas.push_clip(list_r);
     let tabs = home.tabs();
     let row_h = min_touch;
-    let mut y = list_r.y;
-    let mut shown_tabs = 0usize;
-    for (at, &kind) in tabs.iter().enumerate() {
-        if y + row_h > list_r.y + list_r.h {
-            break;
+    let step_h = row_h + 4.0 * u;
+    let total_h = tabs.len() as f32 * step_h;
+    home.mobile_tab_strip = list_r;
+    home.tabs_max_scroll = (total_h - list_r.h).max(0.0);
+    let target_tab = match home.focus {
+        FocusZone::Sidebar(slot) if slot < tabs.len() => slot,
+        _ => home.tab.min(tabs.len().saturating_sub(1)),
+    };
+    let target_y = target_tab as f32 * step_h;
+    if home.tabs_follow || matches!(home.focus, FocusZone::Sidebar(_)) {
+        if target_y < home.tabs_moved {
+            home.tabs_moved = target_y;
+        } else if target_y + row_h > home.tabs_moved + list_r.h {
+            home.tabs_moved = target_y + row_h - list_r.h;
         }
-        shown_tabs = at + 1;
+    }
+    home.tabs_moved = home.tabs_moved.clamp(0.0, home.tabs_max_scroll);
+
+    canvas.push_clip(list_r);
+    for (at, &kind) in tabs.iter().enumerate() {
+        let y = list_r.y + at as f32 * step_h - home.tabs_moved;
+        if y < list_r.y - 0.5 || y + row_h > list_r.y + list_r.h + 0.5 {
+            continue;
+        }
         let r = Rect::new(rail.x + 6.0 * u, y, rail.w - 12.0 * u, row_h);
         let active = at == home.tab;
         let foc = home.focus == FocusZone::Sidebar(at);
@@ -2005,10 +2023,19 @@ fn draw_mobile_landscape(
         home.text.draw(canvas, (r.x + 10.0 * u, bl), &fit, 12.5 * u, if active { Face::Bold } else { Face::Regular }, if active { c.text } else { c.dim });
         home.text.draw(canvas, (r.x + r.w - cw - 8.0 * u, bl), &cs, 10.5 * u, Face::Mono, if active { c.accent } else { c.dim });
         push_clipped_hit(&mut home.hits, r, list_r, min_touch, Hit::Tab(at));
-        y += row_h + 4.0 * u;
+    }
+    if home.tabs_max_scroll > 0.5 {
+        let thumb_h = ((list_r.h / total_h.max(1.0)) * list_r.h).clamp(20.0 * u, list_r.h * 0.7);
+        let frac = (home.tabs_moved / home.tabs_max_scroll).clamp(0.0, 1.0);
+        let thumb_y = list_r.y + frac * (list_r.h - thumb_h);
+        canvas.rounded(
+            Rect::new(rail.x + rail.w - 3.5 * u, thumb_y, 2.5 * u, thumb_h),
+            1.25 * u,
+            c.dim.alpha(110),
+        );
     }
     canvas.pop_clip();
-    home.folio_nav.rail_tabs = shown_tabs;
+    home.folio_nav.rail_tabs = tabs.len();
 
     let s_r = Rect::new(rail.x + 6.0 * u, bot_y + 4.0 * u, rail.w - 12.0 * u, min_touch);
     let g_r = Rect::new(rail.x + 6.0 * u, s_r.y + s_r.h + 4.0 * u, rail.w - 12.0 * u, min_touch);
@@ -2233,7 +2260,7 @@ fn draw_mobile_content(
                     &mut home.text,
                     pr,
                     Some(ui::PLAY),
-                    if game.plays > 0 { "Continue" } else { "Play" },
+                    "Play",
                     true,
                     home.focus == FocusZone::Details(0),
                     &theme,
@@ -2374,7 +2401,7 @@ fn draw_mobile_content(
             }
 
             let strip = Rect::new(area.x + pad, banner.y + banner.h + 10.0 * u, inner_w, strip_h);
-            canvas.push_region(UiRegionKind::Library, "folio_mobile_filmstrip", "Exhibition Filmstrip", strip);
+            canvas.push_region(UiRegionKind::Library, "folio_mobile_filmstrip", "Library Strip", strip);
             home.mobile_carousel_rect = strip;
             home.folio_nav.horizontal_strip = true;
             let gap = 12.0 * u;
@@ -2387,7 +2414,9 @@ fn draw_mobile_content(
             home.top = home.top.clamp(0.0, max_top);
             home.scroll_step_px = card_w + gap;
 
-            canvas.push_clip(Rect::new(strip.x - 4.0 * u, strip.y - 4.0 * u, strip.w + 8.0 * u, strip.h + 8.0 * u));
+            let clip_l = (strip.x - 4.0 * u).max(area.x);
+            let clip_r = (strip.x + strip.w + 4.0 * u).min(area.x + area.w);
+            canvas.push_clip(Rect::new(clip_l, strip.y - 4.0 * u, (clip_r - clip_l).max(1.0), strip.h + 8.0 * u));
             let first = home.top.floor() as usize;
             let offset = (home.top - first as f32) * (card_w + gap);
             for (at, &group_at) in shown.iter().enumerate().skip(first).take(cols + 2) {
@@ -2415,6 +2444,9 @@ fn draw_mobile_content(
             for (line, &at) in shown.iter().enumerate().skip(first).take(rows + 2) {
                 let y = list.y + (line - first) as f32 * row_h - offset;
                 let row = Rect::new(list.x, y, list.w, row_h - 6.0 * u);
+                if row.y < list.y - 0.5 || row.y + row.h > list.y + list.h + 0.5 {
+                    continue;
+                }
                 let group = home.groups[at].clone();
                 let entry = home.entry(group.chosen()).clone();
                 let active = line == home.chosen;
@@ -2494,7 +2526,7 @@ fn draw_mobile_systems_sheet(
     for (at, &kind) in tabs.iter().enumerate() {
         let r = Rect::new(body.x, y, body.w, row_h);
         let active = at == home.tab;
-        if r.y + r.h > body.y && r.y < body.y + body.h {
+        if r.y >= body.y - 0.5 && r.y + r.h <= body.y + body.h + 0.5 {
             canvas.rounded(r, 8.0 * u, if active { c.raised } else { c.background });
             if active {
                 canvas.fill(Rect::new(r.x, r.y + 6.0 * u, 3.0 * u, r.h - 12.0 * u), c.accent);

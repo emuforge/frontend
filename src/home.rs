@@ -2248,9 +2248,7 @@ impl Home {
         }
         self.chosen = next;
         let (rows, columns) = self.seen;
-        let is_horizontal_strip = self.layout == Layout::Showcase
-            || (self.layout == Layout::Compact && self.theme.style == crate::theme::UiStyle::Deck);
-        if is_horizontal_strip {
+        if self.is_horizontal_games_strip() {
             let vis = columns.max(1) as f32;
             let pos = self.chosen as f32;
             if pos < self.top {
@@ -2268,6 +2266,19 @@ impl Home {
             self.top = row + 1.0 - rows as f32;
         }
         self.anim.scroll.set_target(self.top, self.gpu_accelerated);
+    }
+
+    /// Whether the active shell and layout arrange games in a 1D horizontal strip where
+    /// `self.top` indexes individual cards rather than vertical grid rows.
+    #[must_use]
+    pub(crate) fn is_horizontal_games_strip(&self) -> bool {
+        match self.theme.style {
+            crate::theme::UiStyle::Folio => self.layout == Layout::Tiles,
+            crate::theme::UiStyle::Deck => matches!(self.layout, Layout::Showcase | Layout::Compact),
+            crate::theme::UiStyle::Kart | crate::theme::UiStyle::Forge01 => {
+                self.layout == Layout::Showcase
+            }
+        }
     }
 
     fn move_by(&mut self, by: isize) {
@@ -4438,9 +4449,13 @@ impl Home {
             .active_tab_system()
             .map_or_else(|| "All Systems".to_owned(), |s| SYSTEMS[s].label.to_owned());
         let quota_tag = if self.provider == ProviderChoice::RegVault {
-            let used = self.meta.as_ref().map_or(0, Meta::regvault_today);
-            let limit = self.meta.as_ref().map_or(1000, Meta::regvault_limit);
-            format!("REG-Vault {used}/{limit} today")
+            if crate::shells::has_active_scrape(self) {
+                let used = self.meta.as_ref().map_or(0, Meta::regvault_today);
+                let limit = self.meta.as_ref().map_or(1000, Meta::regvault_limit);
+                format!("REG-Vault {used}/{limit}")
+            } else {
+                String::new()
+            }
         } else {
             "IGDB".to_owned()
         };
@@ -4476,11 +4491,7 @@ impl Home {
             StartAction::AddRomFolder,
         ));
         items.push((ui::REFRESH, "Rescan ROM Folders".into(), String::new(), StartAction::Rescan));
-        let view_lbl = if self.theme.style == crate::theme::UiStyle::Deck {
-            crate::shells::deck::deck_view_label(self.layout)
-        } else {
-            self.layout.label()
-        };
+        let view_lbl = crate::shells::shell_layout_label(self.theme.style, self.layout);
         items.push((
             self.layout.icon(),
             "Switch View".into(),
@@ -4536,7 +4547,7 @@ impl Home {
                 self.wants_rescan = true;
             }
             StartAction::SwitchView => {
-                self.set_layout(self.layout.step(1));
+                self.cycle_layout();
             }
             StartAction::Search => {
                 self.start_menu = None;
@@ -4770,28 +4781,36 @@ impl Home {
             return;
         }
 
-        let row_h = 44.0 * u;
-        let w = (area.w * 0.48).clamp(420.0 * u, 540.0 * u).min(area.w - 32.0 * u);
-        let quota_h = if self.provider == ProviderChoice::RegVault { 34.0 * u } else { 0.0 };
-        let h = 76.0 * u + quota_h + items.len() as f32 * row_h + 18.0 * u;
+        let show_quota = self.provider == ProviderChoice::RegVault
+            && crate::shells::has_active_scrape(self);
+        let quota_h = if show_quota { 34.0 * u } else { 0.0 };
+        let header_and_pad = 72.0 * u + quota_h + 16.0 * u;
+        let max_panel_h = (area.h - 24.0 * u).max(180.0 * u);
+        let row_h = ((max_panel_h - header_and_pad) / items.len().max(1) as f32)
+            .clamp(32.0 * u, 44.0 * u);
+        let w = (area.w * 0.48).clamp(420.0 * u, 540.0 * u).min(area.w - 28.0 * u);
+        let h = (header_and_pad + items.len() as f32 * row_h).min(max_panel_h);
         let panel = Rect::new(area.x + (area.w - w) / 2.0, area.y + (area.h - h) / 2.0, w, h);
-        canvas.rounded(panel, 16.0 * u, c.panel);
-        canvas.outline(panel, 16.0 * u, 1.5 * u, c.high);
+        let is_folio = self.theme.style == crate::theme::UiStyle::Folio;
+        let radius = if is_folio { 12.0 * u } else { 16.0 * u };
+        canvas.rounded(panel, radius, c.panel);
+        canvas.outline(panel, radius, 1.5 * u, c.high);
 
+        let title_face = if is_folio { Face::SerifBold } else { Face::Bold };
         self.text.draw(
             canvas,
             (panel.x + 22.0 * u, panel.y + 36.0 * u),
-            "Main Menu",
+            if is_folio { "Menu" } else { "Main Menu" },
             22.0 * u,
-            Face::Bold,
+            title_face,
             c.text,
         );
-        let mut y = panel.y + 58.0 * u;
-        if self.provider == ProviderChoice::RegVault {
+        let mut y = panel.y + 56.0 * u;
+        if show_quota {
             let used = self.meta.as_ref().map_or(0, Meta::regvault_today);
             let limit = self.meta.as_ref().map_or(1000, Meta::regvault_limit);
             let note = format!(
-                "Default metadata: REG-Vault ({used}/{limit} calls today) - link IGDB in Settings for higher limits"
+                "Metadata scrape: REG-Vault ({used}/{limit} calls today) - link IGDB in Settings for higher limits"
             );
             let banner = Rect::new(panel.x + 16.0 * u, y - 6.0 * u, w - 32.0 * u, 28.0 * u);
             canvas.rounded(banner, 7.0 * u, c.raised);
@@ -4802,39 +4821,62 @@ impl Home {
                 &fitted,
                 12.0 * u,
                 Face::Regular,
-                Rgba::hex(0xd99b26),
+                c.accent,
             );
             y += quota_h;
         }
+        let item_fs = (row_h * 0.36).clamp(13.0 * u, 15.5 * u);
+        let badge_fs = (row_h * 0.29).clamp(10.5 * u, 12.5 * u);
         for (i, (icon, label, badge, _)) in items.iter().enumerate() {
-            let r = Rect::new(panel.x + 14.0 * u, y, w - 28.0 * u, row_h - 4.0 * u);
+            let r = Rect::new(panel.x + 14.0 * u, y, w - 28.0 * u, (row_h - 4.0 * u).max(28.0 * u));
             if i == chosen {
                 canvas.rounded(r, 9.0 * u, c.raised);
-                canvas.rounded(
-                    Rect::new(r.x, r.y + 7.0 * u, 4.0 * u, r.h - 14.0 * u),
-                    2.0 * u,
-                    c.accent,
-                );
+                if is_folio {
+                    crate::style::draw_focus_ring(canvas, r, 9.0 * u, c.accent, &self.theme, u);
+                } else {
+                    canvas.rounded(
+                        Rect::new(r.x, r.y + 7.0 * u, 4.0 * u, r.h - 14.0 * u),
+                        2.0 * u,
+                        c.accent,
+                    );
+                }
             }
-            let by = r.y + r.h * 0.65;
+            let by = r.y + r.h * 0.5 + item_fs * 0.34;
             let ic_col = if i == chosen { c.accent } else { c.dim };
             let iw =
-                self.text.draw(canvas, (r.x + 16.0 * u, by), icon, 16.0 * u, Face::Icons, ic_col);
+                self.text.draw(canvas, (r.x + 16.0 * u, by), icon, item_fs + 0.5 * u, Face::Icons, ic_col);
+            let max_badge_w = (r.w * 0.38).max(60.0 * u);
+            let badge_fit = if badge.is_empty() {
+                String::new()
+            } else {
+                self.text.fit(badge, badge_fs, Face::Regular, max_badge_w)
+            };
+            let bw = if badge_fit.is_empty() {
+                0.0
+            } else {
+                self.text.width(&badge_fit, badge_fs, Face::Regular)
+            };
+            let label_max = (r.w - (16.0 * u + iw + 12.0 * u) - if bw > 0.0 { bw + 26.0 * u } else { 14.0 * u }).max(48.0 * u);
+            let lfit = self.text.fit(
+                label,
+                item_fs,
+                if i == chosen { Face::Bold } else { Face::Regular },
+                label_max,
+            );
             self.text.draw(
                 canvas,
                 (r.x + 16.0 * u + iw + 12.0 * u, by),
-                label,
-                15.5 * u,
+                &lfit,
+                item_fs,
                 if i == chosen { Face::Bold } else { Face::Regular },
                 c.text,
             );
-            if !badge.is_empty() {
-                let bw = self.text.width(badge, 12.5 * u, Face::Regular);
+            if !badge_fit.is_empty() {
                 self.text.draw(
                     canvas,
                     (r.x + r.w - bw - 14.0 * u, by),
-                    badge,
-                    12.5 * u,
+                    &badge_fit,
+                    badge_fs,
                     Face::Regular,
                     c.dim,
                 );
@@ -5013,10 +5055,8 @@ impl Home {
         let Some(meta) = &self.meta else { return };
         let shown = self.visible();
         let (rows, columns) = (self.seen.0.max(1), self.seen.1.max(1));
-        let is_horizontal_strip = self.layout == Layout::Showcase
-            || (self.layout == Layout::Compact && self.theme.style == crate::theme::UiStyle::Deck);
         let mut seen: Vec<usize> = shown.get(self.chosen).copied().into_iter().collect();
-        if is_horizontal_strip {
+        if self.is_horizontal_games_strip() {
             // Horizontal strips store `self.top` in card indices, NOT row indices.
             // Preload visible cards plus generous neighbors to both left and right so
             // carousel covers and Hero banners are already loaded before you step onto them.
@@ -6611,13 +6651,7 @@ impl View for Home {
                 self.tabs_moved = (self.tabs_moved + by as f32).clamp(0.0, self.tabs_max_scroll);
             }
             self.changed = true;
-        } else if self.mobile_carousel_rect.contains(pt)
-            && (self.layout == Layout::Showcase
-                || (self.layout == Layout::Compact
-                    && self.theme.style == crate::theme::UiStyle::Deck)
-                || (self.layout == Layout::Tiles
-                    && self.theme.style == crate::theme::UiStyle::Folio))
-        {
+        } else if self.mobile_carousel_rect.contains(pt) && self.is_horizontal_games_strip() {
             let step = self.scroll_step_px.max(110.0);
             self.top = (self.top + by as f32 / step).clamp(0.0, self.games_max_top);
             self.anim.scroll.snap(self.top);

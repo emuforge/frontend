@@ -2024,47 +2024,24 @@ fn draw_hero_stage(
     );
     vf_corners(canvas, card, p.accent, u);
 
-    // Top bar: source pill and identity.
-    let (src, fallback) = if hero.is_some() && logo.is_some() {
-        ("SGDB v2 // HERO + LOGO", false)
-    } else if hero.is_some() {
-        ("SGDB v2 // HERO (NO LOGO)", false)
-    } else if box_art.is_some() {
-        ("BOX ART FALLBACK // NO SGDB HERO", true)
-    } else {
-        ("PCB BLUEPRINT FALLBACK // UNSCRAPED", true)
-    };
-    let pill_col = if fallback { p.accent } else { p.accent2 };
+    // Top bar: hardware bus, region, and CRC identity readout.
+    let ident = format!(
+        "{} \u{b7} {} \u{b7} CRC {}",
+        console_bus_code(d.sys().folder),
+        d.region,
+        d.crc
+    );
     let ps = if phone { 9.0 * u } else { 10.0 * u };
-    let pw = home.text.width(src, ps, Face::MonoBold) + 16.0 * u;
+    let pw = home.text.width(&ident, ps, Face::MonoBold) + 16.0 * u;
     let pill = Rect::new(
         inner.x + if phone { 10.0 } else { 24.0 } * u,
         inner.y + 9.0 * u,
         pw.min(inner.w - 20.0 * u),
         20.0 * u,
     );
-    boxed(canvas, pill, scrim.alpha(200), pill_col);
-    let srcf = home.text.fit(src, ps, Face::MonoBold, pill.w - 12.0 * u);
-    home.text.draw(canvas, (pill.x + 8.0 * u, mid(pill, ps)), &srcf, ps, Face::MonoBold, pill_col);
-    if !phone {
-        let ident = format!(
-            "{} \u{b7} {} \u{b7} CRC {}",
-            console_bus_code(d.sys().folder),
-            d.region,
-            d.crc
-        );
-        let iw = home.text.width(&ident, 10.0 * u, Face::Mono);
-        if pill.x + pill.w + iw + 40.0 * u < inner.x + inner.w {
-            home.text.draw(
-                canvas,
-                (inner.x + inner.w - 24.0 * u - iw, mid(pill, 10.0 * u)),
-                &ident,
-                10.0 * u,
-                Face::Mono,
-                p.dim,
-            );
-        }
-    }
+    boxed(canvas, pill, scrim.alpha(200), p.accent2);
+    let identf = home.text.fit(&ident, ps, Face::MonoBold, pill.w - 12.0 * u);
+    home.text.draw(canvas, (pill.x + 8.0 * u, mid(pill, ps)), &identf, ps, Face::MonoBold, p.accent2);
 
     // Content grid: left story column and right telemetry box (desktop only).
     let pad = if phone { 12.0 * u } else { 24.0 * u };

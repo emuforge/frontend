@@ -44,11 +44,22 @@ pub fn console_bus_code(folder: &str) -> &'static str {
     }
 }
 
+/// Returns the user-facing view label for `layout` inside the active [`UiStyle`] shell.
+#[must_use]
+pub(crate) fn shell_layout_label(style: UiStyle, layout: Layout) -> &'static str {
+    match style {
+        UiStyle::Deck => deck::deck_view_label(layout),
+        UiStyle::Folio => folio::folio_view_label(layout),
+        UiStyle::Kart | UiStyle::Forge01 => layout.label(),
+    }
+}
+
 /// Top-level desktop renderer dispatching to the active [`UiStyle`] shell.
 pub fn draw_desktop(home: &mut Home, canvas: &mut Canvas<'_>) {
     let size = canvas.size();
     let u = Home::unit(size);
     home.hits.clear();
+    home.systems_sheet = false;
     home.scroll_step_px = match home.layout {
         Layout::List => 64.0 * u,
         Layout::Tiles => 250.0 * u,

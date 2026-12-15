@@ -729,12 +729,16 @@ pub fn draw_no_art_card(
                 let hdr_y = iy + hsz * 0.95;
                 let rule_y = iy + hsz + 7.0 * u;
                 if hdr_y - hsz >= clip.y && rule_y <= vis_bottom {
-                    let yr_s = year.map(|y| y.to_string()).unwrap_or_else(|| "ARCHIVE".into());
-                    let yw = text.width(&yr_s, hsz, Face::Mono);
-                    let code_room = (iw - yw - 8.0 * u).max(16.0 * u);
+                    let yr_s = year.map(|y| y.to_string()).unwrap_or_default();
+                    let yw = if yr_s.is_empty() { 0.0 } else { text.width(&yr_s, hsz, Face::Mono) };
+                    let code_room = if yr_s.is_empty() {
+                        iw
+                    } else {
+                        (iw - yw - 8.0 * u).max(16.0 * u)
+                    };
                     let cfit = text.fit(sys_code, hsz, Face::MonoBold, code_room);
                     text.draw(canvas, (ix, hdr_y), &cfit, hsz, Face::MonoBold, sleeve_dim);
-                    if ix + iw - yw > ix + 18.0 * u {
+                    if !yr_s.is_empty() && ix + iw - yw > ix + 18.0 * u {
                         text.draw(canvas, (ix + iw - yw, hdr_y), &yr_s, hsz, Face::Mono, sleeve_dim);
                     }
                     canvas.hairline_h(ix, rule_y, iw, sleeve_rule);
