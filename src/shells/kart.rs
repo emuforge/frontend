@@ -257,6 +257,19 @@ fn draw_marquee_header(home: &mut Home, canvas: &mut Canvas<'_>, bar: Rect, u: f
         home.text.draw(canvas, (lx, cy + 5.0 * u), "EMUFORGE", 14.5 * u, Face::Bold, c.text);
     lx += brand_w + 7.0 * u;
 
+    let cart_r = Rect::new(lx, cy - 11.0 * u, 21.0 * u, 22.0 * u);
+    crate::style::draw_shell_logo(
+        canvas,
+        &mut home.text,
+        cart_r,
+        crate::theme::UiStyle::Kart,
+        c.accent,
+        well_bg(&theme),
+        c.text,
+        u,
+    );
+    lx += cart_r.w + 5.0 * u;
+
     let pill_w = home.text.width("KART", 9.5 * u, Face::MonoBold) + 12.0 * u;
     let pill_h = 18.0 * u;
     let pill_r = Rect::new(lx, cy - pill_h * 0.5, pill_w, pill_h);
@@ -859,20 +872,56 @@ fn draw_pvm_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, u: f32) {
 
     let sx = art_r.x + art_r.w + 12.0 * u;
     let sw = (wi.x + wi.w - sx).max(80.0 * u);
-    let sys_line = year
-        .map(|yr| format!("{} · {yr}", sys.label.to_ascii_uppercase()))
-        .unwrap_or_else(|| sys.label.to_ascii_uppercase());
-    let sys_fit = home.text.fit(&sys_line, 9.5 * u, Face::MonoBold, sw);
-    home.text.draw(
-        canvas,
-        (sx, wi.y + 11.0 * u),
-        &sys_fit,
-        9.5 * u,
-        Face::MonoBold,
-        Rgba::hex(0xf4b938),
-    );
+    let mut sy_top = wi.y;
+    if sw >= 140.0 * u
+        && wi.h >= 120.0 * u
+        && let Some(wm) = crate::style::emulator_wordmark_by_folder(sys.folder)
+    {
+        let wm_h = 18.0 * u;
+        let drawn = crate::style::draw_wordmark_badge(
+            canvas,
+            &wm,
+            sx,
+            sy_top,
+            wm_h,
+            (sw * 0.65).min(78.0 * u),
+        );
+        if drawn > 0.0 {
+            let sys_line = year
+                .map(|yr| format!("{} · {yr}", sys.label.to_ascii_uppercase()))
+                .unwrap_or_else(|| sys.label.to_ascii_uppercase());
+            let rem_w = (sw - drawn - 7.0 * u).max(0.0);
+            if rem_w >= 44.0 * u {
+                let sys_fit = home.text.fit(&sys_line, 9.5 * u, Face::MonoBold, rem_w);
+                home.text.draw(
+                    canvas,
+                    (sx + drawn + 7.0 * u, sy_top + 12.5 * u),
+                    &sys_fit,
+                    9.5 * u,
+                    Face::MonoBold,
+                    Rgba::hex(0xf4b938),
+                );
+            }
+            sy_top += wm_h + 6.0 * u;
+        }
+    }
+    if sy_top == wi.y {
+        let sys_line = year
+            .map(|yr| format!("{} · {yr}", sys.label.to_ascii_uppercase()))
+            .unwrap_or_else(|| sys.label.to_ascii_uppercase());
+        let sys_fit = home.text.fit(&sys_line, 9.5 * u, Face::MonoBold, sw);
+        home.text.draw(
+            canvas,
+            (sx, wi.y + 11.0 * u),
+            &sys_fit,
+            9.5 * u,
+            Face::MonoBold,
+            Rgba::hex(0xf4b938),
+        );
+        sy_top += 16.0 * u;
+    }
 
-    let mut ty = wi.y + 32.0 * u;
+    let mut ty = sy_top + 16.0 * u;
     let title_lines = home.text.wrap(&display, 16.5 * u, Face::Bold, sw, 2);
     for line in title_lines {
         home.text.draw(canvas, (sx, ty), &line, 16.5 * u, Face::Bold, Rgba::hex(0xfffaf0));
@@ -1265,6 +1314,15 @@ fn draw_kart_marquee(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f3
         // Top tags row inside backlit marquee (always high-contrast light text on dark glass).
         let mut tx = li.x;
         let tag_y = li.y + 2.0 * u;
+        if left_w >= 260.0 * u
+            && let Some(wm) = crate::style::emulator_wordmark_by_folder(sys.folder)
+        {
+            let drawn =
+                crate::style::draw_wordmark_badge(canvas, &wm, tx, tag_y, 20.0 * u, 82.0 * u);
+            if drawn > 0.0 {
+                tx += drawn + 7.0 * u;
+            }
+        }
         let sys_tag = year
             .map(|yr| format!("{} · {yr}", sys.label.to_ascii_uppercase()))
             .unwrap_or_else(|| sys.label.to_ascii_uppercase());
@@ -2334,6 +2392,18 @@ fn draw_mobile_portrait(
 
     let cy = top_r.y + top_r.h * 0.5;
     let mut lx = top_r.x + pad;
+    let cart_r = Rect::new(lx, cy - 10.5 * u, 20.0 * u, 21.0 * u);
+    crate::style::draw_shell_logo(
+        canvas,
+        &mut home.text,
+        cart_r,
+        crate::theme::UiStyle::Kart,
+        c.accent,
+        well_bg(&theme),
+        c.text,
+        u,
+    );
+    lx += cart_r.w + 6.0 * u;
     lx += home.text.draw(canvas, (lx, cy + 5.0 * u), "EMUFORGE", 14.0 * u, Face::Bold, c.text)
         + 6.0 * u;
     let pw = home.text.width("KART", 9.0 * u, Face::MonoBold) + 10.0 * u;

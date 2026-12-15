@@ -821,12 +821,11 @@ pub fn draw(home: &mut Home, canvas: &mut Canvas<'_>, u: f32) -> Rect {
     Rect::new(0.0, head_h, size.0, size.1 - head_h - foot_h)
 }
 
-/// Library telemetry: ROM count, systems, scraped share and playable share.
+/// Library telemetry: ROM count, systems, scraped share and playable share (O(1) cached).
 fn telemetry(home: &Home) -> (String, String) {
     let n = home.groups.len();
     let systems = home.tabs().iter().filter(|t| matches!(t, TabKind::System(_))).count();
-    let scraped = (0..n).filter(|&g| home.group_scraped(g)).count();
-    let playable = (0..n).filter(|&g| home.group_stage(g) == Some(Stage::Playable)).count();
+    let (scraped, playable) = home.scraped_and_playable_counts();
     let pct = (playable * 100).checked_div(n).unwrap_or(0);
     (
         format!("{n} ROMS \u{b7} {systems} SYSTEMS \u{b7} "),
@@ -835,14 +834,16 @@ fn telemetry(home: &Home) -> (String, String) {
 }
 
 fn brand_mark(home: &mut Home, canvas: &mut Canvas<'_>, r: Rect, p: &Pal, u: f32) {
-    boxed(canvas, r, p.s2, p.accent);
-    if let Some(icon) = &home.logos.icon {
-        canvas.image(r.inset(4.0 * u), icon, 1.0);
-    } else {
-        let k = r.w / 28.0;
-        canvas.fill(Rect::new(r.x + 6.0 * k, r.y + 8.0 * k, 16.0 * k, 4.0 * k), p.accent);
-        canvas.fill(Rect::new(r.x + 11.0 * k, r.y + 12.0 * k, 6.0 * k, 9.0 * k), p.accent);
-    }
+    crate::style::draw_shell_logo(
+        canvas,
+        &mut home.text,
+        r,
+        crate::theme::UiStyle::Forge01,
+        p.accent,
+        p.s2,
+        p.ink,
+        u,
+    );
 }
 
 fn draw_header(home: &mut Home, canvas: &mut Canvas<'_>, bar: Rect, p: &Pal, u: f32) {
@@ -2031,17 +2032,30 @@ fn draw_hero_stage(
     );
     vf_corners(canvas, card, p.accent, u);
 
-    // Top bar: hardware bus, region, and CRC identity readout.
+    // Top bar: emulator wordmark (when space allows) + hardware bus, region, and CRC identity readout.
     let ident =
         format!("{} \u{b7} {} \u{b7} CRC {}", console_bus_code(d.sys().folder), d.region, d.crc);
     let ps = if phone { 9.0 * u } else { 10.0 * u };
+    let mut px = inner.x + if phone { 10.0 } else { 24.0 } * u;
+    if !phone
+        && inner.w >= 480.0 * u
+        && let Some(wm) = crate::style::emulator_wordmark_by_folder(d.sys().folder)
+    {
+        let drawn = crate::style::draw_wordmark_badge(
+            canvas,
+            &wm,
+            px,
+            inner.y + 9.0 * u,
+            20.0 * u,
+            84.0 * u,
+        );
+        if drawn > 0.0 {
+            px += drawn + 8.0 * u;
+        }
+    }
     let pw = home.text.width(&ident, ps, Face::MonoBold) + 16.0 * u;
-    let pill = Rect::new(
-        inner.x + if phone { 10.0 } else { 24.0 } * u,
-        inner.y + 9.0 * u,
-        pw.min(inner.w - 20.0 * u),
-        20.0 * u,
-    );
+    let max_pw = (inner.x + inner.w - px - 10.0 * u).max(60.0 * u);
+    let pill = Rect::new(px, inner.y + 9.0 * u, pw.min(max_pw), 20.0 * u);
     boxed(canvas, pill, scrim.alpha(200), p.accent2);
     let identf = home.text.fit(&ident, ps, Face::MonoBold, pill.w - 12.0 * u);
     home.text.draw(

@@ -3172,7 +3172,7 @@ impl SetupView {
         // Compute total vertical height for smooth scrolling.
         let is_mobile_4 =
             mobile && matches!(theme.style, UiStyle::Deck | UiStyle::Folio | UiStyle::Kart);
-        let style_h = if mobile { 154.0 * u } else { 88.0 * u };
+        let style_h = if mobile { 208.0 * u } else { 112.0 * u };
         let layout_h = if is_mobile_4 && area.w < 460.0 * u { 156.0 * u } else { 80.0 * u };
         let mode_card_h = if mobile { 84.0 * u } else { 82.0 * u };
         let dyn_row_h = if mobile { 58.0 * u } else { 52.0 * u };
@@ -3187,7 +3187,7 @@ impl SetupView {
             + 8.0 * u
             + amb_row_h
             + box_pad;
-        let emu_tile_h = if mobile { 66.0 * u } else { 62.0 * u };
+        let emu_tile_h = if mobile { 78.0 * u } else { 76.0 * u };
         let emu_gap = 8.0 * u;
         let emu_grid_h =
             emu_rows as f32 * emu_tile_h + (emu_rows.saturating_sub(1) as f32) * emu_gap;
@@ -3318,33 +3318,41 @@ impl SetupView {
                     if active || foc { c.accent } else { c.high },
                 );
             }
-            // Signature swatch bar across top edge of each style card
+            // Signature geometric shell emblem centered at top of each style card.
             let sw = style.swatch();
-            canvas.rounded(
-                Rect::new(r.x + 12.0 * u, r.y + 10.0 * u, (r.w - 24.0 * u).max(12.0), 4.0 * u),
-                2.0 * u,
-                if active { sw } else { sw.alpha(140) },
+            let logo_w = (40.0 * u).min(r.w - 20.0 * u);
+            let logo_h = 30.0 * u;
+            let logo_r = Rect::new(r.x + (r.w - logo_w) * 0.5, r.y + 12.0 * u, logo_w, logo_h);
+            crate::style::draw_shell_logo(
+                canvas,
+                text,
+                logo_r,
+                style,
+                if active || foc { sw } else { sw.alpha(185) },
+                if active { c.background } else { c.raised },
+                if active { c.text } else { c.dim },
+                u,
             );
             let title_face = match style {
                 UiStyle::Folio => Face::SerifBold,
                 UiStyle::Forge01 | UiStyle::Kart => Face::MonoBold,
                 UiStyle::Deck => Face::Bold,
             };
-            let lbl = text.fit(style.label(), 15.0 * u, title_face, r.w - 16.0 * u);
+            let lbl = text.fit(style.label(), 14.5 * u, title_face, r.w - 16.0 * u);
             text.draw_centred(
                 canvas,
-                (r.x + r.w * 0.5, r.y + style_row_h * 0.52),
+                (r.x + r.w * 0.5, r.y + style_row_h * 0.62),
                 &lbl,
-                15.0 * u,
+                14.5 * u,
                 title_face,
                 if active { c.text } else { c.dim },
             );
-            let sub = text.fit(style.tagline(), 11.0 * u, Face::Regular, r.w - 14.0 * u);
+            let sub = text.fit(style.tagline(), 10.5 * u, Face::Regular, r.w - 14.0 * u);
             text.draw_centred(
                 canvas,
-                (r.x + r.w * 0.5, r.y + style_row_h * 0.78),
+                (r.x + r.w * 0.5, r.y + style_row_h * 0.84),
                 &sub,
-                11.0 * u,
+                10.5 * u,
                 Face::Regular,
                 if active { c.accent } else { c.dim },
             );
@@ -3898,24 +3906,34 @@ impl SetupView {
                 },
             );
 
-            // Top row: console icon + emulator label
+            // Top row: crisp emulator text wordmark badge (lazily rasterized once on first view).
             let pad_x = 9.0 * u;
-            let icon_s = 20.0 * u;
-            let mut label_x = r.x + pad_x;
-            if let Some(sys_idx) = SYSTEMS.iter().position(|s| s.folder == pal.folder)
+            let wm_h = 24.0 * u;
+            let wm_max = (r.w - pad_x * 2.0).max(40.0 * u);
+            if let Some(wm) = crate::style::emulator_wordmark_at(idx) {
+                let _ = crate::style::draw_wordmark_badge(
+                    canvas,
+                    &wm,
+                    r.x + pad_x,
+                    r.y + 8.0 * u,
+                    wm_h,
+                    wm_max,
+                );
+            } else if let Some(sys_idx) = SYSTEMS.iter().position(|s| s.folder == pal.folder)
                 && let Some(Some(img)) = self.system_icons.get(sys_idx)
             {
-                let ir = Rect::new(r.x + pad_x, r.y + 8.0 * u, icon_s, icon_s);
+                let ir = Rect::new(r.x + pad_x, r.y + 8.0 * u, 20.0 * u, 20.0 * u);
                 canvas.image(ir, img, 1.0);
-                label_x += icon_s + 6.0 * u;
             }
-            let lbl_max = (r.x + r.w - pad_x - label_x).max(32.0 * u);
-            let lbl = text.fit(pal.label, 12.5 * u, Face::Bold, lbl_max);
+
+            // Middle row: readable system name.
+            let lbl_max = (r.w - pad_x * 2.0 - if active { 20.0 * u } else { 0.0 }).max(32.0 * u);
+            let lbl = text.fit(pal.label, 11.5 * u, Face::Bold, lbl_max);
             text.draw(
                 canvas,
-                (label_x, r.y + 23.0 * u),
+                (r.x + pad_x, r.y + 47.0 * u),
                 &lbl,
-                12.5 * u,
+                11.5 * u,
                 Face::Bold,
                 if active {
                     c.text
@@ -3927,8 +3945,8 @@ impl SetupView {
             );
 
             // Bottom row: 3 Dark/Light-adapted swatches + subtle active check
-            let sy = r.y + r.h - 16.0 * u;
-            let sr = 7.5 * u;
+            let sy = r.y + r.h - 13.0 * u;
+            let sr = 6.5 * u;
             let swatches =
                 [pal_theme.colours.background, pal_theme.colours.panel, pal_theme.colours.accent];
             for (si, &scol) in swatches.iter().enumerate() {

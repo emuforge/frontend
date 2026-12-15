@@ -457,6 +457,10 @@ struct LibraryCache {
     vis_sort_mode: usize,
     visible: std::sync::Arc<[usize]>,
     visible_gen: u64,
+    telemetry_gen: (u64, u64),
+    telemetry_valid: bool,
+    scraped_count: usize,
+    playable_count: usize,
 }
 
 /// The home screen.
@@ -1051,6 +1055,36 @@ impl Home {
 
     fn group_year(&self, at: usize) -> Option<u16> {
         self.group_facts(at).and_then(|f| f.year.as_ref()).map(|y| y.value)
+    }
+
+    /// Cached `(scraped, playable)` counts across all groups in O(1), recomputed only when
+    /// `groups_gen` or `meta_gen` changes.
+    pub(crate) fn scraped_and_playable_counts(&self) -> (usize, usize) {
+        let key = (self.groups_gen, self.meta_gen);
+        {
+            let cache = self.lib_cache.borrow();
+            if cache.telemetry_valid && cache.telemetry_gen == key {
+                return (cache.scraped_count, cache.playable_count);
+            }
+        }
+        let mut scraped = 0usize;
+        let mut playable = 0usize;
+        for g in 0..self.groups.len() {
+            if let Some(f) = self.group_facts(g) {
+                if f.picture.is_some() || f.description.is_some() || f.year.is_some() {
+                    scraped += 1;
+                }
+                if f.stage.as_ref().is_some_and(|(s, _)| *s == meta::Stage::Playable) {
+                    playable += 1;
+                }
+            }
+        }
+        let mut cache = self.lib_cache.borrow_mut();
+        cache.telemetry_gen = key;
+        cache.telemetry_valid = true;
+        cache.scraped_count = scraped;
+        cache.playable_count = playable;
+        (scraped, playable)
     }
 
     /// Whether group `at` has scraped metadata (a title, picture or description).
@@ -5182,20 +5216,21 @@ impl Home {
             canvas.rounded(panel, 22.0 * u, glass);
             canvas.outline(panel, 22.0 * u, 1.2, border);
 
-            // Header: emuforge icon + Quick Menu + Close pill.
+            // Header: active shell emblem + Quick Menu + Close pill.
             let inner = panel.inset(16.0 * u);
             let mut hx = inner.x;
-            if let Some(ic) = &self.logos.icon {
-                let sz = 28.0 * u;
-                canvas.image_rounded(
-                    Rect::new(hx, inner.y + 4.0 * u, sz, sz),
-                    7.0 * u,
-                    ic,
-                    1.0,
-                    false,
-                );
-                hx += sz + 10.0 * u;
-            }
+            let logo_r = Rect::new(hx, inner.y + 3.0 * u, 32.0 * u, 28.0 * u);
+            crate::style::draw_shell_logo(
+                canvas,
+                &mut self.text,
+                logo_r,
+                self.theme.style,
+                c.accent,
+                c.raised,
+                c.text,
+                u,
+            );
+            hx += logo_r.w + 10.0 * u;
             self.text.draw(
                 canvas,
                 (hx, inner.y + 20.0 * u),

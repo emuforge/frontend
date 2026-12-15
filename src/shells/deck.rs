@@ -680,6 +680,21 @@ pub(crate) fn draw_deck_hero_stage(
         *bx += pr.w + 7.0 * u;
     };
 
+    if info_w >= 280.0 * u
+        && let Some(wm) = crate::style::emulator_wordmark_by_folder(sys.folder)
+    {
+        let drawn = crate::style::draw_wordmark_badge(
+            canvas,
+            &wm,
+            bx,
+            pill_y,
+            ph,
+            (info_w * 0.34).min(96.0 * u),
+        );
+        if drawn > 0.0 {
+            bx += drawn + 7.0 * u;
+        }
+    }
     push_pill(
         canvas,
         home,

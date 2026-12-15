@@ -2,9 +2,11 @@
 //! Hero + transparent Logo headers, compatibility indicators, focus rings, and signature no-art
 //! game cards across all four switchable [`UiStyle`] shells (`DECK`, `KART`, `FOLIO`, `FORGE-01`).
 
+use std::sync::{Arc, OnceLock};
+
 use crate::draw::{Canvas, Face, Image, Rect, Rgba, Text};
 use crate::meta::Stage;
-use crate::theme::{Theme, UiStyle};
+use crate::theme::{EMULATOR_THEMES, Theme, UiStyle};
 
 /// Returns `true` when `bg` is a daylight/light surface (used to adapt glass and scrim opacity).
 #[must_use]
@@ -1246,4 +1248,269 @@ pub fn draw_hero_header(
         draw_stage_badge(canvas, text, rect, st, theme, u);
     }
     drew_logo
+}
+
+/// Process-wide lazy cache of rasterized `<id>-text.svg` emulator wordmarks.
+///
+/// Each entry is rasterized at most once on first display (never at startup) via `resvg`,
+/// preserving the original aspect ratio at 96px tall for crisp HiDPI rendering.
+static WORDMARK_CACHE: [OnceLock<Option<Arc<Image>>>; EMULATOR_THEMES.len()] =
+    [const { OnceLock::new() }; EMULATOR_THEMES.len()];
+
+fn rasterize_wordmark(svg: &str) -> Option<Arc<Image>> {
+    let opt = resvg::usvg::Options::default();
+    let tree = resvg::usvg::Tree::from_data(svg.as_bytes(), &opt).ok()?;
+    let size = tree.size();
+    let th = 96u32;
+    let tw =
+        ((th as f32) * (size.width() / size.height().max(1.0))).round().clamp(96.0, 512.0) as u32;
+    crate::controllers_view::rasterize_svg(svg.as_bytes(), tw, th).map(Arc::new)
+}
+
+/// Returns the lazily rasterized emulator text wordmark (`<id>-text.svg`) for an
+/// [`EMULATOR_THEMES`] index.
+#[must_use]
+pub fn emulator_wordmark_at(index: usize) -> Option<Arc<Image>> {
+    let slot = WORDMARK_CACHE.get(index)?;
+    slot.get_or_init(|| rasterize_wordmark(EMULATOR_THEMES[index].svg)).clone()
+}
+
+/// Returns the lazily rasterized emulator text wordmark (`<id>-text.svg`) for a system folder
+/// name (e.g. `"nes"`, `"snes"`, `"md"`, `"psx"`) or emulator id (`"nesemu"`, `"xbemu"`).
+#[must_use]
+pub fn emulator_wordmark_by_folder(folder_or_id: &str) -> Option<Arc<Image>> {
+    let idx = EMULATOR_THEMES.iter().position(|p| {
+        p.folder.eq_ignore_ascii_case(folder_or_id) || p.id.eq_ignore_ascii_case(folder_or_id)
+    })?;
+    emulator_wordmark_at(idx)
+}
+
+/// Draws an emulator text wordmark pill at `(x, y)` within `height` and `max_w`, preserving aspect
+/// ratio and adding a crisp subtle rim so dark pills stay separated on dark themes.
+///
+/// Returns the rendered width in pixels (0.0 if `max_w` or `height` is too small).
+pub fn draw_wordmark_badge(
+    canvas: &mut Canvas<'_>,
+    img: &Image,
+    x: f32,
+    y: f32,
+    height: f32,
+    max_w: f32,
+) -> f32 {
+    if height < 8.0 || max_w < 16.0 {
+        return 0.0;
+    }
+    let shape = img.shape().clamp(1.2, 5.0);
+    let mut w = height * shape;
+    let mut h = height;
+    if w > max_w {
+        w = max_w;
+        h = (w / shape).max(8.0);
+    }
+    let r = (h * 0.22).clamp(3.0, 8.0);
+    let rect = Rect::new(x, y + (height - h) * 0.5, w, h);
+    canvas.image_rounded(rect, r, img, 1.0, false);
+    canvas.outline(rect, r, 1.0, Rgba(255, 255, 255, 34));
+    w
+}
+
+/// Draws the bespoke geometric/letter emblem for one of the four UI styles (`DECK`, `KART`,
+/// `FOLIO`, `FORGE-01`) inside `rect` using pure vector primitives (zero startup asset decode).
+#[allow(clippy::too_many_arguments)]
+pub fn draw_shell_logo(
+    canvas: &mut Canvas<'_>,
+    text: &mut Text,
+    rect: Rect,
+    style: UiStyle,
+    accent: Rgba,
+    surface: Rgba,
+    ink: Rgba,
+    u: f32,
+) {
+    let s = rect.w.min(rect.h).max(12.0);
+    let cx = rect.x + rect.w * 0.5;
+    let cy = rect.y + rect.h * 0.5;
+    let light = is_light(surface);
+    match style {
+        UiStyle::Deck => {
+            // Sleek handheld deck silhouette: wide pill chassis, recessed visor screen, twin thumb
+            // pads, and geometric "D" emblem.
+            let w = rect.w.min(s * 1.38);
+            let h = (w * 0.72).min(rect.h);
+            let body = Rect::new(cx - w * 0.5, cy - h * 0.5, w, h);
+            let rad = h * 0.34;
+            canvas.rounded(body, rad, surface);
+            canvas.outline(body, rad, (1.4 * u).max(1.0), accent);
+
+            let pad_x = w * 0.19;
+            let scr_w = (w - pad_x * 2.0).max(6.0);
+            let scr_h = (h * 0.64).max(6.0);
+            let scr = Rect::new(cx - scr_w * 0.5, cy - scr_h * 0.5, scr_w, scr_h);
+            canvas.rounded(scr, (scr_h * 0.22).max(2.0), accent.alpha(if light { 34 } else { 44 }));
+            canvas.outline(scr, (scr_h * 0.22).max(2.0), 1.0, accent.alpha(160));
+
+            let dot_r = (h * 0.11).clamp(1.6, 4.0 * u);
+            canvas.circle((body.x + pad_x * 0.54, cy), dot_r, ink.alpha(195));
+            canvas.circle((body.x + body.w - pad_x * 0.54, cy), dot_r, accent);
+
+            let fsz = (scr_h * 0.72).max(8.0);
+            text.draw_centred(canvas, (cx, cy + fsz * 0.35), "D", fsz, Face::Bold, ink);
+        }
+        UiStyle::Kart => {
+            // Retro game cartridge emblem: stepped grip ribs, bold accent label band with "K",
+            // and 4 brass connector pins along the bottom edge.
+            let w = (s * 0.96).min(rect.w);
+            let h = (s * 1.02).min(rect.h);
+            let body = Rect::new(cx - w * 0.5, cy - h * 0.5, w, h);
+            let rad = (3.5 * u).min(w * 0.16);
+            canvas.rounded(body, rad, surface);
+            canvas.outline(body, rad, (1.4 * u).max(1.0), accent);
+
+            // Top horizontal grip ribs.
+            let rib_w = w * 0.56;
+            let rib_h = (1.5 * u).max(1.0);
+            canvas.fill(
+                Rect::new(cx - rib_w * 0.5, body.y + h * 0.12, rib_w, rib_h),
+                accent.alpha(145),
+            );
+            canvas.fill(
+                Rect::new(cx - rib_w * 0.5, body.y + h * 0.21, rib_w, rib_h),
+                accent.alpha(95),
+            );
+
+            // Center collector label band.
+            let lbl = Rect::new(body.x + w * 0.14, body.y + h * 0.32, w * 0.72, h * 0.44);
+            canvas.rounded(lbl, (2.0 * u).max(1.5), accent);
+            let fsz = (lbl.h * 0.78).max(8.0);
+            let on_acc = if is_light(accent) { Rgba::hex(0x111114) } else { Rgba::hex(0xfffaf0) };
+            text.draw_centred(
+                canvas,
+                (lbl.x + lbl.w * 0.5, lbl.y + lbl.h * 0.5 + fsz * 0.35),
+                "K",
+                fsz,
+                Face::MonoBold,
+                on_acc,
+            );
+
+            // 4 golden edge-connector pins.
+            let gold = kart_gold(surface);
+            let pin_w = (w * 0.11).max(2.0);
+            let pin_h = (h * 0.13).max(2.0);
+            let pin_gap = (w * 0.06).max(1.0);
+            let pins_w = pin_w * 4.0 + pin_gap * 3.0;
+            let px0 = cx - pins_w * 0.5;
+            let py = body.y + body.h - pin_h - 1.5;
+            for i in 0..4 {
+                canvas.fill(Rect::new(px0 + i as f32 * (pin_w + pin_gap), py, pin_w, pin_h), gold);
+            }
+        }
+        UiStyle::Folio => {
+            // Editorial archival folio frame: double-ruled gallery plaque, warm accent bookmark
+            // notch on top-right, and centered serif "F" monogram.
+            let w = (s * 0.94).min(rect.w);
+            let h = (s * 1.04).min(rect.h);
+            let body = Rect::new(cx - w * 0.5, cy - h * 0.5, w, h);
+            let rad = (4.5 * u).min(w * 0.18);
+            canvas.rounded(body, rad, surface);
+            canvas.outline(body, rad, (1.4 * u).max(1.0), accent);
+
+            let inner = body.inset((2.8 * u).max(2.0));
+            canvas.outline(inner, (rad - 1.5).max(1.5), 1.0, accent.alpha(95));
+
+            // Bookmark ribbon notch hanging from top-right.
+            let bm_w = (w * 0.17).clamp(3.0, 6.0 * u);
+            let bm_h = (h * 0.28).clamp(5.0, 10.0 * u);
+            canvas.fill(
+                Rect::new(body.x + body.w - bm_w - w * 0.16, body.y + 1.0, bm_w, bm_h),
+                accent,
+            );
+
+            let fsz = (h * 0.58).max(9.0);
+            text.draw_centred(canvas, (cx, cy + fsz * 0.35), "F", fsz, Face::SerifBold, accent);
+        }
+        UiStyle::Forge01 => {
+            // Precision industrial telemetry casing: chamfered steel frame, bold corner bar,
+            // monospace "01", and 3-segment LED status bar.
+            let w = rect.w.min(s * 1.24);
+            let h = (s * 0.96).min(rect.h);
+            let body = Rect::new(cx - w * 0.5, cy - h * 0.5, w, h);
+            let ch = (5.0 * u).min(h * 0.24);
+            canvas.chamfered(body, ch, surface);
+            canvas.chamfered_outline(body, ch, (1.4 * u).max(1.0), accent);
+
+            // Top accent registration stripe.
+            canvas.fill(
+                Rect::new(
+                    body.x + ch + 1.0,
+                    body.y + 1.0,
+                    (body.w - ch * 2.0 - 2.0).max(4.0),
+                    (2.2 * u).max(1.5),
+                ),
+                accent,
+            );
+
+            let fsz = (h * 0.44).max(8.5);
+            text.draw_centred(canvas, (cx, cy + fsz * 0.22), "01", fsz, Face::MonoBold, ink);
+
+            // Miniature 3-segment LED telemetry bar along bottom.
+            let bar_w = (body.w * 0.56).max(10.0);
+            let bar_h = (2.6 * u).clamp(2.0, 3.5 * u);
+            canvas.led_bar(
+                Rect::new(
+                    cx - bar_w * 0.5,
+                    body.y + body.h - bar_h - (3.5 * u).max(2.5),
+                    bar_w,
+                    bar_h,
+                ),
+                2,
+                3,
+                accent,
+                ink.alpha(60),
+                (1.5 * u).max(1.0),
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_four_shell_logos_and_all_21_emulator_wordmarks_render() {
+        let mut pixels = vec![0u8; 256 * 128 * 4];
+        let mut text = Text::new();
+        {
+            let mut canvas = Canvas::new(&mut pixels, (256, 128));
+            canvas.clear(Rgba::hex(0x0d1422));
+            for (i, &style) in UiStyle::ALL.iter().enumerate() {
+                let r = Rect::new(8.0 + i as f32 * 56.0, 12.0, 44.0, 34.0);
+                draw_shell_logo(
+                    &mut canvas,
+                    &mut text,
+                    r,
+                    style,
+                    style.swatch(),
+                    Rgba::hex(0x182236),
+                    Rgba::hex(0xf4f7fb),
+                    1.0,
+                );
+            }
+            for (idx, pal) in EMULATOR_THEMES.iter().enumerate() {
+                let first = emulator_wordmark_at(idx)
+                    .unwrap_or_else(|| panic!("wordmark missing for {}", pal.id));
+                let second = emulator_wordmark_by_folder(pal.folder)
+                    .unwrap_or_else(|| panic!("wordmark folder lookup failed for {}", pal.folder));
+                assert!(
+                    Arc::ptr_eq(&first, &second),
+                    "wordmark cache must reuse Arc for {}",
+                    pal.id
+                );
+                assert!(first.shape() > 1.5, "wordmark {} should be landscape", pal.id);
+                let drawn = draw_wordmark_badge(&mut canvas, &first, 8.0, 64.0, 26.0, 110.0);
+                assert!(drawn > 20.0, "wordmark {} should draw nonzero width", pal.id);
+            }
+        }
+        assert!(pixels.chunks(4).any(|p| p[0] > 80 || p[1] > 80 || p[2] > 80));
+    }
 }

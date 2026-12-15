@@ -149,7 +149,6 @@ fn draw_atelier_rail(
 ) {
     let theme = home.theme;
     let c = theme.colours;
-    let light = crate::style::is_light(c.background);
     canvas.fill(rail, rail_ground(&theme));
     canvas.hairline_v(rail.x + rail.w - 1.0, rail.y, rail.h, c.high.alpha(160));
 
@@ -179,16 +178,16 @@ fn draw_atelier_rail(
     if !collapsed {
         let drag_r = Rect::new(mast.x, mast.y, (toggle_r.x - mast.x - 4.0 * u).max(20.0), mast.h);
         home.hits.push((drag_r, Hit::TitleBarDrag));
-        let mark = Rect::new(rail.x + pad, rail.y + (mast_h - 26.0 * u) * 0.5, 26.0 * u, 26.0 * u);
-        canvas.rounded(mark, 6.0 * u, c.accent.alpha(if light { 26 } else { 36 }));
-        canvas.outline(mark, 6.0 * u, 1.0, c.accent.alpha(175));
-        home.text.draw_centred(
+        let mark = Rect::new(rail.x + pad, rail.y + (mast_h - 28.0 * u) * 0.5, 28.0 * u, 28.0 * u);
+        crate::style::draw_shell_logo(
             canvas,
-            (mark.x + mark.w * 0.5, mark.y + 18.5 * u),
-            "F",
-            15.0 * u,
-            Face::SerifBold,
+            &mut home.text,
+            mark,
+            crate::theme::UiStyle::Folio,
             c.accent,
+            c.raised,
+            c.text,
+            u,
         );
         home.text.draw(
             canvas,
@@ -549,7 +548,8 @@ fn draw_editorial_topbar(home: &mut Home, canvas: &mut Canvas<'_>, bar: Rect, u:
 
     let cy = bar.y + bar.h * 0.5;
     let bl = cy + 5.0 * u;
-    let title = match home.tabs().get(home.tab).copied() {
+    let active_tab = home.tabs().get(home.tab).copied();
+    let title = match active_tab {
         Some(TabKind::Favorites) => "Favorites".to_owned(),
         Some(TabKind::All) => "All Games".to_owned(),
         Some(TabKind::System(s)) => SYSTEMS[s].name.to_owned(),
@@ -715,8 +715,26 @@ fn draw_editorial_topbar(home: &mut Home, canvas: &mut Canvas<'_>, bar: Rect, u:
         right = vr.x - 12.0 * u;
     }
 
-    // Left collection serif title + mono count (fitted strictly inside remaining left space).
-    let avail_title = (right - lx).max(60.0 * u);
+    // Left emulator wordmark (when viewing a system collection) + serif title + mono count.
+    let mut title_x = lx;
+    if let Some(TabKind::System(s)) = active_tab
+        && (right - title_x) >= 220.0 * u
+        && let Some(wm) = crate::style::emulator_wordmark_by_folder(SYSTEMS[s].folder)
+    {
+        let wm_h = 26.0 * u;
+        let drawn_w = crate::style::draw_wordmark_badge(
+            canvas,
+            &wm,
+            title_x,
+            cy - wm_h * 0.5,
+            wm_h,
+            106.0 * u,
+        );
+        if drawn_w > 0.0 {
+            title_x += drawn_w + 12.0 * u;
+        }
+    }
+    let avail_title = (right - title_x).max(60.0 * u);
     let meta = format!("{} TITLES", home.visible().len());
     let meta_w = home.text.width(&meta, 10.5 * u, Face::Mono);
     let title_fit = home.text.fit(
@@ -725,10 +743,16 @@ fn draw_editorial_topbar(home: &mut Home, canvas: &mut Canvas<'_>, bar: Rect, u:
         Face::SerifBold,
         if avail_title > meta_w + 96.0 * u { avail_title - meta_w - 16.0 * u } else { avail_title },
     );
-    let tw =
-        home.text.draw(canvas, (lx, bl + 1.0 * u), &title_fit, 20.0 * u, Face::SerifBold, c.text);
-    if lx + tw + 14.0 * u + meta_w <= right {
-        home.text.draw(canvas, (lx + tw + 14.0 * u, bl), &meta, 10.5 * u, Face::Mono, c.dim);
+    let tw = home.text.draw(
+        canvas,
+        (title_x, bl + 1.0 * u),
+        &title_fit,
+        20.0 * u,
+        Face::SerifBold,
+        c.text,
+    );
+    if title_x + tw + 14.0 * u + meta_w <= right {
+        home.text.draw(canvas, (title_x + tw + 14.0 * u, bl), &meta, 10.5 * u, Face::Mono, c.dim);
     }
 
     // TitleBarDrag only on the open non-button left strip so it never overlaps interactive hits.
@@ -934,12 +958,23 @@ fn draw_folio_spotlight_and_gallery(home: &mut Home, canvas: &mut Canvas<'_>, ar
         // Right editorial typography column.
         let ix = art_r.x + art_r.w + 26.0 * u;
         let iw = (sp.x + sp.w - ix).max(180.0 * u);
+        let mut kx = ix;
+        if iw >= 240.0 * u
+            && let Some(wm) = crate::style::emulator_wordmark_by_folder(sys.folder)
+        {
+            let wm_h = 20.0 * u;
+            let drawn =
+                crate::style::draw_wordmark_badge(canvas, &wm, kx, sp.y - 1.0 * u, wm_h, 84.0 * u);
+            if drawn > 0.0 {
+                kx += drawn + 10.0 * u;
+            }
+        }
         let cat_id = match year {
             Some(v) => format!("{}  ·  {v}", sys.name.to_ascii_uppercase()),
             None => sys.name.to_ascii_uppercase(),
         };
-        let cat_fit = home.text.fit(&cat_id, 10.5 * u, Face::Mono, iw);
-        home.text.draw(canvas, (ix, sp.y + 13.0 * u), &cat_fit, 10.5 * u, Face::Mono, c.dim);
+        let cat_fit = home.text.fit(&cat_id, 10.5 * u, Face::Mono, (ix + iw - kx).max(60.0 * u));
+        home.text.draw(canvas, (kx, sp.y + 13.0 * u), &cat_fit, 10.5 * u, Face::Mono, c.dim);
 
         let mut ty = sp.y + 46.0 * u;
         let _ = logo_img;
@@ -1359,11 +1394,29 @@ fn draw_folio_hero_exhibition(home: &mut Home, canvas: &mut Canvas<'_>, area: Re
 
             let ix = art_r.x + art_r.w + 28.0 * u;
             let iw = (sp.x + sp.w - ix).max(180.0 * u);
+            let mut kx = ix;
+            if iw >= 240.0 * u
+                && let Some(wm) = crate::style::emulator_wordmark_by_folder(sys.folder)
+            {
+                let wm_h = 21.0 * u;
+                let drawn = crate::style::draw_wordmark_badge(
+                    canvas,
+                    &wm,
+                    kx,
+                    sp.y - 1.0 * u,
+                    wm_h,
+                    88.0 * u,
+                );
+                if drawn > 0.0 {
+                    kx += drawn + 10.0 * u;
+                }
+            }
             let kicker = match year {
                 Some(v) => format!("{}  ·  {v}", sys.name.to_ascii_uppercase()),
                 None => sys.name.to_ascii_uppercase(),
             };
-            home.text.draw(canvas, (ix, sp.y + 14.0 * u), &kicker, 10.5 * u, Face::Mono, c.dim);
+            let kfit = home.text.fit(&kicker, 10.5 * u, Face::Mono, (ix + iw - kx).max(60.0 * u));
+            home.text.draw(canvas, (kx, sp.y + 14.0 * u), &kfit, 10.5 * u, Face::Mono, c.dim);
             let mut ty = sp.y + 50.0 * u;
             for line in home.text.wrap(&display, 30.0 * u, Face::SerifBold, iw, 2) {
                 home.text.draw(canvas, (ix, ty), &line, 30.0 * u, Face::SerifBold, c.text);
@@ -1912,21 +1965,50 @@ fn draw_mobile_portrait(
     let menu_r = Rect::new(safe.x + safe.w - pad - btn_sz, btn_y, btn_sz, btn_sz);
     let view_r = Rect::new(menu_r.x - 8.0 * u - btn_sz, btn_y, btn_sz, btn_sz);
 
-    let title = match home.tabs().get(home.tab).copied() {
+    let active_tab = home.tabs().get(home.tab).copied();
+    let title = match active_tab {
         Some(TabKind::Favorites) => "Favorites",
         Some(TabKind::All) => "All Games",
         Some(TabKind::System(s)) => SYSTEMS[s].label,
         None => "FOLIO",
     };
-    let tfit = home.text.fit(
-        title,
-        19.0 * u,
-        Face::SerifBold,
-        (view_r.x - (safe.x + pad) - 8.0 * u).max(60.0),
-    );
+    let mut hx = safe.x + pad;
+    let avail_header = view_r.x - hx - 8.0 * u;
+    if let Some(TabKind::System(s)) = active_tab
+        && avail_header >= 150.0 * u
+        && let Some(wm) = crate::style::emulator_wordmark_by_folder(SYSTEMS[s].folder)
+    {
+        let wm_h = 22.0 * u;
+        let drawn = crate::style::draw_wordmark_badge(
+            canvas,
+            &wm,
+            hx,
+            top_r.y + (top_r.h - wm_h) * 0.5,
+            wm_h,
+            84.0 * u,
+        );
+        if drawn > 0.0 {
+            hx += drawn + 8.0 * u;
+        }
+    } else if avail_header >= 120.0 * u {
+        let mark_s = 24.0 * u;
+        let mark = Rect::new(hx, top_r.y + (top_r.h - mark_s) * 0.5, mark_s, mark_s);
+        crate::style::draw_shell_logo(
+            canvas,
+            &mut home.text,
+            mark,
+            crate::theme::UiStyle::Folio,
+            c.accent,
+            c.raised,
+            c.text,
+            u,
+        );
+        hx += mark_s + 8.0 * u;
+    }
+    let tfit = home.text.fit(title, 19.0 * u, Face::SerifBold, (view_r.x - hx - 8.0 * u).max(60.0));
     home.text.draw(
         canvas,
-        (safe.x + pad, top_r.y + top_r.h * 0.5 + 6.0 * u),
+        (hx, top_r.y + top_r.h * 0.5 + 6.0 * u),
         &tfit,
         19.0 * u,
         Face::SerifBold,

@@ -1148,10 +1148,6 @@ impl<'a> Canvas<'a> {
             return;
         }
         if matches!(self.target, Target::Inspect(_)) {
-            let clip = self.clip_inspect_rect();
-            if let Target::Inspect(rec) = &mut self.target {
-                rec.push_paint(to_inspect_rect(rect), rgba_arr(color), clip);
-            }
             return;
         }
         let cut = cut.min(rect.w * 0.45).min(rect.h * 0.45).max(0.0);
