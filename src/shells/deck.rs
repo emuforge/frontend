@@ -2,7 +2,7 @@
 //!
 //! Spatial rhythm matching `deck-big-picture.html`:
 //! - **Floating translucent top pill bar** (clickable brand capsule opening Quick Menu, unified
-//!   `[LB] ... [RB]` system rail, and right utility pills for Search, View Switcher, Hero View,
+//!   `[LB] ... [RB]` system rail, and right utility pills for Search, View Switcher,
 //!   Settings, and Fullscreen) over the open atmospheric canvas.
 //! - **Four dedicated DECK views**:
 //!   1. **Carousel** (`Layout::Showcase`): open full-bleed Hero stage + portrait cover carousel.
@@ -193,30 +193,6 @@ fn draw_floating_topbar(home: &mut Home, canvas: &mut Canvas<'_>, bar: Rect, u: 
         3,
     );
     draw_circle_pill(home, canvas, &mut right, ui::GEAR, Hit::Settings, false, 2);
-
-    // Quick `★ Hero View` pill (visible on spacious desktop widths >= 1020u)
-    home.deck_nav.hero_view_btn = bar.w >= 1020.0 * u;
-    if home.deck_nav.hero_view_btn {
-        let hero_on = home.layout == Layout::Compact;
-        let hero_foc = home.focus == FocusZone::TopBar(4);
-        let h_lbl = "Hero View";
-        let hw = home.text.width(h_lbl, 13.0 * u, Face::Bold) + 40.0 * u;
-        let hr = Rect::new(right - hw, py, hw, pill_h);
-        if (hero_on || hero_foc) && canvas.is_gpu() {
-            canvas.shadow(hr, pill_h * 0.5, 8.0 * u, 2.0 * u, c.accent.alpha(75));
-        }
-        canvas.rounded(hr, pill_h * 0.5, if hero_on || hero_foc { c.accent } else { glass });
-        if hero_foc {
-            crate::style::draw_focus_ring(canvas, hr, pill_h * 0.5, c.text, &theme, u);
-        } else {
-            canvas.outline(hr, pill_h * 0.5, 1.0, if hero_on { c.accent } else { border });
-        }
-        let hfg = if hero_on || hero_foc { c.on_accent } else { c.text };
-        home.text.draw(canvas, (hr.x + 12.0 * u, baseline), ui::STAR, 14.0 * u, Face::Icons, hfg);
-        home.text.draw(canvas, (hr.x + 30.0 * u, baseline), h_lbl, 13.0 * u, Face::Bold, hfg);
-        home.hits.push((hr, Hit::HeroViewToggle));
-        right = hr.x - 8.0 * u;
-    }
 
     // Labeled View Switcher pill (`Carousel` / `Hero Banner` / `Big Grid` / `Couch List`)
     let view_lbl = deck_view_label(home.layout);

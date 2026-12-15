@@ -108,7 +108,6 @@ pub(crate) fn inspect_home(home: &mut Home, size: (u32, u32), out: &mut UiRecord
             }
             HomeHit::Search
             | HomeHit::ViewCycle
-            | HomeHit::HeroViewToggle
             | HomeHit::SetLayout(_)
             | HomeHit::StartMenu
             | HomeHit::FullscreenToggle
@@ -435,11 +434,6 @@ fn describe_home_hit(
             m.label = "Switch View".into();
             m.value = Some(home.layout.label().into());
             m.focused = !modal_open && matches!(home.focus, FocusZone::TopBar(1));
-            m.pad_focusable = true;
-        }
-        HomeHit::HeroViewToggle => {
-            m.role = UiRole::Button;
-            m.label = "Toggle Hero View".into();
             m.pad_focusable = true;
         }
         HomeHit::SetLayout(l) => {
@@ -1317,18 +1311,21 @@ mod tests {
                 .to_owned();
             let _ = host.handle(&json!({ "cmd": "click_ref", "ref": switch_ref }));
         }
-        // Back on Showcase; toggle into Hero Banner (compact) via Hero View pill.
+        // Back on Showcase; DECK uses a single Switch View pill (no separate Hero View toggle).
         let snap = host.handle(&json!({ "cmd": "snapshot" }));
         assert_eq!(snap["ok"]["state"]["layout"], "showcase");
-        let hero_ref = snap["ok"]["elements"]
-            .as_array()
-            .unwrap()
+        let elems = snap["ok"]["elements"].as_array().unwrap();
+        assert!(
+            !elems.iter().any(|e| e["label"] == "Toggle Hero View"),
+            "DECK top bar must use one view-cycling button, not a split Hero View toggle"
+        );
+        let switch_ref = elems
             .iter()
-            .find(|e| e["label"] == "Toggle Hero View")
+            .find(|e| e["label"] == "Switch View")
             .and_then(|e| e["id"].as_str())
-            .expect("Toggle Hero View pill")
+            .expect("Switch View pill")
             .to_owned();
-        let _ = host.handle(&json!({ "cmd": "click_ref", "ref": hero_ref }));
+        let _ = host.handle(&json!({ "cmd": "click_ref", "ref": switch_ref }));
         let snap = host.handle(&json!({ "cmd": "snapshot" }));
         assert_eq!(snap["ok"]["state"]["layout"], "compact");
 

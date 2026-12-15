@@ -175,8 +175,6 @@ pub(crate) struct ForgeNav {
 /// What the DECK shell drew this frame, so gamepad navigation follows the real geometry.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct DeckNav {
-    /// Whether the TopBar `Hero View` quick toggle pill was drawn.
-    pub hero_view_btn: bool,
     /// Whether a Hero CTA / Slim Inspector details bar was drawn above the games.
     pub has_details: bool,
     /// Highest focusable [`FocusZone::Details`] index drawn (`0..=3`).
@@ -255,7 +253,6 @@ pub(crate) enum Hit {
     SearchClose,
     SearchLimitToggle,
     ViewCycle,
-    HeroViewToggle,
     SetLayout(Layout),
     StartMenu,
     DetailActions,
@@ -1405,7 +1402,6 @@ impl Home {
                 f == FocusZone::TopBar(0) || (self.search.open && self.search.keys.is_none())
             }
             Hit::ViewCycle => f == FocusZone::TopBar(1),
-            Hit::HeroViewToggle => f == FocusZone::TopBar(4),
             Hit::Settings => f == FocusZone::TopBar(2),
             Hit::FullscreenToggle => f == FocusZone::TopBar(3),
             Hit::DetailPlay => f == FocusZone::Details(0),
@@ -1439,14 +1435,11 @@ impl Home {
         match self.focus {
             FocusZone::TopBar(idx) => {
                 // Visual left-to-right order:
-                // Brand/StartMenu(5), Search(0), ViewCycle(1), [HeroView(4)], Settings(2), [Fullscreen(3)]
-                let mut order = Vec::with_capacity(6);
+                // Brand/StartMenu(5), Search(0), ViewCycle(1), Settings(2), [Fullscreen(3)]
+                let mut order = Vec::with_capacity(5);
                 order.push(5usize);
                 order.push(0);
                 order.push(1);
-                if !mobile && nav.hero_view_btn {
-                    order.push(4);
-                }
                 order.push(2);
                 if !mobile {
                     order.push(3);
@@ -1478,14 +1471,6 @@ impl Home {
                             self.open_search(true);
                         }
                         1 => self.cycle_layout(),
-                        4 => {
-                            let next = if self.layout == Layout::Compact {
-                                Layout::Showcase
-                            } else {
-                                Layout::Compact
-                            };
-                            self.set_layout(next);
-                        }
                         2 => {
                             self.focus = FocusZone::Games;
                             self.wants_settings = true;
@@ -6368,11 +6353,6 @@ impl View for Home {
                 self.select(0);
             }
             Hit::ViewCycle => self.cycle_layout(),
-            Hit::HeroViewToggle => {
-                let next =
-                    if self.layout == Layout::Compact { Layout::Showcase } else { Layout::Compact };
-                self.set_layout(next);
-            }
             Hit::SetLayout(layout) => self.set_layout(layout),
             Hit::StartMenu => {
                 self.start_menu = Some(0);
