@@ -1143,40 +1143,44 @@ fn draw_folio_cover_card(
         canvas.outline(art_r, 7.0 * u, 2.0 * u, c.accent.alpha(180));
     }
 
-    // Quiet serif title + mono system/year caption below cover (clipped cleanly inside shelf).
+    // Quiet serif title + mono system/year caption below cover (clipped strictly inside clip rect).
     let clip = canvas.clip_rect();
-    let ty = art_r.y + art_r.h + 15.5 * u;
-    if ty - 12.0 * u >= clip.y && ty + 4.0 * u <= clip.y + clip.h {
-        let tfit = home.text.fit(&disp, 13.0 * u, Face::SerifBold, (rect.w - 4.0 * u).max(24.0));
-        home.text.draw(
-            canvas,
-            (rect.x + 2.0 * u, ty),
-            &tfit,
-            13.0 * u,
-            Face::SerifBold,
-            if active { c.text } else { c.text.alpha(225) },
-        );
-    }
-    let sy = art_r.y + art_r.h + 31.0 * u;
-    if sy - 10.0 * u >= clip.y && sy + 3.0 * u <= clip.y + clip.h {
-        let yr_s = year.map(|v| v.to_string()).unwrap_or_default();
-        let yw = if yr_s.is_empty() { 0.0 } else { home.text.width(&yr_s, 10.0 * u, Face::Mono) };
-        let sys_fit = home.text.fit(
-            sys.label,
-            10.5 * u,
-            Face::Regular,
-            (rect.w - yw - 10.0 * u).max(20.0),
-        );
-        home.text.draw(canvas, (rect.x + 2.0 * u, sy), &sys_fit, 10.5 * u, Face::Regular, c.dim);
-        if !yr_s.is_empty() && rect.w - yw > 48.0 * u {
+    let cap_x = rect.x + 2.0 * u;
+    let vis_cap_w = ((clip.x + clip.w) - cap_x - 2.0 * u).min(rect.w - 4.0 * u);
+    if cap_x >= clip.x - 1.0 && vis_cap_w >= 24.0 * u {
+        let ty = art_r.y + art_r.h + 15.5 * u;
+        if ty - 12.0 * u >= clip.y && ty + 4.0 * u <= clip.y + clip.h {
+            let tfit = home.text.fit(&disp, 13.0 * u, Face::SerifBold, vis_cap_w);
             home.text.draw(
                 canvas,
-                (rect.x + rect.w - yw - 2.0 * u, sy),
-                &yr_s,
-                10.0 * u,
-                Face::Mono,
-                c.dim,
+                (cap_x, ty),
+                &tfit,
+                13.0 * u,
+                Face::SerifBold,
+                if active { c.text } else { c.text.alpha(225) },
             );
+        }
+        let sy = art_r.y + art_r.h + 31.0 * u;
+        if sy - 10.0 * u >= clip.y && sy + 3.0 * u <= clip.y + clip.h {
+            let yr_s = year.map(|v| v.to_string()).unwrap_or_default();
+            let yw =
+                if yr_s.is_empty() { 0.0 } else { home.text.width(&yr_s, 10.0 * u, Face::Mono) };
+            let show_yr = !yr_s.is_empty()
+                && vis_cap_w - yw > 44.0 * u
+                && rect.x + rect.w - 2.0 * u <= clip.x + clip.w;
+            let sys_room = if show_yr { (vis_cap_w - yw - 8.0 * u).max(16.0 * u) } else { vis_cap_w };
+            let sys_fit = home.text.fit(sys.label, 10.5 * u, Face::Regular, sys_room);
+            home.text.draw(canvas, (cap_x, sy), &sys_fit, 10.5 * u, Face::Regular, c.dim);
+            if show_yr {
+                home.text.draw(
+                    canvas,
+                    (rect.x + rect.w - yw - 2.0 * u, sy),
+                    &yr_s,
+                    10.0 * u,
+                    Face::Mono,
+                    c.dim,
+                );
+            }
         }
     }
 

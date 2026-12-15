@@ -1472,4 +1472,257 @@ mod tests {
             ml["ok"]["lints"]
         );
     }
+
+    #[test]
+    fn folio_desktop_mobile_and_all_inputs() {
+        let (_tmp, mut front) = make_front();
+        front.settings.theme.style = UiStyle::Folio;
+        front.settings.theme.mode = None;
+        front.home.set_theme_spec(front.settings.theme.clone());
+        front.home.set_layout(crate::home::Layout::Showcase);
+
+        let mut host = AgentHost::new(&mut front);
+        let presets = [
+            "desktop-1080p",
+            "desktop-720p",
+            "handheld-800p",
+            "mobile-portrait",
+            "mobile-landscape",
+        ];
+
+        // 1. All 4 FOLIO views (Gallery, Hero Showcase, Index & Dossier, Table) x all 5 presets
+        //    in BOTH Dark (Gallery Charcoal Ink) and Light (Warm Archival Paper) = 0 lints.
+        let view_labels = [
+            ("showcase", "Hero Showcase"),
+            ("tiles", "Box Art Grid"),
+            ("list", "List & Details"),
+            ("compact", "Compact Table"),
+        ];
+        for (dark_flag, expected_mode) in [(true, "dark"), (false, "light")] {
+            for (expected_layout, tab_label) in view_labels {
+                let _ = host.handle(&json!({ "cmd": "resize", "preset": "desktop-1080p" }));
+                let _ = host.handle(&json!({ "cmd": "resize", "dark_mode": dark_flag }));
+                let snap = host.handle(&json!({ "cmd": "snapshot" }));
+                let tab_ref = snap["ok"]["elements"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|e| e["label"] == tab_label)
+                    .and_then(|e| e["id"].as_str())
+                    .unwrap_or_else(|| panic!("missing FOLIO view tab {tab_label}"))
+                    .to_owned();
+                let _ = host.handle(&json!({ "cmd": "click_ref", "ref": tab_ref }));
+
+                for preset in presets {
+                    let _ = host.handle(&json!({ "cmd": "resize", "preset": preset }));
+                    let _ = host.handle(&json!({ "cmd": "resize", "dark_mode": dark_flag }));
+                    let s = host.handle(&json!({ "cmd": "snapshot" }));
+                    assert_eq!(s["ok"]["state"]["layout"], expected_layout);
+                    assert_eq!(s["ok"]["state"]["extra"]["theme_mode"], expected_mode);
+                    assert_eq!(
+                        s["ok"]["lints"].as_array().unwrap().len(),
+                        0,
+                        "unexpected FOLIO {expected_layout} ({expected_mode}) lints on {preset}: {:?}",
+                        s["ok"]["lints"]
+                    );
+                }
+            }
+        }
+
+        // Return to Gallery + Spotlight in 1080p dark mode.
+        let _ = host.handle(&json!({ "cmd": "resize", "preset": "desktop-1080p" }));
+        let _ = host.handle(&json!({ "cmd": "resize", "dark_mode": true }));
+        let snap = host.handle(&json!({ "cmd": "snapshot" }));
+        let gal_ref = snap["ok"]["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["label"] == "Hero Showcase")
+            .and_then(|e| e["id"].as_str())
+            .expect("Gallery view tab")
+            .to_owned();
+        let _ = host.handle(&json!({ "cmd": "click_ref", "ref": gal_ref }));
+
+        // 2. Idle REG-Vault quota rule: hidden whenever no scrape is active.
+        let snap_txt = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+        let has_quota = snap_txt["ok"]["texts"].as_array().is_some_and(|arr| {
+            arr.iter().any(|t| {
+                t["text"].as_str().is_some_and(|s| {
+                    let lo = s.to_ascii_lowercase();
+                    lo.contains("reg-vault") || lo.contains("quota") || lo.contains("/day")
+                })
+            })
+        });
+        assert!(!has_quota, "FOLIO must hide REG-Vault quota when idle");
+
+        // 3. Gamepad 4-way nav: audit_nav (0 mouse_only, 0 reversed), Atelier Rail collapse/expand,
+        //    Atelier Rail <-> TopBar <-> Details <-> Games, L1/R1, Select, Start, North, West.
+        let nav = host.handle(&json!({ "cmd": "audit_nav", "probe_directions": true }));
+        assert_eq!(nav["ok"]["counts"]["mouse_only"], 0);
+        let reversed = nav["ok"]["direction_probes"]
+            .as_array()
+            .map_or(0, |a| a.iter().filter(|p| p["direction_match"] == "reversed").count());
+        assert_eq!(reversed, 0, "FOLIO gamepad nav must have no reversed jumps");
+
+        // Games -> Left -> Atelier Rail -> Up -> Collapse Rail -> South -> Expand Rail -> Right -> TopBar -> Down -> Details -> Down -> Games.
+        let r_left = host.handle(&json!({ "cmd": "pad_press", "button": "left" }));
+        assert_eq!(r_left["ok"]["focus_delta"]["direction_match"], "aligned");
+        let r_up = host.handle(&json!({ "cmd": "pad_press", "button": "up" }));
+        assert_eq!(r_up["ok"]["focus_delta"]["after_label"], "Collapse Rail");
+        let _ = host.handle(&json!({ "cmd": "pad_press", "button": "south" }));
+        let collapsed = host.handle(&json!({ "cmd": "snapshot" }));
+        assert_eq!(collapsed["ok"]["lints"].as_array().unwrap().len(), 0);
+        assert!(
+            collapsed["ok"]["elements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["label"] == "Expand Rail")
+        );
+        let _ = host.handle(&json!({ "cmd": "pad_press", "button": "south" }));
+        let r_right = host.handle(&json!({ "cmd": "pad_press", "button": "right" }));
+        assert_eq!(r_right["ok"]["focus_delta"]["direction_match"], "aligned");
+        let r_dn1 = host.handle(&json!({ "cmd": "pad_press", "button": "down" }));
+        assert_eq!(r_dn1["ok"]["focus_delta"]["after_label"], "Play");
+        let r_det_r = host.handle(&json!({ "cmd": "pad_press", "button": "right" }));
+        assert_eq!(r_det_r["ok"]["focus_delta"]["after_label"], "Favorite");
+        let _ = host.handle(&json!({ "cmd": "pad_press", "button": "down" }));
+        assert_eq!(
+            host.handle(&json!({ "cmd": "snapshot" }))["ok"]["state"]["focus_zone"],
+            "games"
+        );
+
+        // L1/R1 switch tabs, Select opens game_info, Start opens start_menu, North opens Search + OSK.
+        let tab0 = host.handle(&json!({ "cmd": "snapshot" }))["ok"]["state"]["extra"]["active_tab"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let _ = host.handle(&json!({ "cmd": "pad_press", "button": "r1" }));
+        let tab1 = host.handle(&json!({ "cmd": "snapshot" }))["ok"]["state"]["extra"]["active_tab"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_ne!(tab0, tab1);
+        let _ = host.handle(&json!({ "cmd": "pad_press", "button": "l1" }));
+
+        let r_sel = host.handle(&json!({ "cmd": "pad_press", "button": "select" }));
+        assert!(
+            r_sel["ok"]["screen_stack"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s.as_str() == Some("game_info"))
+        );
+        let _ = host.handle(&json!({ "cmd": "pad_press", "button": "east" }));
+
+        let r_start = host.handle(&json!({ "cmd": "pad_press", "button": "start" }));
+        assert!(
+            r_start["ok"]["screen_stack"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s.as_str() == Some("start_menu"))
+        );
+        let _ = host.handle(&json!({ "cmd": "pad_press", "button": "east" }));
+
+        let r_osk = host.handle(&json!({ "cmd": "pad_press", "button": "north" }));
+        assert_eq!(r_osk["ok"]["osk_open"], true);
+        let _ = host.handle(&json!({ "cmd": "pad_press", "button": "north" }));
+
+        // 4. Keyboard input: '/' -> type_text -> 0 search lints -> Escape closes cleanly.
+        let r_k = host.handle(&json!({ "cmd": "key_press", "key": "/" }));
+        assert_eq!(r_k["ok"]["typing"], true);
+        let _ = host.handle(&json!({ "cmd": "type_text", "text": "Zelda" }));
+        let sq = host.handle(&json!({ "cmd": "snapshot" }));
+        assert_eq!(sq["ok"]["state"]["extra"]["visible_games"], 1);
+        assert_eq!(sq["ok"]["lints"].as_array().unwrap().len(), 0);
+        let _ = host.handle(&json!({ "cmd": "key_press", "key": "Escape" }));
+        let sq_done = host.handle(&json!({ "cmd": "snapshot" }));
+        assert_eq!(sq_done["ok"]["state"]["extra"]["search_query"], "");
+
+        // 5. Mouse input: right_click -> context_menu, scroll, and click Settings (Dark + Light, 0 lints).
+        let card = sq_done["ok"]["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["group"] == "game")
+            .expect("FOLIO game card");
+        let rect = card["rect"].as_array().unwrap();
+        let cx = rect[0].as_f64().unwrap() + rect[2].as_f64().unwrap() * 0.5;
+        let cy = rect[1].as_f64().unwrap() + rect[3].as_f64().unwrap() * 0.5;
+        let rc = host.handle(&json!({ "cmd": "right_click", "x": cx, "y": cy }));
+        assert!(
+            rc["ok"]["screen_stack"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s.as_str() == Some("context_menu"))
+        );
+        let _ = host.handle(&json!({ "cmd": "key_press", "key": "Escape" }));
+        let _ = host.handle(&json!({ "cmd": "scroll", "x": cx, "y": cy, "by": 80.0 }));
+
+        let set_ref = sq_done["ok"]["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["label"] == "Settings")
+            .and_then(|e| e["id"].as_str())
+            .expect("FOLIO Settings button")
+            .to_owned();
+        let _ = host.handle(&json!({ "cmd": "click_ref", "ref": set_ref }));
+        for dark_flag in [true, false] {
+            for preset in presets {
+                let _ = host.handle(&json!({ "cmd": "resize", "preset": preset }));
+                let _ = host.handle(&json!({ "cmd": "resize", "dark_mode": dark_flag }));
+                let s = host.handle(&json!({ "cmd": "snapshot" }));
+                assert_eq!(
+                    s["ok"]["lints"].as_array().unwrap().len(),
+                    0,
+                    "unexpected FOLIO Settings lints on {preset} dark={dark_flag}: {:?}",
+                    s["ok"]["lints"]
+                );
+            }
+        }
+        let _ = host.handle(&json!({ "cmd": "resize", "preset": "desktop-1080p" }));
+        let _ = host.handle(&json!({ "cmd": "pad_press", "button": "east" }));
+
+        // 6. Touch input on mobile-portrait & mobile-landscape: swipe + Systems sheet tap_ref.
+        let _ = host.handle(&json!({ "cmd": "resize", "preset": "mobile-portrait" }));
+        let _ = host.handle(&json!({ "cmd": "resize", "dark_mode": false }));
+        let sw_v = host.handle(&json!({
+            "cmd": "swipe",
+            "from": [195.0, 560.0],
+            "to": [195.0, 260.0],
+            "steps": 6
+        }));
+        assert_eq!(sw_v["ok"]["swipe_gesture"], "vertical");
+        let mob = host.handle(&json!({ "cmd": "snapshot" }));
+        assert_eq!(mob["ok"]["lints"].as_array().unwrap().len(), 0);
+        let sys_ref = mob["ok"]["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["label"] == "Systems")
+            .and_then(|e| e["id"].as_str())
+            .expect("FOLIO mobile Systems button")
+            .to_owned();
+        let tap = host.handle(&json!({ "cmd": "tap_ref", "ref": sys_ref }));
+        assert!(
+            tap["ok"]["screen_stack"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s.as_str() == Some("systems_sheet"))
+        );
+        let _ = host.handle(&json!({ "cmd": "pad_press", "button": "east" }));
+        let _ = host.handle(&json!({ "cmd": "resize", "preset": "mobile-landscape" }));
+        let _ = host.handle(&json!({ "cmd": "resize", "dark_mode": false }));
+        let ml = host.handle(&json!({ "cmd": "snapshot" }));
+        assert_eq!(
+            ml["ok"]["lints"].as_array().unwrap().len(),
+            0,
+            "unexpected FOLIO mobile-landscape light lints: {:?}",
+            ml["ok"]["lints"]
+        );
+    }
 }
