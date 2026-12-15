@@ -252,7 +252,7 @@ pub(crate) const FORGE_HINTS: [(&str, &str); 6] = [
     ("X", "VERSIONS"),
     ("Y", "COMMANDS"),
     ("START", "QUICK MENU"),
-    ("SEL", "VIEW"),
+    ("SEL", "DETAILS"),
     ("LB/RB", "SYSTEM"),
 ];
 
@@ -954,8 +954,13 @@ impl Home {
                 self.change_tab(next);
                 return Some(Flow::Stay);
             }
-            Button::Select if !self.is_mobile_mode() || self.focus == FocusZone::Games => {
-                self.forge_cycle_layout();
+            Button::Select => {
+                self.focus = FocusZone::Games;
+                if self.chosen_group().is_some() {
+                    self.info_overlay = Some(0);
+                    self.detail_scroll = 0.0;
+                    self.detail_max_scroll = 0.0;
+                }
                 return Some(Flow::Stay);
             }
             Button::North => {
@@ -5753,7 +5758,13 @@ impl View for Home {
                     self.start_menu = Some(0);
                     self.anim.on_overlay_open(self.gpu_accelerated);
                 }
-                4 => self.forge_cycle_layout(),
+                4 => {
+                    if self.chosen_group().is_some() {
+                        self.info_overlay = Some(0);
+                        self.detail_scroll = 0.0;
+                        self.detail_max_scroll = 0.0;
+                    }
+                }
                 _ => {
                     let len = self.tabs().len().max(1);
                     self.change_tab((self.tab + 1) % len);

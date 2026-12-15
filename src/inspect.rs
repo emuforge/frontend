@@ -1099,14 +1099,43 @@ mod tests {
             );
         }
 
-        // 2. Gamepad 4-way navigation: Games -> Details (Play -> Versions) -> East -> L1/R1 tabs.
+        // 2. Gamepad 4-way navigation: Games -> Details (Play -> Versions) -> East; Select opens game_info.
         let _ = host.handle(&json!({ "cmd": "resize", "preset": "desktop-1080p" }));
         let nav = host.handle(&json!({ "cmd": "audit_nav", "probe_directions": true }));
         assert_eq!(nav["ok"]["counts"]["mouse_only"], 0);
+        // REG-VAULT quota pill must be hidden when idle (no active scrape).
+        let snap_txt = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+        let has_quota = snap_txt["ok"]["texts"]
+            .as_array()
+            .is_some_and(|arr| arr.iter().any(|t| t["text"] == "REG-VAULT"));
+        assert!(!has_quota, "REG-VAULT quota pill should be hidden when idle");
+
         let r = host.handle(&json!({ "cmd": "pad_press", "button": "right" }));
         assert_eq!(r["ok"]["focus_delta"]["after_label"], "Play");
         let r = host.handle(&json!({ "cmd": "pad_press", "button": "right" }));
         assert_eq!(r["ok"]["focus_delta"]["after_label"], "Versions");
+        let _ = host.handle(&json!({ "cmd": "pad_press", "button": "east" }));
+
+        // Select opens the standard title details/options overlay (not view cycling).
+        let r_sel = host.handle(&json!({ "cmd": "pad_press", "button": "select" }));
+        assert!(
+            r_sel["ok"]["screen_stack"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s.as_str() == Some("game_info")),
+            "Select should open game_info overlay: {:?}",
+            r_sel["ok"]["screen_stack"]
+        );
+        let _ = host.handle(&json!({ "cmd": "pad_press", "button": "east" }));
+
+        // Gamepad view switching remains reachable via TopBar view switcher (Up -> Up -> Right -> South).
+        let _ = host.handle(&json!({ "cmd": "pad_press", "button": "up" }));
+        let _ = host.handle(&json!({ "cmd": "pad_press", "button": "up" }));
+        let _ = host.handle(&json!({ "cmd": "pad_press", "button": "right" }));
+        let _ = host.handle(&json!({ "cmd": "pad_press", "button": "south" }));
+        let after_view = host.handle(&json!({ "cmd": "snapshot" }));
+        assert_eq!(after_view["ok"]["state"]["layout"], "showcase");
         let _ = host.handle(&json!({ "cmd": "pad_press", "button": "east" }));
 
         // 3. Keyboard search + filter + Command Palette + OSK.
@@ -1161,5 +1190,29 @@ mod tests {
         let _ = host.handle(&json!({ "cmd": "resize", "preset": "mobile-landscape" }));
         let ml = host.handle(&json!({ "cmd": "snapshot" }));
         assert_eq!(ml["ok"]["lints"].as_array().unwrap().len(), 0);
+
+        // 6. Mobile Wall view in both portrait and landscape (compact multi-column grid, 0 lints).
+        let wall_id = ml["ok"]["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["label"] == "Box Art Grid")
+            .and_then(|e| e["id"].as_str())
+            .expect("Box Art Grid button")
+            .to_owned();
+        let _ = host.handle(&json!({ "cmd": "tap_ref", "ref": wall_id }));
+        let wall_m = host.handle(&json!({
+            "cmd": "audit_matrix",
+            "presets": ["mobile-portrait", "mobile-landscape"]
+        }));
+        for row in wall_m["ok"]["matrix"].as_array().unwrap() {
+            assert_eq!(
+                row["lints"].as_array().unwrap().len(),
+                0,
+                "unexpected mobile Wall lints on {}: {:?}",
+                row["preset"],
+                row["lints"]
+            );
+        }
     }
 }

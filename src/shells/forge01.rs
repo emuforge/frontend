@@ -703,9 +703,12 @@ fn pcb_card(
     let region = if d.region == "-" { "ROM" } else { d.region.as_str() };
     let rw = text.width(region, hs, Face::MonoBold);
     let head_raw = if inner.w < 110.0 * u { code.to_owned() } else { format!("{code} // PCB-ROM") };
-    let head_fit = text.fit(&head_raw, hs, Face::MonoBold, (inner.w - rw - 4.0 * u).max(14.0 * u));
+    let show_region =
+        inner.w >= 92.0 * u && text.width(&head_raw, hs, Face::MonoBold) + rw + 6.0 * u <= inner.w;
+    let head_room = if show_region { (inner.w - rw - 6.0 * u).max(14.0 * u) } else { inner.w };
+    let head_fit = text.fit(&head_raw, hs, Face::MonoBold, head_room);
     text.draw(canvas, (inner.x, head_y), &head_fit, hs, Face::MonoBold, p.accent2);
-    if rw + 4.0 * u < inner.w {
+    if show_region {
         text.draw(canvas, (inner.x + inner.w - rw, head_y), region, hs, Face::MonoBold, p.accent2);
     }
     canvas.fill(Rect::new(inner.x, head_y + 5.0 * u, inner.w, 1.0), p.accent2.alpha(110));
@@ -923,14 +926,16 @@ fn draw_header(home: &mut Home, canvas: &mut Canvas<'_>, bar: Rect, p: &Pal, u: 
     home.hits.push((menu, Hit::StartMenu));
     right = menu.x - 8.0 * u;
 
-    // Decide what fits: full view switch + quota, or icon-only switch, or no quota.
+    // REG-Vault quota pill is only shown while an active metadata scrape/scan is running.
+    let scraping =
+        home.meta.as_ref().and_then(crate::meta::Meta::progress).is_some_and(|g| g.active);
     let space = right - brand_right;
     let seg_full = 64.0 * u;
     let seg_icon = 30.0 * u;
     let quota_w = 190.0 * u;
     let min_cmd = 180.0 * u;
     let (seg_w, show_text, show_quota) =
-        if space >= seg_full * 4.0 + 6.0 * u + quota_w + min_cmd + 24.0 * u {
+        if scraping && space >= seg_full * 4.0 + 6.0 * u + quota_w + min_cmd + 24.0 * u {
             (seg_full, true, true)
         } else if space >= seg_full * 4.0 + 6.0 * u + min_cmd + 16.0 * u {
             (seg_full, true, false)
@@ -978,10 +983,12 @@ fn draw_header(home: &mut Home, canvas: &mut Canvas<'_>, bar: Rect, p: &Pal, u: 
         right = q.x - 12.0 * u;
     }
 
-    // Command and search trigger fills the middle.
-    let cmd_w = (right - brand_right).clamp(0.0, 440.0 * u);
+    // Command and search trigger fills the middle cleanly, rebalanced when quota is hidden.
+    let avail = (right - brand_right - 12.0 * u).max(0.0);
+    let cmd_w = avail.min(540.0 * u);
     if cmd_w >= 120.0 * u {
-        let cmd = Rect::new(brand_right, by - 1.0 * u, cmd_w, bh + 2.0 * u);
+        let cmd_x = brand_right + ((avail - cmd_w) * 0.5).max(0.0);
+        let cmd = Rect::new(cmd_x, by - 1.0 * u, cmd_w, bh + 2.0 * u);
         draw_cmd_trigger(home, canvas, cmd, p, u);
     }
 }
@@ -1940,19 +1947,20 @@ fn draw_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, p: &Pal, u: f32
 
 fn draw_hero(home: &mut Home, canvas: &mut Canvas<'_>, work: Rect, p: &Pal, u: f32, phone: bool) {
     let fh = draw_filter_strip(home, canvas, work, p, u, phone);
-    let shelf_h = if phone { 110.0 * u } else { 126.0 * u };
     let body = Rect::new(work.x, work.y + fh, work.w, work.h - fh);
+    let shelf_h = (if phone { 132.0 * u } else { 156.0 * u }).min(body.h * 0.44);
     home.forge_nav.shelf = true;
     if home.visible().is_empty() {
         draw_no_match(home, canvas, body, p, u);
         return;
     }
     let m = if phone { 8.0 * u } else { 14.0 * u };
+    let vpad = if phone { 6.0 * u } else { 10.0 * u };
     let stage = Rect::new(
         body.x + m,
-        body.y + if phone { 8.0 } else { 10.0 } * u,
+        body.y + vpad,
         body.w - 2.0 * m,
-        (body.h - shelf_h - if phone { 16.0 } else { 18.0 } * u).max(150.0 * u),
+        (body.h - shelf_h - vpad * 2.0).max(80.0 * u),
     );
     if let Some(&group_at) = home.visible().get(home.chosen) {
         draw_hero_stage(home, canvas, stage, group_at, p, u, phone);
@@ -2164,14 +2172,21 @@ fn draw_hero_stage(
         led_meter(canvas, &mut home.text, cx, cy, d.stage, true, p, u);
     }
     y = cy - 22.0 * u;
-    // Title block: logo, box art fallback, or typographic title.
-    if let (Some(_), Some(lg)) = (&hero, &logo) {
-        let lh = if phone { 52.0 * u } else { 82.0 * u };
+    // Title block: logo over Hero, box art fallback when no Hero, or typographic title.
+    let title_top = inner.y + 32.0 * u;
+    let avail_h = (y - title_top).max(0.0);
+    if let (Some(_), Some(lg)) = (&hero, &logo)
+        && avail_h >= 24.0 * u
+    {
+        let lh = (if phone { 52.0 * u } else { 82.0 * u }).min(avail_h);
         let lw = (lh * lg.shape()).min(left.w.min(440.0 * u));
         let lh = lw / lg.shape().max(0.1);
         canvas.image(Rect::new(left.x, y - lh, lw, lh), lg, 1.0);
-    } else if let Some(bx) = &box_art {
-        let bh = if phone { 74.0 * u } else { 110.0 * u };
+    } else if hero.is_none()
+        && let Some(bx) = &box_art
+        && avail_h >= 64.0 * u
+    {
+        let bh = (if phone { 74.0 * u } else { 110.0 * u }).min(avail_h);
         let bw = bh * 0.87;
         let br = Rect::new(left.x, y - bh, bw, bh);
         canvas.fill(Rect::new(br.x + 3.0 * u, br.y + 6.0 * u, br.w, br.h), Rgba(0, 0, 0, 120));
@@ -2196,20 +2211,26 @@ fn draw_hero_stage(
             Face::Mono,
             p.dim,
         );
-    } else {
-        let ts = if phone { 20.0 * u } else { 26.0 * u };
-        let sub = home.text.fit(
-            &format!("{} \u{b7} {}", d.subline(), bus_spec(d.sys().folder)),
-            10.5 * u,
-            Face::Mono,
-            left.w,
-        );
-        home.text.draw(canvas, (left.x, y), &sub, 10.5 * u, Face::Mono, p.dim);
-        let lines = home.text.wrap(&d.title.to_uppercase(), ts, Face::Bold, left.w, 2);
-        let mut ty = y - 18.0 * u;
-        for l in lines.iter().rev() {
-            home.text.draw(canvas, (left.x, ty), l, ts, Face::Bold, p.ink);
-            ty -= ts * 1.12;
+    } else if avail_h >= 16.0 * u {
+        let ts = (if phone { 18.0 * u } else { 26.0 * u }).min(avail_h * 0.72).max(14.0 * u);
+        if avail_h >= ts + 16.0 * u {
+            let sub = home.text.fit(
+                &format!("{} \u{b7} {}", d.subline(), bus_spec(d.sys().folder)),
+                10.5 * u,
+                Face::Mono,
+                left.w,
+            );
+            home.text.draw(canvas, (left.x, y), &sub, 10.5 * u, Face::Mono, p.dim);
+            let max_lines = if avail_h >= ts * 2.3 + 18.0 * u { 2 } else { 1 };
+            let lines = home.text.wrap(&d.title.to_uppercase(), ts, Face::Bold, left.w, max_lines);
+            let mut ty = y - 16.0 * u;
+            for l in lines.iter().rev() {
+                home.text.draw(canvas, (left.x, ty), l, ts, Face::Bold, p.ink);
+                ty -= ts * 1.12;
+            }
+        } else {
+            let t = home.text.fit(&d.title.to_uppercase(), ts, Face::Bold, left.w);
+            home.text.draw(canvas, (left.x, y), &t, ts, Face::Bold, p.ink);
         }
     }
 
@@ -2347,7 +2368,7 @@ fn draw_hero_shelf(
         shelf.w - 2.0 * pad,
         shelf.h - if phone { 12.0 } else { 16.0 } * u,
     );
-    let tile_w = if phone { 132.0 * u } else { 158.0 * u };
+    let tile_w = if phone { 108.0 * u } else { 126.0 * u };
     let gap = 9.0 * u;
     let shown = home.visible();
     let cols = (((strip.w + gap) / (tile_w + gap)).floor() as usize).max(1);
@@ -2369,46 +2390,65 @@ fn draw_hero_shelf(
             stroke(canvas, Rect::new(r.x - 1.0, r.y - 1.0, r.w + 2.0, r.h + 2.0), 1.0, p.accent);
         }
         canvas.fill(Rect::new(r.x, r.y, r.w, 2.0 * u), d.sys_col);
-        let art_h = if phone { 52.0 * u } else { 62.0 * u };
+        let art_h = (strip.h - if phone { 34.0 * u } else { 38.0 * u }).max(24.0 * u);
         let art = Rect::new(r.x + 1.0, r.y + 2.0 * u, r.w - 2.0, art_h);
+        // Bottom shelf shows cover/icon artwork (box_art), distinct from the upper Hero banner.
         let (hero, _, box_art, _) = home.artwork_of(&d.entry);
         canvas.clip(art);
-        if let Some(h) = hero.or(box_art) {
-            canvas.image_cover(art, &h, 1.0);
+        if let Some(cover) = box_art.or(hero) {
+            canvas.image_cover(art, &cover, 1.0);
         } else {
-            draw_schematic(&mut home.text, canvas, art, &d, p, u * 0.45);
+            pcb_card(&mut home.text, canvas, art, &d, p, u * 0.78, true);
         }
         canvas.unclip();
         canvas.clip(strip);
         canvas.fill(Rect::new(art.x, art.y + art.h, art.w, 1.0), p.border);
-        let t = home.text.fit(&d.title, 11.0 * u, Face::Bold, r.w - 14.0 * u);
-        home.text.draw(
-            canvas,
-            (r.x + 7.0 * u, art.y + art.h + 16.0 * u),
-            &t,
-            11.0 * u,
-            Face::Bold,
-            p.ink,
-        );
-        let sy = r.y + r.h - 13.0 * u;
-        let sys_lbl = d.sys().label.to_uppercase();
-        let sf = home.text.fit(&sys_lbl, 9.0 * u, Face::MonoBold, r.w - 70.0 * u);
-        home.text.draw(
-            canvas,
-            (r.x + 7.0 * u, sy + 3.2 * u),
-            &sf,
-            9.0 * u,
-            Face::MonoBold,
-            d.sys_col.lerp(p.ink, if p.light { 0.25 } else { 0.0 }),
-        );
-        let lw = led_w(&home.text, d.stage, false, u);
-        led_meter(canvas, &mut home.text, r.x + r.w - 7.0 * u - lw, sy, d.stage, false, p, u);
+        let vis_right = strip.x + strip.w;
+        let vis_room = (vis_right - (r.x + 7.0 * u) - 4.0 * u).min(r.w - 14.0 * u);
+        if vis_room > 14.0 * u {
+            let t = home.text.fit(&d.title, 11.0 * u, Face::Bold, vis_room);
+            home.text.draw(
+                canvas,
+                (r.x + 7.0 * u, art.y + art.h + 16.0 * u),
+                &t,
+                11.0 * u,
+                Face::Bold,
+                p.ink,
+            );
+            let sy = r.y + r.h - 13.0 * u;
+            let sys_lbl = d.sys().label.to_uppercase();
+            let lw = led_w(&home.text, d.stage, false, u);
+            let show_led = r.x + r.w - 7.0 * u <= vis_right + 1.0;
+            let sys_room =
+                if show_led { (r.w - 18.0 * u - lw).min(vis_room).max(12.0 * u) } else { vis_room };
+            let sf = home.text.fit(&sys_lbl, 9.0 * u, Face::MonoBold, sys_room);
+            home.text.draw(
+                canvas,
+                (r.x + 7.0 * u, sy + 3.2 * u),
+                &sf,
+                9.0 * u,
+                Face::MonoBold,
+                d.sys_col.lerp(p.ink, if p.light { 0.25 } else { 0.0 }),
+            );
+            if show_led {
+                led_meter(
+                    canvas,
+                    &mut home.text,
+                    r.x + r.w - 7.0 * u - lw,
+                    sy,
+                    d.stage,
+                    false,
+                    p,
+                    u,
+                );
+            }
+        }
         if selected && home.focus == FocusZone::Games && home.search.keys.is_none() {
             focus_ring(canvas, r, p.accent, u);
         }
         let x0 = r.x.max(strip.x);
         let x1 = (r.x + r.w).min(strip.x + strip.w);
-        if x1 > x0 {
+        if x1 - x0 >= if phone { 36.0 * u } else { 1.0 } {
             home.hits.push((Rect::new(x0, r.y, x1 - x0, r.h), Hit::Game(at)));
         }
     }
@@ -2428,14 +2468,18 @@ fn draw_wall(home: &mut Home, canvas: &mut Canvas<'_>, work: Rect, p: &Pal, u: f
         draw_no_match(home, canvas, area, p, u);
         return;
     }
-    let pad = if phone { 8.0 * u } else { 12.0 * u };
-    let gap = if phone { 8.0 * u } else { 12.0 * u };
+    let pad = if phone { 6.0 * u } else { 12.0 * u };
+    let gap = if phone { 6.0 * u } else { 12.0 * u };
     let grid = Rect::new(area.x + pad, area.y + pad, area.w - 2.0 * pad, area.h - 2.0 * pad);
-    let cols =
-        if phone { 2 } else { (((grid.w + gap) / (172.0 * u + gap)).floor() as usize).max(1) };
+    let cols = if phone {
+        (((grid.w + gap) / (112.0 * u + gap)).floor() as usize).clamp(3, 6)
+    } else {
+        (((grid.w + gap) / (172.0 * u + gap)).floor() as usize).max(1)
+    };
     let cw = (grid.w - gap * (cols - 1) as f32) / cols as f32;
-    let art_h = cw * 1.1;
-    let ch = art_h + 50.0 * u;
+    let art_h = if phone { (cw * 0.94).min(132.0 * u) } else { cw * 1.1 };
+    let foot_h = if phone { 38.0 * u } else { 50.0 * u };
+    let ch = art_h + foot_h;
     let step = ch + gap;
     let rows = (((grid.h + gap) / step).floor() as usize).max(1);
     home.seen = (rows, cols);
@@ -2462,55 +2506,91 @@ fn draw_wall(home: &mut Home, canvas: &mut Canvas<'_>, work: Rect, p: &Pal, u: f
         canvas.fill(Rect::new(r.x, r.y, r.w, 3.0 * u), d.sys_col);
         let art = Rect::new(r.x + 1.0, r.y + 3.0 * u, r.w - 2.0, art_h - 3.0 * u);
         let has_pic = home.facts_of(&d.entry).1.is_some();
-        cover_art(home, canvas, art, &d, p, u, false);
+        cover_art(home, canvas, art, &d, p, if phone { u * 0.82 } else { u }, phone && !has_pic);
+        // `pcb_card` resets the single clip slot via `unclip()`, so restore `grid` clipping.
+        canvas.clip(grid);
         canvas.fill(Rect::new(art.x, art.y + art.h, art.w, 1.0), p.border);
         if has_pic {
             let pill_txt = format!("{} \u{b7} {}", d.sys().label.to_uppercase(), d.region);
-            let pf = home.text.fit(&pill_txt, 9.0 * u, Face::MonoBold, art.w - 50.0 * u);
+            let pf =
+                home.text.fit(&pill_txt, 9.0 * u, Face::MonoBold, (art.w - 32.0 * u).max(16.0 * u));
             let pw = home.text.width(&pf, 9.0 * u, Face::MonoBold) + 10.0 * u;
             let pr = Rect::new(art.x + 6.0 * u, art.y + 6.0 * u, pw, 16.0 * u);
-            boxed(canvas, pr, Rgba(10, 12, 16, 220), Rgba(255, 255, 255, 46));
-            home.text.draw(
-                canvas,
-                (pr.x + 5.0 * u, mid(pr, 9.0 * u)),
-                &pf,
-                9.0 * u,
-                Face::MonoBold,
-                Rgba::hex(0xeef2fa),
-            );
+            if pr.y + pr.h <= grid.y + grid.h {
+                boxed(canvas, pr, Rgba(10, 12, 16, 220), Rgba(255, 255, 255, 46));
+                home.text.draw(
+                    canvas,
+                    (pr.x + 5.0 * u, mid(pr, 9.0 * u)),
+                    &pf,
+                    9.0 * u,
+                    Face::MonoBold,
+                    Rgba::hex(0xeef2fa),
+                );
+            }
         }
         if d.favorite {
             let fr = Rect::new(art.x + art.w - 24.0 * u, art.y + 6.0 * u, 18.0 * u, 16.0 * u);
-            boxed(canvas, fr, Rgba(10, 12, 16, 220), Rgba(255, 255, 255, 46));
-            home.text.draw_centred(
+            if fr.y + fr.h <= grid.y + grid.h {
+                boxed(canvas, fr, Rgba(10, 12, 16, 220), Rgba(255, 255, 255, 46));
+                home.text.draw_centred(
+                    canvas,
+                    (fr.x + fr.w * 0.5, mid(fr, 10.0 * u)),
+                    ui::STAR,
+                    10.0 * u,
+                    Face::Icons,
+                    Rgba::hex(0xff9f1c),
+                );
+            }
+        }
+        let ts = if phone { 11.0 * u } else { 12.5 * u };
+        let title_y = art.y + art.h + if phone { 15.0 * u } else { 19.0 * u };
+        if title_y + 4.0 * u <= grid.y + grid.h {
+            let t =
+                home.text.fit(&d.title, ts, Face::Bold, r.w - if phone { 12.0 } else { 18.0 } * u);
+            home.text.draw(
                 canvas,
-                (fr.x + fr.w * 0.5, mid(fr, 10.0 * u)),
-                ui::STAR,
-                10.0 * u,
-                Face::Icons,
-                Rgba::hex(0xff9f1c),
+                (r.x + if phone { 6.0 } else { 9.0 } * u, title_y),
+                &t,
+                ts,
+                Face::Bold,
+                p.ink,
             );
         }
-        let t = home.text.fit(&d.title, 12.5 * u, Face::Bold, r.w - 18.0 * u);
-        home.text.draw(
-            canvas,
-            (r.x + 9.0 * u, art.y + art.h + 19.0 * u),
-            &t,
-            12.5 * u,
-            Face::Bold,
-            p.ink,
-        );
-        let fy = r.y + r.h - 13.0 * u;
-        let lw = led_w(&home.text, d.stage, false, u);
-        let core = home.text.fit(&d.core, 9.5 * u, Face::Mono, r.w - 26.0 * u - lw);
-        home.text.draw(canvas, (r.x + 9.0 * u, fy + 3.4 * u), &core, 9.5 * u, Face::Mono, p.dim);
-        led_meter(canvas, &mut home.text, r.x + r.w - 9.0 * u - lw, fy, d.stage, false, p, u);
+        let fy = r.y + r.h - if phone { 10.0 * u } else { 13.0 * u };
+        if fy + 6.0 * u <= grid.y + grid.h {
+            let lw = led_w(&home.text, d.stage, false, u);
+            let pad_in = if phone { 6.0 * u } else { 9.0 * u };
+            let core_room = r.w - pad_in * 2.0 - if phone { 4.0 * u } else { 8.0 * u } - lw;
+            if core_room > 16.0 * u {
+                let core = home.text.fit(&d.core, 9.0 * u, Face::Mono, core_room);
+                home.text.draw(
+                    canvas,
+                    (r.x + pad_in, fy + 3.2 * u),
+                    &core,
+                    9.0 * u,
+                    Face::Mono,
+                    p.dim,
+                );
+            }
+            if r.w >= lw + pad_in * 2.0 {
+                led_meter(
+                    canvas,
+                    &mut home.text,
+                    r.x + r.w - pad_in - lw,
+                    fy,
+                    d.stage,
+                    false,
+                    p,
+                    u,
+                );
+            }
+        }
         if selected && home.focus == FocusZone::Games && home.search.keys.is_none() {
             focus_ring(canvas, r, p.accent, u);
         }
         let y0 = r.y.max(grid.y);
         let y1 = (r.y + r.h).min(grid.y + grid.h);
-        if y1 > y0 {
+        if y1 - y0 >= if phone { 36.0 * u } else { 1.0 } {
             home.hits.push((Rect::new(r.x, y0, r.w, y1 - y0), Hit::Game(pos)));
         }
     }
@@ -3287,8 +3367,6 @@ pub fn draw_mobile(home: &mut Home, canvas: &mut Canvas<'_>, fm: FrameMetrics) {
     home.mobile_tab_strip = rail;
     let foot_h = 38.0 * u;
     let foot = Rect::new(0.0, safe.y + safe.h - foot_h, size.0, foot_h);
-    // The bar's surface continues under the gesture pill.
-    canvas.fill(Rect::new(0.0, foot.y, size.0, size.1 - foot.y), p.s1);
     let work = Rect::new(safe.x, rail.y + rail.h, safe.w, (foot.y - rail.y - rail.h).max(80.0 * u));
     canvas.push_region(UiRegionKind::Library, "workspace", "Adaptive Matrix Workspace", work);
     let mut work_area = work;
@@ -3303,6 +3381,8 @@ pub fn draw_mobile(home: &mut Home, canvas: &mut Canvas<'_>, fm: FrameMetrics) {
             _ => draw_mobile_landscape_split(home, canvas, work_area, &p, u),
         }
     }
+    // The bar's surface continues under the gesture pill and masks any bottom-clipped scroll row.
+    canvas.fill(Rect::new(0.0, foot.y, size.0, size.1 - foot.y), p.s1);
     draw_footer(home, canvas, Rect::new(safe.x, foot.y, safe.w, foot_h), &p, u, true);
     if home.search.open || home.search.keys.is_some() {
         draw_palette(home, canvas, safe, &p, u, true);
