@@ -189,6 +189,8 @@ pub struct Canvas<'a> {
     height: i32,
     /// Nothing is drawn outside of it.
     clip: (i32, i32, i32, i32),
+    /// Largest corner radius any rounded primitive may use (see [`Canvas::set_radius_cap`]).
+    radius_cap: f32,
 }
 
 impl<'a> Canvas<'a> {
@@ -196,21 +198,39 @@ impl<'a> Canvas<'a> {
     pub fn new(pixels: &'a mut [u8], (width, height): (u32, u32)) -> Self {
         let (width, height) = (width as i32, height as i32);
         assert!(pixels.len() >= (width * height * 4) as usize);
-        Self { target: Target::Cpu(pixels), width, height, clip: (0, 0, width, height) }
+        Self {
+            target: Target::Cpu(pixels),
+            width,
+            height,
+            clip: (0, 0, width, height),
+            radius_cap: f32::INFINITY,
+        }
     }
 
     /// A GPU display-list canvas recording lightweight 2D draw commands into `frame`.
     pub fn recording(frame: &'a mut UiFrame) -> Self {
         drain_tex_releases(&mut frame.releases);
         let (width, height) = (frame.size.0 as i32, frame.size.1 as i32);
-        Self { target: Target::Gpu(frame), width, height, clip: (0, 0, width, height) }
+        Self {
+            target: Target::Gpu(frame),
+            width,
+            height,
+            clip: (0, 0, width, height),
+            radius_cap: f32::INFINITY,
+        }
     }
 
     /// A zero-rasterization inspection canvas that records painted panels, text runs, and
     /// semantic layout regions into `rec` for headless agent UI inspection.
     pub fn inspecting(rec: &'a mut UiRecorder, (width, height): (u32, u32)) -> Self {
         let (width, height) = (width as i32, height as i32);
-        Self { target: Target::Inspect(rec), width, height, clip: (0, 0, width, height) }
+        Self {
+            target: Target::Inspect(rec),
+            width,
+            height,
+            clip: (0, 0, width, height),
+            radius_cap: f32::INFINITY,
+        }
     }
 
     /// Returns `true` when this canvas is recording commands for the GPU fast path.
@@ -237,6 +257,13 @@ impl<'a> Canvas<'a> {
     pub(crate) fn clip_inspect_rect(&self) -> InspectRect {
         let (x0, y0, x1, y1) = self.clip;
         InspectRect::new(x0 as f32, y0 as f32, (x1 - x0).max(0) as f32, (y1 - y0).max(0) as f32)
+    }
+
+    /// Caps the corner radius of every rounded primitive (`rounded`, `outline`, gradients, glows
+    /// and shadows) drawn from now on, until called again with `None`. Hard-cornered shells such
+    /// as FORGE-01 use it to machine screens whose drawing code asks for soft corners.
+    pub fn set_radius_cap(&mut self, cap: Option<f32>) {
+        self.radius_cap = cap.map_or(f32::INFINITY, |c| c.max(0.0));
     }
 
     /// Its size.
@@ -637,6 +664,7 @@ impl<'a> Canvas<'a> {
     /// Fills a rounded rectangle `rect` with a vertical linear gradient from `top` to `bottom`,
     /// cleanly masked to `radius` with zero square-corner bleed on both GPU and CPU paths.
     pub fn rounded_grad_v(&mut self, rect: Rect, radius: f32, top: Rgba, bottom: Rgba) {
+        let radius = radius.min(self.radius_cap);
         if (top.3 == 0 && bottom.3 == 0) || rect.w <= 0.0 || rect.h <= 0.0 {
             return;
         }
@@ -716,6 +744,7 @@ impl<'a> Canvas<'a> {
     /// Fills a rounded rectangle `rect` with a horizontal linear gradient from `left` to `right`,
     /// cleanly masked to `radius` with zero square-corner bleed on both GPU and CPU paths.
     pub fn rounded_grad_h(&mut self, rect: Rect, radius: f32, left: Rgba, right: Rgba) {
+        let radius = radius.min(self.radius_cap);
         if (left.3 == 0 && right.3 == 0) || rect.w <= 0.0 || rect.h <= 0.0 {
             return;
         }
@@ -835,6 +864,7 @@ impl<'a> Canvas<'a> {
 
     /// Draws a soft multi-layer drop shadow beneath `rect`.
     pub fn shadow(&mut self, rect: Rect, radius: f32, spread: f32, offset_y: f32, color: Rgba) {
+        let radius = radius.min(self.radius_cap);
         if color.3 == 0 || spread <= 0.0 || rect.w <= 0.0 || rect.h <= 0.0 {
             return;
         }
@@ -868,6 +898,7 @@ impl<'a> Canvas<'a> {
     /// filling the card, pill, or row so the interior stays untouched and only the smooth outer
     /// falloff blooms past the rounded edges). No-op on the CPU software fallback.
     pub fn focus_glow(&mut self, rect: Rect, radius: f32, spread: f32, color: Rgba) {
+        let radius = radius.min(self.radius_cap);
         if color.3 == 0 || spread <= 0.0 || rect.w <= 0.0 || rect.h <= 0.0 {
             return;
         }
@@ -885,6 +916,7 @@ impl<'a> Canvas<'a> {
     /// Draws a single crisp focus outline around `rect`. (Pair with [`Self::focus_glow`] drawn
     /// beneath the card/pill fill for a true smooth GPU outer halo without concentric rings.)
     pub fn glow_outline(&mut self, rect: Rect, radius: f32, width: f32, color: Rgba) {
+        let radius = radius.min(self.radius_cap);
         if color.3 == 0 || width <= 0.0 || rect.w <= 0.0 || rect.h <= 0.0 {
             return;
         }
@@ -1079,6 +1111,7 @@ impl<'a> Canvas<'a> {
 
     /// Fills a rectangle with corners rounded by `radius`.
     pub fn rounded(&mut self, rect: Rect, radius: f32, color: Rgba) {
+        let radius = radius.min(self.radius_cap);
         if color.3 == 0 || rect.w <= 0.0 || rect.h <= 0.0 {
             return;
         }
@@ -1193,6 +1226,7 @@ impl<'a> Canvas<'a> {
 
     /// A line around a rectangle with rounded corners, `width` thick, inside it.
     pub fn outline(&mut self, rect: Rect, radius: f32, width: f32, color: Rgba) {
+        let radius = radius.min(self.radius_cap);
         if color.3 == 0 || rect.w <= 0.0 || rect.h <= 0.0 || width <= 0.0 {
             return;
         }

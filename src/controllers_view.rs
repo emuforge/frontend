@@ -1275,8 +1275,8 @@ fn draw_group_column(
             (card.x + 10.0 * u, card.y + 19.0 * u),
             grp.label(),
             12.0 * u,
-            Face::Bold,
-            c.dim,
+            crate::setup_view::section_face(theme),
+            crate::setup_view::section_col(theme, c.dim),
         );
         let mut ry = card.y + 26.0 * u;
         for idx in indices {
@@ -1495,8 +1495,8 @@ fn draw_hotkeys_tab(
         (top_card.x + 14.0 * u, top_card.y + 20.0 * u),
         "GAMEPAD COMBOS & HOTKEY MODIFIER",
         11.5 * u,
-        Face::Bold,
-        c.dim,
+        crate::setup_view::section_face(theme),
+        crate::setup_view::section_col(theme, c.dim),
     );
     let mut ry = top_card.y + 28.0 * u;
     for (i, (label, value, can_capture)) in meta_rows.iter().enumerate() {
@@ -1554,8 +1554,8 @@ fn draw_hotkeys_tab(
         (bot_card.x + 14.0 * u, bot_card.y + 20.0 * u),
         "HOTKEY ACTIONS  (Click Gamepad Chord or Keyboard Key to rebind)",
         11.5 * u,
-        Face::Bold,
-        c.dim,
+        crate::setup_view::section_face(theme),
+        crate::setup_view::section_col(theme, c.dim),
     );
     let rst_w = 124.0 * u;
     let rst_r = Rect::new(

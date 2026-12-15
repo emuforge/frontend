@@ -650,6 +650,30 @@ impl SetupView {
         setup: &Setup,
         settings: &Settings,
     ) {
+        if theme.style == UiStyle::Forge01 {
+            // FORGE-01 machines every corner of the engineering deck to a hard 3px.
+            let fm = crate::mobile::FrameMetrics::compute(
+                canvas.size(),
+                self.display,
+                setup.facts.android || settings.mobile_mode,
+            );
+            let u = if fm.mobile { fm.u } else { theme.unit(canvas.size()) };
+            canvas.set_radius_cap(Some(3.0 * u));
+            self.draw_screen(canvas, text, theme, setup, settings);
+            canvas.set_radius_cap(None);
+        } else {
+            self.draw_screen(canvas, text, theme, setup, settings);
+        }
+    }
+
+    fn draw_screen(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        text: &mut Text,
+        theme: &Theme,
+        setup: &Setup,
+        settings: &Settings,
+    ) {
         self.mobile_mode = settings.mobile_mode;
         let fm = crate::mobile::FrameMetrics::compute(
             canvas.size(),
@@ -699,6 +723,11 @@ impl SetupView {
             self.scrolled = 0.0;
             self.scroll_over.reset();
             self.follow = true;
+        }
+
+        if theme.style == UiStyle::Forge01 {
+            self.draw_f01_desktop(canvas, text, theme, setup, settings, u);
+            return;
         }
 
         // Top bar
@@ -891,80 +920,7 @@ impl SetupView {
             text.draw(canvas, (22.0 * u, bby), &fitted, 14.0 * u, Face::Bold, c.accent);
         } else {
             let mut hx = 22.0 * u;
-            let hints: Vec<(&str, &str)> = match setup.page {
-                Page::Main if setup.sidebar_focus => {
-                    vec![(prompt::DPAD, "Categories"), (prompt::A, "Enter"), (prompt::B, "Close")]
-                }
-                Page::Main if setup.category == Category::CoreSettings => {
-                    match &setup.core_settings.page {
-                        CoreSettingsPage::CoreList => vec![
-                            (prompt::DPAD, "Select Core"),
-                            (prompt::A, "Open"),
-                            (prompt::B, "Sidebar"),
-                        ],
-                        CoreSettingsPage::CoreHub { .. } => vec![
-                            (prompt::DPAD, "Row / Action"),
-                            (prompt::A, "Select"),
-                            (prompt::Y, "New Profile"),
-                            (prompt::B, "All Cores"),
-                        ],
-                        CoreSettingsPage::Edit { tab: ProfileEditorTab::Controls, .. } => vec![
-                            (prompt::LB, "Prev Tab"),
-                            (prompt::RB, "Next Tab"),
-                            (prompt::A, "Bind"),
-                            (prompt::X, "Reset"),
-                            (prompt::B, "Profiles"),
-                        ],
-                        CoreSettingsPage::Edit { .. } => vec![
-                            (prompt::LB, "Prev Tab"),
-                            (prompt::RB, "Next Tab"),
-                            (prompt::A, "Change"),
-                            (prompt::Y, "Restore Defaults"),
-                            (prompt::B, "Profiles"),
-                        ],
-                    }
-                }
-                Page::Main if setup.category == Category::Saves => match &setup.saves.page {
-                    SavesPage::CoreList => vec![
-                        (prompt::DPAD, "Select Core"),
-                        (prompt::A, "Open"),
-                        (prompt::B, "Sidebar"),
-                    ],
-                    SavesPage::CoreGames { .. } => vec![
-                        (prompt::DPAD, "Select Game"),
-                        (prompt::A, "Manage"),
-                        (prompt::B, "All Cores"),
-                    ],
-                    SavesPage::GameDetail { .. } => vec![
-                        (prompt::LB, "Saves / States"),
-                        (prompt::DPAD, "Row / Action"),
-                        (prompt::A, "Select"),
-                        (prompt::B, "Games"),
-                    ],
-                },
-                Page::Main if setup.category == Category::Controllers => vec![
-                    (prompt::LB, "Prev Port"),
-                    (prompt::RB, "Next Port"),
-                    (prompt::DPAD, "Navigate / Adjust"),
-                    (prompt::A, "Select"),
-                    (prompt::B, "Sidebar"),
-                ],
-                Page::Main => vec![
-                    (prompt::DPAD, "Navigate"),
-                    (prompt::A, "Select / Change"),
-                    (prompt::B, "Back"),
-                ],
-                Page::Browse(..) | Page::BrowseRoot(..) => vec![
-                    (prompt::A, "Open"),
-                    (prompt::X, "Use Folder"),
-                    (prompt::Y, "Places"),
-                    (prompt::B, "Back"),
-                ],
-                Page::Folders(_) => {
-                    vec![(prompt::A, "Choose"), (prompt::X, "Remove"), (prompt::B, "Back")]
-                }
-                Page::Regions => vec![(prompt::A, "Move / Place"), (prompt::B, "Back")],
-            };
+            let hints = bottom_hints(setup);
             for (glyph, label) in hints {
                 let gw = text.width(glyph, 16.0 * u, Face::Prompts);
                 let lw = text.width(label, 14.0 * u, Face::Regular);
@@ -1042,7 +998,8 @@ impl SetupView {
         // In Landscape on Main page (non-DECK), use a left vertical sidebar for Back + Categories.
         // DECK Mobile uses the consistent top category pill rail + persistent bottom tab bar across
         // both portrait and landscape windows (matching deck-mobile-settings.png).
-        if !fm.portrait && matches!(setup.page, Page::Main) && !is_deck_main {
+        let f01 = theme.style == UiStyle::Forge01;
+        if !fm.portrait && matches!(setup.page, Page::Main) && !is_deck_main && !f01 {
             let side_w = 172.0 * u;
             let side_right = safe.x + side_w;
             canvas.fill(Rect::new(0.0, 0.0, side_right, size.1), c.panel);
@@ -1187,78 +1144,121 @@ impl SetupView {
         }
 
         // Portrait / DECK Mobile (or sub-pages): top header bar + horizontal category pills.
-        let header_h = 54.0 * u;
+        let header_h = if f01 { 56.0 * u } else { 54.0 * u };
         let header_bottom = safe.y + header_h;
         let light_bg = crate::style::is_light(c.background);
-        let hdr_fill = if is_deck_main {
-            if light_bg { Rgba(255, 255, 255, 232) } else { Rgba(13, 20, 34, 224) }
+        let f01_compact = f01 && !fm.portrait && safe.h < 480.0 * u;
+        let mut f01_rail = (0.0, 0.0);
+        if f01 {
+            f01_rail =
+                self.draw_f01_mobile_header(canvas, text, theme, setup, fm, header_h, f01_compact);
         } else {
-            c.panel
-        };
-        canvas.fill(Rect::new(0.0, 0.0, size.0, header_bottom), hdr_fill);
-        canvas.fill(Rect::new(0.0, header_bottom - 1.0, size.0, 1.0), c.high);
-        if !setup.facts.is_fullscreen && !setup.facts.android {
-            self.hits.push((Rect::new(0.0, 0.0, size.0, header_bottom), Hit::TitleBarDrag));
-        }
-        let back_s = 40.0 * u;
-        let back_r = Rect::new(safe.x + pad, safe.y + (header_h - back_s) * 0.5, back_s, back_s);
-        canvas.rounded(back_r, if is_deck_main { back_s * 0.5 } else { 12.0 * u }, c.raised);
-        text.draw_centred(
-            canvas,
-            (back_r.x + back_r.w * 0.5, back_r.y + back_r.h * 0.5 + 6.0 * u),
-            ui::ARROW_LEFT,
-            17.0 * u,
-            Face::Icons,
-            c.text,
-        );
-        self.hits.push((back_r, Hit::Back));
-
-        let title_right = if !fm.portrait && !setup.facts.is_fullscreen && !setup.facts.android {
-            let ([min_r, max_r, close_r], next_right) = crate::draw::draw_window_controls(
+            let hdr_fill = if is_deck_main {
+                if light_bg { Rgba(255, 255, 255, 232) } else { Rgba(13, 20, 34, 224) }
+            } else {
+                c.panel
+            };
+            canvas.fill(Rect::new(0.0, 0.0, size.0, header_bottom), hdr_fill);
+            canvas.fill(Rect::new(0.0, header_bottom - 1.0, size.0, 1.0), c.high);
+            if !setup.facts.is_fullscreen && !setup.facts.android {
+                self.hits.push((Rect::new(0.0, 0.0, size.0, header_bottom), Hit::TitleBarDrag));
+            }
+            let back_s = 40.0 * u;
+            let back_r =
+                Rect::new(safe.x + pad, safe.y + (header_h - back_s) * 0.5, back_s, back_s);
+            canvas.rounded(back_r, if is_deck_main { back_s * 0.5 } else { 12.0 * u }, c.raised);
+            text.draw_centred(
                 canvas,
-                text,
-                Rect::new(0.0, safe.y, size.0, header_h),
-                u,
-                setup.facts.is_maximized,
-                c,
+                (back_r.x + back_r.w * 0.5, back_r.y + back_r.h * 0.5 + 6.0 * u),
+                ui::ARROW_LEFT,
+                17.0 * u,
+                Face::Icons,
+                c.text,
             );
-            self.hits.push((min_r, Hit::WinMinimize));
-            self.hits.push((max_r, Hit::WinMaximize));
-            self.hits.push((close_r, Hit::WinClose));
-            next_right
-        } else {
-            safe.x + safe.w - pad
-        };
+            self.hits.push((back_r, Hit::Back));
 
-        let tx = back_r.x + back_r.w + 12.0 * u;
-        let title_w = (title_right - tx).max(80.0 * u);
-        let title = text.fit(&setup.title(), 19.0 * u, Face::Bold, title_w);
-        text.draw(
-            canvas,
-            (tx, safe.y + header_h * 0.5 + 6.5 * u),
-            &title,
-            19.0 * u,
-            Face::Bold,
-            c.text,
-        );
+            let title_right = if !fm.portrait && !setup.facts.is_fullscreen && !setup.facts.android
+            {
+                let ([min_r, max_r, close_r], next_right) = crate::draw::draw_window_controls(
+                    canvas,
+                    text,
+                    Rect::new(0.0, safe.y, size.0, header_h),
+                    u,
+                    setup.facts.is_maximized,
+                    c,
+                );
+                self.hits.push((min_r, Hit::WinMinimize));
+                self.hits.push((max_r, Hit::WinMaximize));
+                self.hits.push((close_r, Hit::WinClose));
+                next_right
+            } else {
+                safe.x + safe.w - pad
+            };
+
+            let tx = back_r.x + back_r.w + 12.0 * u;
+            let title_w = (title_right - tx).max(80.0 * u);
+            let title = text.fit(&setup.title(), 19.0 * u, Face::Bold, title_w);
+            text.draw(
+                canvas,
+                (tx, safe.y + header_h * 0.5 + 6.5 * u),
+                &title,
+                19.0 * u,
+                Face::Bold,
+                c.text,
+            );
+        }
 
         let mut cur_y = header_bottom;
 
         if matches!(setup.page, Page::Main) {
             // Horizontal swipeable category pill strip.
-            let strip_h = 48.0 * u;
-            let strip = Rect::new(safe.x, cur_y, safe.w, strip_h);
+            let strip_h = if f01_compact {
+                0.0
+            } else if f01 {
+                56.0 * u
+            } else {
+                48.0 * u
+            };
+            let strip = if f01_compact {
+                Rect::new(f01_rail.0, safe.y, (f01_rail.1 - f01_rail.0).max(80.0 * u), header_h)
+            } else {
+                Rect::new(safe.x, cur_y, safe.w, strip_h)
+            };
             self.mobile_cat_strip = strip;
-            self.draw_mobile_categories(
-                canvas,
-                text,
-                theme,
-                u,
-                strip,
-                setup.category,
-                setup.sidebar_focus,
-            );
+            if f01 {
+                self.draw_f01_mobile_rail(
+                    canvas,
+                    text,
+                    theme,
+                    u,
+                    strip,
+                    setup.category,
+                    setup.sidebar_focus,
+                    f01_compact,
+                );
+            } else {
+                self.draw_mobile_categories(
+                    canvas,
+                    text,
+                    theme,
+                    u,
+                    strip,
+                    setup.category,
+                    setup.sidebar_focus,
+                );
+            }
             cur_y += strip_h;
+            if f01 && (fm.portrait || safe.h > 600.0 * u) {
+                cur_y += 8.0 * u;
+                cur_y += self.draw_f01_mobile_head(
+                    canvas,
+                    text,
+                    theme,
+                    u,
+                    (safe.x + pad, cur_y, safe.w - pad * 2.0),
+                    setup.category,
+                );
+            }
 
             // Restart banner if needed.
             if !setup.facts.restart_required.is_empty() {
@@ -1916,8 +1916,8 @@ impl SetupView {
             (ctrl_area.x + 2.0 * u, cy + 12.0 * u),
             &sfit,
             11.5 * u,
-            Face::Bold,
-            c.dim,
+            section_face(theme),
+            section_col(theme, c.dim),
         );
         cy += 20.0 * u;
 
@@ -3166,8 +3166,12 @@ impl SetupView {
             (area.x + 4.0 * u, y + 15.0 * u),
             "INTERFACE STYLE",
             12.0 * u,
-            Face::Bold,
-            if sec_foc && setup.appearance_section == 0 { c.accent } else { c.dim },
+            section_face(theme),
+            if sec_foc && setup.appearance_section == 0 {
+                c.accent
+            } else {
+                section_col(theme, c.dim)
+            },
         );
         y += 24.0 * u;
         let style_cols: usize = if mobile { 2 } else { 4 };
@@ -3316,16 +3320,18 @@ impl SetupView {
                 c.dim,
             );
             let on = settings.mobile_mode;
-            canvas.rounded(sw_r, sw_h * 0.5, if on { c.accent } else { c.raised });
-            canvas.outline(sw_r, sw_h * 0.5, 1.0 * u, if on { c.accent } else { c.high });
-            let knob_r = (sw_h - 6.0 * u) * 0.5;
-            let knob_x =
-                if on { sw_r.x + sw_r.w - knob_r - 3.0 * u } else { sw_r.x + knob_r + 3.0 * u };
-            canvas.circle(
-                (knob_x, sw_r.y + sw_r.h * 0.5),
-                knob_r,
-                if on { c.on_accent } else { c.text },
-            );
+            if !f01_toggle_if(canvas, theme, sw_r, on, u) {
+                canvas.rounded(sw_r, sw_h * 0.5, if on { c.accent } else { c.raised });
+                canvas.outline(sw_r, sw_h * 0.5, 1.0 * u, if on { c.accent } else { c.high });
+                let knob_r = (sw_h - 6.0 * u) * 0.5;
+                let knob_x =
+                    if on { sw_r.x + sw_r.w - knob_r - 3.0 * u } else { sw_r.x + knob_r + 3.0 * u };
+                canvas.circle(
+                    (knob_x, sw_r.y + sw_r.h * 0.5),
+                    knob_r,
+                    if on { c.on_accent } else { c.text },
+                );
+            }
             if mm_r.y + mm_r.h > clip_top && mm_r.y < clip_bot {
                 self.hits.push((mm_r, Hit::ToggleMobileMode));
             }
@@ -3342,8 +3348,12 @@ impl SetupView {
             (area.x + 4.0 * u, y + 15.0 * u),
             if mobile { "LIBRARY VIEW" } else { "COLLECTION VIEW PRESET" },
             12.0 * u,
-            Face::Bold,
-            if sec_foc && setup.appearance_section == sec_layout { c.accent } else { c.dim },
+            section_face(theme),
+            if sec_foc && setup.appearance_section == sec_layout {
+                c.accent
+            } else {
+                section_col(theme, c.dim)
+            },
         );
         y += 24.0 * u;
         if mobile && theme.style != UiStyle::Deck {
@@ -3475,8 +3485,8 @@ impl SetupView {
             (mode_box.x + box_pad, my + 14.0 * u),
             "THEME MODE",
             12.0 * u,
-            Face::Bold,
-            c.dim,
+            section_face(theme),
+            section_col(theme, c.dim),
         );
         if settings.theme.mode.is_none() {
             let badge = "Auto (OS)";
@@ -3580,16 +3590,18 @@ impl SetupView {
         let dyn_on = settings.theme.dynamic_emulator;
         let sw_col =
             if dyn_on { if is_custom { c.accent.alpha(120) } else { c.accent } } else { c.raised };
-        canvas.rounded(sw_r, sw_h * 0.5, sw_col);
-        canvas.outline(sw_r, sw_h * 0.5, 1.0 * u, if dyn_on { sw_col } else { c.high });
         let knob_r = (sw_h - 6.0 * u) * 0.5;
-        let knob_x =
-            if dyn_on { sw_r.x + sw_r.w - knob_r - 3.0 * u } else { sw_r.x + knob_r + 3.0 * u };
-        canvas.circle(
-            (knob_x, sw_r.y + sw_r.h * 0.5),
-            knob_r,
-            if dyn_on { c.on_accent } else { c.text },
-        );
+        if !f01_toggle_if(canvas, theme, sw_r, dyn_on, u) {
+            canvas.rounded(sw_r, sw_h * 0.5, sw_col);
+            canvas.outline(sw_r, sw_h * 0.5, 1.0 * u, if dyn_on { sw_col } else { c.high });
+            let knob_x =
+                if dyn_on { sw_r.x + sw_r.w - knob_r - 3.0 * u } else { sw_r.x + knob_r + 3.0 * u };
+            canvas.circle(
+                (knob_x, sw_r.y + sw_r.h * 0.5),
+                knob_r,
+                if dyn_on { c.on_accent } else { c.text },
+            );
+        }
 
         let text_max = (sw_r.x - dyn_r.x - 18.0 * u).max(80.0 * u);
         let dyn_title =
@@ -3635,15 +3647,20 @@ impl SetupView {
         );
         let amb_on = settings.theme.ambient_hero;
         let asw_col = if amb_on { c.accent } else { c.raised };
-        canvas.rounded(asw_r, sw_h * 0.5, asw_col);
-        canvas.outline(asw_r, sw_h * 0.5, 1.0 * u, if amb_on { asw_col } else { c.high });
-        let aknob_x =
-            if amb_on { asw_r.x + asw_r.w - knob_r - 3.0 * u } else { asw_r.x + knob_r + 3.0 * u };
-        canvas.circle(
-            (aknob_x, asw_r.y + asw_r.h * 0.5),
-            knob_r,
-            if amb_on { c.on_accent } else { c.text },
-        );
+        if !f01_toggle_if(canvas, theme, asw_r, amb_on, u) {
+            canvas.rounded(asw_r, sw_h * 0.5, asw_col);
+            canvas.outline(asw_r, sw_h * 0.5, 1.0 * u, if amb_on { asw_col } else { c.high });
+            let aknob_x = if amb_on {
+                asw_r.x + asw_r.w - knob_r - 3.0 * u
+            } else {
+                asw_r.x + knob_r + 3.0 * u
+            };
+            canvas.circle(
+                (aknob_x, asw_r.y + asw_r.h * 0.5),
+                knob_r,
+                if amb_on { c.on_accent } else { c.text },
+            );
+        }
         let amb_title = text.fit("Ambient Hero backdrop", 13.5 * u, Face::Bold, text_max);
         text.draw(
             canvas,
@@ -3689,8 +3706,8 @@ impl SetupView {
             (emu_box.x + box_pad, ey + 14.0 * u),
             "EMULATOR THEMES",
             12.0 * u,
-            Face::Bold,
-            c.dim,
+            section_face(theme),
+            section_col(theme, c.dim),
         );
         if is_custom {
             let note = "Overridden by Custom";
@@ -3883,16 +3900,18 @@ impl SetupView {
                 sw_h,
             );
             let on = settings.fullscreen;
-            canvas.rounded(sw_r, sw_h * 0.5, if on { c.accent } else { c.raised });
-            canvas.outline(sw_r, sw_h * 0.5, 1.0 * u, if on { c.accent } else { c.high });
-            let knob_r = (sw_h - 6.0 * u) * 0.5;
-            let knob_x =
-                if on { sw_r.x + sw_r.w - knob_r - 3.0 * u } else { sw_r.x + knob_r + 3.0 * u };
-            canvas.circle(
-                (knob_x, sw_r.y + sw_r.h * 0.5),
-                knob_r,
-                if on { c.on_accent } else { c.text },
-            );
+            if !f01_toggle_if(canvas, theme, sw_r, on, u) {
+                canvas.rounded(sw_r, sw_h * 0.5, if on { c.accent } else { c.raised });
+                canvas.outline(sw_r, sw_h * 0.5, 1.0 * u, if on { c.accent } else { c.high });
+                let knob_r = (sw_h - 6.0 * u) * 0.5;
+                let knob_x =
+                    if on { sw_r.x + sw_r.w - knob_r - 3.0 * u } else { sw_r.x + knob_r + 3.0 * u };
+                canvas.circle(
+                    (knob_x, sw_r.y + sw_r.h * 0.5),
+                    knob_r,
+                    if on { c.on_accent } else { c.text },
+                );
+            }
             if fs_r.y + fs_r.h > clip_top && fs_r.y < clip_bot {
                 self.hits.push((fs_r, Hit::ToggleFullscreen));
             }
@@ -4114,7 +4133,14 @@ impl SetupView {
         let mut wy = wheel_r.y + wheel_r.h + 14.0 * u;
         let bx = wheel_panel.x + pad;
         let bw = (wheel_panel.w - pad * 2.0).max(80.0 * u);
-        text.draw(canvas, (bx, wy + 13.0 * u), "BRIGHTNESS", 11.5 * u, Face::Bold, c.dim);
+        text.draw(
+            canvas,
+            (bx, wy + 13.0 * u),
+            "BRIGHTNESS",
+            11.5 * u,
+            section_face(theme),
+            section_col(theme, c.dim),
+        );
         let pct = format!("{}%", (v * 100.0).round() as u32);
         let pw = text.width(&pct, 11.5 * u, Face::Bold);
         text.draw(canvas, (bx + bw - pw, wy + 13.0 * u), &pct, 11.5 * u, Face::Bold, c.text);
@@ -4176,7 +4202,14 @@ impl SetupView {
         let mut sy = slots_panel.y + pad;
         let sx0 = slots_panel.x + pad;
         let sw_inner = (slots_panel.w - pad * 2.0).max(120.0 * u);
-        text.draw(canvas, (sx0, sy + 14.0 * u), "UI ELEMENTS", 12.0 * u, Face::Bold, c.dim);
+        text.draw(
+            canvas,
+            (sx0, sy + 14.0 * u),
+            "UI ELEMENTS",
+            12.0 * u,
+            section_face(theme),
+            section_col(theme, c.dim),
+        );
         sy += 22.0 * u;
 
         let cell_w = (sw_inner - gap * 2.0) / 3.0;
@@ -4370,8 +4403,8 @@ impl SetupView {
                             (body.x + 4.0 * u, *y + 18.0 * u),
                             &row.label,
                             12.0 * u,
-                            Face::Bold,
-                            c.dim,
+                            section_face(theme),
+                            section_col(theme, c.dim),
                         );
                     }
                     *y += head_h + row_gap;
@@ -4433,9 +4466,15 @@ impl SetupView {
                                 sw,
                                 sh,
                             );
-                            canvas.rounded(sr, sh * 0.5, if on { c.accent } else { c.raised });
-                            let kx = if on { sr.x + sr.w - sh * 0.5 } else { sr.x + sh * 0.5 };
-                            canvas.circle((kx, sr.y + sh * 0.5), sh * 0.36, Rgba::hex(0xffffff));
+                            if !f01_toggle_if(canvas, theme, sr, on, u) {
+                                canvas.rounded(sr, sh * 0.5, if on { c.accent } else { c.raised });
+                                let kx = if on { sr.x + sr.w - sh * 0.5 } else { sr.x + sh * 0.5 };
+                                canvas.circle(
+                                    (kx, sr.y + sh * 0.5),
+                                    sh * 0.36,
+                                    Rgba::hex(0xffffff),
+                                );
+                            }
                         }
                         _ => {
                             if !row.value.is_empty() {
@@ -5899,8 +5938,8 @@ impl SetupView {
             (area.x + pad, y + 12.0 * u),
             "EMULATOR CORES",
             12.0 * u,
-            Face::Bold,
-            c.dim,
+            section_face(theme),
+            section_col(theme, c.dim),
         );
         y += 22.0 * u;
 
@@ -6247,6 +6286,10 @@ impl SetupView {
         rows: &[Row],
         chosen: usize,
     ) {
+        if theme.style == UiStyle::Forge01 {
+            self.draw_rows_f01(canvas, text, theme, u, area, rows, chosen);
+            return;
+        }
         let c = &theme.colours;
         let row_h = 48.0 * u;
         let head_h = 30.0 * u;
@@ -6526,6 +6569,1180 @@ impl SetupView {
         if self.follow {
             self.scrolled = scroll_pos.clamp(0.0, self.max_scroll);
         }
+    }
+}
+
+/// FORGE-01 "Neo-Retro Workbench" palette for the Settings engineering deck, derived from the
+/// active theme so emulator palettes and Light mode still apply.
+#[derive(Clone, Copy)]
+struct F01 {
+    bg: Rgba,
+    surface: Rgba,
+    surface2: Rgba,
+    border: Rgba,
+    border_hi: Rgba,
+    ink: Rgba,
+    dim: Rgba,
+    muted: Rgba,
+    accent: Rgba,
+    accent2: Rgba,
+    on_accent: Rgba,
+    danger: Rgba,
+    ok: Rgba,
+    light: bool,
+}
+
+impl F01 {
+    fn of(theme: &Theme) -> Self {
+        let c = &theme.colours;
+        let light = crate::style::is_light(c.background);
+        Self {
+            bg: c.background,
+            surface: c.panel,
+            surface2: c.panel.lerp(c.raised, 0.5),
+            border: c.panel.lerp(c.high, 0.62),
+            border_hi: c.high.lerp(c.dim, 0.12),
+            ink: c.text,
+            dim: c.dim,
+            muted: c.dim.lerp(c.background, 0.3),
+            accent: c.accent,
+            accent2: if light { Rgba::hex(0x02779e) } else { Rgba::hex(0x22d3ee) },
+            on_accent: c.on_accent,
+            danger: c.danger,
+            ok: if light { Rgba::hex(0x15803d) } else { Rgba::hex(0x22c55e) },
+            light,
+        }
+    }
+
+    fn accent_soft(&self) -> Rgba {
+        self.accent.alpha(if self.light { 30 } else { 36 })
+    }
+}
+
+/// Module title and mono description shown in the FORGE-01 section head of each category.
+fn f01_section(cat: Category) -> (&'static str, &'static str) {
+    match cat {
+        Category::Library => (
+            "LIBRARY & ROM FOLDERS",
+            "Game folders, per-system folders, region priority and rescans.",
+        ),
+        Category::Cores => (
+            "EMULATOR CORES & LIBRETRO",
+            "Native Rust emuforge cores, release channels and libretro cores.",
+        ),
+        Category::CoreSettings => (
+            "CORE SETTINGS & OVERRIDES",
+            "Default presets, named profiles and per-game configuration layers.",
+        ),
+        Category::Saves => (
+            "BATTERY SAVES & SAVESTATES",
+            "Battery save backups, import and export, and savestate slots per core.",
+        ),
+        Category::Metadata => (
+            "METADATA & ARTWORK",
+            "REG-Vault, IGDB and SteamGridDB providers for titles and artwork.",
+        ),
+        Category::Controllers => (
+            "CONTROLLERS & HOTKEYS",
+            "4-port controller mapping, analog telemetry, touch layouts and hotkeys.",
+        ),
+        Category::Appearance => {
+            ("APPEARANCE & SHELL", "Interface shell, layout preset, palettes and custom colors.")
+        }
+        Category::About => {
+            ("ABOUT & DIAGNOSTICS", "Version, attributions, pending reports and project links.")
+        }
+    }
+}
+
+/// Two-digit module index (`01`..`08`) of a category in sidebar order.
+fn f01_index(cat: Category) -> usize {
+    Category::ALL.iter().position(|&c| c == cat).unwrap_or(0) + 1
+}
+
+/// Text of the keyboard-style chip shown for a PromptFont glyph in the FORGE-01 footer.
+fn f01_chip_text(glyph: &str) -> &'static str {
+    match glyph {
+        g if g == prompt::A => "A",
+        g if g == prompt::B => "B",
+        g if g == prompt::X => "X",
+        g if g == prompt::Y => "Y",
+        g if g == prompt::LB => "LB",
+        g if g == prompt::RB => "RB",
+        g if g == prompt::LT => "LT",
+        g if g == prompt::RT => "RT",
+        g if g == prompt::START => "START",
+        g if g == prompt::SELECT => "SEL",
+        _ => "D-PAD",
+    }
+}
+
+/// FORGE-01 footer prompts: `(chip, label, accent)`.
+fn f01_hints(setup: &Setup) -> Vec<(String, String, bool)> {
+    let main = matches!(setup.page, Page::Main);
+    if main && setup.sidebar_focus {
+        return vec![
+            ("B".into(), "BACK TO LIBRARY".into(), true),
+            ("A".into(), "OPEN MODULE".into(), false),
+            ("LB/RB".into(), "CATEGORY".into(), false),
+        ];
+    }
+    if main
+        && matches!(
+            setup.category,
+            Category::Library | Category::Metadata | Category::Appearance | Category::About
+        )
+    {
+        return vec![
+            ("B".into(), "SUBSYSTEMS".into(), true),
+            ("A".into(), "TOGGLE / EDIT".into(), false),
+            ("LB/RB".into(), "CATEGORY".into(), false),
+        ];
+    }
+    let hints = bottom_hints(setup);
+    let mut out: Vec<(String, String, bool)> = Vec::with_capacity(hints.len());
+    let mut i = 0;
+    while i < hints.len() {
+        let (g, l) = hints[i];
+        // Merge "LB Prev X" + "RB Next X" into one "LB/RB X" chip.
+        if g == prompt::LB
+            && let Some(&(g2, l2)) = hints.get(i + 1)
+            && g2 == prompt::RB
+        {
+            let noun = l2.strip_prefix("Next ").unwrap_or(l2);
+            out.push(("LB/RB".into(), noun.to_uppercase(), false));
+            i += 2;
+            continue;
+        }
+        out.push((f01_chip_text(g).into(), l.to_uppercase(), g == prompt::B));
+        i += 1;
+    }
+    out
+}
+
+/// Draws a FORGE-01 `hdr-btn` (machined 3px button, mono uppercase label).
+#[allow(clippy::too_many_arguments)]
+fn f01_button(
+    canvas: &mut Canvas<'_>,
+    text: &mut Text,
+    f: &F01,
+    r: Rect,
+    label: &str,
+    primary: bool,
+    focused: bool,
+    u: f32,
+) {
+    let rad = 3.0 * u;
+    if primary {
+        canvas.chamfered(r, (5.0 * u).min(r.h * 0.28), f.accent);
+    } else {
+        canvas.rounded(r, rad, f.surface2);
+        canvas.outline(r, rad, 1.0, f.border_hi);
+    }
+    if focused {
+        canvas.outline(r.inset(-3.0 * u), rad, (2.0 * u).max(1.5), f.accent);
+    }
+    let size = (r.h * 0.36).clamp(10.5 * u, 13.0 * u);
+    let fit = text.fit(label, size, Face::MonoBold, r.w - 12.0 * u);
+    text.draw_centred(
+        canvas,
+        (r.x + r.w * 0.5, r.y + r.h * 0.5 + size * 0.36),
+        &fit,
+        size,
+        Face::MonoBold,
+        if primary { f.on_accent } else { f.ink },
+    );
+}
+
+/// Draws a mono keyboard-style chip (`[B]`) and returns its width.
+fn f01_chip(
+    canvas: &mut Canvas<'_>,
+    text: &mut Text,
+    f: &F01,
+    (x, mid): (f32, f32),
+    label: &str,
+    accent: bool,
+    u: f32,
+) -> f32 {
+    let size = 10.0 * u;
+    let w = text.width(label, size, Face::MonoBold) + 10.0 * u;
+    let h = 17.0 * u;
+    let r = Rect::new(x, mid - h * 0.5, w, h);
+    canvas.rounded(r, 2.0 * u, if accent { f.accent_soft() } else { f.surface2 });
+    canvas.outline(r, 2.0 * u, 1.0, if accent { f.accent } else { f.border_hi });
+    text.draw_centred(
+        canvas,
+        (r.x + r.w * 0.5, mid + size * 0.36),
+        label,
+        size,
+        Face::MonoBold,
+        if accent { f.accent } else { f.ink },
+    );
+    w
+}
+
+/// Face of an uppercase section heading inside a Settings module (mono in FORGE-01).
+pub(crate) fn section_face(theme: &Theme) -> Face {
+    if theme.style == UiStyle::Forge01 { Face::MonoBold } else { Face::Bold }
+}
+
+/// Colour of an uppercase section heading inside a Settings module (phosphor cyan in FORGE-01).
+pub(crate) fn section_col(theme: &Theme, normal: Rgba) -> Rgba {
+    if theme.style == UiStyle::Forge01 { F01::of(theme).accent2 } else { normal }
+}
+
+/// FORGE-01 industrial square toggle switch (44x22 at 1x, amber when on).
+pub(crate) fn f01_toggle(canvas: &mut Canvas<'_>, theme: &Theme, r: Rect, on: bool, u: f32) {
+    let f = F01::of(theme);
+    let rad = 2.0 * u;
+    canvas.rounded(r, rad, if on { f.accent_soft() } else { f.bg });
+    canvas.outline(r, rad, 1.0, if on { f.accent } else { f.border_hi });
+    let k = (r.h - 6.0 * u).max(4.0);
+    let kx = if on { r.x + r.w - k - 3.0 * u } else { r.x + 3.0 * u };
+    canvas.rounded(
+        Rect::new(kx, r.y + (r.h - k) * 0.5, k, k),
+        1.0 * u,
+        if on { f.accent } else { f.muted },
+    );
+}
+
+/// Draws a FORGE-01 square toggle in place of a pill switch when the FORGE-01 shell is active.
+/// Returns `false` (drawing nothing) for every other shell.
+pub(crate) fn f01_toggle_if(
+    canvas: &mut Canvas<'_>,
+    theme: &Theme,
+    r: Rect,
+    on: bool,
+    u: f32,
+) -> bool {
+    if theme.style != UiStyle::Forge01 {
+        return false;
+    }
+    // Normalise to the 2:1 industrial switch proportions, centred in the old pill's box.
+    let h = r.h.min(24.0 * u).max(18.0 * u);
+    let w = (h * 2.0).min(r.w.max(h * 2.0));
+    let sw = Rect::new(r.x + r.w - w, r.y + (r.h - h) * 0.5, w, h);
+    f01_toggle(canvas, theme, sw, on, u);
+    true
+}
+
+impl SetupView {
+    /// FORGE-01 desktop Settings: the 8-module "System Engineering Deck".
+    #[allow(clippy::too_many_arguments)]
+    fn draw_f01_desktop(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        text: &mut Text,
+        theme: &Theme,
+        setup: &Setup,
+        settings: &Settings,
+        u: f32,
+    ) {
+        let f = F01::of(theme);
+        let size = canvas.size();
+
+        // ---- Header bar ------------------------------------------------------------------
+        let bar = Rect::new(0.0, 0.0, size.0, 60.0 * u);
+        canvas.fill(bar, f.surface);
+        canvas.fill(Rect::new(0.0, bar.h - 1.0, bar.w, 1.0), f.border);
+        canvas.fill(Rect::new(0.0, 0.0, bar.w, (2.0 * u).max(2.0)), f.accent);
+        self.hits.push((bar, Hit::TitleBarDrag));
+
+        let main_page = matches!(setup.page, Page::Main);
+        let back_label = if setup.in_submenu() { "<- BACK" } else { "<- LIBRARY" };
+        let btn_h = 32.0 * u;
+        let back_w = text.width(back_label, 11.5 * u, Face::MonoBold) + 26.0 * u;
+        let back_r = Rect::new(16.0 * u, (bar.h - btn_h) * 0.5, back_w, btn_h);
+        f01_button(canvas, text, &f, back_r, back_label, false, false, u);
+        self.hits.push((back_r, Hit::Back));
+
+        let right_edge = if !setup.facts.is_fullscreen && !setup.facts.android {
+            let ([min_r, max_r, close_r], next_right) = crate::draw::draw_window_controls(
+                canvas,
+                text,
+                bar,
+                u,
+                setup.facts.is_maximized,
+                &theme.colours,
+            );
+            self.hits.push((min_r, Hit::WinMinimize));
+            self.hits.push((max_r, Hit::WinMaximize));
+            self.hits.push((close_r, Hit::WinClose));
+            next_right
+        } else {
+            bar.w - 16.0 * u
+        };
+        let done_label = if setup.in_submenu() { "BACK [B]" } else { "DONE [B]" };
+        let done_w = text.width(done_label, 11.5 * u, Face::MonoBold) + 30.0 * u;
+        let done_r = Rect::new(right_edge - done_w, (bar.h - btn_h) * 0.5, done_w, btn_h);
+        f01_button(canvas, text, &f, done_r, done_label, true, false, u);
+        self.hits.push((done_r, Hit::Back));
+
+        let tx = back_r.x + back_r.w + 16.0 * u;
+        let title_room = (done_r.x - tx - 16.0 * u).max(60.0 * u);
+        let title = if main_page {
+            "SYSTEM ENGINEERING DECK".to_string()
+        } else {
+            setup.title().to_uppercase()
+        };
+        let title_fit = text.fit(&title, 17.0 * u, Face::Bold, title_room);
+        let tw = text.draw(canvas, (tx, bar.y + 28.0 * u), &title_fit, 17.0 * u, Face::Bold, f.ink);
+        let badge = "8 MODULES";
+        let bw = text.width(badge, 9.5 * u, Face::MonoBold) + 10.0 * u;
+        if main_page && tw + bw + 10.0 * u <= title_room {
+            let br = Rect::new(tx + tw + 9.0 * u, bar.y + 14.0 * u, bw, 17.0 * u);
+            canvas.rounded(br, 2.0 * u, f.accent_soft());
+            canvas.outline(br, 2.0 * u, 1.0, f.accent);
+            text.draw_centred(
+                canvas,
+                (br.x + br.w * 0.5, br.y + br.h * 0.5 + 3.4 * u),
+                badge,
+                9.5 * u,
+                Face::MonoBold,
+                f.accent,
+            );
+        }
+        let tele = if main_page {
+            "REAL-TIME CONFIGURATION \u{b7} AUTO-PERSISTED"
+        } else {
+            "SUBSYSTEM DETAIL \u{b7} AUTO-PERSISTED"
+        };
+        let tele_fit = text.fit(tele, 10.0 * u, Face::Mono, title_room);
+        text.draw(canvas, (tx, bar.y + 46.0 * u), &tele_fit, 10.0 * u, Face::Mono, f.dim);
+
+        // ---- Footer prompt bar -----------------------------------------------------------
+        let foot_h = 30.0 * u;
+        let foot = Rect::new(0.0, size.1 - foot_h, size.0, foot_h);
+        self.draw_f01_footer(canvas, text, &f, setup, foot, u);
+
+        let body = Rect::new(0.0, bar.h, size.0, foot.y - bar.h);
+
+        if main_page {
+            // ---- Left subsystem nav ------------------------------------------------------
+            let nav_w = (230.0 * u).min(body.w * 0.26);
+            let nav = Rect::new(0.0, body.y, nav_w, body.h);
+            self.draw_f01_nav(canvas, text, &f, setup, nav, u);
+
+            // ---- Body: section head + module content -------------------------------------
+            let pad_x = 22.0 * u;
+            let x0 = nav.x + nav.w + pad_x;
+            let w = (size.0 - x0 - pad_x).max(200.0 * u);
+            let anim_settle =
+                if canvas.is_gpu() { (1.0 - self.anim.panel_fade.eased()) * 8.0 * u } else { 0.0 };
+            let mut y = body.y + 16.0 * u + anim_settle;
+            let (head, desc) = f01_section(setup.category);
+            let h2 = format!("{:02} // {}", f01_index(setup.category), head);
+            let tag = format!("MODULE {:02}/08", f01_index(setup.category));
+            let tag_w = text.width(&tag, 10.0 * u, Face::MonoBold);
+            let h2_fit = text.fit(&h2, 19.0 * u, Face::Bold, (w - tag_w - 16.0 * u).max(80.0 * u));
+            text.draw(canvas, (x0, y + 20.0 * u), &h2_fit, 19.0 * u, Face::Bold, f.ink);
+            text.draw(
+                canvas,
+                (x0 + w - tag_w, y + 20.0 * u),
+                &tag,
+                10.0 * u,
+                Face::MonoBold,
+                f.accent,
+            );
+            let desc_fit = text.fit(desc, 11.0 * u, Face::Mono, w);
+            text.draw(canvas, (x0, y + 38.0 * u), &desc_fit, 11.0 * u, Face::Mono, f.dim);
+            canvas.fill(Rect::new(x0, y + 48.0 * u, w, (2.0 * u).max(2.0)), f.border);
+            y += 48.0 * u + 14.0 * u;
+
+            if !setup.facts.restart_required.is_empty() {
+                y = self.draw_f01_restart(
+                    canvas,
+                    text,
+                    &f,
+                    setup,
+                    Rect::new(x0, y, w, 38.0 * u),
+                    u,
+                );
+            }
+
+            let main = Rect::new(x0, y, w, (body.y + body.h - 12.0 * u - y).max(160.0 * u));
+            match setup.category {
+                Category::Library => {
+                    let rows = setup.rows(settings);
+                    let sel = if setup.sidebar_focus { usize::MAX } else { setup.shown_chosen() };
+                    self.draw_rows(canvas, text, theme, u, main, &rows, sel);
+                }
+                Category::Metadata => {
+                    self.draw_metadata(canvas, text, theme, u, main, setup, settings);
+                }
+                Category::Controllers => {
+                    self.draw_controllers(canvas, text, theme, u, main, setup, settings);
+                }
+                Category::Appearance => {
+                    self.draw_appearance(canvas, text, theme, u, main, setup, settings);
+                }
+                Category::Cores => self.draw_cores(canvas, text, theme, u, main, setup, settings),
+                Category::CoreSettings => {
+                    self.draw_core_settings(canvas, text, theme, u, main, false, setup);
+                }
+                Category::Saves => {
+                    self.draw_saves(canvas, text, theme, u, main, false, setup);
+                }
+                Category::About => self.draw_about(canvas, text, theme, u, main, setup),
+            }
+        } else {
+            // Focused sub-page (Folders, Browser, Regions).
+            let width = (body.w - 44.0 * u).min(900.0 * u);
+            let left = (body.w - width) / 2.0;
+            let mut top = body.y + 18.0 * u;
+            let about = setup.about();
+            if !about.is_empty() {
+                for line in text.wrap(&about, 11.5 * u, Face::Mono, width, 2) {
+                    top += 17.0 * u;
+                    text.draw(canvas, (left, top), &line, 11.5 * u, Face::Mono, f.dim);
+                }
+                top += 12.0 * u;
+            }
+            if let Some(browser) = setup.browser() {
+                top = self.draw_location(canvas, text, theme, u, (left, top, width), browser);
+            }
+            let area =
+                Rect::new(left, top, width, (body.y + body.h - top - 12.0 * u).max(120.0 * u));
+            let rows = setup.rows(settings);
+            self.draw_rows(canvas, text, theme, u, area, &rows, setup.shown_chosen());
+        }
+
+        if let Some(confirm) = &setup.confirm {
+            self.draw_confirm(canvas, text, theme, u, size, confirm);
+        }
+    }
+
+    /// FORGE-01 "Restart required" strip; returns the next free `y`.
+    fn draw_f01_restart(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        text: &mut Text,
+        f: &F01,
+        setup: &Setup,
+        banner: Rect,
+        u: f32,
+    ) -> f32 {
+        let warn = if f.light { Rgba::hex(0xa16207) } else { Rgba::hex(0xfacc15) };
+        canvas.rounded(banner, 3.0 * u, warn.alpha(26));
+        canvas.outline(banner, 3.0 * u, 1.0, warn);
+        canvas.fill(Rect::new(banner.x, banner.y, 3.0 * u, banner.h), warn);
+        let label = if setup.facts.android { "CLOSE TO RESTART" } else { "RESTART NOW" };
+        let btn_w = text.width(label, 11.0 * u, Face::MonoBold) + 26.0 * u;
+        let btn = Rect::new(
+            banner.x + banner.w - btn_w - 5.0 * u,
+            banner.y + 5.0 * u,
+            btn_w,
+            banner.h - 10.0 * u,
+        );
+        let msg = format!(
+            "RESTART REQUIRED \u{b7} {}",
+            setup.facts.restart_required.join(", ").to_uppercase()
+        );
+        let fit = text.fit(&msg, 11.0 * u, Face::MonoBold, (btn.x - banner.x - 24.0 * u).max(60.0));
+        text.draw(
+            canvas,
+            (banner.x + 14.0 * u, banner.y + banner.h * 0.5 + 4.0 * u),
+            &fit,
+            11.0 * u,
+            Face::MonoBold,
+            warn,
+        );
+        canvas.rounded(btn, 2.0 * u, warn);
+        text.draw_centred(
+            canvas,
+            (btn.x + btn.w * 0.5, btn.y + btn.h * 0.5 + 4.0 * u),
+            label,
+            11.0 * u,
+            Face::MonoBold,
+            Rgba::hex(0x0b0d10),
+        );
+        self.hits.push((btn, Hit::RestartApp));
+        banner.y + banner.h + 12.0 * u
+    }
+
+    /// FORGE-01 left subsystem navigation (`SUBSYSTEMS 8/8`, `01`..`08`).
+    fn draw_f01_nav(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        text: &mut Text,
+        f: &F01,
+        setup: &Setup,
+        nav: Rect,
+        u: f32,
+    ) {
+        canvas.fill(nav, f.surface);
+        canvas.fill(Rect::new(nav.x + nav.w - 1.0, nav.y, 1.0, nav.h), f.border);
+        let pad = 8.0 * u;
+        let inner_x = nav.x + pad;
+        let inner_w = nav.w - pad * 2.0;
+        let head_y = nav.y + 10.0 * u;
+        let hdr_col = if setup.sidebar_focus { f.accent } else { f.muted };
+        text.draw(
+            canvas,
+            (inner_x + 8.0 * u, head_y + 15.0 * u),
+            "SUBSYSTEMS",
+            10.0 * u,
+            Face::MonoBold,
+            hdr_col,
+        );
+        let cnt = "8/8";
+        let cw = text.width(cnt, 10.0 * u, Face::MonoBold);
+        text.draw(
+            canvas,
+            (inner_x + inner_w - 8.0 * u - cw, head_y + 15.0 * u),
+            cnt,
+            10.0 * u,
+            Face::MonoBold,
+            f.muted,
+        );
+        canvas.fill(Rect::new(inner_x, head_y + 26.0 * u, inner_w, 1.0), f.border);
+
+        let restore_focus = setup.sidebar_restore_focus;
+        let rst_h = 34.0 * u;
+        let top = head_y + 32.0 * u;
+        let avail = nav.y + nav.h - pad - rst_h - 10.0 * u - top;
+        let row_h = ((avail / Category::ALL.len() as f32) - 4.0 * u).clamp(30.0 * u, 40.0 * u);
+        for (i, &cat) in Category::ALL.iter().enumerate() {
+            let r = Rect::new(inner_x, top + i as f32 * (row_h + 4.0 * u), inner_w, row_h);
+            let is_active = cat == setup.category && !restore_focus;
+            if is_active {
+                canvas.rounded(r, 3.0 * u, f.surface2);
+                canvas.outline(r, 3.0 * u, 1.0, f.border_hi);
+                canvas.fill(Rect::new(r.x, r.y, 3.0 * u, r.h), f.accent);
+                if setup.sidebar_focus {
+                    canvas.outline(r, 3.0 * u, (2.0 * u).max(1.5), f.accent);
+                }
+            }
+            let by = r.y + r.h * 0.5 + 4.5 * u;
+            text.draw(
+                canvas,
+                (r.x + 13.0 * u, by - 0.5 * u),
+                &format!("{:02}", i + 1),
+                10.0 * u,
+                Face::Mono,
+                if is_active { f.accent } else { f.muted },
+            );
+            let label = text.fit(cat.label(), 12.5 * u, Face::Bold, r.w - 48.0 * u);
+            text.draw(
+                canvas,
+                (r.x + 38.0 * u, by),
+                &label,
+                12.5 * u,
+                Face::Bold,
+                if is_active { f.ink } else { f.dim },
+            );
+            self.hits.push((r, Hit::Category(cat)));
+        }
+
+        let last_bottom = top + Category::ALL.len() as f32 * (row_h + 4.0 * u);
+        let rr = Rect::new(inner_x, nav.y + nav.h - pad - rst_h, inner_w, rst_h);
+        if rr.y > last_bottom + 4.0 * u {
+            let rst_foc = setup.sidebar_focus && restore_focus;
+            canvas.rounded(rr, 3.0 * u, f.danger.alpha(if rst_foc { 52 } else { 20 }));
+            canvas.outline(
+                rr,
+                3.0 * u,
+                if rst_foc { (2.0 * u).max(1.5) } else { 1.0 },
+                if rst_foc { f.accent } else { f.danger.alpha(150) },
+            );
+            let lbl = text.fit("RESTORE ALL DEFAULTS", 10.5 * u, Face::MonoBold, rr.w - 12.0 * u);
+            text.draw_centred(
+                canvas,
+                (rr.x + rr.w * 0.5, rr.y + rr.h * 0.5 + 3.8 * u),
+                &lbl,
+                10.5 * u,
+                Face::MonoBold,
+                if rst_foc { f.ink } else { f.danger },
+            );
+            self.hits.push((rr, Hit::RestoreGeneralDefaults));
+        }
+    }
+
+    /// FORGE-01 30px footer: kbd chip prompts left, config telemetry right (or a toast).
+    fn draw_f01_footer(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        text: &mut Text,
+        f: &F01,
+        setup: &Setup,
+        foot: Rect,
+        u: f32,
+    ) {
+        canvas.fill(foot, f.surface);
+        canvas.fill(Rect::new(foot.x, foot.y, foot.w, 1.0), f.border);
+        let mid = foot.y + foot.h * 0.5;
+        let stat = "CONFIG SYNCED \u{b7} ALL 8 SUBSYSTEMS READY";
+        let sw = text.width(stat, 10.0 * u, Face::MonoBold);
+        let sx = foot.x + foot.w - 16.0 * u - sw;
+        let mut x = foot.x + 16.0 * u;
+        if let Some(said) = &setup.said {
+            let fit = text.fit(&said.to_uppercase(), 10.5 * u, Face::MonoBold, sx - x - 40.0 * u);
+            canvas.fill(Rect::new(x, mid - 4.0 * u, 8.0 * u, 8.0 * u), f.accent);
+            text.draw(
+                canvas,
+                (x + 14.0 * u, mid + 3.8 * u),
+                &fit,
+                10.5 * u,
+                Face::MonoBold,
+                f.accent,
+            );
+        } else {
+            for (chip, label, accent) in f01_hints(setup) {
+                let lw = text.width(&label, 10.0 * u, Face::Mono);
+                let chip_w = text.width(&chip, 10.0 * u, Face::MonoBold) + 10.0 * u;
+                if x + chip_w + 6.0 * u + lw > sx - 24.0 * u {
+                    break;
+                }
+                let cw = f01_chip(canvas, text, f, (x, mid), &chip, accent, u);
+                x += cw + 6.0 * u;
+                text.draw(canvas, (x, mid + 3.6 * u), &label, 10.0 * u, Face::Mono, f.dim);
+                x += lw + 18.0 * u;
+            }
+        }
+        canvas.fill(Rect::new(sx - 13.0 * u, mid - 3.0 * u, 6.0 * u, 6.0 * u), f.ok);
+        text.draw(canvas, (sx, mid + 3.6 * u), stat, 10.0 * u, Face::MonoBold, f.muted);
+    }
+
+    /// FORGE-01 rows: grouped into machined panels with cyan mono titles and hairline rows.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_rows_f01(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        text: &mut Text,
+        theme: &Theme,
+        u: f32,
+        area: Rect,
+        rows: &[Row],
+        chosen: usize,
+    ) {
+        let f = F01::of(theme);
+        // Narrow (phone) panels stack the value under the label, like `.s-row` on mobile.
+        let stack = area.w < 520.0 * u;
+        let row_h_of = |r: &Row| if stack && !r.value.is_empty() { 60.0 * u } else { 48.0 * u };
+        let head_h = 34.0 * u;
+        let pad_b = 6.0 * u;
+        let gap = 14.0 * u;
+        // Layout pass: y offset of each row, plus the panel spans (start offset, end offset).
+        let mut starts = Vec::with_capacity(rows.len());
+        let mut panels: Vec<(f32, f32, Option<usize>)> = Vec::new();
+        let mut y = 0.0f32;
+        for (i, row) in rows.iter().enumerate() {
+            if row.kind == Kind::Heading || i == 0 {
+                if let Some(last) = panels.last_mut() {
+                    last.1 = y + pad_b;
+                    y += pad_b + gap;
+                }
+                panels.push((y, y, (row.kind == Kind::Heading).then_some(i)));
+            }
+            starts.push(y);
+            y += if row.kind == Kind::Heading { head_h } else { row_h_of(row) };
+        }
+        if let Some(last) = panels.last_mut() {
+            last.1 = y + pad_b;
+            y += pad_b;
+        }
+        let whole = y;
+        if self.follow
+            && let Some(&start) = starts.get(chosen)
+        {
+            let h =
+                if rows[chosen].kind == Kind::Heading { head_h } else { row_h_of(&rows[chosen]) };
+            // Keep the panel title visible when the first row of a panel is chosen.
+            let top = if chosen > 0 && rows[chosen - 1].kind == Kind::Heading {
+                starts[chosen - 1]
+            } else {
+                start
+            };
+            if top < self.scrolled {
+                self.scrolled = top;
+            } else if start + h + pad_b > self.scrolled + area.h {
+                self.scrolled = start + h + pad_b - area.h;
+            }
+        }
+        self.max_scroll = (whole - area.h).max(0.0);
+        self.scrolled = self.scrolled.clamp(0.0, self.max_scroll);
+        let off = area.y - (self.scrolled + self.scroll_over.offset);
+        canvas.clip(area);
+        for &(p0, p1, head) in &panels {
+            let pr = Rect::new(area.x, off + p0, area.w, p1 - p0);
+            if pr.y + pr.h < area.y || pr.y > area.y + area.h {
+                continue;
+            }
+            canvas.rounded(pr, 3.0 * u, f.surface);
+            canvas.outline(pr, 3.0 * u, 1.0, f.border);
+            if let Some(hi) = head {
+                let title = rows[hi].label.to_uppercase();
+                let fit = text.fit(&title, 10.5 * u, Face::MonoBold, pr.w - 28.0 * u);
+                text.draw(
+                    canvas,
+                    (pr.x + 14.0 * u, pr.y + 22.0 * u),
+                    &fit,
+                    10.5 * u,
+                    Face::MonoBold,
+                    f.accent2,
+                );
+                // Row count on the right of the panel title.
+                let n = rows[hi + 1..].iter().take_while(|r| r.kind != Kind::Heading).count();
+                let cnt = format!("{n:02}");
+                let cw = text.width(&cnt, 10.0 * u, Face::Mono);
+                text.draw(
+                    canvas,
+                    (pr.x + pr.w - 14.0 * u - cw, pr.y + 22.0 * u),
+                    &cnt,
+                    10.0 * u,
+                    Face::Mono,
+                    f.muted,
+                );
+            }
+        }
+        for (at, row) in rows.iter().enumerate() {
+            if row.kind == Kind::Heading {
+                continue;
+            }
+            let y = off + starts[at];
+            let row_h = row_h_of(row);
+            if y + row_h < area.y || y > area.y + area.h {
+                continue;
+            }
+            let rect = Rect::new(area.x + 1.0, y, area.w - 2.0, row_h);
+            let first_in_panel = at == 0 || rows[at - 1].kind == Kind::Heading;
+            if !first_in_panel {
+                canvas.fill(Rect::new(rect.x + 14.0 * u, rect.y, rect.w - 28.0 * u, 1.0), f.border);
+            }
+            let sel = at == chosen;
+            if sel {
+                let sr = Rect::new(
+                    rect.x + 4.0 * u,
+                    rect.y + 2.0 * u,
+                    rect.w - 8.0 * u,
+                    rect.h - 4.0 * u,
+                );
+                canvas.rounded(sr, 3.0 * u, f.surface2);
+                canvas.outline(sr, 3.0 * u, (2.0 * u).max(1.5), f.accent);
+                canvas.fill(Rect::new(sr.x, sr.y, 3.0 * u, sr.h), f.accent);
+            }
+            let hit_y0 = rect.y.max(area.y);
+            let hit_y1 = (rect.y + rect.h).min(area.y + area.h);
+            if hit_y1 > hit_y0 {
+                self.hits.push((
+                    Rect::new(rect.x, hit_y0, rect.w, hit_y1 - hit_y0),
+                    Hit::Row(at, Part::Row),
+                ));
+            }
+            let by = rect.y + rect.h * 0.5 + 5.0 * u;
+            let mut lx = rect.x + 16.0 * u;
+            if let Some(ic) = row.icon {
+                text.draw(
+                    canvas,
+                    (lx, by + 1.0 * u),
+                    ic,
+                    16.0 * u,
+                    Face::Icons,
+                    if sel { f.accent } else { f.muted },
+                );
+                lx += 28.0 * u;
+            }
+            let mut rx = rect.x + rect.w - 16.0 * u;
+            match row.kind {
+                Kind::Switch(on) => {
+                    let sw = Rect::new(
+                        rx - 44.0 * u,
+                        rect.y + (rect.h - 22.0 * u) * 0.5,
+                        44.0 * u,
+                        22.0 * u,
+                    );
+                    f01_toggle(canvas, theme, sw, on, u);
+                    let st = if on { "ON" } else { "OFF" };
+                    let stw = text.width(st, 10.0 * u, Face::MonoBold);
+                    text.draw(
+                        canvas,
+                        (sw.x - 8.0 * u - stw, by - 1.0 * u),
+                        st,
+                        10.0 * u,
+                        Face::MonoBold,
+                        if on { f.accent } else { f.muted },
+                    );
+                    rx = sw.x - stw - 20.0 * u;
+                }
+                Kind::Opens => {
+                    text.draw(
+                        canvas,
+                        (rx - 12.0 * u, by),
+                        ui::CARET_RIGHT,
+                        14.0 * u,
+                        Face::Icons,
+                        f.dim,
+                    );
+                    rx -= 24.0 * u;
+                }
+                Kind::Choice => {
+                    text.draw(
+                        canvas,
+                        (rx - 12.0 * u, by),
+                        ui::CARET_RIGHT,
+                        14.0 * u,
+                        Face::Icons,
+                        f.accent,
+                    );
+                    rx -= 24.0 * u;
+                }
+                Kind::Folder => {
+                    let rw = 86.0 * u;
+                    let rh = 38.0 * u;
+                    let rr = Rect::new(rx - rw, rect.y + (rect.h - rh) * 0.5, rw, rh);
+                    canvas.rounded(rr, 2.0 * u, f.danger.alpha(22));
+                    canvas.outline(rr, 2.0 * u, 1.0, f.danger.alpha(170));
+                    text.draw_centred(
+                        canvas,
+                        (rr.x + rr.w * 0.5, rr.y + rr.h * 0.5 + 3.8 * u),
+                        "REMOVE",
+                        10.5 * u,
+                        Face::MonoBold,
+                        f.danger,
+                    );
+                    self.hits.push((rr, Hit::Row(at, Part::Remove)));
+                    rx = rr.x - 12.0 * u;
+                }
+                Kind::Region(rank, held) => {
+                    let bw = 32.0 * u;
+                    let bh = rect.h - 14.0 * u;
+                    let dn = Rect::new(rx - bw, rect.y + 7.0 * u, bw, bh);
+                    let up = Rect::new(dn.x - bw - 4.0 * u, rect.y + 7.0 * u, bw, bh);
+                    for (r, glyph) in [(up, "^"), (dn, "v")] {
+                        canvas.rounded(r, 2.0 * u, f.surface2);
+                        canvas.outline(r, 2.0 * u, 1.0, f.border_hi);
+                        text.draw_centred(
+                            canvas,
+                            (r.x + r.w * 0.5, r.y + r.h * 0.5 + 4.0 * u),
+                            glyph,
+                            12.0 * u,
+                            Face::MonoBold,
+                            f.ink,
+                        );
+                    }
+                    self.hits.push((up, Hit::Row(at, Part::Up)));
+                    self.hits.push((dn, Hit::Row(at, Part::Down)));
+                    rx = up.x - 12.0 * u;
+                    let badge = if held { format!("#{rank} MOVING") } else { format!("#{rank}") };
+                    let bw2 = text.width(&badge, 11.0 * u, Face::MonoBold);
+                    text.draw(
+                        canvas,
+                        (rx - bw2, by - 1.0 * u),
+                        &badge,
+                        11.0 * u,
+                        Face::MonoBold,
+                        if held { f.accent } else { f.dim },
+                    );
+                    rx -= bw2 + 12.0 * u;
+                }
+                _ => {}
+            }
+            if stack && !row.value.is_empty() {
+                let top = rect.y + 25.0 * u;
+                let lbl = text.fit(&row.label, 14.0 * u, Face::Bold, (rx - lx).max(60.0 * u));
+                text.draw(canvas, (lx, top), &lbl, 14.0 * u, Face::Bold, f.ink);
+                let val_fit = text.fit(&row.value, 11.0 * u, Face::Mono, (rx - lx).max(60.0 * u));
+                text.draw(canvas, (lx, top + 18.0 * u), &val_fit, 11.0 * u, Face::Mono, f.dim);
+                continue;
+            }
+            if !row.value.is_empty() {
+                let max_w = (rect.w * 0.42).max(80.0 * u);
+                let val_fit = text.fit(&row.value, 11.5 * u, Face::Mono, max_w);
+                let fw = text.width(&val_fit, 11.5 * u, Face::Mono);
+                text.draw(canvas, (rx - fw, by - 1.0 * u), &val_fit, 11.5 * u, Face::Mono, f.dim);
+                rx -= fw + 14.0 * u;
+            }
+            let lbl = text.fit(&row.label, 14.0 * u, Face::Bold, (rx - lx).max(60.0 * u));
+            text.draw(canvas, (lx, by), &lbl, 14.0 * u, Face::Bold, f.ink);
+        }
+        canvas.unclip();
+    }
+}
+
+impl SetupView {
+    /// FORGE-01 mobile header: square back key, deck title and mono telemetry.
+    fn draw_f01_mobile_header(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        text: &mut Text,
+        theme: &Theme,
+        setup: &Setup,
+        fm: crate::mobile::FrameMetrics,
+        header_h: f32,
+        compact: bool,
+    ) -> (f32, f32) {
+        let f = F01::of(theme);
+        let (size, safe, u) = (fm.size, fm.safe, fm.u);
+        let pad = 12.0 * u;
+        let header_bottom = safe.y + header_h;
+        canvas.fill(Rect::new(0.0, 0.0, size.0, header_bottom), f.surface);
+        canvas.fill(Rect::new(0.0, header_bottom - 1.0, size.0, 1.0), f.border);
+        canvas.fill(Rect::new(0.0, 0.0, size.0, (2.0 * u).max(2.0)), f.accent);
+        if !setup.facts.is_fullscreen && !setup.facts.android {
+            self.hits.push((Rect::new(0.0, 0.0, size.0, header_bottom), Hit::TitleBarDrag));
+        }
+        let back_s = 44.0 * u;
+        let back_r = Rect::new(safe.x + pad, safe.y + (header_h - back_s) * 0.5, back_s, back_s);
+        canvas.rounded(back_r, 3.0 * u, f.surface2);
+        canvas.outline(back_r, 3.0 * u, 1.0, f.border_hi);
+        text.draw_centred(
+            canvas,
+            (back_r.x + back_r.w * 0.5, back_r.y + back_r.h * 0.5 + 6.0 * u),
+            ui::ARROW_LEFT,
+            17.0 * u,
+            Face::Icons,
+            f.ink,
+        );
+        self.hits.push((back_r, Hit::Back));
+
+        let title_right = if !fm.portrait && !setup.facts.is_fullscreen && !setup.facts.android {
+            let ([min_r, max_r, close_r], next_right) = crate::draw::draw_window_controls(
+                canvas,
+                text,
+                Rect::new(0.0, safe.y, size.0, header_h),
+                u,
+                setup.facts.is_maximized,
+                &theme.colours,
+            );
+            self.hits.push((min_r, Hit::WinMinimize));
+            self.hits.push((max_r, Hit::WinMaximize));
+            self.hits.push((close_r, Hit::WinClose));
+            next_right
+        } else {
+            safe.x + safe.w - pad
+        };
+        let main_page = matches!(setup.page, Page::Main);
+        let tx = back_r.x + back_r.w + 12.0 * u;
+        if compact && main_page {
+            // Short landscape phones: the module rail lives in the header row itself.
+            return (tx - 4.0 * u, title_right - 8.0 * u);
+        }
+        let title_w = (title_right - tx).max(80.0 * u);
+        let title =
+            if main_page { "SYSTEM ENGINEERING DECK".into() } else { setup.title().to_uppercase() };
+        let fit = text.fit(&title, 15.0 * u, Face::Bold, title_w);
+        text.draw(
+            canvas,
+            (tx, safe.y + header_h * 0.5 - 1.0 * u),
+            &fit,
+            15.0 * u,
+            Face::Bold,
+            f.ink,
+        );
+        let tele = if main_page {
+            format!("MODULE {:02}/08 \u{b7} AUTO-PERSISTED", f01_index(setup.category))
+        } else {
+            "SUBSYSTEM DETAIL \u{b7} AUTO-PERSISTED".into()
+        };
+        let tfit = text.fit(&tele, 9.5 * u, Face::Mono, title_w);
+        text.draw(
+            canvas,
+            (tx, safe.y + header_h * 0.5 + 14.0 * u),
+            &tfit,
+            9.5 * u,
+            Face::Mono,
+            if main_page { f.accent } else { f.dim },
+        );
+        (tx, title_right)
+    }
+
+    /// FORGE-01 mobile module rail: horizontally swipeable `01 Library` .. `08 About` keys.
+    fn draw_f01_mobile_rail(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        text: &mut Text,
+        theme: &Theme,
+        u: f32,
+        strip: Rect,
+        active: Category,
+        sidebar_focus: bool,
+        in_header: bool,
+    ) {
+        let f = F01::of(theme);
+        if !in_header {
+            canvas.fill(Rect::new(0.0, strip.y, canvas.size().0, strip.h), f.surface);
+            canvas.fill(Rect::new(0.0, strip.y + strip.h - 1.0, canvas.size().0, 1.0), f.border);
+        }
+        let pad = if in_header { 4.0 * u } else { 8.0 * u };
+        let gap = 6.0 * u;
+        let chip_h = 44.0 * u;
+        let chip_y = strip.y + (strip.h - chip_h) * 0.5;
+        let cats = Category::ALL;
+        let widths: Vec<f32> = cats
+            .iter()
+            .map(|cat| {
+                text.width(cat.label(), 12.5 * u, Face::Bold)
+                    + text.width("00", 10.0 * u, Face::Mono)
+                    + 34.0 * u
+            })
+            .collect();
+        let mut whole: f32 = widths.iter().map(|w| w + gap).sum::<f32>() - gap;
+        let view_w = (strip.w - pad * 2.0).max(40.0 * u);
+        // Wide handhelds: stretch the keys so the rail spans the whole row.
+        let mut widths = widths;
+        if whole < view_w {
+            let extra = (view_w - whole) / cats.len() as f32;
+            widths.iter_mut().for_each(|w| *w += extra);
+            whole = view_w;
+        }
+        self.cat_max_scroll = (whole - view_w).max(0.0);
+        if self.last_mobile_cat != Some(active) {
+            self.last_mobile_cat = Some(active);
+            let mut ax = 0.0f32;
+            for (&cat, &w) in cats.iter().zip(&widths) {
+                if cat == active {
+                    if ax < self.cat_scroll {
+                        self.cat_scroll = ax;
+                    } else if ax + w > self.cat_scroll + view_w {
+                        self.cat_scroll = ax + w - view_w;
+                    }
+                    break;
+                }
+                ax += w + gap;
+            }
+        }
+        self.cat_scroll = self.cat_scroll.clamp(0.0, self.cat_max_scroll);
+        let clip = Rect::new(strip.x + pad, strip.y, view_w, strip.h);
+        canvas.clip(clip);
+        let mut x = clip.x - (self.cat_scroll + self.cat_over.offset);
+        for (i, (&cat, &w)) in cats.iter().zip(&widths).enumerate() {
+            let key = Rect::new(x, chip_y, w, chip_h);
+            if key.x + key.w >= clip.x && key.x <= clip.x + clip.w {
+                let is_active = cat == active;
+                canvas.rounded(key, 3.0 * u, if is_active { f.surface2 } else { f.bg });
+                canvas.outline(key, 3.0 * u, 1.0, if is_active { f.border_hi } else { f.border });
+                if is_active {
+                    canvas.fill(Rect::new(key.x, key.y, 3.0 * u, key.h), f.accent);
+                    if sidebar_focus {
+                        canvas.outline(key, 3.0 * u, (2.0 * u).max(1.5), f.accent);
+                    }
+                }
+                let by = key.y + key.h * 0.5 + 4.5 * u;
+                let idx = format!("{:02}", i + 1);
+                let iw = text.draw(
+                    canvas,
+                    (key.x + 12.0 * u, by - 0.5 * u),
+                    &idx,
+                    10.0 * u,
+                    Face::Mono,
+                    if is_active { f.accent } else { f.muted },
+                );
+                text.draw(
+                    canvas,
+                    (key.x + 12.0 * u + iw + 8.0 * u, by),
+                    cat.label(),
+                    12.5 * u,
+                    Face::Bold,
+                    if is_active { f.ink } else { f.dim },
+                );
+                let x0 = key.x.max(clip.x);
+                let x1 = (key.x + key.w).min(clip.x + clip.w);
+                // Keys scrolled almost out of the rail stay visible but untappable slivers.
+                if x1 - x0 >= 36.0 * u {
+                    self.hits.push((Rect::new(x0, strip.y, x1 - x0, strip.h), Hit::Category(cat)));
+                }
+            }
+            x += w + gap;
+        }
+        let fade_w = 22.0 * u;
+        if self.cat_scroll > 1.0 {
+            canvas.fade_h(Rect::new(clip.x, strip.y, fade_w, strip.h - 1.0), f.surface, true);
+        }
+        if self.cat_scroll < self.cat_max_scroll - 1.0 {
+            canvas.fade_h(
+                Rect::new(clip.x + clip.w - fade_w, strip.y, fade_w, strip.h - 1.0),
+                f.surface,
+                false,
+            );
+        }
+        canvas.unclip();
+    }
+
+    /// FORGE-01 compact mobile section head (`01 // LIBRARY & ROM FOLDERS`); returns its height.
+    fn draw_f01_mobile_head(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        text: &mut Text,
+        theme: &Theme,
+        u: f32,
+        (x, y, w): (f32, f32, f32),
+        cat: Category,
+    ) -> f32 {
+        let f = F01::of(theme);
+        let (head, _) = f01_section(cat);
+        let h2 = format!("{:02} // {}", f01_index(cat), head);
+        let fit = text.fit(&h2, 14.0 * u, Face::Bold, w);
+        text.draw(canvas, (x, y + 17.0 * u), &fit, 14.0 * u, Face::Bold, f.ink);
+        canvas.fill(Rect::new(x, y + 26.0 * u, w, (2.0 * u).max(2.0)), f.border);
+        36.0 * u
+    }
+}
+
+/// Controller prompts shown in the Settings bottom bar for the current page and focus.
+fn bottom_hints(setup: &Setup) -> Vec<(&'static str, &'static str)> {
+    match setup.page {
+        Page::Main if setup.sidebar_focus => {
+            vec![(prompt::DPAD, "Categories"), (prompt::A, "Enter"), (prompt::B, "Close")]
+        }
+        Page::Main if setup.category == Category::CoreSettings => match &setup.core_settings.page {
+            CoreSettingsPage::CoreList => {
+                vec![(prompt::DPAD, "Select Core"), (prompt::A, "Open"), (prompt::B, "Sidebar")]
+            }
+            CoreSettingsPage::CoreHub { .. } => vec![
+                (prompt::DPAD, "Row / Action"),
+                (prompt::A, "Select"),
+                (prompt::Y, "New Profile"),
+                (prompt::B, "All Cores"),
+            ],
+            CoreSettingsPage::Edit { tab: ProfileEditorTab::Controls, .. } => vec![
+                (prompt::LB, "Prev Tab"),
+                (prompt::RB, "Next Tab"),
+                (prompt::A, "Bind"),
+                (prompt::X, "Reset"),
+                (prompt::B, "Profiles"),
+            ],
+            CoreSettingsPage::Edit { .. } => vec![
+                (prompt::LB, "Prev Tab"),
+                (prompt::RB, "Next Tab"),
+                (prompt::A, "Change"),
+                (prompt::Y, "Restore Defaults"),
+                (prompt::B, "Profiles"),
+            ],
+        },
+        Page::Main if setup.category == Category::Saves => match &setup.saves.page {
+            SavesPage::CoreList => {
+                vec![(prompt::DPAD, "Select Core"), (prompt::A, "Open"), (prompt::B, "Sidebar")]
+            }
+            SavesPage::CoreGames { .. } => {
+                vec![(prompt::DPAD, "Select Game"), (prompt::A, "Manage"), (prompt::B, "All Cores")]
+            }
+            SavesPage::GameDetail { .. } => vec![
+                (prompt::LB, "Saves / States"),
+                (prompt::DPAD, "Row / Action"),
+                (prompt::A, "Select"),
+                (prompt::B, "Games"),
+            ],
+        },
+        Page::Main if setup.category == Category::Controllers => vec![
+            (prompt::LB, "Prev Port"),
+            (prompt::RB, "Next Port"),
+            (prompt::DPAD, "Navigate / Adjust"),
+            (prompt::A, "Select"),
+            (prompt::B, "Sidebar"),
+        ],
+        Page::Main => {
+            vec![(prompt::DPAD, "Navigate"), (prompt::A, "Select / Change"), (prompt::B, "Back")]
+        }
+        Page::Browse(..) | Page::BrowseRoot(..) => vec![
+            (prompt::A, "Open"),
+            (prompt::X, "Use Folder"),
+            (prompt::Y, "Places"),
+            (prompt::B, "Back"),
+        ],
+        Page::Folders(_) => {
+            vec![(prompt::A, "Choose"), (prompt::X, "Remove"), (prompt::B, "Back")]
+        }
+        Page::Regions => vec![(prompt::A, "Move / Place"), (prompt::B, "Back")],
     }
 }
 

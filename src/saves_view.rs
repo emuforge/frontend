@@ -187,7 +187,14 @@ fn draw_core_list(
     );
     y += sum_h + 14.0 * u;
 
-    text.draw(canvas, (area.x, y + 14.0 * u), "SAVES BY SYSTEM", 12.0 * u, Face::Bold, c.dim);
+    text.draw(
+        canvas,
+        (area.x, y + 14.0 * u),
+        "SAVES BY SYSTEM",
+        12.0 * u,
+        crate::setup_view::section_face(theme),
+        crate::setup_view::section_col(theme, c.dim),
+    );
     y += 22.0 * u;
 
     if cores.is_empty() {
@@ -799,8 +806,8 @@ fn draw_battery_saves_tab(
         (body.x, ry + 14.0 * u),
         &format!("BACKUPS ({})", backups.len()),
         12.0 * u,
-        Face::Bold,
-        c.dim,
+        crate::setup_view::section_face(theme),
+        crate::setup_view::section_col(theme, c.dim),
     );
     ry += 22.0 * u;
     if backups.is_empty() {
@@ -894,8 +901,8 @@ fn draw_battery_saves_tab(
         (body.x, ry + 14.0 * u),
         &format!("IMPORT FROM SAVE_EXPORTS ({})", imports.len()),
         12.0 * u,
-        Face::Bold,
-        c.dim,
+        crate::setup_view::section_face(theme),
+        crate::setup_view::section_col(theme, c.dim),
     );
     ry += 22.0 * u;
     if imports.is_empty() {
