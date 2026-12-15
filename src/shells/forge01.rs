@@ -1948,7 +1948,17 @@ fn draw_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, p: &Pal, u: f32
 fn draw_hero(home: &mut Home, canvas: &mut Canvas<'_>, work: Rect, p: &Pal, u: f32, phone: bool) {
     let fh = draw_filter_strip(home, canvas, work, p, u, phone);
     let body = Rect::new(work.x, work.y + fh, work.w, work.h - fh);
-    let shelf_h = (if phone { 132.0 * u } else { 156.0 * u }).min(body.h * 0.44);
+    // Give the bottom cover/icon shelf enough vertical room to display full 2:3 / square covers
+    // cleanly without cropping, while keeping the upper Hero stage sleek and widescreen.
+    let shelf_h = if phone {
+        if body.h < 280.0 * u {
+            (body.h * 0.45).min(126.0 * u)
+        } else {
+            (body.h * 0.36).clamp(168.0 * u, 214.0 * u)
+        }
+    } else {
+        (body.h * 0.42).clamp(216.0 * u, 260.0 * u).min(body.h * 0.46)
+    };
     home.forge_nav.shelf = true;
     if home.visible().is_empty() {
         draw_no_match(home, canvas, body, p, u);
@@ -2368,8 +2378,15 @@ fn draw_hero_shelf(
         shelf.w - 2.0 * pad,
         shelf.h - if phone { 12.0 } else { 16.0 } * u,
     );
-    let tile_w = if phone { 108.0 * u } else { 126.0 * u };
-    let gap = 9.0 * u;
+    let footer_h = if phone { 36.0 * u } else { 42.0 * u };
+    let art_h = (strip.h - footer_h - 3.0 * u).max(28.0 * u);
+    // Proportion card width for 2:3 portrait grids and square covers (full icon visible, no crop).
+    let tile_w = if phone {
+        (art_h * 0.72).clamp(92.0 * u, 126.0 * u)
+    } else {
+        (art_h * 0.74).clamp(132.0 * u, 158.0 * u)
+    };
+    let gap = 10.0 * u;
     let shown = home.visible();
     let cols = (((strip.w + gap) / (tile_w + gap)).floor() as usize).max(1);
     home.seen = (1, cols);
@@ -2390,41 +2407,59 @@ fn draw_hero_shelf(
             stroke(canvas, Rect::new(r.x - 1.0, r.y - 1.0, r.w + 2.0, r.h + 2.0), 1.0, p.accent);
         }
         canvas.fill(Rect::new(r.x, r.y, r.w, 2.0 * u), d.sys_col);
-        let art_h = (strip.h - if phone { 34.0 * u } else { 38.0 * u }).max(24.0 * u);
         let art = Rect::new(r.x + 1.0, r.y + 2.0 * u, r.w - 2.0, art_h);
-        // Bottom shelf shows cover/icon artwork (box_art), distinct from the upper Hero banner.
+        // Bottom shelf shows the full cover/icon artwork uncropped (contain), distinct from Hero.
         let (hero, _, box_art, _) = home.artwork_of(&d.entry);
-        canvas.clip(art);
+        let art_clip = Rect::new(
+            art.x.max(strip.x),
+            art.y,
+            ((art.x + art.w).min(strip.x + strip.w) - art.x.max(strip.x)).max(0.0),
+            art.h,
+        );
+        canvas.clip(art_clip);
         if let Some(cover) = box_art.or(hero) {
-            canvas.image_cover(art, &cover, 1.0);
-        } else {
-            pcb_card(&mut home.text, canvas, art, &d, p, u * 0.78, true);
+            canvas.fill(art, p.s2);
+            canvas.image_contain(art.inset(2.0 * u), &cover, 1.0);
+        } else if art_clip.w > 1.0 {
+            let peeking = r.x + r.w > strip.x + strip.w + 1.0;
+            let pcb_rect = if peeking { art_clip } else { art };
+            pcb_card(
+                &mut home.text,
+                canvas,
+                pcb_rect,
+                &d,
+                p,
+                u * 0.85,
+                art.h < 100.0 * u || peeking,
+            );
         }
         canvas.unclip();
         canvas.clip(strip);
         canvas.fill(Rect::new(art.x, art.y + art.h, art.w, 1.0), p.border);
         let vis_right = strip.x + strip.w;
-        let vis_room = (vis_right - (r.x + 7.0 * u) - 4.0 * u).min(r.w - 14.0 * u);
+        let tx = r.x + 8.0 * u;
+        let vis_room = (vis_right - tx - 6.0 * u).min(r.w - 16.0 * u);
         if vis_room > 14.0 * u {
-            let t = home.text.fit(&d.title, 11.0 * u, Face::Bold, vis_room);
+            let ts = if phone { 10.5 * u } else { 11.0 * u };
+            let t = home.text.fit(&d.title, ts, Face::Bold, vis_room);
             home.text.draw(
                 canvas,
-                (r.x + 7.0 * u, art.y + art.h + 16.0 * u),
+                (tx, art.y + art.h + if phone { 15.0 * u } else { 17.0 * u }),
                 &t,
-                11.0 * u,
+                ts,
                 Face::Bold,
                 p.ink,
             );
-            let sy = r.y + r.h - 13.0 * u;
+            let sy = r.y + r.h - if phone { 10.0 * u } else { 12.0 * u };
             let sys_lbl = d.sys().label.to_uppercase();
             let lw = led_w(&home.text, d.stage, false, u);
-            let show_led = r.x + r.w - 7.0 * u <= vis_right + 1.0;
+            let show_led = r.x + r.w - 8.0 * u <= vis_right + 1.0 && r.w >= lw + 36.0 * u;
             let sys_room =
-                if show_led { (r.w - 18.0 * u - lw).min(vis_room).max(12.0 * u) } else { vis_room };
+                if show_led { (r.w - 22.0 * u - lw).min(vis_room).max(12.0 * u) } else { vis_room };
             let sf = home.text.fit(&sys_lbl, 9.0 * u, Face::MonoBold, sys_room);
             home.text.draw(
                 canvas,
-                (r.x + 7.0 * u, sy + 3.2 * u),
+                (tx, sy + 3.2 * u),
                 &sf,
                 9.0 * u,
                 Face::MonoBold,
@@ -2434,7 +2469,7 @@ fn draw_hero_shelf(
                 led_meter(
                     canvas,
                     &mut home.text,
-                    r.x + r.w - 7.0 * u - lw,
+                    r.x + r.w - 8.0 * u - lw,
                     sy,
                     d.stage,
                     false,
