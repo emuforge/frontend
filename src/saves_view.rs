@@ -141,7 +141,7 @@ fn draw_core_list(
     let mut right_edge = sum_r.x + sum_r.w - 14.0 * u;
     if !setup.facts.android {
         let btn_w = 132.0 * u;
-        let btn_h = 34.0 * u;
+        let btn_h = 38.0 * u;
         let btn_r = Rect::new(right_edge - btn_w, sum_r.y + (sum_h - btn_h) * 0.5, btn_w, btn_h);
         canvas.rounded(btn_r, 8.0 * u, c.raised);
         if open_foc {

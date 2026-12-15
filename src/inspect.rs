@@ -128,14 +128,7 @@ pub(crate) fn inspect_home(home: &mut Home, size: (u32, u32), out: &mut UiRecord
             | HomeHit::DetailScrape
             | HomeHit::DetailResearch
             | HomeHit::DetailEdit
-            | HomeHit::DetailInfo
-            | HomeHit::Versions => {
-                if rect.y > vh * 0.84 {
-                    expand(&mut bot_hull, ir);
-                } else {
-                    expand(&mut det_hull, ir);
-                }
-            }
+            | HomeHit::Versions => expand(&mut det_hull, ir),
             HomeHit::MobileLibraryTab | HomeHit::MobileSystemsSheet => expand(&mut bot_hull, ir),
             HomeHit::Version(_)
             | HomeHit::StartItem(_)
@@ -415,11 +408,6 @@ fn describe_home_hit(
         HomeHit::DetailActions => {
             m.role = UiRole::Button;
             m.label = "Game Actions".into();
-            m.pad_focusable = true;
-        }
-        HomeHit::DetailInfo => {
-            m.role = UiRole::Button;
-            m.label = "Game Details".into();
             m.pad_focusable = true;
         }
         HomeHit::Settings => {

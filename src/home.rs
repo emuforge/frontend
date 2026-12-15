@@ -208,7 +208,6 @@ pub(crate) enum Hit {
     SetLayout(Layout),
     StartMenu,
     DetailActions,
-    DetailInfo,
     FullscreenToggle,
     Settings,
     DetailPlay,
@@ -5947,7 +5946,6 @@ impl View for Home {
                 self.start_menu = Some(0);
                 self.anim.on_overlay_open(self.gpu_accelerated);
             }
-            Hit::DetailInfo => self.open_game_info(),
             Hit::DetailActions => {
                 if let Some(group) = self.chosen_group().cloned() {
                     let entry = self.entry(group.chosen()).clone();

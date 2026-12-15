@@ -1481,9 +1481,10 @@ impl SetupView {
         let clip = Rect::new(strip.x + pad, strip.y, view_w, strip.h);
         canvas.clip(clip);
         let mut x = clip.x - (self.cat_scroll + self.cat_over.offset);
+        let clip_right = clip.x + clip.w;
         for (&cat, &w) in cats.iter().zip(&widths) {
             let pill = Rect::new(x, chip_y, w, chip_h);
-            if pill.x + pill.w >= clip.x && pill.x <= clip.x + clip.w {
+            if pill.x + pill.w >= clip.x && pill.x <= clip_right {
                 let is_active = cat == active;
                 if theme.style == UiStyle::Deck {
                     let light = crate::style::is_light(c.background);
@@ -1513,14 +1514,19 @@ impl SetupView {
                         Face::Icons,
                         if is_active { c.on_accent } else { c.dim },
                     );
-                    text.draw(
-                        canvas,
-                        (ibox.x + ibox.w + 7.0 * u, baseline),
-                        cat.label(),
-                        13.0 * u,
-                        Face::Bold,
-                        if is_active { c.text } else { c.dim },
-                    );
+                    let lbl_x = ibox.x + ibox.w + 7.0 * u;
+                    let lbl_room = (clip_right - lbl_x - 4.0 * u).min(pill.x + pill.w - lbl_x - 4.0 * u);
+                    if lbl_x >= clip.x && lbl_room >= 14.0 * u {
+                        let lfit = text.fit(cat.label(), 13.0 * u, Face::Bold, lbl_room);
+                        text.draw(
+                            canvas,
+                            (lbl_x, baseline),
+                            &lfit,
+                            13.0 * u,
+                            Face::Bold,
+                            if is_active { c.text } else { c.dim },
+                        );
+                    }
                 } else {
                     canvas.rounded(pill, 12.0 * u, if is_active { c.accent } else { c.raised });
                     if is_active && sidebar_focus {
@@ -1535,18 +1541,16 @@ impl SetupView {
                         Face::Icons,
                         fg,
                     );
-                    text.draw(
-                        canvas,
-                        (pill.x + 31.0 * u, baseline),
-                        cat.label(),
-                        13.5 * u,
-                        Face::Bold,
-                        fg,
-                    );
+                    let lbl_x = pill.x + 31.0 * u;
+                    let lbl_room = (clip_right - lbl_x - 4.0 * u).min(pill.x + pill.w - lbl_x - 4.0 * u);
+                    if lbl_x >= clip.x && lbl_room >= 14.0 * u {
+                        let lfit = text.fit(cat.label(), 13.5 * u, Face::Bold, lbl_room);
+                        text.draw(canvas, (lbl_x, baseline), &lfit, 13.5 * u, Face::Bold, fg);
+                    }
                 }
                 let x0 = pill.x.max(clip.x);
-                let x1 = (pill.x + pill.w).min(clip.x + clip.w);
-                if x1 > x0 {
+                let x1 = (pill.x + pill.w).min(clip_right);
+                if x1 - x0 >= 36.0 * u {
                     self.hits.push((Rect::new(x0, strip.y, x1 - x0, strip.h), Hit::Category(cat)));
                 }
             }
@@ -1762,7 +1766,7 @@ impl SetupView {
         self.touch_sys_strip = strip;
         let icon_s = 20.0 * u;
         let gap = 6.0 * u;
-        let chip_h = 32.0 * u;
+        let chip_h = 36.0 * u;
         let chip_y = strip.y + (strip.h - chip_h) * 0.5;
         let base_y = chip_y + chip_h * 0.5 + 4.0 * u;
         let widths: Vec<f32> = order
@@ -1775,9 +1779,9 @@ impl SetupView {
                         + 18.0 * u
                         + if has_img { icon_s + 5.0 * u } else { 0.0 }
                 } else if has_img {
-                    icon_s + 14.0 * u
+                    (icon_s + 18.0 * u).max(38.0 * u)
                 } else {
-                    text.width(SYSTEMS[s].label, 11.5 * u, Face::Bold) + 14.0 * u
+                    (text.width(SYSTEMS[s].label, 11.5 * u, Face::Bold) + 14.0 * u).max(38.0 * u)
                 }
             })
             .collect();
@@ -1814,18 +1818,22 @@ impl SetupView {
                         );
                         tx += icon_s + 5.0 * u;
                     }
-                    text.draw(
-                        canvas,
-                        (tx, base_y),
-                        SYSTEMS[sys_idx].label,
-                        12.0 * u,
-                        Face::Bold,
-                        if selected { Rgba::hex(0xffffff) } else { c.text },
-                    );
+                    let room = (strip.x + strip.w - tx - 4.0 * u).max(0.0);
+                    if tx >= strip.x && room >= 14.0 * u {
+                        let lfit = text.fit(SYSTEMS[sys_idx].label, 12.0 * u, Face::Bold, room);
+                        text.draw(
+                            canvas,
+                            (tx, base_y),
+                            &lfit,
+                            12.0 * u,
+                            Face::Bold,
+                            if selected { Rgba::hex(0xffffff) } else { c.text },
+                        );
+                    }
                 }
                 let x0 = pill.x.max(strip.x);
                 let x1 = (pill.x + pill.w).min(strip.x + strip.w);
-                if x1 > x0 {
+                if x1 - x0 >= 36.0 * u {
                     self.hits.push((
                         Rect::new(x0, strip.y, x1 - x0, strip.h),
                         Hit::TouchSystem(sys_idx),
@@ -1835,126 +1843,145 @@ impl SetupView {
             sx += w + gap;
         }
         canvas.unclip();
-        cy += strip_h + 8.0 * u;
+        let ctrl_bot = ctrl_area.y + ctrl_area.h;
+        cy += strip_h + 6.0 * u;
 
         // 2. Touch Enabled On/Off + Mode (Overlay vs Bezel)
-        let bh = 34.0 * u;
+        let bh = 38.0 * u;
         let half = (ctrl_area.w - 6.0 * u) * 0.5;
         let en_w = (ctrl_area.w * 0.34).clamp(64.0 * u, 86.0 * u);
         let m_w = ((ctrl_area.w - en_w - 10.0 * u) * 0.5).max(48.0 * u);
-        let en_r = Rect::new(ctrl_area.x, cy, en_w, bh);
-        let en_bg =
-            if setup.touch_layout.enabled { Rgba::hex(0x2f8f50) } else { c.danger.alpha(68) };
-        canvas.rounded(en_r, 9.0 * u, en_bg);
-        let en_lbl = if setup.touch_layout.enabled { "On" } else { "Off" };
-        text.draw_centred(
-            canvas,
-            (en_r.x + en_r.w * 0.5, en_r.y + en_r.h * 0.5 + 4.5 * u),
-            en_lbl,
-            12.0 * u,
-            Face::Bold,
-            Rgba::hex(0xffffff),
-        );
-        self.hits.push((en_r, Hit::TouchEnabled));
-
-        let mx0 = en_r.x + en_r.w + 5.0 * u;
-        for (i, (mode, lbl)) in
-            [(TouchMode::Overlay, "Overlay"), (TouchMode::Bezel, "Bezel")].iter().enumerate()
-        {
-            let r = Rect::new(mx0 + i as f32 * (m_w + 5.0 * u), cy, m_w, bh);
-            let on = setup.touch_layout.enabled && setup.touch_layout.mode == *mode;
-            canvas.rounded(r, 9.0 * u, if on { c.accent } else { c.raised });
-            let mfit = text.fit(lbl, 11.5 * u, Face::Bold, r.w - 6.0 * u);
+        if cy + bh <= ctrl_bot {
+            let en_r = Rect::new(ctrl_area.x, cy, en_w, bh);
+            let en_bg =
+                if setup.touch_layout.enabled { Rgba::hex(0x2f8f50) } else { c.danger.alpha(68) };
+            canvas.rounded(en_r, 9.0 * u, en_bg);
+            let en_lbl = if setup.touch_layout.enabled { "On" } else { "Off" };
             text.draw_centred(
                 canvas,
-                (r.x + r.w * 0.5, r.y + r.h * 0.5 + 4.5 * u),
-                &mfit,
-                11.5 * u,
-                Face::Bold,
-                if on { c.on_accent } else { c.text },
-            );
-            self.hits.push((r, Hit::TouchMode(*mode)));
-        }
-        cy += bh + 6.0 * u;
-
-        // 3. Orientation 50/50
-        for (i, (orient, lbl)) in
-            [(TouchOrientation::Portrait, "Portrait"), (TouchOrientation::Landscape, "Landscape")]
-                .iter()
-                .enumerate()
-        {
-            let r = Rect::new(ctrl_area.x + i as f32 * (half + 6.0 * u), cy, half, bh);
-            let on = setup.touch_orient == *orient;
-            canvas.rounded(r, 9.0 * u, if on { c.accent } else { c.raised });
-            text.draw_centred(
-                canvas,
-                (r.x + r.w * 0.5, r.y + r.h * 0.5 + 4.5 * u),
-                lbl,
+                (en_r.x + en_r.w * 0.5, en_r.y + en_r.h * 0.5 + 4.5 * u),
+                en_lbl,
                 12.0 * u,
                 Face::Bold,
-                if on { c.on_accent } else { c.text },
+                Rgba::hex(0xffffff),
             );
-            self.hits.push((r, Hit::TouchOrient(*orient)));
-        }
-        cy += bh + 10.0 * u;
+            self.hits.push((en_r, Hit::TouchEnabled));
 
-        // 4. Selected hint + Size -/+ row
-        let sel_txt = match setup.touch_selected.as_deref() {
-            Some("screen") => {
-                let pct = (setup.touch_layout.screen(setup.touch_orient).map_or(1.0, |s| s.scale)
-                    * 100.0)
-                    .round() as i32;
-                format!("Screen ({pct}%)")
+            let mx0 = en_r.x + en_r.w + 5.0 * u;
+            for (i, (mode, lbl)) in
+                [(TouchMode::Overlay, "Overlay"), (TouchMode::Bezel, "Bezel")].iter().enumerate()
+            {
+                let r = Rect::new(mx0 + i as f32 * (m_w + 5.0 * u), cy, m_w, bh);
+                let on = setup.touch_layout.enabled && setup.touch_layout.mode == *mode;
+                canvas.rounded(r, 9.0 * u, if on { c.accent } else { c.raised });
+                let mfit = text.fit(lbl, 11.5 * u, Face::Bold, r.w - 6.0 * u);
+                text.draw_centred(
+                    canvas,
+                    (r.x + r.w * 0.5, r.y + r.h * 0.5 + 4.5 * u),
+                    &mfit,
+                    11.5 * u,
+                    Face::Bold,
+                    if on { c.on_accent } else { c.text },
+                );
+                self.hits.push((r, Hit::TouchMode(*mode)));
             }
-            Some("bezel") => "Bezel deck".to_owned(),
-            Some(id) => format!("Button: {id}"),
-            None => "Drag screen, corners, or buttons".to_owned(),
-        };
-        let sfit = text.fit(&sel_txt, 11.5 * u, Face::Bold, ctrl_area.w);
-        text.draw(
-            canvas,
-            (ctrl_area.x + 2.0 * u, cy + 12.0 * u),
-            &sfit,
-            11.5 * u,
-            section_face(theme),
-            section_col(theme, c.dim),
-        );
-        cy += 20.0 * u;
+            cy += bh + 6.0 * u;
+        }
 
-        let sq = 34.0 * u;
-        let sm = Rect::new(ctrl_area.x, cy, sq, bh);
-        canvas.rounded(sm, 8.0 * u, c.raised);
-        text.draw_centred(
-            canvas,
-            (sm.x + sm.w * 0.5, sm.y + sm.h * 0.5 + 5.0 * u),
-            "-",
-            15.0 * u,
-            Face::Bold,
-            c.text,
-        );
-        self.hits.push((sm, Hit::TouchScale(-1)));
-        let sp = Rect::new(ctrl_area.x + ctrl_area.w - sq, cy, sq, bh);
-        canvas.rounded(sp, 8.0 * u, c.raised);
-        text.draw_centred(
-            canvas,
-            (sp.x + sp.w * 0.5, sp.y + sp.h * 0.5 + 5.0 * u),
-            "+",
-            15.0 * u,
-            Face::Bold,
-            c.text,
-        );
-        self.hits.push((sp, Hit::TouchScale(1)));
-        text.draw_centred(
-            canvas,
-            (ctrl_area.x + ctrl_area.w * 0.5, cy + bh * 0.5 + 4.5 * u),
-            "Size",
-            12.0 * u,
-            Face::Bold,
-            c.text,
-        );
-        cy += bh + 6.0 * u;
+        // 3. Orientation 50/50
+        if cy + bh <= ctrl_bot {
+            for (i, (orient, lbl)) in [
+                (TouchOrientation::Portrait, "Portrait"),
+                (TouchOrientation::Landscape, "Landscape"),
+            ]
+            .iter()
+            .enumerate()
+            {
+                let r = Rect::new(ctrl_area.x + i as f32 * (half + 6.0 * u), cy, half, bh);
+                let on = setup.touch_orient == *orient;
+                canvas.rounded(r, 9.0 * u, if on { c.accent } else { c.raised });
+                text.draw_centred(
+                    canvas,
+                    (r.x + r.w * 0.5, r.y + r.h * 0.5 + 4.5 * u),
+                    lbl,
+                    12.0 * u,
+                    Face::Bold,
+                    if on { c.on_accent } else { c.text },
+                );
+                self.hits.push((r, Hit::TouchOrient(*orient)));
+            }
+            cy += bh + 6.0 * u;
+        }
 
-        if setup.touch_layout.mode == TouchMode::Overlay {
+        // Reserve bottom row for Fullscreen (1:1) + Reset so it always stays inside ctrl_area.
+        let bot_y = ctrl_bot - bh;
+        let show_bottom_bar = bot_y >= cy;
+        let mid_limit = if show_bottom_bar { bot_y - 4.0 * u } else { ctrl_bot };
+
+        // 4. Selected hint + Size -/+ + Opacity -/+ rows (only when vertical space permits)
+        let sq = 38.0 * u;
+        if cy + 20.0 * u + bh <= mid_limit {
+            let sel_txt = match setup.touch_selected.as_deref() {
+                Some("screen") => {
+                    let pct = (setup
+                        .touch_layout
+                        .screen(setup.touch_orient)
+                        .map_or(1.0, |s| s.scale)
+                        * 100.0)
+                        .round() as i32;
+                    format!("Screen ({pct}%)")
+                }
+                Some("bezel") => "Bezel deck".to_owned(),
+                Some(id) => format!("Button: {id}"),
+                None => "Drag screen, corners, or buttons".to_owned(),
+            };
+            let sfit = text.fit(&sel_txt, 11.5 * u, Face::Bold, ctrl_area.w);
+            text.draw(
+                canvas,
+                (ctrl_area.x + 2.0 * u, cy + 12.0 * u),
+                &sfit,
+                11.5 * u,
+                section_face(theme),
+                section_col(theme, c.dim),
+            );
+            cy += 20.0 * u;
+        }
+
+        if cy + bh <= mid_limit {
+            let sm = Rect::new(ctrl_area.x, cy, sq, bh);
+            canvas.rounded(sm, 8.0 * u, c.raised);
+            text.draw_centred(
+                canvas,
+                (sm.x + sm.w * 0.5, sm.y + sm.h * 0.5 + 5.0 * u),
+                "-",
+                15.0 * u,
+                Face::Bold,
+                c.text,
+            );
+            self.hits.push((sm, Hit::TouchScale(-1)));
+            let sp = Rect::new(ctrl_area.x + ctrl_area.w - sq, cy, sq, bh);
+            canvas.rounded(sp, 8.0 * u, c.raised);
+            text.draw_centred(
+                canvas,
+                (sp.x + sp.w * 0.5, sp.y + sp.h * 0.5 + 5.0 * u),
+                "+",
+                15.0 * u,
+                Face::Bold,
+                c.text,
+            );
+            self.hits.push((sp, Hit::TouchScale(1)));
+            text.draw_centred(
+                canvas,
+                (ctrl_area.x + ctrl_area.w * 0.5, cy + bh * 0.5 + 4.5 * u),
+                "Size",
+                12.0 * u,
+                Face::Bold,
+                c.text,
+            );
+            cy += bh + 6.0 * u;
+        }
+
+        if setup.touch_layout.mode == TouchMode::Overlay && cy + bh <= mid_limit {
             let om = Rect::new(ctrl_area.x, cy, sq, bh);
             canvas.rounded(om, 8.0 * u, c.raised);
             text.draw_centred(
@@ -1986,35 +2013,36 @@ impl SetupView {
                 Face::Bold,
                 c.text,
             );
-            cy += bh + 6.0 * u;
         }
 
         // 5. Fullscreen (1:1) + Reset anchored at bottom of right column.
-        let bot_y = (ctrl_area.y + ctrl_area.h - bh).max(cy + 4.0 * u);
-        let rst_w = 70.0 * u;
-        let fs_r = Rect::new(ctrl_area.x, bot_y, (ctrl_area.w - rst_w - 6.0 * u).max(80.0 * u), bh);
-        canvas.rounded(fs_r, 9.0 * u, c.accent);
-        text.draw_centred(
-            canvas,
-            (fs_r.x + fs_r.w * 0.5, fs_r.y + fs_r.h * 0.5 + 4.5 * u),
-            "Fullscreen (1:1)",
-            12.0 * u,
-            Face::Bold,
-            c.on_accent,
-        );
-        self.hits.push((fs_r, Hit::TouchFullscreen(true)));
+        if show_bottom_bar {
+            let rst_w = 70.0 * u;
+            let fs_r =
+                Rect::new(ctrl_area.x, bot_y, (ctrl_area.w - rst_w - 6.0 * u).max(80.0 * u), bh);
+            canvas.rounded(fs_r, 9.0 * u, c.accent);
+            text.draw_centred(
+                canvas,
+                (fs_r.x + fs_r.w * 0.5, fs_r.y + fs_r.h * 0.5 + 4.5 * u),
+                "Fullscreen (1:1)",
+                12.0 * u,
+                Face::Bold,
+                c.on_accent,
+            );
+            self.hits.push((fs_r, Hit::TouchFullscreen(true)));
 
-        let rst_r = Rect::new(fs_r.x + fs_r.w + 6.0 * u, bot_y, rst_w, bh);
-        canvas.rounded(rst_r, 9.0 * u, c.raised);
-        text.draw_centred(
-            canvas,
-            (rst_r.x + rst_r.w * 0.5, rst_r.y + rst_r.h * 0.5 + 4.5 * u),
-            "Reset",
-            12.0 * u,
-            Face::Bold,
-            c.danger,
-        );
-        self.hits.push((rst_r, Hit::TouchReset));
+            let rst_r = Rect::new(fs_r.x + fs_r.w + 6.0 * u, bot_y, rst_w, bh);
+            canvas.rounded(rst_r, 9.0 * u, c.raised);
+            text.draw_centred(
+                canvas,
+                (rst_r.x + rst_r.w * 0.5, rst_r.y + rst_r.h * 0.5 + 4.5 * u),
+                "Reset",
+                12.0 * u,
+                Face::Bold,
+                c.danger,
+            );
+            self.hits.push((rst_r, Hit::TouchReset));
+        }
     }
 
     /// Landscape 2-column Gamepad setup: Scope + Controller preview PNG + Wizard on left,
@@ -3685,7 +3713,14 @@ impl SetupView {
             c.dim,
         );
         if amb_r.y + amb_r.h > clip_top && amb_r.y < clip_bot {
-            self.hits.push((amb_r, Hit::ToggleAmbientHero));
+            let y0 = amb_r.y.max(clip_top);
+            let y1 = (amb_r.y + amb_r.h).min(clip_bot);
+            if y1 - y0 >= if mobile { 36.0 * u } else { 1.0 } {
+                self.hits.push((
+                    Rect::new(amb_r.x, y0, amb_r.w, y1 - y0),
+                    Hit::ToggleAmbientHero,
+                ));
+            }
         }
 
         y += mode_box_h + 16.0 * u;
@@ -4578,7 +4613,7 @@ impl SetupView {
             let push_clipped = |hits: &mut Vec<(Rect, Hit)>, r: Rect, h: Hit| {
                 let y0 = r.y.max(body.y);
                 let y1 = (r.y + r.h).min(body.y + body.h);
-                if y1 > y0 {
+                if y1 - y0 >= 36.0 * u {
                     hits.push((Rect::new(r.x, y0, r.w, y1 - y0), h));
                 }
             };
@@ -4693,7 +4728,7 @@ impl SetupView {
             let push_clipped = |hits: &mut Vec<(Rect, Hit)>, r: Rect, h: Hit| {
                 let y0 = r.y.max(body.y);
                 let y1 = (r.y + r.h).min(body.y + body.h);
-                if y1 > y0 {
+                if y1 - y0 >= 36.0 * u {
                     hits.push((Rect::new(r.x, y0, r.w, y1 - y0), h));
                 }
             };
@@ -4785,7 +4820,7 @@ impl SetupView {
 
             // 3 artwork class pills row
             let pill_y = box_y + field_h + 12.0 * u;
-            let pill_h = 34.0 * u;
+            let pill_h = 38.0 * u;
             let pill_gap = 8.0 * u;
             let pill_w = (scard.w - pad * 2.0 - pill_gap * 2.0) / 3.0;
             for (i, (idx, lbl, on)) in [
@@ -5026,7 +5061,9 @@ impl SetupView {
 
         for (i, sys) in SYSTEMS.iter().enumerate() {
             let r = Rect::new(area.x, y, area.w, row_h);
-            if r.y + r.h >= area.y && r.y <= area.y + area.h {
+            let vis_top = r.y.max(area.y);
+            let vis_bot = (r.y + r.h).min(area.y + area.h);
+            if vis_bot - vis_top >= row_h * 0.78 {
                 canvas.rounded(r, 12.0 * u, c.panel);
                 let emu_id = sys.emulator_id().unwrap_or("");
                 let installed = crate::cores::loaded(emu_id);
@@ -6312,10 +6349,13 @@ impl SetupView {
         self.max_scroll = (whole - area.h).max(0.0);
         self.scrolled = self.scrolled.clamp(0.0, self.max_scroll);
         canvas.clip(area);
+        let touch_min = if self.is_mobile_mode() { 36.0 * u } else { 1.0 };
         for (at, row) in rows.iter().enumerate() {
             let y = area.y + starts[at] - (self.scrolled + self.scroll_over.offset);
             let h = height(row);
-            if y + h < area.y || y > area.y + area.h {
+            let vis_top = y.max(area.y);
+            let vis_bot = (y + h).min(area.y + area.h);
+            if vis_bot - vis_top < (h * 0.78).max(if row.kind == Kind::Heading { 18.0 * u } else { touch_min }) {
                 continue;
             }
             let rect = Rect::new(area.x, y, area.w, h);
@@ -6333,16 +6373,11 @@ impl SetupView {
             let sel = at == chosen;
             canvas.rounded(rect, 10.0 * u, if sel { c.raised } else { c.panel });
             if sel {
-                canvas.outline(rect, 10.0 * u, 1.5 * u, c.accent);
-            }
-            // Push row hit BEFORE sub-buttons (Remove / Up / Down) so sub-buttons win hit-testing.
-            let hit_y0 = rect.y.max(area.y);
-            let hit_y1 = (rect.y + rect.h).min(area.y + area.h);
-            if hit_y1 > hit_y0 {
-                self.hits.push((
-                    Rect::new(rect.x, hit_y0, rect.w, hit_y1 - hit_y0),
-                    Hit::Row(at, Part::Row),
-                ));
+                if theme.style == UiStyle::Deck {
+                    crate::style::draw_focus_ring(canvas, rect, 10.0 * u, c.accent, theme, u);
+                } else {
+                    canvas.outline(rect, 10.0 * u, 1.5 * u, c.accent);
+                }
             }
             let by = rect.y + rect.h * 0.64;
             let mut lx = rect.x + 14.0 * u;
@@ -6358,6 +6393,7 @@ impl SetupView {
                 lx += 28.0 * u;
             }
             let mut rx = rect.x + rect.w - 14.0 * u;
+            let mut row_hit_right = rect.x + rect.w;
             match row.kind {
                 Kind::Switch(on) => {
                     let sw_w = 42.0 * u;
@@ -6381,7 +6417,8 @@ impl SetupView {
                 }
                 Kind::Folder => {
                     let rw = 82.0 * u;
-                    let rr = Rect::new(rx - rw, rect.y + 8.0 * u, rw, rect.h - 16.0 * u);
+                    let rh = (rect.h - 10.0 * u).max(38.0 * u);
+                    let rr = Rect::new(rx - rw, rect.y + (rect.h - rh) * 0.5, rw, rh);
                     canvas.rounded(rr, 7.0 * u, c.danger.alpha(35));
                     text.draw_centred(
                         canvas,
@@ -6392,13 +6429,15 @@ impl SetupView {
                         c.danger,
                     );
                     self.hits.push((rr, Hit::Row(at, Part::Remove)));
+                    row_hit_right = (rr.x - 4.0 * u).max(rect.x + 24.0 * u);
                     rx = rr.x - 10.0 * u;
                 }
                 Kind::Region(rank, held) => {
-                    let bw = 28.0 * u;
-                    let dn = Rect::new(rx - bw, rect.y + 9.0 * u, bw, rect.h - 18.0 * u);
+                    let bw = 36.0 * u;
+                    let bh = (rect.h - 10.0 * u).max(36.0 * u);
+                    let dn = Rect::new(rx - bw, rect.y + (rect.h - bh) * 0.5, bw, bh);
                     let up =
-                        Rect::new(dn.x - bw - 6.0 * u, rect.y + 9.0 * u, bw, rect.h - 18.0 * u);
+                        Rect::new(dn.x - bw - 6.0 * u, rect.y + (rect.h - bh) * 0.5, bw, bh);
                     canvas.rounded(up, 6.0 * u, c.raised);
                     canvas.rounded(dn, 6.0 * u, c.raised);
                     text.draw_centred(
@@ -6419,6 +6458,7 @@ impl SetupView {
                     );
                     self.hits.push((up, Hit::Row(at, Part::Up)));
                     self.hits.push((dn, Hit::Row(at, Part::Down)));
+                    row_hit_right = (up.x - 4.0 * u).max(rect.x + 24.0 * u);
                     rx = up.x - 12.0 * u;
                     let badge = if held { format!("#{rank} (moving)") } else { format!("#{rank}") };
                     let bw2 = text.width(&badge, 13.0 * u, Face::Bold);
@@ -6433,6 +6473,12 @@ impl SetupView {
                     rx -= bw2 + 12.0 * u;
                 }
                 _ => {}
+            }
+            if vis_bot > vis_top {
+                self.hits.push((
+                    Rect::new(rect.x, vis_top, (row_hit_right - rect.x).max(24.0 * u), vis_bot - vis_top),
+                    Hit::Row(at, Part::Row),
+                ));
             }
             if !row.value.is_empty() {
                 let vw = text.width(&row.value, 14.0 * u, Face::Regular);
