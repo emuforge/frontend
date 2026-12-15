@@ -3,7 +3,7 @@
 //! [`crate::home::Home`]'s shared library, metadata, controller, and saves state.
 
 pub(crate) mod deck;
-mod folio;
+pub(crate) mod folio;
 pub(crate) mod forge01;
 mod kart;
 
@@ -353,6 +353,7 @@ pub(crate) fn draw_overlays(home: &mut Home, canvas: &mut Canvas<'_>, overlay: R
     }
     if let Some((said, _)) = &home.said
         && !matches!(theme.style, UiStyle::Deck | UiStyle::Forge01)
+        && !(theme.style == UiStyle::Folio && !home.is_mobile_mode())
     {
         let c = home.theme.colours;
         let max_w = (size.0 * 0.62).clamp(240.0 * u, 620.0 * u);
@@ -403,6 +404,130 @@ pub(crate) fn draw_csd_if_windowed(
         next_right
     } else {
         bar.x + bar.w - 18.0 * u
+    }
+}
+
+/// Returns `true` only while an active metadata scrape/scan is running.
+///
+/// Shells must gate REG-Vault quota/limit meters on this helper so no quota meter ever renders
+/// when the library is idle.
+#[must_use]
+pub(crate) fn has_active_scrape(home: &Home) -> bool {
+    home.meta.as_ref().and_then(Meta::progress).is_some_and(|p| p.active)
+}
+
+/// Draws a cover frame using full uncropped aspect-fitted [`ArtSlot::Cover`] artwork when
+/// available, or the active style's signature no-art card ([`crate::style::draw_no_art_card`])
+/// when unscraped.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_art_or_no_art(
+    canvas: &mut Canvas<'_>,
+    text: &mut Text,
+    frame: Rect,
+    radius: f32,
+    cover: Option<&Image>,
+    title: &str,
+    sys_label: &str,
+    sys_code: &str,
+    year: Option<u16>,
+    sys_logo: Option<&Image>,
+    sys_col: Rgba,
+    backdrop: Rgba,
+    pad: f32,
+    theme: &Theme,
+    u: f32,
+    big: bool,
+) {
+    if let Some(img) = cover {
+        draw_contained_cover(canvas, frame, radius, img, backdrop, pad);
+    } else {
+        crate::style::draw_no_art_card(
+            canvas, text, frame, title, sys_label, sys_code, year, sys_logo, sys_col, theme, u, big,
+        );
+    }
+}
+
+/// Draws an inline museum/archival compatibility seal pill at `(x, cy)` (vertically centered)
+/// with WCAG-AA contrast in both dark and light modes, returning its painted width (`0.0` if
+/// `max_w` is too narrow).
+pub(crate) fn draw_compat_seal(
+    canvas: &mut Canvas<'_>,
+    text: &mut Text,
+    x: f32,
+    cy: f32,
+    max_w: f32,
+    stage: crate::meta::Stage,
+    theme: &Theme,
+    u: f32,
+) -> f32 {
+    let c = &theme.colours;
+    let light = crate::style::is_light(c.background);
+    let col = c.stages[stage.at()];
+    let lbl = stage.words().to_ascii_uppercase();
+    let sz = 10.0 * u;
+    let sw = text.width(&lbl, sz, Face::MonoBold) + 22.0 * u;
+    if sw > max_w {
+        return 0.0;
+    }
+    let sh = 20.0 * u;
+    let sr = Rect::new(x, cy - sh * 0.5, sw, sh);
+    let fg = if light { col.darken(0.34) } else { col.lighten(0.28) };
+    canvas.rounded(sr, 4.0 * u, col.alpha(if light { 24 } else { 30 }));
+    canvas.outline(sr, 4.0 * u, 1.0, col.alpha(if light { 185 } else { 165 }));
+    canvas.circle((sr.x + 8.0 * u, sr.y + sh * 0.5), 2.8 * u, fg);
+    text.draw(canvas, (sr.x + 15.0 * u, sr.y + sh * 0.5 + sz * 0.36), &lbl, sz, Face::MonoBold, fg);
+    sw
+}
+
+/// Draws a quiet keycap prompt footer bar (or displays an active inline toast message) with an
+/// optional right-aligned hint when width permits.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_prompt_footer(
+    canvas: &mut Canvas<'_>,
+    text: &mut Text,
+    bar: Rect,
+    theme: &Theme,
+    items: &[(&str, &str)],
+    right_hint: Option<&str>,
+    toast: Option<&str>,
+    u: f32,
+) {
+    let c = &theme.colours;
+    let light = crate::style::is_light(c.background);
+    canvas.fill(bar, if light { c.panel.darken(0.03) } else { c.panel.darken(0.14) });
+    canvas.hairline_h(bar.x, bar.y, bar.w, c.high.alpha(140));
+    let cy = bar.y + bar.h * 0.5;
+    let mut x = bar.x + 20.0 * u;
+    let hint_w = right_hint.map_or(0.0, |h| text.width(h, 10.5 * u, Face::Mono));
+    let show_hint = right_hint.is_some() && bar.w > 760.0 * u;
+    let max_x = bar.x + bar.w - if show_hint { hint_w + 36.0 * u } else { 20.0 * u };
+
+    if let Some(said) = toast {
+        let fit = text.fit(said, 12.0 * u, Face::Bold, (max_x - x).max(80.0 * u));
+        text.draw(canvas, (x, cy + 4.0 * u), &fit, 12.0 * u, Face::Bold, c.accent);
+    } else {
+        for &(key, lbl) in items {
+            let need = text.width(key, 10.5 * u, Face::MonoBold)
+                + text.width(lbl, 11.5 * u, Face::Regular)
+                + 28.0 * u;
+            if x + need > max_x {
+                break;
+            }
+            let kw = draw_keycap(canvas, text, x, cy, key, theme, u);
+            x += kw + 6.0 * u;
+            x += text.draw(canvas, (x, cy + 4.0 * u), lbl, 11.5 * u, Face::Regular, c.dim)
+                + 15.0 * u;
+        }
+    }
+    if show_hint && let Some(hint) = right_hint {
+        text.draw(
+            canvas,
+            (bar.x + bar.w - hint_w - 18.0 * u, cy + 4.0 * u),
+            hint,
+            10.5 * u,
+            Face::Mono,
+            c.dim,
+        );
     }
 }
 

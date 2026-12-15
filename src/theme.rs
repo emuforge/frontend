@@ -736,14 +736,14 @@ fn style_base_theme(style: UiStyle, dark: bool) -> Theme {
         (UiStyle::Folio, true) => Theme {
             colours: Colours {
                 background: Rgba::hex(0x0e0f12),
-                panel: Rgba::hex(0x15161b),
-                raised: Rgba::hex(0x1f2128),
+                panel: Rgba::hex(0x15171c),
+                raised: Rgba::hex(0x1c1f26),
                 high: Rgba::hex(0x31343e),
-                text: Rgba::hex(0xf2efe9),
-                dim: Rgba::hex(0x9a958b),
+                text: Rgba::hex(0xefede8),
+                dim: Rgba::hex(0xa5a197),
                 accent: Rgba::hex(0xd4a359),
-                on_accent: Rgba::hex(0x14110b),
-                danger: Rgba::hex(0xd45248),
+                on_accent: Rgba::hex(0x11100d),
+                danger: Rgba::hex(0xd4574a),
                 ..DARK.colours
             },
             ..DARK
@@ -751,14 +751,14 @@ fn style_base_theme(style: UiStyle, dark: bool) -> Theme {
         (UiStyle::Folio, false) => Theme {
             colours: Colours {
                 background: Rgba::hex(0xf6f4ef),
-                panel: Rgba::hex(0xfdfcf9),
-                raised: Rgba::hex(0xebe6dc),
-                high: Rgba::hex(0xd4cdc0),
+                panel: Rgba::hex(0xfbfaf7),
+                raised: Rgba::hex(0xece8df),
+                high: Rgba::hex(0xd2cbc0),
                 text: Rgba::hex(0x191816),
-                dim: Rgba::hex(0x635d54),
-                accent: Rgba::hex(0xb37426),
-                on_accent: Rgba::hex(0xffffff),
-                danger: Rgba::hex(0xb83b32),
+                dim: Rgba::hex(0x5a554c),
+                accent: Rgba::hex(0x9f6d24),
+                on_accent: Rgba::hex(0xfbfaf7),
+                danger: Rgba::hex(0xb53d32),
                 ..LIGHT.colours
             },
             ..LIGHT

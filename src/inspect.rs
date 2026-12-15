@@ -58,6 +58,7 @@ pub(crate) fn inspect_home(home: &mut Home, size: (u32, u32), out: &mut UiRecord
         FocusZone::Details(_) => "details",
         FocusZone::Filter(_) => "filters",
         FocusZone::Row(_) => "row_actions",
+        FocusZone::Sidebar(_) => "sidebar",
     };
 
     let tabs = home.tabs();
@@ -80,6 +81,11 @@ pub(crate) fn inspect_home(home: &mut Home, size: (u32, u32), out: &mut UiRecord
             "visible_games": visible.len(),
             "total_games": home.library.games.len(),
             "search_query": home.search.query,
+            "theme_mode": if crate::style::is_light(home.theme.colours.background) {
+                "light"
+            } else {
+                "dark"
+            },
         }),
     });
 
@@ -97,13 +103,14 @@ pub(crate) fn inspect_home(home: &mut Home, size: (u32, u32), out: &mut UiRecord
     for &(rect, hit) in &home.hits {
         let ir = to_inspect_rect(rect);
         match hit {
-            HomeHit::Tab(_) | HomeHit::TabStep(_) => expand(&mut tab_hull, ir),
+            HomeHit::Tab(_) | HomeHit::TabStep(_) | HomeHit::ToggleSidebar => {
+                expand(&mut tab_hull, ir)
+            }
             HomeHit::Search
             | HomeHit::ViewCycle
             | HomeHit::HeroViewToggle
             | HomeHit::SetLayout(_)
             | HomeHit::StartMenu
-            | HomeHit::DetailActions
             | HomeHit::FullscreenToggle
             | HomeHit::Settings => {
                 if rect.y > vh * 0.6 {
@@ -125,6 +132,7 @@ pub(crate) fn inspect_home(home: &mut Home, size: (u32, u32), out: &mut UiRecord
             HomeHit::PaletteJump(_) | HomeHit::PaletteCmd(_) => expand(&mut modal_hull, ir),
             HomeHit::DetailPlay
             | HomeHit::DetailFavorite
+            | HomeHit::DetailActions
             | HomeHit::DetailScrape
             | HomeHit::DetailResearch
             | HomeHit::DetailEdit
@@ -233,6 +241,11 @@ pub(crate) fn inspect_setup(
             "category": setup.category.label(),
             "chosen": setup.chosen,
             "row_count": rows.len(),
+            "theme_mode": if crate::style::is_light(theme.colours.background) {
+                "light"
+            } else {
+                "dark"
+            },
         }),
     });
 
@@ -713,6 +726,13 @@ fn describe_home_hit(
             m.label = crate::home::FORGE_HINTS
                 .get(i)
                 .map_or_else(|| "Hint".to_owned(), |(k, l)| format!("Hint {k}: {l}"));
+            m.pad_focusable = true;
+        }
+        HomeHit::ToggleSidebar => {
+            m.role = UiRole::Toggle;
+            m.group = Some("sidebar".into());
+            m.label = if home.sidebar_collapsed { "Expand Rail" } else { "Collapse Rail" }.into();
+            m.checked = Some(home.sidebar_collapsed);
             m.pad_focusable = true;
         }
     }

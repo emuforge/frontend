@@ -236,7 +236,15 @@ pub fn draw_focus_ring(
             canvas.rounded(pip, 1.5 * u, accent);
         }
         UiStyle::Folio => {
-            canvas.outline(rect, radius, (1.8 * u).max(1.5), accent);
+            // Double-ring 10-foot editorial focus indicator (inner ground separator + outer brass ring).
+            canvas.outline(rect, radius, (2.0 * u).max(1.5), theme.colours.background);
+            let outer = Rect::new(
+                rect.x - 2.0 * u,
+                rect.y - 2.0 * u,
+                rect.w + 4.0 * u,
+                rect.h + 4.0 * u,
+            );
+            canvas.outline(outer, radius + 2.0 * u, (2.0 * u).max(1.5), accent);
         }
         UiStyle::Forge01 => {
             let cut = (6.0 * u).min(rect.h * 0.25);
@@ -377,22 +385,26 @@ pub fn draw_stage_badge(
             );
         }
         UiStyle::Folio => {
-            let sz = 10.5 * u;
+            let light = is_light(c.background);
+            let sz = 10.0 * u;
             let upper = words.to_ascii_uppercase();
-            let w = text.width(&upper, sz, Face::Bold) + 16.0 * u;
-            let h = 19.0 * u;
+            let w = text.width(&upper, sz, Face::MonoBold) + 22.0 * u;
+            let h = 20.0 * u;
             let r =
                 Rect::new(card.x + pad, card.y + card.h - h - pad, w.min(card.w - pad * 2.0), h);
-            canvas.rounded(r, 4.0 * u, Rgba(14, 15, 18, 205));
-            canvas.outline(r, 4.0 * u, 1.0, col.alpha(180));
-            let fit = text.fit(&upper, sz, Face::Bold, (r.w - 10.0 * u).max(8.0));
-            text.draw_centred(
+            let bg = if light { Rgba(251, 250, 247, 236) } else { Rgba(14, 15, 18, 224) };
+            let fg = if light { col.darken(0.34) } else { col.lighten(0.32) };
+            canvas.rounded(r, 4.0 * u, bg);
+            canvas.outline(r, 4.0 * u, 1.0, col.alpha(if light { 200 } else { 185 }));
+            canvas.circle((r.x + 8.0 * u, r.y + r.h * 0.5), 2.8 * u, fg);
+            let fit = text.fit(&upper, sz, Face::MonoBold, (r.w - 18.0 * u).max(8.0));
+            text.draw(
                 canvas,
-                (r.x + r.w * 0.5, r.y + r.h * 0.5 + sz * 0.36),
+                (r.x + 15.0 * u, r.y + r.h * 0.5 + sz * 0.36),
                 &fit,
                 sz,
-                Face::Bold,
-                col.lighten(0.35),
+                Face::MonoBold,
+                fg,
             );
         }
         UiStyle::Forge01 => {
@@ -658,76 +670,162 @@ pub fn draw_no_art_card(
             }
         }
         UiStyle::Folio => {
-            // Swiss-typographic Criterion / Penguin Classics archival sleeve.
-            let sleeve_bg = if light { Rgba::hex(0xfdfcf9) } else { Rgba::hex(0x14151a) };
-            canvas.rounded(card, r, sleeve_bg);
+            // Swiss-typographic Criterion / Penguin Classics archival sleeve:
+            // 7px system-color top folio band, left archival spine strip, hairline rules,
+            // oversized left-aligned serif title, system accent rule, and footer crest.
+            let sleeve_top = if light { Rgba::hex(0xf4f0e6) } else { Rgba::hex(0x181a20) };
+            let sleeve_bot = if light { Rgba::hex(0xeae4d6) } else { Rgba::hex(0x121419) };
+            let sleeve_ink = if light { Rgba::hex(0x1c1a17) } else { Rgba::hex(0xece8df) };
+            let sleeve_dim = if light { Rgba::hex(0x5a554c) } else { Rgba::hex(0x969186) };
+            let sleeve_rule = if light { Rgba(28, 26, 23, 42) } else { Rgba(236, 232, 223, 42) };
+            let spine_tint = if light { Rgba(28, 26, 23, 14) } else { Rgba(0, 0, 0, 34) };
+            let cr = r.min(7.0 * u);
+
+            // Top system-color folio band with crisp rounded top corners (zero square bleed).
+            let band_h = (if big { 8.0 } else { 6.0 } * u).min(card.h * 0.08).max(4.0);
+            canvas.rounded(Rect::new(card.x, card.y, card.w, band_h + cr), cr, sys_col);
+            let body_r = Rect::new(card.x, card.y + band_h, card.w, (card.h - band_h).max(0.0));
+            canvas.rounded_grad_v(body_r, cr, sleeve_top, sleeve_bot);
+            // Flatten top corners of the body right underneath the colored folio band.
+            canvas.fill(
+                Rect::new(card.x, card.y + band_h, card.w, cr.min(body_r.h)),
+                sleeve_top,
+            );
+            canvas.push_clip(card);
+            let clip = canvas.clip_rect();
+            let vis_right = (clip.x + clip.w).min(card.x + card.w);
+            let vis_bottom = (clip.y + clip.h).min(card.y + card.h);
+
+            // Left vertical archival spine strip.
+            let spine_w = if card.w >= 110.0 * u { (16.0 * u).min(card.w * 0.13) } else { 0.0 };
+            if spine_w > 0.0 {
+                canvas.fill(
+                    Rect::new(card.x, card.y + band_h, spine_w, (card.h - band_h).max(0.0)),
+                    spine_tint,
+                );
+                canvas.hairline_v(
+                    card.x + spine_w,
+                    card.y + band_h,
+                    (card.h - band_h).max(0.0),
+                    sleeve_rule,
+                );
+            }
+
+            let pad = (if big { 14.0 } else { 10.0 } * u).min(card.w * 0.08);
+            let ix = card.x + spine_w + pad;
+            let iy = card.y + band_h + pad;
+            let iw = (vis_right - pad - ix).max(0.0);
+            let ih = (card.y + card.h - pad - iy).max(0.0);
+
+            if iw >= 32.0 * u && ih >= 48.0 * u && ix >= clip.x - 1.0 {
+                // Top catalog header row (system code left, year/ARCHIVE right) + hairline rule.
+                let hsz = (if big { 10.0 } else { 8.5 }) * u;
+                let hdr_y = iy + hsz * 0.95;
+                let rule_y = iy + hsz + 7.0 * u;
+                if hdr_y - hsz >= clip.y && rule_y <= vis_bottom {
+                    let yr_s = year.map(|y| y.to_string()).unwrap_or_else(|| "ARCHIVE".into());
+                    let yw = text.width(&yr_s, hsz, Face::Mono);
+                    let code_room = (iw - yw - 8.0 * u).max(16.0 * u);
+                    let cfit = text.fit(sys_code, hsz, Face::MonoBold, code_room);
+                    text.draw(canvas, (ix, hdr_y), &cfit, hsz, Face::MonoBold, sleeve_dim);
+                    if ix + iw - yw > ix + 18.0 * u {
+                        text.draw(canvas, (ix + iw - yw, hdr_y), &yr_s, hsz, Face::Mono, sleeve_dim);
+                    }
+                    canvas.hairline_h(ix, rule_y, iw, sleeve_rule);
+                }
+
+                // Footer zone reserved at the bottom (hairline + system label + framed crest).
+                let foot_h = if ih >= 110.0 * u { (if big { 34.0 } else { 28.0 }) * u } else { 0.0 };
+                let foot_top = card.y + card.h - pad - foot_h;
+
+                // Oversized left-aligned editorial serif title.
+                let tsz = (if big { 24.0 } else { 15.0 } * u).min((iw * 0.16).max(11.5 * u));
+                let title_top = rule_y + 10.0 * u;
+                let title_lim = (foot_top - 14.0 * u).min(vis_bottom - tsz * 0.35);
+                let max_lines = if big { 3 } else { 4 };
+                let lines = text.wrap(title, tsz, Face::SerifBold, iw, max_lines);
+                let lh = tsz * 1.18;
+                let mut ty = title_top + tsz * 0.85;
+                let mut last_y = title_top;
+                for line in lines {
+                    if ty > title_lim {
+                        break;
+                    }
+                    if ty - tsz * 0.85 >= clip.y {
+                        text.draw(canvas, (ix, ty), &line, tsz, Face::SerifBold, sleeve_ink);
+                        last_y = ty;
+                    }
+                    ty += lh;
+                }
+
+                // Short Swiss system-color accent rule beneath the title.
+                let rule2_y = (last_y + 9.0 * u).min(foot_top - 8.0 * u);
+                if rule2_y >= clip.y && rule2_y + 2.5 * u <= vis_bottom && rule2_y > title_top {
+                    canvas.fill(
+                        Rect::new(ix, rule2_y, (24.0 * u).min(iw * 0.35), (2.0 * u).max(1.5)),
+                        sys_col,
+                    );
+                }
+
+                // Footer: hairline + system label + geometric crest badge.
+                if foot_h > 0.0 && foot_top >= clip.y && foot_top + foot_h <= vis_bottom {
+                    canvas.hairline_h(ix, foot_top, iw, sleeve_rule);
+                    let crest_sz = (if big { 24.0 } else { 20.0 } * u).min(foot_h - 6.0 * u);
+                    let crest_r = Rect::new(
+                        ix + iw - crest_sz,
+                        foot_top + (foot_h - crest_sz) * 0.5 + 2.0 * u,
+                        crest_sz,
+                        crest_sz,
+                    );
+                    let msz = (if big { 10.0 } else { 8.5 }) * u;
+                    let mfit = text.fit(
+                        sys_label,
+                        msz,
+                        Face::Bold,
+                        (crest_r.x - ix - 8.0 * u).max(16.0 * u),
+                    );
+                    text.draw(
+                        canvas,
+                        (ix, crest_r.y + crest_r.h * 0.5 + msz * 0.36),
+                        &mfit,
+                        msz,
+                        Face::Bold,
+                        sleeve_dim,
+                    );
+                    canvas.outline(crest_r, 3.0 * u, 1.0, sleeve_rule);
+                    if let Some(logo) = sys_logo {
+                        let isz = crest_sz * 0.72;
+                        canvas.image(
+                            Rect::new(
+                                crest_r.x + (crest_r.w - isz) * 0.5,
+                                crest_r.y + (crest_r.h - isz) * 0.5,
+                                isz,
+                                isz,
+                            ),
+                            logo,
+                            0.9,
+                        );
+                    } else {
+                        let csz = (crest_sz * 0.38).max(7.5 * u);
+                        let cf = text.fit(sys_code, csz, Face::MonoBold, crest_r.w - 4.0);
+                        text.draw_centred(
+                            canvas,
+                            (crest_r.x + crest_r.w * 0.5, crest_r.y + crest_r.h * 0.5 + csz * 0.36),
+                            &cf,
+                            csz,
+                            Face::MonoBold,
+                            sleeve_ink,
+                        );
+                    }
+                }
+            }
+            canvas.pop_clip();
             canvas.outline(
                 card,
-                r,
+                cr,
                 1.0,
                 if light { Rgba(25, 24, 22, 34) } else { Rgba(255, 255, 255, 26) },
             );
-            let inner = card.inset(9.0 * u);
-            canvas.outline(inner, 3.0 * u, 1.0, sys_col.alpha(if light { 120 } else { 95 }));
-
-            // Top archival catalog header + hairline rule
-            let head = format!(
-                "{}  ·  {}",
-                sys_label.to_ascii_uppercase(),
-                year.map(|y| y.to_string()).unwrap_or_else(|| "ARCHIVE".into())
-            );
-            let hsz = (if big { 11.0 } else { 9.5 }) * u;
-            let hfit = text.fit(&head, hsz, Face::Bold, (inner.w - 16.0 * u).max(16.0));
-            text.draw_centred(
-                canvas,
-                (inner.x + inner.w * 0.5, inner.y + 18.0 * u),
-                &hfit,
-                hsz,
-                Face::Bold,
-                sys_col,
-            );
-            canvas.hairline_h(
-                inner.x + 12.0 * u,
-                inner.y + 25.0 * u,
-                (inner.w - 24.0 * u).max(0.0),
-                c.high,
-            );
-
-            // Bold Noto Serif display title centered in breathing room
-            let tsz = (if big { 27.0 } else { 16.0 }) * u;
-            let lines = text.wrap(
-                title,
-                tsz,
-                Face::SerifBold,
-                (inner.w - 20.0 * u).max(24.0),
-                if big { 3 } else { 4 },
-            );
-            let lh = tsz * 1.24;
-            let mut ty = inner.y + inner.h * 0.54 - (lines.len() as f32 * lh) * 0.5 + tsz * 0.85;
-            for line in lines {
-                text.draw_centred(
-                    canvas,
-                    (inner.x + inner.w * 0.5, ty),
-                    &line,
-                    tsz,
-                    Face::SerifBold,
-                    c.text,
-                );
-                ty += lh;
-            }
-            if let Some(logo) = sys_logo {
-                let sz = (if big { 26.0 } else { 18.0 }) * u;
-                canvas.image(
-                    Rect::new(
-                        inner.x + inner.w * 0.5 - sz * 0.5,
-                        inner.y + inner.h - sz - 8.0 * u,
-                        sz,
-                        sz,
-                    ),
-                    logo,
-                    0.85,
-                );
-            }
         }
         UiStyle::Forge01 => {
             // Engineered ROM PCB Blueprint card with chamfered corners, dot-grid & gold edge pins!

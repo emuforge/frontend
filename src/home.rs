@@ -142,6 +142,8 @@ pub(crate) enum FocusZone {
     Filter(usize),
     /// FORGE-01 per-row actions on the chosen game row: Favorite star (0) and More `...` (1).
     Row(usize),
+    /// Collapsible left sidebar / Atelier Rail navigation (used by FOLIO and future sidebar shells).
+    Sidebar(usize),
 }
 
 /// FORGE-01 library stage filters shown as chips above the game list.
@@ -183,6 +185,55 @@ pub(crate) struct DeckNav {
     pub details_two_rows: bool,
     /// Whether the Details bar is the Big Grid slim inspector (`0=Play, 1=Fav, 2=Actions`).
     pub is_slim_grid: bool,
+}
+
+/// What the FOLIO shell drew this frame, so gamepad navigation follows the real geometry.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct FolioNav {
+    /// Whether the left Atelier Rail was drawn this frame.
+    pub has_rail: bool,
+    /// Whether the masthead collapse/expand button was drawn at the top of the rail.
+    pub rail_has_toggle: bool,
+    /// Number of collection/system tabs currently visible in the rail.
+    pub rail_tabs: usize,
+    /// Whether the Spotlight/Hero/Dossier/Table action strip was drawn.
+    pub has_details: bool,
+    /// Whether the Details action strip sits ABOVE the games (Gallery, Hero, Table).
+    pub details_above: bool,
+    /// Whether the Details panel sits to the RIGHT of the games (Index & Dossier).
+    pub details_right: bool,
+    /// Highest focusable [`FocusZone::Details`] index drawn (`0..=3`: Play, Fav, Versions, More).
+    pub details_max: usize,
+    /// Whether the 4-tab inline View Switcher pill was drawn in the TopBar.
+    pub has_view_tabs: bool,
+    /// Number of TopBar controls drawn (`5` with 4-tab switcher + Menu, or `2` compact).
+    pub topbar_count: usize,
+    /// Whether the games area is a single horizontal strip (Hero filmstrip).
+    pub horizontal_strip: bool,
+    /// Whether the bottom mobile dock was drawn (portrait phone).
+    pub has_mobile_dock: bool,
+}
+
+impl FolioNav {
+    /// Total focusable vertical items inside the left Atelier Rail.
+    pub(crate) const fn rail_total(self) -> usize {
+        (if self.rail_has_toggle { 1 } else { 0 }) + self.rail_tabs + 2
+    }
+
+    /// Sidebar focus index for collection/system tab `tab_idx`.
+    pub(crate) const fn rail_tab_slot(self, tab_idx: usize) -> usize {
+        (if self.rail_has_toggle { 1 } else { 0 }) + tab_idx
+    }
+
+    /// Sidebar focus index for Search Archive.
+    pub(crate) const fn rail_search_slot(self) -> usize {
+        (if self.rail_has_toggle { 1 } else { 0 }) + self.rail_tabs
+    }
+
+    /// Sidebar focus index for Settings.
+    pub(crate) const fn rail_settings_slot(self) -> usize {
+        self.rail_search_slot() + 1
+    }
 }
 
 /// What can be pointed at on the home screen.
@@ -250,6 +301,8 @@ pub(crate) enum Hit {
     PaletteCmd(usize),
     /// FORGE-01 hardware prompt bar shortcut (same action as its gamepad button).
     Hint(usize),
+    /// Collapsible sidebar / Atelier Rail toggle button (universal across sidebar shells).
+    ToggleSidebar,
 }
 
 /// FORGE-01 command palette quick commands: label and tag.
@@ -418,6 +471,10 @@ pub struct Home {
     pub(crate) forge_nav: ForgeNav,
     /// What the DECK shell drew last frame, for geometry-true gamepad navigation.
     pub(crate) deck_nav: DeckNav,
+    /// What the FOLIO shell drew last frame, for geometry-true gamepad navigation.
+    pub(crate) folio_nav: FolioNav,
+    /// Whether a shell's collapsible left sidebar (e.g. FOLIO Atelier Rail) is collapsed.
+    pub(crate) sidebar_collapsed: bool,
     /// Whether the window is currently fullscreen (for the top-bar icon and CSD chrome).
     pub is_fullscreen: bool,
     /// Whether the window is currently maximized (for the CSD maximize/restore glyph).
@@ -540,6 +597,8 @@ impl Home {
             sort_mode: 0,
             forge_nav: ForgeNav::default(),
             deck_nav: DeckNav::default(),
+            folio_nav: FolioNav::default(),
+            sidebar_collapsed: false,
             is_fullscreen: false,
             is_maximized: false,
             window_cmd: None,
@@ -953,7 +1012,9 @@ impl Home {
         if self.is_mobile_mode()
             && !matches!(
                 self.theme.style,
-                crate::theme::UiStyle::Deck | crate::theme::UiStyle::Forge01
+                crate::theme::UiStyle::Deck
+                    | crate::theme::UiStyle::Forge01
+                    | crate::theme::UiStyle::Folio
             )
         {
             let next = if self.layout == Layout::List { Layout::Tiles } else { Layout::List };
@@ -964,6 +1025,15 @@ impl Home {
                 Layout::Compact => Layout::Tiles,
                 Layout::Tiles => Layout::List,
                 Layout::List => Layout::Showcase,
+            };
+            self.set_layout(next);
+        } else if self.theme.style == crate::theme::UiStyle::Folio {
+            // FOLIO view order: Gallery + Spotlight -> Hero Exhibition -> Index & Dossier -> Table.
+            let next = match self.layout {
+                Layout::Showcase => Layout::Tiles,
+                Layout::Tiles => Layout::List,
+                Layout::List => Layout::Compact,
+                Layout::Compact => Layout::Showcase,
             };
             self.set_layout(next);
         } else if self.theme.style == crate::theme::UiStyle::Forge01 {
@@ -990,7 +1060,335 @@ impl Home {
         match self.theme.style {
             crate::theme::UiStyle::Forge01 => self.forge_focus_of(hit),
             crate::theme::UiStyle::Deck => self.deck_focus_of(hit),
+            crate::theme::UiStyle::Folio => self.folio_focus_of(hit),
             _ => None,
+        }
+    }
+
+    /// Universal gamepad shortcut handler shared by DECK, FOLIO, and future shells:
+    /// `L1`/`R1` switch system tabs, `Select` opens `game_info`, `North` opens Search + OSK,
+    /// `West` opens Versions/Actions, and `Start` opens Quick Menu.
+    pub(crate) fn handle_common_pad_shortcut(
+        &mut self,
+        button: Button,
+        has_game: bool,
+        actions_at: (f32, f32),
+    ) -> Option<Flow> {
+        let tabs = self.tabs().len().max(1);
+        match button {
+            Button::L1 | Button::R1 => {
+                if matches!(self.focus, FocusZone::Details(_)) {
+                    self.focus = FocusZone::Games;
+                }
+                let next = if button == Button::L1 {
+                    (self.tab + tabs - 1) % tabs
+                } else {
+                    (self.tab + 1) % tabs
+                };
+                self.change_tab(next);
+                Some(Flow::Stay)
+            }
+            Button::Select => {
+                self.focus = FocusZone::Games;
+                self.open_game_info();
+                Some(Flow::Stay)
+            }
+            Button::North => {
+                self.focus = FocusZone::Games;
+                self.open_search(true);
+                Some(Flow::Stay)
+            }
+            Button::West if has_game => {
+                self.versions_or_actions(actions_at);
+                Some(Flow::Stay)
+            }
+            Button::Start => {
+                self.focus = FocusZone::Games;
+                self.start_menu = Some(0);
+                self.anim.on_overlay_open(self.gpu_accelerated);
+                Some(Flow::Stay)
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether `hit` holds gamepad focus in the FOLIO shell.
+    pub(crate) fn folio_focus_of(&self, hit: Hit) -> Option<bool> {
+        let f = self.focus;
+        let nav = self.folio_nav;
+        Some(match hit {
+            Hit::ToggleSidebar => nav.rail_has_toggle && f == FocusZone::Sidebar(0),
+            Hit::Tab(i) => nav.has_rail && i < nav.rail_tabs && f == FocusZone::Sidebar(nav.rail_tab_slot(i)),
+            Hit::Search => {
+                (nav.has_rail && f == FocusZone::Sidebar(nav.rail_search_slot()))
+                    || (!nav.has_rail && f == FocusZone::TopBar(1))
+                    || (self.search.open && self.search.keys.is_none())
+            }
+            Hit::Settings => {
+                (nav.has_rail && f == FocusZone::Sidebar(nav.rail_settings_slot()))
+                    || (!nav.has_rail && f == FocusZone::TopBar(2))
+            }
+            Hit::SetLayout(l) => {
+                let slot = match l {
+                    Layout::Showcase => 0,
+                    Layout::Tiles => 1,
+                    Layout::List => 2,
+                    Layout::Compact => 3,
+                };
+                nav.has_view_tabs && f == FocusZone::TopBar(slot)
+            }
+            Hit::ViewCycle => !nav.has_view_tabs && f == FocusZone::TopBar(0),
+            Hit::StartMenu => {
+                let slot = if nav.has_view_tabs {
+                    4
+                } else if nav.has_rail {
+                    1
+                } else {
+                    3
+                };
+                f == FocusZone::TopBar(slot)
+            }
+            Hit::DetailPlay => f == FocusZone::Details(0),
+            Hit::DetailFavorite => f == FocusZone::Details(1),
+            Hit::Versions => f == FocusZone::Details(2),
+            Hit::DetailActions => f == FocusZone::Details(3),
+            Hit::DetailScrape | Hit::DetailResearch | Hit::DetailEdit => false,
+            _ => return None,
+        })
+    }
+
+    /// FOLIO gamepad navigation following the real rendered geometry
+    /// (`Sidebar` (Atelier Rail) <-> `TopBar` <-> `Details` (Spotlight/Hero/Dossier) <-> `Games`).
+    fn press_folio(&mut self, button: Button) -> Option<Flow> {
+        let nav = self.folio_nav;
+        let count = self.visible().len();
+        let has_game = count > 0;
+
+        if let Some(flow) = self.handle_common_pad_shortcut(button, has_game, (340.0, 220.0)) {
+            return Some(flow);
+        }
+
+        let active_rail_slot = nav.rail_tab_slot(self.tab.min(nav.rail_tabs.saturating_sub(1)));
+
+        match self.focus {
+            FocusZone::Sidebar(idx) => {
+                if !nav.has_rail {
+                    self.focus = FocusZone::Games;
+                    return Some(Flow::Stay);
+                }
+                let total = nav.rail_total().max(1);
+                let cur = idx.min(total - 1);
+                match button {
+                    Button::Up if cur > 0 => self.focus = FocusZone::Sidebar(cur - 1),
+                    Button::Down if cur + 1 < total => self.focus = FocusZone::Sidebar(cur + 1),
+                    Button::Right => {
+                        if nav.rail_has_toggle && cur == 0 {
+                            self.focus = FocusZone::TopBar(0);
+                        } else if has_game {
+                            self.focus = FocusZone::Games;
+                        } else {
+                            self.focus = FocusZone::TopBar(0);
+                        }
+                    }
+                    Button::East => self.focus = FocusZone::Games,
+                    Button::South => {
+                        if nav.rail_has_toggle && cur == 0 {
+                            self.sidebar_collapsed = !self.sidebar_collapsed;
+                        } else if cur == nav.rail_search_slot() {
+                            self.focus = FocusZone::Games;
+                            self.open_search(true);
+                        } else if cur == nav.rail_settings_slot() {
+                            self.focus = FocusZone::Games;
+                            self.wants_settings = true;
+                        } else {
+                            let tab_idx = cur.saturating_sub(if nav.rail_has_toggle { 1 } else { 0 });
+                            if tab_idx < nav.rail_tabs {
+                                self.change_tab(tab_idx);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                Some(Flow::Stay)
+            }
+            FocusZone::TopBar(idx) => {
+                let n = nav.topbar_count.max(1);
+                let cur = idx.min(n - 1);
+                match button {
+                    Button::Left if cur > 0 => self.focus = FocusZone::TopBar(cur - 1),
+                    Button::Left if nav.has_rail => self.focus = FocusZone::Sidebar(0),
+                    Button::Right if cur + 1 < n => self.focus = FocusZone::TopBar(cur + 1),
+                    Button::Down => {
+                        if has_game && nav.has_details && nav.details_above {
+                            self.focus = FocusZone::Details(0);
+                        } else {
+                            self.focus = FocusZone::Games;
+                        }
+                    }
+                    Button::East => self.focus = FocusZone::Games,
+                    Button::South => {
+                        if nav.has_view_tabs {
+                            match cur {
+                                0 => self.set_layout(Layout::Showcase),
+                                1 => self.set_layout(Layout::Tiles),
+                                2 => self.set_layout(Layout::List),
+                                3 => self.set_layout(Layout::Compact),
+                                _ => {
+                                    self.focus = FocusZone::Games;
+                                    self.start_menu = Some(0);
+                                    self.anim.on_overlay_open(self.gpu_accelerated);
+                                }
+                            }
+                        } else if nav.has_rail {
+                            match cur {
+                                0 => self.cycle_layout(),
+                                _ => {
+                                    self.focus = FocusZone::Games;
+                                    self.start_menu = Some(0);
+                                    self.anim.on_overlay_open(self.gpu_accelerated);
+                                }
+                            }
+                        } else {
+                            match cur {
+                                0 => self.cycle_layout(),
+                                1 => {
+                                    self.focus = FocusZone::Games;
+                                    self.open_search(true);
+                                }
+                                2 => {
+                                    self.focus = FocusZone::Games;
+                                    self.wants_settings = true;
+                                }
+                                _ => {
+                                    self.focus = FocusZone::Games;
+                                    self.start_menu = Some(0);
+                                    self.anim.on_overlay_open(self.gpu_accelerated);
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                Some(Flow::Stay)
+            }
+            FocusZone::Details(idx) => {
+                let max = nav.details_max.min(3);
+                let cur = idx.min(max);
+                match button {
+                    Button::Left if cur > 0 => self.focus = FocusZone::Details(cur - 1),
+                    Button::Left if nav.details_right => self.focus = FocusZone::Games,
+                    Button::Left if nav.has_rail => {
+                        self.focus = FocusZone::Sidebar(active_rail_slot);
+                    }
+                    Button::Right if cur < max => self.focus = FocusZone::Details(cur + 1),
+                    Button::Up => self.focus = FocusZone::TopBar(0),
+                    Button::Down if nav.details_above => self.focus = FocusZone::Games,
+                    Button::East => self.focus = FocusZone::Games,
+                    Button::South => {
+                        self.focus = FocusZone::Games;
+                        match cur {
+                            0 => return Some(self.play_version(None)),
+                            1 => self.toggle_favorite_chosen(),
+                            2 => self.versions_or_actions((340.0, 220.0)),
+                            _ => self.open_game_context((340.0, 220.0)),
+                        }
+                    }
+                    _ => {}
+                }
+                Some(Flow::Stay)
+            }
+            FocusZone::Games => {
+                if !has_game {
+                    return match button {
+                        Button::Up => {
+                            self.focus = FocusZone::TopBar(0);
+                            Some(Flow::Stay)
+                        }
+                        Button::Left if nav.has_rail => {
+                            self.focus = FocusZone::Sidebar(active_rail_slot);
+                            Some(Flow::Stay)
+                        }
+                        Button::East => {
+                            self.quit_confirm = Some(false);
+                            Some(Flow::Stay)
+                        }
+                        _ => Some(Flow::Stay),
+                    };
+                }
+                let (rows, columns) = self.seen;
+                let cols = columns.max(1);
+                let up_zone = if nav.has_details && nav.details_above {
+                    FocusZone::Details(0)
+                } else {
+                    FocusZone::TopBar(0)
+                };
+                if nav.horizontal_strip {
+                    match button {
+                        Button::Left if self.chosen == 0 && nav.has_rail => {
+                            self.focus = FocusZone::Sidebar(active_rail_slot);
+                        }
+                        Button::Left => self.move_by(-1),
+                        Button::Right => self.move_by(1),
+                        Button::Up => self.focus = up_zone,
+                        Button::L2 => self.move_by(-(cols as isize)),
+                        Button::R2 => self.move_by(cols as isize),
+                        Button::South => return Some(self.play_version(None)),
+                        Button::East if self.search.open => self.delete(),
+                        Button::East if !self.search.query.is_empty() => self.close_search(true),
+                        Button::East => self.quit_confirm = Some(false),
+                        _ => {}
+                    }
+                } else if matches!(self.layout, Layout::List | Layout::Compact) {
+                    match button {
+                        Button::Up if self.chosen == 0 => self.focus = up_zone,
+                        Button::Up => self.move_by(-1),
+                        Button::Down => self.move_by(1),
+                        Button::Left if nav.has_rail => {
+                            self.focus = FocusZone::Sidebar(active_rail_slot);
+                        }
+                        Button::Right if nav.has_details && nav.details_right => {
+                            self.focus = FocusZone::Details(0);
+                        }
+                        Button::L2 => self.move_by(-(rows.max(1) as isize)),
+                        Button::R2 => self.move_by(rows.max(1) as isize),
+                        Button::South => return Some(self.play_version(None)),
+                        Button::East if self.search.open => self.delete(),
+                        Button::East if !self.search.query.is_empty() => self.close_search(true),
+                        Button::East => self.quit_confirm = Some(false),
+                        _ => {}
+                    }
+                } else {
+                    // Multi-column gallery grid (Showcase desktop/mobile).
+                    match button {
+                        Button::Left if self.chosen % cols == 0 && nav.has_rail => {
+                            self.focus = FocusZone::Sidebar(active_rail_slot);
+                        }
+                        Button::Left => self.move_by(-1),
+                        Button::Right => self.move_by(1),
+                        Button::Up if self.chosen < cols => self.focus = up_zone,
+                        Button::Up => self.move_by(-(cols as isize)),
+                        Button::Down => {
+                            if self.chosen + cols < count {
+                                self.move_by(cols as isize);
+                            } else if self.chosen / cols + 1 < count.div_ceil(cols) {
+                                self.select(count - 1);
+                            }
+                        }
+                        Button::L2 => self.move_by(-((rows.max(1) * cols) as isize)),
+                        Button::R2 => self.move_by((rows.max(1) * cols) as isize),
+                        Button::South => return Some(self.play_version(None)),
+                        Button::East if self.search.open => self.delete(),
+                        Button::East if !self.search.query.is_empty() => self.close_search(true),
+                        Button::East => self.quit_confirm = Some(false),
+                        _ => {}
+                    }
+                }
+                Some(Flow::Stay)
+            }
+            FocusZone::Filter(_) | FocusZone::Row(_) => {
+                self.focus = FocusZone::Games;
+                Some(Flow::Stay)
+            }
         }
     }
 
@@ -1026,46 +1424,13 @@ impl Home {
     /// (`TopBar` <-> `Details` <-> `Games`) across all 4 layouts and desktop/mobile.
     fn press_deck(&mut self, button: Button) -> Option<Flow> {
         let nav = self.deck_nav;
-        let tabs = self.tabs().len().max(1);
         let count = self.visible().len();
         let has_game = count > 0;
         let mobile = self.is_mobile_mode();
 
         // Global shortcuts consistent across all zones.
-        match button {
-            Button::L1 | Button::R1 => {
-                if matches!(self.focus, FocusZone::Details(_)) {
-                    self.focus = FocusZone::Games;
-                }
-                let next = if button == Button::L1 {
-                    (self.tab + tabs - 1) % tabs
-                } else {
-                    (self.tab + 1) % tabs
-                };
-                self.change_tab(next);
-                return Some(Flow::Stay);
-            }
-            Button::Select => {
-                self.focus = FocusZone::Games;
-                self.open_game_info();
-                return Some(Flow::Stay);
-            }
-            Button::North => {
-                self.focus = FocusZone::Games;
-                self.open_search(true);
-                return Some(Flow::Stay);
-            }
-            Button::West if has_game => {
-                self.versions_or_actions((260.0, 220.0));
-                return Some(Flow::Stay);
-            }
-            Button::Start => {
-                self.focus = FocusZone::Games;
-                self.start_menu = Some(0);
-                self.anim.on_overlay_open(self.gpu_accelerated);
-                return Some(Flow::Stay);
-            }
-            _ => {}
+        if let Some(flow) = self.handle_common_pad_shortcut(button, has_game, (260.0, 220.0)) {
+            return Some(flow);
         }
 
         match self.focus {
@@ -1257,7 +1622,7 @@ impl Home {
                 }
                 Some(Flow::Stay)
             }
-            FocusZone::Filter(_) | FocusZone::Row(_) => {
+            FocusZone::Filter(_) | FocusZone::Row(_) | FocusZone::Sidebar(_) => {
                 self.focus = FocusZone::Games;
                 Some(Flow::Stay)
             }
@@ -1521,6 +1886,10 @@ impl Home {
                         _ => return None,
                     },
                 }
+                Some(Flow::Stay)
+            }
+            FocusZone::Sidebar(_) => {
+                self.focus = FocusZone::Games;
                 Some(Flow::Stay)
             }
         }
@@ -2168,6 +2537,10 @@ impl Home {
         }
         if self.theme.style == crate::theme::UiStyle::Forge01 {
             crate::shells::forge01::draw_mobile(self, canvas, fm);
+            return;
+        }
+        if self.theme.style == crate::theme::UiStyle::Folio {
+            crate::shells::folio::draw_mobile(self, canvas, fm);
             return;
         }
         let theme = &{ self.theme };
@@ -5511,6 +5884,13 @@ impl View for Home {
             self.changed = true;
             return flow;
         }
+        if self.theme.style == crate::theme::UiStyle::Folio
+            && !self.library.games.is_empty()
+            && let Some(flow) = self.press_folio(button)
+        {
+            self.changed = true;
+            return flow;
+        }
         // Top-right / left-rail toolbar controller focus:
         // Mobile has 3 buttons (0=Search, 1=Layout, 2=Settings); desktop adds 3=Fullscreen.
         if let FocusZone::TopBar(idx) = self.focus {
@@ -6098,6 +6478,9 @@ impl View for Home {
                     self.change_tab((self.tab + 1) % len);
                 }
             },
+            Hit::ToggleSidebar => {
+                self.sidebar_collapsed = !self.sidebar_collapsed;
+            }
             Hit::Game(line) => {
                 let again = line == self.chosen;
                 self.select(line);
@@ -6106,7 +6489,9 @@ impl View for Home {
                 } else if self.is_mobile_mode()
                     && matches!(
                         self.theme.style,
-                        crate::theme::UiStyle::Deck | crate::theme::UiStyle::Forge01
+                        crate::theme::UiStyle::Deck
+                            | crate::theme::UiStyle::Forge01
+                            | crate::theme::UiStyle::Folio
                     )
                 {
                     // DECK Mobile already shows the full Hero Stage above: first tap focuses,
@@ -6217,7 +6602,9 @@ impl View for Home {
         } else if self.mobile_carousel_rect.contains(pt)
             && (self.layout == Layout::Showcase
                 || (self.layout == Layout::Compact
-                    && self.theme.style == crate::theme::UiStyle::Deck))
+                    && self.theme.style == crate::theme::UiStyle::Deck)
+                || (self.layout == Layout::Tiles
+                    && self.theme.style == crate::theme::UiStyle::Folio))
         {
             let step = self.scroll_step_px.max(110.0);
             self.top = (self.top + by as f32 / step).clamp(0.0, self.games_max_top);
