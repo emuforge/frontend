@@ -1,0 +1,148 @@
+# emuforge/frontend: rules for agents and contributors
+
+This is the reference multi-console frontend for emuforge. Our emulator cores run
+extremely lean, so the frontend must match them: instant startup, smooth handling
+of massive ROM libraries (10,000 to 50,000+ games), minimal CPU use in software
+rendering mode, near-zero CPU when idle, and lean GPU-accelerated rendering.
+
+Read this before changing any view, shell, renderer, settings screen, or library
+code. These rules are permanent invariants.
+
+## 1. Zero-poll idle and redraw discipline
+
+- **Draw only when state actually changes.** `Front::changed()`, `Home::changed()`,
+  `Setup::changed()`, and `InGame::changed()` must return `false` once active
+  animations, toasts, or caret blinks settle. Never return `true` from `changed()`
+  simply because a background receiver or channel exists (`Option<Receiver<...>>`);
+  drain background results in `tick()` and schedule a modest `next()` wake-up
+  (for example 100-150 ms) while waiting.
+- **Guard analog noise.** Compare gamepad snapshots with `pads_meaningfully_changed`
+  (deadzone quantization on sticks and triggers) so idle stick drift never forces
+  60 fps repaints.
+- **Snap animations in software mode.** Every continuous animation (`anim.rs`),
+  ambient crossfade, and spring scroll must settle immediately on CPU canvases
+  (`!canvas.is_gpu()`) with zero scheduled wake-ups.
+
+## 2. Massive library scaling (O(1) per frame)
+
+Assume `Home.groups` and `Library.games` hold 50,000+ entries. Never add an
+`O(N)` pass over all games or groups inside `draw()`, `draw_gpu()`, or per-item
+render loops.
+
+- **Use `Home::LibraryCache`.** Always read `home.visible()`, `home.tabs()`,
+  `home.system_count(s)`, `home.favorite_count()`, and
+  `home.scraped_and_playable_counts()` (backed by `groups_gen`, `favorites_gen`,
+  and `meta_gen`). Never iterate `home.groups` to count systems, favorites,
+  scraped entries, or playable entries during rendering.
+- **Hoist invariant lookups out of item loops.** Never call `active_tab()`,
+  `visible()`, or `tabs()` inside a per-card/per-row loop.
+- **O(1) zero-allocation lookups on hot paths.**
+  - Favorites lookup uses `Home.favorites_index` (`HashMap<String, HashSet<String>>`),
+    never linear scans or `format!("{sys}:{name}")` allocations per tile.
+  - `Meta` maps are keyed by `HashMap<usize, HashMap<String, V>>`, so lookups take
+    `(system, &str)` with zero `String` allocations.
+  - `libretro::choice_of()` returns a `bool` under lock without cloning the
+    `Choices` map; never clone `Choices` in `games::player_for()`.
+  - `Home::facts_only_of()` returns `Option<Arc<Facts>>` (cheap ref-count bump,
+    never cloning `Facts` or its strings).
+  - `groups::matches_plain()` / `closeness_plain()` take pre-normalized queries
+    and short-circuit immediately on empty search.
+- **Gate viewport prefetching.** `want_seen()` must remain keyed on the visible
+  viewport `(groups_gen, meta_gen, tab, top, seen)` so unchanged frames do not
+  rebuild metadata request lists.
+- **Skip redundant regroups.** Guard `set_regions()` when the region list is
+  unchanged, and guard `with_meta()` regrouping when `!meta.has_groups()`.
+
+## 3. Zero disk I/O and zero heavy decode inside `draw()`
+
+- **Never touch the filesystem inside `draw()` or `draw_gpu()`.** Do not call
+  `std::fs::read_dir`, `std::fs::read`, `CoreProfileStore::load`, `scan_cores`,
+  `list_game_slots`, or `list_backups` during rendering. Cache filesystem views
+  (as in `StateThumbCache` and `SetupView.core_summaries`) and invalidate only on
+  explicit user mutations or navigation resets.
+- **Preserve raster caches across Settings open/close.** Reuse `SetupView` via
+  `SetupView::reset_navigation()` instead of reconstructing it from scratch, so
+  rasterized `ControllerArt` (800x520 SVGs), `system_icons`, `wheel_cache`, and
+  `touch_rgba` stay warm.
+- **Lazy, cached SVG rasterization only.** Bundled emulator text wordmarks
+  (`<id>-text.svg`) must be rasterized lazily on first visible draw through
+  `style::emulator_wordmark_at()` / `style::emulator_wordmark_by_folder()`
+  (backed by `OnceLock`), never eagerly at startup. Keep Settings grids culled by
+  `clip_top..clip_bot` so off-screen tiles do not rasterize until scrolled into
+  view.
+
+## 4. Lean GPU and software rendering (`draw.rs`, `style.rs`, `shells/*`)
+
+- **Gate GPU-only effects behind `canvas.is_gpu()`.** Never call
+  `canvas.radial_glow()`, `canvas.shadow()`, `canvas.focus_glow()`, or compute
+  `hero_blur` in software mode (`!canvas.is_gpu()`).
+- **Use slot-specific artwork helpers.** Call `facts_only_of()`, `cover_of()`, or
+  `hero_of()` instead of `artwork_of()` whenever a view does not need every slot
+  or a blurred backdrop.
+- **Keep `Image` mipmaps lazy.** `Image::new()` must only store top-level RGBA8
+  pixels and defer CPU box-filter mipmap chains to `OnceLock` (`Image::mip_for`),
+  so GPU-accelerated mode pays zero CPU mipmap cost and saves ~33% RAM.
+- **Keep text measurement and layout linear and allocation-free.**
+  - `Text` fonts stay shared process-wide via `OnceLock` (`SharedFonts`).
+  - `Text::fit()` returns `Cow<'a, str>` (borrowing when text already fits).
+  - `Text::wrap()` stays linear word-by-word (never quadratic prefix re-measurement).
+  - CPU `Text.glyphs` cache stays bounded (`MAX_CPU_GLYPHS`), and GPU `GlyphAtlas`
+    rotates texture IDs safely on mid-frame overflow rather than overwriting active
+    frame glyphs.
+- **Keep software rasterizer loops branch-lean.** In `draw.rs`, preserve the
+  opaque-destination fast path in `blend_span_alpha`, corner-vs-interior span
+  splitting in `rounded_grad_v`/`rounded_grad_h`, and the 2-slot scaled image
+  cache (`Image::with_scaled`).
+- **Pause menus use GPU when available.** `InGame` implements
+  `GameMenu::draw_gpu` via `Canvas::recording` + `Video::draw_ui_over` so the
+  pause overlay renders in VRAM instead of uploading a full-screen CPU bitmap.
+- **Keep `Canvas::Inspect` accurate.** Outline primitives (`outline`,
+  `chamfered_outline`) must return early in `Target::Inspect` and never push
+  solid interior paints that break `low_contrast` lints.
+
+## 5. Fast startup and background scanning
+
+- **No `2*N` SQLite startup queries.** `Library::scan()` hydrates cached file
+  identities and play counts in two bulk `SELECT` queries, sets
+  `busy_timeout(5s)`, and uses hash-indexed updates in `take_found()` / `keep()`
+  when batches exceed 4 items.
+- **Filter before `stat()`.** Directory walks use `places::list_for_games()` so
+  directories and non-ROM files skip `stat()` syscalls.
+- **Batch background wake-ups.** The `identify` thread wakes immediately for the
+  first 8 results (fast first-paint feedback) and then batches every 32 results
+  or 150 ms.
+- **Avoid duplicate metadata RAM.** `meta::worker` tracks sent snapshots by a
+  `u64` hash fingerprint, not by storing a second copy of `Facts` and
+  `PictureFiles`. Keep `idx_meta_matches_grp` indexed in SQLite.
+- **Track core status cheaply.** Poll `cores::loaded_count()` and
+  `CoreUpdater::version()` (`AtomicU64`) instead of locking/iterating core maps
+  on every UI tick.
+
+## 6. Layout, zoom padding, and branding conventions
+
+- **Account for focus zoom inside clip rects.** Any zoomed or lifted card
+  (such as DECK Big Grid, Couch List, and Portrait Carousel) must reserve
+  `zoom_pad_x`, `zoom_pad_y`, lift offset, and focus-ring width inside its scroll
+  content padding and clip bounds so focused items never clip on top, left, or
+  right edges.
+- **Shell logos and emulator wordmarks.**
+  - Draw the 4 shell emblems (`DECK`, `KART`, `FOLIO`, `FORGE-01`) with
+    `style::draw_shell_logo()` (pure vector primitives, zero startup decode).
+  - Where layout space allows (FOLIO headers/spotlights, hero headers, inspector
+    cards, Appearance Emulator Themes), pair the lazily cached emulator text
+    wordmark (`style::draw_wordmark_badge`) alongside the readable system name.
+
+## 7. Verification before committing
+
+Run in `repos/frontend`:
+
+```sh
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+For UI or shell changes, also verify with `emuforge --agent` (using a temporary
+`--data-dir`) across desktop and mobile presets in both Dark and Light modes,
+confirming 0 structural/contrast lints and cleaning up any temporary PNGs or
+folders when finished.

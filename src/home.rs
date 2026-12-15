@@ -8238,4 +8238,58 @@ mod tests {
         screen.press(Button::East);
         assert!(screen.info_overlay.is_none());
     }
+
+    #[test]
+    fn massive_library_10k_cached_lookups_are_o1() {
+        let mut screen =
+            Home::new(Library::in_memory(&[]).expect("empty"), Vec::new(), false, None);
+        let nes = SYSTEMS.iter().position(|s| s.folder == "nes").expect("nes");
+        let snes = SYSTEMS.iter().position(|s| s.folder == "snes").expect("snes");
+        let count = 10_000usize;
+        screen.library.games = (0..count)
+            .map(|i| Entry {
+                system: if i % 2 == 0 { nes } else { snes },
+                path: PathBuf::from(format!("/roms/game_{i:05}.nes")),
+                size: 32768,
+                modified: 0,
+                identity: None,
+                failed: None,
+                title: None,
+                plays: 0,
+                played: None,
+            })
+            .collect();
+        screen.groups = (0..count)
+            .map(|i| {
+                let sys = if i % 2 == 0 { nes } else { snes };
+                let plain = groups::plain(&format!("Game {i:05}"));
+                groups::Group { system: sys, versions: vec![i], plain }
+            })
+            .collect();
+        screen.groups_gen = screen.groups_gen.wrapping_add(1);
+        screen.set_favorites(vec!["nes:game 00000".into(), "snes:game 00001".into()]);
+
+        // Prime caches once, then verify repeated calls are O(1) and reuse Arc<[usize]>.
+        let v1 = screen.visible();
+        let v2 = screen.visible();
+        assert!(std::sync::Arc::ptr_eq(&v1, &v2), "visible() must reuse cached Arc across frames");
+        assert_eq!(screen.system_count(nes), 5_000);
+        assert_eq!(screen.system_count(snes), 5_000);
+        assert_eq!(screen.favorite_count(), 2);
+        assert_eq!(screen.scraped_and_playable_counts(), (0, 0));
+
+        let t0 = Instant::now();
+        for _ in 0..500 {
+            let v = screen.visible();
+            assert_eq!(v.len(), v1.len());
+            assert_eq!(screen.system_count(nes), 5_000);
+            assert_eq!(screen.favorite_count(), 2);
+            assert_eq!(screen.scraped_and_playable_counts(), (0, 0));
+        }
+        assert!(
+            t0.elapsed() < Duration::from_millis(250),
+            "500 cached frame queries on 10k games should stay sub-millisecond (took {:?})",
+            t0.elapsed()
+        );
+    }
 }
