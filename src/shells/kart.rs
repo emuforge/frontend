@@ -676,6 +676,7 @@ fn draw_shelf_cartridge(
     draw_art_or_no_art(
         canvas,
         &mut home.text,
+        &home.anim,
         media,
         r,
         box_img.as_deref(),
@@ -804,7 +805,7 @@ fn draw_pvm_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, u: f32) {
     let game = home.entry(group.chosen()).clone();
     let display = home.display_name(&game);
     let (facts, _) = home.facts_of(&game);
-    let (hero_img, _, box_img, _) = home.artwork_of(&game);
+    let (hero_img, logo_img, box_img, _) = home.artwork_of(&game);
     let stage = facts.as_ref().and_then(|f| f.stage.as_ref()).map(|(s, _)| *s);
     let year = facts.as_ref().and_then(|f| f.year.as_ref()).map(|y| y.value);
     let sys = &SYSTEMS[game.system];
@@ -833,9 +834,19 @@ fn draw_pvm_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, u: f32) {
 
     let well = Rect::new(pvm_r.x + 9.0 * u, pvm_r.y + 9.0 * u, pvm_r.w - 18.0 * u, well_h);
     canvas.rounded(well, 8.0 * u, pvm_inner);
-    if let Some(himg) = hero_img.as_deref() {
-        canvas.image_rounded(well, 8.0 * u, himg, 0.36, true);
-        canvas.rounded_grad_h(well, 8.0 * u, Rgba(11, 9, 15, 206), Rgba(11, 9, 15, 168));
+    if crate::style::draw_blended_hero(
+        canvas,
+        well,
+        8.0 * u,
+        hero_img.as_deref(),
+        home.anim.prev_hero.as_deref(),
+        &home.anim,
+        0.42,
+        pvm_inner,
+        false,
+        false,
+    ) {
+        canvas.rounded_grad_h(well, 8.0 * u, Rgba(11, 9, 15, 206), Rgba(11, 9, 15, 162));
     }
     canvas.outline(well, 8.0 * u, 2.0, Rgba(0, 0, 0, 195));
     // Subtle CRT phosphor scanlines inside screen well.
@@ -854,6 +865,7 @@ fn draw_pvm_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, u: f32) {
     draw_art_or_no_art(
         canvas,
         &mut home.text,
+        &home.anim,
         art_r,
         5.0 * u,
         box_img.as_deref(),
@@ -922,10 +934,27 @@ fn draw_pvm_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, u: f32) {
     }
 
     let mut ty = sy_top + 16.0 * u;
-    let title_lines = home.text.wrap(&display, 16.5 * u, Face::Bold, sw, 2);
-    for line in title_lines {
-        home.text.draw(canvas, (sx, ty), &line, 16.5 * u, Face::Bold, Rgba::hex(0xfffaf0));
-        ty += 20.0 * u;
+    if logo_img.is_some()
+        || (canvas.is_gpu()
+            && home.anim.prev_logo.is_some()
+            && home.anim.hero_out_alpha(true) > 0.01)
+    {
+        let lh = 34.0 * u;
+        let _ = crate::style::draw_fade_logo(
+            canvas,
+            Rect::new(sx, sy_top + 2.0 * u, sw, lh),
+            logo_img.as_deref(),
+            home.anim.prev_logo.as_deref(),
+            &home.anim,
+            1.0,
+        );
+        ty = sy_top + lh + 16.0 * u;
+    } else {
+        let title_lines = home.text.wrap(&display, 16.5 * u, Face::Bold, sw, 2);
+        for line in title_lines {
+            home.text.draw(canvas, (sx, ty), &line, 16.5 * u, Face::Bold, Rgba::hex(0xfffaf0));
+            ty += 20.0 * u;
+        }
     }
 
     let dev_pub = facts
@@ -1258,8 +1287,19 @@ fn draw_kart_marquee(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f3
 
         let r = 11.0 * u;
         canvas.rounded(lightbox, r, Rgba::hex(0x0d0b12));
-        if let Some(himg) = hero_img.as_deref() {
-            canvas.image_rounded(lightbox, r, himg, 1.0, true);
+        let drew_marquee_hero = crate::style::draw_blended_hero(
+            canvas,
+            lightbox,
+            r,
+            hero_img.as_deref(),
+            home.anim.prev_hero.as_deref(),
+            &home.anim,
+            1.0,
+            Rgba::hex(0x0d0b12),
+            false,
+            false,
+        );
+        if drew_marquee_hero {
             canvas.rounded_grad_h(lightbox, r, Rgba(13, 10, 17, 240), Rgba(13, 10, 17, 48));
             canvas.rounded_grad_v(lightbox, r, Rgba(13, 10, 17, 24), Rgba(13, 10, 17, 232));
         } else {
@@ -1288,6 +1328,7 @@ fn draw_kart_marquee(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f3
             draw_art_or_no_art(
                 canvas,
                 &mut home.text,
+                &home.anim,
                 cart_r,
                 7.0 * u,
                 box_img.as_deref(),
@@ -1378,11 +1419,21 @@ fn draw_kart_marquee(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f3
 
         // Transparent Logo (when Hero + Logo exist) OR bold arcade display title.
         let mut cy = tag_y + 32.0 * u;
-        if hero_img.is_some()
-            && let Some(limg) = logo_img.as_deref()
+        if drew_marquee_hero
+            && (logo_img.is_some()
+                || (canvas.is_gpu()
+                    && home.anim.prev_logo.is_some()
+                    && home.anim.hero_out_alpha(true) > 0.01))
         {
             let lh = (act_y - cy - 42.0 * u).clamp(40.0 * u, 68.0 * u);
-            canvas.image_contain(Rect::new(li.x, cy, left_w.min(340.0 * u), lh), limg, 1.0);
+            let _ = crate::style::draw_fade_logo(
+                canvas,
+                Rect::new(li.x, cy, left_w.min(340.0 * u), lh),
+                logo_img.as_deref(),
+                home.anim.prev_logo.as_deref(),
+                &home.anim,
+                1.0,
+            );
             cy += lh + 10.0 * u;
         } else {
             let tsz = (28.0 * u).min((act_y - cy - 36.0 * u).max(18.0 * u));
@@ -1567,6 +1618,7 @@ fn draw_cartridge_caddy(
         draw_art_or_no_art(
             canvas,
             &mut home.text,
+            &home.anim,
             thumb,
             5.0 * u,
             box_img.as_deref(),
@@ -1867,6 +1919,22 @@ fn draw_kart_catalog(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f3
         let game = home.entry(group.chosen()).clone();
         let display = home.display_name(&game);
         let (facts, _) = home.facts_of(&game);
+        let hero_img = home.hero_of(&game);
+        if dock.w >= 480.0 * u {
+            let hero_w = dock.w * 0.56;
+            let _ = crate::style::draw_blended_hero(
+                canvas,
+                Rect::new(dock.x + dock.w - hero_w, dock.y, hero_w, dock.h - 1.0),
+                0.0,
+                hero_img.as_deref(),
+                home.anim.prev_hero.as_deref(),
+                &home.anim,
+                if light { 0.22 } else { 0.38 },
+                c.panel,
+                true,
+                false,
+            );
+        }
         let stage = facts.as_ref().and_then(|f| f.stage.as_ref()).map(|(s, _)| *s);
         let sys = &SYSTEMS[game.system];
         let is_fav = home.is_group_favorite(&group);

@@ -1250,6 +1250,111 @@ pub fn draw_hero_header(
     drew_logo
 }
 
+/// Draws a Hero artwork banner inside `rect` (rounded to `radius`) with GPU-only smooth
+/// debounced crossfade (`prev_hero -> hero`), arrival fade-in (`art_alpha`), and optional soft
+/// left/bottom edge blending into `blend_bg`.
+///
+/// Returns `true` when any hero image (incoming or outgoing) was drawn.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_blended_hero(
+    canvas: &mut Canvas<'_>,
+    rect: Rect,
+    radius: f32,
+    hero: Option<&Image>,
+    prev_hero: Option<&Image>,
+    anim: &crate::anim::HomeAnim,
+    max_alpha: f32,
+    blend_bg: Rgba,
+    fade_left: bool,
+    fade_bottom: bool,
+) -> bool {
+    let gpu = canvas.is_gpu();
+    let in_a = anim.hero_in_alpha(gpu);
+    let out_a = anim.hero_out_alpha(gpu);
+    let draw_prev = gpu && out_a > 0.01 && prev_hero.is_some();
+    let draw_cur = hero.is_some() && in_a > 0.01;
+    if !draw_prev && !draw_cur {
+        return false;
+    }
+    canvas.push_clip(rect);
+    if draw_prev && let Some(prev) = prev_hero {
+        let a = max_alpha * out_a;
+        if radius > 0.5 {
+            canvas.image_rounded(rect, radius, prev, a, true);
+        } else {
+            canvas.image_cover(rect, prev, a);
+        }
+    }
+    if draw_cur && let Some(cur) = hero {
+        let arrive = anim.art_alpha(cur.tex_id(), gpu);
+        let a = max_alpha * in_a * arrive;
+        if radius > 0.5 {
+            canvas.image_rounded(rect, radius, cur, a, true);
+        } else {
+            canvas.image_cover(rect, cur, a);
+        }
+    }
+    if fade_left {
+        canvas.fade_h(Rect::new(rect.x, rect.y, rect.w * 0.62, rect.h), blend_bg, true);
+    }
+    if fade_bottom {
+        canvas.fade_v(
+            Rect::new(rect.x, rect.y + rect.h * 0.48, rect.w, rect.h * 0.52),
+            blend_bg,
+            false,
+        );
+    }
+    canvas.pop_clip();
+    true
+}
+
+/// Draws a transparent game `logo` inside `rect` (aspect-fitted, left-aligned) with GPU-only
+/// debounced crossfade from `prev_logo` and arrival fade-in.
+///
+/// Returns `true` when any logo (incoming or outgoing) was drawn.
+pub fn draw_fade_logo(
+    canvas: &mut Canvas<'_>,
+    rect: Rect,
+    logo: Option<&Image>,
+    prev_logo: Option<&Image>,
+    anim: &crate::anim::HomeAnim,
+    alpha_scale: f32,
+) -> bool {
+    let gpu = canvas.is_gpu();
+    let in_a = anim.hero_in_alpha(gpu);
+    let out_a = anim.hero_out_alpha(gpu);
+    let mut drew = false;
+    let draw_left = |canvas: &mut Canvas<'_>, img: &Image, a: f32| {
+        if a <= 0.01 {
+            return;
+        }
+        let shape = img.shape().max(0.2);
+        let mut h = rect.h;
+        let mut w = h * shape;
+        if w > rect.w {
+            w = rect.w;
+            h = (w / shape).min(rect.h);
+        }
+        let place = Rect::new(rect.x, rect.y + (rect.h - h) * 0.5, w, h);
+        canvas.image(place, img, a);
+    };
+    if gpu
+        && out_a > 0.01
+        && let Some(prev) = prev_logo
+    {
+        draw_left(canvas, prev, alpha_scale * out_a);
+        drew = true;
+    }
+    if in_a > 0.01
+        && let Some(cur) = logo
+    {
+        let arrive = anim.art_alpha(cur.tex_id(), gpu);
+        draw_left(canvas, cur, alpha_scale * in_a * arrive);
+        drew = true;
+    }
+    drew
+}
+
 /// Process-wide lazy cache of rasterized `<id>-text.svg` emulator wordmarks.
 ///
 /// Each entry is rasterized at most once on first display (never at startup) via `resvg`,

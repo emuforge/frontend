@@ -2785,16 +2785,16 @@ impl Home {
         let old = self.chosen;
         let next = at.min(count - 1);
         if next != old && self.gpu_accelerated {
-            let (prev_blur, prev_hero) = self
+            let (prev_blur, prev_hero, prev_logo) = self
                 .chosen_group()
                 .cloned()
                 .map(|g| {
                     let entry = self.entry(g.chosen()).clone();
-                    let (hero, _, _, blur) = self.artwork_of(&entry);
-                    (blur, hero)
+                    let (hero, logo, _, blur) = self.artwork_of(&entry);
+                    (blur, hero, logo)
                 })
-                .unwrap_or((None, None));
-            self.anim.on_focus_change(Some(old), prev_blur, prev_hero, true);
+                .unwrap_or((None, None, None));
+            self.anim.on_focus_change(Some(old), prev_blur, prev_hero, prev_logo, true);
         }
         self.chosen = next;
         let (rows, columns) = self.seen;

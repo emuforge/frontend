@@ -1616,6 +1616,12 @@ impl Image {
         (self.top.0, self.top.1)
     }
 
+    /// Its stable texture ID (unique per decoded `Image`, used for GPU caching and fade-in tracking).
+    #[must_use]
+    pub const fn tex_id(&self) -> u64 {
+        self.tex_id
+    }
+
     /// Builds a tiny, smooth box-blurred ambient copy of this image (e.g. `64x36`) once so
     /// full-screen blurred Hero / cover backdrops render in a single cheap bilinear blit.
     #[must_use]

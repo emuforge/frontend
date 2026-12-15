@@ -643,8 +643,9 @@ fn cover_art(
 ) {
     let (_, pic) = home.facts_of(&d.entry);
     if let Some(img) = pic {
+        let a = home.anim.art_alpha(img.tex_id(), canvas.is_gpu());
         canvas.fill(r, p.bg);
-        canvas.image_contain(r, &img, 1.0);
+        canvas.image_contain(r, &img, a);
         stroke(canvas, r, 1.0, p.border_hi);
         return;
     }
@@ -1622,6 +1623,19 @@ fn draw_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, p: &Pal, u: f32
         let vh = (84.0 * u + 16.0 * u).min(bay.h * 0.44);
         let vp = Rect::new(inner.x, y, inner.w, vh);
         boxed(canvas, vp, p.bg, p.border_hi);
+        let bay_hero = home.hero_of(&d.entry);
+        let _ = crate::style::draw_blended_hero(
+            canvas,
+            Rect::new(vp.x + vp.w * 0.36, vp.y + 1.0, vp.w * 0.64 - 1.0, vp.h - 2.0),
+            0.0,
+            bay_hero.as_deref(),
+            home.anim.prev_hero.as_deref(),
+            &home.anim,
+            if p.light { 0.20 } else { 0.34 },
+            p.bg,
+            true,
+            false,
+        );
         vf_corners(canvas, vp, p.accent, u);
         let ah = (vh - 16.0 * u).max(56.0 * u);
         let aw = (ah * 0.85).round();
@@ -1647,6 +1661,19 @@ fn draw_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, p: &Pal, u: f32
         let vh = (inner.h * 0.36).clamp(170.0 * u, 260.0 * u);
         let vp = Rect::new(inner.x, y, inner.w, vh);
         boxed(canvas, vp, p.bg, p.border_hi);
+        let bay_hero = home.hero_of(&d.entry);
+        let _ = crate::style::draw_blended_hero(
+            canvas,
+            vp.inset(1.0),
+            0.0,
+            bay_hero.as_deref(),
+            home.anim.prev_hero.as_deref(),
+            &home.anim,
+            if p.light { 0.20 } else { 0.32 },
+            p.bg,
+            false,
+            true,
+        );
         vf_corners(canvas, vp, p.accent, u);
         let (_, pic) = home.facts_of(&d.entry);
         let src = if pic.is_some() { "BOX ART // REG-VAULT" } else { "PCB BLUEPRINT // ROM" };
@@ -2007,10 +2034,20 @@ fn draw_hero_stage(
     canvas.push_region(UiRegionKind::Details, "hero_stage", "Hero Command Stage", card);
     let inner = Rect::new(card.x + 1.0, card.y + 3.0 * u, card.w - 2.0, card.h - 3.0 * u - 1.0);
     canvas.clip(inner);
-    // Background layer: SteamGridDB hero, or the schematic fallback.
-    if let Some(h) = &hero {
-        canvas.image_cover(inner, h, 1.0);
-    } else {
+    // Background layer: SteamGridDB hero with GPU crossfade/fade-in, or the schematic fallback.
+    let drew_hero = crate::style::draw_blended_hero(
+        canvas,
+        inner,
+        0.0,
+        hero.as_deref(),
+        home.anim.prev_hero.as_deref(),
+        &home.anim,
+        1.0,
+        p.bg,
+        false,
+        false,
+    );
+    if !drew_hero {
         draw_schematic(&mut home.text, canvas, inner, &d, p, u);
     }
     // Legibility scrims.
@@ -2186,13 +2223,23 @@ fn draw_hero_stage(
     // Title block: logo over Hero, box art fallback when no Hero, or typographic title.
     let title_top = inner.y + 32.0 * u;
     let avail_h = (y - title_top).max(0.0);
-    if let (Some(_), Some(lg)) = (&hero, &logo)
+    if (hero.is_some() || (canvas.is_gpu() && home.anim.hero_out_alpha(true) > 0.01))
+        && (logo.is_some()
+            || (canvas.is_gpu()
+                && home.anim.prev_logo.is_some()
+                && home.anim.hero_out_alpha(true) > 0.01))
         && avail_h >= 24.0 * u
     {
         let lh = (if phone { 52.0 * u } else { 82.0 * u }).min(avail_h);
-        let lw = (lh * lg.shape()).min(left.w.min(440.0 * u));
-        let lh = lw / lg.shape().max(0.1);
-        canvas.image(Rect::new(left.x, y - lh, lw, lh), lg, 1.0);
+        let lw = left.w.min(440.0 * u);
+        let _ = crate::style::draw_fade_logo(
+            canvas,
+            Rect::new(left.x, y - lh, lw, lh),
+            logo.as_deref(),
+            home.anim.prev_logo.as_deref(),
+            &home.anim,
+            1.0,
+        );
     } else if hero.is_none()
         && let Some(bx) = &box_art
         && avail_h >= 64.0 * u
@@ -2904,6 +2951,22 @@ fn draw_dock(home: &mut Home, canvas: &mut Canvas<'_>, r: Rect, p: &Pal, u: f32)
     canvas.push_region(UiRegionKind::Details, "compact_dock", "Compact Inspector Dock", r);
     let Some(&group_at) = home.visible().get(home.chosen) else { return };
     let d = Dossier::of(home, group_at);
+    if r.w >= 540.0 * u {
+        let dock_hero = home.hero_of(&d.entry);
+        let hero_w = r.w * 0.48;
+        let _ = crate::style::draw_blended_hero(
+            canvas,
+            Rect::new(r.x + r.w - hero_w, r.y + 2.0 * u, hero_w, r.h - 2.0 * u),
+            0.0,
+            dock_hero.as_deref(),
+            home.anim.prev_hero.as_deref(),
+            &home.anim,
+            if p.light { 0.18 } else { 0.30 },
+            p.s1,
+            true,
+            false,
+        );
+    }
     home.forge_nav.details_below = true;
     let cy = r.y + r.h * 0.5 + 1.0 * u;
     let bh = 30.0 * u;

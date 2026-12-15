@@ -28,7 +28,7 @@ use crate::mobile::FrameMetrics;
 use forge_app::ui_inspect::UiRegionKind;
 
 use super::{
-    draw_contained_cover, draw_csd_if_windowed, draw_empty_or_no_match, draw_search_results,
+    draw_contained_cover_alpha, draw_csd_if_windowed, draw_empty_or_no_match, draw_search_results,
     draw_top_strips_after, push_clipped_hit, reserve_top_strips, tab_info,
 };
 
@@ -514,9 +514,10 @@ pub(crate) fn draw_deck_hero_stage(
     let c = theme.colours;
     let light = crate::style::is_light(c.background);
     let gpu = canvas.is_gpu();
-    let hero_t = if gpu { home.anim.hero_fade.eased() } else { 1.0 };
+    let hero_t = home.anim.hero_in_alpha(gpu);
+    let hero_out = home.anim.hero_out_alpha(gpu);
     let view_t = if gpu { home.anim.view_fade.eased() } else { 1.0 };
-    let settle_y = if gpu { (1.0 - hero_t) * 7.0 * u } else { 0.0 };
+    let settle_y = if gpu { (1.0 - hero_t) * 6.0 * u } else { 0.0 };
     let content_alpha = if gpu { (0.35 + 0.65 * hero_t) * (0.4 + 0.6 * view_t) } else { 1.0 };
 
     let game = home.entry(group.chosen()).clone();
@@ -527,28 +528,30 @@ pub(crate) fn draw_deck_hero_stage(
     let sys = &SYSTEMS[game.system];
     let sys_col = c.system(game.system);
     let is_fav = home.is_group_favorite(&group);
-    let has_hero = hero_img.is_some();
 
     let pad_x = if mobile { 14.0 * u } else { 32.0 * u };
     let mut inner = stage;
     let dark_banner_ink = mode == HeroMode::Banner;
 
-    // Background layer for Full vs framed Banner mode.
+    // Background layer for Full vs framed Banner vs top-right blended Compact (Couch List).
     match mode {
         HeroMode::Full => {
-            // Open borderless full-bleed Hero wash with GPU crossfade!
+            // Open borderless full-bleed Hero wash with GPU crossfade & arrival fade-in!
             let full_stage = Rect::new(stage.x, stage.y - 66.0 * u, stage.w, stage.h + 110.0 * u);
             let target_a = if light { 0.36 } else { 0.62 };
-            if gpu
-                && let Some(prev) = home.anim.prev_hero.as_deref()
-                && hero_t < 0.999
-            {
-                canvas.image_cover(full_stage, prev, target_a * (1.0 - hero_t));
-            }
-            if let Some(himg) = hero_img.as_deref() {
-                canvas.image_cover(full_stage, himg, target_a * hero_t);
-            }
-            if has_hero || (gpu && home.anim.prev_hero.is_some() && hero_t < 0.999) {
+            let drew_hero = crate::style::draw_blended_hero(
+                canvas,
+                full_stage,
+                0.0,
+                hero_img.as_deref(),
+                home.anim.prev_hero.as_deref(),
+                &home.anim,
+                target_a,
+                c.background,
+                false,
+                false,
+            );
+            if drew_hero {
                 canvas.fade_h(
                     Rect::new(full_stage.x, full_stage.y, full_stage.w * 0.74, full_stage.h),
                     c.background,
@@ -567,7 +570,7 @@ pub(crate) fn draw_deck_hero_stage(
             }
         }
         HeroMode::Banner => {
-            // Framed rounded 22px SteamGridDB Widescreen Hero Banner Card (deck-desktop-hero.png)!
+            // Framed rounded 22px SteamGridDB Widescreen Hero Banner Card!
             let card_r = Rect::new(
                 stage.x + pad_x,
                 stage.y + 4.0 * u,
@@ -581,14 +584,16 @@ pub(crate) fn draw_deck_hero_stage(
             canvas.rounded(card_r, rad, Rgba::hex(0x0b1020));
             if gpu
                 && let Some(prev) = home.anim.prev_hero.as_deref()
-                && hero_t < 0.999
+                && hero_out > 0.01
             {
-                canvas.image_rounded(card_r, rad, prev, 1.0 - hero_t, true);
+                canvas.image_rounded(card_r, rad, prev, hero_out, true);
             }
             if let Some(himg) = hero_img.as_deref() {
-                canvas.image_rounded(card_r, rad, himg, hero_t, true);
+                let arrive = home.anim.art_alpha(himg.tex_id(), gpu);
+                canvas.image_rounded(card_r, rad, himg, hero_t * arrive, true);
             } else if let Some(bimg) = blur_img.as_deref().or(box_img.as_deref()) {
-                canvas.image_rounded(card_r, rad, bimg, 0.78 * hero_t, true);
+                let arrive = home.anim.art_alpha(bimg.tex_id(), gpu);
+                canvas.image_rounded(card_r, rad, bimg, 0.78 * hero_t * arrive, true);
             } else {
                 canvas.rounded_grad_h(card_r, rad, sys_col.darken(0.28), c.accent.darken(0.42));
             }
@@ -598,7 +603,29 @@ pub(crate) fn draw_deck_hero_stage(
             canvas.outline(card_r, rad, 1.2, Rgba(255, 255, 255, 48));
             inner = card_r.inset(if mobile || stage.h < 150.0 * u { 12.0 * u } else { 24.0 * u });
         }
-        HeroMode::Compact => {}
+        HeroMode::Compact => {
+            // Couch List: embed Hero art softly in the top-right with blended left & bottom edges!
+            let hero_w = (stage.w * 0.60).min(stage.w - pad_x);
+            let hero_r = Rect::new(
+                stage.x + stage.w - hero_w,
+                stage.y - 66.0 * u,
+                hero_w,
+                stage.h + 76.0 * u,
+            );
+            let target_a = if light { 0.34 } else { 0.56 };
+            let _ = crate::style::draw_blended_hero(
+                canvas,
+                hero_r,
+                0.0,
+                hero_img.as_deref(),
+                home.anim.prev_hero.as_deref(),
+                &home.anim,
+                target_a,
+                c.background,
+                true,
+                true,
+            );
+        }
     }
 
     let left_x = if mode == HeroMode::Banner { inner.x } else { stage.x + pad_x };
@@ -738,7 +765,7 @@ pub(crate) fn draw_deck_hero_stage(
     };
     let bottom_limit = if mode == HeroMode::Banner { inner.y + inner.h } else { stage.y + stage.h };
 
-    if let Some(limg) = logo_img.as_deref() {
+    if logo_img.is_some() || (gpu && home.anim.prev_logo.is_some() && hero_out > 0.01) {
         let lh = if mobile {
             42.0 * u
         } else if compact_side_cta {
@@ -749,7 +776,14 @@ pub(crate) fn draw_deck_hero_stage(
             (stage.h * 0.25).clamp(50.0 * u, 82.0 * u)
         };
         let lw = (info_w * 0.78).min(if mobile { 240.0 * u } else { 380.0 * u });
-        canvas.image_contain(Rect::new(left_x, y, lw, lh), limg, content_alpha);
+        let _ = crate::style::draw_fade_logo(
+            canvas,
+            Rect::new(left_x, y, lw, lh),
+            logo_img.as_deref(),
+            home.anim.prev_logo.as_deref(),
+            &home.anim,
+            if gpu { 0.4 + 0.6 * view_t } else { 1.0 },
+        );
         y += lh + if mode == HeroMode::Compact { 8.0 * u } else { 14.0 * u };
     } else {
         let tsz = if mobile {
@@ -1460,6 +1494,23 @@ fn draw_deck_slim_inspector(
 
     let rad = 14.0 * u;
     canvas.rounded(bar, rad, glass);
+    if !mobile && bar.w >= 480.0 * u {
+        let hero_img = home.hero_of(&game);
+        let hero_w = bar.w * 0.56;
+        let hero_r = Rect::new(bar.x + bar.w - hero_w, bar.y, hero_w, bar.h);
+        let _ = crate::style::draw_blended_hero(
+            canvas,
+            hero_r,
+            rad,
+            hero_img.as_deref(),
+            home.anim.prev_hero.as_deref(),
+            &home.anim,
+            if light { 0.22 } else { 0.40 },
+            glass,
+            true,
+            false,
+        );
+    }
     canvas.outline(bar, rad, 1.0, border);
 
     let pad = 10.0 * u;
@@ -2072,7 +2123,8 @@ fn draw_deck_cover_card(
     if let Some(img) = pic {
         let light = crate::style::is_light(c.background);
         let cover_bg = if light { c.raised } else { Rgba(12, 18, 32, 244) };
-        draw_contained_cover(canvas, frame, r, &img, cover_bg, 3.0 * u);
+        let a = home.anim.art_alpha(img.tex_id(), gpu);
+        draw_contained_cover_alpha(canvas, frame, r, &img, cover_bg, 3.0 * u, a);
     } else {
         crate::style::draw_no_art_card(
             canvas,
@@ -2323,7 +2375,7 @@ pub fn draw_mobile(home: &mut Home, canvas: &mut Canvas<'_>, fm: FrameMetrics) {
         None
     };
     let prev_blur = if canvas.is_gpu() { home.anim.prev_blur.clone() } else { None };
-    let fade_t = if canvas.is_gpu() { home.anim.hero_fade.eased() } else { 1.0 };
+    let fade_t = home.anim.hero_in_alpha(canvas.is_gpu());
     crate::style::draw_backdrop_crossfade(
         canvas,
         Rect::new(0.0, 0.0, size.0, size.1),

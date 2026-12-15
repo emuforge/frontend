@@ -86,7 +86,7 @@ pub fn draw_desktop(home: &mut Home, canvas: &mut Canvas<'_>) {
         None
     };
     let prev_blur = if canvas.is_gpu() { home.anim.prev_blur.clone() } else { None };
-    let fade_t = if canvas.is_gpu() { home.anim.hero_fade.eased() } else { 1.0 };
+    let fade_t = home.anim.hero_in_alpha(canvas.is_gpu());
     crate::style::draw_backdrop_crossfade(
         canvas,
         Rect::new(0.0, 0.0, size.0, size.1),
@@ -439,6 +439,7 @@ pub(crate) fn has_active_scrape(home: &Home) -> bool {
 pub(crate) fn draw_art_or_no_art(
     canvas: &mut Canvas<'_>,
     text: &mut Text,
+    anim: &crate::anim::HomeAnim,
     frame: Rect,
     radius: f32,
     cover: Option<&Image>,
@@ -455,7 +456,8 @@ pub(crate) fn draw_art_or_no_art(
     big: bool,
 ) {
     if let Some(img) = cover {
-        draw_contained_cover(canvas, frame, radius, img, backdrop, pad);
+        let a = anim.art_alpha(img.tex_id(), canvas.is_gpu());
+        draw_contained_cover_alpha(canvas, frame, radius, img, backdrop, pad, a);
     } else {
         crate::style::draw_no_art_card(
             canvas, text, frame, title, sys_label, sys_code, year, sys_logo, sys_col, theme, u, big,
@@ -548,20 +550,22 @@ pub(crate) fn draw_prompt_footer(
     }
 }
 
-/// Draws `image` (`ArtSlot::Cover`) aspect-fitted and uncropped inside a rounded card frame,
-/// keeping both 2:3 portrait box art and 1:1 square icons completely visible without cropping.
-pub(crate) fn draw_contained_cover(
+/// Draws `image` (`ArtSlot::Cover`) aspect-fitted and uncropped inside a rounded card frame
+/// with an explicit GPU fade-in `alpha` (`0.0..=1.0`), keeping both 2:3 portrait box art and
+/// 1:1 square icons completely visible without cropping.
+pub(crate) fn draw_contained_cover_alpha(
     canvas: &mut Canvas<'_>,
     frame: Rect,
     radius: f32,
     image: &Image,
     backdrop: Rgba,
     pad: f32,
+    alpha: f32,
 ) {
     canvas.rounded(frame, radius, backdrop);
     let inner = frame.inset(pad);
     let inner_r = (radius - pad).max(4.0).min(radius);
-    canvas.image_contain_rounded(inner, inner_r, image, 1.0);
+    canvas.image_contain_rounded(inner, inner_r, image, alpha);
 }
 
 /// Clips `rect` to `bounds` and pushes `(clipped, hit)` only when both dimensions meet `min_dim`
@@ -597,7 +601,8 @@ pub(crate) fn draw_mini_thumb(
     let sys_col = c.system(game.system);
     let (_, pic) = home.facts_of(game);
     if let Some(img) = pic {
-        draw_contained_cover(canvas, rect, radius, &img, c.panel, 1.5 * u);
+        let a = home.anim.art_alpha(img.tex_id(), canvas.is_gpu());
+        draw_contained_cover_alpha(canvas, rect, radius, &img, c.panel, 1.5 * u, a);
         canvas.outline(rect, radius, 1.0, Rgba(255, 255, 255, 28));
         return;
     }

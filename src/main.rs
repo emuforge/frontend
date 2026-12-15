@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 #[cfg(not(target_os = "android"))]
 const USAGE: &str = "\
-usage: emuforge [--roms FOLDER]... [--folder SYSTEM=FOLDER]... [--libretro FOLDER] [--fullscreen] [--data-dir FOLDER] [--control] [--agent]
+usage: emuforge [--roms FOLDER]... [--folder SYSTEM=FOLDER]... [--libretro FOLDER] [--fullscreen] [--cpu] [--data-dir FOLDER] [--control] [--agent]
        emuforge --play SYSTEM GAME [the core's options]...
 
 The home screen: every game in your ROM folders, auto-discovered by console folder name.
@@ -16,6 +16,8 @@ The home screen: every game in your ROM folders, auto-discovered by console fold
                           is kept: each core plays its system's games too, or is a system of its
                           own. X on a game chooses its core. Nothing is downloaded
   --fullscreen            starts in fullscreen (F11 or Alt+Enter change it, and it is kept)
+  --cpu, --software       forces pure-CPU software rendering without OpenGL/GPU UI acceleration
+                          (useful for headless/VM testing and benchmarking the CPU path)
   --data-dir FOLDER       where the library and settings.txt are kept
   --control               lets programs control each game through a Unix socket, as the
                           core's own --control does (in $XDG_RUNTIME_DIR/emuforge)
@@ -115,6 +117,7 @@ fn main() -> ExitCode {
                 return ExitCode::SUCCESS;
             }
             "--fullscreen" => fullscreen = true,
+            "--cpu" | "--software" => forge_app::ui_gpu::set_software_only(true),
             "--control" => control = true,
             "--agent" => agent_mode = true,
             "--install-desktop" => {

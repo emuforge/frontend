@@ -903,16 +903,20 @@ fn draw_folio_spotlight_and_gallery(home: &mut Home, canvas: &mut Canvas<'_>, ar
         let is_fav = home.is_group_favorite(&group);
 
         canvas.push_clip(spot);
-        if let Some(himg) = hero_img.as_deref().or(blur_img.as_deref()) {
-            canvas.image_rounded(
-                spot,
-                theme.sizes.panel_radius * u,
-                himg,
-                if light { 0.10 } else { 0.22 },
-                true,
-            );
-            canvas.fade_h(spot, c.panel.alpha(244), true);
-        }
+        let hero_w = spot.w * 0.68;
+        let spot_hero = Rect::new(spot.x + spot.w - hero_w, spot.y, hero_w, spot.h);
+        let _ = crate::style::draw_blended_hero(
+            canvas,
+            spot_hero,
+            theme.sizes.panel_radius * u,
+            hero_img.as_deref().or(blur_img.as_deref()),
+            home.anim.prev_hero.as_deref(),
+            &home.anim,
+            if light { 0.22 } else { 0.38 },
+            c.panel,
+            true,
+            false,
+        );
         if canvas.is_gpu() {
             canvas.radial_glow(
                 (spot.x + spot.w * 0.18, spot.y + spot.h * 0.42),
@@ -938,6 +942,7 @@ fn draw_folio_spotlight_and_gallery(home: &mut Home, canvas: &mut Canvas<'_>, ar
         draw_art_or_no_art(
             canvas,
             &mut home.text,
+            &home.anim,
             art_r,
             7.0 * u,
             box_img.as_deref(),
@@ -977,11 +982,27 @@ fn draw_folio_spotlight_and_gallery(home: &mut Home, canvas: &mut Canvas<'_>, ar
         home.text.draw(canvas, (kx, sp.y + 13.0 * u), &cat_fit, 10.5 * u, Face::Mono, c.dim);
 
         let mut ty = sp.y + 46.0 * u;
-        let _ = logo_img;
-        let title_sz = if spot_h < 230.0 * u { 26.0 * u } else { 32.0 * u };
-        for line in home.text.wrap(&display, title_sz, Face::SerifBold, iw, 2) {
-            home.text.draw(canvas, (ix, ty), &line, title_sz, Face::SerifBold, c.text);
-            ty += title_sz * 1.15;
+        let gpu = canvas.is_gpu();
+        let has_logo_or_prev = logo_img.is_some()
+            || (gpu && home.anim.prev_logo.is_some() && home.anim.hero_out_alpha(true) > 0.01);
+        if has_logo_or_prev && spot_h >= 210.0 * u {
+            let lh = (if spot_h < 240.0 * u { 42.0 * u } else { 52.0 * u }).min(spot_h * 0.26);
+            let lw = (iw * 0.65).min(300.0 * u);
+            let _ = crate::style::draw_fade_logo(
+                canvas,
+                Rect::new(ix, sp.y + 24.0 * u, lw, lh),
+                logo_img.as_deref(),
+                home.anim.prev_logo.as_deref(),
+                &home.anim,
+                1.0,
+            );
+            ty = sp.y + 24.0 * u + lh + 18.0 * u;
+        } else {
+            let title_sz = if spot_h < 230.0 * u { 26.0 * u } else { 32.0 * u };
+            for line in home.text.wrap(&display, title_sz, Face::SerifBold, iw, 2) {
+                home.text.draw(canvas, (ix, ty), &line, title_sz, Face::SerifBold, c.text);
+                ty += title_sz * 1.15;
+            }
         }
 
         // Metadata line + inline museum Compatibility Seal.
@@ -1153,6 +1174,7 @@ fn draw_folio_cover_card(
     draw_art_or_no_art(
         canvas,
         &mut home.text,
+        &home.anim,
         art_r,
         7.0 * u,
         pic.as_deref(),
@@ -1276,11 +1298,24 @@ fn draw_folio_hero_exhibition(home: &mut Home, canvas: &mut Canvas<'_>, area: Re
         let is_fav = home.is_group_favorite(&group);
         let r = 12.0 * u;
 
-        if let Some(himg) = hero_img.as_deref() {
-            // Tier 1: Widescreen Hero Banner + cinema screening-room scrim + transparent Logo.
-            // Cinema scrim stays dark even in Warm Archival Paper light mode so vibrant Hero art
-            // and light/white transparent SteamGridDB logos always stay razor-sharp.
-            canvas.image_rounded(banner, r, himg, 1.0, true);
+        let gpu = canvas.is_gpu();
+        let show_hero_tier = hero_img.is_some()
+            || (gpu && home.anim.prev_hero.is_some() && home.anim.hero_out_alpha(true) > 0.01);
+        if show_hero_tier {
+            // Tier 1: Widescreen Hero Banner + GPU crossfade/fade-in + cinema screening-room scrim.
+            canvas.rounded(banner, r, Rgba::hex(0x0a0b0f));
+            let _ = crate::style::draw_blended_hero(
+                canvas,
+                banner,
+                r,
+                hero_img.as_deref(),
+                home.anim.prev_hero.as_deref(),
+                &home.anim,
+                1.0,
+                Rgba::hex(0x0a0b0f),
+                false,
+                false,
+            );
             let scrim_col = Rgba::hex(0x0a0b0f);
             canvas.rounded_grad_h(banner, r, scrim_col.alpha(238), scrim_col.alpha(28));
             canvas.rounded_grad_v(banner, r, scrim_col.alpha(14), scrim_col.alpha(228));
@@ -1341,10 +1376,19 @@ fn draw_folio_hero_exhibition(home: &mut Home, canvas: &mut Canvas<'_>, area: Re
                 );
             }
 
-            if let Some(limg) = logo_img.as_deref() {
+            if logo_img.is_some()
+                || (gpu && home.anim.prev_logo.is_some() && home.anim.hero_out_alpha(true) > 0.01)
+            {
                 let lh = (meta_y - sp.y - 26.0 * u).clamp(44.0 * u, 88.0 * u);
                 let logo_r = Rect::new(sp.x, meta_y - 18.0 * u - lh, col_w.min(360.0 * u), lh);
-                canvas.image_contain(logo_r, limg, 1.0);
+                let _ = crate::style::draw_fade_logo(
+                    canvas,
+                    logo_r,
+                    logo_img.as_deref(),
+                    home.anim.prev_logo.as_deref(),
+                    &home.anim,
+                    1.0,
+                );
             } else {
                 let tsz = 32.0 * u;
                 let lines = home.text.wrap(&display, tsz, Face::SerifBold, col_w, 2);
@@ -1375,6 +1419,7 @@ fn draw_folio_hero_exhibition(home: &mut Home, canvas: &mut Canvas<'_>, area: Re
             draw_art_or_no_art(
                 canvas,
                 &mut home.text,
+                &home.anim,
                 art_r,
                 7.0 * u,
                 box_img.as_deref(),
@@ -1602,22 +1647,38 @@ fn draw_folio_dossier(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f
         let game = home.entry(group.chosen()).clone();
         let display = home.display_name(&game);
         let (facts, _) = home.facts_of(&game);
-        let (_, _, box_img, _) = home.artwork_of(&game);
+        let (hero_img, logo_img, box_img, _) = home.artwork_of(&game);
         let stage = facts.as_ref().and_then(|f| f.stage.as_ref()).map(|(s, _)| *s);
         let year = facts.as_ref().and_then(|f| f.year.as_ref()).map(|y| y.value);
         let sys = &SYSTEMS[game.system];
         let is_fav = home.is_group_favorite(&group);
 
         let inner = panel.inset(20.0 * u);
-        canvas.push_clip(inner);
-
-        // Top block: framed cover + catalog ID + serif title + compat seal.
+        let light = crate::style::is_light(c.background);
         let cov_w = (112.0 * u).min(inner.w * 0.34);
         let cov_h = (cov_w * 1.32).min(inner.h * 0.34);
+        let dossier_hero =
+            Rect::new(panel.x, panel.y, panel.w, (cov_h + 48.0 * u).min(panel.h * 0.55));
+        let _ = crate::style::draw_blended_hero(
+            canvas,
+            dossier_hero,
+            theme.sizes.panel_radius * u,
+            hero_img.as_deref(),
+            home.anim.prev_hero.as_deref(),
+            &home.anim,
+            if light { 0.22 } else { 0.36 },
+            c.panel,
+            false,
+            true,
+        );
+        canvas.push_clip(inner);
+
+        // Top block: framed cover + catalog ID + logo/serif title + compat seal.
         let cov_r = Rect::new(inner.x, inner.y, cov_w, cov_h);
         draw_art_or_no_art(
             canvas,
             &mut home.text,
+            &home.anim,
             cov_r,
             6.0 * u,
             box_img.as_deref(),
@@ -1643,9 +1704,26 @@ fn draw_folio_dossier(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f
         };
         home.text.draw(canvas, (tx, inner.y + 13.0 * u), &cat_id, 10.0 * u, Face::Mono, c.dim);
         let mut ty = inner.y + 39.0 * u;
-        for line in home.text.wrap(&display, 21.0 * u, Face::SerifBold, tw, 3) {
-            home.text.draw(canvas, (tx, ty), &line, 21.0 * u, Face::SerifBold, c.text);
-            ty += 25.0 * u;
+        if logo_img.is_some()
+            || (canvas.is_gpu()
+                && home.anim.prev_logo.is_some()
+                && home.anim.hero_out_alpha(true) > 0.01)
+        {
+            let lh = (cov_h - 46.0 * u).clamp(32.0 * u, 50.0 * u);
+            let _ = crate::style::draw_fade_logo(
+                canvas,
+                Rect::new(tx, inner.y + 22.0 * u, tw, lh),
+                logo_img.as_deref(),
+                home.anim.prev_logo.as_deref(),
+                &home.anim,
+                1.0,
+            );
+            ty = inner.y + 22.0 * u + lh + 10.0 * u;
+        } else {
+            for line in home.text.wrap(&display, 21.0 * u, Face::SerifBold, tw, 3) {
+                home.text.draw(canvas, (tx, ty), &line, 21.0 * u, Face::SerifBold, c.text);
+                ty += 25.0 * u;
+            }
         }
         if let Some(st) = stage {
             let _ = draw_compat_seal(canvas, &mut home.text, tx, ty + 4.0 * u, tw, st, &theme, u);
@@ -1742,6 +1820,21 @@ fn draw_folio_table(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f32
         let game = home.entry(group.chosen()).clone();
         let disp = home.display_name(&game);
         let is_fav = home.is_group_favorite(&group);
+        let light = crate::style::is_light(c.background);
+        let hero_img = home.hero_of(&game);
+        let hero_w = bar.w * 0.56;
+        let _ = crate::style::draw_blended_hero(
+            canvas,
+            Rect::new(bar.x + bar.w - hero_w, bar.y, hero_w, bar.h),
+            theme.sizes.panel_radius * u,
+            hero_img.as_deref(),
+            home.anim.prev_hero.as_deref(),
+            &home.anim,
+            if light { 0.20 } else { 0.34 },
+            c.panel,
+            true,
+            false,
+        );
         let acts_w = (inner_w * 0.54).clamp(240.0 * u, 460.0 * u);
         let title_w = (inner_w - acts_w - 30.0 * u).max(90.0 * u);
         let tfit = home.text.fit(&disp, 16.5 * u, Face::SerifBold, title_w);
@@ -2453,7 +2546,7 @@ fn draw_mobile_content(
                 let game = home.entry(group.chosen()).clone();
                 let disp = home.display_name(&game);
                 let (facts, _) = home.facts_of(&game);
-                let (_, _, box_img, _) = home.artwork_of(&game);
+                let (hero_img, _, box_img, _) = home.artwork_of(&game);
                 let stage = facts.as_ref().and_then(|f| f.stage.as_ref()).map(|(s, _)| *s);
                 let year = facts.as_ref().and_then(|f| f.year.as_ref()).map(|y| y.value);
                 let sys = &SYSTEMS[game.system];
@@ -2467,6 +2560,18 @@ fn draw_mobile_content(
                     spot,
                 );
                 crate::style::draw_surface(canvas, spot, &theme, u, c.panel, true);
+                let _ = crate::style::draw_blended_hero(
+                    canvas,
+                    Rect::new(spot.x + spot.w * 0.30, spot.y, spot.w * 0.70, spot.h),
+                    theme.sizes.panel_radius * u,
+                    hero_img.as_deref(),
+                    home.anim.prev_hero.as_deref(),
+                    &home.anim,
+                    if light { 0.20 } else { 0.34 },
+                    c.panel,
+                    true,
+                    false,
+                );
 
                 let sp = spot.inset(12.0 * u);
                 let cw = (sp.h * 0.74).min(94.0 * u);
@@ -2474,6 +2579,7 @@ fn draw_mobile_content(
                 draw_art_or_no_art(
                     canvas,
                     &mut home.text,
+                    &home.anim,
                     cov,
                     6.0 * u,
                     box_img.as_deref(),
@@ -2678,6 +2784,7 @@ fn draw_mobile_content(
                     draw_art_or_no_art(
                         canvas,
                         &mut home.text,
+                        &home.anim,
                         Rect::new(sp.x, sp.y, cw, sp.h),
                         6.0 * u,
                         box_img.as_deref(),

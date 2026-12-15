@@ -20,8 +20,15 @@ code. These rules are permanent invariants.
   (deadzone quantization on sticks and triggers) so idle stick drift never forces
   60 fps repaints.
 - **Snap animations in software mode.** Every continuous animation (`anim.rs`),
-  ambient crossfade, and spring scroll must settle immediately on CPU canvases
-  (`!canvas.is_gpu()`) with zero scheduled wake-ups.
+  ambient crossfade, artwork arrival fade-in (`HomeAnim::art_alpha`), and spring
+  scroll must settle immediately on CPU canvases (`!canvas.is_gpu()`) with zero
+  scheduled wake-ups.
+- **Keep GPU transitions quick and debounced.** On GPU, use
+  `style::draw_blended_hero()`, `style::draw_fade_logo()`, and
+  `draw_contained_cover_alpha()` so newly loaded covers/heroes/logos fade in
+  smoothly (~150 ms) and selection changes crossfade quickly (~180 ms) with
+  fast-scroll debouncing (`HomeAnim::on_focus_change`). Never bypass
+  `HomeAnim::hero_in_alpha` / `hero_out_alpha`.
 
 ## 2. Massive library scaling (O(1) per frame)
 
@@ -142,7 +149,8 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-For UI or shell changes, also verify with `emuforge --agent` (using a temporary
-`--data-dir`) across desktop and mobile presets in both Dark and Light modes,
-confirming 0 structural/contrast lints and cleaning up any temporary PNGs or
-folders when finished.
+For UI or shell changes, also verify with `emuforge --agent` (and
+`emuforge --cpu` when checking the pure-CPU software window path, always using a
+temporary `--data-dir`) across desktop and mobile presets in both Dark and Light
+modes, confirming 0 structural/contrast lints and cleaning up any temporary PNGs
+or folders when finished.
