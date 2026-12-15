@@ -1675,6 +1675,12 @@ impl InGame {
                 Face::Regular,
                 Rgba::hex(0x94a3b8),
             );
+            canvas.push_region(
+                forge_app::ui_inspect::UiRegionKind::TopBar,
+                "deck_pause_hud",
+                "Paused Game HUD",
+                hud_r,
+            );
         }
 
         // DECK docks the mobile pause menu as a comfortable bottom sheet leaving ~28% of the
@@ -1706,6 +1712,12 @@ impl InGame {
             1.0 * u,
             if is_deck { Rgba(255, 255, 255, 38) } else { c.high },
         );
+        canvas.push_region(
+            forge_app::ui_inspect::UiRegionKind::GameMenu,
+            "pause_sheet",
+            shown.page.title(),
+            panel,
+        );
 
         // Header bar inside sheet.
         let hdr_h = if is_deck { 62.0 * u } else { 58.0 * u };
@@ -1727,7 +1739,7 @@ impl InGame {
             && shown.rows.get(shown.chosen).is_some_and(|r| r.does == Does::Resume);
         canvas.rounded(resume_r, 12.0 * u, c.accent);
         if resume_focused {
-            canvas.outline(resume_r, 12.0 * u, 2.2 * u, Rgba::hex(0xffffff));
+            crate::style::draw_focus_ring(canvas, resume_r, 12.0 * u, c.accent, theme, u);
         }
         if shown.page == Page::Main {
             let tx = resume_r.x + 14.0 * u;
@@ -1840,7 +1852,7 @@ impl InGame {
         let c = &theme.colours;
         let safe = fm.safe;
         let u = fm.u;
-        let pad = 10.0 * u;
+        let pad = 8.0 * u;
         let gap = 10.0 * u;
 
         let side_w = (safe.w * 0.28).clamp(186.0 * u, 224.0 * u);
@@ -1857,6 +1869,12 @@ impl InGame {
         let panel_bg = if shown.see_through { c.panel.alpha(228) } else { c.panel.alpha(248) };
         canvas.rounded(side, 16.0 * u, panel_bg);
         canvas.outline(side, 16.0 * u, 1.0 * u, c.high);
+        canvas.push_region(
+            forge_app::ui_inspect::UiRegionKind::Rail,
+            "pause_sidebar",
+            "Pause Navigation",
+            side,
+        );
 
         // Sidebar header: Game Title + Emulator + Full-width Resume button.
         let mut sy = side.y + pad;
@@ -1866,22 +1884,22 @@ impl InGame {
         if theme.style == crate::theme::UiStyle::Deck {
             self.text.draw(
                 canvas,
-                (sx, sy + 10.0 * u),
+                (sx, sy + 9.5 * u),
                 "QUICK ACCESS BLADE",
-                9.5 * u,
+                9.0 * u,
                 Face::Bold,
                 c.accent,
             );
-            sy += 14.0 * u;
+            sy += 12.0 * u;
         }
-        let gfit = self.text.fit(&shown.game, 14.5 * u, Face::Bold, sw);
-        self.text.draw(canvas, (sx, sy + 15.0 * u), &gfit, 14.5 * u, Face::Bold, c.text);
+        let gfit = self.text.fit(&shown.game, 14.0 * u, Face::Bold, sw);
+        self.text.draw(canvas, (sx, sy + 13.5 * u), &gfit, 14.0 * u, Face::Bold, c.text);
         let sub_col = if shown.stopped { c.danger } else { c.dim };
-        let afit = self.text.fit(&shown.about, 11.0 * u, Face::Regular, sw);
-        self.text.draw(canvas, (sx, sy + 30.0 * u), &afit, 11.0 * u, Face::Regular, sub_col);
-        sy += 38.0 * u;
+        let afit = self.text.fit(&shown.about, 10.5 * u, Face::Regular, sw);
+        self.text.draw(canvas, (sx, sy + 26.5 * u), &afit, 10.5 * u, Face::Regular, sub_col);
+        sy += 32.0 * u;
 
-        let res_h = 38.0 * u;
+        let res_h = 36.0 * u;
         let res_r = Rect::new(sx, sy, sw, res_h);
         canvas.rounded(res_r, 11.0 * u, c.accent);
         let r_mid = res_r.y + res_r.h * 0.5 + 4.5 * u;
@@ -1897,10 +1915,10 @@ impl InGame {
             c.on_accent,
         );
         self.hits.push((res_r, MenuHit::Resume));
-        sy += res_h + 10.0 * u;
+        sy += res_h + 6.0 * u;
 
         // Bottom pinned quick utility bar (Screenshot | Reset | Quit).
-        let util_h = 36.0 * u;
+        let util_h = 38.0 * u;
         let util_y = side.y + side.h - pad - util_h;
         let ugap = 6.0 * u;
         let uw = (sw - ugap * 2.0) / 3.0;
@@ -1923,26 +1941,35 @@ impl InGame {
             self.hits.push((ur, hit));
         }
 
-        // Vertical page list between Resume and Utility bar.
+        // Vertical page list between Resume and Utility bar (every item >= 36dp for touch).
         let pages = self.sidebar_pages(game);
-        let list_h = (util_y - 8.0 * u - sy).max(40.0 * u);
-        let item_gap = 4.0 * u;
+        let list_h = (util_y - 6.0 * u - sy).max(40.0 * u);
+        let item_gap = 3.0 * u;
         let item_h = ((list_h - item_gap * (pages.len().saturating_sub(1) as f32))
             / pages.len().max(1) as f32)
-            .clamp(30.0 * u, 40.0 * u);
+            .clamp(36.0 * u, 42.0 * u);
+        let item_step = item_h + item_gap;
+        let total_list_h = pages.len() as f32 * item_step - item_gap;
+        let active_idx = pages.iter().position(|&pg| pg == shown.page).unwrap_or(0);
+        let nav_scroll = if total_list_h > list_h {
+            let ideal = active_idx as f32 * item_step - (list_h - item_h) * 0.5;
+            ideal.clamp(0.0, (total_list_h - list_h).max(0.0))
+        } else {
+            0.0
+        };
         let used_slots = game.session().slots().iter().filter(|s| s.saved.is_some()).count();
 
         let nav_clip = Rect::new(sx, sy, sw, list_h);
-        canvas.clip(nav_clip);
+        canvas.push_clip(nav_clip);
         for (idx, &pg) in pages.iter().enumerate() {
-            let r = Rect::new(sx, sy + idx as f32 * (item_h + item_gap), sw, item_h);
-            if r.y + r.h > nav_clip.y + nav_clip.h + 2.0 {
-                break;
+            let r = Rect::new(sx, sy + idx as f32 * item_step - nav_scroll, sw, item_h);
+            if r.y < nav_clip.y - 1.0 || r.y + r.h > nav_clip.y + nav_clip.h + 1.0 {
+                continue;
             }
             let active = pg == shown.page;
             canvas.rounded(r, 10.0 * u, if active { c.accent } else { c.raised.alpha(160) });
             if active && self.sidebar_focus {
-                canvas.outline(r, 10.0 * u, 2.2 * u, Rgba::hex(0xffffff));
+                crate::style::draw_focus_ring(canvas, r, 10.0 * u, c.accent, theme, u);
             }
             let fg = if active { c.on_accent } else { c.text };
             let by = r.y + r.h * 0.5 + 4.5 * u;
@@ -1978,13 +2005,19 @@ impl InGame {
             }
             self.hits.push((r, MenuHit::OpenPage(pg)));
         }
-        canvas.unclip();
+        canvas.pop_clip();
 
         // Right Content Pane.
         let content_bg =
             if shown.see_through { c.background.alpha(224) } else { c.background.alpha(246) };
         canvas.rounded(pane, 16.0 * u, content_bg);
         canvas.outline(pane, 16.0 * u, 1.0 * u, c.high);
+        canvas.push_region(
+            forge_app::ui_inspect::UiRegionKind::Details,
+            "pause_pane",
+            shown.page.title(),
+            pane,
+        );
 
         let mut cy = pane.y + pad;
         let cx = pane.x + pad;
@@ -2216,11 +2249,14 @@ impl InGame {
         }
         self.mobile_scroll = self.mobile_scroll.clamp(0.0, self.mobile_max_scroll);
 
-        canvas.clip(area);
+        canvas.push_clip(area);
         let mut y = area.y - (self.mobile_scroll + self.scroll_over.offset);
         for (idx, row) in visible_rows {
             let r = Rect::new(area.x, y, area.w, row_h);
-            if r.y + r.h >= area.y && r.y <= area.y + area.h {
+            let y0 = r.y.max(area.y);
+            let y1 = (r.y + r.h).min(area.y + area.h);
+            let vis_h = (y1 - y0).max(0.0);
+            if vis_h >= 1.0 {
                 let focused = show_focus && idx == shown.chosen;
                 let danger = matches!(row.does, Does::Ask(Ask::Quit));
                 let bg = if danger {
@@ -2232,98 +2268,112 @@ impl InGame {
                 };
                 canvas.rounded(r, 12.0 * u, bg);
                 if focused {
-                    canvas.outline(r, 12.0 * u, 2.0 * u, if danger { c.danger } else { c.accent });
+                    if !danger && theme.style == crate::theme::UiStyle::Deck {
+                        crate::style::draw_focus_ring(canvas, r, 12.0 * u, c.accent, theme, u);
+                    } else {
+                        canvas.outline(
+                            r,
+                            12.0 * u,
+                            2.0 * u,
+                            if danger { c.danger } else { c.accent },
+                        );
+                    }
                 } else if danger {
                     canvas.outline(r, 12.0 * u, 1.0 * u, c.danger.alpha(120));
                 }
 
-                let icon_col = if danger { c.danger } else { c.accent };
-                let icon = Self::does_icon(row.does);
-                self.text.draw(
-                    canvas,
-                    (r.x + 14.0 * u, r.y + r.h * 0.5 + 6.0 * u),
-                    icon,
-                    17.0 * u,
-                    Face::Icons,
-                    icon_col,
-                );
-
-                let tx = r.x + 42.0 * u;
-                let has_chevron = matches!(row.does, Does::Open(_));
-                let val_w = if row.value.is_empty() {
-                    0.0
-                } else {
-                    (self.text.width(&row.value, 12.5 * u, Face::Bold) + 18.0 * u).min(r.w * 0.42)
-                };
-                let right_reserve = val_w + if has_chevron { 24.0 * u } else { 12.0 * u };
-                let max_tw = (r.x + r.w - right_reserve - tx - 8.0 * u).max(60.0 * u);
-
-                let lbl_col = if danger { c.danger } else { c.text };
-                let lfit = self.text.fit(&row.label, 14.5 * u, Face::Bold, max_tw);
-                if row.detail.is_empty() {
+                // Draw inner text only when text baselines lie cleanly inside the clip bounds.
+                let text_fits =
+                    r.y + 8.0 * u >= area.y - 1.0 && r.y + r.h - 8.0 * u <= area.y + area.h + 1.0;
+                if text_fits {
+                    let icon_col = if danger { c.danger } else { c.accent };
+                    let icon = Self::does_icon(row.does);
                     self.text.draw(
                         canvas,
-                        (tx, r.y + r.h * 0.5 + 5.0 * u),
-                        &lfit,
-                        14.5 * u,
-                        Face::Bold,
-                        lbl_col,
-                    );
-                } else {
-                    self.text.draw(
-                        canvas,
-                        (tx, r.y + 24.0 * u),
-                        &lfit,
-                        14.5 * u,
-                        Face::Bold,
-                        lbl_col,
-                    );
-                    let dfit = self.text.fit(&row.detail, 11.5 * u, Face::Regular, max_tw);
-                    self.text.draw(
-                        canvas,
-                        (tx, r.y + 43.0 * u),
-                        &dfit,
-                        11.5 * u,
-                        Face::Regular,
-                        c.dim,
-                    );
-                }
-
-                let mut rx = r.x + r.w - 12.0 * u;
-                if has_chevron {
-                    self.text.draw(
-                        canvas,
-                        (rx - 14.0 * u, r.y + r.h * 0.5 + 5.5 * u),
-                        ui::CARET_RIGHT,
-                        15.0 * u,
+                        (r.x + 14.0 * u, r.y + r.h * 0.5 + 6.0 * u),
+                        icon,
+                        17.0 * u,
                         Face::Icons,
-                        c.dim,
+                        icon_col,
                     );
-                    rx -= 20.0 * u;
-                }
-                if !row.value.is_empty() {
-                    let pill = Rect::new(rx - val_w, r.y + 11.0 * u, val_w, r.h - 22.0 * u);
-                    canvas.rounded(pill, 8.0 * u, c.background);
-                    let vfit = self.text.fit(&row.value, 12.0 * u, Face::Bold, pill.w - 10.0 * u);
-                    self.text.draw_centred(
-                        canvas,
-                        (pill.x + pill.w * 0.5, pill.y + pill.h * 0.5 + 4.0 * u),
-                        &vfit,
-                        12.0 * u,
-                        Face::Bold,
-                        c.accent,
-                    );
+
+                    let tx = r.x + 42.0 * u;
+                    let has_chevron = matches!(row.does, Does::Open(_));
+                    let val_w = if row.value.is_empty() {
+                        0.0
+                    } else {
+                        (self.text.width(&row.value, 12.5 * u, Face::Bold) + 18.0 * u)
+                            .min(r.w * 0.42)
+                    };
+                    let right_reserve = val_w + if has_chevron { 24.0 * u } else { 12.0 * u };
+                    let max_tw = (r.x + r.w - right_reserve - tx - 8.0 * u).max(60.0 * u);
+
+                    let lbl_col = if danger { c.danger } else { c.text };
+                    let lfit = self.text.fit(&row.label, 14.5 * u, Face::Bold, max_tw);
+                    if row.detail.is_empty() {
+                        self.text.draw(
+                            canvas,
+                            (tx, r.y + r.h * 0.5 + 5.0 * u),
+                            &lfit,
+                            14.5 * u,
+                            Face::Bold,
+                            lbl_col,
+                        );
+                    } else {
+                        self.text.draw(
+                            canvas,
+                            (tx, r.y + 24.0 * u),
+                            &lfit,
+                            14.5 * u,
+                            Face::Bold,
+                            lbl_col,
+                        );
+                        let dfit = self.text.fit(&row.detail, 11.5 * u, Face::Regular, max_tw);
+                        self.text.draw(
+                            canvas,
+                            (tx, r.y + 43.0 * u),
+                            &dfit,
+                            11.5 * u,
+                            Face::Regular,
+                            c.dim,
+                        );
+                    }
+
+                    let mut rx = r.x + r.w - 12.0 * u;
+                    if has_chevron {
+                        self.text.draw(
+                            canvas,
+                            (rx - 14.0 * u, r.y + r.h * 0.5 + 5.5 * u),
+                            ui::CARET_RIGHT,
+                            15.0 * u,
+                            Face::Icons,
+                            c.dim,
+                        );
+                        rx -= 20.0 * u;
+                    }
+                    if !row.value.is_empty() {
+                        let pill = Rect::new(rx - val_w, r.y + 11.0 * u, val_w, r.h - 22.0 * u);
+                        canvas.rounded(pill, 8.0 * u, c.background);
+                        let vfit =
+                            self.text.fit(&row.value, 12.0 * u, Face::Bold, pill.w - 10.0 * u);
+                        self.text.draw_centred(
+                            canvas,
+                            (pill.x + pill.w * 0.5, pill.y + pill.h * 0.5 + 4.0 * u),
+                            &vfit,
+                            12.0 * u,
+                            Face::Bold,
+                            c.accent,
+                        );
+                    }
                 }
 
-                let y0 = r.y.max(area.y);
-                let y1 = (r.y + r.h).min(area.y + area.h);
-                if y1 > y0 {
-                    self.hits.push((Rect::new(r.x, y0, r.w, y1 - y0), MenuHit::Item(idx)));
+                if vis_h >= 36.0 * u {
+                    self.hits.push((Rect::new(r.x, y0, r.w, vis_h), MenuHit::Item(idx)));
                 }
             }
             y += step;
         }
-        canvas.unclip();
+        canvas.pop_clip();
     }
 
     fn draw_mobile_slots(
@@ -2339,7 +2389,7 @@ impl InGame {
         let gap = 10.0 * u;
         let cell_w = ((area.w - gap * (cols as f32 - 1.0)) / cols as f32).max(110.0 * u);
         let shot_h = (cell_w * 0.58).clamp(68.0 * u, 116.0 * u);
-        let cell_h = shot_h + 72.0 * u;
+        let cell_h = shot_h + 76.0 * u;
         let step_y = cell_h + gap;
         let total_rows = shown.slots.len().div_ceil(cols);
         let whole_h = total_rows as f32 * step_y;
@@ -2357,7 +2407,7 @@ impl InGame {
         }
         self.mobile_scroll = self.mobile_scroll.clamp(0.0, self.mobile_max_scroll);
 
-        canvas.clip(area);
+        canvas.push_clip(area);
         let scroll_vis = self.mobile_scroll + self.scroll_over.offset;
         for (i, slot) in shown.slots.iter().enumerate() {
             let col = i % cols;
@@ -2373,12 +2423,16 @@ impl InGame {
             }
             let chosen = !self.sidebar_focus && i == shown.chosen;
             canvas.rounded(cell, 12.0 * u, if chosen { c.raised } else { c.panel });
-            canvas.outline(
-                cell,
-                12.0 * u,
-                if chosen { 2.2 * u } else { 1.0 * u },
-                if chosen { c.accent } else { c.high },
-            );
+            if chosen && theme.style == crate::theme::UiStyle::Deck {
+                crate::style::draw_focus_ring(canvas, cell, 12.0 * u, c.accent, theme, u);
+            } else {
+                canvas.outline(
+                    cell,
+                    12.0 * u,
+                    if chosen { 2.2 * u } else { 1.0 * u },
+                    if chosen { c.accent } else { c.high },
+                );
+            }
 
             // Screenshot preview box.
             let pad = 7.0 * u;
@@ -2394,7 +2448,9 @@ impl InGame {
                 let fitted =
                     Rect::new(shot.x + (shot.w - w) * 0.5, shot.y + (shot.h - h) * 0.5, w, h);
                 canvas.image(fitted, pic, 1.0);
-            } else {
+            } else if shot.y + shot.h * 0.5 - 10.0 * u >= area.y
+                && shot.y + shot.h * 0.5 + 10.0 * u <= area.y + area.h
+            {
                 self.text.draw_centred(
                     canvas,
                     (shot.x + shot.w * 0.5, shot.y + shot.h * 0.5 + 4.5 * u),
@@ -2409,33 +2465,37 @@ impl InGame {
             let badge_txt = format!("Slot {}", slot.slot);
             let bw = self.text.width(&badge_txt, 10.5 * u, Face::Bold) + 12.0 * u;
             let badge = Rect::new(shot.x + 5.0 * u, shot.y + 5.0 * u, bw, 19.0 * u);
-            canvas.rounded(badge, 6.0 * u, Rgba(12, 16, 24, 215));
-            self.text.draw_centred(
-                canvas,
-                (badge.x + badge.w * 0.5, badge.y + badge.h * 0.5 + 3.5 * u),
-                &badge_txt,
-                10.5 * u,
-                Face::Bold,
-                c.text,
-            );
-
-            // Corner delete button when slot is used.
-            if slot.used {
-                let del_s = 24.0 * u;
-                let del_r =
-                    Rect::new(shot.x + shot.w - del_s - 4.0 * u, shot.y + 4.0 * u, del_s, del_s);
-                canvas.rounded(del_r, 7.0 * u, c.danger.alpha(190));
+            if badge.y >= area.y - 1.0 && badge.y + badge.h <= area.y + area.h + 1.0 {
+                canvas.rounded(badge, 6.0 * u, Rgba(12, 16, 24, 215));
                 self.text.draw_centred(
                     canvas,
-                    (del_r.x + del_r.w * 0.5, del_r.y + del_r.h * 0.5 + 4.5 * u),
-                    ui::TRASH,
-                    12.5 * u,
-                    Face::Icons,
-                    Rgba::hex(0xffffff),
+                    (badge.x + badge.w * 0.5, badge.y + badge.h * 0.5 + 3.5 * u),
+                    &badge_txt,
+                    10.5 * u,
+                    Face::Bold,
+                    c.text,
                 );
+            }
+
+            // Corner delete button when slot is used (>= 36dp for clean touch targets).
+            if slot.used {
+                let del_s = 36.0 * u;
+                let del_r =
+                    Rect::new(shot.x + shot.w - del_s - 4.0 * u, shot.y + 4.0 * u, del_s, del_s);
                 let y0 = del_r.y.max(area.y);
                 let y1 = (del_r.y + del_r.h).min(area.y + area.h);
-                if y1 > y0 {
+                if del_r.y >= area.y - 1.0 && del_r.y + del_r.h <= area.y + area.h + 1.0 {
+                    canvas.rounded(del_r, 8.0 * u, c.danger.alpha(190));
+                    self.text.draw_centred(
+                        canvas,
+                        (del_r.x + del_r.w * 0.5, del_r.y + del_r.h * 0.5 + 5.0 * u),
+                        ui::TRASH,
+                        14.0 * u,
+                        Face::Icons,
+                        Rgba::hex(0xffffff),
+                    );
+                }
+                if y1 - y0 >= 36.0 * u {
                     self.hits.push((
                         Rect::new(del_r.x, y0, del_r.w, y1 - y0),
                         MenuHit::SlotDelete(slot.slot),
@@ -2445,36 +2505,41 @@ impl InGame {
 
             // Timestamp line.
             let meta_y = shot.y + shot.h + 17.0 * u;
-            let wfit = self.text.fit(&slot.when, 11.5 * u, Face::Regular, shot.w);
-            self.text.draw(
-                canvas,
-                (shot.x + 2.0 * u, meta_y),
-                &wfit,
-                11.5 * u,
-                Face::Regular,
-                c.dim,
-            );
+            if meta_y - 12.0 * u >= area.y && meta_y + 4.0 * u <= area.y + area.h {
+                let wfit = self.text.fit(&slot.when, 11.5 * u, Face::Regular, shot.w);
+                self.text.draw(
+                    canvas,
+                    (shot.x + 2.0 * u, meta_y),
+                    &wfit,
+                    11.5 * u,
+                    Face::Regular,
+                    c.dim,
+                );
+            }
 
-            // Action row: Save + Load buttons.
-            let btn_y = cell.y + cell.h - 36.0 * u - pad;
-            let btn_h = 34.0 * u;
+            // Action row: Save + Load buttons (>= 38dp touch target height).
+            let btn_h = 38.0 * u;
+            let btn_y = cell.y + cell.h - btn_h - pad;
             let bgap = 6.0 * u;
             let half_w = (shot.w - bgap) * 0.5;
             let save_r = Rect::new(shot.x, btn_y, half_w, btn_h);
             let load_r = Rect::new(shot.x + half_w + bgap, btn_y, half_w, btn_h);
+            let btns_fit = btn_y >= area.y - 1.0 && btn_y + btn_h <= area.y + area.h + 1.0;
 
             canvas.rounded(save_r, 8.0 * u, c.accent);
-            self.text.draw_centred(
-                canvas,
-                (save_r.x + save_r.w * 0.5, save_r.y + save_r.h * 0.5 + 4.5 * u),
-                "Save",
-                12.5 * u,
-                Face::Bold,
-                c.on_accent,
-            );
+            if btns_fit {
+                self.text.draw_centred(
+                    canvas,
+                    (save_r.x + save_r.w * 0.5, save_r.y + save_r.h * 0.5 + 4.5 * u),
+                    "Save",
+                    12.5 * u,
+                    Face::Bold,
+                    c.on_accent,
+                );
+            }
             let sy0 = save_r.y.max(area.y);
             let sy1 = (save_r.y + save_r.h).min(area.y + area.h);
-            if sy1 > sy0 {
+            if sy1 - sy0 >= 36.0 * u {
                 self.hits.push((
                     Rect::new(save_r.x, sy0, save_r.w, sy1 - sy0),
                     MenuHit::SlotSave(slot.slot),
@@ -2489,22 +2554,24 @@ impl InGame {
             if slot.used {
                 canvas.outline(load_r, 8.0 * u, 1.0 * u, c.accent.alpha(150));
             }
-            self.text.draw_centred(
-                canvas,
-                (load_r.x + load_r.w * 0.5, load_r.y + load_r.h * 0.5 + 4.5 * u),
-                "Load",
-                12.5 * u,
-                Face::Bold,
-                if slot.used { c.text } else { c.dim.alpha(110) },
-            );
-            if slot.used && sy1 > sy0 {
+            if btns_fit {
+                self.text.draw_centred(
+                    canvas,
+                    (load_r.x + load_r.w * 0.5, load_r.y + load_r.h * 0.5 + 4.5 * u),
+                    "Load",
+                    12.5 * u,
+                    Face::Bold,
+                    if slot.used { c.text } else { c.dim.alpha(110) },
+                );
+            }
+            if slot.used && sy1 - sy0 >= 36.0 * u {
                 self.hits.push((
                     Rect::new(load_r.x, sy0, load_r.w, sy1 - sy0),
                     MenuHit::SlotLoad(slot.slot),
                 ));
             }
         }
-        canvas.unclip();
+        canvas.pop_clip();
     }
 
     fn draw_mobile_controls(
@@ -2520,7 +2587,7 @@ impl InGame {
         let active_tab = if has_pad { self.mobile_ctrl_tab } else { MobileCtrlTab::Touch };
 
         // 50/50 split bar: Touch Controls | Gamepad (grayed out if no physical gamepad detected).
-        let seg_h = if fm.portrait { 42.0 * u } else { 34.0 * u };
+        let seg_h = if fm.portrait { 42.0 * u } else { 38.0 * u };
         let gap = 8.0 * u;
         let half_w = (area.w - gap) * 0.5;
         let left_r = Rect::new(area.x, area.y, half_w, seg_h);
@@ -2593,7 +2660,7 @@ impl InGame {
 
         // Split into preview + controls stack (top/bottom in Portrait, left/right in Landscape).
         let (prev_space, ctrl_space) = if fm.portrait {
-            let ctrl_h = 204.0 * u;
+            let ctrl_h = 218.0 * u;
             let ph = (area.h - ctrl_h - 10.0 * u).max(110.0 * u);
             (
                 Rect::new(area.x, area.y, area.w, ph),
@@ -2658,7 +2725,7 @@ impl InGame {
 
         // Controls stack: Enabled On/Off + Overlay/Bezel + Size -/+ + Opacity -/+ + 1:1 + Reset.
         let mut cy = ctrl_space.y;
-        let bh = if fm.portrait { 34.0 * u } else { 32.0 * u };
+        let bh = if fm.portrait { 38.0 * u } else { 36.0 * u };
         let gap = 6.0 * u;
         let en_w = (ctrl_space.w * 0.34).clamp(76.0 * u, 96.0 * u);
         let mode_w = ((ctrl_space.w - en_w - gap * 2.0) * 0.5).max(52.0 * u);
@@ -5767,6 +5834,12 @@ fn draw_full(
             Face::Regular,
             Rgba::hex(0x94a3b8),
         );
+        canvas.push_region(
+            forge_app::ui_inspect::UiRegionKind::TopBar,
+            "deck_pause_hud",
+            "Paused Game HUD",
+            hud_r,
+        );
     }
 
     let panel_bg = if shown.see_through {
@@ -5777,6 +5850,12 @@ fn draw_full(
         c.panel
     };
     crate::style::draw_surface(canvas, panel, theme, u, panel_bg, true);
+    canvas.push_region(
+        forge_app::ui_inspect::UiRegionKind::GameMenu,
+        if is_deck_blade { "deck_pause_blade" } else { "pause_panel" },
+        shown.page.title(),
+        panel,
+    );
     if theme.style == crate::theme::UiStyle::Forge01 {
         canvas.clip(panel);
         canvas.dot_grid(panel, (16.0 * u).max(12.0), Rgba(255, 255, 255, 14));
@@ -5993,7 +6072,7 @@ fn draw_rows(
         if is_resume {
             canvas.rounded(r, 12.0 * u, c.accent);
             if chosen {
-                canvas.outline(r, 12.0 * u, 2.0 * u, c.text);
+                crate::style::draw_focus_ring(canvas, r, 12.0 * u, c.accent, theme, u);
             }
         } else if is_danger {
             canvas.rounded(
@@ -6010,7 +6089,7 @@ fn draw_rows(
         } else if chosen {
             canvas.rounded(r, s.radius * u, c.raised);
             if is_deck {
-                canvas.outline(r, s.radius * u, 1.5 * u, c.accent);
+                crate::style::draw_focus_ring(canvas, r, s.radius * u, c.accent, theme, u);
             }
             let bar = Rect::new(r.x, r.y + 10.0 * u, 4.0 * u, r.h - 20.0 * u);
             canvas.rounded(bar, 2.0 * u, c.accent);
@@ -6156,9 +6235,6 @@ fn draw_slots(
             c.dim,
         );
 
-        // Cell background selects the slot without accidentally overwriting or loading.
-        hits.push((cell, MenuHit::Item(n)));
-
         // Direct Save, Load, and Delete action buttons inside the slot card.
         let btn_h = 24.0 * u;
         let btn_y = cell.y + cell.h - btn_h - 6.0 * u;
@@ -6167,6 +6243,10 @@ fn draw_slots(
         let avail_w = cell.w - 16.0 * u - if slot.used { del_w + btn_gap } else { 0.0 };
         let save_w = ((avail_w - btn_gap) / 2.0).max(28.0 * u);
         let load_w = save_w;
+
+        // Upper thumbnail/header area selects the slot without overlapping action buttons.
+        let select_r = Rect::new(cell.x, cell.y, cell.w, (btn_y - 2.0 * u - cell.y).max(20.0 * u));
+        hits.push((select_r, MenuHit::Item(n)));
 
         let draw_btn_with_glyph = |canvas: &mut Canvas<'_>,
                                    text: &mut Text,
@@ -6227,7 +6307,11 @@ fn draw_slots(
         }
 
         if chosen {
-            canvas.outline(cell, s.radius * u, s.line * u * 1.5, c.accent);
+            if theme.style == crate::theme::UiStyle::Deck {
+                crate::style::draw_focus_ring(canvas, cell, s.radius * u, c.accent, theme, u);
+            } else {
+                canvas.outline(cell, s.radius * u, s.line * u * 1.5, c.accent);
+            }
         }
     }
 }
@@ -6265,6 +6349,9 @@ fn draw_question(
         let (back, front): (Rgba, Rgba) =
             if chosen { (c.accent, c.on_accent) } else { (c.raised, c.text) };
         canvas.rounded(r, s.radius * u, back);
+        if chosen && theme.style == crate::theme::UiStyle::Deck {
+            crate::style::draw_focus_ring(canvas, r, s.radius * u, c.accent, theme, u);
+        }
         let at = (r.x + r.w / 2.0, r.y + r.h / 2.0 + t.button.size * u / 3.0);
         let fitted = text.fit(label, t.button.size * u, t.button.face, r.w - 14.0 * u);
         text.draw_centred(canvas, at, &fitted, t.button.size * u, t.button.face, front);
