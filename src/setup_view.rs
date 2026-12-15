@@ -733,6 +733,12 @@ impl SetupView {
         // Top bar
         let bar = Rect::new(0.0, 0.0, size.0, 62.0 * u);
         canvas.fill(bar, c.panel);
+        if theme.style == UiStyle::Kart {
+            crate::style::draw_kart_stripe(
+                canvas,
+                Rect::new(bar.x, bar.y, bar.w, (3.0 * u).max(3.0)),
+            );
+        }
         canvas.fill(Rect::new(0.0, bar.h - 1.0, bar.w, 1.0), c.high);
         self.hits.push((bar, Hit::TitleBarDrag));
         let gap = s.gap * u;
@@ -742,6 +748,7 @@ impl SetupView {
             _ => ui::FOLDER_OPEN,
         };
         let is_folio = theme.style == UiStyle::Folio;
+        let is_kart = theme.style == UiStyle::Kart;
         let head_face = if is_folio { Face::SerifBold } else { Face::Bold };
         text.draw(canvas, (gap * 1.3, by), head_icon, 22.0 * u, Face::Icons, c.accent);
         text.draw(canvas, (gap * 1.3 + 30.0 * u, by), &setup.title(), 22.0 * u, head_face, c.text);
@@ -767,9 +774,16 @@ impl SetupView {
         let back_label = setup.back_button_label();
         let bw = text.width(back_label, 14.5 * u, Face::Bold) + 46.0 * u;
         let back_r = Rect::new(right_edge - bw, bar.y + 13.0 * u, bw, 36.0 * u);
-        canvas.rounded(back_r, if is_folio { 7.0 * u } else { 9.0 * u }, c.raised);
-        if is_folio {
-            canvas.outline(back_r, 7.0 * u, 1.0, c.high);
+        let back_rad = if is_kart {
+            6.0 * u
+        } else if is_folio {
+            7.0 * u
+        } else {
+            9.0 * u
+        };
+        canvas.rounded(back_r, back_rad, c.raised);
+        if is_folio || is_kart {
+            canvas.outline(back_r, back_rad, 1.0, c.high);
         }
         text.draw(
             canvas,
@@ -1000,16 +1014,18 @@ impl SetupView {
         let safe_bottom = (safe.y + safe.h - bottom_nav_h).max(safe.y + 140.0 * u);
         let row_sel = if setup.sidebar_focus { usize::MAX } else { setup.shown_chosen() };
 
-        // In Landscape on Main page (KART), use a left vertical sidebar for Back + Categories.
-        // DECK, FOLIO, and FORGE-01 use the top horizontal category ribbon on mobile across both
-        // portrait and landscape so all 8 categories stay inside safe-area insets with zero cutoff.
+        // All four shells (DECK, KART, FOLIO, FORGE-01) use the top horizontal category ribbon
+        // on mobile across both portrait and landscape so all 8 categories stay inside safe-area
+        // insets with zero cutoff.
         let f01 = theme.style == UiStyle::Forge01;
         let is_folio_main = theme.style == UiStyle::Folio && matches!(setup.page, Page::Main);
+        let is_kart_main = theme.style == UiStyle::Kart && matches!(setup.page, Page::Main);
         if !fm.portrait
             && matches!(setup.page, Page::Main)
             && !is_deck_main
             && !f01
             && !is_folio_main
+            && !is_kart_main
         {
             let side_w = 172.0 * u;
             let side_right = safe.x + side_w;
@@ -3122,7 +3138,8 @@ impl SetupView {
         let emu_rows = EMULATOR_THEMES.len().div_ceil(emu_cols);
 
         // Compute total vertical height for smooth scrolling.
-        let is_mobile_4 = mobile && matches!(theme.style, UiStyle::Deck | UiStyle::Folio);
+        let is_mobile_4 =
+            mobile && matches!(theme.style, UiStyle::Deck | UiStyle::Folio | UiStyle::Kart);
         let style_h = if mobile { 154.0 * u } else { 88.0 * u };
         let layout_h = if is_mobile_4 && area.w < 460.0 * u { 156.0 * u } else { 80.0 * u };
         let mode_card_h = if mobile { 84.0 * u } else { 82.0 * u };
@@ -3395,7 +3412,7 @@ impl SetupView {
             },
         );
         y += 24.0 * u;
-        if mobile && !matches!(theme.style, UiStyle::Deck | UiStyle::Folio) {
+        if mobile && !matches!(theme.style, UiStyle::Deck | UiStyle::Folio | UiStyle::Kart) {
             let half_w = (area.w - gap) * 0.5;
             for (i, &layout) in [Layout::Tiles, Layout::List].iter().enumerate() {
                 let r = Rect::new(area.x + i as f32 * (half_w + gap), y, half_w, layout_h);
@@ -3436,6 +3453,7 @@ impl SetupView {
             let layouts = match theme.style {
                 UiStyle::Deck => [Layout::Showcase, Layout::Compact, Layout::Tiles, Layout::List],
                 UiStyle::Folio => [Layout::Showcase, Layout::Tiles, Layout::List, Layout::Compact],
+                UiStyle::Kart => [Layout::Tiles, Layout::Showcase, Layout::List, Layout::Compact],
                 _ => Layout::ALL,
             };
             let cols: usize = if is_mobile_4 && area.w < 460.0 * u { 2 } else { 4 };
@@ -3486,6 +3504,7 @@ impl SetupView {
                 let raw_lbl = match theme.style {
                     UiStyle::Deck => crate::shells::deck::deck_view_label(layout),
                     UiStyle::Folio => crate::shells::folio::folio_view_label(layout),
+                    UiStyle::Kart => crate::shells::kart::kart_view_label(layout),
                     _ => layout.label(),
                 };
                 let lbl = text.fit(raw_lbl, 13.0 * u, Face::Bold, r.w - 12.0 * u);
@@ -5270,6 +5289,7 @@ impl SetupView {
         let c = &theme.colours;
         let is_deck = theme.style == UiStyle::Deck;
         let is_folio = theme.style == UiStyle::Folio;
+        let is_kart = theme.style == UiStyle::Kart;
         let light = crate::style::is_light(c.background);
         let side_bg = if is_deck {
             if light { Rgba(255, 255, 255, 215) } else { Rgba(15, 22, 40, 208) }
@@ -5280,6 +5300,8 @@ impl SetupView {
         };
         let side_r = if is_deck {
             18.0 * u
+        } else if is_kart {
+            9.0 * u
         } else if is_folio {
             11.0 * u
         } else {
@@ -5288,8 +5310,13 @@ impl SetupView {
         canvas.rounded(area, side_r, side_bg);
         if sidebar_focus {
             canvas.outline(area, side_r, 1.5 * u, c.accent.alpha(140));
-        } else if is_deck || is_folio {
-            canvas.outline(area, side_r, 1.0, if light { c.high } else { Rgba(255, 255, 255, 24) });
+        } else if is_deck || is_folio || is_kart {
+            canvas.outline(
+                area,
+                side_r,
+                1.0,
+                if light || is_kart { c.high } else { Rgba(255, 255, 255, 24) },
+            );
         }
         let pad = 10.0 * u;
         let row_h = if is_deck { 48.0 * u } else { 44.0 * u };
@@ -5339,7 +5366,13 @@ impl SetupView {
                 );
             } else {
                 if is_active {
-                    let rr = if is_folio { 8.0 * u } else { 10.0 * u };
+                    let rr = if is_kart {
+                        6.0 * u
+                    } else if is_folio {
+                        8.0 * u
+                    } else {
+                        10.0 * u
+                    };
                     canvas.rounded(r, rr, if sidebar_focus { c.high } else { c.raised });
                     canvas.rounded(
                         Rect::new(
@@ -5352,11 +5385,13 @@ impl SetupView {
                         c.accent,
                     );
                     if sidebar_focus {
-                        if is_folio {
+                        if is_folio || is_kart {
                             crate::style::draw_focus_ring(canvas, r, rr, c.accent, theme, u);
                         } else {
                             canvas.outline(r, rr, 1.5 * u, c.accent);
                         }
+                    } else if is_kart {
+                        canvas.outline(r, rr, 1.2, crate::style::kart_gold(c.background));
                     }
                 }
                 let by = r.y + r.h * 0.65;
@@ -6862,18 +6897,22 @@ fn f01_chip(
     w
 }
 
-/// Face of an uppercase section heading inside a Settings module (mono in FORGE-01 and FOLIO).
+/// Face of an uppercase section heading inside a Settings module (mono in FORGE-01, FOLIO, KART).
 pub(crate) fn section_face(theme: &Theme) -> Face {
-    if matches!(theme.style, UiStyle::Forge01 | UiStyle::Folio) {
+    if matches!(theme.style, UiStyle::Forge01 | UiStyle::Folio | UiStyle::Kart) {
         Face::MonoBold
     } else {
         Face::Bold
     }
 }
 
-/// Colour of an uppercase section heading inside a Settings module (phosphor cyan in FORGE-01).
+/// Colour of an uppercase section heading inside a Settings module.
 pub(crate) fn section_col(theme: &Theme, normal: Rgba) -> Rgba {
-    if theme.style == UiStyle::Forge01 { F01::of(theme).accent2 } else { normal }
+    match theme.style {
+        UiStyle::Forge01 => F01::of(theme).accent2,
+        UiStyle::Kart => crate::style::kart_gold_ink(theme.colours.background),
+        _ => normal,
+    }
 }
 
 /// FORGE-01 industrial square toggle switch (44x22 at 1x, amber when on).
@@ -6891,8 +6930,8 @@ pub(crate) fn f01_toggle(canvas: &mut Canvas<'_>, theme: &Theme, r: Rect, on: bo
     );
 }
 
-/// Draws a FORGE-01 square toggle in place of a pill switch when the FORGE-01 shell is active.
-/// Returns `false` (drawing nothing) for every other shell.
+/// Draws a FORGE-01 square toggle or KART arcade hardware DIP-switch in place of a pill switch.
+/// Returns `false` (drawing nothing) for DECK and FOLIO.
 pub(crate) fn f01_toggle_if(
     canvas: &mut Canvas<'_>,
     theme: &Theme,
@@ -6900,6 +6939,30 @@ pub(crate) fn f01_toggle_if(
     on: bool,
     u: f32,
 ) -> bool {
+    if theme.style == UiStyle::Kart {
+        // Authentic Arcade Hardware DIP-Switch toggle (dark crimson/accent housing + ivory nub).
+        let c = &theme.colours;
+        let h = r.h.min(24.0 * u).max(18.0 * u);
+        let w = (h * 2.0).min(r.w.max(h * 2.0));
+        let sw = Rect::new(r.x + r.w - w, r.y + (r.h - h) * 0.5, w, h);
+        let rad = 4.0 * u;
+        let bg = if on {
+            c.accent
+        } else if crate::style::is_light(c.background) {
+            Rgba::hex(0x6d3b42)
+        } else {
+            Rgba::hex(0x472025)
+        };
+        let border = if on { crate::style::kart_gold(c.background) } else { c.high };
+        canvas.rounded(sw, rad, bg);
+        canvas.outline(sw, rad, 1.5, border);
+        let nub_h = (sw.h - 6.0 * u).max(6.0);
+        let nub_w = (sw.w * 0.40).max(8.0);
+        let nx = if on { sw.x + sw.w - nub_w - 3.0 * u } else { sw.x + 3.0 * u };
+        let nub = Rect::new(nx, sw.y + (sw.h - nub_h) * 0.5, nub_w, nub_h);
+        canvas.rounded_grad_v(nub, 2.0 * u, Rgba::hex(0xfffdf7), Rgba::hex(0xdcd4c2));
+        return true;
+    }
     if theme.style != UiStyle::Forge01 {
         return false;
     }

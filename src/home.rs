@@ -234,6 +234,37 @@ impl FolioNav {
     }
 }
 
+/// What the KART shell drew this frame, so gamepad navigation follows the real geometry.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct KartNav {
+    /// Whether the inline 4-tab view switcher (`RACK | MARQUEE | SPINES | CATALOG`) was drawn.
+    pub has_view_tabs: bool,
+    /// Number of focusable TopBar controls drawn (`7` wide, `4` compact, `2` mobile).
+    pub topbar_count: usize,
+    /// Whether a Details / PVM / Marquee / Launch dock action strip was drawn.
+    pub has_details: bool,
+    /// Whether Details controls sit ABOVE the games (Marquee Lightbox, Catalog Dock).
+    pub details_above: bool,
+    /// Whether Details controls sit to the RIGHT of the games (Rack PVM Bay, Spines PVM Bay).
+    pub details_right: bool,
+    /// Whether Details controls sit BELOW the games (Portrait Mobile Launch Dock).
+    pub details_below: bool,
+    /// Highest focusable [`FocusZone::Details`] index drawn (`0..=5`).
+    pub details_max: usize,
+    /// Whether the PVM Bay has two rows of controls (`0..=2` above `3..=5`).
+    pub details_two_rows: bool,
+    /// Whether the Console Switch Deck (horizontal) or Console Rail (vertical) was drawn.
+    pub has_deck: bool,
+    /// Whether the Console Switch Deck is a vertical left rail (mobile landscape).
+    pub deck_vertical: bool,
+    /// Number of console switches currently visible in the deck/rail.
+    pub deck_tabs: usize,
+    /// Whether the games area is a horizontal cartridge caddy strip (Marquee view).
+    pub horizontal_strip: bool,
+    /// Whether the portrait mobile 4-tab bottom dock was drawn (console deck sits above games).
+    pub has_mobile_dock: bool,
+}
+
 /// What can be pointed at on the home screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Hit {
@@ -470,6 +501,8 @@ pub struct Home {
     pub(crate) deck_nav: DeckNav,
     /// What the FOLIO shell drew last frame, for geometry-true gamepad navigation.
     pub(crate) folio_nav: FolioNav,
+    /// What the KART shell drew last frame, for geometry-true gamepad navigation.
+    pub(crate) kart_nav: KartNav,
     /// Whether a shell's collapsible left sidebar (e.g. FOLIO Atelier Rail) is collapsed.
     pub(crate) sidebar_collapsed: bool,
     /// Whether the window is currently fullscreen (for the top-bar icon and CSD chrome).
@@ -595,6 +628,7 @@ impl Home {
             forge_nav: ForgeNav::default(),
             deck_nav: DeckNav::default(),
             folio_nav: FolioNav::default(),
+            kart_nav: KartNav::default(),
             sidebar_collapsed: false,
             is_fullscreen: false,
             is_maximized: false,
@@ -1012,6 +1046,7 @@ impl Home {
                 crate::theme::UiStyle::Deck
                     | crate::theme::UiStyle::Forge01
                     | crate::theme::UiStyle::Folio
+                    | crate::theme::UiStyle::Kart
             )
         {
             let next = if self.layout == Layout::List { Layout::Tiles } else { Layout::List };
@@ -1022,6 +1057,15 @@ impl Home {
                 Layout::Compact => Layout::Tiles,
                 Layout::Tiles => Layout::List,
                 Layout::List => Layout::Showcase,
+            };
+            self.set_layout(next);
+        } else if self.theme.style == crate::theme::UiStyle::Kart {
+            // KART collector view order: Rack -> Marquee -> Spines -> Catalog.
+            let next = match self.layout {
+                Layout::Tiles => Layout::Showcase,
+                Layout::Showcase => Layout::List,
+                Layout::List => Layout::Compact,
+                Layout::Compact => Layout::Tiles,
             };
             self.set_layout(next);
         } else if self.theme.style == crate::theme::UiStyle::Folio {
@@ -1058,7 +1102,7 @@ impl Home {
             crate::theme::UiStyle::Forge01 => self.forge_focus_of(hit),
             crate::theme::UiStyle::Deck => self.deck_focus_of(hit),
             crate::theme::UiStyle::Folio => self.folio_focus_of(hit),
-            _ => None,
+            crate::theme::UiStyle::Kart => self.kart_focus_of(hit),
         }
     }
 
@@ -1106,6 +1150,373 @@ impl Home {
                 Some(Flow::Stay)
             }
             _ => None,
+        }
+    }
+
+    /// Whether `hit` holds gamepad focus in the KART shell.
+    pub(crate) fn kart_focus_of(&self, hit: Hit) -> Option<bool> {
+        let f = self.focus;
+        let nav = self.kart_nav;
+        let tools_base = if nav.has_view_tabs { 4 } else { 1 };
+        Some(match hit {
+            Hit::Tab(i) => nav.has_deck && i < nav.deck_tabs && f == FocusZone::Sidebar(i),
+            Hit::SetLayout(l) => {
+                let slot = match l {
+                    Layout::Tiles => 0,
+                    Layout::Showcase => 1,
+                    Layout::List => 2,
+                    Layout::Compact => 3,
+                };
+                nav.has_view_tabs && f == FocusZone::TopBar(slot)
+            }
+            Hit::ViewCycle => !nav.has_view_tabs && f == FocusZone::TopBar(0),
+            Hit::Search => {
+                (nav.topbar_count >= 4 && f == FocusZone::TopBar(tools_base))
+                    || (self.search.open && self.search.keys.is_none())
+            }
+            Hit::StartMenu => {
+                let slot = if nav.topbar_count == 2 { 1 } else { tools_base + 1 };
+                f == FocusZone::TopBar(slot)
+            }
+            Hit::Settings => nav.topbar_count >= 4 && f == FocusZone::TopBar(tools_base + 2),
+            Hit::DetailPlay => f == FocusZone::Details(0),
+            Hit::Versions => f == FocusZone::Details(1),
+            Hit::DetailFavorite => nav.details_max >= 2 && f == FocusZone::Details(2),
+            Hit::DetailActions => {
+                !nav.details_two_rows && nav.details_max >= 3 && f == FocusZone::Details(3)
+            }
+            Hit::DetailScrape => nav.details_two_rows && f == FocusZone::Details(3),
+            Hit::DetailResearch => nav.details_two_rows && f == FocusZone::Details(4),
+            Hit::DetailEdit => nav.details_two_rows && f == FocusZone::Details(5),
+            _ => return None,
+        })
+    }
+
+    /// KART gamepad navigation following the real rendered geometry
+    /// (`TopBar` <-> `Details` / `Games` <-> `Sidebar` Console Switch Deck/Rail).
+    fn press_kart(&mut self, button: Button) -> Option<Flow> {
+        let nav = self.kart_nav;
+        let count = self.visible().len();
+        let has_game = count > 0;
+
+        if let Some(flow) = self.handle_common_pad_shortcut(button, has_game, (340.0, 220.0)) {
+            return Some(flow);
+        }
+
+        let active_deck_slot = self.tab.min(nav.deck_tabs.saturating_sub(1));
+
+        match self.focus {
+            FocusZone::Sidebar(idx) => {
+                if !nav.has_deck || nav.deck_tabs == 0 {
+                    self.focus = FocusZone::Games;
+                    return Some(Flow::Stay);
+                }
+                let total = nav.deck_tabs;
+                let cur = idx.min(total - 1);
+                if nav.deck_vertical {
+                    match button {
+                        Button::Up if cur > 0 => self.focus = FocusZone::Sidebar(cur - 1),
+                        Button::Down if cur + 1 < total => self.focus = FocusZone::Sidebar(cur + 1),
+                        Button::Right => {
+                            self.focus =
+                                if has_game { FocusZone::Games } else { FocusZone::TopBar(0) };
+                        }
+                        Button::East => self.focus = FocusZone::Games,
+                        Button::South => {
+                            self.change_tab(cur);
+                            self.focus = FocusZone::Games;
+                        }
+                        _ => {}
+                    }
+                } else {
+                    match button {
+                        Button::Left if cur > 0 => self.focus = FocusZone::Sidebar(cur - 1),
+                        Button::Right if cur + 1 < total => {
+                            self.focus = FocusZone::Sidebar(cur + 1)
+                        }
+                        Button::Up => {
+                            if nav.has_mobile_dock {
+                                self.focus = FocusZone::TopBar(0);
+                            } else {
+                                self.focus = FocusZone::Games;
+                            }
+                        }
+                        Button::Down if nav.has_mobile_dock => self.focus = FocusZone::Games,
+                        Button::East => self.focus = FocusZone::Games,
+                        Button::South => {
+                            self.change_tab(cur);
+                            self.focus = FocusZone::Games;
+                        }
+                        _ => {}
+                    }
+                }
+                Some(Flow::Stay)
+            }
+            FocusZone::TopBar(idx) => {
+                let n = nav.topbar_count.max(1);
+                let cur = idx.min(n - 1);
+                match button {
+                    Button::Left if cur > 0 => self.focus = FocusZone::TopBar(cur - 1),
+                    Button::Left if nav.has_deck && nav.deck_vertical => {
+                        self.focus = FocusZone::Sidebar(active_deck_slot);
+                    }
+                    Button::Right if cur + 1 < n => self.focus = FocusZone::TopBar(cur + 1),
+                    Button::Down => {
+                        if has_game && nav.has_details && nav.details_above {
+                            self.focus = FocusZone::Details(0);
+                        } else if nav.has_deck && !nav.deck_vertical && nav.has_mobile_dock {
+                            self.focus = FocusZone::Sidebar(active_deck_slot);
+                        } else {
+                            self.focus = FocusZone::Games;
+                        }
+                    }
+                    Button::East => self.focus = FocusZone::Games,
+                    Button::South => {
+                        if nav.has_view_tabs {
+                            match cur {
+                                0 => self.set_layout(Layout::Tiles),
+                                1 => self.set_layout(Layout::Showcase),
+                                2 => self.set_layout(Layout::List),
+                                3 => self.set_layout(Layout::Compact),
+                                4 => {
+                                    self.focus = FocusZone::Games;
+                                    self.open_search(true);
+                                }
+                                5 => {
+                                    self.focus = FocusZone::Games;
+                                    self.start_menu = Some(0);
+                                    self.anim.on_overlay_open(self.gpu_accelerated);
+                                }
+                                _ => {
+                                    self.focus = FocusZone::Games;
+                                    self.wants_settings = true;
+                                }
+                            }
+                        } else if nav.topbar_count == 2 {
+                            match cur {
+                                0 => self.cycle_layout(),
+                                _ => {
+                                    self.focus = FocusZone::Games;
+                                    self.start_menu = Some(0);
+                                    self.anim.on_overlay_open(self.gpu_accelerated);
+                                }
+                            }
+                        } else {
+                            match cur {
+                                0 => self.cycle_layout(),
+                                1 => {
+                                    self.focus = FocusZone::Games;
+                                    self.open_search(true);
+                                }
+                                2 => {
+                                    self.focus = FocusZone::Games;
+                                    self.start_menu = Some(0);
+                                    self.anim.on_overlay_open(self.gpu_accelerated);
+                                }
+                                _ => {
+                                    self.focus = FocusZone::Games;
+                                    self.wants_settings = true;
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                Some(Flow::Stay)
+            }
+            FocusZone::Details(idx) => {
+                let max = nav.details_max.min(5);
+                let cur = idx.min(max);
+                match button {
+                    Button::Left => {
+                        if nav.details_two_rows && cur == 3 {
+                            self.focus = FocusZone::Games;
+                        } else if cur > 0 {
+                            self.focus = FocusZone::Details(cur - 1);
+                        } else if nav.details_right {
+                            self.focus = FocusZone::Games;
+                        } else if nav.has_deck && nav.deck_vertical {
+                            self.focus = FocusZone::Sidebar(active_deck_slot);
+                        }
+                    }
+                    Button::Right => {
+                        if nav.details_two_rows {
+                            if cur < 2 || (cur >= 3 && cur < max) {
+                                self.focus = FocusZone::Details(cur + 1);
+                            }
+                        } else if cur < max {
+                            self.focus = FocusZone::Details(cur + 1);
+                        }
+                    }
+                    Button::Up => {
+                        if nav.details_two_rows && cur >= 3 {
+                            self.focus = FocusZone::Details(cur - 3);
+                        } else if nav.details_below {
+                            self.focus = FocusZone::Games;
+                        } else {
+                            self.focus = FocusZone::TopBar(0);
+                        }
+                    }
+                    Button::Down => {
+                        if nav.details_two_rows && cur < 3 {
+                            self.focus = FocusZone::Details((cur + 3).min(max));
+                        } else if nav.details_above {
+                            self.focus = FocusZone::Games;
+                        } else if nav.has_deck && !nav.deck_vertical && !nav.has_mobile_dock {
+                            self.focus = FocusZone::Sidebar(active_deck_slot);
+                        }
+                    }
+                    Button::East => self.focus = FocusZone::Games,
+                    Button::South => {
+                        self.focus = FocusZone::Games;
+                        match cur {
+                            0 => return Some(self.play_version(None)),
+                            1 => self.versions_or_actions((340.0, 220.0)),
+                            2 => self.toggle_favorite_chosen(),
+                            3 if nav.details_two_rows => self.scrape_chosen(),
+                            3 => self.open_game_context((340.0, 220.0)),
+                            4 => self.open_research_modal(),
+                            _ => self.open_edit_modal(),
+                        }
+                    }
+                    _ => {}
+                }
+                Some(Flow::Stay)
+            }
+            FocusZone::Games => {
+                if !has_game {
+                    return match button {
+                        Button::Up => {
+                            self.focus = FocusZone::TopBar(0);
+                            Some(Flow::Stay)
+                        }
+                        Button::Down
+                            if nav.has_deck && !nav.deck_vertical && !nav.has_mobile_dock =>
+                        {
+                            self.focus = FocusZone::Sidebar(active_deck_slot);
+                            Some(Flow::Stay)
+                        }
+                        Button::Left if nav.has_deck && nav.deck_vertical => {
+                            self.focus = FocusZone::Sidebar(active_deck_slot);
+                            Some(Flow::Stay)
+                        }
+                        Button::East => {
+                            self.quit_confirm = Some(false);
+                            Some(Flow::Stay)
+                        }
+                        _ => Some(Flow::Stay),
+                    };
+                }
+                let (rows, columns) = self.seen;
+                let cols = columns.max(1);
+                let up_zone = if nav.has_details && nav.details_above {
+                    FocusZone::Details(0)
+                } else if nav.has_deck && !nav.deck_vertical && nav.has_mobile_dock {
+                    FocusZone::Sidebar(active_deck_slot)
+                } else {
+                    FocusZone::TopBar(0)
+                };
+                let down_zone = if nav.has_details && nav.details_below {
+                    Some(FocusZone::Details(0))
+                } else if nav.has_deck && !nav.deck_vertical && !nav.has_mobile_dock {
+                    Some(FocusZone::Sidebar(active_deck_slot))
+                } else {
+                    None
+                };
+
+                if nav.horizontal_strip {
+                    match button {
+                        Button::Left if self.chosen == 0 && nav.has_deck && nav.deck_vertical => {
+                            self.focus = FocusZone::Sidebar(active_deck_slot);
+                        }
+                        Button::Left => self.move_by(-1),
+                        Button::Right => self.move_by(1),
+                        Button::Up => self.focus = up_zone,
+                        Button::Down if down_zone.is_some() => {
+                            if let Some(z) = down_zone {
+                                self.focus = z;
+                            }
+                        }
+                        Button::L2 => self.move_by(-(cols as isize)),
+                        Button::R2 => self.move_by(cols as isize),
+                        Button::South => return Some(self.play_version(None)),
+                        Button::East if self.search.open || !self.search.query.is_empty() => {
+                            self.close_search(true);
+                        }
+                        Button::East => self.quit_confirm = Some(false),
+                        _ => {}
+                    }
+                } else if matches!(self.layout, Layout::List | Layout::Compact) {
+                    match button {
+                        Button::Up if self.chosen == 0 => self.focus = up_zone,
+                        Button::Up => self.move_by(-1),
+                        Button::Down if self.chosen + 1 >= count => {
+                            if let Some(z) = down_zone {
+                                self.focus = z;
+                            }
+                        }
+                        Button::Down => self.move_by(1),
+                        Button::Left if nav.has_deck && nav.deck_vertical => {
+                            self.focus = FocusZone::Sidebar(active_deck_slot);
+                        }
+                        Button::Right if nav.has_details && nav.details_right => {
+                            self.focus = FocusZone::Details(0);
+                        }
+                        Button::L2 => self.move_by(-(rows.max(1) as isize)),
+                        Button::R2 => self.move_by(rows.max(1) as isize),
+                        Button::South => return Some(self.play_version(None)),
+                        Button::East if self.search.open || !self.search.query.is_empty() => {
+                            self.close_search(true);
+                        }
+                        Button::East => self.quit_confirm = Some(false),
+                        _ => {}
+                    }
+                } else {
+                    // Multi-column illuminated Rack shelves (Layout::Tiles).
+                    match button {
+                        Button::Left
+                            if self.chosen.is_multiple_of(cols)
+                                && nav.has_deck
+                                && nav.deck_vertical =>
+                        {
+                            self.focus = FocusZone::Sidebar(active_deck_slot);
+                        }
+                        Button::Left => self.move_by(-1),
+                        Button::Right
+                            if ((self.chosen % cols == cols - 1) || self.chosen + 1 == count)
+                                && nav.has_details
+                                && nav.details_right =>
+                        {
+                            self.focus = FocusZone::Details(0);
+                        }
+                        Button::Right => self.move_by(1),
+                        Button::Up if self.chosen < cols => self.focus = up_zone,
+                        Button::Up => self.move_by(-(cols as isize)),
+                        Button::Down => {
+                            if self.chosen + cols < count {
+                                self.move_by(cols as isize);
+                            } else if self.chosen / cols + 1 < count.div_ceil(cols) {
+                                self.select(count - 1);
+                            } else if let Some(z) = down_zone {
+                                self.focus = z;
+                            }
+                        }
+                        Button::L2 => self.move_by(-((rows.max(1) * cols) as isize)),
+                        Button::R2 => self.move_by((rows.max(1) * cols) as isize),
+                        Button::South => return Some(self.play_version(None)),
+                        Button::East if self.search.open || !self.search.query.is_empty() => {
+                            self.close_search(true);
+                        }
+                        Button::East => self.quit_confirm = Some(false),
+                        _ => {}
+                    }
+                }
+                Some(Flow::Stay)
+            }
+            FocusZone::Filter(_) | FocusZone::Row(_) => {
+                self.focus = FocusZone::Games;
+                Some(Flow::Stay)
+            }
         }
     }
 
@@ -2548,6 +2959,10 @@ impl Home {
         }
         if self.theme.style == crate::theme::UiStyle::Folio {
             crate::shells::folio::draw_mobile(self, canvas, fm);
+            return;
+        }
+        if self.theme.style == crate::theme::UiStyle::Kart {
+            crate::shells::kart::draw_mobile(self, canvas, fm);
             return;
         }
         let theme = &{ self.theme };
@@ -4783,9 +5198,21 @@ impl Home {
         let h = (header_and_pad + items.len() as f32 * row_h).min(max_panel_h);
         let panel = Rect::new(area.x + (area.w - w) / 2.0, area.y + (area.h - h) / 2.0, w, h);
         let is_folio = self.theme.style == crate::theme::UiStyle::Folio;
-        let radius = if is_folio { 12.0 * u } else { 16.0 * u };
+        let is_kart = self.theme.style == crate::theme::UiStyle::Kart;
+        let radius = if is_kart {
+            9.0 * u
+        } else if is_folio {
+            12.0 * u
+        } else {
+            16.0 * u
+        };
         canvas.rounded(panel, radius, c.panel);
-        canvas.outline(panel, radius, 1.5 * u, c.high);
+        canvas.outline(
+            panel,
+            radius,
+            1.5 * u,
+            if is_kart { crate::style::kart_gold(c.background) } else { c.high },
+        );
 
         let title_face = if is_folio { Face::SerifBold } else { Face::Bold };
         self.text.draw(
@@ -4822,7 +5249,7 @@ impl Home {
             let r = Rect::new(panel.x + 14.0 * u, y, w - 28.0 * u, (row_h - 4.0 * u).max(28.0 * u));
             if i == chosen {
                 canvas.rounded(r, 9.0 * u, c.raised);
-                if is_folio {
+                if is_folio || is_kart {
                     crate::style::draw_focus_ring(canvas, r, 9.0 * u, c.accent, &self.theme, u);
                 } else {
                     canvas.rounded(
@@ -5188,6 +5615,7 @@ impl Home {
         }
     }
 
+    #[allow(dead_code)]
     pub(crate) fn draw_tiles(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
         let theme = &{ self.theme };
         let c = &theme.colours;
@@ -5255,6 +5683,7 @@ impl Home {
     }
 
     /// Compact desktop table preset: Title, System, Year, Publisher, Stage, Size.
+    #[allow(dead_code)]
     pub(crate) fn draw_compact(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
         let theme = &{ self.theme };
         let c = theme.colours;
@@ -5943,6 +6372,13 @@ impl View for Home {
             self.changed = true;
             return flow;
         }
+        if self.theme.style == crate::theme::UiStyle::Kart
+            && !self.library.games.is_empty()
+            && let Some(flow) = self.press_kart(button)
+        {
+            self.changed = true;
+            return flow;
+        }
         // Top-right / left-rail toolbar controller focus:
         // Mobile has 3 buttons (0=Search, 1=Layout, 2=Settings); desktop adds 3=Fullscreen.
         if let FocusZone::TopBar(idx) = self.focus {
@@ -6539,6 +6975,7 @@ impl View for Home {
                         crate::theme::UiStyle::Deck
                             | crate::theme::UiStyle::Forge01
                             | crate::theme::UiStyle::Folio
+                            | crate::theme::UiStyle::Kart
                     )
                 {
                     // DECK Mobile already shows the full Hero Stage above: first tap focuses,
@@ -7001,23 +7438,26 @@ mod tests {
         let mut pixels = vec![0u8; 960 * 720 * 4];
         screen.draw(&mut pixels, (960, 720));
 
-        // Up from top of list enters TopBar -> Right twice reaches Settings -> South opens Settings.
+        // Up from top of Spines enters TopBar -> Right to Setup -> South opens Settings.
         let _ = screen.press(Button::Up);
         assert_eq!(screen.focus, FocusZone::TopBar(0));
-        let _ = screen.press(Button::Right);
-        let _ = screen.press(Button::Right);
-        assert_eq!(screen.focus, FocusZone::TopBar(2));
+        let setup_slot = screen.kart_nav.topbar_count - 1;
+        for _ in 0..setup_slot {
+            let _ = screen.press(Button::Right);
+        }
+        assert_eq!(screen.focus, FocusZone::TopBar(setup_slot));
         let _ = screen.press(Button::South);
         assert!(screen.wants_settings);
         assert_eq!(screen.focus, FocusZone::Games);
 
-        // Right from List enters Details (Play=0, Scrape=1, Re-search=2, Edit=3) -> Edit opens modal.
+        // Right from Spines enters PVM Bay Details (row 0: Play/Ver/Fav, row 1: Scrape/Re-search/Edit).
         let _ = screen.press(Button::Right);
         assert_eq!(screen.focus, FocusZone::Details(0));
-        let _ = screen.press(Button::Right);
-        let _ = screen.press(Button::Right);
-        let _ = screen.press(Button::Right);
+        let _ = screen.press(Button::Down);
         assert_eq!(screen.focus, FocusZone::Details(3));
+        let _ = screen.press(Button::Right);
+        let _ = screen.press(Button::Right);
+        assert_eq!(screen.focus, FocusZone::Details(5));
         let _ = screen.press(Button::South);
         assert!(screen.edit_modal.is_some());
     }

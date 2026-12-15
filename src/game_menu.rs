@@ -1904,6 +1904,16 @@ impl InGame {
         } else if theme.style == crate::theme::UiStyle::Folio {
             self.text.draw(canvas, (sx, sy + 9.5 * u), "PAUSED", 9.0 * u, Face::MonoBold, c.accent);
             sy += 12.0 * u;
+        } else if theme.style == crate::theme::UiStyle::Kart {
+            self.text.draw(
+                canvas,
+                (sx, sy + 9.5 * u),
+                "SERVICE MENU",
+                9.0 * u,
+                Face::MonoBold,
+                crate::style::kart_gold_ink(c.background),
+            );
+            sy += 12.0 * u;
         }
         let gface =
             if theme.style == crate::theme::UiStyle::Folio { Face::SerifBold } else { Face::Bold };
@@ -5807,6 +5817,7 @@ fn draw_full(
     let is_wide_page = shown.page.has_slots() || shown.page == Page::Controls;
     let is_deck_blade = theme.style == crate::theme::UiStyle::Deck && !is_wide_page;
     let is_folio = theme.style == crate::theme::UiStyle::Folio;
+    let is_kart = theme.style == crate::theme::UiStyle::Kart;
     let light = crate::style::is_light(c.background);
     let wide = if is_wide_page {
         theme.places.column.max(880.0)
@@ -5921,6 +5932,8 @@ fn draw_full(
             "deck_pause_blade"
         } else if is_folio {
             "folio_pause_theater"
+        } else if is_kart {
+            "kart_service_menu"
         } else {
             "pause_panel"
         },
@@ -5936,9 +5949,9 @@ fn draw_full(
             c.accent,
         );
     } else if theme.style == crate::theme::UiStyle::Kart {
-        canvas.fill(
-            Rect::new(panel.x + 8.0 * u, panel.y, (panel.w - 16.0 * u).max(0.0), 2.5 * u),
-            c.accent,
+        crate::style::draw_kart_stripe(
+            canvas,
+            Rect::new(panel.x + 8.0 * u, panel.y + 1.0, (panel.w - 16.0 * u).max(0.0), 3.0 * u),
         );
     }
     let inner = panel.inset(gap);
@@ -5975,6 +5988,29 @@ fn draw_full(
             about_colour,
         );
         canvas.hairline_h(inner.x, inner.y + 68.0 * u, inner.w, c.high.alpha(160));
+        y = inner.y + 78.0 * u;
+    } else if is_kart && shown.page == Page::Main {
+        text.draw(
+            canvas,
+            (inner.x, inner.y + 12.0 * u),
+            "SERVICE MENU // PAUSED",
+            10.0 * u,
+            Face::MonoBold,
+            crate::style::kart_gold_ink(c.background),
+        );
+        let gfit = text.fit(&shown.game, 21.0 * u, Face::Bold, inner.w);
+        text.draw(canvas, (inner.x, inner.y + 38.0 * u), &gfit, 21.0 * u, Face::Bold, c.text);
+        let about_colour = if shown.stopped { c.danger } else { c.dim };
+        let about = text.fit(&shown.about, 11.0 * u, Face::Mono, inner.w);
+        text.draw(
+            canvas,
+            (inner.x, inner.y + 56.0 * u),
+            &about,
+            11.0 * u,
+            Face::Mono,
+            about_colour,
+        );
+        canvas.hairline_h(inner.x, inner.y + 68.0 * u, inner.w, c.high);
         y = inner.y + 78.0 * u;
     } else {
         if shown.page != Page::Main {
@@ -6148,14 +6184,21 @@ fn draw_rows(
     canvas.clip(Rect::new(area.x - 4.0 * u, area.y - 4.0 * u, area.w + 8.0 * u, area.h + 8.0 * u));
     let is_deck = theme.style == crate::theme::UiStyle::Deck;
     let is_folio = theme.style == crate::theme::UiStyle::Folio;
-    let styled_rows = is_deck || is_folio;
+    let is_kart = theme.style == crate::theme::UiStyle::Kart;
+    let styled_rows = is_deck || is_folio || is_kart;
     for (line, row) in shown.rows.iter().enumerate().skip(first).take(fits) {
         let place = Rect::new(area.x, area.y + (line - first) as f32 * row_h, area.w, row_h);
         let r = Rect::new(place.x, place.y, place.w, place.h - 4.0 * u);
         let chosen = line == shown.chosen;
         let is_resume = styled_rows && row.does == Does::Resume;
         let is_danger = styled_rows && matches!(row.does, Does::Ask(Ask::Quit));
-        let rr = if is_folio { 8.0 * u } else { 12.0 * u };
+        let rr = if is_kart {
+            6.0 * u
+        } else if is_folio {
+            8.0 * u
+        } else {
+            12.0 * u
+        };
         if is_resume {
             canvas.rounded(r, rr, c.accent);
             if chosen {
@@ -6403,7 +6446,12 @@ fn draw_slots(
         }
 
         if chosen {
-            if matches!(theme.style, crate::theme::UiStyle::Deck | crate::theme::UiStyle::Folio) {
+            if matches!(
+                theme.style,
+                crate::theme::UiStyle::Deck
+                    | crate::theme::UiStyle::Folio
+                    | crate::theme::UiStyle::Kart
+            ) {
                 crate::style::draw_focus_ring(canvas, cell, s.radius * u, c.accent, theme, u);
             } else {
                 canvas.outline(cell, s.radius * u, s.line * u * 1.5, c.accent);
@@ -6448,7 +6496,12 @@ fn draw_question(
             if chosen { (c.accent, c.on_accent) } else { (c.raised, c.text) };
         canvas.rounded(r, s.radius * u, back);
         if chosen
-            && matches!(theme.style, crate::theme::UiStyle::Deck | crate::theme::UiStyle::Folio)
+            && matches!(
+                theme.style,
+                crate::theme::UiStyle::Deck
+                    | crate::theme::UiStyle::Folio
+                    | crate::theme::UiStyle::Kart
+            )
         {
             crate::style::draw_focus_ring(canvas, r, s.radius * u, c.accent, theme, u);
         }
@@ -6602,5 +6655,50 @@ mod tests {
             })
             .collect();
         assert_eq!(items, [0, 1]);
+    }
+
+    #[test]
+    fn kart_service_menu_draws_dark_and_light_main_slots_and_confirm() {
+        let spec =
+            crate::theme::ThemeSpec { style: crate::theme::UiStyle::Kart, ..Default::default() };
+        let slots: Vec<SlotShown> = (0..SLOTS)
+            .map(|slot| SlotShown {
+                slot,
+                when: if slot == 0 { "Just now".into() } else { "Empty".into() },
+                used: slot == 0,
+            })
+            .collect();
+        let main = Shown {
+            page: Page::Main,
+            game: "Chrono Trigger".into(),
+            about: "snesemu 0.4".into(),
+            stopped: false,
+            rows: vec![
+                Row::new("Resume", Does::Resume),
+                Row::new("Save States", Does::Open(Page::SaveStates)),
+                Row::new("Quit", Does::Ask(Ask::Quit)),
+            ],
+            slots: Vec::new(),
+            chosen: 0,
+            asking: None,
+            said: String::new(),
+            hint: "A  Select".into(),
+            see_through: false,
+            pending_reset: Vec::new(),
+            shortcuts: Vec::new(),
+        };
+        let states = Shown { page: Page::SaveStates, rows: Vec::new(), slots, ..main.clone() };
+        let asking = Shown { asking: Some((Ask::Quit, false)), ..main.clone() };
+        let size = (1280, 720);
+        let mut pixels = vec![0u8; (size.0 * size.1 * 4) as usize];
+        let mut text = Text::new();
+        for dark in [true, false] {
+            let theme = spec.resolve(Some(dark), None);
+            for shown in [&main, &states, &asking] {
+                let mut canvas = Canvas::new(&mut pixels, size);
+                let hits = draw(&mut canvas, &theme, &mut text, shown, &[]);
+                assert!(!hits.is_empty(), "KART pause menu should produce hits (dark={dark})");
+            }
+        }
     }
 }

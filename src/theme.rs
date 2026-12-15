@@ -188,8 +188,9 @@ pub enum UiStyle {
     /// lower cover carousel/grid, high-visibility focus rings, and right-docked pause blade.
     #[default]
     Deck,
-    /// **KART**: Japanese industrial console hardware OS with horizontal console rail, milled 1px
-    /// hairlines, tabular monospace spec plates, and physical cartridge-spine no-art shells.
+    /// **KART**: Golden-age cartridge rack & arcade cabinet OS with 4-color Super Famicom racing
+    /// stripe, illuminated physical shelves, Sony PVM monitor bay, bottom console switch deck, and
+    /// console-accurate molded Game Pak & optical jewel-case no-art shells.
     Kart,
     /// **FOLIO**: Editorial museum archive with left Atelier Rail, serif display titles, archival
     /// warm paper light mode, and Swiss-typographic no-art sleeves.
@@ -230,7 +231,7 @@ impl UiStyle {
     pub const fn tagline(self) -> &'static str {
         match self {
             Self::Deck => "Big Picture & Handheld",
-            Self::Kart => "Tactile Hardware OS",
+            Self::Kart => "Cartridge Rack & Arcade OS",
             Self::Folio => "Editorial Archive",
             Self::Forge01 => "Neo-Retro Workbench",
         }
@@ -241,7 +242,7 @@ impl UiStyle {
     pub const fn swatch(self) -> Rgba {
         match self {
             Self::Deck => Rgba::hex(0x38bdf8),
-            Self::Kart => Rgba::hex(0xe85d3f),
+            Self::Kart => Rgba::hex(0xe63946),
             Self::Folio => Rgba::hex(0xd4a359),
             Self::Forge01 => Rgba::hex(0xff9f1c),
         }
@@ -646,7 +647,7 @@ fn apply_style_geometry(theme: &mut Theme) {
             theme.cards.radius = 14.0;
         }
         UiStyle::Kart => {
-            theme.sizes.panel_radius = 8.0;
+            theme.sizes.panel_radius = 9.0;
             theme.sizes.radius = 6.0;
             theme.cards.radius = 6.0;
         }
@@ -705,30 +706,30 @@ fn style_base_theme(style: UiStyle, dark: bool) -> Theme {
         },
         (UiStyle::Kart, true) => Theme {
             colours: Colours {
-                background: Rgba::hex(0x111215),
-                panel: Rgba::hex(0x18191e),
-                raised: Rgba::hex(0x22242b),
-                high: Rgba::hex(0x343741),
-                text: Rgba::hex(0xedeff2),
-                dim: Rgba::hex(0x8e939e),
-                accent: Rgba::hex(0xe85d3f),
-                on_accent: Rgba::hex(0xffffff),
-                danger: Rgba::hex(0xe5484d),
+                background: Rgba::hex(0x141117),
+                panel: Rgba::hex(0x1d1923),
+                raised: Rgba::hex(0x272230),
+                high: Rgba::hex(0x3d3745),
+                text: Rgba::hex(0xf5efe0),
+                dim: Rgba::hex(0xb5ad9e),
+                accent: Rgba::hex(0xe63946),
+                on_accent: Rgba::hex(0xfffaf0),
+                danger: Rgba::hex(0xe64545),
                 ..DARK.colours
             },
             ..DARK
         },
         (UiStyle::Kart, false) => Theme {
             colours: Colours {
-                background: Rgba::hex(0xf0efec),
-                panel: Rgba::hex(0xf9f8f6),
-                raised: Rgba::hex(0xe5e3de),
-                high: Rgba::hex(0xcbc8c1),
-                text: Rgba::hex(0x18191c),
-                dim: Rgba::hex(0x5e6068),
-                accent: Rgba::hex(0xd1492c),
+                background: Rgba::hex(0xeae3d2),
+                panel: Rgba::hex(0xf6f2e7),
+                raised: Rgba::hex(0xe2dac7),
+                high: Rgba::hex(0xbfb6a1),
+                text: Rgba::hex(0x1b1815),
+                dim: Rgba::hex(0x564f45),
+                accent: Rgba::hex(0xcf2734),
                 on_accent: Rgba::hex(0xffffff),
-                danger: Rgba::hex(0xc83737),
+                danger: Rgba::hex(0xc62828),
                 ..LIGHT.colours
             },
             ..LIGHT

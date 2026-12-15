@@ -1840,4 +1840,336 @@ mod tests {
             ml["ok"]["lints"]
         );
     }
+
+    #[test]
+    fn kart_desktop_mobile_and_all_inputs() {
+        let (_tmp, mut front) = make_front();
+        front.settings.theme.style = UiStyle::Kart;
+        front.settings.theme.mode = None;
+        front.home.set_theme_spec(front.settings.theme.clone());
+        front.home.set_layout(crate::home::Layout::Tiles);
+
+        let mut host = AgentHost::new(&mut front);
+        let presets = [
+            "desktop-1080p",
+            "desktop-720p",
+            "handheld-800p",
+            "mobile-portrait",
+            "mobile-landscape",
+        ];
+
+        // 1. All 4 KART collector views (Rack, Marquee, Spines, Catalog) x all 5 presets
+        //    in BOTH Dark (Charcoal-Walnut Arcade) and Light (1990 Famicom ABS Ivory) = 0 lints.
+        let view_labels = [
+            ("tiles", "Box Art Grid"),
+            ("showcase", "Hero Showcase"),
+            ("list", "List & Details"),
+            ("compact", "Compact Table"),
+        ];
+        for (dark_flag, expected_mode) in [(true, "dark"), (false, "light")] {
+            for (expected_layout, tab_label) in view_labels {
+                let _ = host.handle(&json!({ "cmd": "resize", "preset": "desktop-1080p" }));
+                let _ = host.handle(&json!({ "cmd": "resize", "dark_mode": dark_flag }));
+                let snap = host.handle(&json!({ "cmd": "snapshot" }));
+                let tab_ref = snap["ok"]["elements"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|e| e["label"] == tab_label)
+                    .and_then(|e| e["id"].as_str())
+                    .unwrap_or_else(|| panic!("missing KART view tab {tab_label}"))
+                    .to_owned();
+                let _ = host.handle(&json!({ "cmd": "click_ref", "ref": tab_ref }));
+
+                for preset in presets {
+                    let _ = host.handle(&json!({ "cmd": "resize", "preset": preset }));
+                    let _ = host.handle(&json!({ "cmd": "resize", "dark_mode": dark_flag }));
+                    let s = host.handle(&json!({ "cmd": "snapshot" }));
+                    assert_eq!(s["ok"]["state"]["layout"], expected_layout);
+                    assert_eq!(s["ok"]["state"]["extra"]["theme_mode"], expected_mode);
+                    assert_eq!(
+                        s["ok"]["lints"].as_array().unwrap().len(),
+                        0,
+                        "unexpected KART {expected_layout} ({expected_mode}) lints on {preset}: {:?}",
+                        s["ok"]["lints"]
+                    );
+                }
+            }
+        }
+
+        // Return to Rack in 1080p dark mode.
+        let _ = host.handle(&json!({ "cmd": "resize", "preset": "desktop-1080p" }));
+        let _ = host.handle(&json!({ "cmd": "resize", "dark_mode": true }));
+        let snap = host.handle(&json!({ "cmd": "snapshot" }));
+        let rack_ref = snap["ok"]["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["label"] == "Box Art Grid")
+            .and_then(|e| e["id"].as_str())
+            .expect("KART Rack view tab")
+            .to_owned();
+        let _ = host.handle(&json!({ "cmd": "click_ref", "ref": rack_ref }));
+
+        // 2. Clean product copy check: no idle REG-Vault quota, no mockup copy, primary CTA is Play.
+        let forbidden = [
+            "reg-vault",
+            "quota",
+            "/day",
+            "15khz",
+            "pvm-20m4u",
+            "0.0% cpu",
+            "collector vault",
+            "steamgriddb hero",
+            "insert & play",
+        ];
+        for view_tab in ["Box Art Grid", "Hero Showcase", "List & Details", "Compact Table"] {
+            let s0 = host.handle(&json!({ "cmd": "snapshot" }));
+            let tref = s0["ok"]["elements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["label"] == view_tab)
+                .and_then(|e| e["id"].as_str())
+                .unwrap()
+                .to_owned();
+            let _ = host.handle(&json!({ "cmd": "click_ref", "ref": tref }));
+            let snap_txt = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+            for t in snap_txt["ok"]["texts"].as_array().unwrap() {
+                if let Some(s) = t["text"].as_str() {
+                    let lo = s.to_ascii_lowercase();
+                    for bad in forbidden {
+                        assert!(
+                            !lo.contains(bad),
+                            "KART {view_tab} rendered forbidden mockup/quota copy '{s}' (matched '{bad}')"
+                        );
+                    }
+                }
+            }
+            // Also verify audit_nav across all 4 desktop views: 0 mouse_only, 0 reversed.
+            let nav = host.handle(&json!({ "cmd": "audit_nav", "probe_directions": true }));
+            assert_eq!(nav["ok"]["counts"]["mouse_only"], 0, "KART {view_tab} mouse_only controls");
+            let reversed = nav["ok"]["direction_probes"]
+                .as_array()
+                .map_or(0, |a| a.iter().filter(|p| p["direction_match"] == "reversed").count());
+            assert_eq!(reversed, 0, "KART {view_tab} must have no reversed jumps");
+        }
+
+        // Return to Rack for Start Menu, 4-way walk, and all-input checks.
+        let s_back = host.handle(&json!({ "cmd": "snapshot" }));
+        let rack_back = s_back["ok"]["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["label"] == "Box Art Grid")
+            .and_then(|e| e["id"].as_str())
+            .unwrap()
+            .to_owned();
+        let _ = host.handle(&json!({ "cmd": "click_ref", "ref": rack_back }));
+
+        // Start Menu renders cleanly in Dark & Light with "Rack" label and no idle quota.
+        for dark_flag in [true, false] {
+            let _ = host.handle(&json!({ "cmd": "resize", "preset": "desktop-720p" }));
+            let _ = host.handle(&json!({ "cmd": "resize", "dark_mode": dark_flag }));
+            let _ = host.handle(&json!({ "cmd": "pad_press", "button": "start" }));
+            let sm = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+            assert_eq!(
+                sm["ok"]["lints"].as_array().unwrap().len(),
+                0,
+                "unexpected KART Start Menu lints dark={dark_flag}: {:?}",
+                sm["ok"]["lints"]
+            );
+            let menu_texts: Vec<&str> = sm["ok"]["texts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|t| t["text"].as_str())
+                .collect();
+            assert!(
+                menu_texts.contains(&"Rack"),
+                "KART Start Menu Switch View must show 'Rack': {menu_texts:?}"
+            );
+            assert!(
+                !menu_texts.iter().any(|s| s.to_ascii_lowercase().contains("reg-vault")),
+                "KART Start Menu must not show idle REG-Vault quota: {menu_texts:?}"
+            );
+            let _ = host.handle(&json!({ "cmd": "pad_press", "button": "east" }));
+        }
+
+        // 3. Gamepad 4-way nav: Rack -> TopBar -> Rack -> PVM Bay -> Manual tools -> Console Deck -> Rack.
+        let _ = host.handle(&json!({ "cmd": "resize", "preset": "desktop-1080p" }));
+        let _ = host.handle(&json!({ "cmd": "resize", "dark_mode": true }));
+        let r_up = host.handle(&json!({ "cmd": "pad_press", "button": "up" }));
+        assert_eq!(r_up["ok"]["focus_delta"]["after_label"], "Box Art Grid");
+        let r_tb_r = host.handle(&json!({ "cmd": "pad_press", "button": "right" }));
+        assert_eq!(r_tb_r["ok"]["focus_delta"]["after_label"], "Hero Showcase");
+        let _ = host.handle(&json!({ "cmd": "pad_press", "button": "down" }));
+        assert_eq!(
+            host.handle(&json!({ "cmd": "snapshot" }))["ok"]["state"]["focus_zone"],
+            "games"
+        );
+        // Step right across shelf items until reaching PVM Bay Play.
+        let mut reached_play = false;
+        for _ in 0..6 {
+            let r = host.handle(&json!({ "cmd": "pad_press", "button": "right" }));
+            if r["ok"]["focus_delta"]["after_label"] == "Play" {
+                reached_play = true;
+                break;
+            }
+        }
+        assert!(reached_play, "KART Rack right nav must enter PVM Bay Play button");
+        let r_pvm_dn = host.handle(&json!({ "cmd": "pad_press", "button": "down" }));
+        assert_eq!(r_pvm_dn["ok"]["focus_delta"]["after_label"], "Scrape Metadata");
+        let r_deck = host.handle(&json!({ "cmd": "pad_press", "button": "down" }));
+        assert_eq!(
+            host.handle(&json!({ "cmd": "snapshot" }))["ok"]["state"]["focus_zone"],
+            "sidebar"
+        );
+        let _ = r_deck;
+        let _ = host.handle(&json!({ "cmd": "pad_press", "button": "up" }));
+        assert_eq!(
+            host.handle(&json!({ "cmd": "snapshot" }))["ok"]["state"]["focus_zone"],
+            "games"
+        );
+
+        // L1/R1 console switching, Select -> game_info, North -> OSK (0 lints).
+        let tab0 = host.handle(&json!({ "cmd": "snapshot" }))["ok"]["state"]["extra"]["active_tab"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let _ = host.handle(&json!({ "cmd": "pad_press", "button": "r1" }));
+        let tab1 = host.handle(&json!({ "cmd": "snapshot" }))["ok"]["state"]["extra"]["active_tab"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_ne!(tab0, tab1);
+        let _ = host.handle(&json!({ "cmd": "pad_press", "button": "l1" }));
+
+        let r_sel = host.handle(&json!({ "cmd": "pad_press", "button": "select" }));
+        assert!(
+            r_sel["ok"]["screen_stack"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s.as_str() == Some("game_info"))
+        );
+        let _ = host.handle(&json!({ "cmd": "pad_press", "button": "east" }));
+
+        let r_osk = host.handle(&json!({ "cmd": "pad_press", "button": "north" }));
+        assert_eq!(r_osk["ok"]["osk_open"], true);
+        assert_eq!(
+            r_osk["ok"]["lints"].as_array().unwrap().len(),
+            0,
+            "unexpected KART OSK lints: {:?}",
+            r_osk["ok"]["lints"]
+        );
+        let _ = host.handle(&json!({ "cmd": "pad_press", "button": "north" }));
+
+        // 4. Keyboard input: '/' -> type_text -> 0 lints -> Escape closes cleanly.
+        let r_k = host.handle(&json!({ "cmd": "key_press", "key": "/" }));
+        assert_eq!(r_k["ok"]["typing"], true);
+        let _ = host.handle(&json!({ "cmd": "type_text", "text": "Zelda" }));
+        let sq = host.handle(&json!({ "cmd": "snapshot" }));
+        assert_eq!(sq["ok"]["state"]["extra"]["visible_games"], 1);
+        assert_eq!(sq["ok"]["lints"].as_array().unwrap().len(), 0);
+        let _ = host.handle(&json!({ "cmd": "key_press", "key": "Escape" }));
+        let sq_done = host.handle(&json!({ "cmd": "snapshot" }));
+        assert_eq!(sq_done["ok"]["state"]["extra"]["search_query"], "");
+
+        // 5. Mouse input: right_click -> context_menu, scroll, and Settings (Dark + Light, 0 lints).
+        let card = sq_done["ok"]["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["group"] == "game")
+            .expect("KART game cartridge");
+        let rect = card["rect"].as_array().unwrap();
+        let cx = rect[0].as_f64().unwrap() + rect[2].as_f64().unwrap() * 0.5;
+        let cy = rect[1].as_f64().unwrap() + rect[3].as_f64().unwrap() * 0.5;
+        let rc = host.handle(&json!({ "cmd": "right_click", "x": cx, "y": cy }));
+        assert!(
+            rc["ok"]["screen_stack"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s.as_str() == Some("context_menu"))
+        );
+        let _ = host.handle(&json!({ "cmd": "key_press", "key": "Escape" }));
+        let _ = host.handle(&json!({ "cmd": "scroll", "x": cx, "y": cy, "by": 80.0 }));
+
+        let set_ref = sq_done["ok"]["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["label"] == "Settings")
+            .and_then(|e| e["id"].as_str())
+            .expect("KART Settings button")
+            .to_owned();
+        let _ = host.handle(&json!({ "cmd": "click_ref", "ref": set_ref }));
+        for dark_flag in [true, false] {
+            for preset in presets {
+                let _ = host.handle(&json!({ "cmd": "resize", "preset": preset }));
+                let _ = host.handle(&json!({ "cmd": "resize", "dark_mode": dark_flag }));
+                let s = host.handle(&json!({ "cmd": "snapshot" }));
+                assert_eq!(
+                    s["ok"]["lints"].as_array().unwrap().len(),
+                    0,
+                    "unexpected KART Settings lints on {preset} dark={dark_flag}: {:?}",
+                    s["ok"]["lints"]
+                );
+            }
+        }
+        let _ = host.handle(&json!({ "cmd": "resize", "preset": "desktop-1080p" }));
+        let _ = host.handle(&json!({ "cmd": "pad_press", "button": "east" }));
+
+        // 6. Touch input on mobile-portrait & mobile-landscape: swipe + Systems sheet + audit_nav.
+        let _ = host.handle(&json!({ "cmd": "resize", "preset": "mobile-portrait" }));
+        let _ = host.handle(&json!({ "cmd": "resize", "dark_mode": false }));
+        let nav_mp = host.handle(&json!({ "cmd": "audit_nav", "probe_directions": true }));
+        assert_eq!(nav_mp["ok"]["counts"]["mouse_only"], 0);
+        let sw_v = host.handle(&json!({
+            "cmd": "swipe",
+            "from": [195.0, 560.0],
+            "to": [195.0, 260.0],
+            "steps": 6
+        }));
+        assert_eq!(sw_v["ok"]["swipe_gesture"], "vertical");
+        let mob = host.handle(&json!({ "cmd": "snapshot" }));
+        assert_eq!(mob["ok"]["lints"].as_array().unwrap().len(), 0);
+        let sys_ref = mob["ok"]["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["label"] == "Systems")
+            .and_then(|e| e["id"].as_str())
+            .expect("KART mobile Systems button")
+            .to_owned();
+        let tap = host.handle(&json!({ "cmd": "tap_ref", "ref": sys_ref }));
+        assert!(
+            tap["ok"]["screen_stack"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s.as_str() == Some("systems_sheet"))
+        );
+        let sheet_snap = host.handle(&json!({ "cmd": "snapshot" }));
+        assert_eq!(
+            sheet_snap["ok"]["lints"].as_array().unwrap().len(),
+            0,
+            "unexpected KART mobile Systems sheet lints: {:?}",
+            sheet_snap["ok"]["lints"]
+        );
+        let _ = host.handle(&json!({ "cmd": "pad_press", "button": "east" }));
+        let _ = host.handle(&json!({ "cmd": "resize", "preset": "mobile-landscape" }));
+        let _ = host.handle(&json!({ "cmd": "resize", "dark_mode": false }));
+        let ml = host.handle(&json!({ "cmd": "snapshot" }));
+        assert_eq!(
+            ml["ok"]["lints"].as_array().unwrap().len(),
+            0,
+            "unexpected KART mobile-landscape light lints: {:?}",
+            ml["ok"]["lints"]
+        );
+        let nav_ml = host.handle(&json!({ "cmd": "audit_nav", "probe_directions": true }));
+        assert_eq!(nav_ml["ok"]["counts"]["mouse_only"], 0);
+    }
 }

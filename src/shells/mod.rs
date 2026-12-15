@@ -5,7 +5,7 @@
 pub(crate) mod deck;
 pub(crate) mod folio;
 pub(crate) mod forge01;
-mod kart;
+pub(crate) mod kart;
 
 use crate::SYSTEMS;
 use crate::draw::{Canvas, Face, Image, Rect, Rgba, Text};
@@ -50,7 +50,8 @@ pub(crate) fn shell_layout_label(style: UiStyle, layout: Layout) -> &'static str
     match style {
         UiStyle::Deck => deck::deck_view_label(layout),
         UiStyle::Folio => folio::folio_view_label(layout),
-        UiStyle::Kart | UiStyle::Forge01 => layout.label(),
+        UiStyle::Kart => kart::kart_view_label(layout),
+        UiStyle::Forge01 => layout.label(),
     }
 }
 
@@ -240,7 +241,7 @@ pub(crate) fn draw_search_results(home: &mut Home, canvas: &mut Canvas<'_>, area
         let x = list_area.x + c_idx as f32 * (col_w + gap);
         let y = list_area.y + r_idx as f32 * step_y;
         let row = Rect::new(x, y, col_w, row_h);
-        if row.y >= list_area.y + list_area.h {
+        if row.y + row.h > list_area.y + list_area.h + 1.0 {
             break;
         }
         let active = pos == home.chosen;
@@ -364,7 +365,7 @@ pub(crate) fn draw_overlays(home: &mut Home, canvas: &mut Canvas<'_>, overlay: R
     }
     if let Some((said, _)) = &home.said
         && !matches!(theme.style, UiStyle::Deck | UiStyle::Forge01)
-        && !(theme.style == UiStyle::Folio && !home.is_mobile_mode())
+        && !(matches!(theme.style, UiStyle::Folio | UiStyle::Kart) && !home.is_mobile_mode())
     {
         let c = home.theme.colours;
         let max_w = (size.0 * 0.62).clamp(240.0 * u, 620.0 * u);

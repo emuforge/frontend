@@ -19,6 +19,32 @@ pub fn ok_ink(bg: Rgba) -> Rgba {
     if is_light(bg) { Rgba::hex(0x15803d) } else { Rgba::hex(0x34c759) }
 }
 
+/// Super Famicom / Arcade 4-button signature racing stripe colours used by KART.
+pub const KART_STRIPE: [Rgba; 4] =
+    [Rgba::hex(0xe63946), Rgba::hex(0xf4b938), Rgba::hex(0x22b573), Rgba::hex(0x2d7ff9)];
+
+/// KART warm brass/gold trim colour (borders, LEDs, focus accents).
+#[must_use]
+pub fn kart_gold(bg: Rgba) -> Rgba {
+    if is_light(bg) { Rgba::hex(0xc48400) } else { Rgba::hex(0xf4b938) }
+}
+
+/// KART accessible gold ink with WCAG-AA contrast on both dark charcoal-walnut and light ivory.
+#[must_use]
+pub fn kart_gold_ink(bg: Rgba) -> Rgba {
+    if is_light(bg) { Rgba::hex(0x7c5100) } else { Rgba::hex(0xf4b938) }
+}
+
+/// Draws KART's 4-segment Super Famicom / Arcade racing stripe across `rect`.
+pub fn draw_kart_stripe(canvas: &mut Canvas<'_>, rect: Rect) {
+    let seg_w = rect.w / 4.0;
+    for (i, col) in KART_STRIPE.into_iter().enumerate() {
+        let x0 = rect.x + i as f32 * seg_w;
+        let x1 = if i == 3 { rect.x + rect.w } else { rect.x + (i + 1) as f32 * seg_w };
+        canvas.fill(Rect::new(x0, rect.y, (x1 - x0).max(1.0), rect.h), col);
+    }
+}
+
 /// Draws the full-window canvas background for the active [`UiStyle`], optionally washed with the
 /// highlighted game's cached blurred Hero/cover art when `theme.ambient_hero` is enabled.
 ///
@@ -100,9 +126,17 @@ pub fn draw_backdrop_crossfade(
                 );
             }
             UiStyle::Kart => {
+                let glow_r = area.w.max(area.h) * 0.45;
+                let shelf_glow =
+                    if light { Rgba(255, 255, 255, 42) } else { Rgba(244, 185, 56, 20) };
+                canvas.radial_glow(
+                    (area.x + area.w * 0.32, area.y + area.h * 0.06),
+                    glow_r,
+                    shelf_glow,
+                );
                 canvas.fill_grad_v(
                     Rect::new(area.x, area.y, area.w, 120.0 * u),
-                    system_col.alpha(if light { 14 } else { 20 }),
+                    system_col.alpha(if light { 12 } else { 18 }),
                     system_col.alpha(0),
                 );
             }
@@ -118,10 +152,10 @@ pub fn draw_backdrop_crossfade(
         }
     }
 
-    // Crisp native-resolution overlays (1px dot matrix / 2px top voltage bar).
+    // Crisp native-resolution overlays (4-color Super Famicom stripe / 1px dot matrix).
     match theme.style {
         UiStyle::Kart => {
-            canvas.fill(Rect::new(area.x, area.y, area.w, (2.0 * u).max(2.0)), c.accent);
+            draw_kart_stripe(canvas, Rect::new(area.x, area.y, area.w, (3.0 * u).max(3.0)));
         }
         UiStyle::Forge01 => {
             // 16px architectural dot-matrix: (w/16)*(h/16) single-pixel blends, cheap on CPU too.
@@ -163,15 +197,30 @@ pub fn draw_surface(
         }
         UiStyle::Kart => {
             let r = theme.sizes.panel_radius * u;
+            if elevated && canvas.is_gpu() {
+                canvas.shadow(
+                    rect,
+                    r,
+                    10.0 * u,
+                    5.0 * u,
+                    if light { Rgba(34, 28, 20, 34) } else { Rgba(0, 0, 0, 115) },
+                );
+            }
             canvas.rounded(rect, r, fill);
             canvas.outline(rect, r, 1.0, c.high);
+            // Tactile cabinet top bevel highlight.
+            canvas.hairline_h(
+                rect.x + r,
+                rect.y + 1.0,
+                (rect.w - r * 2.0).max(0.0),
+                if light { Rgba(255, 255, 255, 210) } else { Rgba(255, 250, 240, 26) },
+            );
             if elevated {
-                // Crisp top milled highlight edge.
                 canvas.hairline_h(
                     rect.x + r,
-                    rect.y + 1.0,
+                    rect.y + rect.h - 1.5,
                     (rect.w - r * 2.0).max(0.0),
-                    if light { Rgba(255, 255, 255, 170) } else { Rgba(255, 255, 255, 28) },
+                    if light { Rgba(45, 38, 28, 48) } else { Rgba(0, 0, 0, 125) },
                 );
             }
         }
@@ -235,11 +284,11 @@ pub fn draw_focus_ring(
             }
         }
         UiStyle::Kart => {
-            canvas.outline(rect, radius, (2.0 * u).max(1.5), accent);
-            // Crisp hardware LED indicator pip at top-left edge.
-            let pip =
-                Rect::new(rect.x + 8.0 * u, rect.y + 1.0, (20.0 * u).min(rect.w * 0.3), 3.0 * u);
-            canvas.rounded(pip, 1.5 * u, accent);
+            let gold = kart_gold(theme.colours.background);
+            let outer =
+                Rect::new(rect.x - 2.0 * u, rect.y - 2.0 * u, rect.w + 4.0 * u, rect.h + 4.0 * u);
+            canvas.outline(outer, radius + 2.0 * u, (2.2 * u).max(2.0), accent);
+            canvas.outline(rect, radius, (1.8 * u).max(1.5), gold);
         }
         UiStyle::Folio => {
             // Double-ring 10-foot editorial focus indicator (inner ground separator + outer brass ring).
@@ -298,6 +347,42 @@ pub fn draw_button(
                 c.high
             },
         );
+    } else if theme.style == UiStyle::Kart {
+        // Chunky 3D Sanwa / Super Famicom tactile push-button with bottom bevel lip.
+        let light = is_light(c.background);
+        let lip_h = (3.0 * u).max(2.0);
+        let lip_col = if lit {
+            c.accent.darken(0.32)
+        } else if light {
+            Rgba(45, 38, 28, 62)
+        } else {
+            Rgba(0, 0, 0, 155)
+        };
+        let face_r = Rect::new(rect.x, rect.y, rect.w, (rect.h - lip_h * 0.5).max(12.0));
+        canvas.rounded(
+            Rect::new(rect.x, rect.y + lip_h * 0.5, rect.w, rect.h - lip_h * 0.5),
+            r,
+            lip_col,
+        );
+        canvas.rounded(face_r, r, fill);
+        canvas.hairline_h(
+            face_r.x + r,
+            face_r.y + 1.0,
+            (face_r.w - r * 2.0).max(0.0),
+            if lit {
+                Rgba(255, 255, 255, 86)
+            } else if light {
+                Rgba(255, 255, 255, 215)
+            } else {
+                Rgba(255, 250, 240, 28)
+            },
+        );
+        if focused {
+            let ring_col = if primary { kart_gold(c.background) } else { c.accent };
+            draw_focus_ring(canvas, rect, r, ring_col, theme, u);
+        } else {
+            canvas.outline(face_r, r, 1.0, if primary { Rgba(255, 255, 255, 56) } else { c.high });
+        }
     } else {
         if primary && theme.style == UiStyle::Deck {
             canvas.shadow(rect, r, 6.0 * u, 3.0 * u, c.accent.alpha(65));
@@ -367,23 +452,27 @@ pub fn draw_stage_badge(
             );
         }
         UiStyle::Kart => {
-            let sz = 10.5 * u;
+            // Golden Seal of Quality compatibility badge (pill with status dot).
+            let light = is_light(c.background);
+            let sz = 10.0 * u;
             let upper = words.to_ascii_uppercase();
-            let w = text.width(&upper, sz, Face::MonoBold) + 18.0 * u;
-            let h = 19.0 * u;
+            let w = text.width(&upper, sz, Face::MonoBold) + 22.0 * u;
+            let h = 20.0 * u;
             let r =
                 Rect::new(card.x + pad, card.y + card.h - h - pad, w.min(card.w - pad * 2.0), h);
-            canvas.rounded(r, 3.0 * u, Rgba(12, 13, 16, 225));
-            canvas.fill(Rect::new(r.x, r.y, 3.0 * u, r.h), col);
-            canvas.outline(r, 3.0 * u, 1.0, Rgba(255, 255, 255, 36));
-            let fit = text.fit(&upper, sz, Face::MonoBold, (r.w - 12.0 * u).max(8.0));
+            let bg = if light { Rgba(246, 242, 231, 240) } else { Rgba(13, 11, 16, 230) };
+            let fg = if light { col.darken(0.36) } else { col.lighten(0.30) };
+            canvas.rounded(r, h * 0.5, bg);
+            canvas.outline(r, h * 0.5, 1.2, col.alpha(if light { 215 } else { 200 }));
+            canvas.circle((r.x + 8.5 * u, r.y + r.h * 0.5), 3.0 * u, fg);
+            let fit = text.fit(&upper, sz, Face::MonoBold, (r.w - 18.0 * u).max(8.0));
             text.draw(
                 canvas,
-                (r.x + 8.0 * u, r.y + r.h * 0.5 + sz * 0.36),
+                (r.x + 15.0 * u, r.y + r.h * 0.5 + sz * 0.36),
                 &fit,
                 sz,
                 Face::MonoBold,
-                Rgba::hex(0xf0f2f5),
+                fg,
             );
         }
         UiStyle::Folio => {
@@ -592,78 +681,248 @@ pub fn draw_no_art_card(
             canvas.outline(card, r, 1.0, sys_col.alpha(128));
         }
         UiStyle::Kart => {
-            // Physical Japanese cartridge / cassette shell with embossed top grip ridges & spec label.
-            let shell = if light { c.raised } else { c.panel.lighten(0.05) };
-            canvas.rounded(card, r, shell);
-            canvas.outline(card, r, 1.0, c.high);
-            // Top cartridge grip grooves
-            let groove_y = card.y + 7.0 * u;
-            let groove_col = if light { Rgba(0, 0, 0, 28) } else { Rgba(255, 255, 255, 22) };
-            for i in 0..3 {
+            // Console-accurate Molded Game Pak Cartridge vs Optical Disc Jewel/Keep Case
+            // matching kart-hardware-os.html!
+            let is_disc = matches!(sys_code, "PS1" | "PSX" | "XBOX" | "XBX");
+            let cr = r.min(6.0 * u);
+            canvas.push_clip(card);
+            let clip = canvas.clip_rect();
+            let vis_right = (clip.x + clip.w).min(card.x + card.w);
+            let vis_bottom = (clip.y + clip.h).min(card.y + card.h);
+
+            if is_disc {
+                // Optical Disc Jewel Case / Xbox Emerald Keep Case.
+                let is_xbox = matches!(sys_code, "XBOX" | "XBX");
+                let spine_bg = if is_xbox { Rgba::hex(0x1c6b17) } else { Rgba::hex(0x111216) };
+                let spine_w = (card.w * 0.18).clamp(14.0 * u, 28.0 * u);
+                canvas.rounded_grad_v(card, cr, Rgba::hex(0x25222c), Rgba::hex(0x121017));
+                canvas.fill(Rect::new(card.x, card.y, spine_w, card.h), spine_bg);
+                canvas.hairline_v(card.x + spine_w, card.y, card.h, Rgba(255, 255, 255, 48));
+
+                let fx = card.x + spine_w + 8.0 * u;
+                let fw = (vis_right - 8.0 * u - fx).max(0.0);
+                // Subtle optical disc ring motif in top-right of front cover.
+                if card.w >= 88.0 * u && card.h >= 90.0 * u {
+                    let ring_r = (if big { 17.0 } else { 12.0 } * u).min(card.w * 0.14);
+                    let rcx = card.x + card.w - ring_r - 8.0 * u;
+                    let rcy = card.y + ring_r + 8.0 * u;
+                    if rcx - ring_r > fx {
+                        canvas.circle((rcx, rcy), ring_r, Rgba(255, 255, 255, 22));
+                        canvas.circle((rcx, rcy), ring_r * 0.34, Rgba::hex(0x16131c));
+                    }
+                }
+                if fw >= 26.0 * u && fx >= clip.x - 1.0 {
+                    let hsz = (if big { 10.5 } else { 8.5 }) * u;
+                    let hy = card.y + 16.0 * u;
+                    if hy - hsz >= clip.y && hy + hsz * 0.3 <= vis_bottom {
+                        let code_fit = text.fit(sys_code, hsz, Face::MonoBold, fw);
+                        text.draw(
+                            canvas,
+                            (fx, hy),
+                            &code_fit,
+                            hsz,
+                            Face::MonoBold,
+                            sys_col.lighten(0.28),
+                        );
+                    }
+                    let tsz = (if big { 20.0 } else { 13.5 } * u).min((fw * 0.16).max(10.5 * u));
+                    let lines = text.wrap(title, tsz, Face::Bold, fw, if big { 3 } else { 4 });
+                    let lh = tsz * 1.18;
+                    let mut ty = card.y + card.h * 0.44 - (lines.len() as f32 * lh) * 0.35 + tsz;
+                    let max_ty = (card.y + card.h - 26.0 * u).min(vis_bottom - tsz * 0.35);
+                    for line in lines {
+                        if ty > max_ty {
+                            break;
+                        }
+                        if ty - tsz * 0.85 >= clip.y {
+                            text.draw(
+                                canvas,
+                                (fx, ty),
+                                &line,
+                                tsz,
+                                Face::Bold,
+                                Rgba::hex(0xfffaf0),
+                            );
+                        }
+                        ty += lh;
+                    }
+                    let foot_y = card.y + card.h - 10.0 * u;
+                    if card.h >= 90.0 * u && foot_y - 9.0 * u >= clip.y && foot_y <= vis_bottom {
+                        canvas.hairline_h(fx, foot_y - 11.0 * u, fw, Rgba(255, 255, 255, 36));
+                        let ftxt = year
+                            .map(|y| format!("{y} · DISC"))
+                            .unwrap_or_else(|| "OPTICAL DISC".into());
+                        let ffit = text.fit(&ftxt, 8.5 * u, Face::Mono, fw);
+                        text.draw(
+                            canvas,
+                            (fx, foot_y),
+                            &ffit,
+                            8.5 * u,
+                            Face::Mono,
+                            Rgba::hex(0xb8b0a2),
+                        );
+                    }
+                }
+            } else {
+                // Molded ABS Cartridge Shell (top grip ribs, recessed cream sticker with console
+                // color header band, title, publisher/year footer, gold seal dot, bottom notch).
+                let (shell_top, shell_bot) = if light {
+                    (Rgba::hex(0xdcd5c5), Rgba::hex(0xb5ac99))
+                } else {
+                    (Rgba::hex(0x3c3844), Rgba::hex(0x1c1922))
+                };
+                canvas.rounded_grad_v(card, cr, shell_top, shell_bot);
+                canvas.hairline_h(
+                    card.x + cr,
+                    card.y + 1.0,
+                    (card.w - cr * 2.0).max(0.0),
+                    Rgba(255, 255, 255, if light { 120 } else { 42 }),
+                );
+
+                // 3 top molded plastic grip ribs
+                let pad_x = (card.w * 0.075).clamp(6.0 * u, 12.0 * u);
+                let rib_y = card.y + (card.h * 0.055).clamp(5.0 * u, 10.0 * u);
+                let rib_step = (3.5 * u).max(2.5);
+                let rib_w = (card.w - pad_x * 2.0).max(12.0);
+                for i in 0..3 {
+                    let ry = rib_y + i as f32 * rib_step;
+                    canvas.fill(Rect::new(card.x + pad_x, ry, rib_w, 1.5), Rgba(0, 0, 0, 96));
+                    canvas.fill(
+                        Rect::new(card.x + pad_x, ry + 1.5, rib_w, 1.0),
+                        Rgba(255, 255, 255, 42),
+                    );
+                }
+
+                // Recessed paper sticker label inside the molded cart
+                let st_top = rib_y + rib_step * 3.0 + 4.0 * u;
+                let st_bot_margin = (card.h * 0.095).clamp(11.0 * u, 18.0 * u);
+                let sticker = Rect::new(
+                    card.x + pad_x,
+                    st_top,
+                    rib_w,
+                    (card.y + card.h - st_bot_margin - st_top).max(24.0 * u),
+                );
+                let sr = (4.0 * u).min(cr);
+                let band_h = (if big { 19.0 } else { 15.0 } * u).min(sticker.h * 0.24);
+                let band_col = if is_light(sys_col) { sys_col.darken(0.28) } else { sys_col };
+                canvas.rounded_grad_v(sticker, sr, Rgba::hex(0xfbf7ec), Rgba::hex(0xede6d3));
+                canvas.rounded(
+                    Rect::new(sticker.x, sticker.y, sticker.w, band_h + sr),
+                    sr,
+                    band_col,
+                );
                 canvas.fill(
                     Rect::new(
-                        card.x + 12.0 * u,
-                        groove_y + i as f32 * 4.0 * u,
-                        (card.w - 24.0 * u).max(12.0),
-                        1.5,
+                        sticker.x,
+                        sticker.y + band_h,
+                        sticker.w,
+                        sr.min((sticker.h - band_h).max(0.0)),
                     ),
-                    groove_col,
+                    Rgba::hex(0xfbf7ec),
                 );
-            }
-            // Recessed physical sticker label
-            let sticker = Rect::new(
-                card.x + 10.0 * u,
-                card.y + 22.0 * u,
-                (card.w - 20.0 * u).max(20.0),
-                (card.h - 32.0 * u).max(24.0),
-            );
-            canvas.rounded(sticker, 4.0 * u, c.background);
-            canvas.fill(Rect::new(sticker.x, sticker.y, sticker.w, (4.0 * u).max(3.0)), sys_col);
-            canvas.outline(sticker, 4.0 * u, 1.0, c.high);
+                canvas.outline(sticker, sr, 1.0, Rgba(27, 24, 21, 88));
 
-            let spec = format!(
-                "{sys_code} // {}",
-                year.map(|y| y.to_string()).unwrap_or_else(|| sys_label.to_ascii_uppercase())
-            );
-            let ssz = (if big { 11.5 } else { 9.5 }) * u;
-            let spec_fit = text.fit(&spec, ssz, Face::MonoBold, (sticker.w - 16.0 * u).max(16.0));
-            text.draw(
-                canvas,
-                (sticker.x + 8.0 * u, sticker.y + 19.0 * u),
-                &spec_fit,
-                ssz,
-                Face::MonoBold,
-                c.dim,
-            );
+                let sx = sticker.x + 6.0 * u;
+                let sw = (vis_right.min(sticker.x + sticker.w) - 6.0 * u - sx).max(0.0);
+                if sw >= 24.0 * u && sx >= clip.x - 1.0 {
+                    let bsz = (if big { 9.5 } else { 8.0 }) * u;
+                    let by = sticker.y + band_h * 0.5 + bsz * 0.35;
+                    if by - bsz >= clip.y && by + bsz * 0.3 <= vis_bottom {
+                        let band_txt = year
+                            .map(|y| format!("{sys_code} · {y}"))
+                            .unwrap_or_else(|| sys_label.to_ascii_uppercase());
+                        let bfit = text.fit(&band_txt, bsz, Face::MonoBold, sw);
+                        text.draw(
+                            canvas,
+                            (sx, by),
+                            &bfit,
+                            bsz,
+                            Face::MonoBold,
+                            Rgba::hex(0xffffff),
+                        );
+                    }
 
-            let tsz = (if big { 24.0 } else { 15.0 }) * u;
-            let lines = text.wrap(
-                title,
-                tsz,
-                Face::Bold,
-                (sticker.w - 16.0 * u).max(24.0),
-                if big { 3 } else { 4 },
-            );
-            let lh = tsz * 1.22;
-            let mut ty =
-                sticker.y + sticker.h * 0.52 - (lines.len() as f32 * lh) * 0.5 + tsz * 0.85;
-            for line in lines {
-                text.draw(canvas, (sticker.x + 8.0 * u, ty), &line, tsz, Face::Bold, c.text);
-                ty += lh;
+                    // Bold dark ink title on cream paper sticker
+                    let tsz = (if big { 19.0 } else { 12.5 } * u).min((sw * 0.16).max(10.0 * u));
+                    let body_top = sticker.y + band_h + 6.0 * u;
+                    let foot_h = if sticker.h >= 72.0 * u { 18.0 * u } else { 0.0 };
+                    let title_lim =
+                        (sticker.y + sticker.h - foot_h - 4.0 * u).min(vis_bottom - tsz * 0.35);
+                    let lines = text.wrap(title, tsz, Face::Bold, sw, 3);
+                    let lh = tsz * 1.16;
+                    let mut ty = body_top + tsz * 0.85;
+                    for line in lines {
+                        if ty > title_lim {
+                            break;
+                        }
+                        if ty - tsz * 0.85 >= clip.y {
+                            text.draw(
+                                canvas,
+                                (sx, ty),
+                                &line,
+                                tsz,
+                                Face::Bold,
+                                Rgba::hex(0x171411),
+                            );
+                        }
+                        ty += lh;
+                    }
+
+                    // Sticker footer with console label + official gold quality seal
+                    if foot_h > 0.0 {
+                        let fy = sticker.y + sticker.h - 6.0 * u;
+                        let rule_y = sticker.y + sticker.h - foot_h;
+                        if rule_y >= clip.y && fy <= vis_bottom {
+                            canvas.hairline_h(sx, rule_y, sw, Rgba(27, 24, 21, 42));
+                            let seal_r = (5.5 * u).min(foot_h * 0.38);
+                            let scx = sticker.x + sticker.w - seal_r - 6.0 * u;
+                            let scy = rule_y + foot_h * 0.5;
+                            if scx - seal_r > sx + 16.0 * u {
+                                canvas.circle((scx, scy), seal_r, Rgba::hex(0xf4c44e));
+                                canvas.outline(
+                                    Rect::new(
+                                        scx - seal_r,
+                                        scy - seal_r,
+                                        seal_r * 2.0,
+                                        seal_r * 2.0,
+                                    ),
+                                    seal_r,
+                                    1.2,
+                                    Rgba::hex(0x9a6700),
+                                );
+                            }
+                            let flbl = text.fit(
+                                sys_label,
+                                8.0 * u,
+                                Face::MonoBold,
+                                (sw - seal_r * 2.0 - 8.0 * u).max(16.0 * u),
+                            );
+                            text.draw(
+                                canvas,
+                                (sx, fy),
+                                &flbl,
+                                8.0 * u,
+                                Face::MonoBold,
+                                Rgba::hex(0x4a4339),
+                            );
+                        }
+                    }
+                }
+
+                // Bottom molded cartridge insertion notch
+                let arrow_y = sticker.y + sticker.h + (st_bot_margin * 0.45);
+                if arrow_y + 3.0 * u <= vis_bottom {
+                    let aw = (14.0 * u).min(card.w * 0.16);
+                    canvas.rounded(
+                        Rect::new(card.x + (card.w - aw) * 0.5, arrow_y, aw, 3.0 * u),
+                        1.5 * u,
+                        if light { Rgba(27, 24, 21, 68) } else { Rgba(245, 239, 224, 62) },
+                    );
+                }
             }
-            if let Some(logo) = sys_logo {
-                let sz = (if big { 28.0 } else { 20.0 }) * u;
-                canvas.image(
-                    Rect::new(
-                        sticker.x + sticker.w - sz - 8.0 * u,
-                        sticker.y + sticker.h - sz - 8.0 * u,
-                        sz,
-                        sz,
-                    ),
-                    logo,
-                    0.9,
-                );
-            }
+            let _ = sys_logo;
+            canvas.pop_clip();
+            canvas.outline(card, cr, 1.0, c.high);
         }
         UiStyle::Folio => {
             // Swiss-typographic Criterion / Penguin Classics archival sleeve:
