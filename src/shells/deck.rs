@@ -1354,15 +1354,13 @@ pub(crate) fn draw_deck_portrait_carousel(
     home.top = home.top.clamp(0.0, max_top);
     let vis_top = if gpu { home.anim.scroll.value().clamp(0.0, max_top) } else { home.top };
 
-    // Generous shadow/glow clearance so focused carousel cards never have their halo sliced.
-    let clip_pad_x = ((card_w * zoom_delta * 0.5 + 18.0 * u).ceil()).min(strip.x);
+    // Extend horizontal clip edge-to-edge so scrolling carousel cards glide cleanly off the
+    // window edges without floating vertical cutoffs or fade-bar seams, while vertical padding
+    // keeps focused card glows completely uncut.
+    let win_w = canvas.size().0;
     let clip_pad_y = if compact_strip { 12.0 * u } else { 24.0 * u };
-    let clip_r = Rect::new(
-        (strip.x - clip_pad_x).max(0.0),
-        (strip.y - clip_pad_y).max(0.0),
-        strip.w + clip_pad_x * 2.0,
-        strip.h + clip_pad_y + 8.0 * u,
-    );
+    let clip_r =
+        Rect::new(0.0, (strip.y - clip_pad_y).max(0.0), win_w, strip.h + clip_pad_y + 8.0 * u);
     canvas.push_scroll_clip(clip_r);
 
     // Pin cards cleanly to the bottom of `strip` so extra height breathes in the middle, not below.
@@ -1402,7 +1400,7 @@ pub(crate) fn draw_deck_portrait_carousel(
         push_clipped_hit(
             &mut home.hits,
             Rect::new(base_rect.x, strip.y, base_rect.w, strip.h),
-            strip,
+            clip_r,
             min_hit,
             Hit::Game(at),
         );
@@ -1422,32 +1420,11 @@ pub(crate) fn draw_deck_portrait_carousel(
         push_clipped_hit(
             &mut home.hits,
             Rect::new(draw_r.x, strip.y, draw_r.w, strip.h),
-            strip,
+            clip_r,
             min_hit,
             Hit::Game(at),
         );
     }
-    // Blend floating non-screen-edge horizontal boundaries smoothly when cards scroll past them.
-    let win_w = canvas.size().0;
-    let fade_w = 24.0 * u;
-    let left_fade = if clip_r.x > 2.0 {
-        fade_w * ((vis_top * step + over_x) / fade_w).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    let right_fade = if clip_r.x + clip_r.w < win_w - 2.0 {
-        let total_w = shown.len() as f32 * step - gap;
-        let right_rem = total_w - (vis_top * step + over_x + strip.w);
-        fade_w * (right_rem / fade_w).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    crate::style::draw_scroll_edge_fade(
-        canvas,
-        clip_r,
-        home.theme.colours.background,
-        [left_fade, 0.0, right_fade, 0.0],
-    );
     canvas.pop_clip();
 }
 
@@ -1745,8 +1722,7 @@ pub(crate) fn draw_deck_grid_inner(
     home.top = home.top.clamp(0.0, max_top);
     let vis_top = if gpu { home.anim.scroll.value().clamp(0.0, max_top) } else { home.top };
 
-    let clip_r =
-        Rect::new((area.x - clip_pad_x).max(0.0), area.y, area.w + clip_pad_x * 2.0, area.h);
+    let clip_r = Rect::new(0.0, area.y, canvas.size().0, area.h);
     canvas.push_scroll_clip(clip_r);
     let first = vis_top.floor().max(0.0) as usize;
     let start_row = first.saturating_sub(2);
@@ -1879,9 +1855,7 @@ pub(crate) fn draw_deck_couch_list_inner(
     home.top = home.top.clamp(0.0, max_top);
     let vis_top = if gpu { home.anim.scroll.value().clamp(0.0, max_top) } else { home.top };
 
-    let glow_pad_x = (16.0 * u).min(area.x);
-    let clip_r =
-        Rect::new((area.x - glow_pad_x).max(0.0), area.y, area.w + glow_pad_x * 2.0, area.h);
+    let clip_r = Rect::new(0.0, area.y, canvas.size().0, area.h);
     canvas.push_scroll_clip(clip_r);
     let first = vis_top.floor().max(0.0) as usize;
     let start = first.saturating_sub(2);

@@ -1495,6 +1495,10 @@ pub fn draw_shell_logo(
 /// Paints soft background-matched fade gradients along borderless scroll edges of `clip` for
 /// floating-item shells (DECK, FOLIO) so scrolling items dissolve cleanly instead of hitting a
 /// hard scissor cutoff. `edges` specifies `[left, top, right, bottom]` fade depths in pixels.
+///
+/// Outer edges are snapped outside the integer scissor bounds with a 2px solid anchor before the
+/// gradient ramp so fractional coordinates and pixel-center sampling can never leak a 1px sliver
+/// of scrolled content past the fade.
 pub(crate) fn draw_scroll_edge_fade(
     canvas: &mut Canvas<'_>,
     clip: Rect,
@@ -1504,21 +1508,31 @@ pub(crate) fn draw_scroll_edge_fade(
     let [left, top, right, bottom] = edges;
     let solid = bg.alpha(255);
     let clear = bg.alpha(0);
+    let x0 = clip.x.floor() - 1.0;
+    let y0 = clip.y.floor() - 1.0;
+    let x1 = (clip.x + clip.w).ceil() + 1.0;
+    let y1 = (clip.y + clip.h).ceil() + 1.0;
+    let cw = (x1 - x0).max(0.0);
+    let ch = (y1 - y0).max(0.0);
     if top > 0.5 && clip.h > 4.0 {
         let h = top.min(clip.h * 0.45);
-        canvas.rounded_grad_v(Rect::new(clip.x, clip.y, clip.w, h), 0.0, solid, clear);
+        canvas.fill(Rect::new(x0, y0, cw, 2.0), solid);
+        canvas.rounded_grad_v(Rect::new(x0, y0 + 2.0, cw, h), 0.0, solid, clear);
     }
     if bottom > 0.5 && clip.h > 4.0 {
         let h = bottom.min(clip.h * 0.45);
-        canvas.rounded_grad_v(Rect::new(clip.x, clip.y + clip.h - h, clip.w, h), 0.0, clear, solid);
+        canvas.rounded_grad_v(Rect::new(x0, y1 - 2.0 - h, cw, h), 0.0, clear, solid);
+        canvas.fill(Rect::new(x0, y1 - 2.0, cw, 2.0), solid);
     }
     if left > 0.5 && clip.w > 4.0 {
         let w = left.min(clip.w * 0.35);
-        canvas.rounded_grad_h(Rect::new(clip.x, clip.y, w, clip.h), 0.0, solid, clear);
+        canvas.fill(Rect::new(x0, y0, 2.0, ch), solid);
+        canvas.rounded_grad_h(Rect::new(x0 + 2.0, y0, w, ch), 0.0, solid, clear);
     }
     if right > 0.5 && clip.w > 4.0 {
         let w = right.min(clip.w * 0.35);
-        canvas.rounded_grad_h(Rect::new(clip.x + clip.w - w, clip.y, w, clip.h), 0.0, clear, solid);
+        canvas.rounded_grad_h(Rect::new(x1 - 2.0 - w, y0, w, ch), 0.0, clear, solid);
+        canvas.fill(Rect::new(x1 - 2.0, y0, 2.0, ch), solid);
     }
 }
 

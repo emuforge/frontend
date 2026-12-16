@@ -2447,14 +2447,15 @@ fn draw_hero_shelf(
     let end = (first + cols + 4).min(shown.len());
     let step = tile_w + gap;
     let cull_pad = tile_w * 0.25 + 16.0 * u;
-    canvas.push_scroll_clip(strip);
+    let clip_r = Rect::new(shelf.x, shelf.y + 1.0, shelf.w, (shelf.h - 1.0).max(1.0));
+    canvas.push_scroll_clip(clip_r);
     for (at, &group_at) in shown.iter().enumerate().take(end).skip(start) {
         let x = strip.x + (at as f32 - home.top) * step - home.games_over.offset;
         let r = Rect::new(x, strip.y, tile_w, strip.h);
-        if r.x + r.w <= strip.x - cull_pad {
+        if r.x + r.w <= clip_r.x - cull_pad {
             continue;
         }
-        if r.x >= strip.x + strip.w + cull_pad {
+        if r.x >= clip_r.x + clip_r.w + cull_pad {
             break;
         }
         let d = Dossier::of(home, group_at);
@@ -2509,8 +2510,8 @@ fn draw_hero_shelf(
         if selected && home.focus == FocusZone::Games && home.search.keys.is_none() {
             focus_ring(canvas, r, p.accent, u);
         }
-        let x0 = r.x.max(strip.x);
-        let x1 = (r.x + r.w).min(strip.x + strip.w);
+        let x0 = r.x.max(clip_r.x);
+        let x1 = (r.x + r.w).min(clip_r.x + clip_r.w);
         if x1 - x0 >= if phone { 36.0 * u } else { 1.0 } {
             home.hits.push((Rect::new(x0, r.y, x1 - x0, r.h), Hit::Game(at)));
         }
@@ -2554,7 +2555,7 @@ fn draw_wall(home: &mut Home, canvas: &mut Canvas<'_>, work: Rect, p: &Pal, u: f
     let first_row = home.top.floor().max(0.0) as usize;
     let start_row = first_row.saturating_sub(2);
     let end_row = (first_row + rows + 4).min(total_rows);
-    canvas.push_scroll_clip(grid);
+    canvas.push_scroll_clip(area);
     for (pos, &group_at) in
         shown.iter().enumerate().take((end_row * cols).min(shown.len())).skip(start_row * cols)
     {
@@ -2562,10 +2563,10 @@ fn draw_wall(home: &mut Home, canvas: &mut Canvas<'_>, work: Rect, p: &Pal, u: f
         let x = grid.x + col as f32 * (cw + gap);
         let y = grid.y + (abs_row as f32 - home.top) * step - home.games_over.offset;
         let r = Rect::new(x, y, cw, ch);
-        if r.y + r.h <= grid.y - 16.0 * u {
+        if r.y + r.h <= area.y - 16.0 * u {
             continue;
         }
-        if r.y >= grid.y + grid.h + 16.0 * u {
+        if r.y >= area.y + area.h + 16.0 * u {
             break;
         }
         let d = Dossier::of(home, group_at);
@@ -2650,8 +2651,8 @@ fn draw_wall(home: &mut Home, canvas: &mut Canvas<'_>, work: Rect, p: &Pal, u: f
         if selected && home.focus == FocusZone::Games && home.search.keys.is_none() {
             focus_ring(canvas, r, p.accent, u);
         }
-        let y0 = r.y.max(grid.y);
-        let y1 = (r.y + r.h).min(grid.y + grid.h);
+        let y0 = r.y.max(area.y);
+        let y1 = (r.y + r.h).min(area.y + area.h);
         if y1 - y0 >= if phone { 36.0 * u } else { 1.0 } {
             home.hits.push((Rect::new(r.x, y0, r.w, y1 - y0), Hit::Game(pos)));
         }

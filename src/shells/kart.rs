@@ -1507,7 +1507,7 @@ fn draw_kart_marquee(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f3
 
     // Bottom Horizontal Cartridge Caddy Strip.
     let caddy = Rect::new(area.x + pad_x, lightbox.y + lightbox.h + 10.0 * u, lightbox.w, caddy_h);
-    draw_cartridge_caddy(home, canvas, caddy, 24.0 * u, u);
+    draw_cartridge_caddy(home, canvas, caddy, (area.x, area.x + area.w), 24.0 * u, u);
 }
 
 /// Shared horizontal scrollable Cartridge Caddy strip (used in desktop & mobile Marquee view).
@@ -1515,6 +1515,7 @@ fn draw_cartridge_caddy(
     home: &mut Home,
     canvas: &mut Canvas<'_>,
     caddy: Rect,
+    clip_x: (f32, f32),
     min_hit: f32,
     u: f32,
 ) {
@@ -1566,14 +1567,15 @@ fn draw_cartridge_caddy(
     home.top = home.top.clamp(0.0, max_top);
     home.scroll_step_px = step;
 
-    canvas.push_scroll_clip(strip);
+    let clip_r = Rect::new(clip_x.0, strip.y, (clip_x.1 - clip_x.0).max(strip.w), strip.h);
+    canvas.push_scroll_clip(clip_r);
     let first = home.top.floor().max(0.0) as usize;
     let start = first.saturating_sub(2);
     let end = (first + vis_cols + 4).min(shown.len());
     let cull_pad = card_w * 0.25 + 16.0 * u;
     for (pos, &group_at) in shown.iter().enumerate().take(end).skip(start) {
         let cx = strip.x + 4.0 * u + (pos as f32 - home.top) * step - home.games_over.offset;
-        if cx + card_w <= strip.x - cull_pad || cx >= strip.x + strip.w + cull_pad {
+        if cx + card_w <= clip_r.x - cull_pad || cx >= clip_r.x + clip_r.w + cull_pad {
             continue;
         }
         let active = pos == home.chosen;
@@ -1628,7 +1630,7 @@ fn draw_cartridge_caddy(
             if active { c.text } else { c.dim },
         );
 
-        push_clipped_hit(&mut home.hits, full, strip, min_hit, Hit::Game(pos));
+        push_clipped_hit(&mut home.hits, full, clip_r, min_hit, Hit::Game(pos));
     }
     canvas.pop_clip();
 }
@@ -2978,7 +2980,7 @@ fn draw_mobile_content(
                 );
             }
             let caddy = Rect::new(lb.x, lb.y + lb.h + 8.0 * u, lb.w, caddy_h);
-            draw_cartridge_caddy(home, canvas, caddy, min_touch, u);
+            draw_cartridge_caddy(home, canvas, caddy, (area.x, area.x + area.w), min_touch, u);
         }
         Layout::List => {
             draw_spines_list(home, canvas, area, min_touch, u);
