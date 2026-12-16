@@ -503,11 +503,20 @@ pub fn load_installed(data_dir: &Path) -> usize {
                 format!("lib{}_libretro_android.so", entry.emulator_id),
                 format!("lib{}_core.so", entry.emulator_id),
             ] {
-                if let Ok(found) = Found::probe(Path::new(&candidate)) {
-                    log::info!(target: "core", "loaded bundled Android core {}", found.name);
-                    register(found);
-                    count += 1;
-                    break;
+                match Found::probe(Path::new(&candidate)) {
+                    Ok(found) => {
+                        log::info!(target: "core", "loaded bundled Android core {}", found.name);
+                        register(found);
+                        count += 1;
+                        break;
+                    }
+                    Err(err) if candidate.ends_with("_core.so") => {
+                        log::warn!(
+                            target: "core",
+                            "failed to probe bundled Android core {candidate}: {err}"
+                        );
+                    }
+                    Err(_) => {}
                 }
             }
         }
