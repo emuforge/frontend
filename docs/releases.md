@@ -2,6 +2,41 @@
 
 Versioned release notes for the emuforge frontend.
 
+## 0.1.2
+
+Mobile touch polish, smooth scrolling and clipping across all four themes, desktop touch and
+mouse-to-touch testing support, in-game pause menu stability fixes, and `xbemu` Android bundling.
+
+### Highlights
+
+- **Kinetic touch scrolling and mobile UX:** added inertial touch fling scrolling with touch-down
+  catch across mobile lists, carousels, tabs, sheets, Settings, and pause menus; fixed horizontal
+  touch scrolling on FOLIO's bottom strip; hid the unused Cores settings tab on bundled mobile
+  packages; and surfaced **Scan Missing Metadata** prominently in Settings.
+- **Smooth scroll clipping, padded windows, and edge blending:** replaced premature pop-out guards
+  with proper scroll scissor clipping across all four themes (DECK, FOLIO, KART, and FORGE-01),
+  Settings, and pause menus; padded windowed scroll loops by 2 items on each side so cards never
+  flash in or out; docked DECK mobile carousels cleanly to the bottom thumb zone on tall portrait
+  screens; preserved full focus-glow and drop-shadow clearance; added leak-free edge fades on
+  borderless floating scroll areas; and aligned KART Marquee and FORGE-01 Hero/Wall scroll clips
+  with their defined architectural edges.
+- **In-game pause menu fix:** prevented window redraw events (`RedrawNeeded` / `RedrawRequested`)
+  from overwriting the active host pause menu with the raw game frame, fixing the 1-frame flash on
+  first open and the frozen reopen screen after resuming.
+- **Unified Play CTA:** all Play buttons now consistently read `PLAY` instead of switching to
+  `CONTINUE` based on play count.
+- **Desktop touchscreens and testing flags:** enabled native `WindowEvent::Touch` and in-game touch
+  overlays on desktop OSes, and added `--mobile`, `--mouse-touch`, and `--size WxH` CLI flags to
+  test mobile and touch layouts directly on desktop.
+- **Android bundled cores:** Android APK builds now bundle all 22 official arm64-v8a cores from the
+  hub manifest, including `xbemu` (`0.1.1`), with probe failure diagnostics logged cleanly.
+
+### Documentation
+
+- [Getting started and using](using.md) | [Themes and layouts](themes.md) |
+  [Controls and touch overlay](controls.md) | [Supported systems and cores](systems.md) |
+  [Integrating emuforge cores](integrating.md) | [Releasing](releasing.md)
+
 ## 0.1.1 - Alpha baseline
 
 First alpha baseline release of the emuforge frontend across Linux, macOS, Windows, Android, and

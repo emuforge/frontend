@@ -1,7 +1,7 @@
 [package]
 name = "frontend"
 description = "emuforge's front end: a slim app that dynamically loads and auto-updates emuforge's zero-overhead Rust cores for your game library."
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 rust-version = "1.90"
 license = "MPL-2.0"
@@ -43,16 +43,16 @@ image-webp = "0.2"
 # MPL-2.0: renders console controller SVGs served directly by each loaded forge-c core.
 resvg = "0.45"
 # MPL-2.0: emuforge's shared app shell, menu, disc reader, ZIP reader, theming, and zero-overhead C core host.
-forge-app = { git = "https://github.com/emuforge/forge", rev = "98f378dd672a2d866c114455579a4291af3b7826" }
-forge-c = { git = "https://github.com/emuforge/forge", rev = "98f378dd672a2d866c114455579a4291af3b7826" }
-forge-disc = { git = "https://github.com/emuforge/forge", rev = "98f378dd672a2d866c114455579a4291af3b7826" }
-forge-menu = { git = "https://github.com/emuforge/forge", rev = "98f378dd672a2d866c114455579a4291af3b7826" }
-forge-theme = { git = "https://github.com/emuforge/forge", rev = "98f378dd672a2d866c114455579a4291af3b7826" }
-forge-zip = { git = "https://github.com/emuforge/forge", rev = "98f378dd672a2d866c114455579a4291af3b7826" }
+forge-app = { git = "https://github.com/emuforge/forge", rev = "e2be8399845ab7cbabb05351dcfe68b58c7e99e3" }
+forge-c = { git = "https://github.com/emuforge/forge", rev = "e2be8399845ab7cbabb05351dcfe68b58c7e99e3" }
+forge-disc = { git = "https://github.com/emuforge/forge", rev = "e2be8399845ab7cbabb05351dcfe68b58c7e99e3" }
+forge-menu = { git = "https://github.com/emuforge/forge", rev = "e2be8399845ab7cbabb05351dcfe68b58c7e99e3" }
+forge-theme = { git = "https://github.com/emuforge/forge", rev = "e2be8399845ab7cbabb05351dcfe68b58c7e99e3" }
+forge-zip = { git = "https://github.com/emuforge/forge", rev = "e2be8399845ab7cbabb05351dcfe68b58c7e99e3" }
 
 # MPL-2.0: optional third-party libretro cores from the player's folder on desktop.
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
-forge-libretro = { git = "https://github.com/emuforge/forge", rev = "98f378dd672a2d866c114455579a4291af3b7826" }
+forge-libretro = { git = "https://github.com/emuforge/forge", rev = "e2be8399845ab7cbabb05351dcfe68b58c7e99e3" }
 
 [dev-dependencies]
 tempfile = "3"
