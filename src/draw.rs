@@ -3336,8 +3336,12 @@ pub fn draw_text_input(
     let baseline = rect.y + (rect.h + ascent - descent) * 0.5;
     let text_x = rect.x + pad_x;
 
+    let clip = canvas.clip_rect();
+    let text_fits_y = baseline - font_size * 0.82 >= clip.y - 2.0
+        && baseline + font_size * 0.28 <= clip.y + clip.h + 2.0;
+
     let caret_x = if value.is_empty() {
-        if !placeholder.is_empty() {
+        if text_fits_y && !placeholder.is_empty() {
             let ph = text.fit(placeholder, font_size, Face::Regular, max_w);
             text.draw(
                 canvas,
@@ -3349,11 +3353,13 @@ pub fn draw_text_input(
             );
         }
         text_x
-    } else {
+    } else if text_fits_y {
         let visible = text.fit_tail(value, font_size, Face::Regular, max_w);
         let tw =
             text.draw(canvas, (text_x, baseline), visible, font_size, Face::Regular, colours.text);
         (text_x + tw + 1.5 * u).min(rect.x + rect.w - pad_x)
+    } else {
+        text_x
     };
 
     if focused && caret_visible(Instant::now()) {

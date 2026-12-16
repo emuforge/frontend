@@ -652,6 +652,15 @@ fn cover_art(
     pcb_card(&mut home.text, canvas, r, d, p, u, compact);
 }
 
+/// True when a text run at `baseline` with `size` sits cleanly inside the active clip rect's
+/// vertical bounds (so partially peeking scroll rows do not slice glyphs in half at the edge).
+#[inline]
+fn text_fits_clip_y(clip: Rect, baseline: f32, size: f32) -> bool {
+    let top = baseline - size * 0.82;
+    let bottom = top + size * 1.1;
+    top >= clip.y - 2.0 && bottom <= clip.y + clip.h + 2.0
+}
+
 /// The ROM cartridge blueprint (PCB) no-art card: schematic grid, bus spec, CRC and edge pins.
 fn pcb_card(
     text: &mut Text,
@@ -679,31 +688,39 @@ fn pcb_card(
     }
     stroke(canvas, r, 1.0, p.border_hi);
     let code = console_bus_code(d.sys().folder);
-    canvas.clip(r);
+    canvas.push_clip(r);
+    let clip = canvas.clip_rect();
     if compact || r.w < 70.0 * u {
         let band = Rect::new(r.x, r.y, r.w, (r.h * 0.18).max(8.0 * u));
         canvas.fill(band, d.sys_col);
         let sz = (band.h * 0.62).min(8.0 * u);
         let label = text.fit(code, sz, Face::MonoBold, band.w - 4.0 * u);
-        text.draw(
-            canvas,
-            (band.x + 3.0 * u, mid(band, sz)),
-            &label,
-            sz,
-            Face::MonoBold,
-            Rgba::hex(0x0b0d10),
-        );
+        let baseline = mid(band, sz);
+        if text_fits_clip_y(clip, baseline, sz)
+            && band.x + 3.0 * u >= clip.x - 2.0
+            && band.x + band.w <= clip.x + clip.w + 2.0
+        {
+            text.draw(
+                canvas,
+                (band.x + 3.0 * u, baseline),
+                &label,
+                sz,
+                Face::MonoBold,
+                Rgba::hex(0x0b0d10),
+            );
+        }
         let pins = 5;
         let pw = r.w / (pins as f32 * 1.6);
         for i in 0..pins {
             let x = r.x + pw * 0.4 + i as f32 * pw * 1.6;
             canvas.fill(Rect::new(x, r.y + r.h - 0.14 * r.h, pw, 0.14 * r.h), Rgba::hex(0xd49b2a));
         }
-        canvas.unclip();
+        canvas.pop_clip();
         return;
     }
     let pad = (10.0 * u).min(r.w * 0.07);
     let inner = Rect::new(r.x + pad, r.y + pad, r.w - 2.0 * pad, r.h - 2.0 * pad);
+    let fits_x = inner.x >= clip.x - 2.0 && inner.x + inner.w <= clip.x + clip.w + 2.0;
     let hs = 9.0 * u;
     let head_y = inner.y + hs;
     let region = if d.region == "-" { "ROM" } else { d.region.as_str() };
@@ -712,17 +729,28 @@ fn pcb_card(
     let show_region =
         inner.w >= 92.0 * u && text.width(&head_raw, hs, Face::MonoBold) + rw + 6.0 * u <= inner.w;
     let head_room = if show_region { (inner.w - rw - 6.0 * u).max(14.0 * u) } else { inner.w };
-    let head_fit = text.fit(&head_raw, hs, Face::MonoBold, head_room);
-    text.draw(canvas, (inner.x, head_y), &head_fit, hs, Face::MonoBold, p.accent2);
-    if show_region {
-        text.draw(canvas, (inner.x + inner.w - rw, head_y), region, hs, Face::MonoBold, p.accent2);
+    if fits_x && text_fits_clip_y(clip, head_y, hs) {
+        let head_fit = text.fit(&head_raw, hs, Face::MonoBold, head_room);
+        text.draw(canvas, (inner.x, head_y), &head_fit, hs, Face::MonoBold, p.accent2);
+        if show_region {
+            text.draw(
+                canvas,
+                (inner.x + inner.w - rw, head_y),
+                region,
+                hs,
+                Face::MonoBold,
+                p.accent2,
+            );
+        }
     }
     canvas.fill(Rect::new(inner.x, head_y + 5.0 * u, inner.w, 1.0), p.accent2.alpha(110));
     let ts = (16.0 * u).min(inner.w / 8.0).max(9.0 * u);
     let lines = text.wrap(&d.title.to_uppercase(), ts, Face::Bold, inner.w, 3);
     let mut y = head_y + 10.0 * u + ts;
     for line in &lines {
-        text.draw(canvas, (inner.x, y), line, ts, Face::Bold, ink);
+        if fits_x && text_fits_clip_y(clip, y, ts) {
+            text.draw(canvas, (inner.x, y), line, ts, Face::Bold, ink);
+        }
         y += ts * 1.14;
     }
     y += 2.0 * u;
@@ -735,14 +763,19 @@ fn pcb_card(
         if y + ss > inner.y + inner.h - 26.0 * u {
             break;
         }
-        let fit = text.fit(&spec, ss, Face::Mono, inner.w);
-        text.draw(canvas, (inner.x, y + ss), &fit, ss, Face::Mono, ink.alpha(220));
+        if fits_x && text_fits_clip_y(clip, y + ss, ss) {
+            let fit = text.fit(&spec, ss, Face::Mono, inner.w);
+            text.draw(canvas, (inner.x, y + ss), &fit, ss, Face::Mono, ink.alpha(220));
+        }
         y += ss + 4.0 * u;
     }
     let stamp = if d.scraped { "BLUEPRINT PREVIEW" } else { "UNSCRAPED ROM" };
     let sw = text.width(stamp, 8.0 * u, Face::MonoBold) + 10.0 * u;
     let sr = Rect::new(inner.x, y + 2.0 * u, sw, 13.0 * u);
-    if sr.y + sr.h < inner.y + inner.h - 16.0 * u {
+    if sr.y + sr.h < inner.y + inner.h - 16.0 * u
+        && fits_x
+        && text_fits_clip_y(clip, mid(sr, 8.0 * u), 8.0 * u)
+    {
         // Dashed stamp border.
         let dash = 3.0 * u;
         let mut x = sr.x;
@@ -774,7 +807,7 @@ fn pcb_card(
         canvas.fill(Rect::new(x, pins_y + 3.0 * u, pw, 10.0 * u), Rgba::hex(0xd49b2a));
         canvas.fill(Rect::new(x, pins_y + 3.0 * u, pw, 4.0 * u), Rgba::hex(0xf5b942));
     }
-    canvas.unclip();
+    canvas.pop_clip();
 }
 
 /// Miniature cover thumbnail for rows and palette results.
@@ -795,6 +828,7 @@ pub fn draw(home: &mut Home, canvas: &mut Canvas<'_>, u: f32) -> Rect {
     let rail_h = 40.0 * u;
     let foot_h = 30.0 * u;
     home.forge_nav = ForgeNav { header_rows: 1, ..ForgeNav::default() };
+    home.mobile_carousel_rect = Rect::new(0.0, 0.0, 0.0, 0.0);
 
     draw_header(home, canvas, Rect::new(0.0, 0.0, size.0, head_h), &p, u);
     let rail = Rect::new(0.0, head_h, size.0, rail_h);
@@ -1127,13 +1161,15 @@ fn draw_sys_rail(
                 home.tabs_moved = st + w - strip.w;
             }
         }
-        home.tabs_moved = home.tabs_moved.clamp(0.0, (whole - strip.w).max(0.0));
+        home.tabs_max_scroll = (whole - strip.w).max(0.0);
+        home.tabs_moved = home.tabs_moved.clamp(0.0, home.tabs_max_scroll);
     } else {
+        home.tabs_max_scroll = 0.0;
         home.tabs_moved = 0.0;
     }
-    canvas.clip(Rect::new(strip.x, rail.y, strip.w, rail.h));
+    canvas.push_clip(Rect::new(strip.x, rail.y, strip.w, rail.h));
     for (at, &kind) in tabs.iter().enumerate() {
-        let x = strip.x + starts[at] - home.tabs_moved;
+        let x = strip.x + starts[at] - home.tabs_moved - home.tabs_over.offset;
         let active = at == home.tab;
         let h = if active { strip.h } else { strip.h - 2.0 * u };
         let r = Rect::new(x, strip.y, widths[at], h);
@@ -1194,7 +1230,7 @@ fn draw_sys_rail(
         let (label, code, count) = &info[at];
         let vis_right = strip.x + strip.w;
         let lbl_room = (vis_right - tx - 4.0 * u).max(0.0);
-        if lbl_room > 10.0 * u {
+        if tx >= strip.x - 2.0 && lbl_room > 10.0 * u {
             let lfit = home.text.fit(label, ls, Face::Bold, lbl_room);
             tx += home.text.draw(
                 canvas,
@@ -1205,7 +1241,7 @@ fn draw_sys_rail(
                 if active { p.ink } else { p.dim },
             ) + 7.0 * u;
         }
-        if !compact && tx + 20.0 * u < vis_right {
+        if !compact && tx >= strip.x - 2.0 && tx + 20.0 * u < vis_right {
             let cfit = home.text.fit(code, cs, Face::Mono, (vis_right - tx - 4.0 * u).max(0.0));
             tx += home.text.draw(
                 canvas,
@@ -1218,7 +1254,7 @@ fn draw_sys_rail(
         }
         let cw = home.text.width(count, ns, Face::MonoBold) + 10.0 * u;
         let cr = Rect::new(tx, cy - 8.0 * u, cw, 16.0 * u);
-        if cr.x + cr.w <= vis_right + 1.0 {
+        if cr.x >= strip.x - 2.0 && cr.x + cr.w <= vis_right + 1.0 {
             if active {
                 canvas.fill(cr, tab_col);
             } else {
@@ -1240,7 +1276,7 @@ fn draw_sys_rail(
             home.hits.push((Rect::new(x0, r.y, x1 - x0, r.h), Hit::Tab(at)));
         }
     }
-    canvas.unclip();
+    canvas.pop_clip();
 }
 
 /// Dark or white ink, whichever reads on `bg`.
@@ -1423,14 +1459,20 @@ fn draw_game_rows(
     let step = row_h + 4.0 * u;
     let rows = (((list.h + 4.0 * u) / step).floor() as usize).max(1);
     home.seen = (rows, 1);
-    home.top = home.top.clamp(0.0, shown.len().saturating_sub(rows) as f32);
+    let max_top = shown.len().saturating_sub(rows) as f32;
+    home.games_max_top = max_top;
+    home.top = home.top.clamp(0.0, max_top);
+    home.scroll_step_px = step;
     home.forge_nav.row_actions = true;
-    canvas.clip(list);
+    canvas.push_clip(list);
     let first = home.top.floor() as usize;
-    let offset = (home.top - first as f32) * step;
-    for (line, &group_at) in shown.iter().enumerate().skip(first).take(rows + 1) {
+    let offset = (home.top - first as f32) * step + home.games_over.offset;
+    for (line, &group_at) in shown.iter().enumerate().skip(first).take(rows + 2) {
         let y = list.y + (line - first) as f32 * step - offset;
         let row = Rect::new(list.x, y, list.w, row_h);
+        if row.y + row.h <= list.y {
+            continue;
+        }
         if row.y >= list.y + list.h {
             break;
         }
@@ -1487,15 +1529,17 @@ fn draw_game_rows(
             home.forge_nav.more_at =
                 ((more.x - 150.0 * u) as i32, (more.y + more.h + 4.0 * u) as i32);
         }
+        let clip = canvas.clip_rect();
         let text_x = thumb.x + thumb.w + 10.0 * u;
         let mut rx = more.x - 10.0 * u;
         let min_title = if touch { 90.0 * u } else { 150.0 * u };
         let lw = led_w(&home.text, d.stage, !touch, u);
         if rx - lw > text_x + min_title {
-            led_meter(canvas, &mut home.text, rx - lw, cy, d.stage, !touch, p, u);
+            let show_led_label = !touch && text_fits_clip_y(clip, cy + 3.4 * u, 9.5 * u);
+            led_meter(canvas, &mut home.text, rx - lw, cy, d.stage, show_led_label, p, u);
             rx -= lw + 10.0 * u;
         }
-        if !touch {
+        if !touch && text_fits_clip_y(clip, cy + 3.5 * u, 10.0 * u) {
             let cw = chip_w(&home.text, &d.core, u).min(110.0 * u);
             if rx - cw > text_x + min_title {
                 let core = home.text.fit(&d.core, 10.0 * u, Face::MonoBold, cw - 12.0 * u);
@@ -1516,39 +1560,45 @@ fn draw_game_rows(
         }
         let max_w = (rx - text_x).max(40.0 * u);
         let ts = if touch { 13.0 * u } else { 13.5 * u };
-        let title = home.text.fit(&d.title, ts, Face::Bold, max_w);
-        home.text.draw(canvas, (text_x, cy - 3.0 * u), &title, ts, Face::Bold, p.ink);
+        let title_y = cy - 3.0 * u;
+        if text_fits_clip_y(clip, title_y, ts) {
+            let title = home.text.fit(&d.title, ts, Face::Bold, max_w);
+            home.text.draw(canvas, (text_x, title_y), &title, ts, Face::Bold, p.ink);
+        }
         let ss = 10.0 * u;
-        let sys_lbl = d.sys().label.to_uppercase();
-        let sw = home.text.draw(
-            canvas,
-            (text_x, cy + 13.0 * u),
-            &sys_lbl,
-            ss,
-            Face::MonoBold,
-            d.sys_col.lerp(p.ink, if p.light { 0.25 } else { 0.0 }),
-        );
-        let mut rest = String::new();
-        if let Some(y) = d.year {
-            rest.push_str(&format!(" \u{b7} {y}"));
-        }
-        if !d.dev.is_empty() {
-            rest.push_str(&format!(" \u{b7} {}", d.dev));
-        }
-        if !d.scraped {
-            rest.push_str(" \u{b7} ");
-        }
-        let rfit = home.text.fit(&rest, ss, Face::Mono, (max_w - sw).max(10.0 * u));
-        let rw = home.text.draw(canvas, (text_x + sw, cy + 13.0 * u), &rfit, ss, Face::Mono, p.dim);
-        if !d.scraped && sw + rw + 70.0 * u < max_w {
-            home.text.draw(
+        let sub_y = cy + 13.0 * u;
+        if text_fits_clip_y(clip, sub_y, ss) {
+            let sys_lbl = d.sys().label.to_uppercase();
+            let sw = home.text.draw(
                 canvas,
-                (text_x + sw + rw, cy + 13.0 * u),
-                "UNSCRAPED",
+                (text_x, sub_y),
+                &sys_lbl,
                 ss,
                 Face::MonoBold,
-                p.accent,
+                d.sys_col.lerp(p.ink, if p.light { 0.25 } else { 0.0 }),
             );
+            let mut rest = String::new();
+            if let Some(y) = d.year {
+                rest.push_str(&format!(" \u{b7} {y}"));
+            }
+            if !d.dev.is_empty() {
+                rest.push_str(&format!(" \u{b7} {}", d.dev));
+            }
+            if !d.scraped {
+                rest.push_str(" \u{b7} ");
+            }
+            let rfit = home.text.fit(&rest, ss, Face::Mono, (max_w - sw).max(10.0 * u));
+            let rw = home.text.draw(canvas, (text_x + sw, sub_y), &rfit, ss, Face::Mono, p.dim);
+            if !d.scraped && sw + rw + 70.0 * u < max_w {
+                home.text.draw(
+                    canvas,
+                    (text_x + sw + rw, sub_y),
+                    "UNSCRAPED",
+                    ss,
+                    Face::MonoBold,
+                    p.accent,
+                );
+            }
         }
 
         let y0 = row.y.max(list.y);
@@ -1571,7 +1621,7 @@ fn draw_game_rows(
             }
         }
     }
-    canvas.unclip();
+    canvas.pop_clip();
 }
 
 fn draw_bay_empty(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, p: &Pal, u: f32) {
@@ -1614,7 +1664,7 @@ fn draw_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, p: &Pal, u: f32
         bay.h - 24.0 * u,
     );
     let gap = if docked { 8.0 * u } else { 11.0 * u };
-    canvas.clip(bay);
+    canvas.push_clip(bay);
     let mut y = inner.y;
 
     let compact_head = docked || bay.h < 380.0 * u;
@@ -1969,7 +2019,7 @@ fn draw_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, p: &Pal, u: f32
         home.hits.push((rb, Hit::DetailResearch));
         home.forge_nav.details_max = 5;
     }
-    canvas.unclip();
+    canvas.pop_clip();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2029,7 +2079,7 @@ fn draw_hero_stage(
     canvas.fill(Rect::new(card.x, card.y, card.w, 3.0 * u), p.accent);
     canvas.push_region(UiRegionKind::Details, "hero_stage", "Hero Command Stage", card);
     let inner = Rect::new(card.x + 1.0, card.y + 3.0 * u, card.w - 2.0, card.h - 3.0 * u - 1.0);
-    canvas.clip(inner);
+    canvas.push_clip(inner);
     // Background layer: SteamGridDB hero with GPU crossfade/fade-in, or the schematic fallback.
     let drew_hero = crate::style::draw_blended_hero(
         canvas,
@@ -2326,7 +2376,7 @@ fn draw_hero_stage(
         let cf = home.text.fit(&credit, 9.5 * u, Face::Mono, tr.w - 22.0 * u);
         home.text.draw(canvas, (tr.x + 11.0 * u, ly + 15.0 * u), &cf, 9.5 * u, Face::Mono, p.dim);
     }
-    canvas.unclip();
+    canvas.pop_clip();
 }
 
 /// Widescreen PCB schematic backdrop for the hero stage when there is no hero art.
@@ -2425,13 +2475,20 @@ fn draw_hero_shelf(
     let shown = home.visible();
     let cols = (((strip.w + gap) / (tile_w + gap)).floor() as usize).max(1);
     home.seen = (1, cols);
-    home.top = home.top.clamp(0.0, shown.len().saturating_sub(cols) as f32);
+    let max_top = shown.len().saturating_sub(cols) as f32;
+    home.mobile_carousel_rect = strip;
+    home.games_max_top = max_top;
+    home.top = home.top.clamp(0.0, max_top);
+    home.scroll_step_px = tile_w + gap;
     let first = home.top.floor() as usize;
-    let offset = (home.top - first as f32) * (tile_w + gap);
-    canvas.clip(strip);
-    for (at, &group_at) in shown.iter().enumerate().skip(first).take(cols + 1) {
+    let offset = (home.top - first as f32) * (tile_w + gap) + home.games_over.offset;
+    canvas.push_clip(strip);
+    for (at, &group_at) in shown.iter().enumerate().skip(first).take(cols + 2) {
         let x = strip.x + (at - first) as f32 * (tile_w + gap) - offset;
         let r = Rect::new(x, strip.y, tile_w, strip.h);
+        if r.x + r.w <= strip.x {
+            continue;
+        }
         if r.x >= strip.x + strip.w {
             break;
         }
@@ -2452,7 +2509,7 @@ fn draw_hero_shelf(
             ((art.x + art.w).min(strip.x + strip.w) - art.x.max(strip.x)).max(0.0),
             art.h,
         );
-        canvas.clip(art_clip);
+        canvas.push_clip(art_clip);
         if let Some(cover) = box_art.or(hero) {
             canvas.fill(art, p.s2);
             canvas.image_contain(art.inset(2.0 * u), &cover, 1.0);
@@ -2469,13 +2526,12 @@ fn draw_hero_shelf(
                 art.h < 100.0 * u || peeking,
             );
         }
-        canvas.unclip();
-        canvas.clip(strip);
+        canvas.pop_clip();
         canvas.fill(Rect::new(art.x, art.y + art.h, art.w, 1.0), p.border);
         let vis_right = strip.x + strip.w;
         let tx = r.x + 8.0 * u;
         let vis_room = (vis_right - tx - 6.0 * u).min(r.w - 16.0 * u);
-        if vis_room > 14.0 * u {
+        if tx >= strip.x - 2.0 && vis_room > 14.0 * u {
             let ts = if phone { 10.5 * u } else { 11.0 * u };
             let t = home.text.fit(&d.title, ts, Face::Bold, vis_room);
             home.text.draw(
@@ -2523,7 +2579,7 @@ fn draw_hero_shelf(
             home.hits.push((Rect::new(x0, r.y, x1 - x0, r.h), Hit::Game(at)));
         }
     }
-    canvas.unclip();
+    canvas.pop_clip();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2555,16 +2611,22 @@ fn draw_wall(home: &mut Home, canvas: &mut Canvas<'_>, work: Rect, p: &Pal, u: f
     let rows = (((grid.h + gap) / step).floor() as usize).max(1);
     home.seen = (rows, cols);
     let total_rows = shown.len().div_ceil(cols);
-    home.top = home.top.clamp(0.0, total_rows.saturating_sub(rows) as f32);
+    let max_top = total_rows.saturating_sub(rows) as f32;
+    home.games_max_top = max_top;
+    home.top = home.top.clamp(0.0, max_top);
+    home.scroll_step_px = step;
     let first_row = home.top.floor() as usize;
-    let offset = (home.top - first_row as f32) * step;
-    canvas.clip(grid);
-    for (pos, &group_at) in shown.iter().enumerate().skip(first_row * cols).take((rows + 1) * cols)
+    let offset = (home.top - first_row as f32) * step + home.games_over.offset;
+    canvas.push_clip(grid);
+    for (pos, &group_at) in shown.iter().enumerate().skip(first_row * cols).take((rows + 2) * cols)
     {
         let vis = pos - first_row * cols;
         let x = grid.x + (vis % cols) as f32 * (cw + gap);
         let y = grid.y + (vis / cols) as f32 * step - offset;
         let r = Rect::new(x, y, cw, ch);
+        if r.y + r.h <= grid.y {
+            continue;
+        }
         if r.y >= grid.y + grid.h {
             break;
         }
@@ -2578,8 +2640,6 @@ fn draw_wall(home: &mut Home, canvas: &mut Canvas<'_>, work: Rect, p: &Pal, u: f
         let art = Rect::new(r.x + 1.0, r.y + 3.0 * u, r.w - 2.0, art_h - 3.0 * u);
         let has_pic = home.cover_of(&d.entry).is_some();
         cover_art(home, canvas, art, &d, p, if phone { u * 0.82 } else { u }, phone && !has_pic);
-        // `pcb_card` resets the single clip slot via `unclip()`, so restore `grid` clipping.
-        canvas.clip(grid);
         canvas.fill(Rect::new(art.x, art.y + art.h, art.w, 1.0), p.border);
         if has_pic {
             let pill_txt = format!("{} \u{b7} {}", d.sys().label.to_uppercase(), d.region);
@@ -2587,7 +2647,7 @@ fn draw_wall(home: &mut Home, canvas: &mut Canvas<'_>, work: Rect, p: &Pal, u: f
                 home.text.fit(&pill_txt, 9.0 * u, Face::MonoBold, (art.w - 32.0 * u).max(16.0 * u));
             let pw = home.text.width(&pf, 9.0 * u, Face::MonoBold) + 10.0 * u;
             let pr = Rect::new(art.x + 6.0 * u, art.y + 6.0 * u, pw, 16.0 * u);
-            if pr.y + pr.h <= grid.y + grid.h {
+            if pr.y >= grid.y && pr.y + pr.h <= grid.y + grid.h {
                 boxed(canvas, pr, Rgba(10, 12, 16, 220), Rgba(255, 255, 255, 46));
                 home.text.draw(
                     canvas,
@@ -2601,7 +2661,7 @@ fn draw_wall(home: &mut Home, canvas: &mut Canvas<'_>, work: Rect, p: &Pal, u: f
         }
         if d.favorite {
             let fr = Rect::new(art.x + art.w - 24.0 * u, art.y + 6.0 * u, 18.0 * u, 16.0 * u);
-            if fr.y + fr.h <= grid.y + grid.h {
+            if fr.y >= grid.y && fr.y + fr.h <= grid.y + grid.h {
                 boxed(canvas, fr, Rgba(10, 12, 16, 220), Rgba(255, 255, 255, 46));
                 home.text.draw_centred(
                     canvas,
@@ -2615,7 +2675,7 @@ fn draw_wall(home: &mut Home, canvas: &mut Canvas<'_>, work: Rect, p: &Pal, u: f
         }
         let ts = if phone { 11.0 * u } else { 12.5 * u };
         let title_y = art.y + art.h + if phone { 15.0 * u } else { 19.0 * u };
-        if title_y + 4.0 * u <= grid.y + grid.h {
+        if text_fits_clip_y(grid, title_y, ts) {
             let t =
                 home.text.fit(&d.title, ts, Face::Bold, r.w - if phone { 12.0 } else { 18.0 } * u);
             home.text.draw(
@@ -2628,7 +2688,7 @@ fn draw_wall(home: &mut Home, canvas: &mut Canvas<'_>, work: Rect, p: &Pal, u: f
             );
         }
         let fy = r.y + r.h - if phone { 10.0 * u } else { 13.0 * u };
-        if fy + 6.0 * u <= grid.y + grid.h {
+        if text_fits_clip_y(grid, fy + 3.2 * u, 9.0 * u) {
             let lw = led_w(&home.text, d.stage, false, u);
             let pad_in = if phone { 6.0 * u } else { 9.0 * u };
             let core_room = r.w - pad_in * 2.0 - if phone { 4.0 * u } else { 8.0 * u } - lw;
@@ -2665,7 +2725,7 @@ fn draw_wall(home: &mut Home, canvas: &mut Canvas<'_>, work: Rect, p: &Pal, u: f
             home.hits.push((Rect::new(r.x, y0, r.w, y1 - y0), Hit::Game(pos)));
         }
     }
-    canvas.unclip();
+    canvas.pop_clip();
     if !phone {
         draw_dock(home, canvas, Rect::new(work.x, work.y + work.h - dock_h, work.w, dock_h), p, u);
     }
@@ -2753,13 +2813,20 @@ fn draw_table(home: &mut Home, canvas: &mut Canvas<'_>, work: Rect, p: &Pal, u: 
     let row_h = 32.0 * u;
     let rows = ((body.h / row_h).floor() as usize).max(1);
     home.seen = (rows, 1);
-    home.top = home.top.clamp(0.0, shown.len().saturating_sub(rows) as f32);
+    let max_top = shown.len().saturating_sub(rows) as f32;
+    home.games_max_top = max_top;
+    home.top = home.top.clamp(0.0, max_top);
+    home.scroll_step_px = row_h;
     home.forge_nav.row_actions = true;
     let first = home.top.floor() as usize;
-    canvas.clip(body);
-    for (line, &group_at) in shown.iter().enumerate().skip(first).take(rows + 1) {
-        let y = body.y + (line - first) as f32 * row_h;
+    let offset = (home.top - first as f32) * row_h + home.games_over.offset;
+    canvas.push_clip(body);
+    for (line, &group_at) in shown.iter().enumerate().skip(first).take(rows + 2) {
+        let y = body.y + (line - first) as f32 * row_h - offset;
         let r = Rect::new(body.x, y, body.w, row_h);
+        if r.y + r.h <= body.y {
+            continue;
+        }
         if r.y >= body.y + body.h {
             break;
         }
@@ -2778,6 +2845,8 @@ fn draw_table(home: &mut Home, canvas: &mut Canvas<'_>, work: Rect, p: &Pal, u: 
             stroke(canvas, r, 1.0, p.accent);
         }
         let ty = mid(r, 11.0 * u);
+        let clip = canvas.clip_rect();
+        let show_row_text = text_fits_clip_y(clip, mid(r, 12.5 * u), 12.5 * u);
         let cell = |i: usize| xs[i];
         let mut fav_r = None;
         let mut more_r = None;
@@ -2798,7 +2867,7 @@ fn draw_table(home: &mut Home, canvas: &mut Canvas<'_>, work: Rect, p: &Pal, u: 
                     );
                     fav_r = Some(fr);
                 }
-                1 => {
+                1 if show_row_text => {
                     let mut w = 0.0;
                     let badge = !d.scraped && room > 220.0 * u;
                     let t = home.text.fit(
@@ -2828,7 +2897,7 @@ fn draw_table(home: &mut Home, canvas: &mut Canvas<'_>, work: Rect, p: &Pal, u: 
                         );
                     }
                 }
-                2 => {
+                2 if show_row_text => {
                     let sys_up = d.sys().label.to_uppercase();
                     let s = home.text.fit(&sys_up, 11.0 * u, Face::MonoBold, room);
                     home.text.draw(
@@ -2840,12 +2909,12 @@ fn draw_table(home: &mut Home, canvas: &mut Canvas<'_>, work: Rect, p: &Pal, u: 
                         d.sys_col.lerp(p.ink, if p.light { 0.25 } else { 0.0 }),
                     );
                 }
-                3 => {
+                3 if show_row_text => {
                     let reg_raw = format!("{} ({})", d.region, d.versions);
                     let s = home.text.fit(&reg_raw, 11.0 * u, Face::Mono, room);
                     home.text.draw(canvas, (tx, ty), &s, 11.0 * u, Face::Mono, p.ink);
                 }
-                4 => {
+                4 if show_row_text => {
                     let s = home.text.fit(&d.core, 11.0 * u, Face::Mono, room);
                     home.text.draw(canvas, (tx, ty), &s, 11.0 * u, Face::Mono, p.accent2);
                 }
@@ -2856,16 +2925,16 @@ fn draw_table(home: &mut Home, canvas: &mut Canvas<'_>, work: Rect, p: &Pal, u: 
                         tx,
                         r.y + r.h * 0.5,
                         d.stage,
-                        room > 100.0 * u,
+                        show_row_text && room > 100.0 * u,
                         p,
                         u,
                     );
                 }
-                6 => {
+                6 if show_row_text => {
                     let s = d.year.map_or("-".to_owned(), |y| y.to_string());
                     home.text.draw(canvas, (tx, ty), &s, 11.0 * u, Face::Mono, p.ink);
                 }
-                7 => {
+                7 if show_row_text => {
                     let s = home.text.fit(
                         if d.dev.is_empty() { "-" } else { &d.dev },
                         11.0 * u,
@@ -2874,16 +2943,16 @@ fn draw_table(home: &mut Home, canvas: &mut Canvas<'_>, work: Rect, p: &Pal, u: 
                     );
                     home.text.draw(canvas, (tx, ty), &s, 11.0 * u, Face::Mono, p.dim);
                 }
-                8 => {
+                8 if show_row_text => {
                     let plays_raw = format!("{}x", d.entry.plays);
                     let s = home.text.fit(&plays_raw, 11.0 * u, Face::Mono, room);
                     home.text.draw(canvas, (tx, ty), &s, 11.0 * u, Face::Mono, p.ink);
                 }
-                9 => {
+                9 if show_row_text => {
                     let s = home.text.fit(&d.crc, 11.0 * u, Face::Mono, room);
                     home.text.draw(canvas, (tx, ty), &s, 11.0 * u, Face::Mono, p.muted);
                 }
-                _ => {
+                10 => {
                     let mr = Rect::new(
                         cx + (cw - 28.0 * u) * 0.5,
                         r.y + 2.0 * u,
@@ -2903,6 +2972,7 @@ fn draw_table(home: &mut Home, canvas: &mut Canvas<'_>, work: Rect, p: &Pal, u: 
                     );
                     more_r = Some(mr);
                 }
+                _ => {}
             }
         }
         if selected && home.focus == FocusZone::Games && home.search.keys.is_none() {
@@ -2934,7 +3004,7 @@ fn draw_table(home: &mut Home, canvas: &mut Canvas<'_>, work: Rect, p: &Pal, u: 
             }
         }
     }
-    canvas.unclip();
+    canvas.pop_clip();
     draw_dock(home, canvas, Rect::new(work.x, work.y + work.h - dock_h, work.w, dock_h), p, u);
 }
 
@@ -3254,7 +3324,7 @@ fn draw_palette(
     y += limit_h + 10.0 * u;
     // Results: games first, then commands.
     let list = Rect::new(ir.x, y, ir.w, list_h);
-    canvas.clip(list);
+    canvas.push_clip(list);
     let mut drawn = 0;
     for (pos, &group_at) in shown.iter().enumerate().take(6) {
         if drawn >= rows {
@@ -3314,7 +3384,7 @@ fn draw_palette(
         home.hits.push((r, Hit::PaletteCmd(ci)));
         drawn += 1;
     }
-    canvas.unclip();
+    canvas.pop_clip();
     y += list_h + 10.0 * u;
     if osk {
         draw_osk(home, canvas, Rect::new(ir.x, y, ir.w, osk_h), p, u, phone);
@@ -3432,6 +3502,7 @@ pub fn draw_mobile(home: &mut Home, canvas: &mut Canvas<'_>, fm: FrameMetrics) {
     home.hits.clear();
     home.forge_nav =
         ForgeNav { header_rows: if fm.portrait { 2 } else { 1 }, ..ForgeNav::default() };
+    home.mobile_carousel_rect = Rect::new(0.0, 0.0, 0.0, 0.0);
 
     // Status band above the safe area keeps the header surface continuous under the notch.
     canvas.fill(Rect::new(0.0, 0.0, size.0, safe.y), p.s1);
