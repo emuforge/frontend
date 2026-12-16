@@ -17,6 +17,8 @@ untouched:
 ```sh
 cargo run -- --data-dir /tmp/emuforge-dev --roms /path/to/test-roms
 cargo run -- --cpu --data-dir /tmp/emuforge-dev --roms /path/to/test-roms
+# Test mobile portrait or landscape touch UX directly on desktop with mouse-to-touch emulation:
+cargo run -- --mobile --mouse-touch --size 412x915 --data-dir /tmp/emuforge-dev --roms /path/to/test-roms
 ```
 
 ## Headless UI verification (`--agent`)

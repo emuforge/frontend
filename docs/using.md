@@ -73,13 +73,20 @@ wordmark, cached game artwork, and quick access to:
 
 ```text
 emuforge [--roms FOLDER]... [--folder SYSTEM=FOLDER]... [--libretro FOLDER]
-         [--fullscreen] [--cpu | --software] [--data-dir FOLDER]
-         [--control] [--agent]
+         [--fullscreen] [--mobile] [--mouse-touch] [--size WxH]
+         [--cpu | --software] [--data-dir FOLDER] [--control] [--agent]
 emuforge --play SYSTEM GAME [core options]...
 emuforge --install-desktop
 emuforge --version
 ```
 
+- `--mobile`: starts in mobile layout for this run without changing your saved `mobile_mode`
+  setting.
+- `--mouse-touch`: translates left mouse presses and drags into single-finger touch events
+  (tap, vertical/horizontal scroll with kinetic fling, touch-editor drag, and in-game on-screen
+  touch controls) so mobile and touch UX can be tested directly on desktop.
+- `--size WxH`: sets the initial desktop window size in logical pixels (for example `412x915` for
+  portrait phone or `915x412` for landscape handheld).
 - `--cpu` / `--software`: forces pure-CPU software rendering with animations snapped off, useful
   for low-power machines, VMs, or deterministic headless testing.
 - `--play SYSTEM GAME`: launches a single game directly in the system's core without opening the

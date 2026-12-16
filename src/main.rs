@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 #[cfg(not(target_os = "android"))]
 const USAGE: &str = "\
-usage: emuforge [--roms FOLDER]... [--folder SYSTEM=FOLDER]... [--libretro FOLDER] [--fullscreen] [--cpu] [--data-dir FOLDER] [--control] [--agent]
+usage: emuforge [--roms FOLDER]... [--folder SYSTEM=FOLDER]... [--libretro FOLDER] [--fullscreen] [--mobile] [--mouse-touch] [--size WxH] [--cpu] [--data-dir FOLDER] [--control] [--agent]
        emuforge --play SYSTEM GAME [the core's options]...
 
 The home screen: every game in your ROM folders, auto-discovered by console folder name.
@@ -16,6 +16,11 @@ The home screen: every game in your ROM folders, auto-discovered by console fold
                           is kept: each core plays its system's games too, or is a system of its
                           own. X on a game chooses its core. Nothing is downloaded
   --fullscreen            starts in fullscreen (F11 or Alt+Enter change it, and it is kept)
+  --mobile                starts in mobile layout for this run without changing saved settings
+  --mouse-touch           translates left mouse presses and drags into single-finger touch events
+                          (tap, scroll with kinetic fling, touch-editor drag, and in-game touch
+                          controls) for testing mobile/touch UX on desktop
+  --size WxH              sets the initial desktop window size in logical pixels (e.g. 412x915)
   --cpu, --software       forces pure-CPU software rendering without OpenGL/GPU UI acceleration
                           (useful for headless/VM testing and benchmarking the CPU path)
   --data-dir FOLDER       where the library and settings.txt are kept
@@ -87,6 +92,9 @@ fn main() -> ExitCode {
     }
     forge_app::desktop::set(frontend::DESKTOP);
     let mut fullscreen = false;
+    let mut force_mobile = false;
+    let mut mouse_touch = false;
+    let mut window_size: Option<(u32, u32)> = None;
     let mut control = false;
     let mut agent_mode = false;
     let mut data = forge_app::files::default_data_dir("emuforge");
@@ -117,6 +125,15 @@ fn main() -> ExitCode {
                 return ExitCode::SUCCESS;
             }
             "--fullscreen" => fullscreen = true,
+            "--mobile" => force_mobile = true,
+            "--mouse-touch" => mouse_touch = true,
+            "--size" => {
+                let Some(parsed) = value().and_then(|v| parse_window_size(&v)) else {
+                    eprintln!("emuforge: --size needs WxH (e.g. 412x915)\n\n{USAGE}");
+                    return ExitCode::from(2);
+                };
+                window_size = Some(parsed);
+            }
             "--cpu" | "--software" => forge_app::ui_gpu::set_software_only(true),
             "--control" => control = true,
             "--agent" => agent_mode = true,
@@ -244,7 +261,16 @@ fn main() -> ExitCode {
     }
     home.control = control;
     let fullscreen = mobile || fullscreen || settings.fullscreen;
+    if mouse_touch {
+        forge_app::shell::set_mouse_as_touch(true);
+    }
+    if window_size.is_some() {
+        forge_app::shell::set_initial_window_size(window_size);
+    }
     let mut front = Front::new(home, settings, data, mobile);
+    if force_mobile {
+        front.home.mobile_mode = true;
+    }
     if agent_mode {
         let mut host = forge_app::agent::AgentHost::new(&mut front);
         return match host.run_stdio() {
@@ -261,5 +287,26 @@ fn main() -> ExitCode {
             eprintln!("emuforge: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn parse_window_size(raw: &str) -> Option<(u32, u32)> {
+    let (w, h) = raw.split_once(['x', 'X'])?;
+    let w: u32 = w.trim().parse().ok()?;
+    let h: u32 = h.trim().parse().ok()?;
+    if w >= 240 && h >= 240 { Some((w, h)) } else { None }
+}
+
+#[cfg(all(test, not(target_os = "android")))]
+mod tests {
+    use super::parse_window_size;
+
+    #[test]
+    fn parse_window_size_handles_valid_and_invalid_inputs() {
+        assert_eq!(parse_window_size("412x915"), Some((412, 915)));
+        assert_eq!(parse_window_size("1280X720"), Some((1280, 720)));
+        assert_eq!(parse_window_size("100x100"), None);
+        assert_eq!(parse_window_size("bad"), None);
     }
 }

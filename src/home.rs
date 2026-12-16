@@ -6803,7 +6803,13 @@ impl View for Home {
             return Flow::Stay;
         }
         self.stop_flings();
-        self.touch = how == Point::Touch;
+        if how == Point::Touch {
+            if self.is_mobile_mode() {
+                self.touch = true;
+            }
+        } else {
+            self.touch = false;
+        }
         self.focus = FocusZone::Games;
         let pos = (at.0 as f32, at.1 as f32);
         let Some(&(_, hit)) = self.hits.iter().rev().find(|(rect, _)| rect.contains(pos)) else {

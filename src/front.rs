@@ -326,6 +326,9 @@ impl Front {
             }
             Effect::MobileMode => {
                 self.home.mobile_mode = self.settings.mobile_mode;
+                if !self.settings.mobile_mode {
+                    self.home.touch = false;
+                }
             }
             Effect::Online => self.home.set_online(self.settings.online),
             Effect::Provider => self.home.set_provider(self.settings.provider),
@@ -1086,7 +1089,7 @@ impl View for Front {
     }
 
     fn custom_decorations(&self) -> bool {
-        !self.android
+        !self.android && !forge_app::shell::mouse_as_touch()
     }
 
     fn window_command(&mut self) -> Option<WindowCommand> {
@@ -1176,7 +1179,7 @@ impl View for Front {
     }
 
     fn lock_gamepad_nav(&self) -> bool {
-        if self.android || self.display.touch {
+        if self.android || self.display.touch || self.home.mobile_mode {
             return false;
         }
         self.setup.as_ref().is_some_and(|s| {
