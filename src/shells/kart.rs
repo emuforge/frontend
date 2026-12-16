@@ -3158,7 +3158,8 @@ fn draw_mobile_systems_sheet(
 
     canvas.push_clip(body);
     for (at, &kind) in tabs.iter().enumerate() {
-        let ry = body.y + at as f32 * step - home.systems_sheet_scroll;
+        let ry = body.y + at as f32 * step
+            - (home.systems_sheet_scroll + home.systems_sheet_over.offset);
         let r = Rect::new(body.x, ry, body.w, row_h);
         if r.y + r.h > body.y && r.y < body.y + body.h {
             let active = at == home.tab;

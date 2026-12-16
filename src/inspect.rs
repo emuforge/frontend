@@ -832,6 +832,14 @@ fn describe_setup_hit(
             m.label = if yes { "Yes" } else { "No" }.into();
             m.pad_focusable = true;
         }
+        SetupHit::ScanMissingMetadata(sys) => {
+            m.role = UiRole::Button;
+            m.label = match sys.and_then(|i| SYSTEMS.get(i)) {
+                Some(s) => format!("Scan Missing {} Metadata", s.label),
+                None => "Scan Missing Title Metadata".into(),
+            };
+            m.pad_focusable = true;
+        }
         SetupHit::PickStyle(style) => {
             m.role = UiRole::Card;
             m.group = Some("style".into());
@@ -988,6 +996,10 @@ mod tests {
     }
 
     fn make_front() -> (tempfile::TempDir, Front) {
+        make_front_with(false, 0)
+    }
+
+    fn make_front_with(android: bool, extra_nes: usize) -> (tempfile::TempDir, Front) {
         let tmp = tempfile::tempdir().unwrap();
         let data = tmp.path().join("data");
         let roms = tmp.path().join("roms");
@@ -996,6 +1008,9 @@ mod tests {
         write_dummy_rom(&roms, "nes", "The Legend of Zelda.nes", b"NES\x1a");
         write_dummy_rom(&roms, "nes", "Metroid.nes", b"NES\x1a");
         write_dummy_rom(&roms, "nes", "Contra.nes", b"NES\x1a");
+        for i in 0..extra_nes {
+            write_dummy_rom(&roms, "nes", &format!("Arcade Classic {i:02}.nes"), b"NES\x1a");
+        }
         write_dummy_rom(&roms, "snes", "Super Metroid.sfc", b"SNES");
         write_dummy_rom(&roms, "md", "Sonic the Hedgehog.md", b"SEGA");
 
@@ -1005,7 +1020,7 @@ mod tests {
         let folders = places::folders(&settings, &data);
         let library = Library::open(&data.join("library.sqlite"), &folders).unwrap();
         let home = Home::new(library, vec![], false, None);
-        let front = Front::new(home, settings, data, false);
+        let front = Front::new(home, settings, data, android);
         (tmp, front)
     }
 
@@ -2172,5 +2187,261 @@ mod tests {
         );
         let nav_ml = host.handle(&json!({ "cmd": "audit_nav", "probe_directions": true }));
         assert_eq!(nav_ml["ok"]["counts"]["mouse_only"], 0);
+    }
+
+    #[test]
+    fn forge01_placeholder_list_scroll_clips_cleanly_under_header() {
+        let (_tmp, mut front) = make_front_with(false, 12);
+        front.settings.theme.style = UiStyle::Forge01;
+        front.home.set_theme_spec(front.settings.theme.clone());
+        front.home.layout = crate::home::Layout::List;
+        for preset in ["desktop-1080p", "mobile-portrait"] {
+            front.home.top = 1.45;
+            let mut host = AgentHost::new(&mut front);
+            let _ = host.handle(&json!({ "cmd": "resize", "preset": preset }));
+            let snap = host.handle(&json!({ "cmd": "snapshot" }));
+            assert_eq!(
+                snap["ok"]["lints"].as_array().unwrap().len(),
+                0,
+                "unexpected FORGE-01 placeholder list scroll lints on {preset}: {:?}",
+                snap["ok"]["lints"]
+            );
+        }
+    }
+
+    #[test]
+    fn mobile_bottom_row_horizontal_touch_scroll_works_across_shells() {
+        let cases = [
+            (UiStyle::Folio, crate::home::Layout::Tiles, "FOLIO Hero bottom row"),
+            (UiStyle::Forge01, crate::home::Layout::Showcase, "FORGE-01 Hero bottom strip"),
+            (UiStyle::Deck, crate::home::Layout::Showcase, "DECK carousel"),
+            (UiStyle::Kart, crate::home::Layout::Showcase, "KART marquee"),
+        ];
+        for (style, layout, label) in cases {
+            let (_tmp, mut front) = make_front_with(false, 10);
+            front.settings.theme.style = style;
+            front.home.set_theme_spec(front.settings.theme.clone());
+            front.home.layout = layout;
+            {
+                let mut host = AgentHost::new(&mut front);
+                let _ = host.handle(&json!({ "cmd": "resize", "preset": "mobile-portrait" }));
+                let snap = host.handle(&json!({ "cmd": "snapshot" }));
+                assert_eq!(
+                    snap["ok"]["lints"].as_array().unwrap().len(),
+                    0,
+                    "unexpected initial lints on {label}: {:?}",
+                    snap["ok"]["lints"]
+                );
+            }
+            let strip = front.home.mobile_carousel_rect;
+            assert!(
+                strip.w > 80.0 && strip.h > 40.0,
+                "{label} should record mobile_carousel_rect, got {strip:?}"
+            );
+            let y = strip.y + strip.h * 0.5;
+            let from_x = strip.x + strip.w * 0.85;
+            let to_x = strip.x + strip.w * 0.15;
+            {
+                let mut host = AgentHost::new(&mut front);
+                let _ = host.handle(&json!({ "cmd": "resize", "preset": "mobile-portrait" }));
+                let sw = host.handle(&json!({
+                    "cmd": "swipe",
+                    "from": [from_x, y],
+                    "to": [to_x, y],
+                    "steps": 6
+                }));
+                assert_eq!(sw["ok"]["swipe_gesture"], "horizontal", "{label} swipe axis");
+                let after = host.handle(&json!({ "cmd": "snapshot" }));
+                assert_eq!(
+                    after["ok"]["lints"].as_array().unwrap().len(),
+                    0,
+                    "unexpected post-swipe lints on {label}: {:?}",
+                    after["ok"]["lints"]
+                );
+            }
+            assert!(
+                front.home.top > 0.1,
+                "{label} should scroll horizontally on touch drag, top={}",
+                front.home.top
+            );
+        }
+    }
+
+    #[test]
+    fn mobile_bundled_hides_cores_and_settings_exposes_metadata_scan() {
+        use crate::setup::Category;
+
+        assert!(!Category::visible(true).contains(&Category::Cores));
+        assert!(Category::visible(false).contains(&Category::Cores));
+
+        // Bundled mobile platform (Android/iOS): no Cores category in any shell's Settings.
+        for style in UiStyle::ALL {
+            let (_tmp, mut front) = make_front_with(true, 4);
+            front.settings.theme.style = style;
+            front.home.set_theme_spec(front.settings.theme.clone());
+            let mut host = AgentHost::new(&mut front);
+            let _ = host.handle(&json!({ "cmd": "resize", "preset": "mobile-portrait" }));
+            let snap = host.handle(&json!({ "cmd": "snapshot" }));
+            let set_ref = snap["ok"]["elements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["label"] == "Settings")
+                .and_then(|e| e["id"].as_str())
+                .expect("Settings button")
+                .to_owned();
+            let _ = host.handle(&json!({ "cmd": "tap_ref", "ref": set_ref }));
+            let set_snap = host.handle(&json!({ "cmd": "snapshot" }));
+            let has_cores = set_snap["ok"]["elements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["label"] == "Cores");
+            assert!(!has_cores, "bundled mobile Settings should hide Cores on {style:?}");
+            assert_eq!(
+                set_snap["ok"]["lints"].as_array().unwrap().len(),
+                0,
+                "unexpected mobile bundled Settings lints on {style:?}: {:?}",
+                set_snap["ok"]["lints"]
+            );
+        }
+
+        // Desktop (including desktop Mobile Mode preview): Cores stays visible, and
+        // Library, per-system folder page, and Metadata all expose Scan Missing Metadata.
+        let (_tmp, mut front) = make_front_with(false, 2);
+        {
+            let mut host = AgentHost::new(&mut front);
+            let _ = host.handle(&json!({ "cmd": "resize", "preset": "mobile-portrait" }));
+            let snap = host.handle(&json!({ "cmd": "snapshot" }));
+            let set_ref = snap["ok"]["elements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["label"] == "Settings")
+                .and_then(|e| e["id"].as_str())
+                .expect("Settings button")
+                .to_owned();
+            let _ = host.handle(&json!({ "cmd": "tap_ref", "ref": set_ref }));
+            let mobile_desktop_snap = host.handle(&json!({ "cmd": "snapshot" }));
+            assert!(
+                mobile_desktop_snap["ok"]["elements"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|e| e["label"] == "Cores"),
+                "desktop Mobile Mode preview should keep Cores visible"
+            );
+
+            // Check Settings -> Library has Scan Missing Title Metadata on both mobile and desktop.
+            let lib_ref = mobile_desktop_snap["ok"]["elements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["label"] == "Library")
+                .and_then(|e| e["id"].as_str())
+                .expect("Library category")
+                .to_owned();
+            let _ = host.handle(&json!({ "cmd": "tap_ref", "ref": lib_ref }));
+            let lib_mobile = host.handle(&json!({ "cmd": "snapshot" }));
+            assert!(
+                lib_mobile["ok"]["elements"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|e| e["label"] == "Scan Missing Title Metadata"),
+                "mobile Settings -> Library should expose Scan Missing Title Metadata"
+            );
+            assert_eq!(lib_mobile["ok"]["lints"].as_array().unwrap().len(), 0);
+
+            // Drill into NES folder page and verify per-system scan row.
+            let nes_ref = lib_mobile["ok"]["elements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["label"] == "NES / Famicom")
+                .and_then(|e| e["id"].as_str())
+                .expect("NES library row")
+                .to_owned();
+            let _ = host.handle(&json!({ "cmd": "tap_ref", "ref": nes_ref }));
+            let nes_snap = host.handle(&json!({ "cmd": "snapshot" }));
+            assert!(
+                nes_snap["ok"]["elements"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|e| e["label"] == "Scan Missing NES Metadata"),
+                "Settings -> Library -> NES should expose Scan Missing NES Metadata"
+            );
+            assert_eq!(nes_snap["ok"]["lints"].as_array().unwrap().len(), 0);
+
+            // Return from NES folder subpage and check Settings -> Metadata on both desktop and mobile (Dark & Light).
+            let _ = host.handle(&json!({ "cmd": "pad_press", "button": "east" }));
+            let _ = host.handle(&json!({ "cmd": "resize", "preset": "desktop-1080p" }));
+            let desk_snap = host.handle(&json!({ "cmd": "snapshot" }));
+            let meta_ref = desk_snap["ok"]["elements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["label"] == "Metadata")
+                .and_then(|e| e["id"].as_str())
+                .expect("Metadata category")
+                .to_owned();
+            let _ = host.handle(&json!({ "cmd": "click_ref", "ref": meta_ref }));
+            for dark_flag in [true, false] {
+                for preset in ["desktop-1080p", "mobile-portrait"] {
+                    let _ = host.handle(&json!({ "cmd": "resize", "preset": preset }));
+                    let _ = host.handle(&json!({ "cmd": "resize", "dark_mode": dark_flag }));
+                    let meta_snap = host.handle(&json!({ "cmd": "snapshot" }));
+                    assert!(
+                        meta_snap["ok"]["elements"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .any(|e| e["label"] == "Scan Missing Title Metadata"),
+                        "Settings -> Metadata ({preset} dark={dark_flag}) should expose Scan Missing Title Metadata"
+                    );
+                    assert_eq!(
+                        meta_snap["ok"]["lints"].as_array().unwrap().len(),
+                        0,
+                        "unexpected Metadata lints on {preset} dark={dark_flag}: {:?}",
+                        meta_snap["ok"]["lints"]
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn gpu_home_touch_fling_coasts_and_catches_on_touch_down() {
+        use forge_app::shell::View;
+
+        let (_tmp, mut front) = make_front_with(false, 24);
+        front.home.mobile_mode = true;
+        front.home.gpu_accelerated = true;
+        front.home.layout = crate::home::Layout::List;
+        front.home.games_max_top = 20.0;
+        front.home.scroll_step_px = 64.0;
+        front.home.mobile_tab_strip = crate::draw::Rect::new(0.0, 0.0, 390.0, 48.0);
+        // Simulate a fast upward swipe on the list (positive scroll delta advances down the list).
+        front.home.touch_down();
+        for _ in 0..4 {
+            let _ = View::scroll(&mut front.home, 36.0);
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+        let at_release = front.home.top;
+        View::scroll_end(&mut front.home);
+        assert!(front.home.games_over.is_animating(), "fast drag should enter fling coast");
+        for _ in 0..12 {
+            std::thread::sleep(std::time::Duration::from_millis(12));
+            let _ = View::woken(&mut front.home);
+        }
+        let after_coast = front.home.top;
+        assert!(
+            after_coast > at_release + 0.5,
+            "fling should coast list forward: at_release={at_release}, after_coast={after_coast}"
+        );
+        // Touching down immediately stops the coasting motion.
+        front.home.touch_down();
+        assert!(!front.home.games_over.is_animating(), "touch_down should catch fling");
     }
 }

@@ -68,6 +68,7 @@ fn rail_ground(theme: &crate::theme::Theme) -> Rgba {
 pub fn draw(home: &mut Home, canvas: &mut Canvas<'_>, u: f32) -> Rect {
     let size = canvas.size();
     home.folio_nav = FolioNav::default();
+    home.mobile_carousel_rect = Rect::new(0.0, 0.0, 0.0, 0.0);
 
     let show_rail = size.0 >= 760.0 * u;
     let collapsed = home.sidebar_collapsed;
@@ -1528,10 +1529,13 @@ fn draw_folio_hero_exhibition(home: &mut Home, canvas: &mut Canvas<'_>, area: Re
         Rect::new(strip.x - 4.0 * u, strip.y - 4.0 * u, strip.w + 8.0 * u, strip.h + 8.0 * u);
     canvas.push_clip(clip_r);
     let first = home.top.floor() as usize;
-    let offset = (home.top - first as f32) * (card_w + gap);
+    let offset = (home.top - first as f32) * (card_w + gap) + home.games_over.offset;
 
     for (at, &group_at) in shown.iter().enumerate().skip(first).take(cols + 2) {
         let cx = strip.x + (at - first) as f32 * (card_w + gap) - offset;
+        if cx + card_w <= strip.x || cx >= strip.x + strip.w {
+            continue;
+        }
         let rect = Rect::new(cx, strip.y + 2.0 * u, card_w, card_h);
         draw_folio_cover_card(home, canvas, rect, group_at, at, strip, 28.0 * u, u);
     }
@@ -1998,6 +2002,7 @@ pub(crate) fn draw_mobile(home: &mut Home, canvas: &mut Canvas<'_>, fm: FrameMet
     home.last_u = u;
     home.hits.clear();
     home.folio_nav = FolioNav::default();
+    home.mobile_carousel_rect = Rect::new(0.0, 0.0, 0.0, 0.0);
 
     let active_sys_col = home
         .chosen_group()
@@ -2255,7 +2260,7 @@ fn draw_mobile_landscape(
 
     canvas.push_clip(list_r);
     for (at, &kind) in tabs.iter().enumerate() {
-        let y = list_r.y + at as f32 * step_h - home.tabs_moved;
+        let y = list_r.y + at as f32 * step_h - home.tabs_moved - home.tabs_over.offset;
         if y < list_r.y - 0.5 || y + row_h > list_r.y + list_r.h + 0.5 {
             continue;
         }
@@ -2843,9 +2848,12 @@ fn draw_mobile_content(
                 strip.h + 8.0 * u,
             ));
             let first = home.top.floor() as usize;
-            let offset = (home.top - first as f32) * (card_w + gap);
+            let offset = (home.top - first as f32) * (card_w + gap) + home.games_over.offset;
             for (at, &group_at) in shown.iter().enumerate().skip(first).take(cols + 2) {
                 let cx = strip.x + (at - first) as f32 * (card_w + gap) - offset;
+                if cx + card_w <= strip.x || cx >= strip.x + strip.w {
+                    continue;
+                }
                 let rect = Rect::new(cx, strip.y + 2.0 * u, card_w, card_h);
                 draw_folio_cover_card(home, canvas, rect, group_at, at, strip, min_touch, u);
             }
@@ -2999,7 +3007,7 @@ fn draw_mobile_systems_sheet(
     home.systems_sheet_scroll = home.systems_sheet_scroll.clamp(0.0, home.systems_sheet_max);
 
     canvas.push_clip(body);
-    let mut y = body.y - home.systems_sheet_scroll;
+    let mut y = body.y - (home.systems_sheet_scroll + home.systems_sheet_over.offset);
     for (at, &kind) in tabs.iter().enumerate() {
         let r = Rect::new(body.x, y, body.w, row_h);
         let active = at == home.tab;

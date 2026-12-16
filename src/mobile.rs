@@ -11,36 +11,129 @@ use forge_app::touch_controls::{ScreenPlacement, ViewportLayout};
 
 use crate::draw::{Canvas, Rect, Rgba};
 
-/// Frame interval for smooth ~60 fps rubber-band spring-back animations.
+/// Frame interval for smooth ~60 fps rubber-band spring-back and inertial fling animations.
 pub const ANIM_FRAME: Duration = Duration::from_millis(16);
 
-/// Mobile-style rubber-band overscroll state for any 1D scrollable axis.
+/// Number of recent drag delta samples tracked for fling velocity estimation.
+const VEL_HISTORY: usize = 6;
+/// Sliding window of drag samples averaged on release to compute fling velocity.
+const VEL_WINDOW: Duration = Duration::from_millis(95);
+/// If the finger rests for longer than this before lifting, release cleanly with zero fling.
+const PAUSE_CUTOFF: Duration = Duration::from_millis(85);
+/// Window during which a quick follow-up flick in the same direction stacks onto the prior coast.
+const CHAIN_WINDOW: Duration = Duration::from_millis(240);
+/// Exponential deceleration rate (1/s) while coasting (~1.0-1.4 s natural mobile glide).
+const FLING_FRICTION: f32 = 2.8;
+
+/// Mobile-style rubber-band overscroll and inertial fling state for any 1D scrollable axis.
 ///
 /// Sign convention matches scroll offset:
 /// - Negative `offset`: pulled past the start (`0.0`) edge (content shifts down/right).
 /// - Positive `offset`: pulled past the end (`max`) edge (content shifts up/left).
 ///
 /// Renderers simply use `scroll_pos + overscroll.offset` as the visual scroll coordinate.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Overscroll {
     /// Current elastic displacement in pixels.
     pub offset: f32,
+    /// Active inertial coasting velocity in pixels per second.
+    pub velocity: f32,
+    /// Velocity caught when a finger touches down mid-coast, used to boost chained flings.
+    carried_velocity: f32,
+    /// Timestamp when `carried_velocity` was captured.
+    carried_at: Option<Instant>,
+    /// Last `max_pull` passed to [`Self::apply`], used to scale velocity thresholds with DPI.
+    max_pull: f32,
     /// True while the user's finger is actively dragging.
     pulling: bool,
-    /// Last spring tick timestamp.
+    /// Last animation tick timestamp.
     last: Option<Instant>,
+    /// Ring buffer of recent `(timestamp, delta_px)` drag samples.
+    samples: [(Option<Instant>, f32); VEL_HISTORY],
+    /// Next write index into [`Self::samples`].
+    sample_next: usize,
+}
+
+impl Default for Overscroll {
+    fn default() -> Self {
+        Self {
+            offset: 0.0,
+            velocity: 0.0,
+            carried_velocity: 0.0,
+            carried_at: None,
+            max_pull: 64.0,
+            pulling: false,
+            last: None,
+            samples: [(None, 0.0); VEL_HISTORY],
+            sample_next: 0,
+        }
+    }
 }
 
 impl Overscroll {
+    /// Catches any active inertial coast when a finger touches down, preserving the caught
+    /// velocity briefly so an immediate follow-up flick in the same direction accelerates faster.
+    pub fn touch_down(&mut self) {
+        self.touch_down_at(Instant::now());
+    }
+
+    /// Deterministic version of [`Self::touch_down`] with an explicit timestamp.
+    pub fn touch_down_at(&mut self, now: Instant) {
+        if self.velocity != 0.0 {
+            self.carried_velocity = self.velocity;
+            self.carried_at = Some(now);
+            self.velocity = 0.0;
+            if self.offset == 0.0 {
+                self.last = None;
+            }
+        }
+    }
+
+    /// Immediately stops inertial coasting (e.g. on tap or gamepad input) without snapping
+    /// active rubber-band spring-back.
+    pub fn stop_fling(&mut self) {
+        self.velocity = 0.0;
+        self.carried_velocity = 0.0;
+        self.carried_at = None;
+        if self.offset == 0.0 {
+            self.last = None;
+        }
+    }
+
     /// Applies a raw scroll delta `by` (in pixels) to `pos` bounded by `0.0..=max`.
     /// Any overflow beyond the edge stretches `self.offset` with progressive rubber-band
     /// resistance up to `max_pull` pixels.
     pub fn apply(&mut self, pos: &mut f32, max: f32, by: f32, max_pull: f32) {
+        self.apply_at(pos, max, by, max_pull, Instant::now());
+    }
+
+    /// Deterministic version of [`Self::apply`] with an explicit timestamp.
+    pub fn apply_at(&mut self, pos: &mut f32, max: f32, by: f32, max_pull: f32, now: Instant) {
         if !by.is_finite() || by == 0.0 {
             return;
         }
         let max = max.max(0.0);
         let max_pull = max_pull.max(12.0);
+        self.max_pull = max_pull;
+        if !self.pulling {
+            if self.velocity != 0.0 {
+                self.carried_velocity = self.velocity;
+                self.carried_at = Some(now);
+                self.velocity = 0.0;
+            }
+            if self.carried_at.is_some_and(|at| now.saturating_duration_since(at) > CHAIN_WINDOW) {
+                self.carried_velocity = 0.0;
+                self.carried_at = None;
+            }
+            self.samples = [(None, 0.0); VEL_HISTORY];
+            self.sample_next = 0;
+        }
+        if self.carried_velocity != 0.0 && self.carried_velocity.signum() != by.signum() {
+            self.carried_velocity = 0.0;
+            self.carried_at = None;
+        }
+        self.samples[self.sample_next] = (Some(now), by);
+        self.sample_next = (self.sample_next + 1) % VEL_HISTORY;
         self.pulling = true;
         self.last = None;
 
@@ -73,25 +166,80 @@ impl Overscroll {
         }
     }
 
-    /// Releases the active pull so the offset begins springing back toward `0.0`.
+    /// Releases the active pull so overscroll springs back and a fast flick coasts with inertia.
     pub fn release(&mut self) {
+        self.release_at(Instant::now());
+    }
+
+    /// Deterministic version of [`Self::release`] with an explicit timestamp.
+    pub fn release_at(&mut self, now: Instant) {
+        let was_pulling = self.pulling;
         self.pulling = false;
-        if self.offset != 0.0 {
-            self.last = Some(Instant::now());
+        if was_pulling && self.offset == 0.0 {
+            let mut sum = 0.0_f32;
+            let mut oldest: Option<Instant> = None;
+            let mut newest: Option<Instant> = None;
+            let mut count = 0usize;
+            for (ts, delta) in self.samples {
+                let Some(ts) = ts else { continue };
+                if now.saturating_duration_since(ts) <= VEL_WINDOW {
+                    sum += delta;
+                    count += 1;
+                    oldest = Some(oldest.map_or(ts, |o| o.min(ts)));
+                    newest = Some(newest.map_or(ts, |n| n.max(ts)));
+                }
+            }
+            if let (Some(o), Some(n)) = (oldest, newest)
+                && now.saturating_duration_since(n) <= PAUSE_CUTOFF
+            {
+                let span = if count >= 2 {
+                    n.saturating_duration_since(o).as_secs_f32().max(0.016)
+                } else {
+                    0.028
+                };
+                let raw_vel = sum / span;
+                let min_vel = (self.max_pull * 2.2).max(140.0);
+                let max_vel = (self.max_pull * 150.0).max(4000.0);
+                if raw_vel.abs() >= min_vel {
+                    let boost = if self.carried_velocity != 0.0
+                        && self.carried_velocity.signum() == raw_vel.signum()
+                        && self
+                            .carried_at
+                            .is_none_or(|at| now.saturating_duration_since(at) <= CHAIN_WINDOW)
+                    {
+                        self.carried_velocity * 0.72
+                    } else {
+                        0.0
+                    };
+                    self.velocity = (raw_vel + boost).clamp(-max_vel, max_vel);
+                }
+            }
+        }
+        self.samples = [(None, 0.0); VEL_HISTORY];
+        self.sample_next = 0;
+        self.carried_velocity = 0.0;
+        self.carried_at = None;
+        if self.offset != 0.0 || self.velocity != 0.0 {
+            self.last = Some(now);
         }
     }
 
-    /// Immediately cancels any elastic displacement (e.g. on tab/page switch).
+    /// Immediately cancels any elastic displacement and inertial coasting (e.g. on tab/page switch).
     pub fn reset(&mut self) {
         self.offset = 0.0;
+        self.velocity = 0.0;
+        self.carried_velocity = 0.0;
+        self.carried_at = None;
         self.pulling = false;
         self.last = None;
+        self.samples = [(None, 0.0); VEL_HISTORY];
+        self.sample_next = 0;
     }
 
-    /// Whether the spring-back animation is currently running.
+    /// Whether rubber-band spring-back or inertial coasting is currently running.
     #[must_use]
     pub fn is_animating(&self) -> bool {
-        !self.pulling && self.offset != 0.0
+        !self.pulling && (self.offset != 0.0 || self.velocity != 0.0)
     }
 
     /// Monotonic deadline for the next animation frame (never drifts forward on repeated calls).
@@ -103,9 +251,10 @@ impl Overscroll {
         Some(self.last.map_or_else(Instant::now, |prev| prev + ANIM_FRAME))
     }
 
-    /// Advances the spring-back animation to `now`. Returns `true` if `offset` changed.
-    pub fn tick(&mut self, now: Instant) -> bool {
-        if self.pulling || self.offset == 0.0 {
+    /// Advances inertial coasting (updating `pos` within `0.0..=max`) and rubber-band spring-back
+    /// to `now`. Returns `true` if `pos` or `offset` changed.
+    pub fn tick_pos(&mut self, pos: &mut f32, max: f32, now: Instant) -> bool {
+        if self.pulling || (self.offset == 0.0 && self.velocity == 0.0) {
             return false;
         }
         let dt = self
@@ -113,13 +262,42 @@ impl Overscroll {
             .map_or(0.016, |prev| now.saturating_duration_since(prev).as_secs_f32())
             .clamp(0.001, 0.05);
         self.last = Some(now);
-        // Smooth exponential spring (~160 ms settle time).
-        self.offset *= (-16.0 * dt).exp();
-        if self.offset.abs() < 0.45 {
-            self.offset = 0.0;
+
+        let max = max.max(0.0);
+        if self.velocity != 0.0 {
+            let next = *pos + self.velocity * dt;
+            if next < 0.0 || next > max {
+                *pos = next.clamp(0.0, max);
+                let bounce_cap = self.max_pull * 0.55;
+                let impulse = (self.velocity * 0.045).clamp(-bounce_cap, bounce_cap);
+                self.offset = (self.offset + impulse).clamp(-bounce_cap, bounce_cap);
+                self.velocity = 0.0;
+            } else {
+                *pos = next;
+                self.velocity *= (-FLING_FRICTION * dt).exp();
+                let stop_vel = (self.max_pull * 0.25).max(16.0);
+                if self.velocity.abs() < stop_vel {
+                    self.velocity = 0.0;
+                }
+            }
+        }
+        if self.offset != 0.0 && self.velocity == 0.0 {
+            // Smooth exponential spring (~160 ms settle time).
+            self.offset *= (-16.0 * dt).exp();
+            if self.offset.abs() < 0.45 {
+                self.offset = 0.0;
+            }
+        }
+        if self.offset == 0.0 && self.velocity == 0.0 {
             self.last = None;
         }
         true
+    }
+
+    /// Advances rubber-band spring-back only (for tests/callers without a scroll position).
+    pub fn tick(&mut self, now: Instant) -> bool {
+        let mut dummy = 0.0;
+        self.tick_pos(&mut dummy, 0.0, now)
     }
 }
 
@@ -353,6 +531,78 @@ mod tests {
         over.apply(&mut pos, 0.0, 120.0, 64.0);
         assert_eq!(pos, 0.0);
         assert!(over.offset > 0.0 && over.offset <= 64.0);
+    }
+
+    #[test]
+    fn kinetic_fling_coasts_chains_faster_stops_on_pause_and_bounces_at_edges() {
+        let mut over = Overscroll::default();
+        let mut pos = 0.0_f32;
+        let max = 5000.0_f32;
+        let t0 = Instant::now();
+
+        // 1. Fast flick across 3 frames (~60ms, 90px -> ~1500 px/s).
+        over.apply_at(&mut pos, max, 30.0, 64.0, t0);
+        over.apply_at(&mut pos, max, 30.0, 64.0, t0 + Duration::from_millis(20));
+        over.apply_at(&mut pos, max, 30.0, 64.0, t0 + Duration::from_millis(40));
+        let pos_at_release = pos;
+        over.release_at(t0 + Duration::from_millis(45));
+        assert!(over.is_animating(), "fast flick must start inertial coasting");
+        let first_vel = over.velocity;
+        assert!(first_vel > 1000.0, "expected strong initial velocity, got {first_vel}");
+
+        // Coast for a few frames and confirm position keeps moving forward smoothly.
+        let mut t = t0 + Duration::from_millis(45);
+        for _ in 0..4 {
+            t += Duration::from_millis(16);
+            assert!(over.tick_pos(&mut pos, max, t));
+        }
+        assert!(pos > pos_at_release + 60.0, "coasting should advance pos past {pos_at_release}");
+
+        // 2. Touch down mid-coast catches immediately, then quick second flick in the SAME
+        //    direction stacks velocity higher than a single flick!
+        t += Duration::from_millis(10);
+        over.touch_down_at(t);
+        assert_eq!(over.velocity, 0.0, "touch down must catch/freeze active coast");
+        over.apply_at(&mut pos, max, 30.0, 64.0, t + Duration::from_millis(16));
+        over.apply_at(&mut pos, max, 30.0, 64.0, t + Duration::from_millis(32));
+        over.apply_at(&mut pos, max, 30.0, 64.0, t + Duration::from_millis(48));
+        over.release_at(t + Duration::from_millis(52));
+        assert!(
+            over.velocity > first_vel * 1.25,
+            "chained flick should boost speed ({} vs first {})",
+            over.velocity,
+            first_vel
+        );
+
+        // 3. Dragging and pausing before lift produces zero fling.
+        let mut paused = Overscroll::default();
+        let mut p2 = 100.0_f32;
+        paused.apply_at(&mut p2, max, 40.0, 64.0, t0);
+        paused.apply_at(&mut p2, max, 40.0, 64.0, t0 + Duration::from_millis(20));
+        paused.release_at(t0 + Duration::from_millis(150));
+        assert_eq!(paused.velocity, 0.0, "pausing finger before lift must not fling");
+        assert!(!paused.is_animating());
+
+        // 4. Flinging into an edge clamps pos, transfers a damped bounce into overscroll, and settles.
+        let mut edge = Overscroll::default();
+        let mut p3 = 4960.0_f32;
+        edge.apply_at(&mut p3, max, 15.0, 64.0, t0);
+        edge.apply_at(&mut p3, max, 15.0, 64.0, t0 + Duration::from_millis(16));
+        edge.release_at(t0 + Duration::from_millis(20));
+        assert!(edge.velocity > 0.0);
+        let mut te = t0 + Duration::from_millis(20);
+        let mut saw_bounce = false;
+        for _ in 0..80 {
+            te += Duration::from_millis(16);
+            edge.tick_pos(&mut p3, max, te);
+            if edge.offset > 0.0 {
+                saw_bounce = true;
+            }
+        }
+        assert!(saw_bounce, "hitting scroll boundary during fling should produce elastic bounce");
+        assert_eq!(p3, max);
+        assert_eq!(edge.offset, 0.0);
+        assert!(!edge.is_animating(), "animation must settle completely to zero idle wakeups");
     }
 
     #[test]

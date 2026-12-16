@@ -567,8 +567,10 @@ pub struct Home {
     pub(crate) games_over: crate::mobile::Overscroll,
     /// Rubber-band overscroll state for the mobile system tab strip/rail.
     pub(crate) tabs_over: crate::mobile::Overscroll,
-    /// Rubber-band overscroll state for the mobile detail sheet body.
+    /// Rubber-band overscroll & kinetic fling state for the mobile detail sheet body.
     detail_over: crate::mobile::Overscroll,
+    /// Rubber-band overscroll & kinetic fling state for the mobile systems sheet modal.
+    pub(crate) systems_sheet_over: crate::mobile::Overscroll,
     /// Last mobile UI unit scale `u` (for scaling rubber-band pull cap).
     pub(crate) last_u: f32,
     /// Whether the mobile system strip should auto-scroll to bring the selected tab into view.
@@ -689,6 +691,7 @@ impl Home {
             games_over: crate::mobile::Overscroll::default(),
             tabs_over: crate::mobile::Overscroll::default(),
             detail_over: crate::mobile::Overscroll::default(),
+            systems_sheet_over: crate::mobile::Overscroll::default(),
             last_u: 1.0,
             tabs_follow: true,
             scroll_step_px: 56.0,
@@ -2846,6 +2849,7 @@ impl Home {
         self.tab = tab.min(max_tab);
         self.tabs_follow = true;
         self.top = 0.0;
+        self.games_over.reset();
         self.refresh_theme();
         let at = path.and_then(|path| {
             self.visible().iter().position(|&g| self.entry(self.groups[g].chosen()).path == path)
@@ -3080,6 +3084,23 @@ impl Home {
 
     pub(crate) fn unit((width, height): (f32, f32)) -> f32 {
         (height / 720.0).min(width / 960.0).max(0.6)
+    }
+
+    /// Catches active inertial flings when a finger touches down so a coasting list stops
+    /// immediately under the thumb while preserving momentum for chained flicks.
+    pub fn touch_down(&mut self) {
+        self.games_over.touch_down();
+        self.tabs_over.touch_down();
+        self.detail_over.touch_down();
+        self.systems_sheet_over.touch_down();
+    }
+
+    /// Stops any active inertial flings (e.g. on tap or gamepad navigation).
+    pub fn stop_flings(&mut self) {
+        self.games_over.stop_fling();
+        self.tabs_over.stop_fling();
+        self.detail_over.stop_fling();
+        self.systems_sheet_over.stop_fling();
     }
 
     pub(crate) fn is_mobile_mode(&self) -> bool {
@@ -3656,12 +3677,13 @@ impl Home {
         }
         self.tabs_moved = self.tabs_moved.clamp(0.0, self.tabs_max_scroll);
 
-        let clip = Rect::new(strip.x + pad, strip.y, view_w, strip.h);
-        canvas.clip(clip);
+        let clip = Rect::new(0.0, strip.y, canvas.size().0, strip.h);
+        let clip_right = clip.x + clip.w;
+        canvas.push_clip(clip);
         for (at, ((kind, full, short, has_img), &w)) in entries.iter().zip(&widths).enumerate() {
-            let x = clip.x + starts[at] - (self.tabs_moved + self.tabs_over.offset);
+            let x = strip.x + pad + starts[at] - (self.tabs_moved + self.tabs_over.offset);
             let pill = Rect::new(x, chip_y, w, chip_h);
-            if pill.x + pill.w < clip.x || pill.x > clip.x + clip.w {
+            if pill.x + pill.w < clip.x || pill.x > clip_right {
                 continue;
             }
             let selected = at == active_idx;
@@ -3699,26 +3721,28 @@ impl Home {
                             Face::Icons,
                             star_col,
                         );
-                        self.text.draw(
+                        let lx = tx + icon + 4.0 * u;
+                        let room = (clip_right - lx - 4.0 * u).min(pill.x + pill.w - lx - 4.0 * u);
+                        if lx >= clip.x && room >= 12.0 * u {
+                            let fit = self.text.fit(full, 13.5 * u, Face::Bold, room);
+                            self.text.draw(canvas, (lx, baseline), &fit, 13.5 * u, Face::Bold, ink);
+                        }
+                    }
+                }
+                TabKind::All => {
+                    let lbl = if compact && !selected { short.as_str() } else { full.as_str() };
+                    let tw = self.text.width(lbl, 13.5 * u, Face::Bold);
+                    let cx = pill.x + pill.w * 0.5;
+                    if cx - tw * 0.5 >= clip.x - 1.0 && cx + tw * 0.5 <= clip_right + 1.0 {
+                        self.text.draw_centred(
                             canvas,
-                            (tx + icon + 4.0 * u, baseline),
-                            full,
+                            (cx, baseline),
+                            lbl,
                             13.5 * u,
                             Face::Bold,
                             ink,
                         );
                     }
-                }
-                TabKind::All => {
-                    let lbl = if compact && !selected { short.as_str() } else { full.as_str() };
-                    self.text.draw_centred(
-                        canvas,
-                        (pill.x + pill.w * 0.5, baseline),
-                        lbl,
-                        13.5 * u,
-                        Face::Bold,
-                        ink,
-                    );
                 }
                 TabKind::System(s) => {
                     if compact && !selected && *has_img {
@@ -3736,14 +3760,18 @@ impl Home {
                         }
                     } else if compact && !selected {
                         // Subtle colored dot accent + crisp short code when no icon PNG is loaded.
-                        self.text.draw_centred(
-                            canvas,
-                            (pill.x + pill.w * 0.5, baseline),
-                            short,
-                            13.0 * u,
-                            Face::Bold,
-                            ink,
-                        );
+                        let tw = self.text.width(short, 13.0 * u, Face::Bold);
+                        let cx = pill.x + pill.w * 0.5;
+                        if cx - tw * 0.5 >= clip.x - 1.0 && cx + tw * 0.5 <= clip_right + 1.0 {
+                            self.text.draw_centred(
+                                canvas,
+                                (cx, baseline),
+                                short,
+                                13.0 * u,
+                                Face::Bold,
+                                ink,
+                            );
+                        }
                     } else {
                         let mut tx = pill.x + 12.0 * u;
                         if let Some(img) = self.logos.systems[*s].as_ref() {
@@ -3754,31 +3782,22 @@ impl Home {
                             );
                             tx += icon + 6.0 * u;
                         }
-                        self.text.draw(canvas, (tx, baseline), full, 13.5 * u, Face::Bold, ink);
+                        let room = (clip_right - tx - 4.0 * u).min(pill.x + pill.w - tx - 4.0 * u);
+                        if tx >= clip.x && room >= 12.0 * u {
+                            let fit = self.text.fit(full, 13.5 * u, Face::Bold, room);
+                            self.text.draw(canvas, (tx, baseline), &fit, 13.5 * u, Face::Bold, ink);
+                        }
                     }
                 }
             }
 
-            let x0 = pill.x.max(clip.x);
-            let x1 = (pill.x + pill.w).min(clip.x + clip.w);
+            let x0 = pill.x.max(strip.x);
+            let x1 = (pill.x + pill.w).min(strip.x + strip.w);
             if x1 > x0 {
                 self.hits.push((Rect::new(x0, strip.y, x1 - x0, strip.h), Hit::Tab(at)));
             }
         }
-
-        // Smooth edge fades whenever chips extend off-screen (eliminates harsh cutoffs).
-        let fade_w = 28.0 * u;
-        if self.tabs_moved > 1.0 {
-            canvas.fade_h(Rect::new(clip.x, strip.y, fade_w, strip.h), c.background, true);
-        }
-        if self.tabs_moved < self.tabs_max_scroll - 1.0 {
-            canvas.fade_h(
-                Rect::new(clip.x + clip.w - fade_w, strip.y, fade_w, strip.h),
-                c.background,
-                false,
-            );
-        }
-        canvas.unclip();
+        canvas.pop_clip();
     }
 
     pub(crate) fn draw_mobile_search_scope(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
@@ -6164,6 +6183,10 @@ impl View for Home {
             self.gpu_accelerated = on;
             if !on {
                 self.anim.snap_all();
+                self.games_over.reset();
+                self.tabs_over.reset();
+                self.detail_over.reset();
+                self.systems_sheet_over.reset();
             }
             self.changed = true;
         }
@@ -6194,6 +6217,7 @@ impl View for Home {
         if self.playing.is_some() {
             return Flow::Stay;
         }
+        self.stop_flings();
         self.touch = false;
 
         // 0. Exit application confirmation nag
@@ -6788,6 +6812,7 @@ impl View for Home {
         if self.playing.is_some() {
             return Flow::Stay;
         }
+        self.stop_flings();
         self.touch = how == Point::Touch;
         self.focus = FocusZone::Games;
         let pos = (at.0 as f32, at.1 as f32);
@@ -7223,7 +7248,15 @@ impl View for Home {
             return Flow::Stay;
         }
         if self.systems_sheet {
-            if self.systems_sheet_max > 0.0 {
+            if elastic {
+                self.systems_sheet_over.apply(
+                    &mut self.systems_sheet_scroll,
+                    self.systems_sheet_max,
+                    by as f32,
+                    56.0 * u,
+                );
+                self.changed = true;
+            } else if self.systems_sheet_max > 0.0 {
                 self.systems_sheet_scroll =
                     (self.systems_sheet_scroll + by as f32).clamp(0.0, self.systems_sheet_max);
                 self.changed = true;
@@ -7248,8 +7281,18 @@ impl View for Home {
     }
 
     fn scroll_x(&mut self, origin: (f64, f64), by: f64) -> Flow {
+        let u = self.last_u.max(1.0);
+        let elastic = self.is_mobile_mode();
         if self.systems_sheet {
-            if self.systems_sheet_max > 0.0 {
+            if elastic {
+                self.systems_sheet_over.apply(
+                    &mut self.systems_sheet_scroll,
+                    self.systems_sheet_max,
+                    by as f32,
+                    56.0 * u,
+                );
+                self.changed = true;
+            } else if self.systems_sheet_max > 0.0 {
                 self.systems_sheet_scroll =
                     (self.systems_sheet_scroll + by as f32).clamp(0.0, self.systems_sheet_max);
                 self.changed = true;
@@ -7262,8 +7305,7 @@ impl View for Home {
         let pt = (origin.0 as f32, origin.1 as f32);
         if self.mobile_tab_strip.contains(pt) {
             self.tabs_follow = false;
-            let u = self.last_u.max(1.0);
-            if self.is_mobile_mode() {
+            if elastic {
                 self.tabs_over.apply(
                     &mut self.tabs_moved,
                     self.tabs_max_scroll,
@@ -7274,9 +7316,18 @@ impl View for Home {
                 self.tabs_moved = (self.tabs_moved + by as f32).clamp(0.0, self.tabs_max_scroll);
             }
             self.changed = true;
-        } else if self.mobile_carousel_rect.contains(pt) && self.is_horizontal_games_strip() {
+        } else if self.is_horizontal_games_strip()
+            && (self.mobile_carousel_rect.contains(pt) || elastic)
+        {
             let step = self.scroll_step_px.max(110.0);
-            self.top = (self.top + by as f32 / step).clamp(0.0, self.games_max_top);
+            if elastic {
+                let mut pos_px = self.top * step;
+                let max_px = self.games_max_top * step;
+                self.games_over.apply(&mut pos_px, max_px, by as f32, 76.0 * u);
+                self.top = pos_px / step;
+            } else {
+                self.top = (self.top + by as f32 / step).clamp(0.0, self.games_max_top);
+            }
             self.anim.scroll.snap(self.top);
             self.changed = true;
         }
@@ -7284,12 +7335,28 @@ impl View for Home {
     }
 
     fn scroll_end(&mut self) {
+        if !self.gpu_accelerated {
+            let had_over = self.games_over.offset != 0.0
+                || self.tabs_over.offset != 0.0
+                || self.detail_over.offset != 0.0
+                || self.systems_sheet_over.offset != 0.0;
+            self.games_over.reset();
+            self.tabs_over.reset();
+            self.detail_over.reset();
+            self.systems_sheet_over.reset();
+            if had_over {
+                self.changed = true;
+            }
+            return;
+        }
         self.games_over.release();
         self.tabs_over.release();
         self.detail_over.release();
+        self.systems_sheet_over.release();
         if self.games_over.is_animating()
             || self.tabs_over.is_animating()
             || self.detail_over.is_animating()
+            || self.systems_sheet_over.is_animating()
         {
             self.changed = true;
         }
@@ -7330,9 +7397,26 @@ impl View for Home {
             self.said = None;
             self.changed = true;
         }
-        if self.games_over.tick(now)
-            | self.tabs_over.tick(now)
-            | self.detail_over.tick(now)
+        let step = if self.is_horizontal_games_strip() {
+            self.scroll_step_px.max(110.0)
+        } else {
+            self.scroll_step_px.max(24.0)
+        };
+        let mut games_px = self.top * step;
+        let games_max_px = self.games_max_top * step;
+        let games_moved = self.games_over.tick_pos(&mut games_px, games_max_px, now);
+        if games_moved {
+            self.top = games_px / step;
+            self.anim.scroll.snap(self.top);
+        }
+        if games_moved
+            | self.tabs_over.tick_pos(&mut self.tabs_moved, self.tabs_max_scroll, now)
+            | self.detail_over.tick_pos(&mut self.detail_scroll, self.detail_max_scroll, now)
+            | self.systems_sheet_over.tick_pos(
+                &mut self.systems_sheet_scroll,
+                self.systems_sheet_max,
+                now,
+            )
             | self.anim.tick(now, self.gpu_accelerated)
         {
             self.changed = true;
@@ -7412,6 +7496,7 @@ impl View for Home {
             self.games_over.next_frame(),
             self.tabs_over.next_frame(),
             self.detail_over.next_frame(),
+            self.systems_sheet_over.next_frame(),
             self.anim.next_frame(true),
         ]
         .into_iter()

@@ -5170,6 +5170,7 @@ impl GameMenu for InGame {
     }
 
     fn press(&mut self, button: Button, game: &mut dyn Control) -> MenuFlow {
+        self.scroll_over.stop_fling();
         self.changed = true;
         self.mobile_follow = true;
         if let Some((ask, yes)) = self.asking {
@@ -5376,6 +5377,7 @@ impl GameMenu for InGame {
     }
 
     fn point(&mut self, at: (f64, f64), how: Point, game: &mut dyn Control) -> MenuFlow {
+        self.scroll_over.stop_fling();
         let at = (at.0 as f32, at.1 as f32);
         let Some(&(_, hit)) = self.hits.iter().rev().find(|(rect, _)| rect.contains(at)) else {
             return MenuFlow::Stay;
@@ -5618,6 +5620,9 @@ impl GameMenu for InGame {
     }
 
     fn drag(&mut self, phase: DragPhase, at: (f64, f64), _game: &mut dyn Control) -> bool {
+        if phase == DragPhase::Start {
+            self.scroll_over.touch_down();
+        }
         if self.asking.is_some()
             || self.page != Page::Controls
             || (!self.touch_fullscreen && self.mobile_ctrl_tab != MobileCtrlTab::Touch)
@@ -5790,7 +5795,11 @@ impl GameMenu for InGame {
 
     fn tick(&mut self) -> bool {
         let mut dirty = self.poll_compat_lookup();
-        if self.scroll_over.tick(Instant::now()) {
+        if self.scroll_over.tick_pos(
+            &mut self.mobile_scroll,
+            self.mobile_max_scroll,
+            Instant::now(),
+        ) {
             self.changed = true;
             dirty = true;
         }

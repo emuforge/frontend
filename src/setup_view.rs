@@ -61,6 +61,8 @@ pub enum Hit {
     SgdbToggle(u8),
     /// Metadata -> mobile on-screen keyboard key for IGDB credentials (`\x08` del, `\x15` clear, `\r` done).
     IgdbKey(char),
+    /// Metadata -> scan missing title metadata for one system or the whole library (`None`).
+    ScanMissingMetadata(Option<usize>),
     /// Dual-mode Controllers & Hotkeys UI interaction.
     Ctrl(CtrlHit),
     /// Mobile Controllers -> 50/50 split tab (`Touch` vs `Gamepad`).
@@ -610,8 +612,35 @@ impl SetupView {
         false
     }
 
-    /// Releases active rubber-band pulls so they spring back smoothly.
-    pub fn scroll_end(&mut self) -> bool {
+    /// Catches any active inertial flings when a finger touches down on Settings.
+    pub fn touch_down(&mut self) {
+        self.scroll_over.touch_down();
+        self.cat_over.touch_down();
+        self.touch_sys_over.touch_down();
+        self.gamepad_scope_over.touch_down();
+    }
+
+    /// Stops any active inertial flings (e.g. on tap or gamepad navigation).
+    pub fn stop_flings(&mut self) {
+        self.scroll_over.stop_fling();
+        self.cat_over.stop_fling();
+        self.touch_sys_over.stop_fling();
+        self.gamepad_scope_over.stop_fling();
+    }
+
+    /// Releases active rubber-band pulls and starts inertial fling coasting on GPU.
+    pub fn scroll_end(&mut self, gpu: bool) -> bool {
+        if !gpu {
+            let had_over = self.scroll_over.offset != 0.0
+                || self.cat_over.offset != 0.0
+                || self.touch_sys_over.offset != 0.0
+                || self.gamepad_scope_over.offset != 0.0;
+            self.scroll_over.reset();
+            self.cat_over.reset();
+            self.touch_sys_over.reset();
+            self.gamepad_scope_over.reset();
+            return had_over;
+        }
         self.scroll_over.release();
         self.cat_over.release();
         self.touch_sys_over.release();
@@ -619,12 +648,20 @@ impl SetupView {
         self.is_animating()
     }
 
-    /// Advances overscroll spring-back and GPU panel fade animations.
+    /// Advances inertial coasting, overscroll spring-back, and GPU panel fade animations.
     pub fn tick(&mut self, now: std::time::Instant, gpu: bool) -> bool {
-        self.scroll_over.tick(now)
-            | self.cat_over.tick(now)
-            | self.touch_sys_over.tick(now)
-            | self.gamepad_scope_over.tick(now)
+        self.scroll_over.tick_pos(&mut self.scrolled, self.max_scroll, now)
+            | self.cat_over.tick_pos(&mut self.cat_scroll, self.cat_max_scroll, now)
+            | self.touch_sys_over.tick_pos(
+                &mut self.touch_sys_scroll,
+                self.touch_sys_max_scroll,
+                now,
+            )
+            | self.gamepad_scope_over.tick_pos(
+                &mut self.gamepad_scope_scroll,
+                self.gamepad_scope_max_scroll,
+                now,
+            )
             | self.anim.tick(now, gpu)
     }
 
@@ -913,6 +950,7 @@ impl SetupView {
                 setup.category,
                 setup.sidebar_focus,
                 setup.sidebar_restore_focus,
+                setup.facts.android,
             );
             match setup.category {
                 Category::Library => {
@@ -1086,10 +1124,11 @@ impl SetupView {
             );
 
             // Vertical category buttons in the left sidebar.
+            let cats = Category::visible(setup.facts.android);
             let mut cy = back_r.y + back_r.h + 12.0 * u;
-            let cat_h = ((safe_bottom - cy - 10.0 * u) / Category::ALL.len() as f32 - 6.0 * u)
+            let cat_h = ((safe_bottom - cy - 10.0 * u) / cats.len() as f32 - 6.0 * u)
                 .clamp(36.0 * u, 46.0 * u);
-            for cat in Category::ALL {
+            for &cat in cats {
                 let r = Rect::new(safe.x + 10.0 * u, cy, side_w - 20.0 * u, cat_h);
                 let is_active = cat == setup.category;
                 canvas.rounded(r, 10.0 * u, if is_active { c.accent } else { c.raised });
@@ -1293,6 +1332,7 @@ impl SetupView {
                     setup.category,
                     setup.sidebar_focus,
                     f01_compact,
+                    setup.facts.android,
                 );
             } else {
                 self.draw_mobile_categories(
@@ -1303,6 +1343,7 @@ impl SetupView {
                     strip,
                     setup.category,
                     setup.sidebar_focus,
+                    setup.facts.android,
                 );
             }
             cur_y += strip_h;
@@ -1315,6 +1356,7 @@ impl SetupView {
                     u,
                     (safe.x + pad, cur_y, safe.w - pad * 2.0),
                     setup.category,
+                    setup.facts.android,
                 );
             }
 
@@ -1504,10 +1546,11 @@ impl SetupView {
         strip: Rect,
         active: Category,
         sidebar_focus: bool,
+        mobile_bundled: bool,
     ) {
         let c = &theme.colours;
         let pad = 12.0 * u;
-        let cats = Category::ALL;
+        let cats = Category::visible(mobile_bundled);
         let gap = 8.0 * u;
         let chip_h = 36.0 * u;
         let chip_y = strip.y + (strip.h - chip_h) * 0.5;
@@ -1536,10 +1579,12 @@ impl SetupView {
         }
         self.cat_scroll = self.cat_scroll.clamp(0.0, self.cat_max_scroll);
 
-        let clip = Rect::new(strip.x + pad, strip.y, view_w, strip.h);
-        canvas.clip(clip);
-        let mut x = clip.x - (self.cat_scroll + self.cat_over.offset);
+        let clip = Rect::new(0.0, strip.y, canvas.size().0, strip.h);
+        canvas.push_clip(clip);
+        let mut x = strip.x + pad - (self.cat_scroll + self.cat_over.offset);
         let clip_right = clip.x + clip.w;
+        let hit_left = strip.x;
+        let hit_right = strip.x + strip.w;
         for (&cat, &w) in cats.iter().zip(&widths) {
             let pill = Rect::new(x, chip_y, w, chip_h);
             if pill.x + pill.w >= clip.x && pill.x <= clip_right {
@@ -1608,26 +1653,15 @@ impl SetupView {
                         text.draw(canvas, (lbl_x, baseline), &lfit, 13.5 * u, Face::Bold, fg);
                     }
                 }
-                let x0 = pill.x.max(clip.x);
-                let x1 = (pill.x + pill.w).min(clip_right);
+                let x0 = pill.x.max(hit_left);
+                let x1 = (pill.x + pill.w).min(hit_right);
                 if x1 - x0 >= 36.0 * u {
                     self.hits.push((Rect::new(x0, strip.y, x1 - x0, strip.h), Hit::Category(cat)));
                 }
             }
             x += w + gap;
         }
-        let fade_w = 26.0 * u;
-        if self.cat_scroll > 1.0 {
-            canvas.fade_h(Rect::new(clip.x, strip.y, fade_w, strip.h), c.background, true);
-        }
-        if self.cat_scroll < self.cat_max_scroll - 1.0 {
-            canvas.fade_h(
-                Rect::new(clip.x + clip.w - fade_w, strip.y, fade_w, strip.h),
-                c.background,
-                false,
-            );
-        }
-        canvas.unclip();
+        canvas.pop_clip();
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2399,11 +2433,13 @@ impl SetupView {
         self.touch_sys_max_scroll = (whole - strip.w).max(0.0);
         self.touch_sys_scroll = self.touch_sys_scroll.clamp(0.0, self.touch_sys_max_scroll);
 
-        canvas.clip(strip);
+        let clip = Rect::new(0.0, strip.y, canvas.size().0, strip.h);
+        canvas.push_clip(clip);
+        let clip_right = clip.x + clip.w;
         let mut sx = strip.x - (self.touch_sys_scroll + self.touch_sys_over.offset);
         for (&sys_idx, &w) in order.iter().zip(&widths) {
             let pill = Rect::new(sx, chip_y, w, chip_h);
-            if pill.x + pill.w >= strip.x && pill.x <= strip.x + strip.w {
+            if pill.x + pill.w >= clip.x && pill.x <= clip_right {
                 let selected = sys_idx == setup.touch_system;
                 canvas.rounded(pill, 11.0 * u, if selected { c.system(sys_idx) } else { c.raised });
                 let img = self.system_icons.get(sys_idx).and_then(Option::as_ref);
@@ -2428,14 +2464,18 @@ impl SetupView {
                         );
                         tx += icon_s + 6.0 * u;
                     }
-                    text.draw(
-                        canvas,
-                        (tx, base_y),
-                        SYSTEMS[sys_idx].label,
-                        13.0 * u,
-                        Face::Bold,
-                        if selected { Rgba::hex(0xffffff) } else { c.text },
-                    );
+                    let lbl_room = (clip_right - tx - 4.0 * u).min(pill.x + pill.w - tx - 4.0 * u);
+                    if tx >= clip.x && lbl_room >= 12.0 * u {
+                        let fit = text.fit(SYSTEMS[sys_idx].label, 13.0 * u, Face::Bold, lbl_room);
+                        text.draw(
+                            canvas,
+                            (tx, base_y),
+                            &fit,
+                            13.0 * u,
+                            Face::Bold,
+                            if selected { Rgba::hex(0xffffff) } else { c.text },
+                        );
+                    }
                 }
                 let x0 = pill.x.max(strip.x);
                 let x1 = (pill.x + pill.w).min(strip.x + strip.w);
@@ -2448,18 +2488,7 @@ impl SetupView {
             }
             sx += w + gap;
         }
-        let fade_w = 24.0 * u;
-        if self.touch_sys_scroll > 1.0 {
-            canvas.fade_h(Rect::new(strip.x, strip.y, fade_w, strip.h), c.background, true);
-        }
-        if self.touch_sys_scroll < self.touch_sys_max_scroll - 1.0 {
-            canvas.fade_h(
-                Rect::new(strip.x + strip.w - fade_w, strip.y, fade_w, strip.h),
-                c.background,
-                false,
-            );
-        }
-        canvas.unclip();
+        canvas.pop_clip();
 
         // 2. Enabled On/Off + Mode (Overlay vs Bezel) + Orientation (Portrait vs Landscape) toolbar.
         let mut y = strip.y + strip.h + 8.0 * u;
@@ -4460,11 +4489,11 @@ impl SetupView {
             self.draw_mobile_igdb_keyboard(canvas, text, theme, u, kb_area);
         }
 
-        // Split metadata rows into the top source toggles (before "DOWNLOAD ARTWORK & DESCRIPTIONS")
-        // and the scrape actions below so the IGDB form sits immediately beneath the provider toggle.
+        // Split metadata rows so "Scan Missing Metadata" (library + owned systems) and the
+        // provider/online toggles sit right at the top, above the optional IGDB/SteamGridDB cards.
         let split = rows
             .iter()
-            .position(|r| matches!(r.kind, Kind::Heading) && r.label.contains("DOWNLOAD"))
+            .position(|r| matches!(r.kind, Kind::Heading) && r.label.contains("ALL OTHER"))
             .unwrap_or(rows.len());
 
         let row_h = 56.0 * u;
@@ -4499,6 +4528,9 @@ impl SetupView {
         let mut y = body.y - (self.scrolled + self.scroll_over.offset);
 
         let row_sel = if setup.sidebar_focus { usize::MAX } else { setup.shown_chosen() };
+        let fits_y = |baseline: f32, sz: f32| {
+            baseline - sz * 0.82 >= body.y - 2.0 && baseline + sz * 0.28 <= body.y + body.h + 2.0
+        };
         let draw_row_slice = |this: &mut Self,
                               canvas: &mut Canvas<'_>,
                               text: &mut Text,
@@ -4508,7 +4540,7 @@ impl SetupView {
             for (idx, row) in rows[start..end].iter().enumerate() {
                 let row_idx = start + idx;
                 if matches!(row.kind, Kind::Heading) {
-                    if *y + head_h >= body.y && *y <= body.y + body.h {
+                    if fits_y(*y + 18.0 * u, 12.0 * u) {
                         text.draw(
                             canvas,
                             (body.x + 4.0 * u, *y + 18.0 * u),
@@ -4522,7 +4554,9 @@ impl SetupView {
                     continue;
                 }
                 let r = Rect::new(body.x, *y, body.w, row_h);
-                if r.y + r.h >= body.y && r.y <= body.y + body.h {
+                let y0 = r.y.max(body.y);
+                let y1 = (r.y + r.h).min(body.y + body.h);
+                if y1 - y0 >= 36.0 * u {
                     let focused = row_idx == row_sel;
                     canvas.rounded(r, 12.0 * u, if focused { c.raised } else { c.panel });
                     if focused {
@@ -4547,17 +4581,28 @@ impl SetupView {
                     let max_tw = (r.x + r.w - right_w - tx - 10.0 * u).max(60.0 * u);
                     let lbl = text.fit(&row.label, 14.5 * u, Face::Bold, max_tw);
                     if !row.detail.is_empty() {
-                        text.draw(canvas, (tx, r.y + 24.0 * u), &lbl, 14.5 * u, Face::Bold, c.text);
-                        let dfit = text.fit(&row.detail, 11.5 * u, Face::Regular, max_tw);
-                        text.draw(
-                            canvas,
-                            (tx, r.y + 43.0 * u),
-                            &dfit,
-                            11.5 * u,
-                            Face::Regular,
-                            c.dim,
-                        );
-                    } else {
+                        if fits_y(r.y + 24.0 * u, 14.5 * u) {
+                            text.draw(
+                                canvas,
+                                (tx, r.y + 24.0 * u),
+                                &lbl,
+                                14.5 * u,
+                                Face::Bold,
+                                c.text,
+                            );
+                        }
+                        if fits_y(r.y + 43.0 * u, 11.5 * u) {
+                            let dfit = text.fit(&row.detail, 11.5 * u, Face::Regular, max_tw);
+                            text.draw(
+                                canvas,
+                                (tx, r.y + 43.0 * u),
+                                &dfit,
+                                11.5 * u,
+                                Face::Regular,
+                                c.dim,
+                            );
+                        }
+                    } else if fits_y(r.y + r.h * 0.5 + 5.0 * u, 14.5 * u) {
                         text.draw(
                             canvas,
                             (tx, r.y + r.h * 0.5 + 5.0 * u),
@@ -4588,7 +4633,8 @@ impl SetupView {
                             }
                         }
                         _ => {
-                            if !row.value.is_empty() {
+                            if !row.value.is_empty() && fits_y(r.y + r.h * 0.5 + 4.5 * u, 13.0 * u)
+                            {
                                 let vf =
                                     text.fit(&row.value, 13.0 * u, Face::Bold, right_w - 14.0 * u);
                                 let vw = text.width(&vf, 13.0 * u, Face::Bold);
@@ -4604,47 +4650,93 @@ impl SetupView {
                             }
                         }
                     }
-                    let y0 = r.y.max(body.y);
-                    let y1 = (r.y + r.h).min(body.y + body.h);
-                    if y1 > y0 {
-                        this.hits
-                            .push((Rect::new(r.x, y0, r.w, y1 - y0), Hit::Row(row_idx, Part::Row)));
-                    }
+                    this.hits
+                        .push((Rect::new(r.x, y0, r.w, y1 - y0), Hit::Row(row_idx, Part::Row)));
                 }
                 *y += row_h + row_gap;
             }
         };
 
-        // 1. Metadata Source toggles (Active Provider, Allow Online Metadata).
+        // 1. Scan Missing Metadata (library + detected systems) & Metadata Source toggles.
         draw_row_slice(self, canvas, text, &mut y, 0, split);
 
-        // 2. IGDB Account (Twitch OAuth2 Credentials) form card.
+        // 2. REG-Vault daily lookup meter card.
+        let qcard = Rect::new(body.x, y, body.w, quota_h);
+        if qcard.y + qcard.h >= body.y && qcard.y <= body.y + body.h {
+            canvas.rounded(qcard, 14.0 * u, c.panel);
+            canvas.outline(qcard, 14.0 * u, 1.0 * u, c.high);
+            let used = setup.facts.regvault_today;
+            let limit = setup.facts.regvault_limit.max(1);
+            if fits_y(qcard.y + 28.0 * u, 14.0 * u) {
+                let hdr = format!("REG-Vault Daily Lookups: {used} / {limit}");
+                let hfit = text.fit(&hdr, 14.0 * u, Face::Bold, qcard.w - pad * 2.0);
+                text.draw(
+                    canvas,
+                    (qcard.x + pad, qcard.y + 28.0 * u),
+                    &hfit,
+                    14.0 * u,
+                    Face::Bold,
+                    c.text,
+                );
+            }
+            let track = Rect::new(qcard.x + pad, qcard.y + 42.0 * u, qcard.w - pad * 2.0, 10.0 * u);
+            canvas.rounded(track, 5.0 * u, c.raised);
+            let frac = (used as f32 / limit as f32).clamp(0.0, 1.0);
+            if frac > 0.0 {
+                canvas.rounded(
+                    Rect::new(track.x, track.y, (track.w * frac).max(10.0 * u), track.h),
+                    5.0 * u,
+                    c.accent,
+                );
+            }
+            if fits_y(qcard.y + 72.0 * u, 12.0 * u) {
+                let note = text.fit(
+                    "Free fallback provider (resets 00:00 UTC).",
+                    12.0 * u,
+                    Face::Regular,
+                    qcard.w - pad * 2.0,
+                );
+                text.draw(
+                    canvas,
+                    (qcard.x + pad, qcard.y + 72.0 * u),
+                    &note,
+                    12.0 * u,
+                    Face::Regular,
+                    c.dim,
+                );
+            }
+        }
+        y += quota_h + 12.0 * u;
+
+        // 3. IGDB Account (Twitch OAuth2 Credentials) form card.
         let icard = Rect::new(body.x, y, body.w, igdb_h);
         if icard.y + icard.h >= body.y && icard.y <= body.y + body.h {
             canvas.rounded(icard, 14.0 * u, c.panel);
             canvas.outline(icard, 14.0 * u, 1.0 * u, c.high);
-            text.draw(
-                canvas,
-                (icard.x + pad, icard.y + 26.0 * u),
-                ui::KEY,
-                17.0 * u,
-                Face::Icons,
-                c.accent,
-            );
-            let hdr = text.fit(
-                "IGDB Account (Twitch Credentials)",
-                15.0 * u,
-                Face::Bold,
-                icard.w - pad * 2.0 - 26.0 * u,
-            );
-            text.draw(
-                canvas,
-                (icard.x + pad + 24.0 * u, icard.y + 26.0 * u),
-                &hdr,
-                15.0 * u,
-                Face::Bold,
-                c.text,
-            );
+            if fits_y(icard.y + 26.0 * u, 15.0 * u) {
+                text.draw(
+                    canvas,
+                    (icard.x + pad, icard.y + 26.0 * u),
+                    ui::KEY,
+                    17.0 * u,
+                    Face::Icons,
+                    c.accent,
+                );
+                let hdr = text.fit(
+                    "IGDB Account (Twitch Credentials)",
+                    15.0 * u,
+                    Face::Bold,
+                    icard.w - pad * 2.0 - 26.0 * u,
+                );
+                text.draw(
+                    canvas,
+                    (icard.x + pad + 24.0 * u, icard.y + 26.0 * u),
+                    &hdr,
+                    15.0 * u,
+                    Face::Bold,
+                    c.text,
+                );
+            }
             let mut ty = icard.y + 46.0 * u;
             for line in text.wrap(
                 "Create a Confidential app at dev.twitch.tv/console/apps (Redirect: http://localhost) and paste Client ID & Secret.",
@@ -4653,7 +4745,9 @@ impl SetupView {
                 icard.w - pad * 2.0,
                 2,
             ) {
-                text.draw(canvas, (icard.x + pad, ty), &line, 12.0 * u, Face::Regular, c.dim);
+                if fits_y(ty, 12.0 * u) {
+                    text.draw(canvas, (icard.x + pad, ty), &line, 12.0 * u, Face::Regular, c.dim);
+                }
                 ty += 16.5 * u;
             }
 
@@ -4664,14 +4758,16 @@ impl SetupView {
             // Client ID
             let lbl1_y = icard.y + 92.0 * u;
             let f_id = setup.igdb_focus == Some(IgdbField::ClientId);
-            text.draw(
-                canvas,
-                (icard.x + pad, lbl1_y),
-                "Client ID",
-                12.5 * u,
-                Face::Bold,
-                if f_id { c.accent } else { c.dim },
-            );
+            if fits_y(lbl1_y, 12.5 * u) {
+                text.draw(
+                    canvas,
+                    (icard.x + pad, lbl1_y),
+                    "Client ID",
+                    12.5 * u,
+                    Face::Bold,
+                    if f_id { c.accent } else { c.dim },
+                );
+            }
             let box1_y = lbl1_y + 7.0 * u;
             let id_w = (icard.w - pad * 2.0 - paste_w - 8.0 * u).max(100.0 * u);
             let id_box = Rect::new(icard.x + pad, box1_y, id_w, field_h);
@@ -4714,14 +4810,16 @@ impl SetupView {
             // Client Secret
             let lbl2_y = box1_y + field_h + 22.0 * u;
             let f_sec = setup.igdb_focus == Some(IgdbField::ClientSecret);
-            text.draw(
-                canvas,
-                (icard.x + pad, lbl2_y),
-                "Client Secret",
-                12.5 * u,
-                Face::Bold,
-                if f_sec { c.accent } else { c.dim },
-            );
+            if fits_y(lbl2_y, 12.5 * u) {
+                text.draw(
+                    canvas,
+                    (icard.x + pad, lbl2_y),
+                    "Client Secret",
+                    12.5 * u,
+                    Face::Bold,
+                    if f_sec { c.accent } else { c.dim },
+                );
+            }
             let box2_y = lbl2_y + 7.0 * u;
             let sec_w = (icard.w - pad * 2.0 - paste_w - eye_w - 16.0 * u).max(80.0 * u);
             let sec_box = Rect::new(icard.x + pad, box2_y, sec_w, field_h);
@@ -4776,30 +4874,35 @@ impl SetupView {
             let test_r = Rect::new(icard.x + pad, test_y, icard.w - pad * 2.0, 44.0 * u);
             canvas.rounded(test_r, 11.0 * u, c.accent);
             let tlabel = if setup.igdb_testing { "Testing..." } else { "Test & Save Connection" };
-            text.draw_centred(
-                canvas,
-                (test_r.x + test_r.w * 0.5, test_r.y + test_r.h * 0.5 + 5.5 * u),
-                tlabel,
-                14.5 * u,
-                Face::Bold,
-                c.on_accent,
-            );
+            if fits_y(test_r.y + test_r.h * 0.5 + 5.5 * u, 14.5 * u) {
+                text.draw_centred(
+                    canvas,
+                    (test_r.x + test_r.w * 0.5, test_r.y + test_r.h * 0.5 + 5.5 * u),
+                    tlabel,
+                    14.5 * u,
+                    Face::Bold,
+                    c.on_accent,
+                );
+            }
             push_clipped(&mut self.hits, test_r, Hit::IgdbTest);
 
             if let Some((ok, msg)) = &setup.igdb_status {
                 let sy = test_y + 44.0 * u + 20.0 * u;
-                let st_col = if *ok { Rgba::hex(0x34c759) } else { c.danger };
-                let icon = if *ok { ui::CHECK_CIRCLE } else { ui::WARNING };
-                text.draw(canvas, (icard.x + pad, sy), icon, 15.0 * u, Face::Icons, st_col);
-                let sfit = text.fit(msg, 12.5 * u, Face::Regular, icard.w - pad * 2.0 - 22.0 * u);
-                text.draw(
-                    canvas,
-                    (icard.x + pad + 20.0 * u, sy),
-                    &sfit,
-                    12.5 * u,
-                    Face::Regular,
-                    st_col,
-                );
+                if fits_y(sy, 12.5 * u) {
+                    let st_col = if *ok { Rgba::hex(0x34c759) } else { c.danger };
+                    let icon = if *ok { ui::CHECK_CIRCLE } else { ui::WARNING };
+                    text.draw(canvas, (icard.x + pad, sy), icon, 15.0 * u, Face::Icons, st_col);
+                    let sfit =
+                        text.fit(msg, 12.5 * u, Face::Regular, icard.w - pad * 2.0 - 22.0 * u);
+                    text.draw(
+                        canvas,
+                        (icard.x + pad + 20.0 * u, sy),
+                        &sfit,
+                        12.5 * u,
+                        Face::Regular,
+                        st_col,
+                    );
+                }
             }
         }
         y += igdb_h + 12.0 * u;
@@ -4816,42 +4919,46 @@ impl SetupView {
                     hits.push((Rect::new(r.x, y0, r.w, y1 - y0), h));
                 }
             };
-            text.draw(
-                canvas,
-                (scard.x + pad, scard.y + 26.0 * u),
-                ui::IMAGE,
-                17.0 * u,
-                Face::Icons,
-                c.accent,
-            );
-            let shdr = text.fit(
-                "SteamGridDB API v2 (Heroes & Logos)",
-                15.0 * u,
-                Face::Bold,
-                scard.w - pad * 2.0 - 26.0 * u,
-            );
-            text.draw(
-                canvas,
-                (scard.x + pad + 24.0 * u, scard.y + 26.0 * u),
-                &shdr,
-                15.0 * u,
-                Face::Bold,
-                c.text,
-            );
-            let stip = text.fit(
-                "Personal API key from steamgriddb.com/profile/preferences/api",
-                11.5 * u,
-                Face::Regular,
-                scard.w - pad * 2.0,
-            );
-            text.draw(
-                canvas,
-                (scard.x + pad, scard.y + 46.0 * u),
-                &stip,
-                11.5 * u,
-                Face::Regular,
-                c.dim,
-            );
+            if fits_y(scard.y + 26.0 * u, 15.0 * u) {
+                text.draw(
+                    canvas,
+                    (scard.x + pad, scard.y + 26.0 * u),
+                    ui::IMAGE,
+                    17.0 * u,
+                    Face::Icons,
+                    c.accent,
+                );
+                let shdr = text.fit(
+                    "SteamGridDB API v2 (Heroes & Logos)",
+                    15.0 * u,
+                    Face::Bold,
+                    scard.w - pad * 2.0 - 26.0 * u,
+                );
+                text.draw(
+                    canvas,
+                    (scard.x + pad + 24.0 * u, scard.y + 26.0 * u),
+                    &shdr,
+                    15.0 * u,
+                    Face::Bold,
+                    c.text,
+                );
+            }
+            if fits_y(scard.y + 46.0 * u, 11.5 * u) {
+                let stip = text.fit(
+                    "Personal API key from steamgriddb.com/profile/preferences/api",
+                    11.5 * u,
+                    Face::Regular,
+                    scard.w - pad * 2.0,
+                );
+                text.draw(
+                    canvas,
+                    (scard.x + pad, scard.y + 46.0 * u),
+                    &stip,
+                    11.5 * u,
+                    Face::Regular,
+                    c.dim,
+                );
+            }
 
             let field_h = 40.0 * u;
             let paste_w = 68.0 * u;
@@ -4928,14 +5035,16 @@ impl SetupView {
                 canvas.rounded(pr, 10.0 * u, if on { c.accent.alpha(42) } else { c.raised });
                 canvas.outline(pr, 10.0 * u, 1.0 * u, if on { c.accent } else { c.high });
                 let fit = text.fit(lbl, 12.5 * u, Face::Bold, (pr.w - 10.0 * u).max(20.0));
-                text.draw_centred(
-                    canvas,
-                    (pr.x + pr.w * 0.5, pr.y + pr.h * 0.5 + 4.5 * u),
-                    &fit,
-                    12.5 * u,
-                    Face::Bold,
-                    if on { c.text } else { c.dim },
-                );
+                if fits_y(pr.y + pr.h * 0.5 + 4.5 * u, 12.5 * u) {
+                    text.draw_centred(
+                        canvas,
+                        (pr.x + pr.w * 0.5, pr.y + pr.h * 0.5 + 4.5 * u),
+                        &fit,
+                        12.5 * u,
+                        Face::Bold,
+                        if on { c.text } else { c.dim },
+                    );
+                }
                 push_clipped(&mut self.hits, pr, Hit::SgdbToggle(idx));
             }
 
@@ -4944,70 +5053,30 @@ impl SetupView {
             let test_r = Rect::new(scard.x + pad, test_y, scard.w - pad * 2.0, 42.0 * u);
             canvas.rounded(test_r, 11.0 * u, c.accent);
             let slabel = if setup.sgdb_testing { "Verifying..." } else { "Verify & Save Key" };
-            text.draw_centred(
-                canvas,
-                (test_r.x + test_r.w * 0.5, test_r.y + test_r.h * 0.5 + 5.0 * u),
-                slabel,
-                14.0 * u,
-                Face::Bold,
-                c.on_accent,
-            );
+            if fits_y(test_r.y + test_r.h * 0.5 + 5.0 * u, 14.0 * u) {
+                text.draw_centred(
+                    canvas,
+                    (test_r.x + test_r.w * 0.5, test_r.y + test_r.h * 0.5 + 5.0 * u),
+                    slabel,
+                    14.0 * u,
+                    Face::Bold,
+                    c.on_accent,
+                );
+            }
             push_clipped(&mut self.hits, test_r, Hit::SgdbTest);
 
             if let Some((ok, msg)) = &setup.sgdb_status {
                 let sy = test_y + 42.0 * u + 18.0 * u;
-                let st_col = if *ok { Rgba::hex(0x34c759) } else { c.danger };
-                let sfit = text.fit(msg, 12.0 * u, Face::Regular, scard.w - pad * 2.0);
-                text.draw(canvas, (scard.x + pad, sy), &sfit, 12.0 * u, Face::Regular, st_col);
+                if fits_y(sy, 12.0 * u) {
+                    let st_col = if *ok { Rgba::hex(0x34c759) } else { c.danger };
+                    let sfit = text.fit(msg, 12.0 * u, Face::Regular, scard.w - pad * 2.0);
+                    text.draw(canvas, (scard.x + pad, sy), &sfit, 12.0 * u, Face::Regular, st_col);
+                }
             }
         }
         y += sgdb_h + 12.0 * u;
 
-        // 3. REG-Vault daily lookup meter card.
-        let qcard = Rect::new(body.x, y, body.w, quota_h);
-        if qcard.y + qcard.h >= body.y && qcard.y <= body.y + body.h {
-            canvas.rounded(qcard, 14.0 * u, c.panel);
-            canvas.outline(qcard, 14.0 * u, 1.0 * u, c.high);
-            let used = setup.facts.regvault_today;
-            let limit = setup.facts.regvault_limit.max(1);
-            let hdr = format!("REG-Vault Daily Lookups: {used} / {limit}");
-            let hfit = text.fit(&hdr, 14.0 * u, Face::Bold, qcard.w - pad * 2.0);
-            text.draw(
-                canvas,
-                (qcard.x + pad, qcard.y + 28.0 * u),
-                &hfit,
-                14.0 * u,
-                Face::Bold,
-                c.text,
-            );
-            let track = Rect::new(qcard.x + pad, qcard.y + 42.0 * u, qcard.w - pad * 2.0, 10.0 * u);
-            canvas.rounded(track, 5.0 * u, c.raised);
-            let frac = (used as f32 / limit as f32).clamp(0.0, 1.0);
-            if frac > 0.0 {
-                canvas.rounded(
-                    Rect::new(track.x, track.y, (track.w * frac).max(10.0 * u), track.h),
-                    5.0 * u,
-                    c.accent,
-                );
-            }
-            let note = text.fit(
-                "Free fallback provider (resets 00:00 UTC).",
-                12.0 * u,
-                Face::Regular,
-                qcard.w - pad * 2.0,
-            );
-            text.draw(
-                canvas,
-                (qcard.x + pad, qcard.y + 72.0 * u),
-                &note,
-                12.0 * u,
-                Face::Regular,
-                c.dim,
-            );
-        }
-        y += quota_h + 12.0 * u;
-
-        // 4. Download Artwork & Descriptions scrape rows.
+        // 4. Remaining per-system scrape rows.
         draw_row_slice(self, canvas, text, &mut y, split, rows.len());
         canvas.unclip();
     }
@@ -5331,6 +5400,7 @@ impl SetupView {
         active: Category,
         sidebar_focus: bool,
         restore_focus: bool,
+        mobile_bundled: bool,
     ) {
         let c = &theme.colours;
         let is_deck = theme.style == UiStyle::Deck;
@@ -5366,7 +5436,8 @@ impl SetupView {
         }
         let pad = 10.0 * u;
         let row_h = if is_deck { 48.0 * u } else { 44.0 * u };
-        for (i, &cat) in Category::ALL.iter().enumerate() {
+        let cats = Category::visible(mobile_bundled);
+        for (i, &cat) in cats.iter().enumerate() {
             let r = Rect::new(
                 area.x + pad,
                 area.y + pad + i as f32 * (row_h + 5.0 * u),
@@ -5465,7 +5536,7 @@ impl SetupView {
 
         // Single main-menu "Restore All Defaults" button at the bottom of the sidebar (with full-reset nag).
         let rst_h = 36.0 * u;
-        let last_cat_y = area.y + pad + Category::ALL.len() as f32 * (row_h + 4.0 * u);
+        let last_cat_y = area.y + pad + cats.len() as f32 * (row_h + 4.0 * u);
         if area.y + area.h - pad - rst_h > last_cat_y + 8.0 * u {
             let rr =
                 Rect::new(area.x + pad, area.y + area.h - pad - rst_h, area.w - pad * 2.0, rst_h);
@@ -5507,8 +5578,49 @@ impl SetupView {
         let c = &theme.colours;
         let mut y = area.y;
 
+        // 0. Prominent Quick Scan bar so players can scan missing metadata in one click.
+        let scan_h = 46.0 * u;
+        let scbar = Rect::new(area.x, y, area.w, scan_h);
+        canvas.rounded(scbar, 12.0 * u, c.panel);
+        canvas.outline(scbar, 12.0 * u, 1.0 * u, c.accent.alpha(140));
+        let btn_lbl = "Scan Missing Title Metadata";
+        let btn_w = (text.width(btn_lbl, 13.0 * u, Face::Bold) + 40.0 * u).min(scbar.w * 0.55);
+        let btn_r =
+            Rect::new(scbar.x + scbar.w - btn_w - 8.0 * u, scbar.y + 7.0 * u, btn_w, 32.0 * u);
+        canvas.rounded(btn_r, 8.0 * u, c.accent);
+        text.draw(
+            canvas,
+            (btn_r.x + 12.0 * u, btn_r.y + 21.5 * u),
+            ui::CLOUD_DOWN,
+            14.5 * u,
+            Face::Icons,
+            c.on_accent,
+        );
+        let bfit = text.fit(btn_lbl, 13.0 * u, Face::Bold, (btn_r.w - 34.0 * u).max(40.0 * u));
+        text.draw(
+            canvas,
+            (btn_r.x + 30.0 * u, btn_r.y + 21.0 * u),
+            &bfit,
+            13.0 * u,
+            Face::Bold,
+            c.on_accent,
+        );
+        self.hits.push((btn_r, Hit::ScanMissingMetadata(None)));
+        let summary_w = (btn_r.x - scbar.x - 24.0 * u).max(60.0 * u);
+        let summary = format!("Download missing box art & info via {}", settings.provider.label());
+        let sfit = text.fit(&summary, 13.0 * u, Face::Regular, summary_w);
+        text.draw(
+            canvas,
+            (scbar.x + 14.0 * u, scbar.y + scbar.h * 0.5 + 4.5 * u),
+            &sfit,
+            13.0 * u,
+            Face::Regular,
+            c.text,
+        );
+        y += scan_h + 10.0 * u;
+
         // 1. REG-Vault 1,000 calls/day meter card
-        let qh = 66.0 * u;
+        let qh = 58.0 * u;
         let qcard = Rect::new(area.x, y, area.w, qh);
         canvas.rounded(qcard, 12.0 * u, c.panel);
         canvas.outline(qcard, 12.0 * u, 1.0 * u, c.high);
@@ -6818,9 +6930,9 @@ fn f01_section(cat: Category) -> (&'static str, &'static str) {
     }
 }
 
-/// Two-digit module index (`01`..`08`) of a category in sidebar order.
-fn f01_index(cat: Category) -> usize {
-    Category::ALL.iter().position(|&c| c == cat).unwrap_or(0) + 1
+/// Two-digit module index (`01`..`08`, or `01`..`07` on mobile) of a category in sidebar order.
+fn f01_index(cat: Category, mobile_bundled: bool) -> usize {
+    Category::visible(mobile_bundled).iter().position(|&c| c == cat).unwrap_or(0) + 1
 }
 
 /// Text of the keyboard-style chip shown for a PromptFont glyph in the FORGE-01 footer.
@@ -7126,8 +7238,13 @@ impl SetupView {
                 if canvas.is_gpu() { (1.0 - self.anim.panel_fade.eased()) * 8.0 * u } else { 0.0 };
             let mut y = body.y + 16.0 * u + anim_settle;
             let (head, desc) = f01_section(setup.category);
-            let h2 = format!("{:02} // {}", f01_index(setup.category), head);
-            let tag = format!("MODULE {:02}/08", f01_index(setup.category));
+            let h2 = format!("{:02} // {}", f01_index(setup.category, setup.facts.android), head);
+            let total_cats = Category::visible(setup.facts.android).len();
+            let tag = format!(
+                "MODULE {:02}/{:02}",
+                f01_index(setup.category, setup.facts.android),
+                total_cats
+            );
             let tag_w = text.width(&tag, 10.0 * u, Face::MonoBold);
             let h2_fit = text.fit(&h2, 19.0 * u, Face::Bold, (w - tag_w - 16.0 * u).max(80.0 * u));
             text.draw(canvas, (x0, y + 20.0 * u), &h2_fit, 19.0 * u, Face::Bold, f.ink);
@@ -7296,8 +7413,9 @@ impl SetupView {
         let rst_h = 34.0 * u;
         let top = head_y + 32.0 * u;
         let avail = nav.y + nav.h - pad - rst_h - 10.0 * u - top;
-        let row_h = ((avail / Category::ALL.len() as f32) - 4.0 * u).clamp(30.0 * u, 40.0 * u);
-        for (i, &cat) in Category::ALL.iter().enumerate() {
+        let cats = Category::visible(setup.facts.android);
+        let row_h = ((avail / cats.len() as f32) - 4.0 * u).clamp(30.0 * u, 40.0 * u);
+        for (i, &cat) in cats.iter().enumerate() {
             let r = Rect::new(inner_x, top + i as f32 * (row_h + 4.0 * u), inner_w, row_h);
             let is_active = cat == setup.category && !restore_focus;
             if is_active {
@@ -7329,7 +7447,7 @@ impl SetupView {
             self.hits.push((r, Hit::Category(cat)));
         }
 
-        let last_bottom = top + Category::ALL.len() as f32 * (row_h + 4.0 * u);
+        let last_bottom = top + cats.len() as f32 * (row_h + 4.0 * u);
         let rr = Rect::new(inner_x, nav.y + nav.h - pad - rst_h, inner_w, rst_h);
         if rr.y > last_bottom + 4.0 * u {
             let rst_foc = setup.sidebar_focus && restore_focus;
@@ -7458,7 +7576,7 @@ impl SetupView {
         self.max_scroll = (whole - area.h).max(0.0);
         self.scrolled = self.scrolled.clamp(0.0, self.max_scroll);
         let off = area.y - (self.scrolled + self.scroll_over.offset);
-        canvas.clip(area);
+        canvas.push_clip(area);
         for &(p0, p1, head) in &panels {
             let pr = Rect::new(area.x, off + p0, area.w, p1 - p0);
             if pr.y + pr.h < area.y || pr.y > area.y + area.h {
@@ -7467,37 +7585,43 @@ impl SetupView {
             canvas.rounded(pr, 3.0 * u, f.surface);
             canvas.outline(pr, 3.0 * u, 1.0, f.border);
             if let Some(hi) = head {
-                let title = rows[hi].label.to_uppercase();
-                let fit = text.fit(&title, 10.5 * u, Face::MonoBold, pr.w - 28.0 * u);
-                text.draw(
-                    canvas,
-                    (pr.x + 14.0 * u, pr.y + 22.0 * u),
-                    &fit,
-                    10.5 * u,
-                    Face::MonoBold,
-                    f.accent2,
-                );
-                // Row count on the right of the panel title.
-                let n = rows[hi + 1..].iter().take_while(|r| r.kind != Kind::Heading).count();
-                let cnt = format!("{n:02}");
-                let cw = text.width(&cnt, 10.0 * u, Face::Mono);
-                text.draw(
-                    canvas,
-                    (pr.x + pr.w - 14.0 * u - cw, pr.y + 22.0 * u),
-                    &cnt,
-                    10.0 * u,
-                    Face::Mono,
-                    f.muted,
-                );
+                let hy = pr.y + 22.0 * u;
+                if hy - 10.5 * u >= area.y - 2.0 && hy + 4.0 * u <= area.y + area.h + 2.0 {
+                    let title = rows[hi].label.to_uppercase();
+                    let fit = text.fit(&title, 10.5 * u, Face::MonoBold, pr.w - 28.0 * u);
+                    text.draw(
+                        canvas,
+                        (pr.x + 14.0 * u, hy),
+                        &fit,
+                        10.5 * u,
+                        Face::MonoBold,
+                        f.accent2,
+                    );
+                    // Row count on the right of the panel title.
+                    let n = rows[hi + 1..].iter().take_while(|r| r.kind != Kind::Heading).count();
+                    let cnt = format!("{n:02}");
+                    let cw = text.width(&cnt, 10.0 * u, Face::Mono);
+                    text.draw(
+                        canvas,
+                        (pr.x + pr.w - 14.0 * u - cw, hy),
+                        &cnt,
+                        10.0 * u,
+                        Face::Mono,
+                        f.muted,
+                    );
+                }
             }
         }
+        let touch_min = if self.is_mobile_mode() { 36.0 * u } else { 1.0 };
         for (at, row) in rows.iter().enumerate() {
             if row.kind == Kind::Heading {
                 continue;
             }
             let y = off + starts[at];
             let row_h = row_h_of(row);
-            if y + row_h < area.y || y > area.y + area.h {
+            let hit_y0 = y.max(area.y);
+            let hit_y1 = (y + row_h).min(area.y + area.h);
+            if hit_y1 - hit_y0 < (row_h * 0.78).max(touch_min) {
                 continue;
             }
             let rect = Rect::new(area.x + 1.0, y, area.w - 2.0, row_h);
@@ -7517,14 +7641,6 @@ impl SetupView {
                 canvas.outline(sr, 3.0 * u, (2.0 * u).max(1.5), f.accent);
                 canvas.fill(Rect::new(sr.x, sr.y, 3.0 * u, sr.h), f.accent);
             }
-            let hit_y0 = rect.y.max(area.y);
-            let hit_y1 = (rect.y + rect.h).min(area.y + area.h);
-            if hit_y1 > hit_y0 {
-                self.hits.push((
-                    Rect::new(rect.x, hit_y0, rect.w, hit_y1 - hit_y0),
-                    Hit::Row(at, Part::Row),
-                ));
-            }
             let by = rect.y + rect.h * 0.5 + 5.0 * u;
             let mut lx = rect.x + 16.0 * u;
             if let Some(ic) = row.icon {
@@ -7539,6 +7655,7 @@ impl SetupView {
                 lx += 28.0 * u;
             }
             let mut rx = rect.x + rect.w - 16.0 * u;
+            let mut row_hit_right = rect.x + rect.w;
             match row.kind {
                 Kind::Switch(on) => {
                     let sw = Rect::new(
@@ -7597,6 +7714,7 @@ impl SetupView {
                         f.danger,
                     );
                     self.hits.push((rr, Hit::Row(at, Part::Remove)));
+                    row_hit_right = (rr.x - 4.0 * u).max(rect.x + 24.0 * u);
                     rx = rr.x - 12.0 * u;
                 }
                 Kind::Region(rank, held) => {
@@ -7618,6 +7736,7 @@ impl SetupView {
                     }
                     self.hits.push((up, Hit::Row(at, Part::Up)));
                     self.hits.push((dn, Hit::Row(at, Part::Down)));
+                    row_hit_right = (up.x - 4.0 * u).max(rect.x + 24.0 * u);
                     rx = up.x - 12.0 * u;
                     let badge = if held { format!("#{rank} MOVING") } else { format!("#{rank}") };
                     let bw2 = text.width(&badge, 11.0 * u, Face::MonoBold);
@@ -7632,6 +7751,17 @@ impl SetupView {
                     rx -= bw2 + 12.0 * u;
                 }
                 _ => {}
+            }
+            if hit_y1 > hit_y0 {
+                self.hits.push((
+                    Rect::new(
+                        rect.x,
+                        hit_y0,
+                        (row_hit_right - rect.x).max(24.0 * u),
+                        hit_y1 - hit_y0,
+                    ),
+                    Hit::Row(at, Part::Row),
+                ));
             }
             if stack && !row.value.is_empty() {
                 let top = rect.y + 25.0 * u;
@@ -7651,7 +7781,7 @@ impl SetupView {
             let lbl = text.fit(&row.label, 14.0 * u, Face::Bold, (rx - lx).max(60.0 * u));
             text.draw(canvas, (lx, by), &lbl, 14.0 * u, Face::Bold, f.ink);
         }
-        canvas.unclip();
+        canvas.pop_clip();
     }
 }
 
@@ -7727,7 +7857,12 @@ impl SetupView {
             f.ink,
         );
         let tele = if main_page {
-            format!("MODULE {:02}/08 \u{b7} AUTO-PERSISTED", f01_index(setup.category))
+            let total_cats = Category::visible(setup.facts.android).len();
+            format!(
+                "MODULE {:02}/{:02} \u{b7} AUTO-PERSISTED",
+                f01_index(setup.category, setup.facts.android),
+                total_cats
+            )
         } else {
             "SUBSYSTEM DETAIL \u{b7} AUTO-PERSISTED".into()
         };
@@ -7755,6 +7890,7 @@ impl SetupView {
         active: Category,
         sidebar_focus: bool,
         in_header: bool,
+        mobile_bundled: bool,
     ) {
         let f = F01::of(theme);
         if !in_header {
@@ -7765,7 +7901,7 @@ impl SetupView {
         let gap = 6.0 * u;
         let chip_h = 44.0 * u;
         let chip_y = strip.y + (strip.h - chip_h) * 0.5;
-        let cats = Category::ALL;
+        let cats = Category::visible(mobile_bundled);
         let widths: Vec<f32> = cats
             .iter()
             .map(|cat| {
@@ -7800,12 +7936,17 @@ impl SetupView {
             }
         }
         self.cat_scroll = self.cat_scroll.clamp(0.0, self.cat_max_scroll);
-        let clip = Rect::new(strip.x + pad, strip.y, view_w, strip.h);
-        canvas.clip(clip);
-        let mut x = clip.x - (self.cat_scroll + self.cat_over.offset);
+        let clip = if in_header {
+            Rect::new(strip.x + pad, strip.y, view_w, strip.h)
+        } else {
+            Rect::new(0.0, strip.y, canvas.size().0, strip.h)
+        };
+        canvas.push_clip(clip);
+        let clip_right = clip.x + clip.w;
+        let mut x = strip.x + pad - (self.cat_scroll + self.cat_over.offset);
         for (i, (&cat, &w)) in cats.iter().zip(&widths).enumerate() {
             let key = Rect::new(x, chip_y, w, chip_h);
-            if key.x + key.w >= clip.x && key.x <= clip.x + clip.w {
+            if key.x + key.w >= clip.x && key.x <= clip_right {
                 let is_active = cat == active;
                 canvas.rounded(key, 3.0 * u, if is_active { f.surface2 } else { f.bg });
                 canvas.outline(key, 3.0 * u, 1.0, if is_active { f.border_hi } else { f.border });
@@ -7817,24 +7958,33 @@ impl SetupView {
                 }
                 let by = key.y + key.h * 0.5 + 4.5 * u;
                 let idx = format!("{:02}", i + 1);
-                let iw = text.draw(
-                    canvas,
-                    (key.x + 12.0 * u, by - 0.5 * u),
-                    &idx,
-                    10.0 * u,
-                    Face::Mono,
-                    if is_active { f.accent } else { f.muted },
-                );
-                text.draw(
-                    canvas,
-                    (key.x + 12.0 * u + iw + 8.0 * u, by),
-                    cat.label(),
-                    12.5 * u,
-                    Face::Bold,
-                    if is_active { f.ink } else { f.dim },
-                );
-                let x0 = key.x.max(clip.x);
-                let x1 = (key.x + key.w).min(clip.x + clip.w);
+                let idx_x = key.x + 12.0 * u;
+                let iw = text.width(&idx, 10.0 * u, Face::Mono);
+                if idx_x >= clip.x - 1.0 && idx_x + iw <= clip_right + 1.0 {
+                    text.draw(
+                        canvas,
+                        (idx_x, by - 0.5 * u),
+                        &idx,
+                        10.0 * u,
+                        Face::Mono,
+                        if is_active { f.accent } else { f.muted },
+                    );
+                }
+                let lbl_x = idx_x + iw + 8.0 * u;
+                let lbl_room = (clip_right - lbl_x - 4.0 * u).min(key.x + key.w - lbl_x - 4.0 * u);
+                if lbl_x >= clip.x - 1.0 && lbl_room >= 12.0 * u {
+                    let lfit = text.fit(cat.label(), 12.5 * u, Face::Bold, lbl_room);
+                    text.draw(
+                        canvas,
+                        (lbl_x, by),
+                        &lfit,
+                        12.5 * u,
+                        Face::Bold,
+                        if is_active { f.ink } else { f.dim },
+                    );
+                }
+                let x0 = key.x.max(strip.x);
+                let x1 = (key.x + key.w).min(strip.x + strip.w);
                 // Keys scrolled almost out of the rail stay visible but untappable slivers.
                 if x1 - x0 >= 36.0 * u {
                     self.hits.push((Rect::new(x0, strip.y, x1 - x0, strip.h), Hit::Category(cat)));
@@ -7853,10 +8003,11 @@ impl SetupView {
                 false,
             );
         }
-        canvas.unclip();
+        canvas.pop_clip();
     }
 
     /// FORGE-01 compact mobile section head (`01 // LIBRARY & ROM FOLDERS`); returns its height.
+    #[allow(clippy::too_many_arguments)]
     fn draw_f01_mobile_head(
         &mut self,
         canvas: &mut Canvas<'_>,
@@ -7865,10 +8016,11 @@ impl SetupView {
         u: f32,
         (x, y, w): (f32, f32, f32),
         cat: Category,
+        mobile_bundled: bool,
     ) -> f32 {
         let f = F01::of(theme);
         let (head, _) = f01_section(cat);
-        let h2 = format!("{:02} // {}", f01_index(cat), head);
+        let h2 = format!("{:02} // {}", f01_index(cat, mobile_bundled), head);
         let fit = text.fit(&h2, 14.0 * u, Face::Bold, w);
         text.draw(canvas, (x, y + 17.0 * u), &fit, 14.0 * u, Face::Bold, f.ink);
         canvas.fill(Rect::new(x, y + 26.0 * u, w, (2.0 * u).max(2.0)), f.border);

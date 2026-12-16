@@ -554,6 +554,7 @@ impl View for Front {
             let flow = self.home.press(button);
             return self.after_home(flow);
         };
+        self.view.stop_flings();
         let was_sidebar = setup.sidebar_focus;
         let prev_cat = setup.category;
         let effect = setup.press(button, &mut self.settings);
@@ -576,6 +577,7 @@ impl View for Front {
             let flow = self.home.point(at, how);
             return self.after_home(flow);
         };
+        self.view.stop_flings();
         let Some(hit) = self.view.hit((at.0 as f32, at.1 as f32)) else { return Flow::Stay };
         let settings = &mut self.settings;
         let effect = match hit {
@@ -618,6 +620,7 @@ impl View for Front {
                 Effect::None
             }
             Hit::IgdbTest => setup.trigger_igdb_test(),
+            Hit::ScanMissingMetadata(sys) => Effect::ScrapeSystem(sys),
             Hit::SgdbReveal => {
                 setup.sgdb_show_key = !setup.sgdb_show_key;
                 Effect::None
@@ -902,13 +905,21 @@ impl View for Front {
     fn scroll_end(&mut self) {
         if self.setup.is_none() {
             self.home.scroll_end();
-        } else if self.view.scroll_end() {
+        } else if self.view.scroll_end(self.home.gpu_accelerated) {
             self.changed = true;
         }
     }
 
     fn drag(&mut self, phase: DragPhase, at: (f64, f64)) -> bool {
-        let Some(setup) = &mut self.setup else { return false };
+        let Some(setup) = &mut self.setup else {
+            if phase == DragPhase::Start {
+                self.home.touch_down();
+            }
+            return false;
+        };
+        if phase == DragPhase::Start {
+            self.view.touch_down();
+        }
         if self.view.handle_touch_drag(phase, at, setup) {
             self.changed = true;
             return true;

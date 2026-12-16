@@ -47,7 +47,7 @@ pub enum Category {
 }
 
 impl Category {
-    /// All categories in sidebar order.
+    /// All categories in sidebar order on desktop.
     pub const ALL: [Self; 8] = [
         Self::Library,
         Self::Cores,
@@ -58,6 +58,24 @@ impl Category {
         Self::Appearance,
         Self::About,
     ];
+
+    /// Categories shown on mobile platforms (Android and iOS), where cores are bundled in the app
+    /// package and cannot be downloaded or switched separately.
+    pub const MOBILE_ALL: [Self; 7] = [
+        Self::Library,
+        Self::CoreSettings,
+        Self::Saves,
+        Self::Metadata,
+        Self::Controllers,
+        Self::Appearance,
+        Self::About,
+    ];
+
+    /// Visible categories for the current platform (`mobile_bundled = true` on Android/iOS).
+    #[must_use]
+    pub const fn visible(mobile_bundled: bool) -> &'static [Self] {
+        if mobile_bundled { &Self::MOBILE_ALL } else { &Self::ALL }
+    }
 
     /// Sidebar label.
     pub fn label(self) -> &'static str {
@@ -87,10 +105,19 @@ impl Category {
         }
     }
 
+    /// Cycles categories within `list` with L1/R1 or Up/Down.
+    #[must_use]
+    pub fn step_in(self, list: &[Self], by: isize) -> Self {
+        if list.is_empty() {
+            return self;
+        }
+        let at = list.iter().position(|&c| c == self).unwrap_or(0) as isize;
+        list[(at + by).rem_euclid(list.len() as isize) as usize]
+    }
+
     /// Cycles categories with L1/R1.
     pub fn step(self, by: isize) -> Self {
-        let at = Self::ALL.iter().position(|&c| c == self).unwrap_or(0) as isize;
-        Self::ALL[(at + by).rem_euclid(Self::ALL.len() as isize) as usize]
+        self.step_in(&Self::ALL, by)
     }
 }
 
@@ -1005,6 +1032,8 @@ impl Setup {
 
     /// Switches sidebar category cleanly.
     pub fn set_category(&mut self, cat: Category, settings: &Settings) {
+        let cat =
+            if self.facts.android && cat == Category::Cores { Category::Library } else { cat };
         self.page = Page::Main;
         self.category = cat;
         self.sidebar_restore_focus = false;
@@ -2203,6 +2232,12 @@ impl Setup {
                 .icon(ui::REFRESH)
                 .detail("Check your game folders for added or removed files"),
         );
+        rows.push(
+            Row::new("Scan Missing Title Metadata", Kind::Action, Act::ScrapeSystem(None))
+                .icon(ui::CLOUD_DOWN)
+                .value(settings.provider.label())
+                .detail("Download missing box art and descriptions across your library"),
+        );
         rows.push(Row::heading("VERSION SELECTION"));
         let regions: Vec<String> =
             settings.regions.iter().take(4).map(|r| region_name(r)).collect();
@@ -2242,7 +2277,29 @@ impl Setup {
 
     fn metadata_rows(&self, settings: &Settings) -> Vec<Row> {
         let mut rows = vec![
-            Row::heading("METADATA SOURCE"),
+            Row::heading("SCAN MISSING METADATA"),
+            Row::new("Scan Missing Title Metadata", Kind::Action, Act::ScrapeSystem(None))
+                .icon(ui::CLOUD_DOWN)
+                .value(settings.provider.label())
+                .detail("Download missing box art and descriptions across your entire library"),
+        ];
+        for &at in &self.facts.owned_systems {
+            if let Some(system) = SYSTEMS.get(at) {
+                let count = self.facts.system_counts.get(at).copied().unwrap_or(0);
+                rows.push(
+                    Row::new(
+                        format!("Scan Missing {} Metadata", system.label),
+                        Kind::Action,
+                        Act::ScrapeSystem(Some(at)),
+                    )
+                    .icon(ui::SPARKLE)
+                    .value(count_text(count))
+                    .detail(format!("Download missing artwork and info for {}", system.name)),
+                );
+            }
+        }
+        rows.push(Row::heading("METADATA SOURCE"));
+        rows.push(
             Row::new("Active Provider", Kind::Choice, Act::Provider)
                 .icon(ui::DATABASE)
                 .value(settings.provider.label())
@@ -2254,25 +2311,30 @@ impl Setup {
                         "Uses your own Twitch Developer credentials for game artwork and info"
                     }
                 }),
+        );
+        rows.push(
             Row::new("Allow Online Metadata", Kind::Switch(settings.online), Act::Online)
                 .icon(ui::CLOUD_DOWN)
                 .detail("Turn off to disable connecting to online artwork servers"),
-            Row::heading("DOWNLOAD ARTWORK & DESCRIPTIONS"),
-            Row::new("Scrape All Missing Metadata", Kind::Action, Act::ScrapeSystem(None))
-                .icon(ui::CLOUD_DOWN)
-                .value(settings.provider.label())
-                .detail("Download missing box art and descriptions across your library"),
-        ];
-        for (at, system) in SYSTEMS.iter().enumerate() {
-            rows.push(
-                Row::new(
-                    format!("Scrape {} (Missing Only)", system.label),
-                    Kind::Action,
-                    Act::ScrapeSystem(Some(at)),
-                )
-                .icon(ui::SPARKLE)
-                .detail(format!("Download missing artwork and info for {}", system.name)),
-            );
+        );
+        let remaining: Vec<(usize, &_)> = SYSTEMS
+            .iter()
+            .enumerate()
+            .filter(|(at, _)| !self.facts.owned_systems.contains(at))
+            .collect();
+        if !remaining.is_empty() {
+            rows.push(Row::heading("ALL OTHER SYSTEMS"));
+            for (at, system) in remaining {
+                rows.push(
+                    Row::new(
+                        format!("Scan Missing {} Metadata", system.label),
+                        Kind::Action,
+                        Act::ScrapeSystem(Some(at)),
+                    )
+                    .icon(ui::SPARKLE)
+                    .detail(format!("Download missing artwork and info for {}", system.name)),
+                );
+            }
         }
         rows
     }
@@ -2345,6 +2407,16 @@ impl Setup {
             Row::new("Rescan Folders", Kind::Action, Act::LookAgain)
                 .icon(ui::REFRESH)
                 .detail("Scan these folders now"),
+        );
+        rows.push(
+            Row::new(
+                format!("Scan Missing {} Metadata", SYSTEMS[system].label),
+                Kind::Action,
+                Act::ScrapeSystem(Some(system)),
+            )
+            .icon(ui::CLOUD_DOWN)
+            .value(settings.provider.label())
+            .detail(format!("Download missing box art and info for {}", SYSTEMS[system].name)),
         );
         rows
     }
@@ -2840,12 +2912,14 @@ impl Setup {
                         return Effect::Close;
                     }
                     Button::L1 if !in_subtabs => {
-                        let next = self.category.step(-1);
+                        let cats = Category::visible(self.facts.android);
+                        let next = self.category.step_in(cats, -1);
                         self.set_category(next, settings);
                         return Effect::None;
                     }
                     Button::R1 if !in_subtabs => {
-                        let next = self.category.step(1);
+                        let cats = Category::visible(self.facts.android);
+                        let next = self.category.step_in(cats, 1);
                         self.set_category(next, settings);
                         return Effect::None;
                     }
@@ -2853,29 +2927,29 @@ impl Setup {
                 }
                 // Strict Left/Right sidebar focus model (including bottom Restore All Defaults):
                 if self.sidebar_focus {
+                    let cats = Category::visible(self.facts.android);
+                    let first = cats[0];
+                    let last = *cats.last().unwrap_or(&Category::About);
                     match button {
                         Button::Up => {
                             if self.sidebar_restore_focus {
                                 self.sidebar_restore_focus = false;
-                                let last = *Category::ALL.last().unwrap_or(&Category::About);
                                 self.set_category(last, settings);
-                            } else if self.category == Category::ALL[0] {
+                            } else if self.category == first {
                                 self.sidebar_restore_focus = true;
                             } else {
-                                let next = self.category.step(-1);
+                                let next = self.category.step_in(cats, -1);
                                 self.set_category(next, settings);
                             }
                         }
                         Button::Down => {
                             if self.sidebar_restore_focus {
                                 self.sidebar_restore_focus = false;
-                                self.set_category(Category::ALL[0], settings);
-                            } else if self.category
-                                == *Category::ALL.last().unwrap_or(&Category::About)
-                            {
+                                self.set_category(first, settings);
+                            } else if self.category == last {
                                 self.sidebar_restore_focus = true;
                             } else {
-                                let next = self.category.step(1);
+                                let next = self.category.step_in(cats, 1);
                                 self.set_category(next, settings);
                             }
                         }

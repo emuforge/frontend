@@ -1301,6 +1301,7 @@ fn draw_deck_carousel_view(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect,
         (area.y + area.h - strip_y).max(120.0 * u),
     );
     canvas.push_region(UiRegionKind::Library, "deck_carousel", "Cover Carousel", strip);
+    home.mobile_carousel_rect = strip;
     draw_deck_portrait_carousel(home, canvas, strip, &shown, false, u);
 }
 
@@ -1356,6 +1357,7 @@ pub(crate) fn draw_deck_portrait_carousel(
     home.seen = (1, cols);
     let max_top = shown.len().saturating_sub(cols) as f32;
     home.games_max_top = max_top;
+    home.scroll_step_px = card_w + gap;
     home.top = home.top.clamp(0.0, max_top);
     let vis_top = if gpu { home.anim.scroll.value().clamp(0.0, max_top) } else { home.top };
 
@@ -1370,7 +1372,8 @@ pub(crate) fn draw_deck_portrait_carousel(
     canvas.push_clip(clip_r);
 
     let first = vis_top.floor() as usize;
-    let offset = (vis_top - first as f32) * (card_w + gap);
+    let offset = (vis_top - first as f32) * (card_w + gap)
+        + if mobile { home.games_over.offset } else { 0.0 };
     let mut deferred_focused: Option<(usize, Rect, usize)> = None;
     let min_hit = if mobile { 36.0 * u } else { 1.0 };
 
@@ -1447,6 +1450,7 @@ fn draw_deck_hero_banner_view(home: &mut Home, canvas: &mut Canvas<'_>, area: Re
         (area.y + area.h - strip_y).max(120.0 * u),
     );
     canvas.push_region(UiRegionKind::Library, "deck_hero_shelf", "Cover Shelf", strip);
+    home.mobile_carousel_rect = strip;
     draw_deck_portrait_carousel(home, canvas, strip, &shown, false, u);
 }
 
@@ -2990,7 +2994,8 @@ fn draw_mobile_systems_sheet(home: &mut Home, canvas: &mut Canvas<'_>, fm: Frame
         let row = at / cols;
         let col = at % cols;
         let tx = body.x + col as f32 * (tile_w + gap);
-        let ty = body.y + row as f32 * (tile_h + gap) - home.systems_sheet_scroll;
+        let ty = body.y + row as f32 * (tile_h + gap)
+            - (home.systems_sheet_scroll + home.systems_sheet_over.offset);
         let r = Rect::new(tx, ty, tile_w, tile_h);
         if r.y + r.h < body.y || r.y > body.y + body.h {
             continue;

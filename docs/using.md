@@ -13,6 +13,9 @@ core unpacking is required for any official emuforge system.
 3. emuforge scans up to three directory levels deep, recognizes standard ES-DE and No-Intro folder
    aliases automatically, and hides helper files such as individual `.bin` tracks referenced by a
    `.cue` sheet.
+4. Select **Scan Missing Title Metadata** in **Settings -> Library**, on any per-system folder
+   page, or at the top of **Settings -> Metadata** to fetch missing box art and descriptions for a
+   system or your whole library.
 
 On desktop, you can also pass folders once on the command line; they are saved to `settings.txt`:
 
@@ -35,7 +38,8 @@ Desktop builds link zero emulator crates at compile time:
   system has no stable tag yet). You can switch any installed system between Stable and Nightly in
   **Settings -> Cores**.
 - On Android and iOS, platform restrictions disallow downloading executable libraries at runtime,
-  so official cores are packaged with the app build.
+  so official cores are packaged with the app build and the **Cores** settings tab is hidden on
+  mobile platforms.
 
 ## Navigation and shortcuts
 
