@@ -1317,11 +1317,11 @@ pub(crate) fn draw_deck_portrait_carousel(
         36.0 * u
     };
     let lift_room = if compact_strip {
-        8.0 * u
+        12.0 * u
     } else if mobile {
-        14.0 * u
+        18.0 * u
     } else {
-        20.0 * u
+        22.0 * u
     };
     let gap = if mobile { 12.0 * u } else { 20.0 * u };
     let zoom_delta = if compact_strip {
@@ -1354,15 +1354,20 @@ pub(crate) fn draw_deck_portrait_carousel(
     home.top = home.top.clamp(0.0, max_top);
     let vis_top = if gpu { home.anim.scroll.value().clamp(0.0, max_top) } else { home.top };
 
-    let clip_pad_x = ((card_w * zoom_delta * 0.5 + 10.0 * u).ceil()).min(strip.x);
-    let clip_pad_y = if compact_strip { 6.0 * u } else { 14.0 * u };
+    // Generous shadow/glow clearance so focused carousel cards never have their halo sliced.
+    let clip_pad_x = ((card_w * zoom_delta * 0.5 + 18.0 * u).ceil()).min(strip.x);
+    let clip_pad_y = if compact_strip { 12.0 * u } else { 24.0 * u };
     let clip_r = Rect::new(
         (strip.x - clip_pad_x).max(0.0),
         (strip.y - clip_pad_y).max(0.0),
         strip.w + clip_pad_x * 2.0,
-        strip.h + clip_pad_y,
+        strip.h + clip_pad_y + 8.0 * u,
     );
     canvas.push_scroll_clip(clip_r);
+
+    // Pin cards cleanly to the bottom of `strip` so extra height breathes in the middle, not below.
+    let content_h = lift_room + frame_h + caption_h;
+    let base_y = strip.y + (strip.h - content_h).max(0.0) + lift_room * 0.85;
 
     let first = vis_top.floor().max(0.0) as usize;
     let start = first.saturating_sub(2);
@@ -1375,7 +1380,7 @@ pub(crate) fn draw_deck_portrait_carousel(
 
     for (at, &group_at) in shown.iter().enumerate().take(end).skip(start) {
         let x = strip.x + (at as f32 - vis_top) * step - over_x;
-        let base_rect = Rect::new(x, strip.y + lift_room * 0.85, card_w, frame_h);
+        let base_rect = Rect::new(x, base_y, card_w, frame_h);
         if base_rect.x + base_rect.w <= clip_r.x - cull_pad
             || base_rect.x >= clip_r.x + clip_r.w + cull_pad
         {
@@ -1422,6 +1427,27 @@ pub(crate) fn draw_deck_portrait_carousel(
             Hit::Game(at),
         );
     }
+    // Blend floating non-screen-edge horizontal boundaries smoothly when cards scroll past them.
+    let win_w = canvas.size().0;
+    let fade_w = 24.0 * u;
+    let left_fade = if clip_r.x > 2.0 {
+        fade_w * ((vis_top * step + over_x) / fade_w).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let right_fade = if clip_r.x + clip_r.w < win_w - 2.0 {
+        let total_w = shown.len() as f32 * step - gap;
+        let right_rem = total_w - (vis_top * step + over_x + strip.w);
+        fade_w * (right_rem / fade_w).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    crate::style::draw_scroll_edge_fade(
+        canvas,
+        clip_r,
+        home.theme.colours.background,
+        [left_fade, 0.0, right_fade, 0.0],
+    );
     canvas.pop_clip();
 }
 
@@ -1656,7 +1682,7 @@ fn draw_deck_grid_view(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: 
     let bar = Rect::new(area.x + pad_x, area.y + 4.0 * u, area.w - pad_x * 2.0, bar_h);
     draw_deck_slim_inspector(home, canvas, bar, shown.len(), false, u);
 
-    let grid_y = bar.y + bar.h + 10.0 * u;
+    let grid_y = bar.y + bar.h + 2.0 * u;
     let grid_area = Rect::new(
         area.x + pad_x,
         grid_y,
@@ -1695,15 +1721,18 @@ pub(crate) fn draw_deck_grid_inner(
     let zoom_delta = 0.04f32;
     let lift_px = 4.0 * u;
     let ring_pad = 5.0 * u;
+    // Leave full clearance for the 16*u focus halo and shadow so top-row & edge tiles are never
+    // sliced by a hard cutoff line.
+    let glow_pad = 18.0 * u;
     let raw_tile_w = (area.w - gap * (cols.saturating_sub(1) as f32)) / cols as f32;
     let zoom_pad_x = (raw_tile_w * (zoom_delta * 0.5) + ring_pad).ceil();
-    let clip_pad_x = (zoom_pad_x + 12.0 * u).min(area.x);
+    let clip_pad_x = (raw_tile_w * (zoom_delta * 0.5) + glow_pad).ceil().min(area.x);
     let inner_pad_x = (zoom_pad_x - clip_pad_x).max(0.0);
     let grid_x = area.x + inner_pad_x;
     let grid_w = (area.w - inner_pad_x * 2.0).max(80.0 * u);
     let tile_w = (grid_w - gap * (cols.saturating_sub(1) as f32)) / cols as f32;
     let frame_h = tile_w * 1.32;
-    let zoom_pad_y = (lift_px + frame_h * (zoom_delta * 0.5) + ring_pad).ceil();
+    let zoom_pad_y = (lift_px + frame_h * (zoom_delta * 0.5) + glow_pad).ceil();
     let step_y = frame_h + caption_h + gap;
     home.scroll_step_px = step_y;
 
@@ -1716,12 +1745,9 @@ pub(crate) fn draw_deck_grid_inner(
     home.top = home.top.clamp(0.0, max_top);
     let vis_top = if gpu { home.anim.scroll.value().clamp(0.0, max_top) } else { home.top };
 
-    canvas.push_scroll_clip(Rect::new(
-        (area.x - clip_pad_x).max(0.0),
-        area.y,
-        area.w + clip_pad_x * 2.0,
-        area.h,
-    ));
+    let clip_r =
+        Rect::new((area.x - clip_pad_x).max(0.0), area.y, area.w + clip_pad_x * 2.0, area.h);
+    canvas.push_scroll_clip(clip_r);
     let first = vis_top.floor().max(0.0) as usize;
     let start_row = first.saturating_sub(2);
     let end_row = (first + rows_fit.ceil() as usize + 4).min(total_rows);
@@ -1782,6 +1808,15 @@ pub(crate) fn draw_deck_grid_inner(
             Hit::Game(at),
         );
     }
+    let fade_h = 22.0 * u;
+    let top_fade = fade_h * ((vis_top * step_y + over_y) / fade_h).clamp(0.0, 1.0);
+    let bot_fade = fade_h * (((max_top - vis_top) * step_y - over_y) / fade_h).clamp(0.0, 1.0);
+    crate::style::draw_scroll_edge_fade(
+        canvas,
+        clip_r,
+        home.theme.colours.background,
+        [0.0, top_fade, 0.0, bot_fade],
+    );
     canvas.pop_clip();
 }
 
@@ -1828,8 +1863,9 @@ pub(crate) fn draw_deck_couch_list_inner(
     let gap = 10.0 * u;
     let zoom_delta = 0.01f32;
     let ring_pad = 4.0 * u;
+    let glow_pad = 15.0 * u;
     let zoom_pad_x = (area.w * (zoom_delta * 0.5) + ring_pad).ceil();
-    let zoom_pad_y = (row_h * (zoom_delta * 0.5) + ring_pad + 2.0 * u).ceil();
+    let zoom_pad_y = (row_h * (zoom_delta * 0.5) + glow_pad).ceil();
     let row_x = area.x + zoom_pad_x;
     let row_w = (area.w - zoom_pad_x * 2.0).max(120.0 * u);
     let step = row_h + gap;
@@ -1843,13 +1879,10 @@ pub(crate) fn draw_deck_couch_list_inner(
     home.top = home.top.clamp(0.0, max_top);
     let vis_top = if gpu { home.anim.scroll.value().clamp(0.0, max_top) } else { home.top };
 
-    let glow_pad_x = (14.0 * u).min(area.x);
-    canvas.push_scroll_clip(Rect::new(
-        (area.x - glow_pad_x).max(0.0),
-        area.y,
-        area.w + glow_pad_x * 2.0,
-        area.h,
-    ));
+    let glow_pad_x = (16.0 * u).min(area.x);
+    let clip_r =
+        Rect::new((area.x - glow_pad_x).max(0.0), area.y, area.w + glow_pad_x * 2.0, area.h);
+    canvas.push_scroll_clip(clip_r);
     let first = vis_top.floor().max(0.0) as usize;
     let start = first.saturating_sub(2);
     let end = (first + rows_fit.ceil() as usize + 4).min(shown.len());
@@ -2059,6 +2092,15 @@ pub(crate) fn draw_deck_couch_list_inner(
             Hit::GamePlay(line),
         );
     }
+    let fade_h = 20.0 * u;
+    let top_fade = fade_h * ((vis_top * step + over_y) / fade_h).clamp(0.0, 1.0);
+    let bot_fade = fade_h * (((max_top - vis_top) * step - over_y) / fade_h).clamp(0.0, 1.0);
+    crate::style::draw_scroll_edge_fade(
+        canvas,
+        clip_r,
+        c.background,
+        [0.0, top_fade, 0.0, bot_fade],
+    );
     canvas.pop_clip();
 }
 
@@ -2718,30 +2760,38 @@ fn draw_deck_mobile_body(
 
     match home.layout {
         Layout::Showcase => {
-            let (stage_h, hero_mode) = if short_landscape {
-                ((body.h * 0.42).clamp(92.0 * u, 114.0 * u), HeroMode::Compact)
+            let (stage_h, hero_mode, target_strip_h) = if short_landscape {
+                let sh = (body.h * 0.42).clamp(92.0 * u, 114.0 * u);
+                (sh, HeroMode::Compact, (body.h - sh - hdr_h - 8.0 * u).max(88.0 * u))
             } else if wide_mobile {
-                let carousel_h = (body.h * 0.48).clamp(192.0 * u, 280.0 * u);
-                ((body.h - carousel_h - hdr_h - 8.0 * u).max(160.0 * u), HeroMode::Full)
-            } else if has_desc {
-                ((body.h * 0.41).clamp(242.0 * u, 294.0 * u), HeroMode::Full)
+                let ch = (body.h * 0.48).clamp(192.0 * u, 260.0 * u);
+                ((body.h - ch - hdr_h - 8.0 * u).max(160.0 * u), HeroMode::Full, ch)
             } else {
-                ((body.h * 0.35).clamp(216.0 * u, 248.0 * u), HeroMode::Full)
+                let sh = if has_desc {
+                    (body.h * 0.41).clamp(242.0 * u, 294.0 * u)
+                } else {
+                    (body.h * 0.35).clamp(216.0 * u, 248.0 * u)
+                };
+                let ch = (body.h * 0.36).clamp(196.0 * u, 252.0 * u);
+                (sh, HeroMode::Full, ch)
             };
             let stage = Rect::new(body.x, body.y, body.w, stage_h);
             draw_deck_hero_stage(home, canvas, stage, hero_mode, stacked_hero, u);
 
-            let hdr =
-                Rect::new(body.x + pad, stage.y + stage.h + 2.0 * u, body.w - pad * 2.0, hdr_h);
+            // Anchor the carousel and its rail header to the bottom thumb zone so any extra
+            // vertical room on tall candy-bar screens breathes naturally in the middle.
+            let bottom_pad = if short_landscape { 2.0 * u } else { 8.0 * u };
+            let min_hdr_y = stage.y + stage.h + 2.0 * u;
+            let max_strip_h =
+                (body.y + body.h - bottom_pad - (min_hdr_y + hdr_h + 4.0 * u)).max(0.0);
+            let strip_h = target_strip_h.min(max_strip_h);
+            let strip_y = (body.y + body.h - bottom_pad - strip_h).max(min_hdr_y + hdr_h + 4.0 * u);
+            let hdr_y = (strip_y - hdr_h - 4.0 * u).max(min_hdr_y);
+
+            let hdr = Rect::new(body.x + pad, hdr_y, body.w - pad * 2.0, hdr_h);
             draw_rail_header(home, canvas, hdr, shown.len(), false, u);
 
-            let strip_y = hdr.y + hdr.h + 4.0 * u;
-            let strip = Rect::new(
-                body.x + pad,
-                strip_y,
-                body.w - pad * 2.0,
-                (body.y + body.h - strip_y).max(0.0),
-            );
+            let strip = Rect::new(body.x + pad, strip_y, body.w - pad * 2.0, strip_h);
             home.mobile_carousel_rect = strip;
             home.scroll_step_px = 148.0 * u;
             canvas.push_region(
@@ -2753,30 +2803,36 @@ fn draw_deck_mobile_body(
             draw_deck_portrait_carousel(home, canvas, strip, &shown, true, u);
         }
         Layout::Compact => {
-            let stage_h = if short_landscape {
-                (body.h * 0.45).clamp(100.0 * u, 122.0 * u)
+            let (stage_h, target_strip_h) = if short_landscape {
+                let sh = (body.h * 0.45).clamp(100.0 * u, 122.0 * u);
+                (sh, (body.h - sh - hdr_h - 8.0 * u).max(88.0 * u))
             } else if wide_mobile {
-                let strip_h = (body.h * 0.46).clamp(182.0 * u, 260.0 * u);
-                (body.h - strip_h - hdr_h - 8.0 * u).max(176.0 * u)
-            } else if has_desc {
-                (body.h * 0.43).clamp(254.0 * u, 316.0 * u)
+                let ch = (body.h * 0.46).clamp(182.0 * u, 250.0 * u);
+                ((body.h - ch - hdr_h - 8.0 * u).max(176.0 * u), ch)
             } else {
-                (body.h * 0.38).clamp(230.0 * u, 268.0 * u)
+                let sh = if has_desc {
+                    (body.h * 0.43).clamp(254.0 * u, 316.0 * u)
+                } else {
+                    (body.h * 0.38).clamp(230.0 * u, 268.0 * u)
+                };
+                let ch = (body.h * 0.36).clamp(196.0 * u, 252.0 * u);
+                (sh, ch)
             };
             let stage = Rect::new(body.x, body.y, body.w, stage_h);
             draw_deck_hero_stage(home, canvas, stage, HeroMode::Banner, stacked_hero, u);
 
-            let hdr =
-                Rect::new(body.x + pad, stage.y + stage.h + 2.0 * u, body.w - pad * 2.0, hdr_h);
+            let bottom_pad = if short_landscape { 2.0 * u } else { 8.0 * u };
+            let min_hdr_y = stage.y + stage.h + 2.0 * u;
+            let max_strip_h =
+                (body.y + body.h - bottom_pad - (min_hdr_y + hdr_h + 4.0 * u)).max(0.0);
+            let strip_h = target_strip_h.min(max_strip_h);
+            let strip_y = (body.y + body.h - bottom_pad - strip_h).max(min_hdr_y + hdr_h + 4.0 * u);
+            let hdr_y = (strip_y - hdr_h - 4.0 * u).max(min_hdr_y);
+
+            let hdr = Rect::new(body.x + pad, hdr_y, body.w - pad * 2.0, hdr_h);
             draw_rail_header(home, canvas, hdr, shown.len(), false, u);
 
-            let strip_y = hdr.y + hdr.h + 4.0 * u;
-            let strip = Rect::new(
-                body.x + pad,
-                strip_y,
-                body.w - pad * 2.0,
-                (body.y + body.h - strip_y).max(0.0),
-            );
+            let strip = Rect::new(body.x + pad, strip_y, body.w - pad * 2.0, strip_h);
             home.mobile_carousel_rect = strip;
             home.scroll_step_px = 148.0 * u;
             canvas.push_region(
@@ -2792,7 +2848,7 @@ fn draw_deck_mobile_body(
             let bar = Rect::new(body.x + pad, body.y + 4.0 * u, body.w - pad * 2.0, bar_h);
             draw_deck_slim_inspector(home, canvas, bar, shown.len(), true, u);
 
-            let grid_y = bar.y + bar.h + 8.0 * u;
+            let grid_y = bar.y + bar.h + 2.0 * u;
             let grid_area = Rect::new(
                 body.x + pad,
                 grid_y,
@@ -3157,6 +3213,57 @@ mod tests {
         assert!(
             snap.texts.iter().any(|t| t.text.contains("Game 00")),
             "left peeking neighbor card (Game 00) must still render inside scroll clip"
+        );
+    }
+
+    #[test]
+    fn deck_mobile_carousels_pin_to_bottom_and_big_grid_preserves_top_glow_clearance() {
+        for layout in [Layout::Showcase, Layout::Compact] {
+            let (_root, mut home) = sample_deck_home(layout);
+            home.mobile_mode = true;
+            let mut rec = forge_app::ui_inspect::UiRecorder::new();
+            {
+                let mut canvas = crate::draw::Canvas::inspecting(&mut rec, (412, 915));
+                home.draw_all(&mut canvas);
+            }
+            // Bottom nav occupies ~64px at the bottom of 915px; the carousel strip must dock
+            // right above it (within 24px) rather than floating mid-screen.
+            let strip = home.mobile_carousel_rect;
+            assert!(
+                strip.y + strip.h >= 820.0,
+                "{layout:?}: expected carousel pinned near bottom nav, got strip={strip:?}"
+            );
+            assert!(
+                strip.y >= 540.0,
+                "{layout:?}: expected extra candy-bar space in the middle above carousel, got y={}",
+                strip.y
+            );
+        }
+
+        // DECK Big Grid top focused card must leave >= 16px inside the scroll clip for its halo.
+        let (_root, mut home) = sample_deck_home(Layout::Tiles);
+        let mut frame = UiFrame::default();
+        frame.begin((1280, 720), 1);
+        assert!(home.draw_gpu(&mut frame));
+        let mut active_clip: Option<[i32; 4]> = None;
+        let mut min_top_clearance = f32::INFINITY;
+        for cmd in &frame.commands {
+            match *cmd {
+                UiCmd::Clip(c) => active_clip = Some(c),
+                UiCmd::Unclip => active_clip = None,
+                UiCmd::Shadow { rect, .. } => {
+                    let Some([_, cy, _, ch]) = active_clip else { continue };
+                    if cy < 80 || ch < 200 || rect[3] < 80.0 {
+                        continue;
+                    }
+                    min_top_clearance = min_top_clearance.min(rect[1] - cy as f32);
+                }
+                _ => {}
+            }
+        }
+        assert!(
+            min_top_clearance >= 15.0,
+            "expected >= 15px top glow clearance inside Big Grid clip, got {min_top_clearance}"
         );
     }
 }

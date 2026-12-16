@@ -1109,8 +1109,13 @@ fn draw_folio_spotlight_and_gallery(home: &mut Home, canvas: &mut Canvas<'_>, ar
     home.top = home.top.clamp(0.0, max_top);
     home.scroll_step_px = step_y;
 
-    let clip_r =
-        Rect::new(shelf.x - 4.0 * u, shelf.y - 4.0 * u, shelf.w + 8.0 * u, shelf.h + 8.0 * u);
+    let shadow_pad = 14.0 * u;
+    let clip_r = Rect::new(
+        (shelf.x - shadow_pad).max(area.x),
+        (shelf.y - shadow_pad).max(area.y),
+        (shelf.w + shadow_pad * 2.0).min(area.w),
+        shelf.h + shadow_pad,
+    );
     canvas.push_scroll_clip(clip_r);
     let first_row = home.top.floor().max(0.0) as usize;
     let start_row = first_row.saturating_sub(2);
@@ -1128,6 +1133,15 @@ fn draw_folio_spotlight_and_gallery(home: &mut Home, canvas: &mut Canvas<'_>, ar
             draw_folio_cover_card(home, canvas, rect, shown[at], at, shelf, 28.0 * u, u);
         }
     }
+    let fade_h = 20.0 * u;
+    let top_fade = fade_h * ((home.top * step_y) / fade_h).clamp(0.0, 1.0);
+    let bot_fade = fade_h * (((max_top - home.top) * step_y) / fade_h).clamp(0.0, 1.0);
+    crate::style::draw_scroll_edge_fade(
+        canvas,
+        clip_r,
+        c.background,
+        [0.0, top_fade, 0.0, bot_fade],
+    );
     canvas.pop_clip();
 }
 
@@ -1515,23 +1529,40 @@ fn draw_folio_hero_exhibition(home: &mut Home, canvas: &mut Canvas<'_>, area: Re
     home.top = home.top.clamp(0.0, max_top);
     home.scroll_step_px = card_w + gap;
 
-    let clip_r =
-        Rect::new(strip.x - 4.0 * u, strip.y - 4.0 * u, strip.w + 8.0 * u, strip.h + 8.0 * u);
+    let shadow_pad = 14.0 * u;
+    let clip_r = Rect::new(
+        (strip.x - shadow_pad).max(area.x),
+        (strip.y - shadow_pad).max(area.y),
+        (strip.w + shadow_pad * 2.0).min(area.w),
+        strip.h + shadow_pad + 6.0 * u,
+    );
     canvas.push_scroll_clip(clip_r);
     let first = home.top.floor().max(0.0) as usize;
     let start = first.saturating_sub(2);
     let end = (first + cols + 4).min(shown.len());
     let step = card_w + gap;
     let cull_pad = card_w * 0.25 + 16.0 * u;
+    let card_y = strip.y + (strip.h - card_h).max(0.0);
 
     for (at, &group_at) in shown.iter().enumerate().take(end).skip(start) {
         let cx = strip.x + (at as f32 - home.top) * step - home.games_over.offset;
         if cx + card_w <= clip_r.x - cull_pad || cx >= clip_r.x + clip_r.w + cull_pad {
             continue;
         }
-        let rect = Rect::new(cx, strip.y + 2.0 * u, card_w, card_h);
+        let rect = Rect::new(cx, card_y, card_w, card_h);
         draw_folio_cover_card(home, canvas, rect, group_at, at, strip, 28.0 * u, u);
     }
+    let fade_w = 22.0 * u;
+    let left_fade = fade_w * ((home.top * step + home.games_over.offset) / fade_w).clamp(0.0, 1.0);
+    let total_w = shown.len() as f32 * step - gap;
+    let right_rem = total_w - (home.top * step + home.games_over.offset + strip.w);
+    let right_fade = fade_w * (right_rem / fade_w).clamp(0.0, 1.0);
+    crate::style::draw_scroll_edge_fade(
+        canvas,
+        clip_r,
+        c.background,
+        [left_fade, 0.0, right_fade, 0.0],
+    );
     canvas.pop_clip();
 }
 
@@ -1625,6 +1656,10 @@ fn draw_folio_dossier(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f
         }
         push_clipped_hit(&mut home.hits, row, list, 24.0 * u, Hit::Game(line));
     }
+    let fade_h = 18.0 * u;
+    let top_fade = fade_h * ((home.top * row_h) / fade_h).clamp(0.0, 1.0);
+    let bot_fade = fade_h * (((max_top - home.top) * row_h) / fade_h).clamp(0.0, 1.0);
+    crate::style::draw_scroll_edge_fade(canvas, list, c.background, [0.0, top_fade, 0.0, bot_fade]);
     canvas.pop_clip();
 
     // Right Curatorial Dossier panel.
@@ -2675,12 +2710,14 @@ fn draw_mobile_content(
             home.top = home.top.clamp(0.0, max_top);
             home.scroll_step_px = step_y;
 
-            canvas.push_scroll_clip(Rect::new(
-                grid.x - 4.0 * u,
-                grid.y - 4.0 * u,
-                grid.w + 8.0 * u,
-                grid.h + 8.0 * u,
-            ));
+            let shadow_pad = 12.0 * u;
+            let clip_r = Rect::new(
+                (grid.x - shadow_pad).max(area.x),
+                (grid.y - shadow_pad).max(area.y),
+                (grid.w + shadow_pad * 2.0).min(area.w),
+                grid.h + shadow_pad,
+            );
+            canvas.push_scroll_clip(clip_r);
             let first_row = home.top.floor().max(0.0) as usize;
             let start_row = first_row.saturating_sub(2);
             let end_row = (first_row + rows_fit + 4).min(total_rows);
@@ -2696,6 +2733,18 @@ fn draw_mobile_content(
                     draw_folio_cover_card(home, canvas, rect, shown[at], at, grid, min_touch, u);
                 }
             }
+            let fade_h = 20.0 * u;
+            let top_fade =
+                fade_h * ((home.top * step_y + home.games_over.offset) / fade_h).clamp(0.0, 1.0);
+            let bot_fade = fade_h
+                * (((max_top - home.top) * step_y - home.games_over.offset) / fade_h)
+                    .clamp(0.0, 1.0);
+            crate::style::draw_scroll_edge_fade(
+                canvas,
+                clip_r,
+                c.background,
+                [0.0, top_fade, 0.0, bot_fade],
+            );
             canvas.pop_clip();
         }
         Layout::Tiles => {
@@ -2834,27 +2883,50 @@ fn draw_mobile_content(
             home.top = home.top.clamp(0.0, max_top);
             home.scroll_step_px = card_w + gap;
 
-            let clip_l = (strip.x - 4.0 * u).max(area.x);
-            let clip_r = (strip.x + strip.w + 4.0 * u).min(area.x + area.w);
-            canvas.push_scroll_clip(Rect::new(
+            let shadow_pad = 12.0 * u;
+            let clip_l = (strip.x - shadow_pad).max(area.x);
+            let clip_r_x = (strip.x + strip.w + shadow_pad).min(area.x + area.w);
+            let clip_rect = Rect::new(
                 clip_l,
-                strip.y - 4.0 * u,
-                (clip_r - clip_l).max(1.0),
-                strip.h + 8.0 * u,
-            ));
+                (strip.y - shadow_pad).max(area.y),
+                (clip_r_x - clip_l).max(1.0),
+                strip.h + shadow_pad + 6.0 * u,
+            );
+            canvas.push_scroll_clip(clip_rect);
             let first = home.top.floor().max(0.0) as usize;
             let start = first.saturating_sub(2);
             let end = (first + cols + 4).min(shown.len());
             let step = card_w + gap;
             let cull_pad = card_w * 0.25 + 16.0 * u;
+            let card_y = strip.y + (strip.h - card_h).max(0.0);
             for (at, &group_at) in shown.iter().enumerate().take(end).skip(start) {
                 let cx = strip.x + (at as f32 - home.top) * step - home.games_over.offset;
-                if cx + card_w <= clip_l - cull_pad || cx >= clip_r + cull_pad {
+                if cx + card_w <= clip_l - cull_pad || cx >= clip_r_x + cull_pad {
                     continue;
                 }
-                let rect = Rect::new(cx, strip.y + 2.0 * u, card_w, card_h);
+                let rect = Rect::new(cx, card_y, card_w, card_h);
                 draw_folio_cover_card(home, canvas, rect, group_at, at, strip, min_touch, u);
             }
+            let win_w = canvas.size().0;
+            let fade_w = 20.0 * u;
+            let left_fade = if clip_l > 2.0 {
+                fade_w * ((home.top * step + home.games_over.offset) / fade_w).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let right_fade = if clip_r_x < win_w - 2.0 {
+                let total_w = shown.len() as f32 * step - gap;
+                let right_rem = total_w - (home.top * step + home.games_over.offset + strip.w);
+                fade_w * (right_rem / fade_w).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            crate::style::draw_scroll_edge_fade(
+                canvas,
+                clip_rect,
+                c.background,
+                [left_fade, 0.0, right_fade, 0.0],
+            );
             canvas.pop_clip();
         }
         Layout::List | Layout::Compact => {
@@ -2941,6 +3013,18 @@ fn draw_mobile_content(
                 push_clipped_hit(&mut home.hits, left_r, list, min_touch, Hit::Game(line));
                 push_clipped_hit(&mut home.hits, play_r, list, min_touch, Hit::GamePlay(line));
             }
+            let fade_h = 18.0 * u;
+            let top_fade =
+                fade_h * ((home.top * row_h + home.games_over.offset) / fade_h).clamp(0.0, 1.0);
+            let bot_fade = fade_h
+                * (((max_top - home.top) * row_h - home.games_over.offset) / fade_h)
+                    .clamp(0.0, 1.0);
+            crate::style::draw_scroll_edge_fade(
+                canvas,
+                list,
+                c.background,
+                [0.0, top_fade, 0.0, bot_fade],
+            );
             canvas.pop_clip();
         }
     }
