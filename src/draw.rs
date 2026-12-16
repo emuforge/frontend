@@ -189,8 +189,12 @@ pub struct Canvas<'a> {
     height: i32,
     /// Nothing is drawn outside of it.
     clip: (i32, i32, i32, i32),
-    /// Saved parent clip rects for nested [`Canvas::push_clip`] / [`Canvas::pop_clip`] scopes.
-    clip_stack: Vec<(i32, i32, i32, i32)>,
+    /// Saved parent clip rects (`(clip, was_scroll)`) for nested [`Canvas::push_clip`] /
+    /// [`Canvas::push_scroll_clip`] / [`Canvas::pop_clip`] scopes.
+    clip_stack: Vec<((i32, i32, i32, i32), bool)>,
+    /// Depth of active scroll-container clips (`push_scroll_clip`), where partial edge clipping is
+    /// expected as items scroll smoothly through the scissor viewport.
+    scroll_clip_depth: usize,
     /// Largest corner radius any rounded primitive may use (see [`Canvas::set_radius_cap`]).
     radius_cap: f32,
 }
@@ -206,6 +210,7 @@ impl<'a> Canvas<'a> {
             height,
             clip: (0, 0, width, height),
             clip_stack: Vec::new(),
+            scroll_clip_depth: 0,
             radius_cap: f32::INFINITY,
         }
     }
@@ -220,6 +225,7 @@ impl<'a> Canvas<'a> {
             height,
             clip: (0, 0, width, height),
             clip_stack: Vec::new(),
+            scroll_clip_depth: 0,
             radius_cap: f32::INFINITY,
         }
     }
@@ -234,6 +240,7 @@ impl<'a> Canvas<'a> {
             height,
             clip: (0, 0, width, height),
             clip_stack: Vec::new(),
+            scroll_clip_depth: 0,
             radius_cap: f32::INFINITY,
         }
     }
@@ -298,8 +305,22 @@ impl<'a> Canvas<'a> {
     /// Pushes the active clip rect and intersects it with `rect` so nested widgets never clobber
     /// an outer scroll container's clip. Pair with [`Canvas::pop_clip`].
     pub fn push_clip(&mut self, rect: Rect) {
+        self.push_clip_inner(rect, false);
+    }
+
+    /// Like [`Canvas::push_clip`], but marks the clip as a scrolling viewport whose scissor edge
+    /// intentionally slices items as they scroll smoothly in and out of view. Pair with
+    /// [`Canvas::pop_clip`].
+    pub fn push_scroll_clip(&mut self, rect: Rect) {
+        self.push_clip_inner(rect, true);
+    }
+
+    fn push_clip_inner(&mut self, rect: Rect, is_scroll: bool) {
         let prev = self.clip;
-        self.clip_stack.push(prev);
+        self.clip_stack.push((prev, is_scroll));
+        if is_scroll {
+            self.scroll_clip_depth += 1;
+        }
         let x0 = (rect.x.floor() as i32).clamp(prev.0, prev.2);
         let y0 = (rect.y.floor() as i32).clamp(prev.1, prev.3);
         let x1 = ((rect.x + rect.w).ceil() as i32).clamp(x0, prev.2);
@@ -310,9 +331,20 @@ impl<'a> Canvas<'a> {
         }
     }
 
-    /// Restores the clip rect saved by the matching [`Canvas::push_clip`].
+    /// True when drawing inside a [`Canvas::push_scroll_clip`] viewport.
+    #[must_use]
+    pub(crate) fn in_scroll_clip(&self) -> bool {
+        self.scroll_clip_depth > 0
+    }
+
+    /// Restores the clip rect saved by the matching [`Canvas::push_clip`] or
+    /// [`Canvas::push_scroll_clip`].
     pub fn pop_clip(&mut self) {
-        let restored = self.clip_stack.pop().unwrap_or((0, 0, self.width, self.height));
+        let (restored, was_scroll) =
+            self.clip_stack.pop().unwrap_or(((0, 0, self.width, self.height), false));
+        if was_scroll {
+            self.scroll_clip_depth = self.scroll_clip_depth.saturating_sub(1);
+        }
         self.clip = restored;
         if let Target::Gpu(frame) = &mut self.target {
             if restored == (0, 0, self.width, self.height) {
@@ -331,6 +363,7 @@ impl<'a> Canvas<'a> {
     /// Draws in all of it again.
     pub fn unclip(&mut self) {
         self.clip_stack.clear();
+        self.scroll_clip_depth = 0;
         self.clip = (0, 0, self.width, self.height);
         if let Target::Gpu(frame) = &mut self.target {
             frame.commands.push(UiCmd::Unclip);
@@ -3198,11 +3231,26 @@ impl Text {
                 && rect.x < clip.x + clip.w
                 && rect.y + rect.h > clip.y
                 && rect.y < clip.y + clip.h;
+            let scroll_clip = canvas.in_scroll_clip();
             if in_clip
                 && face != Face::Icons
                 && let Target::Inspect(rec) = &mut canvas.target
             {
-                rec.push_text(text, rect, size, rgba_arr(color), clip);
+                let recorded = if scroll_clip {
+                    // Inside a scroll viewport, partial scissor clipping at the container edge is
+                    // expected; record the visible portion so contrast checks still run without
+                    // forcing views to pop text out before it scrolls off screen.
+                    let vx0 = rect.x.max(clip.x);
+                    let vy0 = rect.y.max(clip.y);
+                    let vx1 = (rect.x + rect.w).min(clip.x + clip.w);
+                    let vy1 = (rect.y + rect.h).min(clip.y + clip.h);
+                    InspectRect::new(vx0, vy0, (vx1 - vx0).max(0.0), (vy1 - vy0).max(0.0))
+                } else {
+                    rect
+                };
+                if recorded.w > 0.5 && recorded.h > 0.5 {
+                    rec.push_text(text, recorded, size, rgba_arr(color), clip);
+                }
             }
             return w;
         }
@@ -3336,12 +3384,8 @@ pub fn draw_text_input(
     let baseline = rect.y + (rect.h + ascent - descent) * 0.5;
     let text_x = rect.x + pad_x;
 
-    let clip = canvas.clip_rect();
-    let text_fits_y = baseline - font_size * 0.82 >= clip.y - 2.0
-        && baseline + font_size * 0.28 <= clip.y + clip.h + 2.0;
-
     let caret_x = if value.is_empty() {
-        if text_fits_y && !placeholder.is_empty() {
+        if !placeholder.is_empty() {
             let ph = text.fit(placeholder, font_size, Face::Regular, max_w);
             text.draw(
                 canvas,
@@ -3353,13 +3397,11 @@ pub fn draw_text_input(
             );
         }
         text_x
-    } else if text_fits_y {
+    } else {
         let visible = text.fit_tail(value, font_size, Face::Regular, max_w);
         let tw =
             text.draw(canvas, (text_x, baseline), visible, font_size, Face::Regular, colours.text);
         (text_x + tw + 1.5 * u).min(rect.x + rect.w - pad_x)
-    } else {
-        text_x
     };
 
     if focused && caret_visible(Instant::now()) {
@@ -3647,5 +3689,57 @@ mod tests {
         assert!(px(60, 4) >= 245, "top-right should remain vivid (got {})", px(60, 4));
         // Midpoint along horizontal fade should be strictly between edge and interior.
         assert!(px(24, 4) > 40 && px(24, 4) < 220);
+    }
+
+    #[test]
+    fn scroll_clip_allows_edge_slicing_while_static_clip_flags_overflow() {
+        let mut text = Text::new();
+        let viewport = Rect::new(20.0, 20.0, 120.0, 40.0);
+        let dm = forge_app::shell::DisplayMetrics::default();
+
+        // Inside a scroll viewport, text sliding across the clip edge is clipped cleanly without
+        // emitting a `text_clipped` layout warning.
+        let mut scroll_rec = forge_app::ui_inspect::UiRecorder::new();
+        {
+            let mut canvas = Canvas::inspecting(&mut scroll_rec, (200, 100));
+            canvas.clear(Rgba::hex(0x10141c));
+            canvas.push_scroll_clip(viewport);
+            text.draw(
+                &mut canvas,
+                (100.0, 44.0),
+                "Scrolling Label",
+                16.0,
+                Face::Bold,
+                Rgba::hex(0xffffff),
+            );
+            canvas.pop_clip();
+        }
+        let scroll_lints = scroll_rec.finish((200, 100), dm).lints;
+        assert!(
+            !scroll_lints.iter().any(|w| w.code == "text_clipped"),
+            "scroll clip must not flag edge-sliced text: {scroll_lints:?}"
+        );
+
+        // Inside a static non-scroll clip, overflowing text still flags `text_clipped`.
+        let mut static_rec = forge_app::ui_inspect::UiRecorder::new();
+        {
+            let mut canvas = Canvas::inspecting(&mut static_rec, (200, 100));
+            canvas.clear(Rgba::hex(0x10141c));
+            canvas.push_clip(viewport);
+            text.draw(
+                &mut canvas,
+                (100.0, 44.0),
+                "Overflowing Label",
+                16.0,
+                Face::Bold,
+                Rgba::hex(0xffffff),
+            );
+            canvas.pop_clip();
+        }
+        let static_lints = static_rec.finish((200, 100), dm).lints;
+        assert!(
+            static_lints.iter().any(|w| w.code == "text_clipped"),
+            "static clip must still flag overflowing text: {static_lints:?}"
+        );
     }
 }

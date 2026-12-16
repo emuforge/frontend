@@ -2145,7 +2145,7 @@ impl InGame {
         let used_slots = game.session().slots().iter().filter(|s| s.saved.is_some()).count();
 
         let nav_clip = Rect::new(sx, sy, sw, list_h);
-        canvas.push_clip(nav_clip);
+        canvas.push_scroll_clip(nav_clip);
         for (idx, &pg) in pages.iter().enumerate() {
             let r = Rect::new(sx, sy + idx as f32 * item_step - nav_scroll, sw, item_h);
             if r.y < nav_clip.y - 1.0 || r.y + r.h > nav_clip.y + nav_clip.h + 1.0 {
@@ -2434,7 +2434,7 @@ impl InGame {
         }
         self.mobile_scroll = self.mobile_scroll.clamp(0.0, self.mobile_max_scroll);
 
-        canvas.push_clip(area);
+        canvas.push_scroll_clip(area);
         let mut y = area.y - (self.mobile_scroll + self.scroll_over.offset);
         for (idx, row) in visible_rows {
             let r = Rect::new(area.x, y, area.w, row_h);
@@ -2467,89 +2467,82 @@ impl InGame {
                     canvas.outline(r, 12.0 * u, 1.0 * u, c.danger.alpha(120));
                 }
 
-                // Draw inner text only when text baselines lie cleanly inside the clip bounds.
-                let text_fits =
-                    r.y + 8.0 * u >= area.y - 1.0 && r.y + r.h - 8.0 * u <= area.y + area.h + 1.0;
-                if text_fits {
-                    let icon_col = if danger { c.danger } else { c.accent };
-                    let icon = Self::does_icon(row.does);
+                let icon_col = if danger { c.danger } else { c.accent };
+                let icon = Self::does_icon(row.does);
+                self.text.draw(
+                    canvas,
+                    (r.x + 14.0 * u, r.y + r.h * 0.5 + 6.0 * u),
+                    icon,
+                    17.0 * u,
+                    Face::Icons,
+                    icon_col,
+                );
+
+                let tx = r.x + 42.0 * u;
+                let has_chevron = matches!(row.does, Does::Open(_));
+                let val_w = if row.value.is_empty() {
+                    0.0
+                } else {
+                    (self.text.width(&row.value, 12.5 * u, Face::Bold) + 18.0 * u).min(r.w * 0.42)
+                };
+                let right_reserve = val_w + if has_chevron { 24.0 * u } else { 12.0 * u };
+                let max_tw = (r.x + r.w - right_reserve - tx - 8.0 * u).max(60.0 * u);
+
+                let lbl_col = if danger { c.danger } else { c.text };
+                let lfit = self.text.fit(&row.label, 14.5 * u, Face::Bold, max_tw);
+                if row.detail.is_empty() {
                     self.text.draw(
                         canvas,
-                        (r.x + 14.0 * u, r.y + r.h * 0.5 + 6.0 * u),
-                        icon,
-                        17.0 * u,
-                        Face::Icons,
-                        icon_col,
+                        (tx, r.y + r.h * 0.5 + 5.0 * u),
+                        &lfit,
+                        14.5 * u,
+                        Face::Bold,
+                        lbl_col,
                     );
+                } else {
+                    self.text.draw(
+                        canvas,
+                        (tx, r.y + 24.0 * u),
+                        &lfit,
+                        14.5 * u,
+                        Face::Bold,
+                        lbl_col,
+                    );
+                    let dfit = self.text.fit(&row.detail, 11.5 * u, Face::Regular, max_tw);
+                    self.text.draw(
+                        canvas,
+                        (tx, r.y + 43.0 * u),
+                        &dfit,
+                        11.5 * u,
+                        Face::Regular,
+                        c.dim,
+                    );
+                }
 
-                    let tx = r.x + 42.0 * u;
-                    let has_chevron = matches!(row.does, Does::Open(_));
-                    let val_w = if row.value.is_empty() {
-                        0.0
-                    } else {
-                        (self.text.width(&row.value, 12.5 * u, Face::Bold) + 18.0 * u)
-                            .min(r.w * 0.42)
-                    };
-                    let right_reserve = val_w + if has_chevron { 24.0 * u } else { 12.0 * u };
-                    let max_tw = (r.x + r.w - right_reserve - tx - 8.0 * u).max(60.0 * u);
-
-                    let lbl_col = if danger { c.danger } else { c.text };
-                    let lfit = self.text.fit(&row.label, 14.5 * u, Face::Bold, max_tw);
-                    if row.detail.is_empty() {
-                        self.text.draw(
-                            canvas,
-                            (tx, r.y + r.h * 0.5 + 5.0 * u),
-                            &lfit,
-                            14.5 * u,
-                            Face::Bold,
-                            lbl_col,
-                        );
-                    } else {
-                        self.text.draw(
-                            canvas,
-                            (tx, r.y + 24.0 * u),
-                            &lfit,
-                            14.5 * u,
-                            Face::Bold,
-                            lbl_col,
-                        );
-                        let dfit = self.text.fit(&row.detail, 11.5 * u, Face::Regular, max_tw);
-                        self.text.draw(
-                            canvas,
-                            (tx, r.y + 43.0 * u),
-                            &dfit,
-                            11.5 * u,
-                            Face::Regular,
-                            c.dim,
-                        );
-                    }
-
-                    let mut rx = r.x + r.w - 12.0 * u;
-                    if has_chevron {
-                        self.text.draw(
-                            canvas,
-                            (rx - 14.0 * u, r.y + r.h * 0.5 + 5.5 * u),
-                            ui::CARET_RIGHT,
-                            15.0 * u,
-                            Face::Icons,
-                            c.dim,
-                        );
-                        rx -= 20.0 * u;
-                    }
-                    if !row.value.is_empty() {
-                        let pill = Rect::new(rx - val_w, r.y + 11.0 * u, val_w, r.h - 22.0 * u);
-                        canvas.rounded(pill, 8.0 * u, c.background);
-                        let vfit =
-                            self.text.fit(&row.value, 12.0 * u, Face::Bold, pill.w - 10.0 * u);
-                        self.text.draw_centred(
-                            canvas,
-                            (pill.x + pill.w * 0.5, pill.y + pill.h * 0.5 + 4.0 * u),
-                            &vfit,
-                            12.0 * u,
-                            Face::Bold,
-                            c.accent,
-                        );
-                    }
+                let mut rx = r.x + r.w - 12.0 * u;
+                if has_chevron {
+                    self.text.draw(
+                        canvas,
+                        (rx - 14.0 * u, r.y + r.h * 0.5 + 5.5 * u),
+                        ui::CARET_RIGHT,
+                        15.0 * u,
+                        Face::Icons,
+                        c.dim,
+                    );
+                    rx -= 20.0 * u;
+                }
+                if !row.value.is_empty() {
+                    let pill = Rect::new(rx - val_w, r.y + 11.0 * u, val_w, r.h - 22.0 * u);
+                    canvas.rounded(pill, 8.0 * u, c.background);
+                    let vfit = self.text.fit(&row.value, 12.0 * u, Face::Bold, pill.w - 10.0 * u);
+                    self.text.draw_centred(
+                        canvas,
+                        (pill.x + pill.w * 0.5, pill.y + pill.h * 0.5 + 4.0 * u),
+                        &vfit,
+                        12.0 * u,
+                        Face::Bold,
+                        c.accent,
+                    );
                 }
 
                 if vis_h >= 36.0 * u {
@@ -2592,7 +2585,7 @@ impl InGame {
         }
         self.mobile_scroll = self.mobile_scroll.clamp(0.0, self.mobile_max_scroll);
 
-        canvas.push_clip(area);
+        canvas.push_scroll_clip(area);
         let scroll_vis = self.mobile_scroll + self.scroll_over.offset;
         for (i, slot) in shown.slots.iter().enumerate() {
             let col = i % cols;
@@ -2633,9 +2626,7 @@ impl InGame {
                 let fitted =
                     Rect::new(shot.x + (shot.w - w) * 0.5, shot.y + (shot.h - h) * 0.5, w, h);
                 canvas.image(fitted, pic, 1.0);
-            } else if shot.y + shot.h * 0.5 - 10.0 * u >= area.y
-                && shot.y + shot.h * 0.5 + 10.0 * u <= area.y + area.h
-            {
+            } else {
                 self.text.draw_centred(
                     canvas,
                     (shot.x + shot.w * 0.5, shot.y + shot.h * 0.5 + 4.5 * u),
@@ -2650,17 +2641,15 @@ impl InGame {
             let badge_txt = format!("Slot {}", slot.slot);
             let bw = self.text.width(&badge_txt, 10.5 * u, Face::Bold) + 12.0 * u;
             let badge = Rect::new(shot.x + 5.0 * u, shot.y + 5.0 * u, bw, 19.0 * u);
-            if badge.y >= area.y - 1.0 && badge.y + badge.h <= area.y + area.h + 1.0 {
-                canvas.rounded(badge, 6.0 * u, Rgba(12, 16, 24, 215));
-                self.text.draw_centred(
-                    canvas,
-                    (badge.x + badge.w * 0.5, badge.y + badge.h * 0.5 + 3.5 * u),
-                    &badge_txt,
-                    10.5 * u,
-                    Face::Bold,
-                    c.text,
-                );
-            }
+            canvas.rounded(badge, 6.0 * u, Rgba(12, 16, 24, 215));
+            self.text.draw_centred(
+                canvas,
+                (badge.x + badge.w * 0.5, badge.y + badge.h * 0.5 + 3.5 * u),
+                &badge_txt,
+                10.5 * u,
+                Face::Bold,
+                c.text,
+            );
 
             // Corner delete button when slot is used (>= 36dp for clean touch targets).
             if slot.used {
@@ -2669,17 +2658,15 @@ impl InGame {
                     Rect::new(shot.x + shot.w - del_s - 4.0 * u, shot.y + 4.0 * u, del_s, del_s);
                 let y0 = del_r.y.max(area.y);
                 let y1 = (del_r.y + del_r.h).min(area.y + area.h);
-                if del_r.y >= area.y - 1.0 && del_r.y + del_r.h <= area.y + area.h + 1.0 {
-                    canvas.rounded(del_r, 8.0 * u, c.danger.alpha(190));
-                    self.text.draw_centred(
-                        canvas,
-                        (del_r.x + del_r.w * 0.5, del_r.y + del_r.h * 0.5 + 5.0 * u),
-                        ui::TRASH,
-                        14.0 * u,
-                        Face::Icons,
-                        Rgba::hex(0xffffff),
-                    );
-                }
+                canvas.rounded(del_r, 8.0 * u, c.danger.alpha(190));
+                self.text.draw_centred(
+                    canvas,
+                    (del_r.x + del_r.w * 0.5, del_r.y + del_r.h * 0.5 + 5.0 * u),
+                    ui::TRASH,
+                    14.0 * u,
+                    Face::Icons,
+                    Rgba::hex(0xffffff),
+                );
                 if y1 - y0 >= 36.0 * u {
                     self.hits.push((
                         Rect::new(del_r.x, y0, del_r.w, y1 - y0),
@@ -2690,17 +2677,15 @@ impl InGame {
 
             // Timestamp line.
             let meta_y = shot.y + shot.h + 17.0 * u;
-            if meta_y - 12.0 * u >= area.y && meta_y + 4.0 * u <= area.y + area.h {
-                let wfit = self.text.fit(&slot.when, 11.5 * u, Face::Regular, shot.w);
-                self.text.draw(
-                    canvas,
-                    (shot.x + 2.0 * u, meta_y),
-                    &wfit,
-                    11.5 * u,
-                    Face::Regular,
-                    c.dim,
-                );
-            }
+            let wfit = self.text.fit(&slot.when, 11.5 * u, Face::Regular, shot.w);
+            self.text.draw(
+                canvas,
+                (shot.x + 2.0 * u, meta_y),
+                &wfit,
+                11.5 * u,
+                Face::Regular,
+                c.dim,
+            );
 
             // Action row: Save + Load buttons (>= 38dp touch target height).
             let btn_h = 38.0 * u;

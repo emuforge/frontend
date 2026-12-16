@@ -576,9 +576,6 @@ pub fn draw_no_art_card(
                 canvas.rounded_grad_h(card, r, Rgba(255, 255, 255, 14), sys_col.alpha(34));
             }
             canvas.push_clip(card);
-            let clip = canvas.clip_rect();
-            let vis_w = (clip.x + clip.w - card.x).min(card.w).max(0.0);
-            let vis_bottom = (clip.y + clip.h).min(card.y + card.h);
 
             // Subtle console-striped cartridge sheen bands (matching deck-big-picture.html).
             let stripe_col = Rgba(255, 255, 255, if light { 22 } else { 15 });
@@ -614,10 +611,9 @@ pub fn draw_no_art_card(
                 );
             }
 
-            let text_room = (vis_w - pad_x * 2.0).max(0.0);
+            let text_room = (card.w - pad_x * 2.0).max(0.0);
             let draw_x = card.x + pad_x;
-            // Only paint text inside the visible portion of the clip so peeking cards never clip.
-            if text_room >= 24.0 * u && draw_x >= clip.x - 1.0 {
+            if text_room >= 24.0 * u {
                 // System · Year uppercase eyebrow.
                 let badge = format!(
                     "{}{}",
@@ -626,17 +622,15 @@ pub fn draw_no_art_card(
                 );
                 let bsz = (if big { 11.5 } else { 9.8 }) * u;
                 let badge_y = card.y + 34.0 * u;
-                if badge_y - bsz >= clip.y && badge_y + bsz * 0.3 <= vis_bottom {
-                    let bfit = text.fit(&badge, bsz, Face::Bold, text_room);
-                    text.draw(
-                        canvas,
-                        (draw_x, badge_y),
-                        &bfit,
-                        bsz,
-                        Face::Bold,
-                        Rgba::hex(0xffffff).alpha(215),
-                    );
-                }
+                let bfit = text.fit(&badge, bsz, Face::Bold, text_room);
+                text.draw(
+                    canvas,
+                    (draw_x, badge_y),
+                    &bfit,
+                    bsz,
+                    Face::Bold,
+                    Rgba::hex(0xffffff).alpha(215),
+                );
 
                 // Bold left-aligned hero display title.
                 let tsz = (if big { 26.0 } else { 16.5 }) * u;
@@ -644,14 +638,12 @@ pub fn draw_no_art_card(
                 let lh = tsz * 1.16;
                 let mut ty = card.y + 52.0 * u + tsz * 0.72;
                 let ink = Rgba::hex(0xffffff);
-                let max_ty = (card.y + card.h - 54.0 * u).min(vis_bottom - tsz * 0.35);
+                let max_ty = card.y + card.h - 54.0 * u;
                 for line in lines {
                     if ty > max_ty {
                         break;
                     }
-                    if ty - tsz * 0.85 >= clip.y {
-                        text.draw(canvas, (draw_x, ty), &line, tsz, Face::Bold, ink);
-                    }
+                    text.draw(canvas, (draw_x, ty), &line, tsz, Face::Bold, ink);
                     ty += lh;
                 }
 
@@ -662,20 +654,17 @@ pub fn draw_no_art_card(
                     let pw = (text.width(pill_lbl, psz, Face::MonoBold) + 14.0 * u).min(text_room);
                     let ph = 18.0 * u;
                     let pr = Rect::new(draw_x, card.y + card.h - ph - 32.0 * u, pw, ph);
-                    if pr.y >= clip.y && pr.y + pr.h <= vis_bottom {
-                        canvas.rounded(pr, 5.0 * u, Rgba(0, 0, 0, 96));
-                        canvas.outline(pr, 5.0 * u, 1.0, Rgba(255, 255, 255, 68));
-                        let pfit =
-                            text.fit(pill_lbl, psz, Face::MonoBold, (pw - 8.0 * u).max(12.0));
-                        text.draw_centred(
-                            canvas,
-                            (pr.x + pr.w * 0.5, pr.y + ph * 0.5 + psz * 0.36),
-                            &pfit,
-                            psz,
-                            Face::MonoBold,
-                            Rgba::hex(0xf8fafc),
-                        );
-                    }
+                    canvas.rounded(pr, 5.0 * u, Rgba(0, 0, 0, 96));
+                    canvas.outline(pr, 5.0 * u, 1.0, Rgba(255, 255, 255, 68));
+                    let pfit = text.fit(pill_lbl, psz, Face::MonoBold, (pw - 8.0 * u).max(12.0));
+                    text.draw_centred(
+                        canvas,
+                        (pr.x + pr.w * 0.5, pr.y + ph * 0.5 + psz * 0.36),
+                        &pfit,
+                        psz,
+                        Face::MonoBold,
+                        Rgba::hex(0xf8fafc),
+                    );
                 }
             }
             let _ = sys_code;
@@ -688,9 +677,6 @@ pub fn draw_no_art_card(
             let is_disc = matches!(sys_code, "PS1" | "PSX" | "XBOX" | "XBX");
             let cr = r.min(6.0 * u);
             canvas.push_clip(card);
-            let clip = canvas.clip_rect();
-            let vis_right = (clip.x + clip.w).min(card.x + card.w);
-            let vis_bottom = (clip.y + clip.h).min(card.y + card.h);
 
             if is_disc {
                 // Optical Disc Jewel Case / Xbox Emerald Keep Case.
@@ -702,7 +688,7 @@ pub fn draw_no_art_card(
                 canvas.hairline_v(card.x + spine_w, card.y, card.h, Rgba(255, 255, 255, 48));
 
                 let fx = card.x + spine_w + 8.0 * u;
-                let fw = (vis_right - 8.0 * u - fx).max(0.0);
+                let fw = (card.x + card.w - 8.0 * u - fx).max(0.0);
                 // Subtle optical disc ring motif in top-right of front cover.
                 if card.w >= 88.0 * u && card.h >= 90.0 * u {
                     let ring_r = (if big { 17.0 } else { 12.0 } * u).min(card.w * 0.14);
@@ -713,43 +699,32 @@ pub fn draw_no_art_card(
                         canvas.circle((rcx, rcy), ring_r * 0.34, Rgba::hex(0x16131c));
                     }
                 }
-                if fw >= 26.0 * u && fx >= clip.x - 1.0 {
+                if fw >= 26.0 * u {
                     let hsz = (if big { 10.5 } else { 8.5 }) * u;
                     let hy = card.y + 16.0 * u;
-                    if hy - hsz >= clip.y && hy + hsz * 0.3 <= vis_bottom {
-                        let code_fit = text.fit(sys_code, hsz, Face::MonoBold, fw);
-                        text.draw(
-                            canvas,
-                            (fx, hy),
-                            &code_fit,
-                            hsz,
-                            Face::MonoBold,
-                            sys_col.lighten(0.28),
-                        );
-                    }
+                    let code_fit = text.fit(sys_code, hsz, Face::MonoBold, fw);
+                    text.draw(
+                        canvas,
+                        (fx, hy),
+                        &code_fit,
+                        hsz,
+                        Face::MonoBold,
+                        sys_col.lighten(0.28),
+                    );
                     let tsz = (if big { 20.0 } else { 13.5 } * u).min((fw * 0.16).max(10.5 * u));
                     let lines = text.wrap(title, tsz, Face::Bold, fw, if big { 3 } else { 4 });
                     let lh = tsz * 1.18;
                     let mut ty = card.y + card.h * 0.44 - (lines.len() as f32 * lh) * 0.35 + tsz;
-                    let max_ty = (card.y + card.h - 26.0 * u).min(vis_bottom - tsz * 0.35);
+                    let max_ty = card.y + card.h - 26.0 * u;
                     for line in lines {
                         if ty > max_ty {
                             break;
                         }
-                        if ty - tsz * 0.85 >= clip.y {
-                            text.draw(
-                                canvas,
-                                (fx, ty),
-                                &line,
-                                tsz,
-                                Face::Bold,
-                                Rgba::hex(0xfffaf0),
-                            );
-                        }
+                        text.draw(canvas, (fx, ty), &line, tsz, Face::Bold, Rgba::hex(0xfffaf0));
                         ty += lh;
                     }
                     let foot_y = card.y + card.h - 10.0 * u;
-                    if card.h >= 90.0 * u && foot_y - 9.0 * u >= clip.y && foot_y <= vis_bottom {
+                    if card.h >= 90.0 * u {
                         canvas.hairline_h(fx, foot_y - 11.0 * u, fw, Rgba(255, 255, 255, 36));
                         let ftxt = year
                             .map(|y| format!("{y} · DISC"))
@@ -825,31 +800,21 @@ pub fn draw_no_art_card(
                 canvas.outline(sticker, sr, 1.0, Rgba(27, 24, 21, 88));
 
                 let sx = sticker.x + 6.0 * u;
-                let sw = (vis_right.min(sticker.x + sticker.w) - 6.0 * u - sx).max(0.0);
-                if sw >= 24.0 * u && sx >= clip.x - 1.0 {
+                let sw = (sticker.w - 12.0 * u).max(0.0);
+                if sw >= 24.0 * u {
                     let bsz = (if big { 9.5 } else { 8.0 }) * u;
                     let by = sticker.y + band_h * 0.5 + bsz * 0.35;
-                    if by - bsz >= clip.y && by + bsz * 0.3 <= vis_bottom {
-                        let band_txt = year
-                            .map(|y| format!("{sys_code} · {y}"))
-                            .unwrap_or_else(|| sys_label.to_ascii_uppercase());
-                        let bfit = text.fit(&band_txt, bsz, Face::MonoBold, sw);
-                        text.draw(
-                            canvas,
-                            (sx, by),
-                            &bfit,
-                            bsz,
-                            Face::MonoBold,
-                            Rgba::hex(0xffffff),
-                        );
-                    }
+                    let band_txt = year
+                        .map(|y| format!("{sys_code} · {y}"))
+                        .unwrap_or_else(|| sys_label.to_ascii_uppercase());
+                    let bfit = text.fit(&band_txt, bsz, Face::MonoBold, sw);
+                    text.draw(canvas, (sx, by), &bfit, bsz, Face::MonoBold, Rgba::hex(0xffffff));
 
                     // Bold dark ink title on cream paper sticker
                     let tsz = (if big { 19.0 } else { 12.5 } * u).min((sw * 0.16).max(10.0 * u));
                     let body_top = sticker.y + band_h + 6.0 * u;
                     let foot_h = if sticker.h >= 72.0 * u { 18.0 * u } else { 0.0 };
-                    let title_lim =
-                        (sticker.y + sticker.h - foot_h - 4.0 * u).min(vis_bottom - tsz * 0.35);
+                    let title_lim = sticker.y + sticker.h - foot_h - 4.0 * u;
                     let lines = text.wrap(title, tsz, Face::Bold, sw, 3);
                     let lh = tsz * 1.16;
                     let mut ty = body_top + tsz * 0.85;
@@ -857,16 +822,7 @@ pub fn draw_no_art_card(
                         if ty > title_lim {
                             break;
                         }
-                        if ty - tsz * 0.85 >= clip.y {
-                            text.draw(
-                                canvas,
-                                (sx, ty),
-                                &line,
-                                tsz,
-                                Face::Bold,
-                                Rgba::hex(0x171411),
-                            );
-                        }
+                        text.draw(canvas, (sx, ty), &line, tsz, Face::Bold, Rgba::hex(0x171411));
                         ty += lh;
                     }
 
@@ -874,46 +830,39 @@ pub fn draw_no_art_card(
                     if foot_h > 0.0 {
                         let fy = sticker.y + sticker.h - 6.0 * u;
                         let rule_y = sticker.y + sticker.h - foot_h;
-                        if rule_y >= clip.y && fy <= vis_bottom {
-                            canvas.hairline_h(sx, rule_y, sw, Rgba(27, 24, 21, 42));
-                            let seal_r = (5.5 * u).min(foot_h * 0.38);
-                            let scx = sticker.x + sticker.w - seal_r - 6.0 * u;
-                            let scy = rule_y + foot_h * 0.5;
-                            if scx - seal_r > sx + 16.0 * u {
-                                canvas.circle((scx, scy), seal_r, Rgba::hex(0xf4c44e));
-                                canvas.outline(
-                                    Rect::new(
-                                        scx - seal_r,
-                                        scy - seal_r,
-                                        seal_r * 2.0,
-                                        seal_r * 2.0,
-                                    ),
-                                    seal_r,
-                                    1.2,
-                                    Rgba::hex(0x9a6700),
-                                );
-                            }
-                            let flbl = text.fit(
-                                sys_label,
-                                8.0 * u,
-                                Face::MonoBold,
-                                (sw - seal_r * 2.0 - 8.0 * u).max(16.0 * u),
-                            );
-                            text.draw(
-                                canvas,
-                                (sx, fy),
-                                &flbl,
-                                8.0 * u,
-                                Face::MonoBold,
-                                Rgba::hex(0x4a4339),
+                        canvas.hairline_h(sx, rule_y, sw, Rgba(27, 24, 21, 42));
+                        let seal_r = (5.5 * u).min(foot_h * 0.38);
+                        let scx = sticker.x + sticker.w - seal_r - 6.0 * u;
+                        let scy = rule_y + foot_h * 0.5;
+                        if scx - seal_r > sx + 16.0 * u {
+                            canvas.circle((scx, scy), seal_r, Rgba::hex(0xf4c44e));
+                            canvas.outline(
+                                Rect::new(scx - seal_r, scy - seal_r, seal_r * 2.0, seal_r * 2.0),
+                                seal_r,
+                                1.2,
+                                Rgba::hex(0x9a6700),
                             );
                         }
+                        let flbl = text.fit(
+                            sys_label,
+                            8.0 * u,
+                            Face::MonoBold,
+                            (sw - seal_r * 2.0 - 8.0 * u).max(16.0 * u),
+                        );
+                        text.draw(
+                            canvas,
+                            (sx, fy),
+                            &flbl,
+                            8.0 * u,
+                            Face::MonoBold,
+                            Rgba::hex(0x4a4339),
+                        );
                     }
                 }
 
                 // Bottom molded cartridge insertion notch
                 let arrow_y = sticker.y + sticker.h + (st_bot_margin * 0.45);
-                if arrow_y + 3.0 * u <= vis_bottom {
+                if arrow_y + 3.0 * u <= card.y + card.h {
                     let aw = (14.0 * u).min(card.w * 0.16);
                     canvas.rounded(
                         Rect::new(card.x + (card.w - aw) * 0.5, arrow_y, aw, 3.0 * u),
@@ -946,9 +895,6 @@ pub fn draw_no_art_card(
             // Flatten top corners of the body right underneath the colored folio band.
             canvas.fill(Rect::new(card.x, card.y + band_h, card.w, cr.min(body_r.h)), sleeve_top);
             canvas.push_clip(card);
-            let clip = canvas.clip_rect();
-            let vis_right = (clip.x + clip.w).min(card.x + card.w);
-            let vis_bottom = (clip.y + clip.h).min(card.y + card.h);
 
             // Left vertical archival spine strip.
             let spine_w = if card.w >= 110.0 * u { (16.0 * u).min(card.w * 0.13) } else { 0.0 };
@@ -968,33 +914,24 @@ pub fn draw_no_art_card(
             let pad = (if big { 14.0 } else { 10.0 } * u).min(card.w * 0.08);
             let ix = card.x + spine_w + pad;
             let iy = card.y + band_h + pad;
-            let iw = (vis_right - pad - ix).max(0.0);
+            let iw = (card.x + card.w - pad - ix).max(0.0);
             let ih = (card.y + card.h - pad - iy).max(0.0);
 
-            if iw >= 32.0 * u && ih >= 48.0 * u && ix >= clip.x - 1.0 {
+            if iw >= 32.0 * u && ih >= 48.0 * u {
                 // Top catalog header row (system code left, year/ARCHIVE right) + hairline rule.
                 let hsz = (if big { 10.0 } else { 8.5 }) * u;
                 let hdr_y = iy + hsz * 0.95;
                 let rule_y = iy + hsz + 7.0 * u;
-                if hdr_y - hsz >= clip.y && rule_y <= vis_bottom {
-                    let yr_s = year.map(|y| y.to_string()).unwrap_or_default();
-                    let yw = if yr_s.is_empty() { 0.0 } else { text.width(&yr_s, hsz, Face::Mono) };
-                    let code_room =
-                        if yr_s.is_empty() { iw } else { (iw - yw - 8.0 * u).max(16.0 * u) };
-                    let cfit = text.fit(sys_code, hsz, Face::MonoBold, code_room);
-                    text.draw(canvas, (ix, hdr_y), &cfit, hsz, Face::MonoBold, sleeve_dim);
-                    if !yr_s.is_empty() && ix + iw - yw > ix + 18.0 * u {
-                        text.draw(
-                            canvas,
-                            (ix + iw - yw, hdr_y),
-                            &yr_s,
-                            hsz,
-                            Face::Mono,
-                            sleeve_dim,
-                        );
-                    }
-                    canvas.hairline_h(ix, rule_y, iw, sleeve_rule);
+                let yr_s = year.map(|y| y.to_string()).unwrap_or_default();
+                let yw = if yr_s.is_empty() { 0.0 } else { text.width(&yr_s, hsz, Face::Mono) };
+                let code_room =
+                    if yr_s.is_empty() { iw } else { (iw - yw - 8.0 * u).max(16.0 * u) };
+                let cfit = text.fit(sys_code, hsz, Face::MonoBold, code_room);
+                text.draw(canvas, (ix, hdr_y), &cfit, hsz, Face::MonoBold, sleeve_dim);
+                if !yr_s.is_empty() && ix + iw - yw > ix + 18.0 * u {
+                    text.draw(canvas, (ix + iw - yw, hdr_y), &yr_s, hsz, Face::Mono, sleeve_dim);
                 }
+                canvas.hairline_h(ix, rule_y, iw, sleeve_rule);
 
                 // Footer zone reserved at the bottom (hairline + system label + framed crest).
                 let foot_h =
@@ -1004,7 +941,7 @@ pub fn draw_no_art_card(
                 // Oversized left-aligned editorial serif title.
                 let tsz = (if big { 24.0 } else { 15.0 } * u).min((iw * 0.16).max(11.5 * u));
                 let title_top = rule_y + 10.0 * u;
-                let title_lim = (foot_top - 14.0 * u).min(vis_bottom - tsz * 0.35);
+                let title_lim = foot_top - 14.0 * u;
                 let max_lines = if big { 3 } else { 4 };
                 let lines = text.wrap(title, tsz, Face::SerifBold, iw, max_lines);
                 let lh = tsz * 1.18;
@@ -1014,16 +951,14 @@ pub fn draw_no_art_card(
                     if ty > title_lim {
                         break;
                     }
-                    if ty - tsz * 0.85 >= clip.y {
-                        text.draw(canvas, (ix, ty), &line, tsz, Face::SerifBold, sleeve_ink);
-                        last_y = ty;
-                    }
+                    text.draw(canvas, (ix, ty), &line, tsz, Face::SerifBold, sleeve_ink);
+                    last_y = ty;
                     ty += lh;
                 }
 
                 // Short Swiss system-color accent rule beneath the title.
                 let rule2_y = (last_y + 9.0 * u).min(foot_top - 8.0 * u);
-                if rule2_y >= clip.y && rule2_y + 2.5 * u <= vis_bottom && rule2_y > title_top {
+                if rule2_y > title_top {
                     canvas.fill(
                         Rect::new(ix, rule2_y, (24.0 * u).min(iw * 0.35), (2.0 * u).max(1.5)),
                         sys_col,
@@ -1031,7 +966,7 @@ pub fn draw_no_art_card(
                 }
 
                 // Footer: hairline + system label + geometric crest badge.
-                if foot_h > 0.0 && foot_top >= clip.y && foot_top + foot_h <= vis_bottom {
+                if foot_h > 0.0 {
                     canvas.hairline_h(ix, foot_top, iw, sleeve_rule);
                     let crest_sz = (if big { 24.0 } else { 20.0 } * u).min(foot_h - 6.0 * u);
                     let crest_r = Rect::new(

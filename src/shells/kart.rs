@@ -533,7 +533,7 @@ fn draw_kart_rack(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f32) 
     home.top = home.top.clamp(0.0, max_top);
     home.scroll_step_px = tier_h;
 
-    canvas.push_clip(shelves_r);
+    canvas.push_scroll_clip(shelves_r);
     let first_row = home.top.floor() as usize;
     let offset_y = (home.top - first_row as f32) * tier_h + home.games_over.offset;
 
@@ -848,7 +848,7 @@ fn draw_pvm_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, u: f32) {
     }
     canvas.outline(well, 8.0 * u, 2.0, Rgba(0, 0, 0, 195));
     // Subtle CRT phosphor scanlines inside screen well.
-    canvas.push_clip(well);
+    canvas.push_scroll_clip(well);
     let mut scan_y = well.y + 2.0;
     while scan_y < well.y + well.h {
         canvas.fill(Rect::new(well.x, scan_y, well.w, 1.0), Rgba(255, 255, 255, 6));
@@ -1592,7 +1592,7 @@ fn draw_cartridge_caddy(
     home.top = home.top.clamp(0.0, max_top);
     home.scroll_step_px = step;
 
-    canvas.push_clip(strip);
+    canvas.push_scroll_clip(strip);
     let first = home.top.floor() as usize;
     let off_x = (home.top - first as f32) * step + home.games_over.offset;
     for (pos, &group_at) in shown.iter().enumerate().skip(first).take(vis_cols + 2) {
@@ -1638,18 +1638,16 @@ fn draw_cartridge_caddy(
             canvas.outline(thumb, 5.0 * u, 1.0, c.high);
         }
 
-        // Caption below thumbnail (guarded so partially clipped right-edge cards never trip text_clipped).
-        if thumb.x >= strip.x - 1.0 && thumb.x + thumb.w <= strip.x + strip.w + 1.0 {
-            let tfit = home.text.fit(&display, 10.5 * u, Face::Bold, card_w - 4.0 * u);
-            home.text.draw_centred(
-                canvas,
-                (thumb.x + card_w * 0.5, thumb.y + art_h + 14.0 * u),
-                &tfit,
-                10.5 * u,
-                Face::Bold,
-                if active { c.text } else { c.dim },
-            );
-        }
+        // Caption below thumbnail, clipped smoothly by the outer scroll clip.
+        let tfit = home.text.fit(&display, 10.5 * u, Face::Bold, card_w - 4.0 * u);
+        home.text.draw_centred(
+            canvas,
+            (thumb.x + card_w * 0.5, thumb.y + art_h + 14.0 * u),
+            &tfit,
+            10.5 * u,
+            Face::Bold,
+            if active { c.text } else { c.dim },
+        );
 
         push_clipped_hit(&mut home.hits, full, strip, min_hit, Hit::Game(pos));
     }
@@ -1693,7 +1691,7 @@ fn draw_spines_list(home: &mut Home, canvas: &mut Canvas<'_>, wall: Rect, min_hi
     home.top = home.top.clamp(0.0, max_top);
     home.scroll_step_px = step_y;
 
-    canvas.push_clip(wall);
+    canvas.push_scroll_clip(wall);
     let first = home.top.floor() as usize;
     let offset_y = (home.top - first as f32) * step_y + home.games_over.offset;
     let vis_top = wall.y;
@@ -2070,7 +2068,7 @@ fn draw_kart_catalog(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f3
     home.top = home.top.clamp(0.0, max_top);
     home.scroll_step_px = row_h;
 
-    canvas.push_clip(body);
+    canvas.push_scroll_clip(body);
     let first = home.top.floor() as usize;
     let off_y = (home.top - first as f32) * row_h + home.games_over.offset;
     let vis_top = body.y;
@@ -2275,7 +2273,7 @@ fn draw_console_switch_strip(
     }
     home.tabs_moved = home.tabs_moved.clamp(0.0, home.tabs_max_scroll);
 
-    canvas.push_clip(slots);
+    canvas.push_scroll_clip(slots);
     let mut x = slots.x + 2.0 * u - home.tabs_moved - home.tabs_over.offset;
     let sw_y = slots.y + (slots.h - sw_h) * 0.5;
 
@@ -2729,7 +2727,7 @@ fn draw_mobile_landscape(
     home.tabs_max_scroll = (whole_h - list_r.h).max(0.0);
     home.tabs_moved = home.tabs_moved.clamp(0.0, home.tabs_max_scroll);
 
-    canvas.push_clip(list_r);
+    canvas.push_scroll_clip(list_r);
     for (at, &kind) in tabs.iter().enumerate() {
         let ry = list_r.y + at as f32 * step - home.tabs_moved;
         let r = Rect::new(list_r.x, ry, list_r.w, row_h);
@@ -2909,7 +2907,7 @@ fn draw_mobile_content(
             home.top = home.top.clamp(0.0, max_top);
             home.scroll_step_px = tier_h;
 
-            canvas.push_clip(area);
+            canvas.push_scroll_clip(area);
             let first_row = home.top.floor() as usize;
             let off_y = (home.top - first_row as f32) * tier_h + home.games_over.offset;
             for row_i in first_row..(first_row + rows_fit + 2).min(total_rows) {
@@ -3029,7 +3027,7 @@ fn draw_mobile_content(
             home.top = home.top.clamp(0.0, max_top);
             home.scroll_step_px = step;
 
-            canvas.push_clip(area);
+            canvas.push_scroll_clip(area);
             let first = home.top.floor() as usize;
             let off_y = (home.top - first as f32) * step + home.games_over.offset;
             for (pos, &group_at) in shown.iter().enumerate().skip(first).take(rows_fit + 2) {
@@ -3156,7 +3154,7 @@ fn draw_mobile_systems_sheet(
     home.systems_sheet_max = (total_h - body.h).max(0.0);
     home.systems_sheet_scroll = home.systems_sheet_scroll.clamp(0.0, home.systems_sheet_max);
 
-    canvas.push_clip(body);
+    canvas.push_scroll_clip(body);
     for (at, &kind) in tabs.iter().enumerate() {
         let ry = body.y + at as f32 * step
             - (home.systems_sheet_scroll + home.systems_sheet_over.offset);

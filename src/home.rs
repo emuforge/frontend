@@ -3679,7 +3679,7 @@ impl Home {
 
         let clip = Rect::new(0.0, strip.y, canvas.size().0, strip.h);
         let clip_right = clip.x + clip.w;
-        canvas.push_clip(clip);
+        canvas.push_scroll_clip(clip);
         for (at, ((kind, full, short, has_img), &w)) in entries.iter().zip(&widths).enumerate() {
             let x = strip.x + pad + starts[at] - (self.tabs_moved + self.tabs_over.offset);
             let pill = Rect::new(x, chip_y, w, chip_h);
@@ -3721,28 +3721,26 @@ impl Home {
                             Face::Icons,
                             star_col,
                         );
-                        let lx = tx + icon + 4.0 * u;
-                        let room = (clip_right - lx - 4.0 * u).min(pill.x + pill.w - lx - 4.0 * u);
-                        if lx >= clip.x && room >= 12.0 * u {
-                            let fit = self.text.fit(full, 13.5 * u, Face::Bold, room);
-                            self.text.draw(canvas, (lx, baseline), &fit, 13.5 * u, Face::Bold, ink);
-                        }
-                    }
-                }
-                TabKind::All => {
-                    let lbl = if compact && !selected { short.as_str() } else { full.as_str() };
-                    let tw = self.text.width(lbl, 13.5 * u, Face::Bold);
-                    let cx = pill.x + pill.w * 0.5;
-                    if cx - tw * 0.5 >= clip.x - 1.0 && cx + tw * 0.5 <= clip_right + 1.0 {
-                        self.text.draw_centred(
+                        self.text.draw(
                             canvas,
-                            (cx, baseline),
-                            lbl,
+                            (tx + icon + 4.0 * u, baseline),
+                            full,
                             13.5 * u,
                             Face::Bold,
                             ink,
                         );
                     }
+                }
+                TabKind::All => {
+                    let lbl = if compact && !selected { short.as_str() } else { full.as_str() };
+                    self.text.draw_centred(
+                        canvas,
+                        (pill.x + pill.w * 0.5, baseline),
+                        lbl,
+                        13.5 * u,
+                        Face::Bold,
+                        ink,
+                    );
                 }
                 TabKind::System(s) => {
                     if compact && !selected && *has_img {
@@ -3760,18 +3758,14 @@ impl Home {
                         }
                     } else if compact && !selected {
                         // Subtle colored dot accent + crisp short code when no icon PNG is loaded.
-                        let tw = self.text.width(short, 13.0 * u, Face::Bold);
-                        let cx = pill.x + pill.w * 0.5;
-                        if cx - tw * 0.5 >= clip.x - 1.0 && cx + tw * 0.5 <= clip_right + 1.0 {
-                            self.text.draw_centred(
-                                canvas,
-                                (cx, baseline),
-                                short,
-                                13.0 * u,
-                                Face::Bold,
-                                ink,
-                            );
-                        }
+                        self.text.draw_centred(
+                            canvas,
+                            (pill.x + pill.w * 0.5, baseline),
+                            short,
+                            13.0 * u,
+                            Face::Bold,
+                            ink,
+                        );
                     } else {
                         let mut tx = pill.x + 12.0 * u;
                         if let Some(img) = self.logos.systems[*s].as_ref() {
@@ -3782,18 +3776,14 @@ impl Home {
                             );
                             tx += icon + 6.0 * u;
                         }
-                        let room = (clip_right - tx - 4.0 * u).min(pill.x + pill.w - tx - 4.0 * u);
-                        if tx >= clip.x && room >= 12.0 * u {
-                            let fit = self.text.fit(full, 13.5 * u, Face::Bold, room);
-                            self.text.draw(canvas, (tx, baseline), &fit, 13.5 * u, Face::Bold, ink);
-                        }
+                        self.text.draw(canvas, (tx, baseline), full, 13.5 * u, Face::Bold, ink);
                     }
                 }
             }
 
             let x0 = pill.x.max(strip.x);
             let x1 = (pill.x + pill.w).min(strip.x + strip.w);
-            if x1 > x0 {
+            if x1 - x0 >= 36.0 * u {
                 self.hits.push((Rect::new(x0, strip.y, x1 - x0, strip.h), Hit::Tab(at)));
             }
         }

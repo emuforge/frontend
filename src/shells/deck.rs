@@ -332,7 +332,7 @@ pub(crate) fn draw_system_pills_inside(
         home.tabs_moved = home.tabs_moved.clamp(0.0, max_scroll);
     }
 
-    canvas.clip(inner);
+    canvas.push_scroll_clip(inner);
     let fav_col = Rgba::hex(0xf5b942);
     let scroll_vis =
         if compact_mobile { home.tabs_moved + home.tabs_over.offset } else { home.tabs_moved };
@@ -340,17 +340,10 @@ pub(crate) fn draw_system_pills_inside(
     for (at, &kind) in tabs.iter().enumerate() {
         let x = inner.x + starts[at] - scroll_vis;
         let r = Rect::new(x, inner.y, widths[at], inner.h);
-        let vis_x0 = r.x.max(inner.x);
-        let vis_x1 = (r.x + r.w).min(inner.x + inner.w);
-        let vis_w = (vis_x1 - vis_x0).max(0.0);
-        if vis_w < 1.0 {
+        if r.x + r.w <= inner.x || r.x >= inner.x + inner.w {
             continue;
         }
         let active = at == home.tab;
-        // On narrow mobile capsules, hide partially chopped neighbor pills so no clipped icon peeks out.
-        if compact_mobile && !active && vis_w < 34.0 * u {
-            continue;
-        }
         let (lbl, cnt, img, is_fav) = tab_info(home, kind);
         let pill_col = match kind {
             TabKind::Favorites => fav_col,
@@ -495,7 +488,7 @@ pub(crate) fn draw_system_pills_inside(
         let min_hit = if compact_mobile { 36.0 * u } else { 1.0 };
         push_clipped_hit(&mut home.hits, r, inner, min_hit, Hit::Tab(at));
     }
-    canvas.unclip();
+    canvas.pop_clip();
 }
 
 /// Shared DECK Hero Stage rendered across Carousel (`Full`), Hero Banner (`Banner`), and
@@ -882,7 +875,7 @@ pub(crate) fn draw_deck_hero_stage(
     };
 
     // 5. Glowing Pill CTA Row(s)
-    let play_lbl = if game.plays > 0 { "CONTINUE" } else { "PLAY" };
+    let play_lbl = "PLAY";
     let fav_col = Rgba::hex(0xf5b942);
     let fav_lbl = if is_fav { "Favorited" } else { "Favorite" };
     home.deck_nav.has_details = true;
@@ -890,7 +883,7 @@ pub(crate) fn draw_deck_hero_stage(
 
     if mobile {
         // Mobile layout (matches deck-mobile-carousel.png):
-        // Row 1: wide [▶ CONTINUE] + [★ Favorited]
+        // Row 1: wide [▶ PLAY] + [★ Favorited]
         // Row 2: [Versions & Core] + [... Actions]
         home.deck_nav.details_two_rows = true;
         home.deck_nav.details_max = 3;
@@ -1002,7 +995,7 @@ pub(crate) fn draw_deck_hero_stage(
         home.hits.push((ar, Hit::DetailActions));
     } else {
         // Desktop / Landscape single-row CTA bar:
-        // [(A) ▶ CONTINUE] [★ Favorited] [(X) Versions & Core] [... Actions]
+        // [(A) ▶ PLAY] [★ Favorited] [(X) Versions & Core] [... Actions]
         home.deck_nav.details_two_rows = false;
         let mut details_max = 0usize;
         let mut cx = if compact_side_cta { left_x + info_w + 14.0 * u } else { left_x };
@@ -1369,7 +1362,7 @@ pub(crate) fn draw_deck_portrait_carousel(
         strip.w + clip_pad_x * 2.0,
         strip.h + clip_pad_y,
     );
-    canvas.push_clip(clip_r);
+    canvas.push_scroll_clip(clip_r);
 
     let first = vis_top.floor() as usize;
     let offset = (vis_top - first as f32) * (card_w + gap)
@@ -1718,7 +1711,7 @@ pub(crate) fn draw_deck_grid_inner(
     home.top = home.top.clamp(0.0, max_top);
     let vis_top = if gpu { home.anim.scroll.value().clamp(0.0, max_top) } else { home.top };
 
-    canvas.push_clip(Rect::new(
+    canvas.push_scroll_clip(Rect::new(
         (area.x - clip_pad_x).max(0.0),
         area.y,
         area.w + clip_pad_x * 2.0,
@@ -1841,7 +1834,7 @@ pub(crate) fn draw_deck_couch_list_inner(
     let vis_top = if gpu { home.anim.scroll.value().clamp(0.0, max_top) } else { home.top };
 
     let glow_pad_x = (14.0 * u).min(area.x);
-    canvas.push_clip(Rect::new(
+    canvas.push_scroll_clip(Rect::new(
         (area.x - glow_pad_x).max(0.0),
         area.y,
         area.w + glow_pad_x * 2.0,
@@ -1857,13 +1850,7 @@ pub(crate) fn draw_deck_couch_list_inner(
     for (line, &group_at) in shown.iter().enumerate().skip(first).take(take_n) {
         let y = area.y + zoom_pad_y + (line - first) as f32 * step - offset;
         let base_row = Rect::new(row_x, y, row_w, row_h);
-        // Skip rows completely outside or clipped to a thin sliver that would cut off text/buttons.
-        if base_row.y + row_h <= area.y + 10.0 * u || base_row.y >= area.y + area.h - 2.0 {
-            continue;
-        }
-        let vis_top_y = base_row.y.max(area.y);
-        let vis_bot_y = (base_row.y + base_row.h).min(area.y + area.h);
-        if vis_bot_y - vis_top_y < (row_h * 0.72).max(min_hit) {
+        if base_row.y + row_h <= area.y || base_row.y >= area.y + area.h {
             continue;
         }
         let active = line == home.chosen;
@@ -2125,10 +2112,6 @@ fn draw_deck_cover_card(
         );
     }
 
-    let clip = canvas.clip_rect();
-    let clip_right = clip.x + clip.w;
-    let clip_bottom = clip.y + clip.h;
-
     // Top-left compatibility stage dot (`compat-dot`)
     if let Some(st) = stage {
         let dot_col = c.stages[st.at()];
@@ -2152,7 +2135,7 @@ fn draw_deck_cover_card(
         );
     }
 
-    // Bottom-left frosted dark system chip (`[icon] SNES`), only drawn when fully inside clip.
+    // Bottom-left frosted dark system chip (`[icon] SNES`), clipped smoothly by outer scroll clip.
     let scode = short_system_code(sys.folder);
     let has_ic = home.logos.systems[game.system].is_some();
     let chip_h = 20.0 * u;
@@ -2161,27 +2144,21 @@ fn draw_deck_cover_card(
         + if has_ic { 15.0 * u } else { 0.0 })
     .min(frame.w - 16.0 * u);
     let cr = Rect::new(frame.x + 8.0 * u, frame.y + frame.h - chip_h - 8.0 * u, chip_w, chip_h);
-    if cr.x >= clip.x - 1.0
-        && cr.x + cr.w <= clip_right + 1.0
-        && cr.y >= clip.y - 1.0
-        && cr.y + cr.h <= clip_bottom + 1.0
-    {
-        canvas.rounded(cr, 7.0 * u, Rgba(10, 14, 26, 206));
-        canvas.outline(cr, 7.0 * u, 1.0, Rgba(255, 255, 255, 36));
-        let mut ctx_x = cr.x + 6.0 * u;
-        if let Some(im) = &home.logos.systems[game.system] {
-            canvas.image(Rect::new(ctx_x, cr.y + 3.5 * u, 12.5 * u, 12.5 * u), im, 1.0);
-            ctx_x += 15.5 * u;
-        }
-        home.text.draw(
-            canvas,
-            (ctx_x, cr.y + 13.5 * u),
-            scode,
-            9.8 * u,
-            Face::Bold,
-            Rgba::hex(0xf8fafc),
-        );
+    canvas.rounded(cr, 7.0 * u, Rgba(10, 14, 26, 206));
+    canvas.outline(cr, 7.0 * u, 1.0, Rgba(255, 255, 255, 36));
+    let mut ctx_x = cr.x + 6.0 * u;
+    if let Some(im) = &home.logos.systems[game.system] {
+        canvas.image(Rect::new(ctx_x, cr.y + 3.5 * u, 12.5 * u, 12.5 * u), im, 1.0);
+        ctx_x += 15.5 * u;
     }
+    home.text.draw(
+        canvas,
+        (ctx_x, cr.y + 13.5 * u),
+        scode,
+        9.8 * u,
+        Face::Bold,
+        Rgba::hex(0xf8fafc),
+    );
 
     // Glowing 3px 10-foot focus ring (GPU SDF glow or CPU 3-ring alpha glow)!
     if active || focus_t > 0.05 {
@@ -2191,33 +2168,28 @@ fn draw_deck_cover_card(
         canvas.outline(frame, r, 1.2, Rgba(255, 255, 255, 30));
     }
 
-    // Caption below the cover frame (Title + `1994 · Playable`), fit strictly inside visible clip.
+    // Caption below the cover frame (Title + `1994 · Playable`), clipped smoothly by outer scroll clip.
     if caption_h >= 18.0 * u {
         let cap_x = frame.x + 2.0 * u;
-        let vis_cap_w = (clip_right - cap_x - 4.0 * u).min(frame.w - 4.0 * u);
-        if cap_x >= clip.x - 1.0 && vis_cap_w >= 28.0 * u {
-            let cap_y = frame.y + frame.h + 15.0 * u;
-            if cap_y - 11.0 * u >= clip.y && cap_y + 4.0 * u <= clip_bottom {
-                let tfit = home.text.fit(&display, 13.0 * u, Face::Bold, vis_cap_w);
-                home.text.draw(canvas, (cap_x, cap_y), &tfit, 13.0 * u, Face::Bold, c.text);
-            }
+        let cap_w = (frame.w - 4.0 * u).max(24.0 * u);
+        let cap_y = frame.y + frame.h + 15.0 * u;
+        let tfit = home.text.fit(&display, 13.0 * u, Face::Bold, cap_w);
+        home.text.draw(canvas, (cap_x, cap_y), &tfit, 13.0 * u, Face::Bold, c.text);
 
-            let sub_y = cap_y + 15.0 * u;
-            if caption_h >= 28.0 * u && sub_y - 10.0 * u >= clip.y && sub_y + 4.0 * u <= clip_bottom
-            {
-                let mut sub_bits = Vec::new();
-                if let Some(yr) = year {
-                    sub_bits.push(yr.to_string());
-                }
-                if let Some(st) = stage {
-                    sub_bits.push(st.words().to_owned());
-                } else {
-                    sub_bits.push(sys.label.to_owned());
-                }
-                let sub_raw = sub_bits.join("  ·  ");
-                let sfit = home.text.fit(&sub_raw, 11.0 * u, Face::Regular, vis_cap_w);
-                home.text.draw(canvas, (cap_x, sub_y), &sfit, 11.0 * u, Face::Regular, c.dim);
+        let sub_y = cap_y + 15.0 * u;
+        if caption_h >= 28.0 * u {
+            let mut sub_bits = Vec::new();
+            if let Some(yr) = year {
+                sub_bits.push(yr.to_string());
             }
+            if let Some(st) = stage {
+                sub_bits.push(st.words().to_owned());
+            } else {
+                sub_bits.push(sys.label.to_owned());
+            }
+            let sub_raw = sub_bits.join("  ·  ");
+            let sfit = home.text.fit(&sub_raw, 11.0 * u, Face::Regular, cap_w);
+            home.text.draw(canvas, (cap_x, sub_y), &sfit, 11.0 * u, Face::Regular, c.dim);
         }
     }
 }
@@ -2988,7 +2960,7 @@ fn draw_mobile_systems_sheet(home: &mut Home, canvas: &mut Canvas<'_>, fm: Frame
     home.systems_sheet_scroll = home.systems_sheet_scroll.clamp(0.0, home.systems_sheet_max);
     let tile_w = (body.w - gap * (cols.saturating_sub(1) as f32)) / cols as f32;
 
-    canvas.clip(body);
+    canvas.push_scroll_clip(body);
     let fav_col = Rgba::hex(0xf5b942);
     for (at, &kind) in tabs.iter().enumerate() {
         let row = at / cols;
@@ -3043,11 +3015,11 @@ fn draw_mobile_systems_sheet(home: &mut Home, canvas: &mut Canvas<'_>, fm: Frame
 
         let y0 = r.y.max(body.y);
         let y1 = (r.y + r.h).min(body.y + body.h);
-        if y1 > y0 {
+        if y1 - y0 >= 36.0 * u {
             home.hits.push((Rect::new(r.x, y0, r.w, y1 - y0), Hit::MobileSystemPick(at)));
         }
     }
-    canvas.unclip();
+    canvas.pop_clip();
 }
 
 #[cfg(test)]
@@ -3126,5 +3098,26 @@ mod tests {
             }
             assert!(checked >= 4, "{layout:?}: expected to verify zoomed cards/rows");
         }
+    }
+
+    #[test]
+    fn deck_hero_play_button_always_reads_play_even_after_previous_plays() {
+        let (_root, mut home) = sample_deck_home(Layout::Showcase);
+        home.library.games[0].plays = 7;
+
+        let mut rec = forge_app::ui_inspect::UiRecorder::new();
+        {
+            let mut canvas = crate::draw::Canvas::inspecting(&mut rec, (1280, 720));
+            home.draw_all(&mut canvas);
+        }
+        let snap = rec.finish((1280, 720), forge_app::shell::DisplayMetrics::default());
+        assert!(
+            snap.texts.iter().any(|t| t.text.trim() == "PLAY"),
+            "expected PLAY label on hero CTA"
+        );
+        assert!(
+            !snap.texts.iter().any(|t| t.text.trim().eq_ignore_ascii_case("CONTINUE")),
+            "CONTINUE label must not be rendered on play CTA"
+        );
     }
 }

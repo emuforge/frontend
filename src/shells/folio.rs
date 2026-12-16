@@ -281,7 +281,7 @@ fn draw_atelier_rail(
     }
     home.tabs_moved = home.tabs_moved.clamp(0.0, home.tabs_max_scroll);
 
-    canvas.push_clip(list_area);
+    canvas.push_scroll_clip(list_area);
     if let Some(hy) = heading_y {
         let draw_hy = list_area.y + hy - home.tabs_moved;
         if !collapsed {
@@ -1111,7 +1111,7 @@ fn draw_folio_spotlight_and_gallery(home: &mut Home, canvas: &mut Canvas<'_>, ar
 
     let clip_r =
         Rect::new(shelf.x - 4.0 * u, shelf.y - 4.0 * u, shelf.w + 8.0 * u, shelf.h + 8.0 * u);
-    canvas.push_clip(clip_r);
+    canvas.push_scroll_clip(clip_r);
     let first_row = home.top.floor() as usize;
     let offset_y = (home.top - first_row as f32) * step_y;
 
@@ -1225,46 +1225,35 @@ fn draw_folio_cover_card(
         canvas.outline(art_r, 7.0 * u, 2.0 * u, c.accent.alpha(180));
     }
 
-    // Quiet serif title + mono system/year caption below cover (clipped strictly inside clip rect).
-    let clip = canvas.clip_rect();
+    // Quiet serif title + mono system/year caption below cover (clipped smoothly by scroll clip).
     let cap_x = rect.x + 2.0 * u;
-    let vis_cap_w = ((clip.x + clip.w) - cap_x - 2.0 * u).min(rect.w - 4.0 * u);
-    if cap_x >= clip.x - 1.0 && vis_cap_w >= 24.0 * u {
-        let ty = art_r.y + art_r.h + 15.5 * u;
-        if ty - 12.0 * u >= clip.y && ty + 4.0 * u <= clip.y + clip.h {
-            let tfit = home.text.fit(&disp, 13.0 * u, Face::SerifBold, vis_cap_w);
-            home.text.draw(
-                canvas,
-                (cap_x, ty),
-                &tfit,
-                13.0 * u,
-                Face::SerifBold,
-                if active { c.text } else { c.text.alpha(225) },
-            );
-        }
-        let sy = art_r.y + art_r.h + 31.0 * u;
-        if sy - 10.0 * u >= clip.y && sy + 3.0 * u <= clip.y + clip.h {
-            let yr_s = year.map(|v| v.to_string()).unwrap_or_default();
-            let yw =
-                if yr_s.is_empty() { 0.0 } else { home.text.width(&yr_s, 10.0 * u, Face::Mono) };
-            let show_yr = !yr_s.is_empty()
-                && vis_cap_w - yw > 44.0 * u
-                && rect.x + rect.w - 2.0 * u <= clip.x + clip.w;
-            let sys_room =
-                if show_yr { (vis_cap_w - yw - 8.0 * u).max(16.0 * u) } else { vis_cap_w };
-            let sys_fit = home.text.fit(sys.label, 10.5 * u, Face::Regular, sys_room);
-            home.text.draw(canvas, (cap_x, sy), &sys_fit, 10.5 * u, Face::Regular, c.dim);
-            if show_yr {
-                home.text.draw(
-                    canvas,
-                    (rect.x + rect.w - yw - 2.0 * u, sy),
-                    &yr_s,
-                    10.0 * u,
-                    Face::Mono,
-                    c.dim,
-                );
-            }
-        }
+    let cap_w = (rect.w - 4.0 * u).max(24.0 * u);
+    let ty = art_r.y + art_r.h + 15.5 * u;
+    let tfit = home.text.fit(&disp, 13.0 * u, Face::SerifBold, cap_w);
+    home.text.draw(
+        canvas,
+        (cap_x, ty),
+        &tfit,
+        13.0 * u,
+        Face::SerifBold,
+        if active { c.text } else { c.text.alpha(225) },
+    );
+    let sy = art_r.y + art_r.h + 31.0 * u;
+    let yr_s = year.map(|v| v.to_string()).unwrap_or_default();
+    let yw = if yr_s.is_empty() { 0.0 } else { home.text.width(&yr_s, 10.0 * u, Face::Mono) };
+    let show_yr = !yr_s.is_empty() && cap_w - yw > 44.0 * u;
+    let sys_room = if show_yr { (cap_w - yw - 8.0 * u).max(16.0 * u) } else { cap_w };
+    let sys_fit = home.text.fit(sys.label, 10.5 * u, Face::Regular, sys_room);
+    home.text.draw(canvas, (cap_x, sy), &sys_fit, 10.5 * u, Face::Regular, c.dim);
+    if show_yr {
+        home.text.draw(
+            canvas,
+            (rect.x + rect.w - yw - 2.0 * u, sy),
+            &yr_s,
+            10.0 * u,
+            Face::Mono,
+            c.dim,
+        );
     }
 
     push_clipped_hit(&mut home.hits, rect, clip_bounds, min_hit_dim, Hit::Game(visible_idx));
@@ -1527,7 +1516,7 @@ fn draw_folio_hero_exhibition(home: &mut Home, canvas: &mut Canvas<'_>, area: Re
 
     let clip_r =
         Rect::new(strip.x - 4.0 * u, strip.y - 4.0 * u, strip.w + 8.0 * u, strip.h + 8.0 * u);
-    canvas.push_clip(clip_r);
+    canvas.push_scroll_clip(clip_r);
     let first = home.top.floor() as usize;
     let offset = (home.top - first as f32) * (card_w + gap) + home.games_over.offset;
 
@@ -1562,13 +1551,13 @@ fn draw_folio_dossier(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f
     home.top = home.top.clamp(0.0, max_top);
     home.scroll_step_px = row_h;
 
-    canvas.push_clip(list);
+    canvas.push_scroll_clip(list);
     let first = home.top.floor() as usize;
     let offset = (home.top - first as f32) * row_h;
-    for (line, &at) in shown.iter().enumerate().skip(first).take(rows + 1) {
+    for (line, &at) in shown.iter().enumerate().skip(first).take(rows + 2) {
         let y = list.y + (line - first) as f32 * row_h - offset;
         let row = Rect::new(list.x, y, list.w, row_h - 4.0 * u);
-        if row.y < list.y - 0.5 || row.y + row.h > list.y + list.h + 0.5 {
+        if row.y + row.h <= list.y || row.y >= list.y + list.h {
             continue;
         }
         let group = home.groups[at].clone();
@@ -1926,7 +1915,7 @@ fn draw_folio_table(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f32
     home.top = home.top.clamp(0.0, max_top);
     home.scroll_step_px = row_h;
 
-    canvas.push_clip(body);
+    canvas.push_scroll_clip(body);
     let first = home.top.floor() as usize;
     let offset = (home.top - first as f32) * row_h;
     for (line, &at) in shown.iter().enumerate().skip(first).take(rows + 1) {
@@ -2258,7 +2247,7 @@ fn draw_mobile_landscape(
     }
     home.tabs_moved = home.tabs_moved.clamp(0.0, home.tabs_max_scroll);
 
-    canvas.push_clip(list_r);
+    canvas.push_scroll_clip(list_r);
     for (at, &kind) in tabs.iter().enumerate() {
         let y = list_r.y + at as f32 * step_h - home.tabs_moved - home.tabs_over.offset;
         if y < list_r.y - 0.5 || y + row_h > list_r.y + list_r.h + 0.5 {
@@ -2495,7 +2484,7 @@ fn draw_mobile_system_strip(
     }
     home.tabs_moved = home.tabs_moved.clamp(0.0, home.tabs_max_scroll);
 
-    canvas.push_clip(strip);
+    canvas.push_scroll_clip(strip);
     let mut x = strip.x + pad - home.tabs_moved - home.tabs_over.offset;
     for (at, (txt, w)) in widths.into_iter().enumerate() {
         let r = Rect::new(x, py, w, pill_h);
@@ -2681,7 +2670,7 @@ fn draw_mobile_content(
             home.top = home.top.clamp(0.0, max_top);
             home.scroll_step_px = step_y;
 
-            canvas.push_clip(Rect::new(
+            canvas.push_scroll_clip(Rect::new(
                 grid.x - 4.0 * u,
                 grid.y - 4.0 * u,
                 grid.w + 8.0 * u,
@@ -2841,7 +2830,7 @@ fn draw_mobile_content(
 
             let clip_l = (strip.x - 4.0 * u).max(area.x);
             let clip_r = (strip.x + strip.w + 4.0 * u).min(area.x + area.w);
-            canvas.push_clip(Rect::new(
+            canvas.push_scroll_clip(Rect::new(
                 clip_l,
                 strip.y - 4.0 * u,
                 (clip_r - clip_l).max(1.0),
@@ -2876,13 +2865,13 @@ fn draw_mobile_content(
             home.top = home.top.clamp(0.0, max_top);
             home.scroll_step_px = row_h;
 
-            canvas.push_clip(list);
+            canvas.push_scroll_clip(list);
             let first = home.top.floor() as usize;
             let offset = (home.top - first as f32) * row_h + home.games_over.offset;
             for (line, &at) in shown.iter().enumerate().skip(first).take(rows + 2) {
                 let y = list.y + (line - first) as f32 * row_h - offset;
                 let row = Rect::new(list.x, y, list.w, row_h - 6.0 * u);
-                if row.y < list.y - 0.5 || row.y + row.h > list.y + list.h + 0.5 {
+                if row.y + row.h <= list.y || row.y >= list.y + list.h {
                     continue;
                 }
                 let group = home.groups[at].clone();
@@ -3006,7 +2995,7 @@ fn draw_mobile_systems_sheet(
     home.systems_sheet_max = (total_h - body.h).max(0.0);
     home.systems_sheet_scroll = home.systems_sheet_scroll.clamp(0.0, home.systems_sheet_max);
 
-    canvas.push_clip(body);
+    canvas.push_scroll_clip(body);
     let mut y = body.y - (home.systems_sheet_scroll + home.systems_sheet_over.offset);
     for (at, &kind) in tabs.iter().enumerate() {
         let r = Rect::new(body.x, y, body.w, row_h);
