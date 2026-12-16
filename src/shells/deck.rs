@@ -340,7 +340,7 @@ pub(crate) fn draw_system_pills_inside(
     for (at, &kind) in tabs.iter().enumerate() {
         let x = inner.x + starts[at] - scroll_vis;
         let r = Rect::new(x, inner.y, widths[at], inner.h);
-        if r.x + r.w <= inner.x || r.x >= inner.x + inner.w {
+        if r.x + r.w <= inner.x - 16.0 * u || r.x >= inner.x + inner.w + 16.0 * u {
             continue;
         }
         let active = at == home.tab;
@@ -1364,16 +1364,21 @@ pub(crate) fn draw_deck_portrait_carousel(
     );
     canvas.push_scroll_clip(clip_r);
 
-    let first = vis_top.floor() as usize;
-    let offset = (vis_top - first as f32) * (card_w + gap)
-        + if mobile { home.games_over.offset } else { 0.0 };
+    let first = vis_top.floor().max(0.0) as usize;
+    let start = first.saturating_sub(2);
+    let end = (first + cols + 4).min(shown.len());
+    let step = card_w + gap;
+    let over_x = if mobile { home.games_over.offset } else { 0.0 };
+    let cull_pad = card_w * 0.25 + 16.0 * u;
     let mut deferred_focused: Option<(usize, Rect, usize)> = None;
     let min_hit = if mobile { 36.0 * u } else { 1.0 };
 
-    for (at, &group_at) in shown.iter().enumerate().skip(first).take(cols + 2) {
-        let x = strip.x + (at - first) as f32 * (card_w + gap) - offset;
+    for (at, &group_at) in shown.iter().enumerate().take(end).skip(start) {
+        let x = strip.x + (at as f32 - vis_top) * step - over_x;
         let base_rect = Rect::new(x, strip.y + lift_room * 0.85, card_w, frame_h);
-        if base_rect.x + base_rect.w <= strip.x + 2.0 || base_rect.x >= strip.x + strip.w - 2.0 {
+        if base_rect.x + base_rect.w <= clip_r.x - cull_pad
+            || base_rect.x >= clip_r.x + clip_r.w + cull_pad
+        {
             continue;
         }
         if at == home.chosen {
@@ -1717,19 +1722,24 @@ pub(crate) fn draw_deck_grid_inner(
         area.w + clip_pad_x * 2.0,
         area.h,
     ));
-    let first = vis_top.floor() as usize;
-    let offset =
-        (vis_top - first as f32) * step_y + if mobile { home.games_over.offset } else { 0.0 };
-    let take_n = (rows_fit.ceil() as usize + 2) * cols;
+    let first = vis_top.floor().max(0.0) as usize;
+    let start_row = first.saturating_sub(2);
+    let end_row = (first + rows_fit.ceil() as usize + 4).min(total_rows);
+    let over_y = if mobile { home.games_over.offset } else { 0.0 };
+    let cull_pad = 24.0 * u;
     let mut deferred_focused: Option<(usize, Rect, usize)> = None;
     let min_hit = if mobile { 36.0 * u } else { 1.0 };
 
-    for (at, &group_at) in shown.iter().enumerate().skip(first * cols).take(take_n) {
-        let (row, col) = (at / cols - first, at % cols);
+    for (at, &group_at) in
+        shown.iter().enumerate().take((end_row * cols).min(shown.len())).skip(start_row * cols)
+    {
+        let (abs_row, col) = (at / cols, at % cols);
         let x = grid_x + col as f32 * (tile_w + gap);
-        let y = area.y + zoom_pad_y + row as f32 * step_y - offset;
+        let y = area.y + zoom_pad_y + (abs_row as f32 - vis_top) * step_y - over_y;
         let base_r = Rect::new(x, y, tile_w, frame_h);
-        if base_r.y + frame_h + caption_h <= area.y + 2.0 || base_r.y >= area.y + area.h - 2.0 {
+        if base_r.y + frame_h + caption_h <= area.y - cull_pad
+            || base_r.y >= area.y + area.h + cull_pad
+        {
             continue;
         }
         if at == home.chosen {
@@ -1840,17 +1850,18 @@ pub(crate) fn draw_deck_couch_list_inner(
         area.w + glow_pad_x * 2.0,
         area.h,
     ));
-    let first = vis_top.floor() as usize;
-    let offset =
-        (vis_top - first as f32) * step + if mobile { home.games_over.offset } else { 0.0 };
-    let take_n = rows_fit.ceil() as usize + 2;
+    let first = vis_top.floor().max(0.0) as usize;
+    let start = first.saturating_sub(2);
+    let end = (first + rows_fit.ceil() as usize + 4).min(shown.len());
+    let over_y = if mobile { home.games_over.offset } else { 0.0 };
+    let cull_pad = 24.0 * u;
     let show_meta_cols = !mobile && row_w >= 680.0 * u;
     let min_hit = if mobile { 36.0 * u } else { 1.0 };
 
-    for (line, &group_at) in shown.iter().enumerate().skip(first).take(take_n) {
-        let y = area.y + zoom_pad_y + (line - first) as f32 * step - offset;
+    for (line, &group_at) in shown.iter().enumerate().take(end).skip(start) {
+        let y = area.y + zoom_pad_y + (line as f32 - vis_top) * step - over_y;
         let base_row = Rect::new(row_x, y, row_w, row_h);
-        if base_row.y + row_h <= area.y || base_row.y >= area.y + area.h {
+        if base_row.y + row_h <= area.y - cull_pad || base_row.y >= area.y + area.h + cull_pad {
             continue;
         }
         let active = line == home.chosen;
@@ -3118,6 +3129,34 @@ mod tests {
         assert!(
             !snap.texts.iter().any(|t| t.text.trim().eq_ignore_ascii_case("CONTINUE")),
             "CONTINUE label must not be rendered on play CTA"
+        );
+    }
+
+    #[test]
+    fn deck_horizontal_carousel_pads_neighbors_past_integer_scroll_boundary() {
+        let (_root, mut home) = sample_deck_home(Layout::Showcase);
+        home.mobile_mode = true;
+        // First draw settles layout metrics (`scroll_step_px`, `seen`).
+        let mut init = forge_app::ui_inspect::UiRecorder::new();
+        {
+            let mut canvas = crate::draw::Canvas::inspecting(&mut init, (412, 915));
+            home.draw_all(&mut canvas);
+        }
+        // Scroll just past index 1 with a slight elastic pull so card 0 still peeks into the left
+        // side of the padded clip rect; it must remain rendered instead of popping out.
+        home.top = 1.02;
+        home.anim.scroll.snap(1.02);
+        home.games_over.offset = -8.0;
+
+        let mut rec = forge_app::ui_inspect::UiRecorder::new();
+        {
+            let mut canvas = crate::draw::Canvas::inspecting(&mut rec, (412, 915));
+            home.draw_all(&mut canvas);
+        }
+        let snap = rec.finish((412, 915), forge_app::shell::DisplayMetrics::default());
+        assert!(
+            snap.texts.iter().any(|t| t.text.contains("Game 00")),
+            "left peeking neighbor card (Game 00) must still render inside scroll clip"
         );
     }
 }

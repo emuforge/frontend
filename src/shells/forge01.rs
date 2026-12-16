@@ -1140,7 +1140,7 @@ fn draw_sys_rail(
         let active = at == home.tab;
         let h = if active { strip.h } else { strip.h - 2.0 * u };
         let r = Rect::new(x, strip.y, widths[at], h);
-        if r.x + r.w < strip.x || r.x > strip.x + strip.w {
+        if r.x + r.w < strip.x - 16.0 * u || r.x > strip.x + strip.w + 16.0 * u {
             continue;
         }
         let tab_col = match kind {
@@ -1432,15 +1432,16 @@ fn draw_game_rows(
     home.scroll_step_px = step;
     home.forge_nav.row_actions = true;
     canvas.push_scroll_clip(list);
-    let first = home.top.floor() as usize;
-    let offset = (home.top - first as f32) * step + home.games_over.offset;
-    for (line, &group_at) in shown.iter().enumerate().skip(first).take(rows + 2) {
-        let y = list.y + (line - first) as f32 * step - offset;
+    let first = home.top.floor().max(0.0) as usize;
+    let start = first.saturating_sub(2);
+    let end = (first + rows + 4).min(shown.len());
+    for (line, &group_at) in shown.iter().enumerate().take(end).skip(start) {
+        let y = list.y + (line as f32 - home.top) * step - home.games_over.offset;
         let row = Rect::new(list.x, y, list.w, row_h);
-        if row.y + row.h <= list.y {
+        if row.y + row.h <= list.y - 16.0 * u {
             continue;
         }
-        if row.y >= list.y + list.h {
+        if row.y >= list.y + list.h + 16.0 * u {
             break;
         }
         let d = Dossier::of(home, group_at);
@@ -2441,16 +2442,19 @@ fn draw_hero_shelf(
     home.games_max_top = max_top;
     home.top = home.top.clamp(0.0, max_top);
     home.scroll_step_px = tile_w + gap;
-    let first = home.top.floor() as usize;
-    let offset = (home.top - first as f32) * (tile_w + gap) + home.games_over.offset;
+    let first = home.top.floor().max(0.0) as usize;
+    let start = first.saturating_sub(2);
+    let end = (first + cols + 4).min(shown.len());
+    let step = tile_w + gap;
+    let cull_pad = tile_w * 0.25 + 16.0 * u;
     canvas.push_scroll_clip(strip);
-    for (at, &group_at) in shown.iter().enumerate().skip(first).take(cols + 2) {
-        let x = strip.x + (at - first) as f32 * (tile_w + gap) - offset;
+    for (at, &group_at) in shown.iter().enumerate().take(end).skip(start) {
+        let x = strip.x + (at as f32 - home.top) * step - home.games_over.offset;
         let r = Rect::new(x, strip.y, tile_w, strip.h);
-        if r.x + r.w <= strip.x {
+        if r.x + r.w <= strip.x - cull_pad {
             continue;
         }
-        if r.x >= strip.x + strip.w {
+        if r.x >= strip.x + strip.w + cull_pad {
             break;
         }
         let d = Dossier::of(home, group_at);
@@ -2547,19 +2551,21 @@ fn draw_wall(home: &mut Home, canvas: &mut Canvas<'_>, work: Rect, p: &Pal, u: f
     home.games_max_top = max_top;
     home.top = home.top.clamp(0.0, max_top);
     home.scroll_step_px = step;
-    let first_row = home.top.floor() as usize;
-    let offset = (home.top - first_row as f32) * step + home.games_over.offset;
+    let first_row = home.top.floor().max(0.0) as usize;
+    let start_row = first_row.saturating_sub(2);
+    let end_row = (first_row + rows + 4).min(total_rows);
     canvas.push_scroll_clip(grid);
-    for (pos, &group_at) in shown.iter().enumerate().skip(first_row * cols).take((rows + 2) * cols)
+    for (pos, &group_at) in
+        shown.iter().enumerate().take((end_row * cols).min(shown.len())).skip(start_row * cols)
     {
-        let vis = pos - first_row * cols;
-        let x = grid.x + (vis % cols) as f32 * (cw + gap);
-        let y = grid.y + (vis / cols) as f32 * step - offset;
+        let (abs_row, col) = (pos / cols, pos % cols);
+        let x = grid.x + col as f32 * (cw + gap);
+        let y = grid.y + (abs_row as f32 - home.top) * step - home.games_over.offset;
         let r = Rect::new(x, y, cw, ch);
-        if r.y + r.h <= grid.y {
+        if r.y + r.h <= grid.y - 16.0 * u {
             continue;
         }
-        if r.y >= grid.y + grid.h {
+        if r.y >= grid.y + grid.h + 16.0 * u {
             break;
         }
         let d = Dossier::of(home, group_at);

@@ -1112,11 +1112,12 @@ fn draw_folio_spotlight_and_gallery(home: &mut Home, canvas: &mut Canvas<'_>, ar
     let clip_r =
         Rect::new(shelf.x - 4.0 * u, shelf.y - 4.0 * u, shelf.w + 8.0 * u, shelf.h + 8.0 * u);
     canvas.push_scroll_clip(clip_r);
-    let first_row = home.top.floor() as usize;
-    let offset_y = (home.top - first_row as f32) * step_y;
+    let first_row = home.top.floor().max(0.0) as usize;
+    let start_row = first_row.saturating_sub(2);
+    let end_row = (first_row + rows_fit + 4).min(total_rows);
 
-    for row_i in first_row..(first_row + rows_fit + 1).min(total_rows) {
-        let cy = shelf.y + (row_i - first_row) as f32 * step_y - offset_y;
+    for row_i in start_row..end_row {
+        let cy = shelf.y + (row_i as f32 - home.top) * step_y;
         for col_i in 0..cols {
             let at = row_i * cols + col_i;
             if at >= shown.len() {
@@ -1517,12 +1518,15 @@ fn draw_folio_hero_exhibition(home: &mut Home, canvas: &mut Canvas<'_>, area: Re
     let clip_r =
         Rect::new(strip.x - 4.0 * u, strip.y - 4.0 * u, strip.w + 8.0 * u, strip.h + 8.0 * u);
     canvas.push_scroll_clip(clip_r);
-    let first = home.top.floor() as usize;
-    let offset = (home.top - first as f32) * (card_w + gap) + home.games_over.offset;
+    let first = home.top.floor().max(0.0) as usize;
+    let start = first.saturating_sub(2);
+    let end = (first + cols + 4).min(shown.len());
+    let step = card_w + gap;
+    let cull_pad = card_w * 0.25 + 16.0 * u;
 
-    for (at, &group_at) in shown.iter().enumerate().skip(first).take(cols + 2) {
-        let cx = strip.x + (at - first) as f32 * (card_w + gap) - offset;
-        if cx + card_w <= strip.x || cx >= strip.x + strip.w {
+    for (at, &group_at) in shown.iter().enumerate().take(end).skip(start) {
+        let cx = strip.x + (at as f32 - home.top) * step - home.games_over.offset;
+        if cx + card_w <= clip_r.x - cull_pad || cx >= clip_r.x + clip_r.w + cull_pad {
             continue;
         }
         let rect = Rect::new(cx, strip.y + 2.0 * u, card_w, card_h);
@@ -1552,12 +1556,13 @@ fn draw_folio_dossier(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f
     home.scroll_step_px = row_h;
 
     canvas.push_scroll_clip(list);
-    let first = home.top.floor() as usize;
-    let offset = (home.top - first as f32) * row_h;
-    for (line, &at) in shown.iter().enumerate().skip(first).take(rows + 2) {
-        let y = list.y + (line - first) as f32 * row_h - offset;
+    let first = home.top.floor().max(0.0) as usize;
+    let start = first.saturating_sub(2);
+    let end = (first + rows + 4).min(shown.len());
+    for (line, &at) in shown.iter().enumerate().take(end).skip(start) {
+        let y = list.y + (line as f32 - home.top) * row_h;
         let row = Rect::new(list.x, y, list.w, row_h - 4.0 * u);
-        if row.y + row.h <= list.y || row.y >= list.y + list.h {
+        if row.y + row.h <= list.y - 16.0 * u || row.y >= list.y + list.h + 16.0 * u {
             continue;
         }
         let group = home.groups[at].clone();
@@ -2489,7 +2494,7 @@ fn draw_mobile_system_strip(
     for (at, (txt, w)) in widths.into_iter().enumerate() {
         let r = Rect::new(x, py, w, pill_h);
         let active = at == home.tab;
-        if r.x + r.w > strip.x && r.x < strip.x + strip.w {
+        if r.x + r.w > strip.x - 16.0 * u && r.x < strip.x + strip.w + 16.0 * u {
             canvas.rounded(r, pill_h * 0.5, if active { c.accent } else { c.panel });
             if !active {
                 canvas.outline(r, pill_h * 0.5, 1.0, c.high);
@@ -2676,10 +2681,11 @@ fn draw_mobile_content(
                 grid.w + 8.0 * u,
                 grid.h + 8.0 * u,
             ));
-            let first_row = home.top.floor() as usize;
-            let offset_y = (home.top - first_row as f32) * step_y + home.games_over.offset;
-            for row_i in first_row..(first_row + rows_fit + 2).min(total_rows) {
-                let cy = grid.y + (row_i - first_row) as f32 * step_y - offset_y;
+            let first_row = home.top.floor().max(0.0) as usize;
+            let start_row = first_row.saturating_sub(2);
+            let end_row = (first_row + rows_fit + 4).min(total_rows);
+            for row_i in start_row..end_row {
+                let cy = grid.y + (row_i as f32 - home.top) * step_y - home.games_over.offset;
                 for col_i in 0..cols {
                     let at = row_i * cols + col_i;
                     if at >= shown.len() {
@@ -2836,11 +2842,14 @@ fn draw_mobile_content(
                 (clip_r - clip_l).max(1.0),
                 strip.h + 8.0 * u,
             ));
-            let first = home.top.floor() as usize;
-            let offset = (home.top - first as f32) * (card_w + gap) + home.games_over.offset;
-            for (at, &group_at) in shown.iter().enumerate().skip(first).take(cols + 2) {
-                let cx = strip.x + (at - first) as f32 * (card_w + gap) - offset;
-                if cx + card_w <= strip.x || cx >= strip.x + strip.w {
+            let first = home.top.floor().max(0.0) as usize;
+            let start = first.saturating_sub(2);
+            let end = (first + cols + 4).min(shown.len());
+            let step = card_w + gap;
+            let cull_pad = card_w * 0.25 + 16.0 * u;
+            for (at, &group_at) in shown.iter().enumerate().take(end).skip(start) {
+                let cx = strip.x + (at as f32 - home.top) * step - home.games_over.offset;
+                if cx + card_w <= clip_l - cull_pad || cx >= clip_r + cull_pad {
                     continue;
                 }
                 let rect = Rect::new(cx, strip.y + 2.0 * u, card_w, card_h);
@@ -2866,12 +2875,13 @@ fn draw_mobile_content(
             home.scroll_step_px = row_h;
 
             canvas.push_scroll_clip(list);
-            let first = home.top.floor() as usize;
-            let offset = (home.top - first as f32) * row_h + home.games_over.offset;
-            for (line, &at) in shown.iter().enumerate().skip(first).take(rows + 2) {
-                let y = list.y + (line - first) as f32 * row_h - offset;
+            let first = home.top.floor().max(0.0) as usize;
+            let start = first.saturating_sub(2);
+            let end = (first + rows + 4).min(shown.len());
+            for (line, &at) in shown.iter().enumerate().take(end).skip(start) {
+                let y = list.y + (line as f32 - home.top) * row_h - home.games_over.offset;
                 let row = Rect::new(list.x, y, list.w, row_h - 6.0 * u);
-                if row.y + row.h <= list.y || row.y >= list.y + list.h {
+                if row.y + row.h <= list.y - 16.0 * u || row.y >= list.y + list.h + 16.0 * u {
                     continue;
                 }
                 let group = home.groups[at].clone();

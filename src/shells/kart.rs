@@ -534,11 +534,12 @@ fn draw_kart_rack(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f32) 
     home.scroll_step_px = tier_h;
 
     canvas.push_scroll_clip(shelves_r);
-    let first_row = home.top.floor() as usize;
-    let offset_y = (home.top - first_row as f32) * tier_h + home.games_over.offset;
+    let first_row = home.top.floor().max(0.0) as usize;
+    let start_row = first_row.saturating_sub(2);
+    let end_row = (first_row + rows_fit + 4).min(total_rows);
 
-    for row_i in first_row..(first_row + rows_fit + 2).min(total_rows) {
-        let ty = inner.y + (row_i - first_row) as f32 * tier_h - offset_y;
+    for row_i in start_row..end_row {
+        let ty = inner.y + (row_i as f32 - home.top) * tier_h - home.games_over.offset;
         let row_start = row_i * cols;
         let row_end = (row_start + cols).min(shown.len());
         let row_count = row_end - row_start;
@@ -693,50 +694,41 @@ fn draw_shelf_cartridge(
         false,
     );
 
-    let vis_top = clip_bounds.y;
-    let vis_bot = clip_bounds.y + clip_bounds.h;
-
     // Corner system code plate (top-left of cart).
     let badge_h = 15.0 * u;
     let bw = (home.text.width(sys_code, 8.2 * u, Face::MonoBold) + 12.0 * u).min(media.w * 0.52);
     let br = Rect::new(media.x + 5.0 * u, media.y + 5.0 * u, bw, badge_h);
-    if br.y >= vis_top && br.y + br.h <= vis_bot {
-        canvas.rounded(br, 3.0 * u, Rgba(12, 10, 15, 218));
-        canvas.fill(Rect::new(br.x, br.y, 2.5 * u, br.h), sys_col);
-        let bfit = home.text.fit(sys_code, 8.2 * u, Face::MonoBold, (br.w - 7.0 * u).max(10.0));
-        home.text.draw(
-            canvas,
-            (br.x + 5.5 * u, br.y + badge_h * 0.5 + 2.8 * u),
-            &bfit,
-            8.2 * u,
-            Face::MonoBold,
-            Rgba::hex(0xfffaf0),
-        );
-    }
+    canvas.rounded(br, 3.0 * u, Rgba(12, 10, 15, 218));
+    canvas.fill(Rect::new(br.x, br.y, 2.5 * u, br.h), sys_col);
+    let bfit = home.text.fit(sys_code, 8.2 * u, Face::MonoBold, (br.w - 7.0 * u).max(10.0));
+    home.text.draw(
+        canvas,
+        (br.x + 5.5 * u, br.y + badge_h * 0.5 + 2.8 * u),
+        &bfit,
+        8.2 * u,
+        Face::MonoBold,
+        Rgba::hex(0xfffaf0),
+    );
 
     // Favorite gold star chip (top-right).
     if is_fav {
         let sc = (media.x + media.w - 13.0 * u, media.y + 13.0 * u);
-        if sc.1 - 9.0 * u >= vis_top && sc.1 + 9.0 * u <= vis_bot {
-            canvas.circle(sc, 9.0 * u, Rgba(12, 10, 15, 205));
-            home.text.draw_centred(
-                canvas,
-                (sc.0, sc.1 + 3.6 * u),
-                ui::STAR,
-                10.0 * u,
-                Face::Icons,
-                Rgba::hex(0xf4b938),
-            );
-        }
+        canvas.circle(sc, 9.0 * u, Rgba(12, 10, 15, 205));
+        home.text.draw_centred(
+            canvas,
+            (sc.0, sc.1 + 3.6 * u),
+            ui::STAR,
+            10.0 * u,
+            Face::Icons,
+            Rgba::hex(0xf4b938),
+        );
     }
 
     // Compatibility seal indicator dot (bottom-right).
     if let Some(st) = stage {
         let dot_c = (media.x + media.w - 10.0 * u, media.y + media.h - 10.0 * u);
-        if dot_c.1 - 5.0 * u >= vis_top && dot_c.1 + 5.0 * u <= vis_bot {
-            canvas.circle(dot_c, 5.5 * u, Rgba::hex(0x0b090e));
-            canvas.circle(dot_c, 4.0 * u, c.stages[st.at()]);
-        }
+        canvas.circle(dot_c, 5.5 * u, Rgba::hex(0x0b090e));
+        canvas.circle(dot_c, 4.0 * u, c.stages[st.at()]);
     }
 
     // Selection / focus double trim on cartridge media.
@@ -757,36 +749,18 @@ fn draw_shelf_cartridge(
     canvas.outline(cap, 4.0 * u, 1.0, if active { gold } else { c.high.alpha(140) });
 
     let t_y = cap.y + 14.0 * u;
-    if t_y - 11.0 * u >= vis_top && t_y + 3.0 * u <= vis_bot {
-        let tfit = home.text.fit(&display, 11.0 * u, Face::Bold, (cap.w - 10.0 * u).max(20.0));
-        home.text.draw_centred(
-            canvas,
-            (cap.x + cap.w * 0.5, t_y),
-            &tfit,
-            11.0 * u,
-            Face::Bold,
-            cap_fg,
-        );
-    }
+    let tfit = home.text.fit(&display, 11.0 * u, Face::Bold, (cap.w - 10.0 * u).max(20.0));
+    home.text.draw_centred(canvas, (cap.x + cap.w * 0.5, t_y), &tfit, 11.0 * u, Face::Bold, cap_fg);
     let s_y = cap.y + 27.5 * u;
-    if s_y - 9.0 * u >= vis_top && s_y + 3.0 * u <= vis_bot {
-        let tag = entry.tags();
-        let sub = match (year, tag.is_empty()) {
-            (Some(yr), false) => format!("{yr} · {tag}"),
-            (Some(yr), true) => format!("{yr} · {sys_code}"),
-            (None, false) => tag,
-            (None, true) => sys.label.to_owned(),
-        };
-        let sfit = home.text.fit(&sub, 8.8 * u, Face::Mono, (cap.w - 10.0 * u).max(20.0));
-        home.text.draw_centred(
-            canvas,
-            (cap.x + cap.w * 0.5, s_y),
-            &sfit,
-            8.8 * u,
-            Face::Mono,
-            cap_sub,
-        );
-    }
+    let tag = entry.tags();
+    let sub = match (year, tag.is_empty()) {
+        (Some(yr), false) => format!("{yr} · {tag}"),
+        (Some(yr), true) => format!("{yr} · {sys_code}"),
+        (None, false) => tag,
+        (None, true) => sys.label.to_owned(),
+    };
+    let sfit = home.text.fit(&sub, 8.8 * u, Face::Mono, (cap.w - 10.0 * u).max(20.0));
+    home.text.draw_centred(canvas, (cap.x + cap.w * 0.5, s_y), &sfit, 8.8 * u, Face::Mono, cap_sub);
 
     push_clipped_hit(&mut home.hits, rect, clip_bounds, min_hit, Hit::Game(pos));
 }
@@ -1593,10 +1567,15 @@ fn draw_cartridge_caddy(
     home.scroll_step_px = step;
 
     canvas.push_scroll_clip(strip);
-    let first = home.top.floor() as usize;
-    let off_x = (home.top - first as f32) * step + home.games_over.offset;
-    for (pos, &group_at) in shown.iter().enumerate().skip(first).take(vis_cols + 2) {
-        let cx = strip.x + 4.0 * u + (pos - first) as f32 * step - off_x;
+    let first = home.top.floor().max(0.0) as usize;
+    let start = first.saturating_sub(2);
+    let end = (first + vis_cols + 4).min(shown.len());
+    let cull_pad = card_w * 0.25 + 16.0 * u;
+    for (pos, &group_at) in shown.iter().enumerate().take(end).skip(start) {
+        let cx = strip.x + 4.0 * u + (pos as f32 - home.top) * step - home.games_over.offset;
+        if cx + card_w <= strip.x - cull_pad || cx >= strip.x + strip.w + cull_pad {
+            continue;
+        }
         let active = pos == home.chosen;
         let focused = active && matches!(home.focus, FocusZone::Games);
         let lift = if active { 5.0 * u } else { 0.0 };
@@ -1692,13 +1671,15 @@ fn draw_spines_list(home: &mut Home, canvas: &mut Canvas<'_>, wall: Rect, min_hi
     home.scroll_step_px = step_y;
 
     canvas.push_scroll_clip(wall);
-    let first = home.top.floor() as usize;
-    let offset_y = (home.top - first as f32) * step_y + home.games_over.offset;
-    let vis_top = wall.y;
-    let vis_bot = wall.y + wall.h;
+    let first = home.top.floor().max(0.0) as usize;
+    let start = first.saturating_sub(2);
+    let end = (first + rows_fit + 4).min(shown.len());
 
-    for (pos, &group_at) in shown.iter().enumerate().skip(first).take(rows_fit + 2) {
-        let ry = inner.y + (pos - first) as f32 * step_y - offset_y;
+    for (pos, &group_at) in shown.iter().enumerate().take(end).skip(start) {
+        let ry = inner.y + (pos as f32 - home.top) * step_y - home.games_over.offset;
+        if ry + row_h <= wall.y - 16.0 * u || ry >= wall.y + wall.h + 16.0 * u {
+            continue;
+        }
         let active = pos == home.chosen;
         let focused = active && matches!(home.focus, FocusZone::Games);
         let shift = if active { 6.0 * u } else { 0.0 };
@@ -1796,72 +1777,64 @@ fn draw_spines_list(home: &mut Home, canvas: &mut Canvas<'_>, wall: Rect, min_hi
             if has_hero { Rgba(255, 250, 240, 62) } else { c.high.alpha(140) },
         );
         let plate_bl = plate.y + plate_h * 0.5 + 3.2 * u;
-        if plate_bl - 9.0 * u >= vis_top && plate_bl + 2.0 * u <= vis_bot {
-            let pfit = home.text.fit(sys_code, 9.0 * u, Face::MonoBold, plate.w - 6.0 * u);
+        let pfit = home.text.fit(sys_code, 9.0 * u, Face::MonoBold, plate.w - 6.0 * u);
+        home.text.draw_centred(
+            canvas,
+            (plate.x + plate.w * 0.5, plate_bl),
+            &pfit,
+            9.0 * u,
+            Face::MonoBold,
+            if has_hero { Rgba::hex(0xe8e0d0) } else { c.dim },
+        );
+
+        // Right-side favorite star + compatibility seal.
+        let mut rx = row.x + row.w - 12.0 * u;
+        if is_fav {
+            rx -= 16.0 * u;
             home.text.draw_centred(
                 canvas,
-                (plate.x + plate.w * 0.5, plate_bl),
-                &pfit,
-                9.0 * u,
-                Face::MonoBold,
-                if has_hero { Rgba::hex(0xe8e0d0) } else { c.dim },
+                (rx + 8.0 * u, row.y + row.h * 0.5 + 4.5 * u),
+                ui::STAR,
+                13.0 * u,
+                Face::Icons,
+                if has_hero { Rgba::hex(0xf4b938) } else { kart_gold_ink(c.background) },
             );
+            rx -= 8.0 * u;
         }
-
-        // Right-side favorite star + compatibility seal (when row is vertically unclipped).
-        let mut rx = row.x + row.w - 12.0 * u;
-        if row.y + 8.0 * u >= vis_top && row.y + row.h - 8.0 * u <= vis_bot {
-            if is_fav {
-                rx -= 16.0 * u;
-                home.text.draw_centred(
-                    canvas,
-                    (rx + 8.0 * u, row.y + row.h * 0.5 + 4.5 * u),
-                    ui::STAR,
-                    13.0 * u,
-                    Face::Icons,
-                    if has_hero { Rgba::hex(0xf4b938) } else { kart_gold_ink(c.background) },
-                );
-                rx -= 8.0 * u;
-            }
-            if let Some(st) = stage
-                && row.w >= 340.0 * u
-            {
-                let lbl = st.words().to_ascii_uppercase();
-                let sw = home.text.width(&lbl, 9.5 * u, Face::MonoBold) + 22.0 * u;
-                if rx - sw > plate.x + plate.w + 90.0 * u {
-                    if has_hero {
-                        let scol = c.stages[st.at()];
-                        let sr = Rect::new(rx - sw, row.y + (row.h - 20.0 * u) * 0.5, sw, 20.0 * u);
-                        canvas.rounded(sr, 10.0 * u, Rgba(12, 10, 16, 215));
-                        canvas.outline(sr, 10.0 * u, 1.2, scol);
-                        canvas.circle(
-                            (sr.x + 8.5 * u, sr.y + 10.0 * u),
-                            3.0 * u,
-                            scol.lighten(0.25),
-                        );
-                        home.text.draw(
-                            canvas,
-                            (sr.x + 15.0 * u, sr.y + 13.4 * u),
-                            &lbl,
-                            9.5 * u,
-                            Face::MonoBold,
-                            Rgba::hex(0xfffaf0),
-                        );
-                        rx -= sw + 8.0 * u;
-                    } else {
-                        let drawn_w = draw_compat_seal(
-                            canvas,
-                            &mut home.text,
-                            rx - sw,
-                            row.y + row.h * 0.5,
-                            sw + 2.0,
-                            st,
-                            &theme,
-                            u,
-                        );
-                        if drawn_w > 0.0 {
-                            rx -= drawn_w + 8.0 * u;
-                        }
+        if let Some(st) = stage
+            && row.w >= 340.0 * u
+        {
+            let lbl = st.words().to_ascii_uppercase();
+            let sw = home.text.width(&lbl, 9.5 * u, Face::MonoBold) + 22.0 * u;
+            if rx - sw > plate.x + plate.w + 90.0 * u {
+                if has_hero {
+                    let scol = c.stages[st.at()];
+                    let sr = Rect::new(rx - sw, row.y + (row.h - 20.0 * u) * 0.5, sw, 20.0 * u);
+                    canvas.rounded(sr, 10.0 * u, Rgba(12, 10, 16, 215));
+                    canvas.outline(sr, 10.0 * u, 1.2, scol);
+                    canvas.circle((sr.x + 8.5 * u, sr.y + 10.0 * u), 3.0 * u, scol.lighten(0.25));
+                    home.text.draw(
+                        canvas,
+                        (sr.x + 15.0 * u, sr.y + 13.4 * u),
+                        &lbl,
+                        9.5 * u,
+                        Face::MonoBold,
+                        Rgba::hex(0xfffaf0),
+                    );
+                    rx -= sw + 8.0 * u;
+                } else {
+                    let drawn_w = draw_compat_seal(
+                        canvas,
+                        &mut home.text,
+                        rx - sw,
+                        row.y + row.h * 0.5,
+                        sw + 2.0,
+                        st,
+                        &theme,
+                        u,
+                    );
+                    if drawn_w > 0.0 {
+                        rx -= drawn_w + 8.0 * u;
                     }
                 }
             }
@@ -1874,21 +1847,17 @@ fn draw_spines_list(home: &mut Home, canvas: &mut Canvas<'_>, wall: Rect, min_hi
         let s_y = row.y + row.h * 0.78;
         let title_col = if has_hero { Rgba::hex(0xfffaf0) } else { c.text };
         let sub_col = if has_hero { Rgba::hex(0xd4ccc0) } else { c.dim };
-        if t_y - 13.0 * u >= vis_top && t_y + 4.0 * u <= vis_bot {
-            let tfit = home.text.fit(&display, 13.5 * u, Face::Bold, tw);
-            home.text.draw(canvas, (tx, t_y), &tfit, 13.5 * u, Face::Bold, title_col);
-        }
-        if s_y - 9.0 * u >= vis_top && s_y + 3.0 * u <= vis_bot {
-            let pub_s = facts
-                .as_ref()
-                .and_then(|f| f.publisher.as_ref())
-                .map(|p| p.value.as_str())
-                .or_else(|| entry.title.filter(|t| !t.publisher.is_empty()).map(|t| t.publisher))
-                .unwrap_or(sys.label);
-            let sub = year.map(|yr| format!("{pub_s} · {yr}")).unwrap_or_else(|| pub_s.to_owned());
-            let sfit = home.text.fit(&sub, 9.5 * u, Face::Mono, tw);
-            home.text.draw(canvas, (tx, s_y), &sfit, 9.5 * u, Face::Mono, sub_col);
-        }
+        let tfit = home.text.fit(&display, 13.5 * u, Face::Bold, tw);
+        home.text.draw(canvas, (tx, t_y), &tfit, 13.5 * u, Face::Bold, title_col);
+        let pub_s = facts
+            .as_ref()
+            .and_then(|f| f.publisher.as_ref())
+            .map(|p| p.value.as_str())
+            .or_else(|| entry.title.filter(|t| !t.publisher.is_empty()).map(|t| t.publisher))
+            .unwrap_or(sys.label);
+        let sub = year.map(|yr| format!("{pub_s} · {yr}")).unwrap_or_else(|| pub_s.to_owned());
+        let sfit = home.text.fit(&sub, 9.5 * u, Face::Mono, tw);
+        home.text.draw(canvas, (tx, s_y), &sfit, 9.5 * u, Face::Mono, sub_col);
 
         push_clipped_hit(&mut home.hits, row, wall, min_hit, Hit::Game(pos));
     }
@@ -2908,10 +2877,11 @@ fn draw_mobile_content(
             home.scroll_step_px = tier_h;
 
             canvas.push_scroll_clip(area);
-            let first_row = home.top.floor() as usize;
-            let off_y = (home.top - first_row as f32) * tier_h + home.games_over.offset;
-            for row_i in first_row..(first_row + rows_fit + 2).min(total_rows) {
-                let ty = inner.y + (row_i - first_row) as f32 * tier_h - off_y;
+            let first_row = home.top.floor().max(0.0) as usize;
+            let start_row = first_row.saturating_sub(2);
+            let end_row = (first_row + rows_fit + 4).min(total_rows);
+            for row_i in start_row..end_row {
+                let ty = inner.y + (row_i as f32 - home.top) * tier_h - home.games_over.offset;
                 let r_start = row_i * cols;
                 let r_end = (r_start + cols).min(shown.len());
                 let bay_h = 8.0 * u + art_h + 5.0 * u + cap_h + 5.0 * u;
@@ -3028,11 +2998,15 @@ fn draw_mobile_content(
             home.scroll_step_px = step;
 
             canvas.push_scroll_clip(area);
-            let first = home.top.floor() as usize;
-            let off_y = (home.top - first as f32) * step + home.games_over.offset;
-            for (pos, &group_at) in shown.iter().enumerate().skip(first).take(rows_fit + 2) {
-                let ry = inner.y + (pos - first) as f32 * step - off_y;
+            let first = home.top.floor().max(0.0) as usize;
+            let start = first.saturating_sub(2);
+            let end = (first + rows_fit + 4).min(shown.len());
+            for (pos, &group_at) in shown.iter().enumerate().take(end).skip(start) {
+                let ry = inner.y + (pos as f32 - home.top) * step - home.games_over.offset;
                 let row = Rect::new(inner.x, ry, inner.w, row_h);
+                if row.y + row.h <= area.y - 16.0 * u || row.y >= area.y + area.h + 16.0 * u {
+                    continue;
+                }
                 let active = pos == home.chosen;
                 let group = home.groups[group_at].clone();
                 let entry = home.entry(group.chosen()).clone();
@@ -3051,47 +3025,31 @@ fn draw_mobile_content(
                 let th = Rect::new(row.x + 8.0 * u, row.y + 6.0 * u, 30.0 * u, row.h - 12.0 * u);
                 draw_mini_thumb(home, canvas, th, &entry, 4.0 * u, u);
 
-                if row.y >= area.y - 1.0 && row.y + row.h <= area.y + area.h + 1.0 {
-                    let mut rx = row.x + row.w - 10.0 * u;
-                    if let Some(st) = stage {
-                        let lbl = st.words().to_ascii_uppercase();
-                        let sw = home.text.width(&lbl, 9.0 * u, Face::MonoBold) + 20.0 * u;
-                        let drawn = draw_compat_seal(
-                            canvas,
-                            &mut home.text,
-                            rx - sw,
-                            row.y + row.h * 0.5,
-                            sw + 2.0,
-                            st,
-                            &theme,
-                            u,
-                        );
-                        if drawn > 0.0 {
-                            rx -= drawn + 8.0 * u;
-                        }
+                let mut rx = row.x + row.w - 10.0 * u;
+                if let Some(st) = stage {
+                    let lbl = st.words().to_ascii_uppercase();
+                    let sw = home.text.width(&lbl, 9.0 * u, Face::MonoBold) + 20.0 * u;
+                    let drawn = draw_compat_seal(
+                        canvas,
+                        &mut home.text,
+                        rx - sw,
+                        row.y + row.h * 0.5,
+                        sw + 2.0,
+                        st,
+                        &theme,
+                        u,
+                    );
+                    if drawn > 0.0 {
+                        rx -= drawn + 8.0 * u;
                     }
-                    let tx = th.x + th.w + 10.0 * u;
-                    let tw = (rx - tx).max(40.0 * u);
-                    let tfit = home.text.fit(&display, 13.0 * u, Face::Bold, tw);
-                    home.text.draw(
-                        canvas,
-                        (tx, row.y + 21.0 * u),
-                        &tfit,
-                        13.0 * u,
-                        Face::Bold,
-                        c.text,
-                    );
-                    let sub = format!("{} · {}", sys.label, bytes(entry.size));
-                    let sfit = home.text.fit(&sub, 9.5 * u, Face::Mono, tw);
-                    home.text.draw(
-                        canvas,
-                        (tx, row.y + 38.0 * u),
-                        &sfit,
-                        9.5 * u,
-                        Face::Mono,
-                        c.dim,
-                    );
                 }
+                let tx = th.x + th.w + 10.0 * u;
+                let tw = (rx - tx).max(40.0 * u);
+                let tfit = home.text.fit(&display, 13.0 * u, Face::Bold, tw);
+                home.text.draw(canvas, (tx, row.y + 21.0 * u), &tfit, 13.0 * u, Face::Bold, c.text);
+                let sub = format!("{} · {}", sys.label, bytes(entry.size));
+                let sfit = home.text.fit(&sub, 9.5 * u, Face::Mono, tw);
+                home.text.draw(canvas, (tx, row.y + 38.0 * u), &sfit, 9.5 * u, Face::Mono, c.dim);
                 push_clipped_hit(&mut home.hits, row, area, min_touch, Hit::Game(pos));
             }
             canvas.pop_clip();
