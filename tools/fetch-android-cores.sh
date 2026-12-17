@@ -9,6 +9,11 @@ set -euo pipefail
 OUT_DIR="${1:?usage: fetch-android-cores.sh OUT_DIR [MANIFEST_URL]}"
 MANIFEST_URL="${2:-https://emuforge.org/hub/api/v1/manifest.json}"
 
+# Only the app's own systems (CATALOG in src/cores.rs): the hub lists emulators that are not in it
+# yet, and a core that the app does not use only makes the package larger.
+TOOLS=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+EMULATORS=$(python3 "$TOOLS/gen-docs-tables.py" --emulators)
+
 mkdir -p "$OUT_DIR"
 
 TMP_DIR=$(mktemp -d)
@@ -21,7 +26,7 @@ if ! curl -fsSL --retry 3 --retry-delay 2 "$MANIFEST_URL" -o "$MANIFEST"; then
   exit 0
 fi
 
-python3 - "$MANIFEST" "$OUT_DIR" "$TMP_DIR" <<'PY'
+python3 - "$MANIFEST" "$OUT_DIR" "$TMP_DIR" "$EMULATORS" <<'PY'
 import hashlib
 import json
 import os
@@ -31,13 +36,15 @@ import urllib.request
 import zipfile
 
 manifest_path, out_dir, tmp_dir = sys.argv[1:4]
+in_app = set(sys.argv[4].split())
 with open(manifest_path, "r", encoding="utf-8") as fh:
     data = json.load(fh)
 
 count = 0
 for emu in data.get("emulators", []):
     emu_id = emu.get("id", "").strip()
-    if not emu_id:
+    if emu_id not in in_app:
+        print(f"Leaving out {emu_id}: it is not in the app")
         continue
     channels = emu.get("channels", {})
     chosen = None

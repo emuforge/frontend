@@ -4,6 +4,7 @@
 Usage:
     python3 tools/gen-docs-tables.py           # update docs/systems.md and README.md in place
     python3 tools/gen-docs-tables.py --check   # exit non-zero if generated blocks are stale
+    python3 tools/gen-docs-tables.py --emulators   # the ids of the emulators that are in the app
 """
 
 import re
@@ -90,6 +91,9 @@ def sync_file(path: Path, table: str, check: bool) -> bool:
 def main():
     check = "--check" in sys.argv[1:]
     entries = parse_catalog()
+    if "--emulators" in sys.argv[1:]:
+        print(" ".join(e["emulator_id"] for e in entries))
+        return
     ok = True
     docs_systems = ROOT / "docs" / "systems.md"
     if docs_systems.exists():
