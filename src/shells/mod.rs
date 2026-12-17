@@ -40,6 +40,7 @@ pub fn console_bus_code(folder: &str) -> &'static str {
         "intellivision" => "INT-1610",
         "odyssey2" => "O2-8048",
         "vectrex" => "VEX-6809",
+        "arcade" => "JAMMA",
         _ => "EMU-CORE",
     }
 }
@@ -110,7 +111,7 @@ pub fn draw_desktop(home: &mut Home, canvas: &mut Canvas<'_>) {
 
 /// Reserved rects for top/bottom search and scrape chrome drawn on top of the active view.
 pub(crate) struct TopStrips {
-    quota: Option<(Rect, crate::meta::ScrapeProgress)>,
+    scan: Option<(Rect, crate::meta::ScrapeProgress)>,
     search: Option<Rect>,
     keys: Option<Rect>,
 }
@@ -119,14 +120,13 @@ pub(crate) struct TopStrips {
 /// shrinking `content` cleanly before the shell draws its main view. Call [`draw_top_strips_after`]
 /// after drawing the main view so search chrome and the OSK are never covered by backdrops or cards.
 pub(crate) fn reserve_top_strips(home: &Home, content: &mut Rect, u: f32) -> TopStrips {
-    let mut strips = TopStrips { quota: None, search: None, keys: None };
-    let active_progress = home.meta.as_ref().and_then(Meta::progress).filter(|p| p.active).cloned();
-    if let Some(progress) = active_progress {
-        let qh = 40.0 * u;
-        let qbar = Rect::new(content.x + 16.0 * u, content.y + 4.0 * u, content.w - 32.0 * u, qh);
-        strips.quota = Some((qbar, progress));
-        content.y += qh + 8.0 * u;
-        content.h = (content.h - qh - 8.0 * u).max(60.0 * u);
+    let mut strips = TopStrips { scan: None, search: None, keys: None };
+    if let Some(progress) = scan_of(home) {
+        let h = meta_ui::SCAN_STRIP_H * u;
+        let bar = Rect::new(content.x + 16.0 * u, content.y + 4.0 * u, content.w - 32.0 * u, h);
+        strips.scan = Some((bar, progress));
+        content.y += h + 8.0 * u;
+        content.h = (content.h - h - 8.0 * u).max(60.0 * u);
     }
 
     if home.search.open || !home.search.query.is_empty() {
@@ -154,30 +154,8 @@ pub(crate) fn draw_top_strips_after(
     strips: TopStrips,
     u: f32,
 ) {
-    let theme = home.theme;
-    if let Some((qbar, progress)) = strips.quota {
-        let used = home.meta.as_ref().map_or(0, Meta::regvault_today);
-        let limit = home.meta.as_ref().map_or(1000, Meta::regvault_limit);
-        let scrape_label = home
-            .active_tab_system()
-            .map_or_else(|| "All".to_owned(), |s| SYSTEMS[s].label.to_owned());
-        let mut qhits = Vec::new();
-        meta_ui::draw_quota_bar(
-            canvas,
-            &mut home.text,
-            &theme,
-            u,
-            qbar,
-            home.provider,
-            used,
-            limit,
-            Some(&progress),
-            &scrape_label,
-            &mut qhits,
-        );
-        for (r, h) in qhits {
-            home.hits.push((r, Hit::Quota(h)));
-        }
+    if let Some((bar, progress)) = strips.scan {
+        draw_scan(home, canvas, bar, &progress, u);
     }
 
     if let Some(bar) = strips.search {
@@ -423,13 +401,35 @@ pub(crate) fn draw_csd_if_windowed(
     }
 }
 
+/// The scan that is to be shown, if there is one.
+pub(crate) fn scan_of(home: &Home) -> Option<crate::meta::ScrapeProgress> {
+    home.meta.as_ref().and_then(Meta::progress).filter(|p| p.shown()).cloned()
+}
+
+/// Draws a scan's strip in `bar`, with what can be clicked in it.
+pub(crate) fn draw_scan(
+    home: &mut Home,
+    canvas: &mut Canvas<'_>,
+    bar: Rect,
+    progress: &crate::meta::ScrapeProgress,
+    u: f32,
+) {
+    let mut hits = Vec::new();
+    let theme = home.theme;
+    meta_ui::draw_scan_strip(canvas, &mut home.text, &theme, u, bar, progress, &mut hits);
+    home.hits.extend(hits.into_iter().map(|(r, hit)| (r, Hit::Scan(hit))));
+}
+
 /// Returns `true` only while an active metadata scrape/scan is running.
 ///
 /// Shells must gate REG-Vault quota/limit meters on this helper so no quota meter ever renders
 /// when the library is idle.
 #[must_use]
-pub(crate) fn has_active_scrape(home: &Home) -> bool {
-    home.meta.as_ref().and_then(Meta::progress).is_some_and(|p| p.active)
+pub(crate) fn regvault_scan(home: &Home) -> bool {
+    home.meta
+        .as_ref()
+        .and_then(Meta::progress)
+        .is_some_and(|p| p.active && p.provider == crate::meta::ProviderChoice::RegVault)
 }
 
 /// Draws a cover frame using full uncropped aspect-fitted [`ArtSlot::Cover`] artwork when

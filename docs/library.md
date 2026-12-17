@@ -19,11 +19,11 @@ uploads game files.
 
 ## Metadata and artwork providers
 
-When online lookups are enabled (`online = on` in `settings.txt`), emuforge fetches metadata and
-resized artwork for titles as they come into view and caches everything locally in `library.sqlite`
-and `pictures/`. You can also trigger a bulk scan for unscraped titles from **Scan Missing Title
-Metadata** in **Settings -> Library**, per-system folder pages (**Settings -> Library -> System**),
-or the top of **Settings -> Metadata**. Setting `online = off` sends zero network requests.
+emuforge fetches metadata and resized artwork when you ask for it, and caches everything locally in
+`library.sqlite` and `pictures/`; browsing only reads that cache. Scrape one title from its actions,
+or use **Scan Missing Title Metadata** in **Settings -> Library**, on the per-system folder pages
+(**Settings -> Library -> System**), or in **Settings -> Metadata**, where the provider is chosen
+too. Setting `online = off` in `settings.txt` sends zero network requests.
 
 | Provider | What is sent | What is cached |
 |---|---|---|

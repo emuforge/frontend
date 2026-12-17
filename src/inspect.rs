@@ -15,7 +15,7 @@ use serde_json::json;
 use crate::SYSTEMS;
 use crate::draw::{Canvas, Text, to_inspect_rect};
 use crate::home::{FocusZone, Hit as HomeHit, Home, TabKind};
-use crate::meta_ui::{ArtHit, ContextHit, EditHit, QuotaBarHit, ResearchHit};
+use crate::meta_ui::{ArtHit, ContextHit, EditHit, ResearchHit, ScanHit};
 use crate::settings::Settings;
 use crate::setup::{Category, Page as SetupPage, Part, Setup};
 use crate::setup_view::{Hit as SetupHit, SetupView};
@@ -545,12 +545,11 @@ fn describe_home_hit(
             m.focused = home.systems_sheet && home.tab == i;
             m.pad_focusable = true;
         }
-        HomeHit::Quota(q) => {
+        HomeHit::Scan(q) => {
             m.role = UiRole::Button;
             m.label = match q {
-                QuotaBarHit::ScrapeCurrent => "Scrape Current",
-                QuotaBarHit::CancelScrape => "Cancel Scrape",
-                QuotaBarHit::OpenMetaSettings => "Link IGDB",
+                ScanHit::Again => "Scan Again",
+                ScanHit::Close => "Close Scan",
             }
             .into();
         }
@@ -809,7 +808,10 @@ fn describe_setup_hit(
             if !matches!(part, Part::Row) {
                 m.label = format!("{} ({part:?})", m.label);
             }
-            m.focused = !setup.sidebar_focus && setup.chosen == idx && matches!(part, Part::Row);
+            m.focused = !setup.sidebar_focus
+                && setup.meta_card.is_none()
+                && setup.chosen == idx
+                && matches!(part, Part::Row);
             m.pad_focusable = true;
         }
         SetupHit::Back => {
@@ -830,14 +832,6 @@ fn describe_setup_hit(
         SetupHit::Answer(yes) => {
             m.role = UiRole::Button;
             m.label = if yes { "Yes" } else { "No" }.into();
-            m.pad_focusable = true;
-        }
-        SetupHit::ScanMissingMetadata(sys) => {
-            m.role = UiRole::Button;
-            m.label = match sys.and_then(|i| SYSTEMS.get(i)) {
-                Some(s) => format!("Scan Missing {} Metadata", s.label),
-                None => "Scan Missing Title Metadata".into(),
-            };
             m.pad_focusable = true;
         }
         SetupHit::PickStyle(style) => {
@@ -2443,5 +2437,124 @@ mod tests {
         // Touching down immediately stops the coasting motion.
         front.home.touch_down();
         assert!(!front.home.games_over.is_animating(), "touch_down should catch fling");
+    }
+
+    /// The sizes that every button has to be seen at: phones either way up, and small windows.
+    const SMALL: [(u32, u32, bool); 6] = [
+        (360, 740, true),
+        (844, 390, true),
+        (560, 600, false),
+        (720, 560, false),
+        (960, 600, false),
+        (1280, 720, false),
+    ];
+
+    /// The places of the buttons with these labels: each is there, on the screen and not over
+    /// another.
+    fn assert_buttons(host: &mut AgentHost<'_>, size: (u32, u32, bool), want: &[&str], on: &str) {
+        let snap = host.handle(&json!({ "cmd": "snapshot" }));
+        let elements = snap["ok"]["elements"].as_array().unwrap();
+        let places: Vec<(&str, Vec<f64>)> = want
+            .iter()
+            .map(|label| {
+                let found = elements.iter().find(|e| e["label"] == *label);
+                let found = found.unwrap_or_else(|| panic!("{on} {size:?}: no {label}"));
+                let rect = found["rect"].as_array().unwrap();
+                (*label, rect.iter().map(|v| v.as_f64().unwrap()).collect())
+            })
+            .collect();
+        for (i, (label, a)) in places.iter().enumerate() {
+            let seen = a[0] > -1.0
+                && a[1] > -1.0
+                && a[0] + a[2] < f64::from(size.0) + 1.0
+                && a[1] + a[3] < f64::from(size.1) + 1.0;
+            assert!(seen, "{on} {size:?}: {label} is off the screen: {a:?}");
+            for (other, b) in &places[i + 1..] {
+                let apart = a[0] + a[2] <= b[0] + 1.0
+                    || b[0] + b[2] <= a[0] + 1.0
+                    || a[1] + a[3] <= b[1] + 1.0
+                    || b[1] + b[3] <= a[1] + 1.0;
+                assert!(apart, "{on} {size:?}: {label} is over {other}");
+            }
+        }
+    }
+
+    #[test]
+    fn no_button_is_hidden_by_a_small_screen() {
+        use crate::home::Layout;
+        for style in [UiStyle::Deck, UiStyle::Folio, UiStyle::Kart, UiStyle::Forge01] {
+            for layout in [Layout::Showcase, Layout::List, Layout::Tiles, Layout::Compact] {
+                let (_tmp, mut front) = make_front();
+                front.home.theme.style = style;
+                let mut spec = front.settings.theme.clone();
+                spec.style = style;
+                front.home.set_theme_spec(spec);
+                front.home.set_layout(layout);
+                let mut host = AgentHost::new(&mut front);
+                // What a view has where there is room for all of it, it has everywhere.
+                let want: &[&str] = match (style, layout) {
+                    (UiStyle::Deck, Layout::Tiles) => &["Play", "Favorite", "Game Actions"],
+                    (UiStyle::Kart | UiStyle::Forge01, _) => &["Play", "Favorite", "Versions"],
+                    _ => &["Play", "Favorite", "Versions", "Game Actions"],
+                };
+                for size in SMALL {
+                    let (width, height, touch) = size;
+                    host.handle(&json!({
+                        "cmd": "resize", "width": width, "height": height, "touch": touch,
+                    }));
+                    assert_buttons(&mut host, size, want, &format!("{style:?} {layout:?}"));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_edit_menu_has_all_of_its_buttons_and_fields_at_any_size() {
+        let (_tmp, mut front) = make_front();
+        front.home.edit_modal = Some(crate::meta_ui::EditModal::new("A Game", None, None));
+        let mut host = AgentHost::new(&mut front);
+        for size in SMALL {
+            let (width, height, touch) = size;
+            host.handle(&json!({
+                "cmd": "resize", "width": width, "height": height, "touch": touch,
+            }));
+            for field in 1..=7 {
+                let label = format!("Field {field}");
+                let want = ["Reset to Scraped", "Change Artwork", "Cancel", "Save", &label];
+                assert_buttons(&mut host, size, &want, "the edit menu");
+                host.handle(&json!({ "cmd": "pad_press", "button": "down" }));
+            }
+            // From the buttons back to the first field.
+            host.handle(&json!({ "cmd": "pad_press", "button": "down" }));
+        }
+    }
+
+    #[test]
+    fn the_metadata_page_scrolls_as_one_list_and_the_gamepad_reaches_all_of_it() {
+        use crate::setup::{CARD_STOPS, Category};
+        let (_tmp, mut front) = make_front();
+        front.open_settings(Some(Category::Metadata));
+        let rows = front.setup.as_ref().unwrap().rows(&front.settings);
+        let choosable = rows.iter().filter(|r| r.choosable()).count();
+        {
+            // The provider is the first thing on the page, with nothing pinned over the rows.
+            let mut host = AgentHost::new(&mut front);
+            let want = ["Active Provider", "Allow Online Metadata", "Scan Missing Title Metadata"];
+            assert_buttons(&mut host, (1280, 720, false), &want, "the Metadata page");
+            host.handle(&json!({ "cmd": "pad_press", "button": "right" }));
+        }
+        let place = |front: &Front| {
+            let setup = front.setup.as_ref().unwrap();
+            (setup.meta_card, setup.chosen)
+        };
+        let start = place(&front);
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..choosable + CARD_STOPS {
+            let (card, row) = place(&front);
+            seen.insert((card, if card.is_some() { 0 } else { row }));
+            AgentHost::new(&mut front).handle(&json!({ "cmd": "pad_press", "button": "down" }));
+        }
+        assert_eq!(seen.len(), choosable + CARD_STOPS);
+        assert_eq!(place(&front), start, "and round again");
     }
 }

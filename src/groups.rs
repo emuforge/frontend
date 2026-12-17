@@ -93,7 +93,14 @@ fn rank(entry: &Entry, regions: &[impl AsRef<str>]) -> (u8, usize, usize) {
         .filter_map(|tag| regions.iter().position(|r| r.as_ref() == tag.trim()))
         .min()
         .unwrap_or(regions.len());
-    let odd = ["beta", "proto", "demo", "sample", "pirate", "hack", "program", "aftermarket"];
+    // An arcade set that names no region is the usual one ("Pac-Man (Midway)").
+    let region = if entry.is_arcade() && region == regions.len() && !tags.contains("japan") {
+        regions.iter().position(|r| r.as_ref() == "world").unwrap_or(region)
+    } else {
+        region
+    };
+    let odd =
+        ["beta", "proto", "demo", "sample", "pirate", "hack", "program", "aftermarket", "bootleg"];
     let kind = u8::from(odd.iter().any(|word| tags.contains(word)));
     (kind, region, tags.len())
 }
@@ -135,6 +142,12 @@ pub fn group_with(
         }
         if let Some(title) = entry.title {
             keys.push(format!("id:{}", title.id));
+        }
+        // An arcade set's id is its parent's, so its clones are the same game.
+        if entry.is_arcade()
+            && let Some(identity) = &entry.identity
+        {
+            keys.push(format!("set:{}", identity.id));
         }
         if let Some(group) = joined(entry) {
             keys.push(format!("group:{group}"));

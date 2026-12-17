@@ -856,7 +856,7 @@ fn cached_look(id: &str, svg: &str) -> Option<&'static Look> {
     None
 }
 
-/// All 21 official emuforge emulators, keyed solely off their `<id>-text.svg` logos via
+/// All official emuforge emulators of this build, keyed solely off their `<id>-text.svg` logos via
 /// [`forge_theme`].
 pub const EMULATOR_THEMES: &[EmulatorPalette] = &[
     EmulatorPalette {
@@ -984,6 +984,13 @@ pub const EMULATOR_THEMES: &[EmulatorPalette] = &[
         folder: "vectrex",
         label: "Vectrex",
         svg: include_str!("../assets/systems/vexemu-text.svg"),
+    },
+    #[cfg(feature = "arcade")]
+    EmulatorPalette {
+        id: "cabemu",
+        folder: "arcade",
+        label: "Arcade",
+        svg: include_str!("../assets/systems/cabemu-text.svg"),
     },
 ];
 
@@ -1161,7 +1168,7 @@ mod tests {
 
     #[test]
     fn all_emulator_themes_stay_readable_in_dark_and_light() {
-        assert_eq!(EMULATOR_THEMES.len(), 21);
+        assert_eq!(EMULATOR_THEMES.len(), crate::cores::CATALOG.len());
         for pal in EMULATOR_THEMES {
             assert!(
                 Look::of(pal.svg).is_some(),

@@ -32,6 +32,44 @@ pub struct Identity {
     pub version: Option<String>,
 }
 
+/// The folder of the arcade's system, whose games are known by their set's name.
+pub const ARCADE_FOLDER: &str = "arcade";
+
+/// **The id of an arcade set**, as cabemu makes it from its parent's name.
+pub fn set_id(parent: &str) -> String {
+    hex(&Sha1::digest(format!("cabemu:set:{}", parent.to_ascii_lowercase()).as_bytes()))
+}
+
+/// **What an arcade set is**: what the core says of it, with the set's name as its serial. A ZIP
+/// of chips has no hash that a catalog knows, and its name is the same in every one of them.
+///
+/// Until the core is there, the file's name stands in, without a label
+/// ([`crate::library::Library::waits_for_arcade`] asks again then).
+fn identify_arcade(entry: &crate::cores::CatalogEntry, path: &Path) -> Result<Identity, String> {
+    if let Some(core) = crate::cores::loaded(entry.emulator_id) {
+        let found = core.identify(path).map_err(|why| {
+            log::info!(target: "library", "{}: {why}", path.display());
+            arcade_refusal(core)
+        })?;
+        return Ok(Identity {
+            id: found.id,
+            label: found.label,
+            serial: found.serial,
+            region: found.region,
+            version: found.version,
+            ..Identity::default()
+        });
+    }
+    let name = path.file_stem().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
+    Ok(Identity { id: set_id(&name), serial: Some(name), ..Identity::default() })
+}
+
+/// Why a set is not known, with the core's build: a newer one may know it, and is asked again.
+pub fn arcade_refusal(core: &forge_c::host::Found) -> String {
+    let build = core.commit.as_deref().unwrap_or(&core.version);
+    format!("{} {build} does not know this set", core.name)
+}
+
 /// The hashes of some bytes, in lower-case hexadecimal.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Hashes {
@@ -85,6 +123,9 @@ pub fn identify(kind: Kind, path: &Path) -> Result<Identity, String> {
 }
 
 fn identify_catalog(entry: &crate::cores::CatalogEntry, path: &Path) -> Result<Identity, String> {
+    if entry.folder == ARCADE_FOLDER {
+        return identify_arcade(entry, path);
+    }
     // 1. Ask the dynamically loaded `forge-c` core first for canonical game id + metadata.
     let core_id =
         crate::cores::loaded(entry.emulator_id).and_then(|found| found.identify(path).ok());

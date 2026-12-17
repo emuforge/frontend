@@ -23,7 +23,7 @@ use crate::library::{Entry, Library};
 use crate::meta::{self, ArtChoice, ArtSlot, How, Meta, ProviderChoice};
 use crate::meta_ui::{
     self, ArtHit, ArtModal, ContextAction, ContextHit, ContextMenu, EDIT_FIELDS, EditHit,
-    EditModal, QuotaBarHit, ResearchHit, ResearchModal,
+    EditModal, ResearchHit, ResearchModal, ScanHit,
 };
 use crate::theme::{DARK, Theme, ThemeSpec};
 
@@ -300,7 +300,7 @@ pub(crate) enum Hit {
     InfoAction(usize),
     InfoPanel,
     InfoOutside,
-    Quota(QuotaBarHit),
+    Scan(ScanHit),
     Context(ContextHit),
     Edit(EditHit),
     Research(ResearchHit),
@@ -400,6 +400,7 @@ pub(crate) fn short_system_code(folder: &str) -> &'static str {
         "intellivision" => "INTV",
         "odyssey2" => "O2",
         "vectrex" => "VEX",
+        "arcade" => "ARC",
         _ => "SYS",
     }
 }
@@ -474,6 +475,10 @@ pub struct Home {
     theme_spec: ThemeSpec,
     pub(crate) theme: Theme,
     pub(crate) provider: ProviderChoice,
+    /// The provider of arcade games.
+    arcade_provider: ProviderChoice,
+    /// The system that was scanned last, or all of them.
+    last_scan: Option<usize>,
     pub(crate) tab: usize,
     pub(crate) tabs_moved: f32,
     pub(crate) layout: Layout,
@@ -628,6 +633,8 @@ impl Home {
             theme_spec: ThemeSpec::default(),
             theme: DARK,
             provider: ProviderChoice::RegVault,
+            arcade_provider: ProviderChoice::ArcadeDb,
+            last_scan: None,
             tab: 0,
             tabs_moved: 0.0,
             layout: Layout::Showcase,
@@ -2494,13 +2501,15 @@ impl Home {
         let name = self.display_name(self.entry(group.chosen()));
         if let Some(meta) = &mut self.meta {
             meta.scrape(vec![mgame], self.provider, false, name.clone());
-            self.say(format!("Scraping \"{name}\" via {}...", self.provider.label()));
+            let provider = self.provider_of(Some(group.system));
+            self.say(format!("Scraping \"{name}\" via {}...", provider.label()));
         }
     }
 
     /// Manually scrapes all games in `system` (or all systems if `None`).
     pub fn scrape_system(&mut self, system: Option<usize>, missing_only: bool) {
         let label = system.map_or_else(|| "Library".to_owned(), |s| SYSTEMS[s].label.to_owned());
+        self.last_scan = system;
         let games: Vec<meta::Game> = self
             .groups
             .iter()
@@ -2514,7 +2523,49 @@ impl Home {
         let count = games.len();
         if let Some(meta) = &mut self.meta {
             meta.scrape(games, self.provider, missing_only, label.clone());
-            self.say(format!("Scraping {count} games in {label} via {}...", self.provider.label()));
+            let provider = self.provider_of(system);
+            self.say(format!("Scraping {count} games in {label} via {}...", provider.label()));
+        }
+    }
+
+    /// The provider that games of `system` are asked of.
+    fn provider_of(&self, system: Option<usize>) -> ProviderChoice {
+        if system.is_some_and(|s| SYSTEMS[s].folder == crate::identify::ARCADE_FOLDER) {
+            self.arcade_provider
+        } else {
+            self.provider
+        }
+    }
+
+    /// Which provider arcade games are asked of from now on, and which pictures stand for one.
+    pub fn set_arcade(&mut self, provider: ProviderChoice, art: meta::ArcadeArt) {
+        self.arcade_provider = provider;
+        if let Some(meta) = &mut self.meta {
+            meta.set_arcade(crate::system(crate::identify::ARCADE_FOLDER), provider, art);
+        }
+        self.last_want_seen = None;
+        self.changed = true;
+    }
+
+    /// Fetches the pictures that now stand for the arcade games whose metadata is there.
+    pub fn fetch_arcade_art(&mut self) {
+        let Some(system) = crate::system(crate::identify::ARCADE_FOLDER) else { return };
+        let games: Vec<meta::Game> = self
+            .groups
+            .iter()
+            .filter(|g| g.system == system)
+            .filter(|g| {
+                let game = self.entry(g.chosen());
+                self.facts_only_of(game).is_some_and(|f| f.description.is_some())
+            })
+            .filter_map(|g| self.meta_game_for(g))
+            .collect();
+        if let Some(meta) = &mut self.meta
+            && !games.is_empty()
+            && meta.online()
+        {
+            self.last_scan = Some(system);
+            meta.scrape(games, self.provider, true, "arcade artwork");
         }
     }
 
@@ -2638,11 +2689,16 @@ impl Home {
             return;
         };
         let name = self.display_name(self.entry(group.chosen()));
-        let modal = ResearchModal::new(name.clone(), self.provider);
-        self.research_modal = Some(modal);
+        let provider = self.provider_of(Some(group.system));
+        let providers = if SYSTEMS[group.system].folder == crate::identify::ARCADE_FOLDER {
+            ProviderChoice::ARCADE
+        } else {
+            ProviderChoice::CONSOLES
+        };
+        self.research_modal = Some(ResearchModal::new(name.clone(), provider, providers));
         self.context = None;
         if let Some(meta) = &mut self.meta {
-            meta.search(mgame, name, self.provider);
+            meta.search(mgame, name, provider);
         }
         self.changed = true;
     }
@@ -3298,51 +3354,11 @@ impl Home {
             (rail_right, (safe.x + safe.w - rail_right).max(120.0 * u), safe.y)
         };
 
-        // Compact mobile scrape progress strip (only while actively scraping).
-        let active_progress =
-            self.meta.as_ref().and_then(Meta::progress).filter(|p| p.active).cloned();
-        if let Some(progress) = active_progress {
-            let qh = 40.0 * u;
-            let qbar = Rect::new(content_x + pad, cur_y + 4.0 * u, content_w - pad * 2.0, qh);
-            canvas.rounded(qbar, 10.0 * u, c.panel);
-            canvas.outline(qbar, 10.0 * u, 1.0 * u, c.high);
-            let cancel_w = 72.0 * u;
-            let cancel_r = Rect::new(
-                qbar.x + qbar.w - cancel_w - 5.0 * u,
-                qbar.y + 5.0 * u,
-                cancel_w,
-                qbar.h - 10.0 * u,
-            );
-            let msg = if progress.total > 0 {
-                format!("Scraping {} ({}/{})", progress.label, progress.done, progress.total)
-            } else {
-                format!("Scraping {}...", progress.label)
-            };
-            let mfit = self.text.fit(
-                &msg,
-                13.0 * u,
-                Face::Bold,
-                (cancel_r.x - qbar.x - 24.0 * u).max(60.0 * u),
-            );
-            self.text.draw(
-                canvas,
-                (qbar.x + 12.0 * u, qbar.y + qbar.h * 0.5 + 4.5 * u),
-                &mfit,
-                13.0 * u,
-                Face::Bold,
-                c.accent,
-            );
-            canvas.rounded(cancel_r, 8.0 * u, c.raised);
-            self.text.draw_centred(
-                canvas,
-                (cancel_r.x + cancel_r.w * 0.5, cancel_r.y + cancel_r.h * 0.5 + 4.5 * u),
-                "Cancel",
-                12.5 * u,
-                Face::Bold,
-                c.text,
-            );
-            self.hits.push((cancel_r, Hit::Quota(QuotaBarHit::CancelScrape)));
-            cur_y += qh + 8.0 * u;
+        if let Some(progress) = crate::shells::scan_of(self) {
+            let h = meta_ui::SCAN_STRIP_H * u;
+            let bar = Rect::new(content_x + pad, cur_y + 4.0 * u, content_w - pad * 2.0, h);
+            crate::shells::draw_scan(self, canvas, bar, &progress, u);
+            cur_y += h + 8.0 * u;
         }
 
         // Search input bar + persistent scope checkbox when active.
@@ -5013,16 +5029,13 @@ impl Home {
         let sys_label = self
             .active_tab_system()
             .map_or_else(|| "All Systems".to_owned(), |s| SYSTEMS[s].label.to_owned());
-        let quota_tag = if self.provider == ProviderChoice::RegVault {
-            if crate::shells::has_active_scrape(self) {
-                let used = self.meta.as_ref().map_or(0, Meta::regvault_today);
-                let limit = self.meta.as_ref().map_or(1000, Meta::regvault_limit);
-                format!("REG-Vault {used}/{limit}")
-            } else {
-                String::new()
-            }
-        } else {
-            "IGDB".to_owned()
+        let arcade = crate::system(crate::identify::ARCADE_FOLDER);
+        let has_arcade = arcade.is_some_and(|at| self.system_count(at) > 0);
+        // The default one alone goes without saying.
+        let asks = |system| {
+            let (consoles, arcade) = (self.provider, self.arcade_provider);
+            let name = ProviderChoice::named(consoles, arcade, system, has_arcade);
+            if name == ProviderChoice::RegVault.short() { String::new() } else { name }
         };
         let mut items = Vec::new();
         if let Some(group) = self.chosen_group() {
@@ -5039,13 +5052,13 @@ impl Home {
             items.push((
                 ui::CLOUD_DOWN,
                 format!("Scrape {sys_label} (Missing)"),
-                quota_tag.clone(),
+                asks(self.active_tab_system()),
                 StartAction::ScrapeCurrent,
             ));
             items.push((
                 ui::SPARKLE,
                 "Scrape Entire Library (Missing)".into(),
-                quota_tag,
+                asks(None),
                 StartAction::ScrapeAll,
             ));
         }
@@ -5347,8 +5360,7 @@ impl Home {
             return;
         }
 
-        let show_quota =
-            self.provider == ProviderChoice::RegVault && crate::shells::has_active_scrape(self);
+        let show_quota = crate::shells::regvault_scan(self);
         let quota_h = if show_quota { 34.0 * u } else { 0.0 };
         let header_and_pad = 72.0 * u + quota_h + 16.0 * u;
         let max_panel_h = (area.h - 24.0 * u).max(180.0 * u);
@@ -5528,8 +5540,25 @@ impl Home {
         canvas.outline(panel, 16.0 * u, 1.5 * u, c.high);
 
         let pad = 22.0 * u;
+        let btns = self.info_overlay_buttons();
+        let widths: Vec<f32> = btns
+            .iter()
+            .map(|(icon, label, _)| {
+                self.text.width(icon, 15.0 * u, Face::Icons)
+                    + self.text.width(label, 14.0 * u, Face::Bold)
+                    + 26.0 * u
+            })
+            .collect();
+        let (places, btn_top) = crate::style::dialog_buttons(
+            &widths,
+            btns.len(),
+            (panel.x + pad, w - pad * 2.0),
+            panel.y + panel.h - pad,
+            38.0 * u,
+            10.0 * u,
+        );
         let art_w = (w * 0.34).min(240.0 * u);
-        let art_h = h - pad * 2.0 - 58.0 * u;
+        let art_h = (btn_top - 20.0 * u - panel.y - pad).max(40.0 * u);
         let art = Rect::new(panel.x + pad, panel.y + pad, art_w, art_h);
         self.draw_card(canvas, art, &game, u, true);
 
@@ -5558,7 +5587,7 @@ impl Home {
                 canvas,
                 &mut self.text,
                 (ix, y),
-                (iw, panel.y + panel.h - 140.0 * u),
+                (iw, btn_top - 80.0 * u),
                 facts,
                 &self.theme,
                 u,
@@ -5567,7 +5596,7 @@ impl Home {
                 y = end + 12.0 * u;
             }
             for (k, v) in cards::lines(facts, false) {
-                if y > panel.y + panel.h - 76.0 * u {
+                if y > btn_top - 16.0 * u {
                     break;
                 }
                 self.text.draw(canvas, (ix, y), k, 13.5 * u, Face::Bold, c.dim);
@@ -5577,7 +5606,7 @@ impl Home {
             }
         }
         let file = game.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        if y <= panel.y + panel.h - 76.0 * u {
+        if y <= btn_top - 16.0 * u {
             self.text.draw(canvas, (ix, y), "File", 13.5 * u, Face::Bold, c.dim);
             let file_raw = format!("{file} ({})", bytes(game.size));
             let ff = self.text.fit(&file_raw, 13.5 * u, Face::Regular, iw - 105.0 * u);
@@ -5585,30 +5614,17 @@ impl Home {
         }
 
         // Bottom controller-navigable action bar
-        let btns = self.info_overlay_buttons();
         let chosen = self.info_overlay.unwrap_or(0).min(btns.len().saturating_sub(1));
-        let by = panel.y + panel.h - pad - 38.0 * u;
-        let mut bx = panel.x + pad;
-        for (i, (icon, label, _)) in btns.iter().enumerate() {
+        for (i, ((icon, label, _), r)) in btns.iter().zip(places).enumerate() {
             let icw = self.text.width(icon, 15.0 * u, Face::Icons);
-            let lbw = self.text.width(label, 14.0 * u, Face::Bold);
-            let bw = icw + lbw + 26.0 * u;
-            let r = Rect::new(bx, by, bw, 38.0 * u);
+            let start = r.x + (r.w - widths[i]) * 0.5 + 10.0 * u;
             let active = i == chosen;
             canvas.rounded(r, 9.0 * u, if active { c.accent } else { c.raised });
             let fg = if active { c.on_accent } else { c.text };
             let ty = r.y + r.h * 0.65;
-            self.text.draw(canvas, (r.x + 11.0 * u, ty), icon, 15.0 * u, Face::Icons, fg);
-            self.text.draw(
-                canvas,
-                (r.x + 11.0 * u + icw + 6.0 * u, ty),
-                label,
-                14.0 * u,
-                Face::Bold,
-                fg,
-            );
+            self.text.draw(canvas, (start, ty), icon, 15.0 * u, Face::Icons, fg);
+            self.text.draw(canvas, (start + icw + 6.0 * u, ty), label, 14.0 * u, Face::Bold, fg);
             self.hits.push((r, Hit::InfoAction(i)));
-            bx += bw + 10.0 * u;
         }
     }
 
@@ -6473,10 +6489,8 @@ impl View for Home {
                     modal.chosen = (modal.chosen + 1) % modal.results.len();
                 }
                 Button::Left | Button::Right => {
-                    modal.provider = match modal.provider {
-                        ProviderChoice::RegVault => ProviderChoice::Igdb,
-                        ProviderChoice::Igdb => ProviderChoice::RegVault,
-                    };
+                    let by = if button == Button::Left { -1 } else { 1 };
+                    modal.provider = modal.provider.step(modal.providers, by);
                     self.trigger_research_query();
                     return Flow::Stay;
                 }
@@ -7062,23 +7076,15 @@ impl View for Home {
             Hit::DetailScrape => self.scrape_chosen(),
             Hit::DetailResearch => self.open_research_modal(),
             Hit::DetailEdit => self.open_edit_modal(),
-            Hit::Quota(qh) => match qh {
-                QuotaBarHit::ScrapeCurrent => {
-                    let sys = self.active_tab_system();
-                    self.scrape_system(sys, true);
-                }
-                QuotaBarHit::CancelScrape => {
-                    if let Some(meta) = &mut self.meta {
-                        meta.cancel_scrape();
-                        meta.clear_progress();
+            Hit::Scan(ScanHit::Again) => self.scrape_system(self.last_scan, true),
+            Hit::Scan(ScanHit::Close) => {
+                if let Some(meta) = &mut self.meta {
+                    if meta.progress().is_some_and(|p| p.active) {
+                        self.said = Some(("Scan cancelled".into(), Instant::now()));
                     }
-                    self.say("Scrape cancelled");
+                    meta.cancel_scrape();
                 }
-                QuotaBarHit::OpenMetaSettings => {
-                    self.wants_meta_settings = true;
-                    self.wants_settings = true;
-                }
-            },
+            }
             Hit::Key(row, unit) => {
                 self.search.keys = Some((row, unit));
                 self.press_key(Self::key_at(row, unit).1);
@@ -7462,7 +7468,8 @@ impl View for Home {
                 self.changed = true;
             }
             notice = meta.take_notice();
-            if meta.progress().is_some_and(|p| !p.active) {
+            // One that stopped stays on the screen until the player has read why.
+            if meta.progress().is_some_and(|p| !p.active && !p.shown()) {
                 finished_note = meta.progress().and_then(|p| p.note.clone());
                 meta.clear_progress();
                 self.changed = true;

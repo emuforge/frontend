@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 
 use crate::cores::Channel;
 use crate::home::Layout;
-use crate::meta::ProviderChoice;
+use crate::meta::{ArcadeArt, ArcadeBanner, ArcadeCover, ProviderChoice};
 use crate::theme::{
     CustomSlot, CustomTheme, ThemeMode, ThemeSpec, UiStyle, emulator_theme_by_id, format_hex,
     parse_hex,
@@ -217,6 +217,10 @@ pub struct Settings {
     pub online: bool,
     /// Active online metadata provider for manual scrapes (`regvault` or `igdb`).
     pub provider: ProviderChoice,
+    /// The provider of arcade games, whatever the other systems' is.
+    pub arcade_provider: ProviderChoice,
+    /// Which pictures stand for an arcade game.
+    pub arcade_art: ArcadeArt,
     /// Fetch SteamGridDB widescreen Hero banners when a SteamGridDB API key is configured.
     pub sgdb_heroes: bool,
     /// Fetch SteamGridDB transparent game title Logos when a SteamGridDB API key is configured.
@@ -249,6 +253,8 @@ impl Default for Settings {
             mobile_mode: false,
             online: true,
             provider: ProviderChoice::RegVault,
+            arcade_provider: ProviderChoice::ArcadeDb,
+            arcade_art: ArcadeArt::default(),
             sgdb_heroes: true,
             sgdb_logos: true,
             sgdb_grids: false,
@@ -340,7 +346,22 @@ impl Settings {
                         };
                         settings.theme.custom.set_raw(slot, color);
                     }
+                    "arcade_provider" => match ProviderChoice::parse(value) {
+                        Some(chosen) if ProviderChoice::ARCADE.contains(&chosen) => {
+                            settings.arcade_provider = chosen;
+                        }
+                        _ => return false,
+                    },
+                    "arcade_banner" => match ArcadeBanner::parse(value) {
+                        Some(banner) => settings.arcade_art.banner = banner,
+                        None => return false,
+                    },
+                    "arcade_cover" => match ArcadeCover::parse(value) {
+                        Some(cover) => settings.arcade_art.cover = cover,
+                        None => return false,
+                    },
                     "provider" => match ProviderChoice::parse(value) {
+                        Some(ProviderChoice::ArcadeDb) => return false,
                         Some(provider) => settings.provider = provider,
                         None => return false,
                     },
@@ -438,6 +459,14 @@ impl Settings {
         text.push_str(&format!("sgdb_logos = {}\n", on_off(self.sgdb_logos)));
         text.push_str(&format!("sgdb_grids = {}\n", on_off(self.sgdb_grids)));
         text.push_str(&format!("provider = {}\n", self.provider.name()));
+        // Only once they were changed: a build without the arcade has no use for them.
+        if self.arcade_provider != ProviderChoice::ArcadeDb {
+            text.push_str(&format!("arcade_provider = {}\n", self.arcade_provider.name()));
+        }
+        if self.arcade_art != ArcadeArt::default() {
+            text.push_str(&format!("arcade_banner = {}\n", self.arcade_art.banner.name()));
+            text.push_str(&format!("arcade_cover = {}\n", self.arcade_art.cover.name()));
+        }
         text.push_str(&format!("regions = {}\n", self.regions.join(", ")));
         text.push_str(&format!("fullscreen = {}\n", on_off(self.fullscreen)));
         text.push_str(&format!("mobile_mode = {}\n", on_off(self.mobile_mode)));

@@ -321,11 +321,34 @@ pub fn draw_edit_modal(
         c.text,
     );
 
+    // Reset and Artwork on the left, Cancel and Save on the right, or in more rows.
+    let btn_h = 36.0 * u;
+    let (btns, btn_top) = crate::style::dialog_buttons(
+        &[148.0 * u, 134.0 * u, 98.0 * u, 118.0 * u],
+        2,
+        (panel.x + pad, w - pad * 2.0),
+        panel.y + panel.h - 18.0 * u,
+        btn_h,
+        10.0 * u,
+    );
+
+    // The fields are what is over the buttons. Where that is too low for all of them, they move
+    // with the focused one, so that it and the next one are seen.
     let label_w = 115.0 * u;
-    let mut y = panel.y + 62.0 * u;
+    let box_h_of = |i: usize| if i == 6 { 88.0 * u } else { 38.0 * u };
+    let end_of = |i: usize| (0..=i.min(6)).map(|f| box_h_of(f) + 10.0 * u).sum::<f32>();
+    let fields =
+        Rect::new(panel.x, panel.y + 60.0 * u, w, (btn_top - panel.y - 68.0 * u).max(48.0 * u));
+    let focused_field = if modal.button.is_some() { 6 } else { modal.field };
+    let most = (end_of(6) - fields.h).max(0.0);
+    let moved = (end_of(focused_field + 1) - fields.h)
+        .min(end_of(focused_field) - box_h_of(focused_field) - 10.0 * u)
+        .clamp(0.0, most);
+    let mut y = fields.y + 2.0 * u - moved;
+    canvas.push_scroll_clip(fields);
     for (i, label) in EDIT_FIELDS.iter().enumerate() {
         let is_desc = i == 6;
-        let box_h = if is_desc { 88.0 * u } else { 38.0 * u };
+        let box_h = box_h_of(i);
         let focused = modal.button.is_none() && modal.field == i;
         text.draw(
             canvas,
@@ -392,13 +415,15 @@ pub fn draw_edit_modal(
                 );
             }
         }
-        hits.push((field_rect, EditHit::Field(i)));
+        let (y0, y1) =
+            (field_rect.y.max(fields.y), (field_rect.y + box_h).min(fields.y + fields.h));
+        if y1 > y0 {
+            hits.push((Rect::new(field_rect.x, y0, field_rect.w, y1 - y0), EditHit::Field(i)));
+        }
         y += box_h + 10.0 * u;
     }
+    canvas.pop_clip();
 
-    // Bottom action buttons: Reset on left, Cancel + Save on right.
-    let btn_y = panel.y + panel.h - 54.0 * u;
-    let btn_h = 36.0 * u;
     let draw_btn = |canvas: &mut Canvas<'_>,
                     text: &mut Text,
                     rect: Rect,
@@ -422,59 +447,18 @@ pub fn draw_edit_modal(
         text.draw(canvas, (sx, by), icon, 16.0 * u, Face::Icons, fg);
         text.draw(canvas, (sx + iw + 7.0 * u, by), label, 15.0 * u, Face::Bold, fg);
     };
-    let reset_r = Rect::new(panel.x + pad, btn_y, 148.0 * u, btn_h);
-    draw_btn(
-        canvas,
-        text,
-        reset_r,
-        ui::TRASH,
-        "Reset Edits",
-        c.raised,
-        c.danger,
-        modal.button == Some(0),
-    );
-    hits.push((reset_r, EditHit::Reset));
-
-    let art_r = Rect::new(reset_r.x + reset_r.w + 10.0 * u, btn_y, 134.0 * u, btn_h);
-    if art_r.x + art_r.w < panel.x + panel.w - pad - 236.0 * u {
-        draw_btn(
-            canvas,
-            text,
-            art_r,
-            ui::IMAGE,
-            "Artwork...",
-            c.raised,
-            c.text,
-            modal.button == Some(1),
-        );
-        hits.push((art_r, EditHit::ChangeArtwork));
+    for (i, (icon, label, bg, fg, hit)) in [
+        (ui::TRASH, "Reset Edits", c.raised, c.danger, EditHit::Reset),
+        (ui::IMAGE, "Artwork...", c.raised, c.text, EditHit::ChangeArtwork),
+        (ui::CLOSE, "Cancel", c.raised, c.text, EditHit::Cancel),
+        (ui::CHECK, "Save", c.accent, c.on_accent, EditHit::Save),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        draw_btn(canvas, text, btns[i], icon, label, bg, fg, modal.button == Some(i));
+        hits.push((btns[i], hit));
     }
-
-    let save_r = Rect::new(panel.x + panel.w - pad - 118.0 * u, btn_y, 118.0 * u, btn_h);
-    draw_btn(
-        canvas,
-        text,
-        save_r,
-        ui::CHECK,
-        "Save",
-        c.accent,
-        c.on_accent,
-        modal.button == Some(3),
-    );
-    hits.push((save_r, EditHit::Save));
-
-    let cancel_r = Rect::new(save_r.x - 108.0 * u, btn_y, 98.0 * u, btn_h);
-    draw_btn(
-        canvas,
-        text,
-        cancel_r,
-        ui::CLOSE,
-        "Cancel",
-        c.raised,
-        c.text,
-        modal.button == Some(2),
-    );
-    hits.push((cancel_r, EditHit::Cancel));
 }
 
 /// State of the Interactive Re-Search Metadata modal.
@@ -486,6 +470,8 @@ pub struct ResearchModal {
     pub query: String,
     /// Selected provider to query.
     pub provider: ProviderChoice,
+    /// The providers that know games of its system.
+    pub providers: &'static [ProviderChoice],
     /// Whether a search request is currently in flight.
     pub loading: bool,
     /// Returned candidates.
@@ -500,11 +486,16 @@ pub struct ResearchModal {
 
 impl ResearchModal {
     /// Creates a new Re-Search modal prefilled with the game's base name.
-    pub fn new(game_name: String, provider: ProviderChoice) -> Self {
+    pub fn new(
+        game_name: String,
+        provider: ProviderChoice,
+        providers: &'static [ProviderChoice],
+    ) -> Self {
         Self {
             query: game_name.clone(),
             game_name,
             provider,
+            providers,
             loading: true,
             results: Vec::new(),
             error: None,
@@ -617,23 +608,28 @@ pub fn draw_research_modal(
     let mut px = panel.x + pad;
     text.draw(canvas, (px, py + 21.0 * u), "Provider:", 14.0 * u, Face::Bold, c.dim);
     px += 78.0 * u;
-    for prov in [ProviderChoice::RegVault, ProviderChoice::Igdb] {
-        let label = prov.label();
-        let pw = text.width(label, 14.0 * u, Face::Bold) + 26.0 * u;
-        let pr = Rect::new(px, py, pw, 30.0 * u);
+    let widths: Vec<f32> = modal
+        .providers
+        .iter()
+        .map(|p| text.width(p.label(), 14.0 * u, Face::Bold) + 26.0 * u)
+        .collect();
+    let room = panel.x + panel.w - pad - px;
+    let (places, pills_h) = crate::style::flow(&widths, (px, py), room, 30.0 * u, 10.0 * u);
+    for (&prov, pr) in modal.providers.iter().zip(places) {
         let active = modal.provider == prov;
         canvas.rounded(pr, 8.0 * u, if active { c.accent } else { c.raised });
+        let label = text.fit(prov.label(), 14.0 * u, Face::Bold, pr.w - 12.0 * u);
         text.draw_centred(
             canvas,
             (pr.x + pr.w / 2.0, pr.y + 20.0 * u),
-            label,
+            &label,
             14.0 * u,
             Face::Bold,
             if active { c.on_accent } else { c.text },
         );
         hits.push((pr, ResearchHit::Provider(prov)));
-        px += pw + 10.0 * u;
     }
+    let py = py + pills_h - 30.0 * u;
 
     // Results area
     let list = Rect::new(
@@ -722,156 +718,67 @@ pub fn draw_research_modal(
     text.draw(canvas, (hx + 4.0 * u, hy), " Close", 13.0 * u, Face::Regular, c.dim);
 }
 
-/// Hit targets inside the REG-Vault quota / scrape status bar.
+/// Hit targets in the strip of a scan.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum QuotaBarHit {
-    /// Trigger manual scrape of the current tab/system.
-    ScrapeCurrent,
-    /// Cancel active scrape batch.
-    CancelScrape,
-    /// Jump to Settings -> Metadata to link IGDB.
-    OpenMetaSettings,
+pub enum ScanHit {
+    /// End the scan, or put away a strip that says why it stopped.
+    Close,
+    /// Scan again for what is missing.
+    Again,
 }
 
-/// Draws the persistent **REG-Vault 1,000 calls/day** status bar (and/or active batch scrape
-/// progress bar) right below the top bar.
-#[allow(clippy::too_many_arguments)]
-pub fn draw_quota_bar(
+/// The height of a scan's strip.
+pub const SCAN_STRIP_H: f32 = 42.0;
+
+/// **Draws the strip of a scan** ([`ScrapeProgress::shown`]), which fills as it goes on. One that
+/// stopped says why, and can be started again.
+pub fn draw_scan_strip(
     canvas: &mut Canvas<'_>,
     text: &mut Text,
     theme: &Theme,
     u: f32,
     bar: Rect,
-    provider: ProviderChoice,
-    used: u32,
-    limit: u32,
-    progress: Option<&ScrapeProgress>,
-    scrape_label: &str,
-    hits: &mut Vec<(Rect, QuotaBarHit)>,
+    progress: &ScrapeProgress,
+    hits: &mut Vec<(Rect, ScanHit)>,
 ) {
     let c = &theme.colours;
-    canvas.rounded(bar, 10.0 * u, c.panel);
-    canvas.outline(bar, 10.0 * u, 1.0 * u, c.high);
-    let by = bar.y + bar.h * 0.66;
+    let r = 10.0 * u;
+    let tint = if progress.active { c.accent } else { c.danger };
+    canvas.rounded(bar, r, c.panel);
+    let filled = bar.w * progress.share();
+    if filled > 0.0 {
+        canvas.push_clip(Rect::new(bar.x, bar.y, filled, bar.h));
+        canvas.rounded(bar, r, tint.alpha(70));
+        canvas.pop_clip();
+    }
+    canvas.outline(bar, r, 1.5 * u, tint);
 
-    // Right side: either Cancel button (while scraping) or "Scrape <System>" + "Providers" buttons.
-    let mut right = bar.x + bar.w - 10.0 * u;
-    if progress.is_some_and(|p| p.active) {
-        let cw = 90.0 * u;
-        let cancel_r = Rect::new(right - cw, bar.y + 6.0 * u, cw, bar.h - 12.0 * u);
-        canvas.rounded(cancel_r, 7.0 * u, c.danger);
-        text.draw_centred(
-            canvas,
-            (cancel_r.x + cancel_r.w / 2.0, by - 1.0 * u),
-            "Cancel",
-            13.0 * u,
-            Face::Bold,
-            c.on_accent,
-        );
-        hits.push((cancel_r, QuotaBarHit::CancelScrape));
-        right = cancel_r.x - 10.0 * u;
+    let buttons: &[(&str, ScanHit, Rgba, Rgba)] = if progress.active {
+        &[("Cancel", ScanHit::Close, c.raised, c.text)]
     } else {
-        let prov_txt = if provider == ProviderChoice::RegVault { "Link IGDB" } else { "Providers" };
-        let pw = text.width(prov_txt, 13.0 * u, Face::Bold) + 22.0 * u;
-        let pr = Rect::new(right - pw, bar.y + 6.0 * u, pw, bar.h - 12.0 * u);
-        canvas.rounded(pr, 7.0 * u, c.raised);
-        text.draw_centred(
-            canvas,
-            (pr.x + pr.w / 2.0, by - 1.0 * u),
-            prov_txt,
-            13.0 * u,
-            Face::Bold,
-            c.text,
-        );
-        hits.push((pr, QuotaBarHit::OpenMetaSettings));
-        right = pr.x - 8.0 * u;
-
-        let slabel = format!("Scrape {scrape_label}");
-        let sw = text.width(&slabel, 13.0 * u, Face::Bold) + 38.0 * u;
-        let sr = Rect::new(right - sw, bar.y + 6.0 * u, sw, bar.h - 12.0 * u);
-        canvas.rounded(sr, 7.0 * u, c.accent);
-        text.draw(
-            canvas,
-            (sr.x + 10.0 * u, by - 1.0 * u),
-            ui::CLOUD_DOWN,
-            14.0 * u,
-            Face::Icons,
-            c.on_accent,
-        );
-        text.draw(
-            canvas,
-            (sr.x + 28.0 * u, by - 1.0 * u),
-            &slabel,
-            13.0 * u,
-            Face::Bold,
-            c.on_accent,
-        );
-        hits.push((sr, QuotaBarHit::ScrapeCurrent));
-        right = sr.x - 12.0 * u;
+        &[
+            ("Close", ScanHit::Close, c.raised, c.text),
+            ("Try Again", ScanHit::Again, c.accent, c.on_accent),
+        ]
+    };
+    let by = bar.y + bar.h * 0.5 + 4.6 * u;
+    let mut right = bar.x + bar.w - 3.0 * u;
+    for &(label, hit, bg, fg) in buttons {
+        let w = text.width(label, 12.5 * u, Face::Bold) + 22.0 * u;
+        let place = Rect::new(right - w, bar.y + 3.0 * u, w, bar.h - 6.0 * u);
+        canvas.rounded(place, 8.0 * u, bg);
+        let at = (place.x + place.w * 0.5, by);
+        text.draw_centred(canvas, at, label, 12.5 * u, Face::Bold, fg);
+        hits.push((place, hit));
+        right = place.x - 6.0 * u;
     }
 
-    // Left side: active scrape progress while running, otherwise persistent REG-Vault 1,000/day bar.
-    let mut x = bar.x + 12.0 * u;
-    if let Some(p) = progress.filter(|p| p.active) {
-        let icon = if p.active { ui::CLOUD_DOWN } else { ui::CHECK_CIRCLE };
-        let tint = if p.active { c.accent } else { Rgba::hex(0x2f8f50) };
-        x += text.draw(canvas, (x, by), icon, 16.0 * u, Face::Icons, tint) + 8.0 * u;
-        let msg = if p.active {
-            format!(
-                "Scraping {}: {} / {}  ({} matched, {} missed)",
-                p.label, p.done, p.total, p.matched, p.missed
-            )
-        } else {
-            p.note.clone().unwrap_or_default()
-        };
-        let avail = (right - x - 110.0 * u).max(120.0 * u);
-        let msg = text.fit(&msg, 13.5 * u, Face::Regular, avail);
-        x += text.draw(canvas, (x, by), &msg, 13.5 * u, Face::Regular, c.text) + 12.0 * u;
-        if p.total > 0 && right - x > 70.0 * u {
-            let mw = (right - x).min(130.0 * u);
-            let meter = Rect::new(x, bar.y + bar.h / 2.0 - 4.0 * u, mw, 8.0 * u);
-            canvas.rounded(meter, 4.0 * u, c.raised);
-            let frac = (p.done as f32 / p.total as f32).clamp(0.0, 1.0);
-            if frac > 0.0 {
-                canvas.rounded(Rect::new(meter.x, meter.y, meter.w * frac, meter.h), 4.0 * u, tint);
-            }
-        }
-    } else if provider == ProviderChoice::RegVault {
-        let frac = (used as f32 / limit.max(1) as f32).clamp(0.0, 1.0);
-        let bar_color = if frac >= 0.95 {
-            c.danger
-        } else if frac >= 0.75 {
-            Rgba::hex(0xd99b26)
-        } else {
-            c.accent
-        };
-        x += text.draw(canvas, (x, by), ui::INFO, 16.0 * u, Face::Icons, bar_color) + 8.0 * u;
-        let label = format!("REG-Vault (default): limited to {limit} calls/day");
-        let label = text.fit(&label, 13.5 * u, Face::Bold, (right - x - 180.0 * u).max(140.0 * u));
-        x += text.draw(canvas, (x, by), &label, 13.5 * u, Face::Bold, c.text) + 12.0 * u;
-        let meter_w = 96.0 * u;
-        if x + meter_w + 90.0 * u < right {
-            let meter = Rect::new(x, bar.y + bar.h / 2.0 - 4.0 * u, meter_w, 8.0 * u);
-            canvas.rounded(meter, 4.0 * u, c.raised);
-            if frac > 0.0 {
-                canvas.rounded(
-                    Rect::new(meter.x, meter.y, (meter.w * frac).max(6.0 * u), meter.h),
-                    4.0 * u,
-                    bar_color,
-                );
-            }
-            x += meter_w + 10.0 * u;
-        }
-        let count_str = format!("{used} / {limit} today");
-        let count_str = text.fit(&count_str, 13.0 * u, Face::Regular, (right - x).max(40.0 * u));
-        text.draw(canvas, (x, by), &count_str, 13.0 * u, Face::Regular, c.dim);
-    } else {
-        x += text.draw(canvas, (x, by), ui::LINK, 16.0 * u, Face::Icons, Rgba::hex(0x2f8f50))
-            + 8.0 * u;
-        let txt = "IGDB active (manual scrape mode: right-click any game or click Scrape)";
-        let txt = text.fit(txt, 13.5 * u, Face::Regular, (right - x).max(80.0 * u));
-        text.draw(canvas, (x, by), &txt, 13.5 * u, Face::Regular, c.dim);
-    }
+    let icon = if progress.active { ui::CLOUD_DOWN } else { ui::WARNING };
+    let x = bar.x + 12.0 * u;
+    let x = x + text.draw(canvas, (x, by + 1.0 * u), icon, 16.0 * u, Face::Icons, tint) + 8.0 * u;
+    let says = progress.says();
+    let says = text.fit(&says, 13.5 * u, Face::Bold, (right - x - 6.0 * u).max(20.0 * u));
+    text.draw(canvas, (x, by), &says, 13.5 * u, Face::Bold, c.text);
 }
 
 /// State of the **Change Artwork** picker modal (Cover / Grid, Hero Banner, Title Logo).
@@ -1179,9 +1086,21 @@ pub fn draw_art_modal(
     }
 
     // 5. Bottom Footer Actions & Note Reserve
-    let footer_h = if narrow { 82.0 * u } else { 44.0 * u };
+    // Local Image needs a path to a file, which a phone does not have.
+    let local = !cfg!(any(target_os = "android", target_os = "ios"));
+    let btn_h = 36.0 * u;
+    let widths = [136.0 * u, 108.0 * u, 116.0 * u, 138.0 * u, 96.0 * u];
+    let widths = if local { &widths[..] } else { &widths[1..] };
+    let footer_end = panel.y + panel.h - pad;
+    let (mut footer, footer_y) = crate::style::dialog_buttons(
+        widths,
+        widths.len() - 2,
+        (panel.x + pad, inner_w),
+        footer_end,
+        btn_h,
+        8.0 * u,
+    );
     let note_h = if modal.note.is_some() || modal.is_hidden { 22.0 * u } else { 0.0 };
-    let footer_y = panel.y + panel.h - pad - footer_h;
     let note_y = footer_y - note_h - if note_h > 0.0 { 6.0 * u } else { 0.0 };
 
     // 6. Scrollable Candidate Thumbnail Gallery
@@ -1368,7 +1287,6 @@ pub fn draw_art_modal(
     }
 
     // Footer Buttons
-    let btn_h = 36.0 * u;
     let draw_pill = |canvas: &mut Canvas<'_>,
                      text: &mut Text,
                      rect: Rect,
@@ -1392,140 +1310,31 @@ pub fn draw_art_modal(
         text.draw(canvas, (sx + iw + 6.0 * u, by), label, 13.0 * u, Face::Bold, fg);
     };
 
-    if narrow {
-        // 2-row compact mobile footer
-        let half = (inner_w - 8.0 * u) * 0.5;
-        let hide_r = Rect::new(panel.x + pad, footer_y, half, btn_h);
-        draw_pill(
-            canvas,
-            text,
-            hide_r,
-            ui::EYE_SLASH,
-            "Hide Slot",
-            c.raised,
-            c.text,
-            modal.footer_btn == Some(1),
-        );
-        hits.push((hide_r, ArtHit::Hide));
-
-        let reset_r = Rect::new(hide_r.x + half + 8.0 * u, footer_y, half, btn_h);
-        draw_pill(
-            canvas,
-            text,
-            reset_r,
-            ui::REFRESH,
-            "Reset Slot",
-            c.raised,
-            if modal.has_player_override { c.danger } else { c.dim },
-            modal.footer_btn == Some(2),
-        );
-        hits.push((reset_r, ArtHit::Reset));
-
-        let row2_y = footer_y + btn_h + 8.0 * u;
-        let apply_r = Rect::new(panel.x + pad, row2_y, half, btn_h);
-        draw_pill(
-            canvas,
-            text,
-            apply_r,
-            ui::CHECK,
-            "Apply",
-            if modal.candidates.is_empty() { c.raised } else { c.accent },
-            if modal.candidates.is_empty() { c.dim } else { c.on_accent },
-            modal.footer_btn == Some(3),
-        );
-        if !modal.candidates.is_empty() {
-            hits.push((apply_r, ArtHit::ApplySelected));
-        }
-
-        let close_btn = Rect::new(apply_r.x + half + 8.0 * u, row2_y, half, btn_h);
-        draw_pill(
-            canvas,
-            text,
-            close_btn,
-            ui::CLOSE,
-            "Close",
-            c.raised,
-            c.text,
-            modal.footer_btn == Some(4),
-        );
-        hits.push((close_btn, ArtHit::Close));
+    let (apply_bg, apply_fg) =
+        if modal.candidates.is_empty() { (c.raised, c.dim) } else { (c.accent, c.on_accent) };
+    let (local_bg, local_fg) = if modal.local_path.is_some() {
+        (c.accent.alpha(42), c.accent)
     } else {
-        let mut lx = panel.x + pad;
-        if !cfg!(target_os = "android") {
-            let lw = 136.0 * u;
-            let lr = Rect::new(lx, footer_y + 4.0 * u, lw, btn_h);
-            draw_pill(
-                canvas,
-                text,
-                lr,
-                ui::FOLDER_OPEN,
-                "Local Image",
-                if modal.local_path.is_some() { c.accent.alpha(42) } else { c.raised },
-                if modal.local_path.is_some() { c.accent } else { c.text },
-                modal.footer_btn == Some(0),
-            );
-            hits.push((lr, ArtHit::LocalToggle));
-            lx += lw + 8.0 * u;
-        }
-        let hw = 108.0 * u;
-        let hr = Rect::new(lx, footer_y + 4.0 * u, hw, btn_h);
-        draw_pill(
-            canvas,
-            text,
-            hr,
-            ui::EYE_SLASH,
-            "Hide Slot",
-            c.raised,
-            c.text,
-            modal.footer_btn == Some(1),
-        );
-        hits.push((hr, ArtHit::Hide));
-        lx += hw + 8.0 * u;
-
-        let rw = 116.0 * u;
-        let rr = Rect::new(lx, footer_y + 4.0 * u, rw, btn_h);
-        draw_pill(
-            canvas,
-            text,
-            rr,
-            ui::REFRESH,
-            "Reset Slot",
-            c.raised,
-            if modal.has_player_override { c.danger } else { c.dim },
-            modal.footer_btn == Some(2),
-        );
-        hits.push((rr, ArtHit::Reset));
-
-        let close_w = 96.0 * u;
-        let close_btn =
-            Rect::new(panel.x + panel.w - pad - close_w, footer_y + 4.0 * u, close_w, btn_h);
-        draw_pill(
-            canvas,
-            text,
-            close_btn,
-            ui::CLOSE,
-            "Close",
-            c.raised,
-            c.text,
-            modal.footer_btn == Some(4),
-        );
-        hits.push((close_btn, ArtHit::Close));
-
-        let apply_w = 138.0 * u;
-        let apply_r =
-            Rect::new(close_btn.x - apply_w - 10.0 * u, footer_y + 4.0 * u, apply_w, btn_h);
-        draw_pill(
-            canvas,
-            text,
-            apply_r,
-            ui::CHECK,
-            "Apply Selected",
-            if modal.candidates.is_empty() { c.raised } else { c.accent },
-            if modal.candidates.is_empty() { c.dim } else { c.on_accent },
-            modal.footer_btn == Some(3),
-        );
-        if !modal.candidates.is_empty() {
-            hits.push((apply_r, ArtHit::ApplySelected));
+        (c.raised, c.text)
+    };
+    let reset_fg = if modal.has_player_override { c.danger } else { c.dim };
+    if !local {
+        footer.insert(0, Rect::new(0.0, 0.0, 0.0, 0.0));
+    }
+    for (i, (icon, label, bg, fg, hit)) in [
+        (ui::FOLDER_OPEN, "Local Image", local_bg, local_fg, ArtHit::LocalToggle),
+        (ui::EYE_SLASH, "Hide Slot", c.raised, c.text, ArtHit::Hide),
+        (ui::REFRESH, "Reset Slot", c.raised, reset_fg, ArtHit::Reset),
+        (ui::CHECK, "Apply Selected", apply_bg, apply_fg, ArtHit::ApplySelected),
+        (ui::CLOSE, "Close", c.raised, c.text, ArtHit::Close),
+    ]
+    .into_iter()
+    .enumerate()
+    .skip(usize::from(!local))
+    {
+        draw_pill(canvas, text, footer[i], icon, label, bg, fg, modal.footer_btn == Some(i));
+        if hit != ArtHit::ApplySelected || !modal.candidates.is_empty() {
+            hits.push((footer[i], hit));
         }
     }
 }

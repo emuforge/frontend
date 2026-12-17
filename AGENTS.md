@@ -132,6 +132,11 @@ render loops.
   `zoom_pad_x`, `zoom_pad_y`, lift offset, and focus-ring width inside its scroll
   content padding and clip bounds so focused items never clip on top, left, or
   right edges.
+- **Never leave a button out for want of room.** A row of buttons takes more rows
+  (`style::flow`, `style::dialog_buttons`), or shorter labels and then icons where
+  its height is fixed. Never `break` or skip one that does not fit.
+  `inspect::tests::no_button_is_hidden_by_a_small_screen` checks every shell and view.
+- **Nothing is pinned over a settings page's rows.** Cards scroll with them.
 - **Shell logos and emulator wordmarks.**
   - Draw the 4 shell emblems (`DECK`, `KART`, `FOLIO`, `FORGE-01`) with
     `style::draw_shell_logo()` (pure vector primitives, zero startup decode).

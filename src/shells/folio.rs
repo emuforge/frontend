@@ -39,7 +39,7 @@ use crate::mobile::FrameMetrics;
 use super::{
     draw_art_or_no_art, draw_compat_seal, draw_csd_if_windowed, draw_empty_or_no_match,
     draw_mini_thumb, draw_overlays, draw_prompt_footer, draw_search_results, draw_top_strips_after,
-    has_active_scrape, push_clipped_hit, reserve_top_strips, tab_info,
+    push_clipped_hit, regvault_scan, reserve_top_strips, tab_info,
 };
 
 /// FOLIO-specific display label for each [`Layout`] slot.
@@ -227,7 +227,7 @@ fn draw_atelier_rail(
     canvas.hairline_h(rail.x, mast.y + mast.h, rail.w, c.high.alpha(130));
 
     // Bottom pinned utilities: Search Archive + Settings (+ REG-Vault meter ONLY while scraping).
-    let scraping = has_active_scrape(home);
+    let scraping = regvault_scan(home);
     let foot_h = if scraping && !collapsed { 134.0 * u } else { 82.0 * u };
     let foot_y = rail.y + rail.h - foot_h;
     canvas.hairline_h(rail.x, foot_y, rail.w, c.high.alpha(135));
@@ -781,14 +781,26 @@ fn draw_folio_action_row(
     let c = theme.colours;
     let light = crate::style::is_light(c.background);
     let mut bx = x0;
-    let end_x = x0 + max_w;
     let gap = 9.0 * u;
-    let mut max_idx = 0usize;
 
     let btn_fs = (btn_h * 0.41).clamp(12.0 * u, 15.0 * u);
 
     // 0: Primary warm brass Play button.
-    let pw = (home.text.width(play_lbl, btn_fs, Face::Bold) + 46.0 * u).min(max_w);
+    let fav_lbl = if is_fav { "Favorited" } else { "Favorite" };
+    let long_v = format!("Versions ({versions_count}) & Core");
+    let bold = |label: &str, more: f32| home.text.width(label, btn_fs, Face::Bold) + more * u;
+    let pw = bold(play_lbl, 46.0).min(max_w);
+    // All four are always there: where the row is short, with shorter labels, and then with icons.
+    let icon_w = btn_h.max(34.0 * u);
+    let sizes = [
+        [bold(fav_lbl, 42.0), bold(&long_v, 30.0), bold("More...", 28.0)],
+        [bold(fav_lbl, 42.0), bold("Versions", 26.0), bold("More...", 28.0)],
+        [icon_w, bold("Versions", 26.0), icon_w],
+        [icon_w; 3],
+    ];
+    let fits = |s: &[f32; 3]| pw + gap * 3.0 + s.iter().sum::<f32>() <= max_w + 1.0;
+    let size = sizes.iter().position(fits).unwrap_or(sizes.len() - 1);
+    let [fw, vw, mw] = sizes[size];
     let pr = Rect::new(bx, y, pw, btn_h);
     crate::style::draw_button(
         canvas,
@@ -805,9 +817,7 @@ fn draw_folio_action_row(
     bx += pw + gap;
 
     // 1: Favorite toggle button.
-    let fav_lbl = if is_fav { "Favorited" } else { "Favorite" };
-    let fw = home.text.width(fav_lbl, btn_fs, Face::Bold) + 42.0 * u;
-    if bx + fw <= end_x + 1.0 {
+    {
         let fr = Rect::new(bx, y, fw, btn_h);
         let foc = home.focus == FocusZone::Details(1);
         let fill = if is_fav { c.accent.alpha(if light { 26 } else { 32 }) } else { c.raised };
@@ -820,62 +830,53 @@ fn draw_folio_action_row(
         let fcol = if is_fav { c.accent } else { c.text };
         home.text.draw(
             canvas,
-            (fr.x + 12.0 * u, fr.y + btn_h * 0.5 + btn_fs * 0.34),
+            (
+                if size < 2 { fr.x + 12.0 * u } else { fr.x + (fw - btn_fs * 1.04) * 0.5 },
+                fr.y + btn_h * 0.5 + btn_fs * 0.34,
+            ),
             ui::STAR,
             btn_fs * 1.04,
             Face::Icons,
             fcol,
         );
-        home.text.draw(
-            canvas,
-            (fr.x + 31.0 * u, fr.y + btn_h * 0.5 + btn_fs * 0.34),
-            fav_lbl,
-            btn_fs,
-            Face::Bold,
-            fcol,
-        );
+        if size < 2 {
+            home.text.draw(
+                canvas,
+                (fr.x + 31.0 * u, fr.y + btn_h * 0.5 + btn_fs * 0.34),
+                fav_lbl,
+                btn_fs,
+                Face::Bold,
+                fcol,
+            );
+        }
         home.hits.push((fr, Hit::DetailFavorite));
         bx += fw + gap;
-        max_idx = 1;
     }
 
     // 2: Versions & Core button (compact label when room is tighter).
-    let long_v = format!("Versions ({versions_count}) & Core");
-    let short_v = "Versions".to_owned();
-    let long_vw = home.text.width(&long_v, btn_fs, Face::Bold) + 30.0 * u;
-    let short_vw = home.text.width(&short_v, btn_fs, Face::Bold) + 26.0 * u;
-    let (vlbl, vw) =
-        if bx + long_vw <= end_x + 1.0 { (long_v, long_vw) } else { (short_v, short_vw) };
-    if bx + vw <= end_x + 1.0 {
+    {
+        let (icon, vlbl) = match size {
+            0 => (None, long_v.as_str()),
+            1 | 2 => (None, "Versions"),
+            _ => (Some(ui::LIST), ""),
+        };
         let vr = Rect::new(bx, y, vw, btn_h);
         let foc = home.focus == FocusZone::Details(2);
-        crate::style::draw_button(canvas, &mut home.text, vr, None, &vlbl, false, foc, &theme, u);
+        crate::style::draw_button(canvas, &mut home.text, vr, icon, vlbl, false, foc, &theme, u);
         home.hits.push((vr, Hit::Versions));
         bx += vw + gap;
-        max_idx = 2;
     }
 
     // 3: More... actions button.
-    let mw = home.text.width("More...", btn_fs, Face::Bold) + 28.0 * u;
-    if bx + mw <= end_x + 1.0 {
+    {
+        let (icon, label) = if size < 2 { (None, "More...") } else { (Some(ui::DOTS), "") };
         let mr = Rect::new(bx, y, mw, btn_h);
         let foc = home.focus == FocusZone::Details(3);
-        crate::style::draw_button(
-            canvas,
-            &mut home.text,
-            mr,
-            None,
-            "More...",
-            false,
-            foc,
-            &theme,
-            u,
-        );
+        crate::style::draw_button(canvas, &mut home.text, mr, icon, label, false, foc, &theme, u);
         home.hits.push((mr, Hit::DetailActions));
-        max_idx = 3;
     }
 
-    max_idx
+    3
 }
 
 /// View 1: FOLIO's signature **Gallery + Editorial Spotlight** view.
@@ -2540,6 +2541,24 @@ fn draw_mobile_system_strip(
     canvas.pop_clip();
 }
 
+/// The row of actions on a phone, at `at`, as [`draw_folio_action_row`] has them.
+fn draw_mobile_actions(
+    home: &mut Home,
+    canvas: &mut Canvas<'_>,
+    at: (f32, f32),
+    w: f32,
+    min_touch: f32,
+    u: f32,
+) {
+    let Some(group) = home.chosen_group() else { return };
+    let (fav, versions) = (home.is_group_favorite(group), group.versions.len());
+    let last =
+        draw_folio_action_row(home, canvas, at.0, at.1, w, min_touch, "Play", fav, versions, u);
+    home.folio_nav.has_details = true;
+    home.folio_nav.details_above = true;
+    home.folio_nav.details_max = last;
+}
+
 fn draw_mobile_content(
     home: &mut Home,
     canvas: &mut Canvas<'_>,
@@ -2554,6 +2573,16 @@ fn draw_mobile_content(
     let pad = 12.0 * u;
     let inner_w = (area.w - pad * 2.0).max(160.0 * u);
     let shown = home.visible();
+    // Play, Favorite, Versions and More are over the games in every layout and either way up.
+    let has_actions = home.chosen_group().is_some();
+    let actions_h = if has_actions { min_touch + 10.0 * u } else { 0.0 };
+    let with_spot = home.layout == Layout::Tiles || (home.layout == Layout::Showcase && portrait);
+    let mut area = area;
+    if !with_spot && has_actions {
+        draw_mobile_actions(home, canvas, (area.x + pad, area.y + 10.0 * u), inner_w, min_touch, u);
+        area.y += actions_h;
+        area.h -= actions_h;
+    }
 
     match home.layout {
         Layout::Showcase => {
@@ -2568,7 +2597,7 @@ fn draw_mobile_content(
                 let year = facts.as_ref().and_then(|f| f.year.as_ref()).map(|y| y.value);
                 let sys = &SYSTEMS[game.system];
 
-                let spot_h = 148.0 * u;
+                let spot_h = 112.0 * u;
                 let spot = Rect::new(area.x + pad, area.y + 10.0 * u, inner_w, spot_h);
                 canvas.push_region(
                     UiRegionKind::Details,
@@ -2637,41 +2666,9 @@ fn draw_mobile_content(
                     );
                 }
 
-                // Touch-sized Play + More buttons (>= 44dp).
-                let btn_y = sp.y + sp.h - min_touch;
-                let more_w = min_touch;
-                let play_w = (tw - more_w - 8.0 * u).max(min_touch);
-                let pr = Rect::new(tx, btn_y, play_w, min_touch);
-                crate::style::draw_button(
-                    canvas,
-                    &mut home.text,
-                    pr,
-                    Some(ui::PLAY),
-                    "Play",
-                    true,
-                    home.focus == FocusZone::Details(0),
-                    &theme,
-                    u,
-                );
-                home.hits.push((pr, Hit::DetailPlay));
-                let mr = Rect::new(pr.x + pr.w + 8.0 * u, btn_y, more_w, min_touch);
-                crate::style::draw_button(
-                    canvas,
-                    &mut home.text,
-                    mr,
-                    Some(ui::DOTS),
-                    "",
-                    false,
-                    home.focus == FocusZone::Details(1),
-                    &theme,
-                    u,
-                );
-                home.hits.push((mr, Hit::DetailActions));
-                home.folio_nav.has_details = true;
-                home.folio_nav.details_above = true;
-                home.folio_nav.details_max = 1;
-
-                grid_top = spot.y + spot.h + 12.0 * u;
+                let at = (spot.x, spot.y + spot.h + 10.0 * u);
+                draw_mobile_actions(home, canvas, at, inner_w, min_touch, u);
+                grid_top = at.1 + min_touch + 12.0 * u;
             }
 
             // Multi-column mobile Gallery Wall (2 cols portrait, 3-4 cols landscape).
@@ -2745,7 +2742,7 @@ fn draw_mobile_content(
                 area.x + pad,
                 area.y + 8.0 * u,
                 inner_w,
-                (area.h - strip_h - 24.0 * u).max(116.0 * u),
+                (area.h - strip_h - 24.0 * u - actions_h).max(72.0 * u),
             );
             canvas.push_region(
                 UiRegionKind::Details,
@@ -2778,25 +2775,9 @@ fn draw_mobile_content(
                 }
 
                 let sp = banner.inset(12.0 * u);
-                let pr =
-                    Rect::new(sp.x + sp.w - 92.0 * u, sp.y + sp.h - min_touch, 92.0 * u, min_touch);
-                crate::style::draw_button(
-                    canvas,
-                    &mut home.text,
-                    pr,
-                    Some(ui::PLAY),
-                    "Play",
-                    true,
-                    home.focus == FocusZone::Details(0),
-                    &theme,
-                    u,
-                );
-                home.hits.push((pr, Hit::DetailPlay));
-                home.folio_nav.has_details = true;
-                home.folio_nav.details_above = true;
-                home.folio_nav.details_max = 0;
-
-                let title_w = (pr.x - sp.x - 10.0 * u).max(80.0 * u);
+                let at = (banner.x, banner.y + banner.h + 10.0 * u);
+                draw_mobile_actions(home, canvas, at, inner_w, min_touch, u);
+                let title_w = sp.w;
                 if hero_img.is_some()
                     && let Some(limg) = logo_img.as_deref()
                 {
@@ -2827,7 +2808,7 @@ fn draw_mobile_content(
                         false,
                     );
                     let tx = sp.x + cw + 10.0 * u;
-                    let tw2 = (pr.x - tx - 8.0 * u).max(60.0 * u);
+                    let tw2 = (sp.x + sp.w - tx).max(60.0 * u);
                     let tfit = home.text.fit(&disp, 17.0 * u, Face::SerifBold, tw2);
                     home.text.draw(
                         canvas,
@@ -2851,7 +2832,12 @@ fn draw_mobile_content(
                 }
             }
 
-            let strip = Rect::new(area.x + pad, banner.y + banner.h + 10.0 * u, inner_w, strip_h);
+            let strip = Rect::new(
+                area.x + pad,
+                banner.y + banner.h + 10.0 * u + actions_h,
+                inner_w,
+                strip_h,
+            );
             canvas.push_region(
                 UiRegionKind::Library,
                 "folio_mobile_filmstrip",

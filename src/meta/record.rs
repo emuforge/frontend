@@ -82,6 +82,94 @@ pub enum Kind {
     Fanart,
     /// A frame for around the game.
     Bezel,
+    /// The lit sign at the top of an arcade game's cabinet.
+    Marquee,
+    /// An arcade game's cabinet.
+    Cabinet,
+    /// The title screen of an arcade game.
+    TitleScreen,
+}
+
+/// Which picture is an arcade game's banner.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ArcadeBanner {
+    /// Wide art that was made for it, where a provider has some, or else its marquee.
+    #[default]
+    Best,
+    /// Its marquee.
+    Marquee,
+    /// The game itself, with its marquee as the logo.
+    Gameplay,
+    /// Its title screen.
+    TitleScreen,
+}
+
+/// Which picture is an arcade game's cover.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ArcadeCover {
+    /// Its flyer.
+    #[default]
+    Flyer,
+    /// Its cabinet.
+    Cabinet,
+    /// Its title screen.
+    TitleScreen,
+    /// The game itself.
+    Gameplay,
+}
+
+/// Declares the choices of a setting: each value's name in `settings.txt` and its label.
+macro_rules! choices {
+    ($kind:ty, $($value:ident = $name:literal, $label:literal;)+) => {
+        impl $kind {
+            /// Every choice, in the order of the settings screen.
+            pub const ALL: &[Self] = &[$(Self::$value),+];
+
+            /// Its name in `settings.txt`.
+            pub fn name(self) -> &'static str {
+                match self { $(Self::$value => $name),+ }
+            }
+
+            /// Its label.
+            pub fn label(self) -> &'static str {
+                match self { $(Self::$value => $label),+ }
+            }
+
+            /// Reads it from `settings.txt`.
+            pub fn parse(text: &str) -> Option<Self> {
+                Self::ALL.iter().copied().find(|c| c.name() == text.trim())
+            }
+
+            /// The one after it (`by` 1) or before it (-1), and round again.
+            #[must_use]
+            pub fn step(self, by: isize) -> Self {
+                let at = Self::ALL.iter().position(|c| *c == self).unwrap_or(0) as isize;
+                Self::ALL[(at + by).rem_euclid(Self::ALL.len() as isize) as usize]
+            }
+        }
+    };
+}
+
+choices! { ArcadeBanner,
+    Best = "best", "Wide Art or Marquee";
+    Marquee = "marquee", "Marquee";
+    Gameplay = "gameplay", "Gameplay + Marquee";
+    TitleScreen = "title", "Title Screen";
+}
+choices! { ArcadeCover,
+    Flyer = "flyer", "Flyer";
+    Cabinet = "cabinet", "Cabinet";
+    TitleScreen = "title", "Title Screen";
+    Gameplay = "gameplay", "Gameplay";
+}
+
+/// Which pictures stand for an arcade game, which has no box.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ArcadeArt {
+    /// Its banner.
+    pub banner: ArcadeBanner,
+    /// Its cover.
+    pub cover: ArcadeCover,
 }
 
 /// Sentinel URL stored in `meta_player` when the player explicitly hides an artwork slot.
@@ -451,6 +539,56 @@ pub fn join(records: &[Record]) -> Facts {
     }
 }
 
+/// **Joins the records of an arcade game**: as [`join`] does, with the pictures that the player
+/// chose to stand for one. What they chose for this game alone wins.
+pub fn join_arcade(records: &[Record], art: ArcadeArt) -> Facts {
+    let mut facts = join(records);
+    if records.iter().any(|r| r.pictures_allowed == Some(false)) {
+        return facts;
+    }
+    let chosen = |kind: Kind| {
+        records.iter().any(|r| r.how == How::Player && r.pictures.iter().any(|p| p.kind == kind))
+    };
+    let first = |kinds: &[Kind]| {
+        kinds.iter().find_map(|kind| {
+            records.iter().flat_map(|r| &r.pictures).find(|p| p.kind == *kind).cloned()
+        })
+    };
+    if !chosen(Kind::Grid) {
+        let wanted = match art.cover {
+            ArcadeCover::Flyer => None,
+            ArcadeCover::Cabinet => first(&[Kind::Cabinet]),
+            ArcadeCover::TitleScreen => first(&[Kind::TitleScreen]),
+            ArcadeCover::Gameplay => first(&[Kind::Screenshot]),
+        };
+        if wanted.is_some() {
+            (facts.picture, facts.grid) = (wanted, None);
+        } else if facts.picture.as_ref().is_none_or(|p| p.kind == Kind::Screenshot) {
+            facts.picture =
+                first(&[Kind::BoxFront, Kind::Cabinet, Kind::TitleScreen]).or(facts.picture);
+        }
+    }
+    if !chosen(Kind::Hero) {
+        let marquee = [Kind::Marquee, Kind::Screenshot, Kind::TitleScreen];
+        let game = [Kind::Screenshot, Kind::TitleScreen, Kind::Marquee];
+        facts.hero = match art.banner {
+            ArcadeBanner::Best => facts.hero.or_else(|| first(&marquee)),
+            ArcadeBanner::Marquee => first(&marquee),
+            ArcadeBanner::Gameplay => first(&game),
+            ArcadeBanner::TitleScreen => first(&[Kind::TitleScreen, Kind::Screenshot]),
+        };
+    }
+    // A marquee has the game's name on it, so it is the logo over a banner that does not.
+    if !chosen(Kind::Logo) {
+        match facts.hero.as_ref().map(|p| p.kind) {
+            Some(Kind::Marquee) => facts.logo = None,
+            Some(Kind::TitleScreen) => {}
+            _ => facts.logo = facts.logo.or_else(|| first(&[Kind::Marquee])),
+        }
+    }
+    facts
+}
+
 /// One search result candidate returned by a provider for interactive re-search.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Candidate {
@@ -528,6 +666,49 @@ mod tests {
         b.pictures.push(Picture { kind: Kind::BoxFront, url: "box".into() });
         assert_eq!(join(&[a.clone(), b]).picture.map(|p| p.url), Some("box".into()));
         assert_eq!(join(&[a]).picture.map(|p| p.url), Some("run".into()));
+    }
+
+    fn arcade() -> Record {
+        let mut all = record("arcadedb", How::SharedId, 1981);
+        for (kind, url) in [
+            (Kind::BoxFront, "flyer"),
+            (Kind::Marquee, "marquee"),
+            (Kind::Cabinet, "cabinet"),
+            (Kind::TitleScreen, "title"),
+            (Kind::Screenshot, "game"),
+        ] {
+            all.pictures.push(Picture { kind, url: url.into() });
+        }
+        all
+    }
+
+    #[test]
+    fn an_arcade_game_shows_the_pictures_that_were_chosen() {
+        let shown = |records: &[Record], banner, cover| {
+            let facts = join_arcade(records, ArcadeArt { banner, cover });
+            [facts.picture, facts.hero, facts.logo].map(|p| p.map_or(String::new(), |p| p.url))
+        };
+        let own = [arcade()];
+        let (best, flyer) = (ArcadeBanner::Best, ArcadeCover::Flyer);
+        assert_eq!(shown(&own, best, flyer), ["flyer", "marquee", ""]);
+        assert_eq!(shown(&own, ArcadeBanner::Marquee, flyer), ["flyer", "marquee", ""]);
+        assert_eq!(shown(&own, ArcadeBanner::TitleScreen, flyer), ["flyer", "title", ""]);
+        assert_eq!(
+            shown(&own, ArcadeBanner::Gameplay, ArcadeCover::Cabinet),
+            ["cabinet", "game", "marquee"]
+        );
+        // A banner that was made for the game comes first.
+        let mut sgdb = record("steamgriddb", How::Name, 1981);
+        sgdb.pictures.push(Picture { kind: Kind::Hero, url: "wide".into() });
+        let both = [arcade(), sgdb];
+        assert_eq!(shown(&both, best, flyer), ["flyer", "wide", "marquee"]);
+        assert_eq!(shown(&both, ArcadeBanner::Marquee, flyer), ["flyer", "marquee", ""]);
+        // A game without a marquee, and one whose pictures are never shown.
+        let mut plain = arcade();
+        plain.pictures.retain(|p| p.kind != Kind::Marquee);
+        assert_eq!(shown(&[plain], best, flyer), ["flyer", "game", ""]);
+        let lists = Record { pictures_allowed: Some(false), ..Record::default() };
+        assert_eq!(shown(&[arcade(), lists], best, flyer), ["", "", ""]);
     }
 
     #[test]

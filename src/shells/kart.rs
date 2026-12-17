@@ -1320,7 +1320,11 @@ fn draw_kart_marquee(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f3
         let left_w =
             (li.w - if show_fallback_cart { cart_w + 24.0 * u } else { 0.0 }).min(640.0 * u);
         let act_h = 38.0 * u;
-        let act_y = li.y + li.h - act_h;
+        let ver_lbl = format!("Versions ({})", group.versions.len());
+        let widths = [122.0 * u, 126.0 * u, 88.0 * u, 40.0 * u];
+        let (_, rows_h) = crate::style::flow(&widths, (li.x, 0.0), left_w, act_h, 8.0 * u);
+        let act_y = li.y + li.h - rows_h;
+        let (acts, _) = crate::style::flow(&widths, (li.x, act_y), left_w, act_h, 8.0 * u);
 
         // Top tags row inside backlit marquee (always high-contrast light text on dark glass).
         let mut tx = li.x;
@@ -1442,8 +1446,7 @@ fn draw_kart_marquee(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f3
         }
 
         // Action row: Play (0), Versions (1), Fav (2), More (3).
-        let bgap = 8.0 * u;
-        let play_r = Rect::new(li.x, act_y, 122.0 * u, act_h);
+        let play_r = acts[0];
         crate::style::draw_button(
             canvas,
             &mut home.text,
@@ -1457,8 +1460,7 @@ fn draw_kart_marquee(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f3
         );
         home.hits.push((play_r, Hit::DetailPlay));
 
-        let ver_r = Rect::new(play_r.x + play_r.w + bgap, act_y, 126.0 * u, act_h);
-        let ver_lbl = format!("Versions ({})", group.versions.len());
+        let ver_r = acts[1];
         crate::style::draw_button(
             canvas,
             &mut home.text,
@@ -1472,7 +1474,7 @@ fn draw_kart_marquee(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f3
         );
         home.hits.push((ver_r, Hit::Versions));
 
-        let fav_r = Rect::new(ver_r.x + ver_r.w + bgap, act_y, 88.0 * u, act_h);
+        let fav_r = acts[2];
         draw_cab_btn(
             canvas,
             &mut home.text,
@@ -1486,7 +1488,7 @@ fn draw_kart_marquee(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f3
         );
         home.hits.push((fav_r, Hit::DetailFavorite));
 
-        let more_r = Rect::new(fav_r.x + fav_r.w + bgap, act_y, 40.0 * u, act_h);
+        let more_r = acts[3];
         draw_cab_btn(
             canvas,
             &mut home.text,
@@ -2519,61 +2521,7 @@ fn draw_mobile_portrait(
     draw_top_strips_after(home, canvas, strips, u);
 
     // 5. Docked Mobile Launch Bar (matches .mobile-launch-dock in kart-hardware-os.html).
-    if show_launch_dock && let Some(group) = home.chosen_group().cloned() {
-        let game = home.entry(group.chosen()).clone();
-        let display = home.display_name(&game);
-        let sys = &SYSTEMS[game.system];
-        let core = crate::games::player_for(game.system, &game.path).name();
-
-        canvas.fill(Rect::new(0.0, dock_r.y, fm.size.0, dock_h), c.panel);
-        canvas.fill(Rect::new(0.0, dock_r.y, fm.size.0, 2.0), kart_gold(c.background));
-        canvas.push_region(UiRegionKind::Details, "kart_mobile_launch_dock", "Launch Bar", dock_r);
-
-        let by = dock_r.y + (dock_r.h - min_touch) * 0.5;
-        let play_w = (82.0 * u).max(min_touch * 1.8);
-        let ver_w = (54.0 * u).max(min_touch * 1.25);
-        let ver_r = Rect::new(dock_r.x + dock_r.w - pad - ver_w, by, ver_w, min_touch);
-        let play_r = Rect::new(ver_r.x - 6.0 * u - play_w, by, play_w, min_touch);
-
-        // Order focus left-to-right: Play (0), Ver (1).
-        crate::style::draw_button(
-            canvas,
-            &mut home.text,
-            play_r,
-            Some(ui::PLAY),
-            "Play",
-            true,
-            home.focus == FocusZone::Details(0),
-            &theme,
-            u,
-        );
-        home.hits.push((play_r, Hit::DetailPlay));
-
-        crate::style::draw_button(
-            canvas,
-            &mut home.text,
-            ver_r,
-            None,
-            "Ver",
-            false,
-            home.focus == FocusZone::Details(1),
-            &theme,
-            u,
-        );
-        home.hits.push((ver_r, Hit::Versions));
-
-        let tx = dock_r.x + pad;
-        let tw = (play_r.x - tx - 8.0 * u).max(60.0 * u);
-        let tfit = home.text.fit(&display, 13.0 * u, Face::Bold, tw);
-        home.text.draw(canvas, (tx, dock_r.y + 22.0 * u), &tfit, 13.0 * u, Face::Bold, c.text);
-        let sub = format!("{} · {}", sys.label, core);
-        let sfit = home.text.fit(&sub, 9.5 * u, Face::Mono, tw);
-        home.text.draw(canvas, (tx, dock_r.y + 39.0 * u), &sfit, 9.5 * u, Face::Mono, c.dim);
-
-        home.kart_nav.has_details = true;
-        home.kart_nav.details_below = true;
-        home.kart_nav.details_max = 1;
-    }
+    draw_launch_dock(home, canvas, dock_r, min_touch, pad, u);
 
     // 6. 4-Tab Thumb Dock (`Rack`, `Systems`, `Search`, `Settings`).
     canvas.fill(Rect::new(0.0, nav_r.y, fm.size.0, fm.size.1 - nav_r.y), well_bg(&theme));
@@ -2806,11 +2754,14 @@ fn draw_mobile_landscape(
     home.kart_nav.has_view_tabs = false;
     home.kart_nav.topbar_count = 2;
 
+    let show_launch_dock = home.chosen_group().is_some() && home.search.keys.is_none();
+    let dock_h = if show_launch_dock { (min_touch + 14.0 * u).max(54.0 * u) } else { 0.0 };
+    let dock_r = Rect::new(main_x, safe.y + safe.h - dock_h, main_w, dock_h);
     let mut content = Rect::new(
         main_x,
         top_r.y + top_r.h,
         main_w,
-        (safe.y + safe.h - (top_r.y + top_r.h)).max(110.0 * u),
+        (dock_r.y - (top_r.y + top_r.h)).max(110.0 * u),
     );
     let strips = reserve_top_strips(home, &mut content, u);
     if !draw_empty_or_no_match(home, canvas, content, u) {
@@ -2821,6 +2772,78 @@ fn draw_mobile_landscape(
         }
     }
     draw_top_strips_after(home, canvas, strips, u);
+    draw_launch_dock(home, canvas, dock_r, min_touch, 10.0 * u, u);
+}
+
+/// The launch bar on a phone, with Play, Versions, Favorite and the other actions of the chosen
+/// game: the same either way up. A dock without a height is not there.
+fn draw_launch_dock(
+    home: &mut Home,
+    canvas: &mut Canvas<'_>,
+    dock: Rect,
+    min_touch: f32,
+    pad: f32,
+    u: f32,
+) {
+    if dock.h <= 0.0 {
+        return;
+    }
+    let Some(group) = home.chosen_group().cloned() else { return };
+    let theme = home.theme;
+    let c = theme.colours;
+    let game = home.entry(group.chosen()).clone();
+    let display = home.display_name(&game);
+    let sys = &SYSTEMS[game.system];
+    let core = crate::games::player_for(game.system, &game.path).name();
+    let is_fav = home.is_group_favorite(&group);
+
+    canvas.fill(dock, c.panel);
+    canvas.fill(Rect::new(dock.x, dock.y, dock.w, 2.0), kart_gold(c.background));
+    canvas.push_region(UiRegionKind::Details, "kart_mobile_launch_dock", "Launch Bar", dock);
+
+    let gap = 6.0 * u;
+    let widths = [(82.0 * u).max(min_touch * 1.8), (48.0 * u).max(min_touch), min_touch, min_touch];
+    let actions_w = widths.iter().sum::<f32>() + gap * 3.0;
+    let right = dock.x + dock.w - pad;
+    let at = ((right - actions_w).max(dock.x + pad), dock.y + (dock.h - min_touch) * 0.5);
+    let (places, _) = crate::style::flow(&widths, at, actions_w + 1.0, min_touch, gap);
+    for (i, (icon, label, lit, hit)) in [
+        (Some(ui::PLAY), "Play", true, Hit::DetailPlay),
+        (None, "Ver", false, Hit::Versions),
+        (Some(ui::STAR), "", is_fav, Hit::DetailFavorite),
+        (Some(ui::DOTS), "", false, Hit::DetailActions),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let focused = home.focus == FocusZone::Details(i);
+        crate::style::draw_button(
+            canvas,
+            &mut home.text,
+            places[i],
+            icon,
+            label,
+            lit,
+            focused,
+            &theme,
+            u,
+        );
+        home.hits.push((places[i], hit));
+    }
+
+    let tx = dock.x + pad;
+    let tw = places[0].x - tx - 8.0 * u;
+    if tw >= 40.0 * u {
+        let tfit = home.text.fit(&display, 13.0 * u, Face::Bold, tw);
+        home.text.draw(canvas, (tx, dock.y + 22.0 * u), &tfit, 13.0 * u, Face::Bold, c.text);
+        let sub = format!("{} · {}", sys.label, core);
+        let sfit = home.text.fit(&sub, 9.5 * u, Face::Mono, tw);
+        home.text.draw(canvas, (tx, dock.y + 39.0 * u), &sfit, 9.5 * u, Face::Mono, c.dim);
+    }
+
+    home.kart_nav.has_details = true;
+    home.kart_nav.details_below = true;
+    home.kart_nav.details_max = 3;
 }
 
 fn draw_mobile_content(

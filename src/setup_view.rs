@@ -62,7 +62,6 @@ pub enum Hit {
     /// Metadata -> mobile on-screen keyboard key for IGDB credentials (`\x08` del, `\x15` clear, `\r` done).
     IgdbKey(char),
     /// Metadata -> scan missing title metadata for one system or the whole library (`None`).
-    ScanMissingMetadata(Option<usize>),
     /// Dual-mode Controllers & Hotkeys UI interaction.
     Ctrl(CtrlHit),
     /// Mobile Controllers -> 50/50 split tab (`Touch` vs `Gamepad`).
@@ -5511,8 +5510,101 @@ impl SetupView {
         }
     }
 
+    /// **The Metadata page**: one list that scrolls as a whole, with the settings and the scans
+    /// first, then the accounts, then the systems without games.
     #[allow(clippy::too_many_arguments)]
     fn draw_metadata(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        text: &mut Text,
+        theme: &Theme,
+        u: f32,
+        area: Rect,
+        setup: &Setup,
+        settings: &Settings,
+    ) {
+        let rows = setup.rows(settings);
+        let split = Setup::metadata_split(&rows);
+        let (above, below) = rows.split_at(split);
+        let (above_at, above_h) = rows_layout(theme, u, area.w, above);
+        let (below_at, below_h) = rows_layout(theme, u, area.w, below);
+        let gap = CARD_GAP * u;
+        let cards_at = above_h + gap;
+        let sgdb_h = sgdb_height(u, area.w);
+        let below_y = cards_at + (METER_H + IGDB_H) * u + sgdb_h + gap * 3.0;
+        let whole = below_y + below_h;
+
+        let focused = !setup.sidebar_focus;
+        let row = (focused && setup.meta_card.is_none()).then(|| setup.shown_chosen());
+        if self.follow && focused {
+            let (start, end) = match (setup.meta_card, row) {
+                (Some(stop), _) => {
+                    let igdb = cards_at + METER_H * u + gap;
+                    let top = if stop < 3 { igdb } else { igdb + IGDB_H * u + gap };
+                    (top, top + if stop < 3 { IGDB_H * u } else { sgdb_h })
+                }
+                // The first row shows the heading over it too.
+                (None, Some(at)) if at <= 1 => (0.0, 60.0 * u),
+                (None, Some(at)) => {
+                    let start = match above_at.get(at) {
+                        Some(start) => *start,
+                        None => below_y + below_at.get(at - split).copied().unwrap_or(0.0),
+                    };
+                    (start, start + 60.0 * u)
+                }
+                (None, None) => (0.0, 0.0),
+            };
+            if start < self.scrolled {
+                self.scrolled = start;
+            } else if end > self.scrolled + area.h {
+                self.scrolled = end - area.h;
+            }
+        }
+        let most = (whole - area.h).max(0.0);
+        self.scrolled = self.scrolled.clamp(0.0, most);
+        let top = area.y - (self.scrolled + self.scroll_over.offset);
+
+        // The rows are drawn at their whole height, so that only the page scrolls.
+        let (scrolled, follow) = (self.scrolled, std::mem::replace(&mut self.follow, false));
+        let over = std::mem::take(&mut self.scroll_over);
+        self.scrolled = 0.0;
+        let first_hit = self.hits.len();
+        canvas.push_scroll_clip(area);
+        let at = Rect::new(area.x, top, area.w, above_h);
+        self.draw_rows(canvas, text, theme, u, at, above, row.unwrap_or(usize::MAX));
+        self.draw_account_cards(
+            canvas,
+            text,
+            theme,
+            u,
+            Rect::new(area.x, top + cards_at, area.w, below_y - cards_at),
+            setup,
+            settings,
+        );
+        let below_hit = self.hits.len();
+        let at = Rect::new(area.x, top + below_y, area.w, below_h);
+        let chosen = row.and_then(|at| at.checked_sub(split)).unwrap_or(usize::MAX);
+        self.draw_rows(canvas, text, theme, u, at, below, chosen);
+        canvas.pop_clip();
+        (self.scrolled, self.max_scroll) = (scrolled, most);
+        (self.follow, self.scroll_over) = (follow, over);
+
+        for (_, hit) in &mut self.hits[below_hit..] {
+            if let Hit::Row(at, _) = hit {
+                *at += split;
+            }
+        }
+        // Only what is seen can be clicked.
+        let hits = self.hits.split_off(first_hit);
+        self.hits.extend(hits.into_iter().filter_map(|(r, hit)| {
+            let (y0, y1) = (r.y.max(area.y), (r.y + r.h).min(area.y + area.h));
+            (y1 - y0 >= 1.0).then(|| (Rect::new(r.x, y0, r.w, y1 - y0), hit))
+        }));
+    }
+
+    /// REG-Vault's meter, and the accounts of IGDB and SteamGridDB.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_account_cards(
         &mut self,
         canvas: &mut Canvas<'_>,
         text: &mut Text,
@@ -5525,49 +5617,8 @@ impl SetupView {
         let c = &theme.colours;
         let mut y = area.y;
 
-        // 0. Prominent Quick Scan bar so players can scan missing metadata in one click.
-        let scan_h = 46.0 * u;
-        let scbar = Rect::new(area.x, y, area.w, scan_h);
-        canvas.rounded(scbar, 12.0 * u, c.panel);
-        canvas.outline(scbar, 12.0 * u, 1.0 * u, c.accent.alpha(140));
-        let btn_lbl = "Scan Missing Title Metadata";
-        let btn_w = (text.width(btn_lbl, 13.0 * u, Face::Bold) + 40.0 * u).min(scbar.w * 0.55);
-        let btn_r =
-            Rect::new(scbar.x + scbar.w - btn_w - 8.0 * u, scbar.y + 7.0 * u, btn_w, 32.0 * u);
-        canvas.rounded(btn_r, 8.0 * u, c.accent);
-        text.draw(
-            canvas,
-            (btn_r.x + 12.0 * u, btn_r.y + 21.5 * u),
-            ui::CLOUD_DOWN,
-            14.5 * u,
-            Face::Icons,
-            c.on_accent,
-        );
-        let bfit = text.fit(btn_lbl, 13.0 * u, Face::Bold, (btn_r.w - 34.0 * u).max(40.0 * u));
-        text.draw(
-            canvas,
-            (btn_r.x + 30.0 * u, btn_r.y + 21.0 * u),
-            &bfit,
-            13.0 * u,
-            Face::Bold,
-            c.on_accent,
-        );
-        self.hits.push((btn_r, Hit::ScanMissingMetadata(None)));
-        let summary_w = (btn_r.x - scbar.x - 24.0 * u).max(60.0 * u);
-        let summary = format!("Download missing box art & info via {}", settings.provider.label());
-        let sfit = text.fit(&summary, 13.0 * u, Face::Regular, summary_w);
-        text.draw(
-            canvas,
-            (scbar.x + 14.0 * u, scbar.y + scbar.h * 0.5 + 4.5 * u),
-            &sfit,
-            13.0 * u,
-            Face::Regular,
-            c.text,
-        );
-        y += scan_h + 10.0 * u;
-
         // 1. REG-Vault 1,000 calls/day meter card
-        let qh = 58.0 * u;
+        let qh = METER_H * u;
         let qcard = Rect::new(area.x, y, area.w, qh);
         canvas.rounded(qcard, 12.0 * u, c.panel);
         canvas.outline(qcard, 12.0 * u, 1.0 * u, c.high);
@@ -5616,10 +5667,10 @@ impl SetupView {
                 meter_col,
             );
         }
-        y += qh + 12.0 * u;
+        y += qh + CARD_GAP * u;
 
         // 2. IGDB (Twitch OAuth2) User-Owned Account Card
-        let igdb_h = 186.0 * u;
+        let igdb_h = IGDB_H * u;
         let icard = Rect::new(area.x, y, area.w, igdb_h);
         canvas.rounded(icard, 12.0 * u, c.panel);
         canvas.outline(icard, 12.0 * u, 1.0 * u, c.high);
@@ -5771,19 +5822,6 @@ impl SetupView {
         let test_w = 188.0 * u;
         let test_r = Rect::new(icard.x + pad, iy3, test_w, 32.0 * u);
         canvas.rounded(test_r, 8.0 * u, c.accent);
-        if !setup.sidebar_focus && setup.meta_igdb_row == Some(2) {
-            canvas.outline(
-                Rect::new(
-                    test_r.x - 2.0 * u,
-                    test_r.y - 2.0 * u,
-                    test_r.w + 4.0 * u,
-                    test_r.h + 4.0 * u,
-                ),
-                10.0 * u,
-                2.0 * u,
-                c.text,
-            );
-        }
         let tlabel = if setup.igdb_testing { "Testing..." } else { "Test & Save Connection" };
         text.draw_centred(
             canvas,
@@ -5794,14 +5832,6 @@ impl SetupView {
             c.on_accent,
         );
         self.hits.push((test_r, Hit::IgdbTest));
-
-        if !setup.sidebar_focus {
-            if setup.meta_igdb_row == Some(0) {
-                canvas.outline(id_box, 8.0 * u, 2.0 * u, c.accent);
-            } else if setup.meta_igdb_row == Some(1) {
-                canvas.outline(sec_box, 8.0 * u, 2.0 * u, c.accent);
-            }
-        }
 
         if let Some((ok, msg)) = &setup.igdb_status {
             let sx = test_r.x + test_r.w + 14.0 * u;
@@ -5824,10 +5854,10 @@ impl SetupView {
             );
         }
 
-        y += igdb_h + 12.0 * u;
+        y += igdb_h + CARD_GAP * u;
 
         // 3. SteamGridDB API v2 Artwork Enhancer Card (Heroes, Transparent Logos, Uniform Grids)
-        let sgdb_h = 148.0 * u;
+        let sgdb_h = sgdb_height(u, area.w);
         let scard = Rect::new(area.x, y, area.w, sgdb_h);
         canvas.rounded(scard, 12.0 * u, c.panel);
         canvas.outline(scard, 12.0 * u, 1.0 * u, c.high);
@@ -5939,17 +5969,20 @@ impl SetupView {
         );
         self.hits.push((sbtn, Hit::SgdbTest));
 
-        let mut px = sbtn.x + sbtn.w + 10.0 * u;
+        let mut stops = [id_box, sec_box, test_r, sgdb_box, sbtn, sbtn, sbtn, sbtn];
+        // Under the button where there is no room beside it.
+        let (mut px, pills_y) = if sgdb_h > SGDB_H * u {
+            (scard.x + pad, sy2 + 40.0 * u)
+        } else {
+            (sbtn.x + sbtn.w + 10.0 * u, sy2 + 2.0 * u)
+        };
         for (idx, lbl, on) in [
             (0u8, "Heroes", settings.sgdb_heroes),
             (1u8, "Logos", settings.sgdb_logos),
             (2u8, "2:3 Grids", settings.sgdb_grids),
         ] {
             let pw = text.width(lbl, 12.5 * u, Face::Bold) + 26.0 * u;
-            if px + pw > scard.x + scard.w - pad {
-                break;
-            }
-            let pr = Rect::new(px, sy2 + 2.0 * u, pw, 28.0 * u);
+            let pr = Rect::new(px, pills_y, pw, 28.0 * u);
             canvas.rounded(pr, 14.0 * u, if on { c.accent.alpha(42) } else { c.raised });
             canvas.outline(pr, 14.0 * u, 1.0 * u, if on { c.accent } else { c.high });
             text.draw_centred(
@@ -5961,6 +5994,7 @@ impl SetupView {
                 if on { c.text } else { c.dim },
             );
             self.hits.push((pr, Hit::SgdbToggle(idx)));
+            stops[5 + usize::from(idx)] = pr;
             px += pw + 8.0 * u;
         }
         if let Some((ok, msg)) = &setup.sgdb_status {
@@ -5970,7 +6004,7 @@ impl SetupView {
                 let fit = text.fit(msg, 12.0 * u, Face::Regular, rem);
                 text.draw(
                     canvas,
-                    (px + 4.0 * u, sy2 + 21.0 * u),
+                    (px + 4.0 * u, pills_y + 19.0 * u),
                     &fit,
                     12.0 * u,
                     Face::Regular,
@@ -5979,17 +6013,11 @@ impl SetupView {
             }
         }
 
-        y += sgdb_h + 12.0 * u;
-
-        // 4. Scrollable provider & manual scrape rows
-        let rows_area = Rect::new(area.x, y, area.w, (area.y + area.h - y).max(100.0 * u));
-        let rows = setup.rows(settings);
-        let sel = if setup.sidebar_focus || setup.meta_igdb_row.is_some() {
-            usize::MAX
-        } else {
-            setup.shown_chosen()
-        };
-        self.draw_rows(canvas, text, theme, u, rows_area, &rows, sel);
+        if !setup.sidebar_focus
+            && let Some(stop) = setup.meta_card.and_then(|stop| stops.get(stop))
+        {
+            canvas.outline(stop.inset(-2.0 * u), 10.0 * u, 2.0 * u, c.text);
+        }
     }
 
     /// Dual-mode Controller Setup GUI + RetroArch-parity Hotkeys & Combos tab.
@@ -6326,9 +6354,10 @@ impl SetupView {
         .into_iter()
         .enumerate()
         {
-            let bw = text.width(label, 13.0 * u, Face::Bold) + 24.0 * u;
-            if bx + bw > area.x + area.w - pad {
-                break;
+            let bw = (text.width(label, 13.0 * u, Face::Bold) + 24.0 * u).min(area.w - pad * 2.0);
+            if bx > area.x + pad && bx + bw > area.x + area.w - pad {
+                bx = area.x + pad;
+                y += 42.0 * u;
             }
             let r = Rect::new(bx, y, bw, 34.0 * u);
             let focused = !setup.sidebar_focus && setup.about_selected == li;
@@ -6354,7 +6383,7 @@ impl SetupView {
             text.draw_centred(
                 canvas,
                 (r.x + r.w / 2.0, r.y + r.h * 0.65),
-                label,
+                &text.fit(label, 13.0 * u, Face::Bold, r.w - 12.0 * u),
                 13.0 * u,
                 Face::Bold,
                 if accent { c.on_accent } else { c.text },
@@ -6497,14 +6526,8 @@ impl SetupView {
             return;
         }
         let c = &theme.colours;
-        let row_h = 48.0 * u;
-        let head_h = 30.0 * u;
-        let height = |r: &Row| if r.kind == Kind::Heading { head_h } else { row_h };
-        let starts: Vec<f32> = rows
-            .iter()
-            .scan(0.0, |y, r| Some(std::mem::replace(y, *y + height(r) + 4.0 * u)))
-            .collect();
-        let whole: f32 = rows.iter().map(|r| height(r) + 4.0 * u).sum();
+        let height = |r: &Row| row_height(r, u);
+        let (starts, whole) = rows_layout(theme, u, area.w, rows);
         if self.follow
             && let Some(&start) = starts.get(chosen)
         {
@@ -7490,32 +7513,9 @@ impl SetupView {
         chosen: usize,
     ) {
         let f = F01::of(theme);
-        // Narrow (phone) panels stack the value under the label, like `.s-row` on mobile.
-        let stack = area.w < 520.0 * u;
-        let row_h_of = |r: &Row| if stack && !r.value.is_empty() { 60.0 * u } else { 48.0 * u };
-        let head_h = 34.0 * u;
-        let pad_b = 6.0 * u;
-        let gap = 14.0 * u;
-        // Layout pass: y offset of each row, plus the panel spans (start offset, end offset).
-        let mut starts = Vec::with_capacity(rows.len());
-        let mut panels: Vec<(f32, f32, Option<usize>)> = Vec::new();
-        let mut y = 0.0f32;
-        for (i, row) in rows.iter().enumerate() {
-            if row.kind == Kind::Heading || i == 0 {
-                if let Some(last) = panels.last_mut() {
-                    last.1 = y + pad_b;
-                    y += pad_b + gap;
-                }
-                panels.push((y, y, (row.kind == Kind::Heading).then_some(i)));
-            }
-            starts.push(y);
-            y += if row.kind == Kind::Heading { head_h } else { row_h_of(row) };
-        }
-        if let Some(last) = panels.last_mut() {
-            last.1 = y + pad_b;
-            y += pad_b;
-        }
-        let whole = y;
+        let row_h_of = |r: &Row| row_height_f01(r, u, area.w);
+        let (head_h, pad_b) = (F01_HEAD_H * u, F01_PAD_B * u);
+        let F01Rows { starts, panels, whole } = f01_layout(u, area.w, rows);
         if self.follow
             && let Some(&start) = starts.get(chosen)
         {
@@ -7729,7 +7729,7 @@ impl SetupView {
                     Hit::Row(at, Part::Row),
                 ));
             }
-            if stack && !row.value.is_empty() {
+            if area.w < 520.0 * u && !row.value.is_empty() {
                 let top = rect.y + 25.0 * u;
                 let lbl = text.fit(&row.label, 14.0 * u, Face::Bold, (rx - lx).max(60.0 * u));
                 text.draw(canvas, (lx, top), &lbl, 14.0 * u, Face::Bold, f.ink);
@@ -8059,3 +8059,78 @@ fn bottom_hints(setup: &Setup) -> Vec<(&'static str, &'static str)> {
 
 #[allow(dead_code)]
 fn _unused_type_check(_: Type) {}
+
+/// The heights of the Metadata page's cards, and the space after each.
+const METER_H: f32 = 58.0;
+const IGDB_H: f32 = 186.0;
+const SGDB_H: f32 = 148.0;
+const CARD_GAP: f32 = 12.0;
+
+/// The height of SteamGridDB's card in a page of width `w`: a narrow one has a row more.
+fn sgdb_height(u: f32, w: f32) -> f32 {
+    (SGDB_H + if w < 470.0 * u { 38.0 } else { 0.0 }) * u
+}
+
+/// The height of a FORGE-01 panel's heading, and the space under its rows.
+const F01_HEAD_H: f32 = 34.0;
+const F01_PAD_B: f32 = 6.0;
+
+/// The height of a row in a list.
+fn row_height(row: &Row, u: f32) -> f32 {
+    if row.kind == Kind::Heading { 30.0 * u } else { 48.0 * u }
+}
+
+/// The height of a row in a FORGE-01 panel of width `w`: a narrow (phone) panel has the value
+/// under the label.
+fn row_height_f01(row: &Row, u: f32, w: f32) -> f32 {
+    if w < 520.0 * u && !row.value.is_empty() { 60.0 * u } else { 48.0 * u }
+}
+
+/// Where each row of a list starts, and the height of them all, as [`SetupView::draw_rows`] draws
+/// them.
+fn rows_layout(theme: &Theme, u: f32, w: f32, rows: &[Row]) -> (Vec<f32>, f32) {
+    if theme.style == UiStyle::Forge01 {
+        let F01Rows { starts, whole, .. } = f01_layout(u, w, rows);
+        return (starts, whole);
+    }
+    let mut starts = Vec::with_capacity(rows.len());
+    let mut y = 0.0;
+    for row in rows {
+        starts.push(y);
+        y += row_height(row, u) + 4.0 * u;
+    }
+    (starts, y)
+}
+
+/// The places of the rows in FORGE-01's panels.
+struct F01Rows {
+    /// Where each row starts.
+    starts: Vec<f32>,
+    /// Each panel's start and end, and its heading's row.
+    panels: Vec<(f32, f32, Option<usize>)>,
+    /// The height of them all.
+    whole: f32,
+}
+
+fn f01_layout(u: f32, w: f32, rows: &[Row]) -> F01Rows {
+    let (head_h, pad_b, gap) = (F01_HEAD_H * u, F01_PAD_B * u, 14.0 * u);
+    let mut starts = Vec::with_capacity(rows.len());
+    let mut panels: Vec<(f32, f32, Option<usize>)> = Vec::new();
+    let mut y = 0.0f32;
+    for (i, row) in rows.iter().enumerate() {
+        if row.kind == Kind::Heading || i == 0 {
+            if let Some(last) = panels.last_mut() {
+                last.1 = y + pad_b;
+                y += pad_b + gap;
+            }
+            panels.push((y, y, (row.kind == Kind::Heading).then_some(i)));
+        }
+        starts.push(y);
+        y += if row.kind == Kind::Heading { head_h } else { row_height_f01(row, u, w) };
+    }
+    if let Some(last) = panels.last_mut() {
+        last.1 = y + pad_b;
+        y += pad_b;
+    }
+    F01Rows { starts, panels, whole: y }
+}

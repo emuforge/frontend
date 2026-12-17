@@ -87,7 +87,7 @@ impl Provider for Hasheous {
 
     /// A cartridge that our lists do not know.
     fn wants(&self, game: &Game, _known: &[Record]) -> bool {
-        !game.first().disc && game.title().is_none()
+        !game.first().disc && game.title().is_none() && !super::arcade::is_arcade(game)
     }
 
     fn look_up(

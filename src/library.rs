@@ -17,7 +17,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use forge_app::standalone::Waker;
 use rusqlite::{Connection, params};
 
-use crate::identify::{Hashes, Identity};
+use crate::identify::{ARCADE_FOLDER, Hashes, Identity};
 use crate::titles::{self, Title};
 use crate::{SYSTEMS, games};
 
@@ -55,6 +55,9 @@ impl Entry {
         if let Some(title) = self.title {
             return title.name.to_owned();
         }
+        if let Some(label) = self.arcade_label() {
+            return name_parts(label).0;
+        }
         let (name, _) = file_name_parts(&self.path);
         if !name.is_empty() {
             return name;
@@ -64,13 +67,48 @@ impl Entry {
 
     /// What its file's name has in brackets, such as its regions and revision.
     pub fn tags(&self) -> String {
-        file_name_parts(&self.path).1
+        self.arcade_label()
+            .map_or_else(|| file_name_parts(&self.path).1, |label| name_parts(label).1)
+    }
+
+    /// Whether it is an arcade set.
+    pub fn is_arcade(&self) -> bool {
+        SYSTEMS[self.system].folder == ARCADE_FOLDER
+    }
+
+    /// The name that the core has for an arcade set ("Galaga (Namco rev. B)"), as its file's is
+    /// only the set's short one.
+    fn arcade_label(&self) -> Option<&str> {
+        self.identity
+            .as_ref()
+            .and_then(|i| i.label.as_deref())
+            .filter(|label| !label.is_empty() && self.is_arcade())
+    }
+
+    /// Whether an arcade set is to be asked about again, as the core that knows the sets was not
+    /// there the last time, or was another build.
+    fn arcade_stale(&self) -> bool {
+        if !self.is_arcade() {
+            return false;
+        }
+        let Some(core) = crate::cores::loaded(SYSTEMS[self.system].desktop.id) else {
+            return false;
+        };
+        match (&self.identity, &self.failed) {
+            (Some(identity), _) => identity.label.is_none(),
+            (None, Some(why)) => *why != crate::identify::arcade_refusal(core),
+            (None, None) => false,
+        }
     }
 }
 
 /// A file's name without its end, as the name before the first bracket and what is in brackets.
 pub fn file_name_parts(path: &Path) -> (String, String) {
-    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    name_parts(&path.file_stem().unwrap_or_default().to_string_lossy())
+}
+
+/// A name, as what is before its first bracket and what is in brackets.
+fn name_parts(stem: &str) -> (String, String) {
     // A name that starts with what is in brackets ("[b] Name (USA)") has its name after them.
     let mut at = stem.find(['(', '[']).unwrap_or(stem.len());
     if at == 0 {
@@ -244,7 +282,11 @@ impl Library {
                 }
                 drop(key);
                 entry.path = path;
-                if entry.identity.is_none() && entry.failed.is_none() {
+                let stale = entry.arcade_stale();
+                if stale {
+                    entry.failed = None;
+                }
+                if stale || (entry.identity.is_none() && entry.failed.is_none()) {
                     self.queue.push((*system, entry.path.clone(), size, modified));
                 }
                 games.push(entry);
@@ -323,6 +365,11 @@ impl Library {
     /// What wakes the app from now on when a game was identified.
     pub fn set_waker(&mut self, waker: Waker) {
         *self.waker.lock().unwrap_or_else(PoisonError::into_inner) = waker;
+    }
+
+    /// Whether arcade sets wait for the core that knows them, which is there now: list them again.
+    pub fn waits_for_arcade(&self) -> bool {
+        crate::system(ARCADE_FOLDER).is_some() && self.games.iter().any(Entry::arcade_stale)
     }
 
     /// Makes the thread wait after the game that it is on, while a game is played, or go on.

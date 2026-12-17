@@ -39,7 +39,7 @@ pub struct Front {
     data: PathBuf,
     android: bool,
     display: DisplayMetrics,
-    setup: Option<Setup>,
+    pub(crate) setup: Option<Setup>,
     view: SetupView,
     text: Text,
     changed: bool,
@@ -65,6 +65,7 @@ impl Front {
         if let Some(meta) = &home.meta {
             meta.set_sgdb_options(settings.sgdb_options());
         }
+        home.set_arcade(settings.arcade_provider, settings.arcade_art);
         home.set_regions(settings.regions.clone());
         home.set_favorites(settings.favorites.clone());
         home.search_limit_to_tab = settings.search_limit_to_tab;
@@ -215,7 +216,7 @@ impl Front {
         }
     }
 
-    fn open_settings(&mut self, category: Option<Category>) {
+    pub(crate) fn open_settings(&mut self, category: Option<Category>) {
         self.home.wants_settings = false;
         self.home.wants_meta_settings = false;
         self.home.wants_add_rom_folder = false;
@@ -355,6 +356,7 @@ impl Front {
                 self.home.set_regions(self.settings.regions.clone());
                 self.home.set_online(self.settings.online);
                 self.home.set_provider(self.settings.provider);
+                self.home.set_arcade(self.settings.arcade_provider, self.settings.arcade_art);
                 self.home.is_fullscreen = self.settings.fullscreen;
                 self.home.mobile_mode = self.settings.mobile_mode;
                 self.home.ports = self.settings.port_tunings();
@@ -465,6 +467,13 @@ impl Front {
                 if let Some(meta) = &self.home.meta {
                     meta.set_sgdb_options(self.settings.sgdb_options());
                 }
+            }
+            Effect::ArcadeProvider => {
+                self.home.set_arcade(self.settings.arcade_provider, self.settings.arcade_art);
+            }
+            Effect::ArcadeArt => {
+                self.home.set_arcade(self.settings.arcade_provider, self.settings.arcade_art);
+                self.home.fetch_arcade_art();
             }
             Effect::ScrapeSystem(sys) => {
                 self.home.scrape_system(sys, true);
@@ -623,7 +632,6 @@ impl View for Front {
                 Effect::None
             }
             Hit::IgdbTest => setup.trigger_igdb_test(),
-            Hit::ScanMissingMetadata(sys) => Effect::ScrapeSystem(sys),
             Hit::SgdbReveal => {
                 setup.sgdb_show_key = !setup.sgdb_show_key;
                 Effect::None
@@ -980,6 +988,10 @@ impl View for Front {
             self.view.clear_art();
             self.view.clear_core_summaries();
             self.changed = true;
+            if self.home.library.waits_for_arcade() {
+                let folders = places::folders(&self.settings, &self.data);
+                self.home.rescan(&folders);
+            }
         }
         if let Some(res) = self.home.meta.as_mut().and_then(Meta::take_igdb_test) {
             self.handle_igdb_test(res);

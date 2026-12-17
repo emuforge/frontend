@@ -65,6 +65,7 @@ pub fn platform_ids(folder: &str, disc: bool) -> &'static [u32] {
         "iv" | "intellivision" => &[67],
         "od" | "odyssey2" => &[133],
         "vex" | "vectrex" => &[70],
+        "arcade" => &[52],
         _ => &[],
     }
 }

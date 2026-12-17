@@ -14,8 +14,8 @@ core unpacking is required for any official emuforge system.
    aliases automatically, and hides helper files such as individual `.bin` tracks referenced by a
    `.cue` sheet.
 4. Select **Scan Missing Title Metadata** in **Settings -> Library**, on any per-system folder
-   page, or at the top of **Settings -> Metadata** to fetch missing box art and descriptions for a
-   system or your whole library.
+   page, or in **Settings -> Metadata** to fetch missing box art and descriptions for a system or
+   your whole library. A strip at the top shows how far it is, and why, if it stops early.
 
 On desktop, you can also pass folders once on the command line; they are saved to `settings.txt`:
 

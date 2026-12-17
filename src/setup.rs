@@ -484,6 +484,13 @@ pub enum SavesHit {
     ClearAllStates,
 }
 
+/// The heading of the rows that are under the account cards on the Metadata page.
+const OTHER_SYSTEMS: &str = "ALL OTHER SYSTEMS";
+
+/// How many places the gamepad stops at in the account cards of the Metadata page: IGDB's id,
+/// secret and test, and SteamGridDB's key, check and three kinds of art.
+pub const CARD_STOPS: usize = 8;
+
 /// Which text field is focused for typing in the Metadata credentials cards.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IgdbField {
@@ -547,6 +554,12 @@ enum Act {
     Browse(usize),
     // Metadata
     Provider,
+    /// Which provider arcade games are asked of.
+    ArcadeProvider,
+    /// Which picture is an arcade game's banner.
+    ArcadeBanner,
+    /// Which picture is an arcade game's cover.
+    ArcadeCover,
     Online,
     ScrapeSystem(Option<usize>),
     // Appearance
@@ -769,6 +782,10 @@ pub enum Effect {
     },
     /// Sync updated SteamGridDB artwork toggles (`Heroes`, `Logos`, `Grids`) to the meta worker.
     SgdbOptions,
+    /// Which provider arcade games are asked of changed.
+    ArcadeProvider,
+    /// Which pictures stand for an arcade game changed.
+    ArcadeArt,
     /// Save IGDB credentials without testing (or clear them).
     SaveCredentials,
     /// Trigger manual batch scrape of `Option<usize>` system (`None` = all systems).
@@ -865,8 +882,8 @@ pub struct Setup {
     pub appearance_emu_idx: usize,
     /// Focused control inside `Custom Theme` editor (`0..=6`).
     pub custom_theme_row: usize,
-    /// Focused item inside `Metadata`'s IGDB card (`Some(0..=2)`), or `None` when in the rows below.
-    pub meta_igdb_row: Option<usize>,
+    /// The focused stop in `Metadata`'s account cards (below [`CARD_STOPS`]), or `None` in the rows.
+    pub meta_card: Option<usize>,
     /// Focused item inside `About` (`0..3` links, `3..` pending reports).
     pub about_selected: usize,
     /// Selected row index on row-based pages.
@@ -981,7 +998,7 @@ impl Setup {
             appearance_section: 0,
             appearance_emu_idx: 0,
             custom_theme_row: 0,
-            meta_igdb_row: None,
+            meta_card: None,
             about_selected: 0,
             chosen: 1,
             confirm: None,
@@ -1048,7 +1065,7 @@ impl Setup {
         self.cores_selected = 0;
         self.appearance_section = 0;
         self.custom_theme_row = 0;
-        self.meta_igdb_row = None;
+        self.meta_card = None;
         self.about_selected = 0;
         if cat == Category::Controllers {
             self.mobile_ctrl_tab_pinned = false;
@@ -2235,7 +2252,7 @@ impl Setup {
         rows.push(
             Row::new("Scan Missing Title Metadata", Kind::Action, Act::ScrapeSystem(None))
                 .icon(ui::CLOUD_DOWN)
-                .value(settings.provider.label())
+                .value(self.provider_named(settings, None))
                 .detail("Download missing box art and descriptions across your library"),
         );
         rows.push(Row::heading("VERSION SELECTION"));
@@ -2276,13 +2293,63 @@ impl Setup {
     }
 
     fn metadata_rows(&self, settings: &Settings) -> Vec<Row> {
-        let mut rows = vec![
-            Row::heading("SCAN MISSING METADATA"),
+        let mut rows = vec![Row::heading("METADATA SOURCE")];
+        rows.push(
+            Row::new("Active Provider", Kind::Choice, Act::Provider)
+                .icon(ui::DATABASE)
+                .value(settings.provider.label())
+                .detail(match settings.provider {
+                    ProviderChoice::RegVault => {
+                        "Free artwork and description lookup (up to 1,000 games per day)"
+                    }
+                    _ => "Uses your own Twitch Developer credentials for game artwork and info",
+                }),
+        );
+        let arcade = crate::system(crate::identify::ARCADE_FOLDER).is_some();
+        if arcade {
+            rows.push(
+                Row::new("Arcade Provider", Kind::Choice, Act::ArcadeProvider)
+                    .icon(ui::DATABASE)
+                    .value(if self.igdb_linked() {
+                        settings.arcade_provider.label()
+                    } else {
+                        ProviderChoice::ArcadeDb.label()
+                    })
+                    .detail(match settings.arcade_provider {
+                        ProviderChoice::Igdb if self.igdb_linked() => {
+                            "Uses your own IGDB credentials for arcade games"
+                        }
+                        _ => "Flyers, marquees, cabinets and history of arcade games; no account",
+                    }),
+            );
+        }
+        rows.push(
+            Row::new("Allow Online Metadata", Kind::Switch(settings.online), Act::Online)
+                .icon(ui::CLOUD_DOWN)
+                .detail("Turn off to disable connecting to online artwork servers"),
+        );
+        if arcade {
+            rows.push(Row::heading("ARCADE ARTWORK"));
+            rows.push(
+                Row::new("Arcade Banner", Kind::Choice, Act::ArcadeBanner)
+                    .icon(ui::SPARKLE)
+                    .value(settings.arcade_art.banner.label())
+                    .detail("The wide picture behind an arcade game"),
+            );
+            rows.push(
+                Row::new("Arcade Cover", Kind::Choice, Act::ArcadeCover)
+                    .icon(ui::SPARKLE)
+                    .value(settings.arcade_art.cover.label())
+                    .detail("The picture on an arcade game's card"),
+            );
+        }
+        rows.push(Row::heading("SCAN MISSING METADATA"));
+        rows.push(
             Row::new("Scan Missing Title Metadata", Kind::Action, Act::ScrapeSystem(None))
                 .icon(ui::CLOUD_DOWN)
-                .value(settings.provider.label())
+                .value(self.provider_named(settings, None))
                 .detail("Download missing box art and descriptions across your entire library"),
-        ];
+        );
         for &at in &self.facts.owned_systems {
             if let Some(system) = SYSTEMS.get(at) {
                 let count = self.facts.system_counts.get(at).copied().unwrap_or(0);
@@ -2298,32 +2365,13 @@ impl Setup {
                 );
             }
         }
-        rows.push(Row::heading("METADATA SOURCE"));
-        rows.push(
-            Row::new("Active Provider", Kind::Choice, Act::Provider)
-                .icon(ui::DATABASE)
-                .value(settings.provider.label())
-                .detail(match settings.provider {
-                    ProviderChoice::RegVault => {
-                        "Free artwork and description lookup (up to 1,000 games per day)"
-                    }
-                    ProviderChoice::Igdb => {
-                        "Uses your own Twitch Developer credentials for game artwork and info"
-                    }
-                }),
-        );
-        rows.push(
-            Row::new("Allow Online Metadata", Kind::Switch(settings.online), Act::Online)
-                .icon(ui::CLOUD_DOWN)
-                .detail("Turn off to disable connecting to online artwork servers"),
-        );
         let remaining: Vec<(usize, &_)> = SYSTEMS
             .iter()
             .enumerate()
             .filter(|(at, _)| !self.facts.owned_systems.contains(at))
             .collect();
         if !remaining.is_empty() {
-            rows.push(Row::heading("ALL OTHER SYSTEMS"));
+            rows.push(Row::heading(OTHER_SYSTEMS));
             for (at, system) in remaining {
                 rows.push(
                     Row::new(
@@ -2415,7 +2463,7 @@ impl Setup {
                 Act::ScrapeSystem(Some(system)),
             )
             .icon(ui::CLOUD_DOWN)
-            .value(settings.provider.label())
+            .value(self.provider_named(settings, Some(system)))
             .detail(format!("Download missing box art and info for {}", SYSTEMS[system].name)),
         );
         rows
@@ -3728,85 +3776,95 @@ impl Setup {
         }
     }
 
+    /// The provider that a scan of `system`, or of the whole library, asks.
+    fn provider_named(&self, settings: &Settings, system: Option<usize>) -> String {
+        let arcade = crate::system(crate::identify::ARCADE_FOLDER);
+        let has_arcade = arcade.is_some_and(|at| self.facts.owned_systems.contains(&at));
+        ProviderChoice::named(settings.provider, settings.arcade_provider, system, has_arcade)
+    }
+
+    /// Whether the player's IGDB account is there to be asked.
+    fn igdb_linked(&self) -> bool {
+        !self.igdb_client_id.trim().is_empty() && !self.igdb_client_secret.trim().is_empty()
+    }
+
+    /// The place of the first row that is under the account cards on the Metadata page.
+    pub fn metadata_split(rows: &[Row]) -> usize {
+        rows.iter()
+            .position(|r| r.kind == Kind::Heading && r.label == OTHER_SYSTEMS)
+            .unwrap_or(rows.len())
+    }
+
+    /// The gamepad on the Metadata page: down the rows, through the [`CARD_STOPS`] of the account
+    /// cards ([`Setup::meta_card`]), down the rows under them, and round again.
     fn press_metadata(&mut self, button: Button, settings: &mut Settings) -> Effect {
         let rows = self.rows(settings);
-        if let Some(igdb_r) = self.meta_igdb_row {
-            return match button {
-                Button::Up => {
-                    if igdb_r == 0 {
-                        self.meta_igdb_row = None;
-                        self.chosen = rows.iter().rposition(Row::choosable).unwrap_or(0);
-                    } else {
-                        self.meta_igdb_row = Some(igdb_r - 1);
-                    }
-                    Effect::None
-                }
-                Button::Down => {
-                    if igdb_r < 2 {
-                        self.meta_igdb_row = Some(igdb_r + 1);
-                    } else {
-                        self.meta_igdb_row = None;
-                        self.chosen = first_choosable(&rows);
-                    }
-                    Effect::None
-                }
-                Button::Left => {
-                    self.sidebar_focus = true;
-                    Effect::None
-                }
-                Button::West if igdb_r == 1 => {
-                    self.show_secret = !self.show_secret;
-                    Effect::None
-                }
-                Button::South => match igdb_r {
-                    0 => {
-                        self.igdb_focus = Some(IgdbField::ClientId);
-                        crate::draw::caret_reset();
-                        Effect::None
-                    }
-                    1 => {
-                        self.igdb_focus = Some(IgdbField::ClientSecret);
-                        crate::draw::caret_reset();
-                        Effect::None
-                    }
-                    _ => self.trigger_igdb_test(),
-                },
-                _ => Effect::None,
-            };
+        let (above, below) = rows.split_at(Self::metadata_split(&rows));
+        let last_above = above.iter().rposition(Row::choosable);
+        let first_below = below.iter().position(Row::choosable).map(|at| above.len() + at);
+        let first = first_choosable(&rows);
+        let last = rows.iter().rposition(Row::choosable).unwrap_or(first);
+        if button == Button::Left {
+            self.sidebar_focus = true;
+            return Effect::None;
         }
-        if rows.is_empty() {
-            if button == Button::Left {
-                self.sidebar_focus = true;
+        if let Some(stop) = self.meta_card {
+            let mut row = |at: usize| {
+                self.meta_card = None;
+                self.chosen = at;
+            };
+            match button {
+                Button::Up if stop == 0 => row(last_above.unwrap_or(first)),
+                Button::Up => self.meta_card = Some(stop - 1),
+                Button::Down if stop + 1 == CARD_STOPS => row(first_below.unwrap_or(first)),
+                Button::Down => self.meta_card = Some(stop + 1),
+                Button::West if stop == 1 => self.show_secret = !self.show_secret,
+                Button::West if stop == 3 => self.sgdb_show_key = !self.sgdb_show_key,
+                Button::South => match stop {
+                    0 => self.focus_credential(IgdbField::ClientId),
+                    1 => self.focus_credential(IgdbField::ClientSecret),
+                    2 => return self.trigger_igdb_test(),
+                    3 => self.focus_credential(IgdbField::SgdbApiKey),
+                    4 => return self.trigger_sgdb_test(),
+                    _ => {
+                        match stop {
+                            5 => settings.sgdb_heroes = !settings.sgdb_heroes,
+                            6 => settings.sgdb_logos = !settings.sgdb_logos,
+                            _ => settings.sgdb_grids = !settings.sgdb_grids,
+                        }
+                        return Effect::SgdbOptions;
+                    }
+                },
+                _ => {}
             }
             return Effect::None;
         }
-        self.chosen = self.chosen.min(rows.len() - 1);
-        let first = first_choosable(&rows);
-        let last = rows.iter().rposition(Row::choosable).unwrap_or(first);
+        self.chosen = self.chosen.min(rows.len().saturating_sub(1));
         match button {
-            Button::Up => {
-                if self.chosen <= first {
-                    self.meta_igdb_row = Some(2);
-                } else {
-                    self.move_chosen(&rows, -1);
+            Button::Up if self.chosen <= first => match first_below {
+                Some(_) => self.chosen = last,
+                None => self.meta_card = Some(CARD_STOPS - 1),
+            },
+            Button::Up if Some(self.chosen) == first_below => {
+                self.meta_card = Some(CARD_STOPS - 1);
+            }
+            Button::Up => self.move_chosen(&rows, -1),
+            Button::Down if Some(self.chosen) == last_above => self.meta_card = Some(0),
+            Button::Down if self.chosen >= last => self.chosen = first,
+            Button::Down => self.move_chosen(&rows, 1),
+            Button::South => {
+                if let Some(row) = rows.get(self.chosen) {
+                    return self.activate(&row.act.clone(), 0, settings);
                 }
-                Effect::None
             }
-            Button::Down => {
-                if self.chosen >= last {
-                    self.meta_igdb_row = Some(0);
-                } else {
-                    self.move_chosen(&rows, 1);
-                }
-                Effect::None
-            }
-            Button::Left => {
-                self.sidebar_focus = true;
-                Effect::None
-            }
-            Button::South => self.activate(&rows[self.chosen].act.clone(), 0, settings),
-            _ => Effect::None,
+            _ => {}
         }
+        Effect::None
+    }
+
+    fn focus_credential(&mut self, field: IgdbField) {
+        self.igdb_focus = Some(field);
+        crate::draw::caret_reset();
     }
 
     fn press_saves(&mut self, button: Button) -> Effect {
@@ -4420,6 +4478,8 @@ impl Setup {
                 settings.mobile_mode = def.mobile_mode;
                 settings.online = def.online;
                 settings.provider = def.provider;
+                settings.arcade_provider = def.arcade_provider;
+                settings.arcade_art = def.arcade_art;
                 settings.core_channels.clear();
                 for i in 0..settings.ports.len() {
                     settings.ports[i] = PortConfig::for_port(i);
@@ -4759,16 +4819,34 @@ impl Setup {
                 Effect::Online
             }
             Act::Provider => {
-                let next = match (settings.provider, dir) {
-                    (ProviderChoice::RegVault, 1 | 0) => ProviderChoice::Igdb,
-                    (ProviderChoice::Igdb, -1 | 0) => ProviderChoice::RegVault,
-                    (cur, _) => cur,
-                };
+                let by = if dir == 0 { 1 } else { dir };
+                let next = settings.provider.step(ProviderChoice::CONSOLES, by);
                 if next == settings.provider {
                     return Effect::None;
                 }
                 settings.provider = next;
                 Effect::Provider
+            }
+            Act::ArcadeProvider if !self.igdb_linked() => {
+                settings.arcade_provider = ProviderChoice::ArcadeDb;
+                self.said = Some("Link an IGDB account below to choose it for arcade games".into());
+                Effect::ArcadeProvider
+            }
+            Act::ArcadeProvider => {
+                let by = if dir == 0 { 1 } else { dir };
+                settings.arcade_provider =
+                    settings.arcade_provider.step(ProviderChoice::ARCADE, by);
+                Effect::ArcadeProvider
+            }
+            Act::ArcadeBanner => {
+                settings.arcade_art.banner =
+                    settings.arcade_art.banner.step(if dir == 0 { 1 } else { dir });
+                Effect::ArcadeArt
+            }
+            Act::ArcadeCover => {
+                settings.arcade_art.cover =
+                    settings.arcade_art.cover.step(if dir == 0 { 1 } else { dir });
+                Effect::ArcadeArt
             }
             Act::ScrapeSystem(sys) if dir == 0 => Effect::ScrapeSystem(*sys),
             Act::Region(r) if dir == 0 => {
@@ -4892,6 +4970,28 @@ mod tests {
             regvault_limit: 1000,
             ..Facts::default()
         }
+    }
+
+    #[test]
+    fn arcade_games_have_igdb_only_with_an_account() {
+        let mut settings = Settings::default();
+        let mut setup = Setup::new(facts());
+        (setup.igdb_client_id, setup.igdb_client_secret) = (String::new(), String::new());
+        assert_eq!(settings.arcade_provider, ProviderChoice::ArcadeDb);
+        setup.activate(&Act::ArcadeProvider, 0, &mut settings);
+        assert_eq!(settings.arcade_provider, ProviderChoice::ArcadeDb);
+        assert!(setup.said.is_some(), "it says what is missing");
+        (setup.igdb_client_id, setup.igdb_client_secret) = ("id".into(), "secret".into());
+        setup.activate(&Act::ArcadeProvider, 0, &mut settings);
+        assert_eq!(settings.arcade_provider, ProviderChoice::Igdb);
+        setup.activate(&Act::ArcadeProvider, 0, &mut settings);
+        assert_eq!(settings.arcade_provider, ProviderChoice::ArcadeDb);
+        // The other systems' provider is never one that only knows the arcade.
+        assert_eq!(Settings::parse("provider = arcadedb").provider, ProviderChoice::RegVault);
+        assert_eq!(
+            Settings::parse("arcade_provider = regvault").arcade_provider,
+            ProviderChoice::ArcadeDb
+        );
     }
 
     #[test]

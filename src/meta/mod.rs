@@ -8,6 +8,7 @@
 //! player triggers a per-title scrape, per-system scrape, interactive re-search, or credential
 //! test.
 
+pub mod arcade;
 pub mod creds;
 pub mod hasheous;
 pub mod hub;
@@ -34,8 +35,8 @@ use crate::identify::Identity;
 use crate::library::Entry;
 use crate::titles::Title;
 pub use record::{
-    ArtBrowseOutcome, ArtCandidate, ArtChoice, ArtGameMatch, ArtSlot, Candidate, Facts,
-    HIDE_ART_URL, How, LOCAL_ART_PREFIX, PlayerEdit, Record, Stage,
+    ArcadeArt, ArcadeBanner, ArcadeCover, ArtBrowseOutcome, ArtCandidate, ArtChoice, ArtGameMatch,
+    ArtSlot, Candidate, Facts, HIDE_ART_URL, How, LOCAL_ART_PREFIX, PlayerEdit, Record, Stage,
 };
 
 /// Which online provider is used when the player manually scrapes or searches metadata.
@@ -46,14 +47,30 @@ pub enum ProviderChoice {
     RegVault,
     /// IGDB: powered by the player's own Twitch Developer application credentials.
     Igdb,
+    /// Arcade Database (Arcade Italia): arcade games only, no account needed.
+    ArcadeDb,
 }
 
 impl ProviderChoice {
+    /// The providers of every system but the arcade.
+    pub const CONSOLES: &[Self] = &[Self::RegVault, Self::Igdb];
+
+    /// The providers of the arcade, its default first.
+    pub const ARCADE: &[Self] = &[Self::ArcadeDb, Self::Igdb];
+
+    /// The one after it in `among` (`by` 1) or before it (-1), and round again.
+    #[must_use]
+    pub fn step(self, among: &[Self], by: isize) -> Self {
+        let at = among.iter().position(|p| *p == self).unwrap_or(0) as isize;
+        among[(at + by).rem_euclid(among.len() as isize) as usize]
+    }
+
     /// Short identifier stored in `settings.txt` and `meta_matches`.
     pub fn name(self) -> &'static str {
         match self {
             Self::RegVault => "regvault",
             Self::Igdb => "igdb",
+            Self::ArcadeDb => arcade::NAME,
         }
     }
 
@@ -62,6 +79,29 @@ impl ProviderChoice {
         match self {
             Self::RegVault => "REG-Vault (Default)",
             Self::Igdb => "IGDB (Twitch)",
+            Self::ArcadeDb => "Arcade Italia",
+        }
+    }
+
+    /// Its name alone.
+    pub fn short(self) -> &'static str {
+        match self {
+            Self::RegVault => "REG-Vault",
+            Self::Igdb => "IGDB",
+            Self::ArcadeDb => "Arcade Italia",
+        }
+    }
+
+    /// **The provider that a scan asks**, in words: `system`'s, or for the whole library (`None`)
+    /// the consoles' and, where there are arcade games, theirs.
+    pub fn named(consoles: Self, arcade: Self, system: Option<usize>, has_arcade: bool) -> String {
+        let folder = system.map(|at| SYSTEMS[at].folder);
+        match folder {
+            Some(crate::identify::ARCADE_FOLDER) => arcade.short().into(),
+            None if has_arcade && arcade != consoles => {
+                format!("{} + {}", consoles.short(), arcade.short())
+            }
+            _ => consoles.short().into(),
         }
     }
 
@@ -70,13 +110,14 @@ impl ProviderChoice {
         match s.trim().to_ascii_lowercase().as_str() {
             "regvault" => Some(Self::RegVault),
             "igdb" => Some(Self::Igdb),
+            arcade::NAME => Some(Self::ArcadeDb),
             _ => None,
         }
     }
 }
 
 /// Live status of a user-triggered scrape batch.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ScrapeProgress {
     /// What is being scraped (e.g. a title name or `"SNES"`).
     pub label: String,
@@ -88,10 +129,44 @@ pub struct ScrapeProgress {
     pub matched: usize,
     /// Games with no match found.
     pub missed: usize,
+    /// Games that their service could not be asked about.
+    pub unreached: usize,
+    /// The game that is being scraped, and the provider that is asked about it.
+    pub now: String,
+    /// See `now`.
+    pub provider: ProviderChoice,
+    /// Whether it waits to ask the service again.
+    pub waiting: bool,
     /// Whether scraping is still actively running.
     pub active: bool,
+    /// Whether it stopped before its end for a reason that the player has to know.
+    pub stopped: bool,
     /// Final or stop note (e.g. finished summary, cancelled, or daily limit reached).
     pub note: Option<String>,
+}
+
+impl ScrapeProgress {
+    /// Whether it is on the screen: while it runs, and after a scan of several games stopped
+    /// before its end, until the player has read why.
+    pub fn shown(&self) -> bool {
+        self.active || (self.stopped && self.total > 1)
+    }
+
+    /// How far it is, from 0 to 1.
+    pub fn share(&self) -> f32 {
+        if self.total == 0 { 0.0 } else { self.done as f32 / self.total as f32 }
+    }
+
+    /// What it says of itself, in a line.
+    pub fn says(&self) -> String {
+        let at = format!("{}  {} / {}", self.label, self.done, self.total);
+        match &self.note {
+            Some(why) if self.stopped => format!("{at}  ·  {why}"),
+            _ if self.waiting => format!("{at}  ·  connection dropped, trying again..."),
+            _ if self.total > 1 => format!("{at}  ·  {}", self.now),
+            _ => format!("Scraping {}...", self.label),
+        }
+    }
 }
 
 /// Result of an interactive metadata search.
@@ -126,7 +201,7 @@ impl Version {
     /// A library's entry, once it is known what it is.
     pub fn of(entry: &Entry) -> Option<Self> {
         let identity = entry.identity.clone()?;
-        let disc = identity.file.is_none();
+        let disc = identity.file.is_none() && !entry.is_arcade();
         Some(Self {
             system: entry.system,
             identity,
@@ -489,6 +564,15 @@ impl Meta {
         let _ = self.to_worker.send(worker::Job::SetSgdbOptions(options));
     }
 
+    /// Which provider arcade games are asked of from now on, whatever the other systems' is, and
+    /// which pictures stand for one: the games of `system` are shown again.
+    pub fn set_arcade(&mut self, system: Option<usize>, provider: ProviderChoice, art: ArcadeArt) {
+        let _ = self.to_worker.send(worker::Job::SetArcade(provider, art));
+        if let Some(system) = system {
+            self.asked.remove(&system);
+        }
+    }
+
     /// Reloads `credentials.toml` in the worker thread.
     pub fn reload_credentials(&self) {
         let _ = self.to_worker.send(worker::Job::ReloadCredentials);
@@ -739,4 +823,41 @@ fn start_pictures(send: Sender<Back>, waker: Arc<Mutex<Waker>>) -> Sender<(Strin
         log::error!(target: "meta", "cannot start reading pictures: {e}");
     }
     to
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_scan_names_the_provider_that_it_asks() {
+        let (igdb, adb) = (ProviderChoice::Igdb, ProviderChoice::ArcadeDb);
+        assert_eq!(ProviderChoice::named(igdb, adb, None, false), "IGDB");
+        assert_eq!(ProviderChoice::named(igdb, adb, None, true), "IGDB + Arcade Italia");
+        assert_eq!(ProviderChoice::named(igdb, igdb, None, true), "IGDB");
+        assert_eq!(ProviderChoice::named(igdb, adb, crate::system("nes"), true), "IGDB");
+        if let Some(arcade) = crate::system(crate::identify::ARCADE_FOLDER) {
+            assert_eq!(ProviderChoice::named(igdb, adb, Some(arcade), true), "Arcade Italia");
+        }
+    }
+
+    #[test]
+    fn a_scan_that_stopped_stays_with_its_reason() {
+        let mut scan = ScrapeProgress {
+            label: "Arcade".into(),
+            done: 3,
+            total: 16,
+            now: "Galaga".into(),
+            active: true,
+            ..ScrapeProgress::default()
+        };
+        assert!(scan.shown() && scan.says().contains("3 / 16") && scan.says().contains("Galaga"));
+        scan.waiting = true;
+        assert!(scan.says().contains("trying again"));
+        (scan.active, scan.stopped, scan.note) = (false, true, Some("Away".into()));
+        assert!(scan.shown() && scan.says().contains("Away"));
+        // One that came to its end, and one game alone, only say so once.
+        assert!(!ScrapeProgress { stopped: false, ..scan.clone() }.shown());
+        assert!(!ScrapeProgress { total: 1, ..scan }.shown());
+    }
 }

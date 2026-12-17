@@ -1270,6 +1270,58 @@ pub fn draw_fade_logo(
     drew
 }
 
+/// **Places buttons in as many rows as they need**, so that none is ever left out or drawn over
+/// another: each of `widths`, from `at`, in rows no wider than `w`. Returns their places and the
+/// height of the rows.
+pub fn flow(widths: &[f32], at: (f32, f32), w: f32, h: f32, gap: f32) -> (Vec<Rect>, f32) {
+    let (mut x, mut y) = at;
+    let mut places = Vec::with_capacity(widths.len());
+    for &width in widths {
+        let width = width.min(w);
+        if x > at.0 && x + width > at.0 + w + 0.5 {
+            x = at.0;
+            y += h + gap;
+        }
+        places.push(Rect::new(x, y, width, h));
+        x += width + gap;
+    }
+    (places, if widths.is_empty() { 0.0 } else { y + h - at.1 })
+}
+
+/// The buttons at the bottom of a dialog, which end at `bottom`: in one row with the first `left`
+/// of them on the left and the others on the right, or else in rows that each are filled.
+/// Returns their places and where they start.
+pub fn dialog_buttons(
+    widths: &[f32],
+    left: usize,
+    (x, w): (f32, f32),
+    bottom: f32,
+    h: f32,
+    gap: f32,
+) -> (Vec<Rect>, f32) {
+    let (mut places, height) = flow(widths, (x, 0.0), w, h, gap);
+    let top = bottom - height;
+    let one_row = height <= h + 0.5;
+    let mut from = 0;
+    while from < places.len() {
+        let row = places[from].y;
+        let to = places[from..].iter().position(|r| r.y != row).map_or(places.len(), |n| from + n);
+        let room = x + w - (places[to - 1].x + places[to - 1].w);
+        if one_row {
+            places[left.min(to)..to].iter_mut().for_each(|r| r.x += room);
+        } else {
+            let more = room / (to - from) as f32;
+            for (i, r) in places[from..to].iter_mut().enumerate() {
+                r.x += more * i as f32;
+                r.w += more;
+            }
+        }
+        from = to;
+    }
+    places.iter_mut().for_each(|r| r.y += top);
+    (places, top)
+}
+
 /// Process-wide lazy cache of rasterized `<id>-text.svg` emulator wordmarks.
 ///
 /// Each entry is rasterized at most once on first display (never at startup) via `resvg`,
@@ -1539,6 +1591,26 @@ pub(crate) fn draw_scroll_edge_fade(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn buttons_take_more_rows_and_are_never_left_out() {
+        let widths = [148.0, 134.0, 98.0, 118.0];
+        for w in [120.0, 200.0, 300.0, 400.0, 528.0, 716.0] {
+            let (places, top) = dialog_buttons(&widths, 2, (10.0, w), 500.0, 36.0, 10.0);
+            assert_eq!(places.len(), widths.len());
+            for (i, a) in places.iter().enumerate() {
+                assert!(a.x >= 9.9 && a.x + a.w <= 10.0 + w + 0.1, "{w}: outside: {a:?}");
+                assert!(a.y >= top && a.y + a.h <= 500.1, "{w}: {a:?}");
+                for b in &places[i + 1..] {
+                    let apart = a.x + a.w <= b.x + 0.1 || b.x + b.w <= a.x + 0.1 || a.y != b.y;
+                    assert!(apart, "{w}: {a:?} is over {b:?}");
+                }
+            }
+        }
+        // With room for all of them, the last ones are on the right.
+        let (wide, _) = dialog_buttons(&widths, 2, (0.0, 716.0), 500.0, 36.0, 10.0);
+        assert_eq!((wide[0].x, wide[3].x + wide[3].w), (0.0, 716.0));
+    }
 
     #[test]
     fn all_four_shell_logos_and_all_21_emulator_wordmarks_render() {

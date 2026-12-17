@@ -6,23 +6,23 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, Sender};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use forge_app::standalone::Waker;
 use sha1::{Digest, Sha1};
 
 use super::creds::Credentials;
-use super::net::{self, Answer, HUB, IGDB, Later, Net, REGVAULT, STEAMGRIDDB};
+use super::net::{self, ARCADE, Answer, HUB, IGDB, Later, Net, REGVAULT, STEAMGRIDDB, Service};
 use super::record::{
-    self, ArtBrowseOutcome, ArtCandidate, ArtChoice, ArtGameMatch, ArtSlot, Candidate,
+    self, ArcadeArt, ArtBrowseOutcome, ArtCandidate, ArtChoice, ArtGameMatch, ArtSlot, Candidate,
     HIDE_ART_URL, How, Kind, LOCAL_ART_PREFIX, Picture, PlayerEdit, Record,
 };
 use super::store::{ASK_AGAIN, Fetched, Match, Store};
 use super::{
-    Ask, Back, Game, PictureFiles, Provider, ProviderChoice, ScrapeProgress, hasheous, hub, igdb,
-    lists_record, pictures, regvault, steamgriddb,
+    Ask, Back, Game, PictureFiles, Provider, ProviderChoice, ScrapeProgress, arcade, hasheous, hub,
+    igdb, lists_record, pictures, regvault, steamgriddb,
 };
 
 /// What the UI asks the metadata thread to do.
@@ -51,6 +51,8 @@ pub(super) enum Job {
     TestSteamGridDb { api_key: String },
     /// Update active SteamGridDB artwork options (Heroes, Logos, Grids).
     SetSgdbOptions(steamgriddb::Options),
+    /// Update which provider arcade games are asked of, and which pictures stand for one.
+    SetArcade(ProviderChoice, ArcadeArt),
     /// Reload `credentials.toml` after user changes.
     ReloadCredentials,
 }
@@ -85,6 +87,69 @@ struct ActiveBatch {
     done: usize,
     matched: usize,
     missed: usize,
+    unreached: usize,
+    /// The provider of the first game of the queue.
+    asked: ProviderChoice,
+    /// How many times the first game of the queue could not be asked about.
+    tries: u32,
+    /// When its service may be asked again.
+    not_before: Option<Instant>,
+}
+
+/// How many times a game is tried whose service drops the connection. Then the next one is.
+const TRIES: u32 = 3;
+
+/// The longest wait for a service in a scan. One that is longer ends the scan.
+const PATIENCE: Duration = Duration::from_secs(60);
+
+impl ActiveBatch {
+    /// How far it is.
+    fn progress(&self) -> ScrapeProgress {
+        ScrapeProgress {
+            label: self.label.clone(),
+            done: self.done,
+            total: self.total,
+            matched: self.matched,
+            missed: self.missed,
+            unreached: self.unreached,
+            now: self.queue.front().map(|g| g.first().name.clone()).unwrap_or_default(),
+            provider: self.asked,
+            waiting: self.not_before.is_some(),
+            active: !self.queue.is_empty(),
+            stopped: false,
+            note: None,
+        }
+    }
+
+    /// How long it still waits.
+    fn wait(&self) -> Option<Duration> {
+        self.not_before?.checked_duration_since(Instant::now()).filter(|d| !d.is_zero())
+    }
+
+    /// Its service cannot be asked for `wait`: the game is tried again then, or left out after
+    /// [`TRIES`]. It says whether the scan goes on.
+    fn put_off(&mut self, wait: Duration) -> bool {
+        if wait > PATIENCE {
+            return false;
+        }
+        self.not_before = Some(Instant::now() + wait);
+        self.tries += 1;
+        if self.tries >= TRIES {
+            self.queue.pop_front();
+            (self.tries, self.done, self.unreached) = (0, self.done + 1, self.unreached + 1);
+        }
+        true
+    }
+
+    /// What it says at its end.
+    fn summary(&self) -> String {
+        let mut text =
+            format!("Finished {}: {} matched, {} missed", self.label, self.matched, self.missed);
+        if self.unreached > 0 {
+            text.push_str(&format!(", {} not reached (scan again for them)", self.unreached));
+        }
+        text
+    }
 }
 
 fn run(store: &Store, jobs: &Receiver<Job>, send: &Sender<Back>, shared: &Shared) {
@@ -94,6 +159,8 @@ fn run(store: &Store, jobs: &Receiver<Job>, send: &Sender<Back>, shared: &Shared
     let mut hub = hub::Hub::default();
     let mut regvault = regvault::RegVault;
     let mut sgdb_opts = steamgriddb::Options::default();
+    let mut art = ArcadeArt::default();
+    let mut arcade_provider = ProviderChoice::ArcadeDb;
     let mut cached_queue: VecDeque<Game> = VecDeque::new();
     let mut thumb_queue: VecDeque<(String, ArtSlot)> = VecDeque::new();
     let mut batch: Option<ActiveBatch> = None;
@@ -107,9 +174,16 @@ fn run(store: &Store, jobs: &Receiver<Job>, send: &Sender<Back>, shared: &Shared
     wake(shared);
 
     loop {
-        let has_work = !cached_queue.is_empty() || !thumb_queue.is_empty() || batch.is_some();
-        let next_job = if has_work {
+        let shown_first = !cached_queue.is_empty() || !thumb_queue.is_empty();
+        let wait = batch.as_ref().and_then(ActiveBatch::wait);
+        let next_job = if shown_first || (batch.is_some() && wait.is_none()) {
             jobs.try_recv().ok()
+        } else if let Some(wait) = wait {
+            match jobs.recv_timeout(wait) {
+                Ok(job) => Some(job),
+                Err(RecvTimeoutError::Timeout) => None,
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
         } else {
             match jobs.recv() {
                 Ok(job) => Some(job),
@@ -130,18 +204,14 @@ fn run(store: &Store, jobs: &Receiver<Job>, send: &Sender<Back>, shared: &Shared
                     if total == 0 {
                         let _ = send.send(Back::Progress(ScrapeProgress {
                             label,
-                            done: 0,
-                            total: 0,
-                            matched: 0,
-                            missed: 0,
-                            active: false,
                             note: Some("Nothing to scrape".into()),
+                            ..ScrapeProgress::default()
                         }));
                         wake(shared);
                         continue;
                     }
-                    batch = Some(ActiveBatch {
-                        label: label.clone(),
+                    let started = ActiveBatch {
+                        label,
                         provider,
                         missing_only,
                         queue: games.into(),
@@ -149,29 +219,22 @@ fn run(store: &Store, jobs: &Receiver<Job>, send: &Sender<Back>, shared: &Shared
                         done: 0,
                         matched: 0,
                         missed: 0,
-                    });
-                    let _ = send.send(Back::Progress(ScrapeProgress {
-                        label,
-                        done: 0,
-                        total,
-                        matched: 0,
-                        missed: 0,
-                        active: true,
-                        note: None,
-                    }));
+                        unreached: 0,
+                        asked: provider,
+                        tries: 0,
+                        not_before: None,
+                    };
+                    let _ = send.send(Back::Progress(started.progress()));
+                    batch = Some(started);
                     wake(shared);
                 }
                 Job::CancelScrape => {
                     shared.cancel.store(true, Ordering::Release);
                     if let Some(b) = batch.take() {
                         let _ = send.send(Back::Progress(ScrapeProgress {
-                            label: b.label,
-                            done: b.done,
-                            total: b.total,
-                            matched: b.matched,
-                            missed: b.missed,
                             active: false,
                             note: Some("Cancelled".into()),
+                            ..b.progress()
                         }));
                         wake(shared);
                     }
@@ -180,6 +243,7 @@ fn run(store: &Store, jobs: &Receiver<Job>, send: &Sender<Back>, shared: &Shared
                     let first = game.first();
                     let folder = crate::SYSTEMS[first.system].folder;
                     let result = match provider {
+                        ProviderChoice::ArcadeDb => arcade::search(&game, &query, &mut net, store),
                         ProviderChoice::RegVault => {
                             regvault::RegVault::search(folder, first.disc, &query, &mut net, store)
                         }
@@ -226,8 +290,14 @@ fn run(store: &Store, jobs: &Receiver<Job>, send: &Sender<Back>, shared: &Shared
                             };
                             store.keep_match(version.folder(), &version.identity.id, &found, None);
                         }
-                        let (facts, file) =
-                            load_and_fetch_picture(&game, store, &mut net, &shared.folder, true);
+                        let (facts, file) = load_and_fetch_picture(
+                            &game,
+                            store,
+                            &mut net,
+                            &shared.folder,
+                            art,
+                            true,
+                        );
                         send_quota(store, send);
                         emit_facts(&game, facts, file, &mut sent, send, shared, true);
                     } else {
@@ -264,7 +334,7 @@ fn run(store: &Store, jobs: &Receiver<Job>, send: &Sender<Back>, shared: &Shared
                     }
                     let _ = (system, id);
                     let (facts, file) =
-                        load_and_fetch_picture(&game, store, &mut net, &shared.folder, false);
+                        load_and_fetch_picture(&game, store, &mut net, &shared.folder, art, false);
                     emit_facts(&game, facts, file, &mut sent, send, shared, true);
                 }
                 Job::ResetPlayerEdit { game } => {
@@ -272,7 +342,7 @@ fn run(store: &Store, jobs: &Receiver<Job>, send: &Sender<Back>, shared: &Shared
                         let _ = store.clear_player(version.folder(), &version.identity.id);
                     }
                     let (facts, file) =
-                        load_and_fetch_picture(&game, store, &mut net, &shared.folder, false);
+                        load_and_fetch_picture(&game, store, &mut net, &shared.folder, art, false);
                     emit_facts(&game, facts, file, &mut sent, send, shared, true);
                 }
                 Job::BrowseArtwork { game, slot, sgdb_id, query } => {
@@ -285,7 +355,7 @@ fn run(store: &Store, jobs: &Receiver<Job>, send: &Sender<Back>, shared: &Shared
                         &creds,
                         &mut net,
                         store,
-                        &shared.folder,
+                        art,
                     );
                     for cand in &outcome.candidates {
                         thumb_queue.push_back((cand.thumb_url.clone(), slot));
@@ -373,8 +443,14 @@ fn run(store: &Store, jobs: &Receiver<Job>, send: &Sender<Back>, shared: &Shared
                             Err(e) => Some(format!("Could not open image file: {e}")),
                         },
                     };
-                    let (facts, file) =
-                        load_and_fetch_picture(&game, store, &mut net, &shared.folder, fetch_now);
+                    let (facts, file) = load_and_fetch_picture(
+                        &game,
+                        store,
+                        &mut net,
+                        &shared.folder,
+                        art,
+                        fetch_now,
+                    );
                     emit_facts(&game, facts, file, &mut sent, send, shared, true);
                     if let Some(msg) = notice {
                         let _ = send.send(Back::Notice(msg));
@@ -420,6 +496,7 @@ fn run(store: &Store, jobs: &Receiver<Job>, send: &Sender<Back>, shared: &Shared
                 Job::SetSgdbOptions(opts) => {
                     sgdb_opts = opts;
                 }
+                Job::SetArcade(provider, chosen) => (arcade_provider, art) = (provider, chosen),
                 Job::ReloadCredentials => {
                     creds = Credentials::read(&shared.data);
                 }
@@ -433,7 +510,7 @@ fn run(store: &Store, jobs: &Receiver<Job>, send: &Sender<Back>, shared: &Shared
         // Priority 1: instant local SQLite/disk reads for visible games (zero network!).
         if let Some(game) = cached_queue.pop_front() {
             let (facts, file) =
-                load_and_fetch_picture(&game, store, &mut net, &shared.folder, false);
+                load_and_fetch_picture(&game, store, &mut net, &shared.folder, art, false);
             emit_facts(&game, facts, file, &mut sent, send, shared, false);
             continue;
         }
@@ -452,23 +529,35 @@ fn run(store: &Store, jobs: &Receiver<Job>, send: &Sender<Back>, shared: &Shared
         if let Some(mut active) = batch.take() {
             if shared.cancel.load(Ordering::Acquire) {
                 let _ = send.send(Back::Progress(ScrapeProgress {
-                    label: active.label,
-                    done: active.done,
-                    total: active.total,
-                    matched: active.matched,
-                    missed: active.missed,
                     active: false,
                     note: Some("Cancelled".into()),
+                    ..active.progress()
                 }));
                 wake(shared);
                 continue;
             }
-            if let Some(game) = active.queue.pop_front() {
+            if active.wait().is_some() {
+                batch = Some(active);
+                continue;
+            }
+            active.not_before = None;
+            if let Some(game) = active.queue.front().cloned() {
+                // IGDB without an account is no provider of arcade games: its own catalog is.
+                let provider = match arcade_provider {
+                    _ if !arcade::is_arcade(&game) => active.provider,
+                    ProviderChoice::Igdb if !creds.has_igdb() => ProviderChoice::ArcadeDb,
+                    provider => provider,
+                };
+                active.asked = provider;
+                let _ = send.send(Back::Progress(active.progress()));
+                wake(shared);
                 let outcome = scrape_one(
                     &game,
-                    active.provider,
-                    active.missing_only,
+                    provider,
+                    // What the first try found is kept.
+                    active.missing_only || active.tries > 0,
                     sgdb_opts,
+                    art,
                     &mut hasheous,
                     &mut hub,
                     &mut regvault,
@@ -481,49 +570,47 @@ fn run(store: &Store, jobs: &Receiver<Job>, send: &Sender<Back>, shared: &Shared
                 send_quota(store, send);
                 match outcome {
                     ScrapeOutcome::Done { facts, file, matched } => {
-                        active.done += 1;
+                        active.queue.pop_front();
+                        (active.tries, active.done) = (0, active.done + 1);
                         if matched {
                             active.matched += 1;
                         } else {
                             active.missed += 1;
                         }
                         emit_facts(&game, *facts, file, &mut sent, send, shared, true);
-                        let more = !active.queue.is_empty();
-                        let _ = send.send(Back::Progress(ScrapeProgress {
-                            label: active.label.clone(),
-                            done: active.done,
-                            total: active.total,
-                            matched: active.matched,
-                            missed: active.missed,
-                            active: more,
-                            note: (!more).then(|| {
-                                format!(
-                                    "Finished {}: {} matched, {} missed",
-                                    active.label, active.matched, active.missed
-                                )
-                            }),
-                        }));
-                        wake(shared);
-                        if more {
-                            batch = Some(active);
+                    }
+                    ScrapeOutcome::PutOff { wait, why, facts, file } => {
+                        // What is known of it by now is shown already.
+                        emit_facts(&game, *facts, file, &mut sent, send, shared, true);
+                        if !active.put_off(wait) {
+                            let _ = send.send(Back::Progress(stopped(&active, why)));
+                            wake(shared);
+                            continue;
                         }
                     }
                     ScrapeOutcome::Stopped(reason) => {
-                        let _ = send.send(Back::Progress(ScrapeProgress {
-                            label: active.label,
-                            done: active.done,
-                            total: active.total,
-                            matched: active.matched,
-                            missed: active.missed,
-                            active: false,
-                            note: Some(reason),
-                        }));
+                        let _ = send.send(Back::Progress(stopped(&active, reason)));
                         wake(shared);
+                        continue;
                     }
+                }
+                let more = !active.queue.is_empty();
+                let _ = send.send(Back::Progress(ScrapeProgress {
+                    note: (!more).then(|| active.summary()),
+                    ..active.progress()
+                }));
+                wake(shared);
+                if more {
+                    batch = Some(active);
                 }
             }
         }
     }
+}
+
+/// A scan that ended before its end, and why.
+fn stopped(active: &ActiveBatch, why: String) -> ScrapeProgress {
+    ScrapeProgress { active: false, stopped: true, note: Some(why), ..active.progress() }
 }
 
 fn wake(shared: &Shared) {
@@ -574,6 +661,7 @@ fn load_and_fetch_picture(
     store: &Store,
     net: &mut Net,
     folder: &Path,
+    art: ArcadeArt,
     fetch_picture: bool,
 ) -> (record::Facts, PictureFiles) {
     let first = game.first();
@@ -587,7 +675,7 @@ fn load_and_fetch_picture(
             records.push(rec);
         }
     }
-    let facts = record::join(&records);
+    let facts = join(game, &records, art);
     let resolve = |pic: Option<&Picture>, net: &mut Net| match pic {
         Some(pic) if fetch_picture => small_copy(pic, net, store, folder)
             .ok()
@@ -614,12 +702,81 @@ fn local_records(game: &Game, store: &Store, system: &str, id: &str) -> Vec<Reco
             records.push(lists_record(&title));
         }
     }
+    if arcade::is_arcade(game) && arcade::no_pictures(id) {
+        records.push(Record {
+            provider: "lists".into(),
+            pictures_allowed: Some(false),
+            ..Record::default()
+        });
+    }
     records.extend(store.player(system, id));
     records
 }
 
+/// What is shown of a game, from its records.
+fn join(game: &Game, records: &[Record], art: ArcadeArt) -> record::Facts {
+    if arcade::is_arcade(game) { record::join_arcade(records, art) } else { record::join(records) }
+}
+
+/// The service that a picture is asked of, by its address; `None` is one that is never asked.
+fn service_of(url: &str) -> Option<Service> {
+    let of = |site: &str| url.strip_prefix(site).is_some_and(|rest| rest.starts_with('/'));
+    if of(regvault::API) {
+        Some(REGVAULT)
+    } else if of(hub::SITE) {
+        Some(HUB)
+    } else if of(igdb::IMAGES_BASE) {
+        Some(IGDB)
+    } else if of(arcade::SITE) {
+        Some(ARCADE)
+    } else if steamgriddb::is_cdn_url(url) {
+        Some(STEAMGRIDDB)
+    } else {
+        None
+    }
+}
+
+const ARCADE_AWAY: &str = "Arcade Italia cannot be reached now; try again later";
+
+/// How long to wait for a picture of Arcade Database's that is shown and was not fetched, as the
+/// connection was dropped; `None` when there is none.
+fn put_off(
+    facts: &record::Facts,
+    files: &PictureFiles,
+    net: &Net,
+    store: &Store,
+) -> Option<Duration> {
+    let wait = net.wait_of(ARCADE)?;
+    [
+        (&facts.picture, &files.box_art),
+        (&facts.hero, &files.hero),
+        (&facts.logo, &files.logo),
+        (&facts.grid, &files.grid),
+    ]
+    .into_iter()
+    .any(|(picture, file)| {
+        picture.as_ref().is_some_and(|p| {
+            file.is_none()
+                && service_of(&p.url) == Some(ARCADE)
+                && !matches!(store.picture(&p.url), Some(Fetched::Failed(_)))
+        })
+    })
+    .then_some(wait)
+}
+
 enum ScrapeOutcome {
-    Done { facts: Box<record::Facts>, file: PictureFiles, matched: bool },
+    Done {
+        facts: Box<record::Facts>,
+        file: PictureFiles,
+        matched: bool,
+    },
+    /// Its service dropped the connection, and may be asked again after `wait`.
+    PutOff {
+        wait: Duration,
+        why: String,
+        facts: Box<record::Facts>,
+        file: PictureFiles,
+    },
     Stopped(String),
 }
 
@@ -629,6 +786,7 @@ fn scrape_one(
     provider: ProviderChoice,
     missing_only: bool,
     sgdb_opts: steamgriddb::Options,
+    art: ArcadeArt,
     hasheous: &mut hasheous::Hasheous,
     hub: &mut hub::Hub,
     regvault: &mut regvault::RegVault,
@@ -642,14 +800,28 @@ fn scrape_one(
     let (system, id) = (first.folder(), first.identity.id.as_str());
     let today = net::today();
 
+    let is_arcade = arcade::is_arcade(game);
     // If missing_only, skip games that already have metadata, box art, and requested SGDB art.
     if missing_only {
-        let (facts, files) = load_and_fetch_picture(game, store, net, folder, false);
+        // An arcade game's record has all of its pictures, and only those that are shown are
+        // fetched: another choice of them fetches what it needs.
+        let (facts, files) = load_and_fetch_picture(game, store, net, folder, art, is_arcade);
         let need_sgdb = creds.has_steamgriddb()
             && ((sgdb_opts.heroes && files.hero.is_none())
                 || (sgdb_opts.logos && files.logo.is_none())
                 || (sgdb_opts.grids && files.grid.is_none()));
-        if facts.description.is_some() && files.box_art.is_some() && !need_sgdb {
+        // An arcade game that another provider knows is missing for the one that is chosen now.
+        let asked = !is_arcade
+            || store.matches(system, id).iter().any(|m| {
+                m.how == How::Player
+                    || (m.provider == provider.name()
+                        && (m.key.is_some() || today - m.day < ASK_AGAIN))
+            });
+        if let Some(wait) = put_off(&facts, &files, net, store) {
+            let why = ARCADE_AWAY.into();
+            return ScrapeOutcome::PutOff { wait, why, facts: Box::new(facts), file: files };
+        }
+        if asked && facts.description.is_some() && files.box_art.is_some() && !need_sgdb {
             return ScrapeOutcome::Done { facts: Box::new(facts), file: files, matched: true };
         }
     } else {
@@ -660,20 +832,25 @@ fn scrape_one(
         }
     }
 
-    if !net.can_ask(
-        match provider {
-            ProviderChoice::RegVault => REGVAULT,
-            ProviderChoice::Igdb => IGDB,
-        },
-        store,
-    ) {
-        let reason = match provider {
-            ProviderChoice::RegVault => {
-                "REG-Vault daily limit (1,000 calls/day) reached; resets 00:00 UTC".into()
-            }
-            ProviderChoice::Igdb => "IGDB rate limit reached or offline".into(),
-        };
-        return ScrapeOutcome::Stopped(reason);
+    let (service, unavailable) = match provider {
+        ProviderChoice::RegVault => (
+            REGVAULT,
+            "REG-Vault daily limit (1,000 calls/day) reached or service unavailable; resets 00:00 UTC",
+        ),
+        ProviderChoice::Igdb => (IGDB, "IGDB authentication failed, rate-limited, or unreachable"),
+        ProviderChoice::ArcadeDb => (ARCADE, ARCADE_AWAY),
+    };
+    // The arcade's service is waited for; another one ends the scan.
+    let later = |net: &mut Net| match net.wait_of(ARCADE) {
+        Some(wait) if service == ARCADE => {
+            let (facts, file) = load_and_fetch_picture(game, store, net, folder, art, false);
+            let facts = Box::new(facts);
+            ScrapeOutcome::PutOff { wait, why: unavailable.into(), facts, file }
+        }
+        _ => ScrapeOutcome::Stopped(unavailable.into()),
+    };
+    if !net.can_ask(service, store) {
+        return later(net);
     }
 
     if provider == ProviderChoice::Igdb && !creds.has_igdb() {
@@ -712,7 +889,7 @@ fn scrape_one(
         }
     }
 
-    // Step 2: Selected primary metadata provider (REG-Vault or IGDB).
+    // Step 2: the metadata provider that the player chose for this system.
     let primary_name = provider.name();
     let already_has_primary =
         existing.iter().any(|m| m.provider == primary_name && m.key.is_some()) && missing_only;
@@ -723,10 +900,18 @@ fn scrape_one(
         let res = match provider {
             ProviderChoice::RegVault => regvault.look_up(game, &records, &mut ask),
             ProviderChoice::Igdb => igdb::look_up(game, &records, creds, data, &mut ask),
+            ProviderChoice::ArcadeDb => arcade::look_up(game, &mut ask),
         };
         match res {
             Ok(Some((rec, at))) => {
                 matched = true;
+                if is_arcade {
+                    // What the other one said would be surer than it, or as sure, and win.
+                    for other in ProviderChoice::ARCADE.iter().filter(|p| **p != provider) {
+                        store.clear_match(system, id, Some(other.name()));
+                        records.retain(|r| r.provider != other.name());
+                    }
+                }
                 keep_found(store, game, primary_name, Some((rec, at)), today, &mut records);
             }
             Ok(None) => {
@@ -735,18 +920,7 @@ fn scrape_one(
             Err(Later::Off) => {
                 return ScrapeOutcome::Stopped("Online lookups are turned off".into());
             }
-            Err(Later::Waiting) => {
-                let reason = match provider {
-                    ProviderChoice::RegVault => {
-                        "REG-Vault daily limit (1,000 calls/day) reached or service unavailable"
-                            .into()
-                    }
-                    ProviderChoice::Igdb => {
-                        "IGDB authentication failed, rate-limited, or unreachable".into()
-                    }
-                };
-                return ScrapeOutcome::Stopped(reason);
-            }
+            Err(Later::Waiting) => return later(net),
         }
     }
 
@@ -768,7 +942,7 @@ fn scrape_one(
         }
     }
 
-    let facts = record::join(&records);
+    let facts = join(game, &records, art);
     let fetch_pic = |pic: Option<&Picture>, net: &mut Net| match pic {
         Some(pic) => match small_copy(pic, net, store, folder) {
             Ok(file) => file,
@@ -782,6 +956,10 @@ fn scrape_one(
         logo: fetch_pic(facts.logo.as_ref(), net),
         grid: fetch_pic(facts.grid.as_ref(), net),
     };
+    if let Some(wait) = put_off(&facts, &files, net, store) {
+        let why = ARCADE_AWAY.into();
+        return ScrapeOutcome::PutOff { wait, why, facts: Box::new(facts), file: files };
+    }
     let matched = matched || facts.description.is_some() || files.hero.is_some();
     ScrapeOutcome::Done { facts: Box::new(facts), file: files, matched }
 }
@@ -855,19 +1033,9 @@ fn small_copy(
         Some(Fetched::Failed(_)) => return Ok(None),
         _ => {}
     }
-    let service = if url.starts_with(&format!("{}/", regvault::API)) {
-        REGVAULT
-    } else if url.starts_with(&format!("{}/", hub::SITE)) {
-        HUB
-    } else if url.starts_with(&format!("{}/", igdb::IMAGES_BASE)) {
-        IGDB
-    } else if steamgriddb::is_cdn_url(url) {
-        STEAMGRIDDB
-    } else {
-        return Ok(None);
-    };
+    let Some(service) = service_of(url) else { return Ok(None) };
     let max_side = match picture.kind {
-        Kind::Hero | Kind::Fanart => pictures::SMALL_HERO,
+        Kind::Hero | Kind::Fanart | Kind::Marquee => pictures::SMALL_HERO,
         Kind::Logo => pictures::SMALL_LOGO,
         Kind::Grid => pictures::SMALL_GRID,
         _ => pictures::SMALL,
@@ -902,9 +1070,8 @@ fn browse_artwork_candidates(
     creds: &Credentials,
     net: &mut Net,
     store: &Store,
-    folder: &Path,
+    art: ArcadeArt,
 ) -> ArtBrowseOutcome {
-    let _ = folder;
     let first = game.first();
     let (system, id) = (first.folder(), first.identity.id.as_str());
     let mut records = local_records(game, store, system, id);
@@ -941,7 +1108,7 @@ fn browse_artwork_candidates(
         };
     }
 
-    let facts = record::join(&records);
+    let facts = join(game, &records, art);
     let active_url: Option<String> = match slot {
         ArtSlot::Cover => facts.grid.as_ref().or(facts.picture.as_ref()).map(|p| p.url.clone()),
         ArtSlot::Hero => facts.hero.as_ref().map(|p| p.url.clone()),
@@ -980,13 +1147,34 @@ fn browse_artwork_candidates(
 
     // 2. Collect already-known candidate URLs from cached provider records (offline-safe!).
     let matches_slot = |k: Kind| match slot {
-        ArtSlot::Cover => matches!(k, Kind::Grid | Kind::BoxFront | Kind::Run | Kind::Screenshot),
-        ArtSlot::Hero => matches!(k, Kind::Hero | Kind::Fanart | Kind::Screenshot | Kind::Run),
-        ArtSlot::Logo => matches!(k, Kind::Logo | Kind::Wheel),
+        ArtSlot::Cover => matches!(
+            k,
+            Kind::Grid
+                | Kind::BoxFront
+                | Kind::Run
+                | Kind::Screenshot
+                | Kind::Cabinet
+                | Kind::TitleScreen
+        ),
+        ArtSlot::Hero => matches!(
+            k,
+            Kind::Hero
+                | Kind::Fanart
+                | Kind::Screenshot
+                | Kind::Run
+                | Kind::Marquee
+                | Kind::TitleScreen
+        ),
+        ArtSlot::Logo => matches!(k, Kind::Logo | Kind::Wheel | Kind::Marquee),
     };
+    let is_arcade = arcade::is_arcade(game);
     let kind_label = |k: Kind| match k {
         Kind::Grid => "2:3 Grid",
+        Kind::BoxFront if is_arcade => "Flyer",
         Kind::BoxFront => "Box Art",
+        Kind::Marquee => "Marquee",
+        Kind::Cabinet => "Cabinet",
+        Kind::TitleScreen => "Title Screen",
         Kind::Hero => "Hero Banner",
         Kind::Fanart => "Fanart",
         Kind::Logo => "Title Logo",
@@ -999,6 +1187,7 @@ fn browse_artwork_candidates(
         match p {
             "steamgriddb" => "SGDB",
             "regvault" => "REG-Vault",
+            arcade::NAME => "Arcade Italia",
             "igdb" => "IGDB",
             "hub" => "Hub",
             "player" => "Local",
@@ -1103,17 +1292,7 @@ fn load_art_thumb(
     {
         return pictures::load(&folder.join(&file));
     }
-    let service = if thumb_url.starts_with(&format!("{}/", regvault::API)) {
-        REGVAULT
-    } else if thumb_url.starts_with(&format!("{}/", hub::SITE)) {
-        HUB
-    } else if thumb_url.starts_with(&format!("{}/", igdb::IMAGES_BASE)) {
-        IGDB
-    } else if steamgriddb::is_cdn_url(thumb_url) {
-        STEAMGRIDDB
-    } else {
-        return None;
-    };
+    let service = service_of(thumb_url)?;
     let bytes = match net.get(service, store, thumb_url, None, pictures::MOST_BYTES) {
         Ok(Answer::Body(bytes, _)) => bytes,
         _ => return None,
@@ -1147,6 +1326,38 @@ mod tests {
     }
 
     #[test]
+    fn a_dropped_connection_does_not_end_a_scan() {
+        let game = |id: &str| Game { versions: vec![version(id, "a")] };
+        let mut scan = ActiveBatch {
+            label: "Arcade".into(),
+            provider: ProviderChoice::ArcadeDb,
+            missing_only: true,
+            queue: ["one", "two"].map(game).into(),
+            total: 2,
+            done: 0,
+            matched: 0,
+            missed: 0,
+            unreached: 0,
+            asked: ProviderChoice::ArcadeDb,
+            tries: 0,
+            not_before: None,
+        };
+        // It waits and tries the same game again, and then goes on with the next one.
+        for _ in 1..TRIES {
+            assert!(scan.put_off(Duration::from_secs(3)));
+            assert_eq!((scan.queue.len(), scan.done), (2, 0));
+            assert!(scan.progress().waiting && scan.progress().active && scan.wait().is_some());
+        }
+        assert!(scan.put_off(Duration::from_secs(12)));
+        assert_eq!((scan.queue.len(), scan.done, scan.unreached, scan.tries), (1, 1, 1, 0));
+        assert!(scan.summary().contains("1 not reached"));
+        // A service that is away for long ends it, and the reason stays to be read.
+        assert!(!scan.put_off(Duration::from_secs(96)));
+        let end = stopped(&scan, "away".into());
+        assert!(!end.active && end.stopped && end.note.as_deref() == Some("away"));
+    }
+
+    #[test]
     fn loading_cached_never_touches_network_and_honors_player_edits() {
         let store = Store::in_memory().expect("a store");
         let folder = tempfile::tempdir().expect("a folder");
@@ -1154,7 +1365,14 @@ mod tests {
         store.set_player("nes", "one", "title", Some("My Custom Title")).expect("kept");
         store.set_player("nes", "one", "year", Some("1999")).expect("kept");
         let game = Game { versions: vec![version("one", "a")] };
-        let (facts, files) = load_and_fetch_picture(&game, &store, &mut net, folder.path(), false);
+        let (facts, files) = load_and_fetch_picture(
+            &game,
+            &store,
+            &mut net,
+            folder.path(),
+            ArcadeArt::default(),
+            false,
+        );
         assert_eq!(facts.title.map(|t| t.value).as_deref(), Some("My Custom Title"));
         assert_eq!(facts.year.map(|y| (y.value, y.how)), Some((1999, How::Player)));
         assert!(files.box_art.is_none());

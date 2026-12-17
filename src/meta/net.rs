@@ -42,8 +42,22 @@ pub const STEAMGRIDDB: Service =
 pub const HASHEOUS: Service =
     Service { name: "hasheous", per_day: 200, gap: Duration::from_secs(1) };
 
+/// Arcade Database: it asks for one connection at a time and names no limit; one request a second.
+pub const ARCADE: Service =
+    Service { name: "arcadedb", per_day: 5000, gap: Duration::from_secs(1) };
+
 /// The hub and the pictures of our own runs, on emuforge.org.
 pub const HUB: Service = Service { name: "hub", per_day: 1000, gap: Duration::from_millis(100) };
+
+const MINUTE: Duration = Duration::from_secs(60);
+
+impl Service {
+    /// The first wait after a connection that it dropped. Arcade Database drops one now and then,
+    /// and takes the next.
+    fn dropped(self) -> Duration {
+        if self == ARCADE { Duration::from_secs(3) } else { MINUTE }
+    }
+}
 
 /// The longest wait for a service that could not be reached: the network can come back.
 const UNREACHABLE: Duration = Duration::from_secs(15 * 60);
@@ -167,7 +181,7 @@ impl Net {
             Ok(response) => response,
             Err(e) => {
                 log::info!(target: "meta", "{}: {path}: {e}", service.name);
-                self.strike(service, None, UNREACHABLE);
+                self.strike(service, None, service.dropped(), UNREACHABLE);
                 return Err(Later::Waiting);
             }
         };
@@ -200,7 +214,7 @@ impl Net {
             Ok(response) => response,
             Err(e) => {
                 log::info!(target: "meta", "{}: {path}: {e}", service.name);
-                self.strike(service, None, UNREACHABLE);
+                self.strike(service, None, service.dropped(), UNREACHABLE);
                 return Err(Later::Waiting);
             }
         };
@@ -237,7 +251,7 @@ impl Net {
             Ok(response) => response,
             Err(e) => {
                 log::info!(target: "meta", "igdb: {path}: {e}");
-                self.strike(IGDB, None, UNREACHABLE);
+                self.strike(IGDB, None, MINUTE, UNREACHABLE);
                 return Err(Later::Waiting);
             }
         };
@@ -270,7 +284,7 @@ impl Net {
             Ok(response) => response,
             Err(e) => {
                 log::info!(target: "meta", "{}: {path}: {e}", service.name);
-                self.strike(service, None, UNREACHABLE);
+                self.strike(service, None, service.dropped(), UNREACHABLE);
                 return Err(Later::Waiting);
             }
         };
@@ -318,7 +332,7 @@ impl Net {
                     }
                     Err(e) => {
                         log::info!(target: "meta", "{}: {path}: {e}", service.name);
-                        self.strike(service, None, UNREACHABLE);
+                        self.strike(service, None, service.dropped(), UNREACHABLE);
                         Err(Later::Waiting)
                     }
                 }
@@ -334,18 +348,35 @@ impl Net {
                     .get("retry-after")
                     .and_then(|v| v.to_str().ok())
                     .and_then(|v| v.trim().parse::<u64>().ok());
-                self.strike(service, after.map(Duration::from_secs), Duration::from_secs(86_400));
+                self.strike(
+                    service,
+                    after.map(Duration::from_secs),
+                    MINUTE,
+                    Duration::from_secs(86_400),
+                );
                 Err(Later::Waiting)
             }
         }
     }
 
-    /// Waits before asking a service again: as long as it said, or a minute that doubles each
+    /// How long a service is not asked yet, where it is to be waited for.
+    pub fn wait_of(&self, service: Service) -> Option<Duration> {
+        let until = self.waits.get(service.name)?.until?;
+        until.checked_duration_since(Instant::now()).filter(|d| !d.is_zero())
+    }
+
+    /// Waits before asking a service again: as long as it said, or `first`, which doubles each
     /// time in a row, up to `most`.
-    fn strike(&mut self, service: Service, said: Option<Duration>, most: Duration) {
+    fn strike(
+        &mut self,
+        service: Service,
+        said: Option<Duration>,
+        first: Duration,
+        most: Duration,
+    ) {
         let wait = self.waits.entry(service.name).or_default();
         wait.strikes += 1;
-        let doubled = Duration::from_secs(60) * 2u32.saturating_pow(wait.strikes.min(11) - 1);
+        let doubled = first * 2u32.saturating_pow(wait.strikes.min(11) - 1);
         let wait_for = said.unwrap_or(doubled).min(most);
         wait.until = Some(Instant::now() + wait_for);
         log::info!(target: "meta", "{}: asked again in {} s", service.name, wait_for.as_secs());
@@ -405,6 +436,18 @@ mod tests {
             Err(Later::Waiting)
         );
         assert_eq!(store.requests("tiny", today()), 2);
+    }
+
+    #[test]
+    fn a_dropped_connection_is_a_short_wait_for_the_arcade_only() {
+        let mut net = Net::new(Arc::new(AtomicBool::new(true)));
+        let wait = |net: &mut Net, service: Service| {
+            net.strike(service, None, service.dropped(), UNREACHABLE);
+            net.wait_of(service).expect("it waits").as_secs_f32().round() as u32
+        };
+        assert_eq!([0; 5].map(|_| wait(&mut net, ARCADE)), [3, 6, 12, 24, 48]);
+        assert_eq!(wait(&mut net, REGVAULT), 60);
+        assert_eq!(net.wait_of(IGDB), None);
     }
 
     #[test]

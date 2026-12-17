@@ -288,6 +288,7 @@ pub fn match_system_folder(dir_name: &str) -> Option<&'static str> {
             "odyssey2"
         }
         "vectrex" | "gce vectrex" => "vectrex",
+        "arcade" | "cabemu" | "mame" | "fbneo" | "fba" | "final burn neo" => "arcade",
         _ => return None,
     };
     Some(id)

@@ -26,6 +26,7 @@ use crate::home::{
 use crate::icons::ui;
 use crate::library::Entry;
 use crate::meta::{Facts, Stage};
+use crate::meta_ui::ScanHit;
 use crate::mobile::FrameMetrics;
 use crate::theme::Theme;
 use forge_app::ui_inspect::UiRegionKind;
@@ -490,6 +491,7 @@ fn bus_spec(folder: &str) -> &'static str {
         "intellivision" => "CP1610 @ 0.89MHz",
         "odyssey2" => "8048 @ 1.79MHz",
         "vectrex" => "6809 @ 1.5MHz",
+        "arcade" => "JAMMA 2x28",
         _ => "FORGE-ABI CORE",
     }
 }
@@ -551,12 +553,16 @@ impl Dossier {
         let region = if tags.is_empty() { "-".to_owned() } else { tags.to_uppercase() };
         let sys = &SYSTEMS[entry.system];
         let core = crate::games::player_for(entry.system, &entry.path).name().to_owned();
-        let crc = entry
-            .identity
-            .as_ref()
-            .and_then(|i| i.file.as_ref().or(i.data.as_ref()))
-            .map(|h| h.crc32.to_uppercase())
-            .unwrap_or_else(|| "--------".to_owned());
+        let crc = if entry.is_arcade() {
+            entry.identity.as_ref().and_then(|i| i.serial.clone()).unwrap_or_default()
+        } else {
+            entry
+                .identity
+                .as_ref()
+                .and_then(|i| i.file.as_ref().or(i.data.as_ref()))
+                .map(|h| h.crc32.to_uppercase())
+                .unwrap_or_else(|| "--------".to_owned())
+        };
         let scraped = home.group_scraped(group_at);
         let favorite = home.is_group_favorite(&group);
         let sys_col = home.theme.colours.system(entry.system);
@@ -603,11 +609,17 @@ impl Dossier {
         parts.join(" \u{b7} ")
     }
 
-    fn credit(&self) -> &'static str {
-        if self.scraped {
-            "REG-VAULT // VERIFIED METADATA"
-        } else {
-            "LOCAL HASH INDEX // UNSCRAPED"
+    /// What [`Self::crc`] is: an arcade set is known by its name.
+    fn code(&self, crc: &'static str) -> &'static str {
+        if self.entry.is_arcade() { "SET" } else { crc }
+    }
+
+    /// Whom the description is from, as its source asks for.
+    fn credit(&self) -> String {
+        match self.facts.as_ref().and_then(|f| f.description.as_ref()) {
+            Some(from) if self.scraped => format!("{} // METADATA", from.credit.name),
+            _ if self.scraped => "SCRAPED METADATA".into(),
+            _ => "LOCAL HASH INDEX // UNSCRAPED".into(),
         }
     }
 
@@ -617,7 +629,7 @@ impl Dossier {
             .and_then(|f| f.description.as_ref())
             .map(|d| d.value.clone())
             .unwrap_or_else(|| {
-                "Metadata not yet scraped. Press SCRAPE to fetch box art and the dossier from REG-Vault, or RE-SEARCH to pick a match by hand."
+                "Metadata not yet scraped. Press SCRAPE to fetch box art and the dossier, or RE-SEARCH to pick a match by hand."
                     .to_owned()
             })
     }
@@ -729,7 +741,7 @@ fn pcb_card(
     let ss = 8.5 * u;
     for spec in [
         format!("BUS: {}", bus_spec(d.sys().folder)),
-        format!("CRC32: {}", d.crc),
+        format!("{}: {}", d.code("CRC32"), d.crc),
         format!("CORE: {}", d.core.to_uppercase()),
     ] {
         if y + ss > inner.y + inner.h - 26.0 * u {
@@ -935,8 +947,7 @@ fn draw_header(home: &mut Home, canvas: &mut Canvas<'_>, bar: Rect, p: &Pal, u: 
     right = menu.x - 8.0 * u;
 
     // REG-Vault quota pill is only shown while an active metadata scrape/scan is running.
-    let scraping =
-        home.meta.as_ref().and_then(crate::meta::Meta::progress).is_some_and(|g| g.active);
+    let scraping = crate::shells::regvault_scan(home);
     let space = right - brand_right;
     let seg_full = 64.0 * u;
     let seg_icon = 30.0 * u;
@@ -1252,45 +1263,39 @@ fn readable_on(bg: Rgba) -> Rgba {
     if lum > 0.54 { Rgba::hex(0x0b0d10) } else { Rgba::hex(0xffffff) }
 }
 
-/// Live REG-Vault scrape banner (only while a scrape runs); shrinks `work` from the top.
+/// The strip of a scan ([`crate::shells::scan_of`]); it takes its height from the top of `work`.
 fn draw_scrape_banner(home: &mut Home, canvas: &mut Canvas<'_>, work: &mut Rect, p: &Pal, u: f32) {
-    let Some(progress) =
-        home.meta.as_ref().and_then(crate::meta::Meta::progress).filter(|g| g.active).cloned()
-    else {
-        return;
-    };
-    let h = 30.0 * u;
+    let Some(progress) = crate::shells::scan_of(home) else { return };
+    let h = 42.0 * u;
     let r = Rect::new(work.x, work.y, work.w, h);
+    let tint = if progress.active { p.accent2 } else { p.accent };
     canvas.fill(r, p.s2);
-    canvas.fill(Rect::new(r.x, r.y + r.h - 1.0, r.w, 1.0), p.accent2);
-    let sz = 11.0 * u;
-    let label = format!("REG-VAULT // {}", progress.label.to_uppercase());
-    let count = format!("{} / {}", progress.done, progress.total);
-    let cw = home.text.width(&count, sz, Face::Mono);
-    let cancel_w = 70.0 * u;
-    let bar_w = (r.w * 0.25).min(280.0 * u);
-    let bar = Rect::new(
-        r.x + r.w - cancel_w - 24.0 * u - cw - 12.0 * u - bar_w,
-        r.y + (h - 8.0 * u) * 0.5,
-        bar_w,
-        8.0 * u,
-    );
-    let fit = home.text.fit(&label, sz, Face::Mono, (bar.x - r.x - 28.0 * u).max(40.0 * u));
-    home.text.draw(canvas, (r.x + 14.0 * u, mid(r, sz)), &fit, sz, Face::Mono, p.ink);
-    boxed(canvas, bar, p.bg, p.border_hi);
-    let frac = if progress.total == 0 { 0.0 } else { progress.done as f32 / progress.total as f32 };
-    let mut x = bar.x + 1.0;
-    while x < bar.x + 1.0 + (bar.w - 2.0) * frac {
-        canvas.fill(
-            Rect::new(x, bar.y + 1.0, (8.0 * u).min(bar.x + bar.w - 1.0 - x), bar.h - 2.0),
-            p.accent2,
-        );
+    // It fills in blocks.
+    let filled = r.w * progress.share();
+    let mut x = 0.0;
+    while x < filled {
+        let w = (8.0 * u).min(filled - x);
+        canvas.fill(Rect::new(r.x + x, r.y + r.h - 5.0 * u, w, 4.0 * u), tint);
         x += 10.0 * u;
     }
-    home.text.draw(canvas, (bar.x + bar.w + 12.0 * u, mid(r, sz)), &count, sz, Face::Mono, p.dim);
-    let cancel = Rect::new(r.x + r.w - cancel_w - 14.0 * u, r.y + 4.0 * u, cancel_w, h - 8.0 * u);
-    hdr_btn(canvas, &mut home.text, cancel, "CANCEL", false, false, p, u);
-    home.hits.push((cancel, Hit::Quota(crate::meta_ui::QuotaBarHit::CancelScrape)));
+    canvas.fill(Rect::new(r.x, r.y + r.h - 1.0, r.w, 1.0), tint);
+    let buttons: &[(&str, ScanHit)] = if progress.active {
+        &[("CANCEL", ScanHit::Close)]
+    } else {
+        &[("CLOSE", ScanHit::Close), ("TRY AGAIN", ScanHit::Again)]
+    };
+    let mut right = r.x + r.w - 8.0 * u;
+    for &(label, hit) in buttons {
+        let w = hdr_w(&home.text, label, u);
+        let place = Rect::new(right - w, r.y + 0.5 * u, w, 36.0 * u);
+        hdr_btn(canvas, &mut home.text, place, label, hit == ScanHit::Again, false, p, u);
+        home.hits.push((place, Hit::Scan(hit)));
+        right = place.x - 6.0 * u;
+    }
+    let sz = 11.0 * u;
+    let room = (right - r.x - 22.0 * u).max(20.0 * u);
+    let says = home.text.fit(&progress.says().to_uppercase(), sz, Face::Mono, room).into_owned();
+    home.text.draw(canvas, (r.x + 14.0 * u, r.y + 22.0 * u), &says, sz, Face::Mono, p.ink);
     work.y += h;
     work.h = (work.h - h).max(60.0 * u);
 }
@@ -1304,13 +1309,8 @@ fn draw_filter_strip(
     u: f32,
     touch: bool,
 ) -> f32 {
-    let h = if touch { 44.0 * u } else { 32.0 * u };
-    let r = Rect::new(area.x, area.y, area.w, h);
-    canvas.fill(r, p.s1);
-    canvas.fill(Rect::new(r.x, r.y + r.h - 1.0, r.w, 1.0), p.border);
-    home.forge_nav.filters = true;
+    let row_h = if touch { 44.0 * u } else { 32.0 * u };
     let ch = if touch { 36.0 * u } else { 22.0 * u };
-    let cy = r.y + (h - ch) * 0.5;
     let count = home.visible().len();
     let sort_label = format!("{} \u{25be}", FORGE_SORTS[home.sort_mode.min(FORGE_SORTS.len() - 1)]);
     let sort_w = home.text.width(&sort_label, 10.5 * u, Face::MonoBold) + 16.0 * u;
@@ -1319,30 +1319,33 @@ fn draw_filter_strip(
     } else {
         0.0
     };
-    let right_edge = r.x + r.w - 12.0 * u - sort_w - sort_lbl_w - 8.0 * u;
-    let mut x = r.x + 12.0 * u;
-    for (i, name) in FORGE_FILTERS.iter().enumerate() {
-        let label = if i == 0 { format!("{name} ({count})") } else { (*name).to_owned() };
-        let w = home.text.width(&label, 10.5 * u, Face::MonoBold) + 16.0 * u;
-        if x + w > right_edge {
-            break;
-        }
-        let cr = Rect::new(x, cy, w, ch);
-        let focused = home.forge_focus_of(Hit::StageFilter(i)) == Some(true);
-        chip_btn(canvas, &mut home.text, cr, &label, home.stage_filter == i, focused, p, u);
-        home.hits.push((cr, Hit::StageFilter(i)));
-        x += w + 5.0 * u;
-    }
+    let cy = area.y + (row_h - ch) * 0.5;
+    let room = area.w - sort_w - sort_lbl_w - 32.0 * u;
+    let mut labels: Vec<String> = FORGE_FILTERS.iter().map(|name| (*name).to_owned()).collect();
+    labels[0] = format!("{} ({count})", labels[0]);
     if !home.search.query.is_empty() {
         let label = format!("FILTER: \"{}\" \u{d7}", home.search.query.to_uppercase());
-        let max = right_edge - x;
-        if max > 60.0 * u {
-            let fit = home.text.fit(&label, 10.5 * u, Face::MonoBold, max - 16.0 * u);
-            let w = home.text.width(&fit, 10.5 * u, Face::MonoBold) + 16.0 * u;
-            let cr = Rect::new(x, cy, w, ch);
-            chip_btn(canvas, &mut home.text, cr, &fit, true, false, p, u);
-            home.hits.push((cr, Hit::SearchClose));
-        }
+        let most = (room - 16.0 * u).max(44.0 * u);
+        labels.push(home.text.fit(&label, 10.5 * u, Face::MonoBold, most).into_owned());
+    }
+    let widths: Vec<f32> =
+        labels.iter().map(|l| home.text.width(l, 10.5 * u, Face::MonoBold) + 16.0 * u).collect();
+    let (places, chips_h) = crate::style::flow(&widths, (area.x + 12.0 * u, cy), room, ch, 5.0 * u);
+    let h = chips_h + row_h - ch;
+    let r = Rect::new(area.x, area.y, area.w, h);
+    canvas.fill(r, p.s1);
+    canvas.fill(Rect::new(r.x, r.y + r.h - 1.0, r.w, 1.0), p.border);
+    home.forge_nav.filters = true;
+    for (i, (label, cr)) in labels.iter().zip(places).enumerate() {
+        let filter = i < FORGE_FILTERS.len();
+        let (hit, on) = if filter {
+            (Hit::StageFilter(i), home.stage_filter == i)
+        } else {
+            (Hit::SearchClose, true)
+        };
+        let focused = filter && home.forge_focus_of(Hit::StageFilter(i)) == Some(true);
+        chip_btn(canvas, &mut home.text, cr, label, on, focused, p, u);
+        home.hits.push((cr, hit));
     }
     let sr = Rect::new(r.x + r.w - 12.0 * u - sort_w, cy, sort_w, ch);
     if sort_lbl_w > 0.0 {
@@ -1831,7 +1834,7 @@ fn draw_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, p: &Pal, u: f32
             ));
             v.push((
                 Rect::new(gr.x + 2.0 + half, r0, half, cell_h),
-                "REGION / SIZE",
+                if d.entry.is_arcade() { "SET / SIZE" } else { "REGION / SIZE" },
                 d.region.clone(),
                 bytes(d.entry.size),
                 p.ink,
@@ -1842,7 +1845,7 @@ fn draw_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, p: &Pal, u: f32
                     Rect::new(gr.x + 1.0, r0 + cell_h + 1.0, gr.w - 2.0, cell_h),
                     "COMPATIBILITY TELEMETRY",
                     String::new(),
-                    format!("CRC {}", d.crc),
+                    format!("{} {}", d.code("CRC"), d.crc),
                     p.ink,
                     true,
                 ));
@@ -1957,7 +1960,8 @@ fn draw_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, p: &Pal, u: f32
         }
         let rb_w = (home.text.width("RE-SEARCH", 9.5 * u, Face::MonoBold) + 14.0 * u).max(rb_h);
         let rb = Rect::new(r.x + r.w - 10.0 * u - rb_w, cy - rb_h * 0.5, rb_w, rb_h);
-        let credit = home.text.fit(d.credit(), 9.5 * u, Face::Mono, rb.x - r.x - 20.0 * u);
+        let from = d.credit();
+        let credit = home.text.fit(&from, 9.5 * u, Face::Mono, rb.x - r.x - 20.0 * u);
         home.text.draw(
             canvas,
             (r.x + 10.0 * u, cy + 3.4 * u),
@@ -2076,8 +2080,13 @@ fn draw_hero_stage(
     vf_corners(canvas, card, p.accent, u);
 
     // Top bar: emulator wordmark (when space allows) + hardware bus, region, and CRC identity readout.
-    let ident =
-        format!("{} \u{b7} {} \u{b7} CRC {}", console_bus_code(d.sys().folder), d.region, d.crc);
+    let ident = format!(
+        "{} \u{b7} {} \u{b7} {} {}",
+        console_bus_code(d.sys().folder),
+        d.region,
+        d.code("CRC"),
+        d.crc
+    );
     let ps = if phone { 9.0 * u } else { 10.0 * u };
     let mut px = inner.x + if phone { 10.0 } else { 24.0 } * u;
     if !phone
@@ -2133,20 +2142,26 @@ fn draw_hero_stage(
         (Hit::DetailFavorite, if d.favorite { "FAVORITE".to_owned() } else { "FAV".to_owned() }),
     ];
     let play_w = if phone { 110.0 * u } else { 136.0 * u };
-    let pr = Rect::new(left.x, ay, play_w, ah);
+    let labels = labels.map(|(hit, label)| {
+        let short = phone && hit == Hit::Versions;
+        (hit, if short { format!("VER {}", d.versions) } else { label })
+    });
+    let mut widths = vec![play_w];
+    widths.extend(labels.iter().map(|(hit, label)| {
+        let star = if *hit == Hit::DetailFavorite { 16.0 * u } else { 0.0 };
+        (hdr_w(&home.text, label, u) + star).max(if phone { 52.0 * u } else { 0.0 })
+    }));
+    // In more rows where one is too short for them, which end where the one does.
+    let (_, rows_h) = crate::style::flow(&widths, (left.x, 0.0), left.w, ah, 6.0 * u);
+    let ay = ay + ah - rows_h;
+    let (places, _) = crate::style::flow(&widths, (left.x, ay), left.w, ah, 6.0 * u);
+    let pr = places[0];
     btn_play(canvas, &mut home.text, pr, home.focus == FocusZone::Details(0), p, u);
     home.hits.push((pr, Hit::DetailPlay));
-    let mut x = pr.x + pr.w + 6.0 * u;
     let mut max_slot = 0;
     for (i, (hit, label)) in labels.iter().enumerate() {
-        let label = if phone && i == 0 { format!("VER {}", d.versions) } else { label.clone() };
         let is_fav = *hit == Hit::DetailFavorite;
-        let w = (hdr_w(&home.text, &label, u) + if is_fav { 16.0 * u } else { 0.0 })
-            .max(if phone { 52.0 * u } else { 0.0 });
-        if x + w > left.x + left.w {
-            break;
-        }
-        let r = Rect::new(x, ay, w, ah);
+        let r = places[i + 1];
         let lit = is_fav && d.favorite;
         if is_fav {
             hdr_btn(
@@ -2163,7 +2178,7 @@ fn draw_hero_stage(
                 stroke(canvas, r, 1.0, p.accent);
             }
             let sz = 10.5 * u;
-            let lw = home.text.width(&label, sz, Face::MonoBold);
+            let lw = home.text.width(label, sz, Face::MonoBold);
             let isz = 11.5 * u;
             let sx = r.x + (r.w - isz - 5.0 * u - lw) * 0.5;
             home.text.draw(
@@ -2177,7 +2192,7 @@ fn draw_hero_stage(
             home.text.draw(
                 canvas,
                 (sx + isz + 5.0 * u, mid(r, sz)),
-                &label,
+                label,
                 sz,
                 Face::MonoBold,
                 if lit { p.accent } else { p.ink },
@@ -2187,7 +2202,7 @@ fn draw_hero_stage(
                 canvas,
                 &mut home.text,
                 r,
-                &label,
+                label,
                 false,
                 home.focus == FocusZone::Details(i + 1),
                 p,
@@ -2196,7 +2211,6 @@ fn draw_hero_stage(
         }
         home.hits.push((r, *hit));
         max_slot = i + 1;
-        x += w + 6.0 * u;
     }
     home.forge_nav.details_max = max_slot;
     let mut y = ay - 11.0 * u;
@@ -2333,8 +2347,13 @@ fn draw_hero_stage(
             canvas.fill(Rect::new(x, ly, 4.0 * u, 1.0), p.border);
             x += 7.0 * u;
         }
+        let sgdb_hero = d
+            .facts
+            .as_ref()
+            .and_then(|f| f.hero.as_ref())
+            .is_some_and(|p| crate::meta::steamgriddb::is_cdn_url(&p.url));
         let credit =
-            format!("{}{}", d.credit(), if hero.is_some() { " + SteamGridDB API v2" } else { "" });
+            format!("{}{}", d.credit(), if sgdb_hero { " + SteamGridDB API v2" } else { "" });
         let cf = home.text.fit(&credit, 9.5 * u, Face::Mono, tr.w - 22.0 * u);
         home.text.draw(canvas, (tr.x + 11.0 * u, ly + 15.0 * u), &cf, 9.5 * u, Face::Mono, p.dim);
     }
@@ -2386,7 +2405,7 @@ fn draw_schematic(text: &mut Text, canvas: &mut Canvas<'_>, r: Rect, d: &Dossier
         text.draw(canvas, (tx, ty), &code, 13.0 * u, Face::MonoBold, d.sys_col.alpha(200));
         for line in [
             format!("BUS: {}", bus_spec(d.sys().folder)),
-            format!("CRC32: {} / {}", d.crc, d.region),
+            format!("{}: {} / {}", d.code("CRC32"), d.crc, d.region),
             format!("CORE: {}", d.core.to_uppercase()),
         ] {
             ty += 22.0 * u;
@@ -2525,7 +2544,7 @@ fn draw_hero_shelf(
 
 fn draw_wall(home: &mut Home, canvas: &mut Canvas<'_>, work: Rect, p: &Pal, u: f32, phone: bool) {
     let fh = draw_filter_strip(home, canvas, work, p, u, phone);
-    let dock_h = if phone { 0.0 } else { 48.0 * u };
+    let dock_h = 48.0 * u;
     let area = Rect::new(work.x, work.y + fh, work.w, work.h - fh - dock_h);
     let shown = home.visible();
     if shown.is_empty() {
@@ -2658,9 +2677,14 @@ fn draw_wall(home: &mut Home, canvas: &mut Canvas<'_>, work: Rect, p: &Pal, u: f
         }
     }
     canvas.pop_clip();
-    if !phone {
-        draw_dock(home, canvas, Rect::new(work.x, work.y + work.h - dock_h, work.w, dock_h), p, u);
-    }
+    draw_dock(
+        home,
+        canvas,
+        Rect::new(work.x, work.y + work.h - dock_h, work.w, dock_h),
+        p,
+        u,
+        phone,
+    );
 }
 
 const TABLE_COLS: [(&str, f32, u8); 11] = [
@@ -2934,11 +2958,18 @@ fn draw_table(home: &mut Home, canvas: &mut Canvas<'_>, work: Rect, p: &Pal, u: 
         }
     }
     canvas.pop_clip();
-    draw_dock(home, canvas, Rect::new(work.x, work.y + work.h - dock_h, work.w, dock_h), p, u);
+    draw_dock(
+        home,
+        canvas,
+        Rect::new(work.x, work.y + work.h - dock_h, work.w, dock_h),
+        p,
+        u,
+        false,
+    );
 }
 
 /// Compact bottom inspector dock for the Wall and Table views.
-fn draw_dock(home: &mut Home, canvas: &mut Canvas<'_>, r: Rect, p: &Pal, u: f32) {
+fn draw_dock(home: &mut Home, canvas: &mut Canvas<'_>, r: Rect, p: &Pal, u: f32, phone: bool) {
     canvas.fill(r, p.s1);
     canvas.fill(Rect::new(r.x, r.y, r.w, 2.0 * u), p.border_hi);
     canvas.push_region(UiRegionKind::Details, "compact_dock", "Compact Inspector Dock", r);
@@ -2960,17 +2991,27 @@ fn draw_dock(home: &mut Home, canvas: &mut Canvas<'_>, r: Rect, p: &Pal, u: f32)
     }
     home.forge_nav.details_below = true;
     let cy = r.y + r.h * 0.5 + 1.0 * u;
-    let bh = 30.0 * u;
-    // Actions from the right.
+    // Actions from the right, with a shorter label and no title beside them in a narrow dock.
+    let narrow = r.w < 520.0 * u;
+    let bh = if phone { 38.0 } else { 30.0 } * u;
     let labels = [
         (Hit::DetailPlay, "\u{25b6} PLAY".to_owned()),
-        (Hit::Versions, format!("VERSIONS ({})", d.versions)),
+        (
+            Hit::Versions,
+            if narrow {
+                format!("VER {}", d.versions)
+            } else {
+                format!("VERSIONS ({})", d.versions)
+            },
+        ),
         (Hit::DetailScrape, "SCRAPE".to_owned()),
         (Hit::DetailEdit, "EDIT".to_owned()),
+        (Hit::DetailFavorite, if d.favorite { "UNFAV" } else { "FAV" }.to_owned()),
     ];
-    let widths: Vec<f32> = labels.iter().map(|(_, l)| hdr_w(&home.text, l, u)).collect();
-    let total: f32 = widths.iter().sum::<f32>() + 6.0 * u * 3.0;
-    let mut x = r.x + r.w - 14.0 * u - total;
+    let least = if phone { 40.0 * u } else { 0.0 };
+    let widths: Vec<f32> = labels.iter().map(|(_, l)| hdr_w(&home.text, l, u).max(least)).collect();
+    let total: f32 = widths.iter().sum::<f32>() + 6.0 * u * 4.0;
+    let mut x = (r.x + r.w - 14.0 * u - total).max(r.x + 8.0 * u);
     let actions_x = x;
     for (i, ((hit, label), w)) in labels.iter().zip(&widths).enumerate() {
         let br = Rect::new(x, cy - bh * 0.5, *w, bh);
@@ -2987,7 +3028,10 @@ fn draw_dock(home: &mut Home, canvas: &mut Canvas<'_>, r: Rect, p: &Pal, u: f32)
         home.hits.push((br, *hit));
         x += w + 6.0 * u;
     }
-    home.forge_nav.details_max = 3;
+    home.forge_nav.details_max = 4;
+    if narrow {
+        return;
+    }
     // Info on the left.
     let mut ix = r.x + 14.0 * u;
     let limit = actions_x - 14.0 * u;
