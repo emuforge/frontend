@@ -826,7 +826,7 @@ fn draw_profile_editor(
         text.draw(canvas, (tx, y + tab_h * 0.68), prompt::LB, 15.0 * u, Face::Prompts, c.dim);
         tx += l1_w + 6.0 * u;
     }
-    for t in ProfileEditorTab::ALL {
+    for t in ProfileEditorTab::here() {
         let lbl = t.label();
         let tw = text.width(lbl, 12.0 * u, Face::Bold) + if mobile { 14.0 * u } else { 18.0 * u };
         if tx + tw > area.x + area.w - if mobile { 0.0 } else { 24.0 * u } {
@@ -881,12 +881,6 @@ fn draw_profile_editor(
 
     // Settings category tab (Video, Audio, System, Enhancements, Input)
     let cat = tab.setting_category()?;
-    #[cfg(target_family = "wasm")]
-    {
-        let _ = (emulator, cat);
-        return None;
-    }
-    #[cfg(not(target_family = "wasm"))]
     {
     let found = crate::cores::loaded(emulator)?;
     let Ok(core) = found.core() else { return None };

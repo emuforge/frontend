@@ -409,7 +409,7 @@ pub struct UpdateSnapshot {
 #[cfg(not(target_family = "wasm"))]
 static REGISTRY: OnceLock<RwLock<HashMap<String, &'static Found>>> = OnceLock::new();
 #[cfg(target_family = "wasm")]
-static WASM_CORES: OnceLock<RwLock<std::collections::HashSet<String>>> = OnceLock::new();
+static WASM_CORES: RwLock<Vec<&'static Found>> = RwLock::new(Vec::new());
 static CORE_STATUS: OnceLock<RwLock<HashMap<String, String>>> = OnceLock::new();
 static CORE_DOWNLOADING: OnceLock<RwLock<std::collections::HashSet<String>>> = OnceLock::new();
 
@@ -419,33 +419,74 @@ fn registry() -> &'static RwLock<HashMap<String, &'static Found>> {
 }
 
 #[cfg(target_family = "wasm")]
-fn wasm_cores() -> &'static RwLock<std::collections::HashSet<String>> {
-    WASM_CORES.get_or_init(|| RwLock::new(std::collections::HashSet::new()))
+/// **A core that the server has for browsers**: what it says of itself, and which release it is.
+pub struct Found {
+    /// The emulator's id.
+    pub name: String,
+    /// Its version.
+    pub version: String,
+    /// Its release's tag, or nothing for a build of the admin's own.
+    pub tag: String,
+    /// The channel that it is of, or nothing for such a build.
+    pub channel: Option<Channel>,
+    /// The channel that is wanted, which may be still to come.
+    pub wanted: Channel,
+    /// The releases that there are.
+    pub stable: Option<String>,
+    /// See `stable`.
+    pub nightly: Option<String>,
+    emulator: Option<&'static forge_app::standalone::Emulator>,
+    /// What was told of it.
+    told: serde_json::Value,
 }
 
-/// Replaces the set of emulator IDs that have a playable `.wasm` core available from the server.
 #[cfg(target_family = "wasm")]
-pub fn set_wasm_available(ids: impl IntoIterator<Item = String>) {
-    let mut guard = wasm_cores().write().unwrap_or_else(PoisonError::into_inner);
-    guard.clear();
-    guard.extend(ids);
+impl Found {
+    /// What the core is, as its settings and controls need it. It does not run here.
+    ///
+    /// # Errors
+    /// It did not say what it is.
+    pub fn core(&self) -> Result<forge_app::standalone::Core, String> {
+        let emulator = self.emulator.ok_or("this core does not say what it is")?;
+        Ok(forge_app::standalone::Core { emulator, opens: forge_app::standalone::Opens::Files })
+    }
 }
 
-/// Returns whether a `.wasm` core is currently available for `emulator_id`.
+/// Takes what the server says of its cores (`GET /api/cores`). One that is still coming is only an id.
+#[cfg(target_family = "wasm")]
+pub fn set_server_cores(cores: &[serde_json::Value]) {
+    let text = |core: &serde_json::Value, name: &str| core[name].as_str().map(str::to_owned);
+    let mut known = WASM_CORES.write().unwrap_or_else(PoisonError::into_inner);
+    let all = cores.iter().filter_map(|core| {
+        // The list comes often, and what is made of it is kept for good: only another one is new.
+        if let Some(same) = known.iter().find(|old| old.told == *core) {
+            return Some(*same);
+        }
+        let name = text(core, "id")?;
+        let hello = &core["hello"];
+        let found = Found {
+            version: text(&hello["emulator"], "version").unwrap_or_default(),
+            tag: text(core, "tag").unwrap_or_default(),
+            channel: text(core, "channel").and_then(|c| Channel::parse(&c)),
+            wanted: text(core, "wanted").and_then(|c| Channel::parse(&c)).unwrap_or_default(),
+            stable: text(core, "stable"),
+            nightly: text(core, "nightly"),
+            emulator: forge_app::mirror::emulator(hello).ok(),
+            told: core.clone(),
+            name,
+        };
+        Some(&*Box::leak(Box::new(found)))
+    });
+    let all: Vec<&'static Found> = all.collect();
+    *known = all;
+}
+
+/// The server's core for browsers of this emulator, if there is one.
 #[cfg(target_family = "wasm")]
 #[must_use]
-pub fn wasm_available(emulator_id: &str) -> bool {
-    wasm_cores().read().unwrap_or_else(PoisonError::into_inner).contains(emulator_id)
-}
-
-/// Lists all emulator IDs that currently have a `.wasm` core available from `emuserver`.
-#[cfg(target_family = "wasm")]
-#[must_use]
-pub fn wasm_available_ids() -> Vec<String> {
-    let mut ids: Vec<String> =
-        wasm_cores().read().unwrap_or_else(PoisonError::into_inner).iter().cloned().collect();
-    ids.sort();
-    ids
+pub fn loaded(emulator_id: &str) -> Option<&'static Found> {
+    let known = WASM_CORES.read().unwrap_or_else(PoisonError::into_inner);
+    known.iter().find(|core| core.name == emulator_id).copied()
 }
 
 /// Stub `CoreUpdater` on WebAssembly (core availability comes from `emuserver`).
@@ -472,25 +513,30 @@ impl CoreUpdater {
     /// Returns a snapshot reflecting the `.wasm` cores served by `emuserver`.
     #[must_use]
     pub fn snapshot(&self) -> UpdateSnapshot {
-        let mut cores = HashMap::new();
-        for id in wasm_available_ids() {
-            cores.insert(
-                id.clone(),
-                CoreState {
-                    installed: Some(InstalledMeta {
-                        emulator: id.clone(),
-                        channel: Channel::Stable,
-                        tag: "wasm".into(),
-                        date: String::new(),
-                        sha256: None,
-                        library: format!("{id}.wasm"),
-                    }),
-                    latest_stable: Some("wasm".into()),
-                    up_to_date: true,
-                    ..CoreState::default()
-                },
-            );
-        }
+        let known = WASM_CORES.read().unwrap_or_else(PoisonError::into_inner);
+        let cores = known.iter().map(|core| {
+            let state = CoreState {
+                installed: Some(InstalledMeta {
+                    emulator: core.name.clone(),
+                    channel: core.channel.unwrap_or_default(),
+                    tag: if core.tag.is_empty() { "own build".into() } else { core.tag.clone() },
+                    date: String::new(),
+                    sha256: None,
+                    library: format!("{}.wasm", core.name),
+                }),
+                latest_stable: core.stable.clone(),
+                latest_nightly: core.nightly.clone(),
+                up_to_date: true,
+                // The other channel's comes.
+                updating: match core.wanted {
+                    Channel::Stable => core.stable.is_some(),
+                    Channel::Nightly => core.nightly.is_some(),
+                } && core.channel.is_some_and(|is| is != core.wanted),
+                ..CoreState::default()
+            };
+            (core.name.clone(), state)
+        });
+        let cores = cores.collect();
         UpdateSnapshot { phase: UpdatePhase::Idle, cores }
     }
 
@@ -537,6 +583,34 @@ pub fn loaded(emulator_id: &str) -> Option<&'static Found> {
     registry().read().unwrap_or_else(PoisonError::into_inner).get(emulator_id).copied()
 }
 
+/// The channel that an emulator's core is taken from: the player's choice, or the server's in a page.
+#[must_use]
+pub fn channel(settings: &crate::settings::Settings, emulator_id: &str) -> Channel {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        settings.channel_for(emulator_id)
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = settings;
+        loaded(emulator_id).map(|core| core.wanted).unwrap_or_default()
+    }
+}
+
+/// Whether another channel can be chosen for it: in a page only where
+/// there are both, and it is no build of the admin's own.
+#[must_use]
+pub fn has_channels(emulator_id: &str) -> bool {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        loaded(emulator_id).is_some()
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        loaded(emulator_id).is_some_and(|core| core.stable.is_some() && core.nightly.is_some())
+    }
+}
+
 /// Count of currently loaded `forge-c` cores (O(1), zero allocation).
 #[must_use]
 pub fn loaded_count() -> usize {
@@ -546,7 +620,7 @@ pub fn loaded_count() -> usize {
     }
     #[cfg(target_family = "wasm")]
     {
-        wasm_cores().read().unwrap_or_else(PoisonError::into_inner).len()
+        WASM_CORES.read().unwrap_or_else(PoisonError::into_inner).len()
     }
 }
 

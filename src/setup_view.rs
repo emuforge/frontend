@@ -5226,6 +5226,7 @@ impl SetupView {
         }
         y += banner_h + 12.0 * u;
 
+        let can_switch = setup.chooses_cores();
         for (i, sys) in SYSTEMS.iter().enumerate() {
             let r = Rect::new(area.x, y, area.w, row_h);
             let vis_top = r.y.max(area.y);
@@ -5233,10 +5234,7 @@ impl SetupView {
             if vis_bot > vis_top {
                 canvas.rounded(r, 12.0 * u, c.panel);
                 let emu_id = sys.emulator_id().unwrap_or("");
-                #[cfg(not(target_family = "wasm"))]
                 let is_installed = crate::cores::loaded(emu_id).is_some();
-                #[cfg(target_family = "wasm")]
-                let is_installed = crate::cores::wasm_available(emu_id);
                 let dot_col = if is_installed { ok_col } else { c.high };
                 canvas.circle((r.x + 18.0 * u, r.y + r.h * 0.5), 5.0 * u, dot_col);
                 let title = text.fit(sys.name, 14.5 * u, Face::Bold, r.w - 130.0 * u);
@@ -5248,16 +5246,10 @@ impl SetupView {
                     Face::Bold,
                     c.text,
                 );
-                #[cfg(not(target_family = "wasm"))]
                 let sub = match crate::cores::loaded(emu_id) {
                     Some(found) => format!("{}  v{}", found.name, found.version),
+                    None if cfg!(target_family = "wasm") => format!("{emu_id} (plays in the app)"),
                     None => format!("{emu_id} (not bundled)"),
-                };
-                #[cfg(target_family = "wasm")]
-                let sub = if is_installed {
-                    format!("{emu_id}  (wasm ready)")
-                } else {
-                    format!("{emu_id} (stream only)")
                 };
                 let sfit = text.fit(&sub, 12.0 * u, Face::Regular, r.w - 130.0 * u);
                 text.draw(
@@ -5268,8 +5260,8 @@ impl SetupView {
                     Face::Regular,
                     c.dim,
                 );
-                if is_installed && !setup.facts.android {
-                    let ch = settings.channel_for(emu_id);
+                if can_switch && crate::cores::has_channels(emu_id) {
+                    let ch = crate::cores::channel(settings, emu_id);
                     let bw = 84.0 * u;
                     let bh = 38.0 * u;
                     let br = Rect::new(r.x + r.w - bw - 10.0 * u, r.y + (r.h - bh) * 0.5, bw, bh);
@@ -6179,7 +6171,7 @@ impl SetupView {
             // In a browser the cores are the server's.
             _ if cfg!(target_family = "wasm") => (
                 ui::CHECK_CIRCLE,
-                format!("{} cores play here. They come with the server.", crate::cores::loaded_count()),
+                format!("{} cores play here. The server keeps them up to date.", crate::cores::loaded_count()),
                 ok_col,
             ),
             crate::cores::UpdatePhase::Checking => {
@@ -6222,7 +6214,7 @@ impl SetupView {
         );
         text.draw(canvas, (banner.x + 36.0 * u, bby), &fit, 13.5 * u, Face::Bold, status_col);
 
-        if !setup.facts.android && !cfg!(target_family = "wasm") {
+        if setup.chooses_cores() {
             let chk_r = Rect::new(
                 banner.x + banner.w - btn_w - 6.0 * u,
                 banner.y + 6.0 * u,
@@ -6305,19 +6297,15 @@ impl SetupView {
             text.draw(canvas, (row.x + 28.0 * u, by), &name_fit, 14.0 * u, Face::Bold, c.text);
 
             let emu_id = sys.emulator_id();
-            #[cfg(not(target_family = "wasm"))]
             let loaded = emu_id.and_then(crate::cores::loaded);
-            #[cfg(target_family = "wasm")]
-            let loaded: Option<()> = emu_id.filter(|id| crate::cores::wasm_available(id)).map(|_| ());
             let core_state = emu_id.and_then(|id| setup.facts.core_snapshot.cores.get(id));
             let mut rx = row.x + row.w - 10.0 * u;
 
             // Post-download Stable / Nightly channel toggle button (desktop only, once installed)
-            if let (Some(id), Some(_found)) = (emu_id, loaded)
-                && !setup.facts.android
-                && !cfg!(target_family = "wasm")
+            if let Some(id) = emu_id.filter(|id| crate::cores::has_channels(id))
+                && setup.chooses_cores()
             {
-                let ch = settings.channel_for(id);
+                let ch = crate::cores::channel(settings, id);
                 let ch_lbl = format!("{}  <>", ch.label());
                 let cw = 96.0 * u;
                 let cr = Rect::new(rx - cw, row.y + 5.0 * u, cw, row.h - 10.0 * u);
@@ -6344,8 +6332,9 @@ impl SetupView {
                 rx = cr.x - 10.0 * u;
             }
 
-            let (badge_icon, badge_txt, badge_col) = if let Some(found) = loaded {
-                #[cfg(not(target_family = "wasm"))]
+            // A page knows when the server gets another one in its place.
+            let replaced = cfg!(target_family = "wasm") && core_state.is_some_and(|s| s.updating);
+            let (badge_icon, badge_txt, badge_col) = if let Some(found) = loaded.filter(|_| !replaced) {
                 let (tag, name) = (
                     core_state
                         .and_then(|s| s.installed.as_ref())
@@ -6353,11 +6342,6 @@ impl SetupView {
                         .unwrap_or_else(|| found.version.clone()),
                     found.name.clone(),
                 );
-                #[cfg(target_family = "wasm")]
-                let (tag, name) = {
-                    let _ = found;
-                    ("plays here".to_owned(), emu_id.unwrap_or("core").to_owned())
-                };
                 (Some(ui::CHECK_CIRCLE), format!("{name} {tag}"), ok_col)
             } else if core_state.is_some_and(|s| s.updating) {
                 (Some(ui::CLOUD_DOWN), "Downloading...".into(), c.accent)

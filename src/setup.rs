@@ -207,6 +207,11 @@ impl ProfileEditorTab {
         Self::Touch,
     ];
 
+    /// Those that there are here: a page has no controls on the screen.
+    pub fn here() -> impl Iterator<Item = Self> {
+        Self::ALL.into_iter().filter(|tab| *tab != Self::Touch || !cfg!(target_family = "wasm"))
+    }
+
     /// Display label.
     #[must_use]
     pub const fn label(self) -> &'static str {
@@ -1402,6 +1407,13 @@ impl Setup {
         self.said = None;
     }
 
+    /// Whether the player decides which releases of the cores there are: not on Android, whose app
+    /// has them in it, and on a server only its admin.
+    pub fn chooses_cores(&self) -> bool {
+        let servers = cfg!(target_family = "wasm");
+        !self.facts.android && (!servers || self.facts.server_info.is_admin)
+    }
+
     /// Opens the 7-tab Profile / Game Editor (`Video`..`Touch`) for `target`.
     pub fn open_profile_editor(
         &mut self,
@@ -1415,7 +1427,6 @@ impl Setup {
         let resolved = self.core_settings.store.resolve_for_target(&target);
         let core_dir = core_settings::core_data_dir(&self.facts.data, self.facts.android, emulator);
         let ctrl_text = core_settings::resolve_launch_controls(&resolved, Some(&core_dir));
-        #[cfg(not(target_family = "wasm"))]
         if let Some(found) = crate::cores::loaded(emulator)
             && let Ok(core) = found.core()
         {
@@ -1488,12 +1499,6 @@ impl Setup {
         else {
             return;
         };
-        #[cfg(target_family = "wasm")]
-        {
-            let _ = (&emulator, &target, &setting_name, up);
-            return;
-        }
-        #[cfg(not(target_family = "wasm"))]
         {
         let Some(found) = crate::cores::loaded(&emulator) else { return };
         let Ok(core) = found.core() else { return };
@@ -2230,7 +2235,6 @@ impl Setup {
             }
             CoreSettingsHit::EditorTab(tab) => self.set_profile_editor_tab(tab),
             CoreSettingsHit::StepSetting(idx, up) => {
-                #[cfg(not(target_family = "wasm"))]
                 if let CoreSettingsPage::Edit { emulator, tab, .. } =
                     self.core_settings.page.clone()
                     && let Some(cat) = tab.setting_category()
@@ -2253,11 +2257,8 @@ impl Setup {
                         self.step_profile_setting(name, up);
                     }
                 }
-                #[cfg(target_family = "wasm")]
-                let _ = (idx, up);
             }
             CoreSettingsHit::ResetSetting(idx) => {
-                #[cfg(not(target_family = "wasm"))]
                 if let CoreSettingsPage::Edit { emulator, tab, .. } =
                     self.core_settings.page.clone()
                     && let Some(cat) = tab.setting_category()
@@ -3767,12 +3768,6 @@ impl Setup {
                     return Effect::None;
                 }
                 let Some(cat) = tab.setting_category() else { return Effect::None };
-                #[cfg(target_family = "wasm")]
-                {
-                    let _ = (&emulator, cat, button);
-                    return Effect::None;
-                }
-                #[cfg(not(target_family = "wasm"))]
                 {
                 let Some(found) = crate::cores::loaded(&emulator) else { return Effect::None };
                 let Ok(core) = found.core() else { return Effect::None };
@@ -3840,15 +3835,12 @@ impl Setup {
                     return Effect::CheckCoreUpdates;
                 }
                 let sys_idx = order[self.cores_selected - 1];
-                #[cfg(not(target_family = "wasm"))]
-                if !self.facts.android
+                if self.chooses_cores()
                     && let Some(id) = SYSTEMS[sys_idx].emulator_id()
-                    && crate::cores::loaded(id).is_some()
+                    && crate::cores::has_channels(id)
                 {
                     return Effect::SwitchCoreChannel(id.to_owned());
                 }
-                #[cfg(target_family = "wasm")]
-                let _ = sys_idx;
                 Effect::None
             }
             _ => Effect::None,

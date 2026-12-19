@@ -816,6 +816,9 @@ pub fn settings_for_emulator(
         category,
         description,
     });
+    // A page cannot start with its whole screen taken: a browser wants a press for that.
+    let page = cfg!(target_family = "wasm");
+    out.retain(|setting| is_here(&setting.name) && !(page && setting.name == "fullscreen"));
     out
 }
 
@@ -902,7 +905,6 @@ pub fn available_cores() -> Vec<(String, String, usize, &'static Emulator)> {
         if seen.contains(&entry.emulator_id) {
             continue;
         }
-        #[cfg(not(target_family = "wasm"))]
         {
         let Some(found) = crate::cores::loaded(entry.emulator_id) else { continue };
         let Ok(core) = found.core() else { continue };
@@ -982,6 +984,12 @@ pub fn present_categories(
         .collect()
 }
 
+/// Whether a setting does something here: a page has
+/// its browser's own timing, no counter, and does not make gamepads rumble.
+fn is_here(setting_id: &str) -> bool {
+    !(cfg!(target_family = "wasm") && matches!(setting_id, "vsync" | "show_fps" | "rumble"))
+}
+
 /// Settings belonging to `category` for `emulator`.
 #[must_use]
 pub fn in_category<'a>(
@@ -989,7 +997,10 @@ pub fn in_category<'a>(
     settings: &'a [forge_app::session::SettingNow],
     category: SettingCategory,
 ) -> Vec<&'a forge_app::session::SettingNow> {
-    settings.iter().filter(|s| classify(emulator, s.id, s.on_controls).0 == category).collect()
+    let of_it = |s: &&forge_app::session::SettingNow| {
+        is_here(s.id) && classify(emulator, s.id, s.on_controls).0 == category
+    };
+    settings.iter().filter(of_it).collect()
 }
 
 /// Short player-facing description for a setting name, or `""`.

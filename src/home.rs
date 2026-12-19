@@ -888,6 +888,11 @@ impl Home {
         }
     }
 
+    /// Whether something is open over the library, or it is searched.
+    pub fn goes_back(&self) -> bool {
+        self.has_modal() || self.search.open || !self.search.query.is_empty()
+    }
+
     fn has_modal(&self) -> bool {
         self.info_overlay.is_some()
             || self.versions.is_some()

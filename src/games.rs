@@ -63,10 +63,7 @@ impl Player {
     /// Whether this core is currently loaded and ready to play on this machine.
     pub fn is_installed(&self) -> bool {
         match self {
-            #[cfg(not(target_family = "wasm"))]
             Self::Dynamic(entry) => crate::cores::loaded(entry.emulator_id).is_some(),
-            #[cfg(target_family = "wasm")]
-            Self::Dynamic(entry) => crate::cores::wasm_available(entry.emulator_id),
             #[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
             Self::Libretro(_) => true,
         }
@@ -87,17 +84,11 @@ impl Player {
     /// A dynamic core is not installed yet or cannot be loaded, in words for the player.
     pub fn core(&self) -> Result<Core, String> {
         match self {
-            #[cfg(not(target_family = "wasm"))]
             Self::Dynamic(entry) => {
                 let found = crate::cores::loaded(entry.emulator_id)
                     .ok_or_else(|| crate::cores::unavailable_reason(entry.emulator_id))?;
                 found.core()
             }
-            #[cfg(target_family = "wasm")]
-            Self::Dynamic(entry) => Err(format!(
-                "{} runs in the browser worker on WebAssembly",
-                entry.emulator_id
-            )),
             #[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
             Self::Libretro(loadable) => loadable.found.core(),
         }

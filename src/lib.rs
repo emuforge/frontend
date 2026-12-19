@@ -179,8 +179,11 @@ pub fn versions() -> Vec<String> {
         }
     }
     #[cfg(target_family = "wasm")]
-    for id in cores::wasm_available_ids() {
-        all.push(format!("{id} (wasm)"));
+    for core in SYSTEMS.iter().filter_map(|s| s.emulator_id()).filter_map(cores::loaded) {
+        let line = format!("{} {}", core.name, core.version);
+        if !all.contains(&line) {
+            all.push(line);
+        }
     }
     all
 }

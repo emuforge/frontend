@@ -5336,6 +5336,19 @@ impl InGame {
     }
 }
 
+impl InGame {
+    /// Goes back one step that a person sees: to the list of pages alone is none.
+    pub fn go_back(&mut self, game: &mut dyn Control) -> MenuFlow {
+        let before = (self.page, self.sidebar_focus);
+        let flow = self.press(Button::East, game);
+        let only_focus = self.page == before.0 && !before.1 && self.sidebar_focus;
+        if flow == MenuFlow::Stay && only_focus {
+            return self.press(Button::East, game);
+        }
+        flow
+    }
+}
+
 impl GameMenu for InGame {
     fn open(&mut self, game: &mut dyn Control) {
         self.page = Page::Main;

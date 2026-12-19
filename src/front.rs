@@ -280,6 +280,37 @@ impl Front {
         self.home.mark_changed();
     }
 
+    /// The server has other cores now.
+    #[cfg(target_family = "wasm")]
+    pub fn cores_changed(&mut self) {
+        if let Some(setup) = &mut self.setup {
+            let cores = self.updater.snapshot();
+            let waits = |all: &crate::cores::UpdateSnapshot| all.cores.values().any(|c| c.updating);
+            if waits(&setup.facts.core_snapshot) && !waits(&cores) {
+                setup.said = Some("The server has the core now.".into());
+            }
+            setup.facts.core_snapshot = cores;
+            self.view.clear_core_summaries();
+        }
+        self.mark_changed();
+    }
+
+    /// Goes back one step that a person sees: to the settings' list of pages alone is none.
+    pub fn back(&mut self) -> Flow {
+        let in_page = |front: &Self| front.setup.as_ref().is_some_and(|s| !s.sidebar_focus);
+        let was_in_page = in_page(self);
+        let flow = self.press(Button::East);
+        if was_in_page && self.setup.is_some() && !in_page(self) {
+            return self.press(Button::East);
+        }
+        flow
+    }
+
+    /// Whether there is something to go back from: the settings, or what is open over the library.
+    pub fn goes_back(&self) -> bool {
+        self.setup.is_some() || self.home.goes_back()
+    }
+
     /// What the QR code that is shown says, and whether it is the link for a browser.
     fn qr_text(&self) -> Option<(String, bool)> {
         let info = &self.server_info;
@@ -546,7 +577,16 @@ impl Front {
                 self.home.ports = self.settings.port_tunings();
             }
             Effect::SwitchCoreChannel(emu_id) => {
-                let next = self.settings.channel_for(&emu_id).toggle();
+                let next = crate::cores::channel(&self.settings, &emu_id).toggle();
+                if cfg!(target_family = "wasm") {
+                    let action = "server_core_channel";
+                    let ask = serde_json::json!({ "action": action, "id": emu_id, "channel": next.as_str() });
+                    self.pending_actions.push(ask.to_string());
+                    if let Some(setup) = &mut self.setup {
+                        setup.said = Some(format!("The server gets {emu_id} ({})...", next.label()));
+                    }
+                    return;
+                }
                 self.settings.core_channels.insert(emu_id.clone(), next);
                 self.updater.switch_channel_async(emu_id.clone(), next);
                 self.note_restart_required(format!("{emu_id} channel ({})", next.label()));
@@ -591,6 +631,9 @@ impl Front {
                 return;
             }
             Effect::CheckCoreUpdates => {
+                if cfg!(target_family = "wasm") {
+                    self.pending_actions.push(r#"{"action":"server_check_cores"}"#.into());
+                }
                 self.trigger_core_sync();
                 if let Some(setup) = &mut self.setup {
                     setup.said = Some("Checking emuforge.org for core updates...".into());
@@ -602,7 +645,14 @@ impl Front {
                 if let Some(rep) = pending.get(idx).cloned() {
                     let _ = crate::report::remove_pending(&self.data, idx);
                     let url = crate::report::github_issue_url(&rep);
-                    let msg = match crate::report::open_browser(&url) {
+                    let opened = if cfg!(target_family = "wasm") {
+                        let ask = serde_json::json!({ "action": "open", "url": url });
+                        self.pending_actions.push(ask.to_string());
+                        Ok(())
+                    } else {
+                        crate::report::open_browser(&url)
+                    };
+                    let msg = match opened {
                         Ok(()) => match rep.kind {
                             crate::report::ReportKind::Compatibility => {
                                 format!("Opened compatibility report for {}", rep.game_title)
