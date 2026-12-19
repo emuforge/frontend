@@ -50,7 +50,7 @@ Desktop builds link zero emulator crates at compile time:
 | Versions and core picker | West (`X` / Square) | `C` | **Versions** button |
 | Search library | North (`Y` / Triangle) | `Ctrl+F`, `/`, `V` | **Search** button |
 | Switch system tab | `L1` / `R1` | `1` / `2` | Click / tap tab |
-| Page jump | `L2` / `R2` | `Page Up` / `Page Down`, `Q` / `E` | Scroll bar |
+| Next or last letter | `L2` / `R2` | `Page Up` / `Page Down`, `Q` / `E` | Scroll bar |
 | Cycle view layout | `Select` / Back | `Tab` | View button |
 | Open Settings | `Start` | `Space` | **Settings** button |
 | Toggle fullscreen | | `F11`, `Alt+Enter` | Window button |

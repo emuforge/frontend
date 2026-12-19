@@ -42,6 +42,9 @@ use crate::theme::{DARK, Theme, ThemeSpec};
 /// How long the bottom bar says something.
 pub(crate) const SAID: Duration = Duration::from_secs(6);
 
+/// How long a letter that was skipped to is shown.
+const LETTER: Duration = Duration::from_millis(700);
+
 /// A key of the keyboard on the screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Key {
@@ -605,6 +608,8 @@ pub struct Home {
     pub wants_retry: bool,
     /// What is coming from the server, as it is shown.
     pub transfer: Option<Transfer>,
+    /// The letter that was skipped to, and when.
+    letter: Option<(char, Instant)>,
     /// Whether a game comes to the own library.
     pub downloading: bool,
     /// Whether to stop what is coming.
@@ -832,6 +837,7 @@ impl Home {
             wants_source: false,
             wants_retry: false,
             transfer: None,
+            letter: None,
             downloading: false,
             wants_cancel: false,
             wants_download: None,
@@ -1797,7 +1803,7 @@ impl Home {
                         _ => Some(Flow::Stay),
                     };
                 }
-                let (rows, columns) = self.seen;
+                let (_, columns) = self.seen;
                 let cols = columns.max(1);
                 let up_zone = if nav.has_details && nav.details_above {
                     FocusZone::Details(0)
@@ -1827,8 +1833,6 @@ impl Home {
                                 self.focus = z;
                             }
                         }
-                        Button::L2 => self.move_by(-(cols as isize)),
-                        Button::R2 => self.move_by(cols as isize),
                         Button::South => return Some(self.play_version(None)),
                         Button::East if self.search.open || !self.search.query.is_empty() => {
                             self.close_search(true);
@@ -1852,8 +1856,6 @@ impl Home {
                         Button::Right if nav.has_details && nav.details_right => {
                             self.focus = FocusZone::Details(0);
                         }
-                        Button::L2 => self.move_by(-(rows.max(1) as isize)),
-                        Button::R2 => self.move_by(rows.max(1) as isize),
                         Button::South => return Some(self.play_version(None)),
                         Button::East if self.search.open || !self.search.query.is_empty() => {
                             self.close_search(true);
@@ -1891,8 +1893,6 @@ impl Home {
                                 self.focus = z;
                             }
                         }
-                        Button::L2 => self.move_by(-((rows.max(1) * cols) as isize)),
-                        Button::R2 => self.move_by((rows.max(1) * cols) as isize),
                         Button::South => return Some(self.play_version(None)),
                         Button::East if self.search.open || !self.search.query.is_empty() => {
                             self.close_search(true);
@@ -2116,7 +2116,7 @@ impl Home {
                         _ => Some(Flow::Stay),
                     };
                 }
-                let (rows, columns) = self.seen;
+                let (_, columns) = self.seen;
                 let cols = columns.max(1);
                 let up_zone = if nav.has_details && nav.details_above {
                     FocusZone::Details(0)
@@ -2131,8 +2131,6 @@ impl Home {
                         Button::Left => self.move_by(-1),
                         Button::Right => self.move_by(1),
                         Button::Up => self.focus = up_zone,
-                        Button::L2 => self.move_by(-(cols as isize)),
-                        Button::R2 => self.move_by(cols as isize),
                         Button::South => return Some(self.play_version(None)),
                         Button::East if self.search.open || !self.search.query.is_empty() => {
                             self.close_search(true);
@@ -2151,8 +2149,6 @@ impl Home {
                         Button::Right if nav.has_details && nav.details_right => {
                             self.focus = FocusZone::Details(0);
                         }
-                        Button::L2 => self.move_by(-(rows.max(1) as isize)),
-                        Button::R2 => self.move_by(rows.max(1) as isize),
                         Button::South => return Some(self.play_version(None)),
                         Button::East if self.search.open || !self.search.query.is_empty() => {
                             self.close_search(true);
@@ -2177,8 +2173,6 @@ impl Home {
                                 self.select(count - 1);
                             }
                         }
-                        Button::L2 => self.move_by(-((rows.max(1) * cols) as isize)),
-                        Button::R2 => self.move_by((rows.max(1) * cols) as isize),
                         Button::South => return Some(self.play_version(None)),
                         Button::East if self.search.open || !self.search.query.is_empty() => {
                             self.close_search(true);
@@ -2354,7 +2348,7 @@ impl Home {
                         _ => None,
                     };
                 }
-                let (rows, columns) = self.seen;
+                let (_, columns) = self.seen;
                 let cols = columns.max(1);
                 let up_zone = if nav.has_details {
                     FocusZone::Details(if nav.details_two_rows && nav.details_max >= 2 {
@@ -2371,8 +2365,6 @@ impl Home {
                         Button::Right => self.move_by(1),
                         Button::Up => self.focus = up_zone,
                         Button::Down => {}
-                        Button::L2 => self.move_by(-(cols as isize)),
-                        Button::R2 => self.move_by(cols as isize),
                         Button::South => return Some(self.play_version(None)),
                         Button::East if self.search.open || !self.search.query.is_empty() => {
                             self.close_search(true);
@@ -2392,8 +2384,6 @@ impl Home {
                                 self.select(count - 1);
                             }
                         }
-                        Button::L2 => self.move_by(-((rows.max(1) * cols) as isize)),
-                        Button::R2 => self.move_by((rows.max(1) * cols) as isize),
                         Button::South => return Some(self.play_version(None)),
                         Button::East if self.search.open || !self.search.query.is_empty() => {
                             self.close_search(true);
@@ -2405,8 +2395,6 @@ impl Home {
                         Button::Up if self.chosen == 0 => self.focus = up_zone,
                         Button::Up => self.move_by(-1),
                         Button::Down => self.move_by(1),
-                        Button::L2 => self.move_by(-(rows.max(1) as isize)),
-                        Button::R2 => self.move_by(rows.max(1) as isize),
                         Button::South => return Some(self.play_version(None)),
                         Button::East if self.search.open || !self.search.query.is_empty() => {
                             self.close_search(true);
@@ -2670,14 +2658,6 @@ impl Home {
                         }
                         Button::Right if nav.row_actions => self.focus = FocusZone::Row(1),
                         Button::Left | Button::Right => {}
-                        Button::L2 => {
-                            let rows = self.seen.0.max(1) as isize;
-                            self.move_by(-rows);
-                        }
-                        Button::R2 => {
-                            let rows = self.seen.0.max(1) as isize;
-                            self.move_by(rows);
-                        }
                         _ => return None,
                     },
                 }
@@ -3206,6 +3186,52 @@ impl Home {
                 self.layout == Layout::Showcase
             }
         }
+    }
+
+    /// The letter that a game of the list is under: its name's first one, or `#`.
+    fn letter_of(&self, at: usize) -> char {
+        let Some(&group) = self.visible().get(at) else { return '#' };
+        let name = self.entry(self.groups[group].chosen()).name();
+        let first = name.chars().find(|c| c.is_alphanumeric()).filter(|c| c.is_alphabetic());
+        first.and_then(|c| c.to_uppercase().next()).unwrap_or('#')
+    }
+
+    /// **Goes to the first game of the next letter**, or of the one before, and shows which it is.
+    fn skip_letter(&mut self, forward: bool) {
+        let count = self.visible().len();
+        let here = self.letter_of(self.chosen);
+        let start_of = |home: &Self, mut at: usize| {
+            let letter = home.letter_of(at);
+            while at > 0 && home.letter_of(at - 1) == letter {
+                at -= 1;
+            }
+            at
+        };
+        let to = if forward {
+            (self.chosen + 1..count).find(|&at| self.letter_of(at) != here)
+        } else {
+            (0..self.chosen).rev().find(|&at| self.letter_of(at) != here).map(|at| start_of(self, at))
+        };
+        // In the first or the last letter, it goes to that end of the list.
+        self.select(to.unwrap_or(if forward { count - 1 } else { 0 }));
+        self.focus = FocusZone::Games;
+        self.letter = Some((self.letter_of(self.chosen), Instant::now()));
+        self.changed = true;
+    }
+
+    /// Shows the letter that was just skipped to, large and for a moment.
+    pub(crate) fn draw_letter(&mut self, canvas: &mut Canvas<'_>, safe: Rect, u: f32) {
+        self.letter = self.letter.filter(|(_, at)| at.elapsed() < LETTER);
+        let Some((letter, _)) = self.letter.filter(|_| !self.has_modal()) else { return };
+        let c = self.theme.colours;
+        let side = 148.0 * u;
+        let x = safe.x + (safe.w - side) * 0.5;
+        let r = Rect::new(x, safe.y + (safe.h - side) * 0.5, side, side);
+        canvas.rounded(r, 26.0 * u, c.panel.alpha(236));
+        canvas.outline(r, 26.0 * u, 2.5 * u, c.accent);
+        let size = 92.0 * u;
+        let at = (r.x + side * 0.5, r.y + side * 0.5 + size * 0.36);
+        self.text.draw_centred(canvas, at, &letter.to_string(), size, Face::Bold, c.accent);
     }
 
     fn move_by(&mut self, by: isize) {
@@ -3856,6 +3882,7 @@ impl Home {
             self.art_modal = Some(modal);
         }
         self.draw_transfer(canvas, safe, u);
+        self.draw_letter(canvas, safe, u);
         self.draw_save_picker(canvas, full, safe, u);
         if let Some(yes) = self.quit_confirm {
             self.draw_quit_confirm(canvas, full, u, yes);
@@ -6658,7 +6685,9 @@ impl View for Home {
     }
 
     fn changed(&self) -> bool {
-        self.changed || self.said.as_ref().is_some_and(|(_, at)| at.elapsed() >= SAID)
+        self.changed
+            || self.said.as_ref().is_some_and(|(_, at)| at.elapsed() >= SAID)
+            || self.letter.is_some_and(|(_, at)| at.elapsed() >= LETTER)
     }
 
     fn set_gpu_accelerated(&mut self, on: bool) {
@@ -7079,6 +7108,10 @@ impl View for Home {
         if self.search.keys.is_some() {
             return self.press_keyboard(button);
         }
+        if matches!(button, Button::L2 | Button::R2) && !self.visible().is_empty() {
+            self.skip_letter(button == Button::R2);
+            return Flow::Stay;
+        }
         if self.theme.style == crate::theme::UiStyle::Forge01
             && !self.library.games.is_empty()
             && let Some(flow) = self.press_forge01(button)
@@ -7289,8 +7322,10 @@ impl View for Home {
             Button::Left if across > 0 => self.move_by(-across),
             Button::Right if across > 0 => self.move_by(across),
             Button::Left if mobile => self.focus = FocusZone::TopBar(2),
-            Button::Left | Button::L2 => self.move_by(-(rows as isize * down)),
-            Button::Right | Button::R2 => self.move_by(rows as isize * down),
+            Button::Left => self.move_by(-(rows as isize * down)),
+            Button::Right => self.move_by(rows as isize * down),
+            // They skip by letter, before any view hears of them.
+            Button::L2 | Button::R2 => {}
             Button::L1 => self.change_tab((self.tab + tabs - 1) % tabs),
             Button::R1 => self.change_tab((self.tab + 1) % tabs),
             Button::Select => {
@@ -8011,6 +8046,8 @@ impl View for Home {
     fn next(&self) -> Option<Instant> {
         let now = Instant::now();
         let said = self.said.as_ref().map(|(_, at)| *at + SAID).filter(|at| *at > now);
+        let letter = self.letter.map(|(_, at)| at + LETTER).filter(|at| *at > now);
+        let said = said.into_iter().chain(letter).min();
         if !self.gpu_accelerated {
             // Software fallback disables multi-frame spring/elastic animation wakeups.
             return said;
@@ -8538,6 +8575,48 @@ mod tests {
                 "{style:?} must NOT schedule idle timer wakeups after toast clears"
             );
         }
+    }
+
+    #[test]
+    fn the_triggers_skip_by_letter_in_every_view_and_show_it() {
+        let home_dir = tempfile::tempdir().expect("a folder");
+        let nes_dir = home_dir.path().join("nes");
+        std::fs::create_dir_all(&nes_dir).expect("nes dir");
+        for name in ["1942", "Castlevania", "Contra", "Metroid", "Zanac", "Zelda"] {
+            nes(&nes_dir, name);
+        }
+        let library = Library::in_memory(&[(0, nes_dir)]).expect("library");
+        let mut screen = Home::new(library, Vec::new(), false, None);
+        let mut pixels = vec![0u8; 1280 * 720 * 4];
+        for style in crate::theme::UiStyle::ALL {
+            screen.set_theme_spec(ThemeSpec { style, ..Default::default() });
+            for layout in Layout::ALL {
+                screen.set_layout(layout);
+                screen.select(0);
+                screen.draw(&mut pixels, (1280, 720));
+                let mut skip = |button| {
+                    screen.press(button);
+                    screen.draw(&mut pixels, (1280, 720));
+                    (screen.chosen, screen.letter.map(|(letter, _)| letter))
+                };
+                for (button, to) in [
+                    (Button::R2, (1, 'C')),
+                    (Button::R2, (3, 'M')),
+                    (Button::R2, (4, 'Z')),
+                    (Button::R2, (5, 'Z')),
+                    (Button::L2, (3, 'M')),
+                    (Button::L2, (1, 'C')),
+                    (Button::L2, (0, '#')),
+                ] {
+                    assert_eq!(skip(button), (to.0, Some(to.1)), "{style:?} {layout:?}");
+                }
+            }
+        }
+        // It goes away by itself.
+        screen.letter = screen.letter.map(|(l, _)| (l, Instant::now().checked_sub(LETTER).unwrap()));
+        assert!(screen.changed());
+        screen.draw(&mut pixels, (1280, 720));
+        assert!(screen.letter.is_none());
     }
 
     #[test]

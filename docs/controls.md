@@ -6,7 +6,7 @@ emuforge supports four input methods simultaneously across every menu and game: 
 ## Gamepad handling and hot-plugging
 
 - Gamepads work out of the box using standard positional bindings (South = confirm/play, East =
-  back, West = versions/context, North = search, `L1`/`R1` = systems, `L2`/`R2` = page jump,
+  back, West = versions/context, North = search, `L1`/`R1` = systems, `L2`/`R2` = the next letter,
   `Select` = cycle view, `Start` = settings, Home/Guide = in-game pause menu).
 - Up to four controller ports can be configured independently in **Settings -> Controllers** with
   per-port device selection, analog deadzones, rumble strength, and named controller profiles.
