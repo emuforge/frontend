@@ -964,6 +964,7 @@ fn draw_profile_editor(
                 rx = rst_r.x - 6.0 * u;
             }
 
+            let slide = item.values.slide(&item.name, cur_val);
             let val_w =
                 (text.width(&val_str, 13.0 * u, Face::Bold) + 24.0 * u).clamp(78.0 * u, 168.0 * u);
             let val_r = Rect::new(rx - val_w, by, val_w, btn_h);
@@ -976,12 +977,26 @@ fn draw_profile_editor(
                 Face::Bold,
                 if explicit { c.accent } else { c.text },
             );
-            push_clipped(
-                hits,
-                body,
-                val_r,
-                Hit::CoreSettings(CoreSettingsHit::StepSetting(idx, true)),
-            );
+            let val_r = if let Some(at) = slide {
+                let w = (r.w * 0.34).min(320.0 * u);
+                let track = Rect::new(val_r.x - 14.0 * u - w, r.y, w, r.h);
+                crate::style::draw_slider(canvas, track, at, sel, theme, u);
+                push_clipped(
+                    hits,
+                    body,
+                    track,
+                    Hit::CoreSettings(CoreSettingsHit::SlideSetting(idx)),
+                );
+                track
+            } else {
+                push_clipped(
+                    hits,
+                    body,
+                    val_r,
+                    Hit::CoreSettings(CoreSettingsHit::StepSetting(idx, true)),
+                );
+                val_r
+            };
 
             let text_max = (val_r.x - r.x - 24.0 * u).max(80.0 * u);
             let mut label_full = item.label.clone();
@@ -1013,12 +1028,14 @@ fn draw_profile_editor(
                 c.dim,
             );
             let click_left = Rect::new(r.x, r.y, (val_r.x - r.x).max(0.0), r.h);
-            push_clipped(
-                hits,
-                body,
-                click_left,
-                Hit::CoreSettings(CoreSettingsHit::StepSetting(idx, true)),
-            );
+            if slide.is_none() {
+                push_clipped(
+                    hits,
+                    body,
+                    click_left,
+                    Hit::CoreSettings(CoreSettingsHit::StepSetting(idx, true)),
+                );
+            }
         }
         ry += row_h + gap;
     }

@@ -557,6 +557,53 @@ impl CoreProfileStore {
         }
     }
 
+    /// What `target` has without its own layer: the profile under it, and nothing under `Default`,
+    /// where each setting has its own default.
+    #[must_use]
+    pub fn under(&self, target: &ProfileTarget) -> ProfileData {
+        match target {
+            ProfileTarget::Default => ProfileData::default(),
+            ProfileTarget::Named(_) => self.default.clone(),
+            ProfileTarget::Game { game_id, .. } => {
+                let profile = self.games.get(game_id).and_then(|entry| entry.profile.as_deref());
+                self.resolve_for_profile(profile)
+            }
+        }
+    }
+
+    /// Drops each setting of `target`'s own layer that is the same as without it, so that a game
+    /// that is like its profile has that profile and no `"Custom"` one. `defaults` has the id, the
+    /// label and the default of each setting. Returns whether it dropped any.
+    pub fn settle<'a>(
+        &mut self,
+        target: &ProfileTarget,
+        defaults: impl IntoIterator<Item = (&'a str, &'a str, String)>,
+    ) -> bool {
+        let under = self.under(target);
+        let own = match target {
+            ProfileTarget::Default => Some(&mut self.default),
+            ProfileTarget::Named(name) => self.profiles.get_mut(name),
+            ProfileTarget::Game { game_id, .. } => self.games.get_mut(game_id).map(|g| &mut g.custom),
+        };
+        let Some(own) = own else { return false };
+        let before = own.settings.len();
+        for (id, label, default) in defaults {
+            // The menu over a game once kept them by their labels.
+            let of = |data: &ProfileData| {
+                data.settings.get(id).or_else(|| data.settings.get(label)).cloned()
+            };
+            if of(own).is_some_and(|now| now == of(&under).unwrap_or(default)) {
+                own.settings.remove(id);
+                own.settings.remove(label);
+            }
+        }
+        let dropped = own.settings.len() != before;
+        if let ProfileTarget::Game { game_id, .. } = target {
+            self.prune_game_if_default(game_id);
+        }
+        dropped
+    }
+
     /// Prunes a `Game` entry if it is now back to `Default` (no named profile and no custom data).
     pub fn prune_game_if_default(&mut self, game_id: &str) {
         if self.games.get(game_id).is_some_and(GameProfileEntry::is_default) {
@@ -687,6 +734,27 @@ impl SettingValues {
         }
     }
 
+    /// Where a volume is, from 0 to 1, or nothing for another setting.
+    #[must_use]
+    pub fn slide(&self, name: &str, value: i32) -> Option<f32> {
+        match self {
+            Self::Range { min, max, .. } if name == "volume" || name.ends_with("_volume") => {
+                Some((value - min) as f32 / (max - min).max(1) as f32)
+            }
+            _ => None,
+        }
+    }
+
+    /// The value of a volume that is slid to `at`, from 0 to 1.
+    #[must_use]
+    pub fn slid(&self, name: &str, at: f32) -> Option<i32> {
+        let Self::Range { min, max, step, .. } = self else { return None };
+        let by = if name == "volume" { 1 } else { *step };
+        let steps = (max - min) as f32 / by as f32;
+        self.slide(name, *min)?;
+        Some((min + (at.clamp(0.0, 1.0) * steps).round() as i32 * by).min(*max))
+    }
+
     /// Formats an integer value into its canonical persisted string.
     #[must_use]
     pub fn format_persisted(&self, value: i32) -> String {
@@ -721,8 +789,12 @@ impl SettingValues {
                 if wrap { next.rem_euclid(len) } else { next.clamp(0, len - 1) }
             }
             Self::Range { min, max, step, .. } => {
-                let delta = if up { *step } else { -*step };
-                let next = current + delta;
+                let past = (current - min).rem_euclid(*step);
+                let next = match (up, past) {
+                    (true, past) => current - past + step,
+                    (false, 0) => current - step,
+                    (false, past) => current - past,
+                };
                 if wrap {
                     if next > *max {
                         *min
@@ -774,7 +846,9 @@ pub fn settings_for_emulator(
 ) -> Vec<CoreSettingItem> {
     let mut out = Vec::with_capacity(APP_SETTINGS.len() + emulator.settings.len() + 1);
     for (index, &(name, label, values, default)) in APP_SETTINGS.iter().enumerate() {
-        let default = if index == 1 && emulator.own_screen { 1 } else { default };
+        // These run by themselves, and start in the shape of their own picture.
+        let own_shape = emulator.own_screen || matches!(emulator.name, "xbemu" | "ps2emu");
+        let default = if index == 1 && own_shape { 1 } else { default };
         let (category, description) = classify(emulator.name, name, false);
         out.push(CoreSettingItem {
             index,
@@ -820,6 +894,13 @@ pub fn settings_for_emulator(
     let page = cfg!(target_family = "wasm");
     out.retain(|setting| is_here(&setting.name) && !(page && setting.name == "fullscreen"));
     out
+}
+
+/// The id, the label and the default of each setting, for [`CoreProfileStore::settle`].
+pub fn defaults_of(
+    settings: &[CoreSettingItem],
+) -> impl Iterator<Item = (&str, &str, String)> + '_ {
+    settings.iter().map(|s| (&*s.name, &*s.label, s.values.format_persisted(s.default)))
 }
 
 /// Formats a live [`forge_app::session::SettingNow`] value into its canonical persisted string.
@@ -980,7 +1061,8 @@ pub fn present_categories(
 ) -> Vec<SettingCategory> {
     SettingCategory::ALL
         .into_iter()
-        .filter(|&cat| !in_category(emulator, settings, cat).is_empty())
+        // The menu's first page has the volume, so it needs no page for itself.
+        .filter(|&cat| in_category(emulator, settings, cat).iter().any(|s| s.id != "volume"))
         .collect()
 }
 

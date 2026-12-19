@@ -1085,6 +1085,11 @@ impl View for Front {
             return self.after_home(flow);
         };
         self.view.stop_flings();
+        if self.view.handle_slider_drag(DragPhase::Start, at, setup) {
+            self.view.handle_slider_drag(DragPhase::End, at, setup);
+            self.changed = true;
+            return Flow::Stay;
+        }
         let Some(hit) = self.view.hit((at.0 as f32, at.1 as f32)) else { return Flow::Stay };
         let settings = &mut self.settings;
         let effect = match hit {
@@ -1528,6 +1533,10 @@ impl View for Front {
         };
         if phase == DragPhase::Start {
             self.view.touch_down();
+        }
+        if self.view.handle_slider_drag(phase, at, setup) {
+            self.changed = true;
+            return true;
         }
         if self.view.handle_touch_drag(phase, at, setup) {
             self.changed = true;

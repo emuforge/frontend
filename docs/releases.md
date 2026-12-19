@@ -28,6 +28,11 @@ Versioned release notes for the emuforge frontend.
   light guns shoot where you tap, and games with two joysticks have two.
 - **Android:** a finger on the picture is the stylus or the mouse, as for a Nintendo DS.
 - **Edit 1:1 Over Game** no longer closes the app.
+- **Volume** is a slider on the first page of the menu over a game, in every theme, for that game. Core
+  Settings has the same slider for a whole console and for a profile. There is an Audio page only when
+  a core has more sound settings.
+- **A game whose settings are the same as its profile's again** has that profile, and is no longer
+  shown as Custom.
 - The ring around what is selected is whole, also beside other options and at the top of a list.
 - The edge of a hero banner no longer shines through its shade.
 - **Neo Geo** games have their facts and pictures: cartridge sets from Arcade Italia, discs from IGDB

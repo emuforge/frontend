@@ -47,6 +47,35 @@ pub fn draw_kart_stripe(canvas: &mut Canvas<'_>, rect: Rect) {
     }
 }
 
+/// Draws a slider in `track`, the whole of which can be dragged: `at` is how far it is, from 0 to 1.
+pub fn draw_slider(
+    canvas: &mut Canvas<'_>,
+    track: Rect,
+    at: f32,
+    focused: bool,
+    theme: &Theme,
+    u: f32,
+) {
+    let c = &theme.colours;
+    let square = theme.style == UiStyle::Forge01;
+    let round = |r: f32| if square { 0.0 } else { r };
+    let knob = if square { (9.0 * u, 20.0 * u) } else { (18.0 * u, 18.0 * u) };
+    let bar_h = 6.0 * u;
+    let mid = track.y + track.h * 0.5;
+    let bar = Rect::new(track.x, mid - bar_h * 0.5, track.w, bar_h);
+    let left = track.x + (track.w - knob.0) * at.clamp(0.0, 1.0);
+    canvas.rounded(bar, round(bar_h * 0.5), c.dim.alpha(90));
+    let full = Rect::new(bar.x, bar.y, left + knob.0 * 0.5 - bar.x, bar_h);
+    canvas.rounded(full, round(bar_h * 0.5), c.accent);
+    let r = Rect::new(left, mid - knob.1 * 0.5, knob.0, knob.1);
+    if focused {
+        canvas.rounded(r.inset(-4.0 * u), round(knob.0), c.accent.alpha(80));
+    }
+    canvas.rounded(r, round(knob.0 * 0.5), c.accent);
+    let hole = r.inset(if square { 2.0 } else { 4.0 } * u);
+    canvas.rounded(hole, round(hole.w * 0.5), if focused { c.on_accent } else { c.panel });
+}
+
 /// Draws the full-window canvas background for the active [`UiStyle`], optionally washed with the
 /// highlighted game's cached blurred Hero/cover art when `theme.ambient_hero` is enabled.
 ///

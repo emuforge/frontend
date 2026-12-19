@@ -175,11 +175,38 @@ pub struct Row {
     pub detail: String,
     /// What choosing it does.
     pub does: Does,
+    /// Where it is between its ends, for a setting that is a slider.
+    pub slide: Option<Slide>,
+}
+
+/// A setting that is a slider.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Slide {
+    value: i32,
+    ends: (i32, i32),
+    /// What a pointer can choose: each `by` from the first.
+    by: i32,
+}
+
+impl Slide {
+    /// Where it is, from 0 to 1.
+    fn at(self) -> f32 {
+        let (first, last) = self.ends;
+        (self.value - first) as f32 / (last - first).max(1) as f32
+    }
+
+    /// The value where `x` is on `track`.
+    fn value_at(self, track: Rect, x: f32) -> i32 {
+        let (first, last) = self.ends;
+        let at = ((x - track.x) / track.w.max(1.0)).clamp(0.0, 1.0);
+        let steps = (last - first) as f32 / self.by as f32;
+        (first + (at * steps).round() as i32 * self.by).min(last)
+    }
 }
 
 impl Row {
     fn new(label: impl Into<String>, does: Does) -> Self {
-        Self { label: label.into(), value: String::new(), detail: String::new(), does }
+        Self { label: label.into(), value: String::new(), detail: String::new(), does, slide: None }
     }
 
     fn value(mut self, value: impl Into<String>) -> Self {
@@ -327,6 +354,10 @@ fn draw_pause_logo(canvas: &mut Canvas<'_>, rect: Rect, logo: &Image) {
 #[derive(Clone, Copy, Debug)]
 enum MenuHit {
     Item(usize),
+    /// The slider of a row.
+    Slide(usize),
+    /// The volume's slider on FORGE-01's rail.
+    RailSlide,
     SlotSave(usize),
     SlotLoad(usize),
     SlotDelete(usize),
@@ -358,6 +389,8 @@ enum MenuHit {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RailItem {
     Resume,
+    /// The volume's slider.
+    Volume,
     Page(Page),
     Screenshot,
     Quit,
@@ -367,6 +400,13 @@ enum RailItem {
 /// "Core Settings", with the categories as tabs.
 fn same_rail_page(a: Page, b: Page) -> bool {
     matches!((a, b), (Page::Settings(_), Page::Settings(_))) || a == b
+}
+
+/// How many entries of FORGE-01's rail have a whole row each when the others flow in columns: Quit,
+/// and the volume over it.
+fn whole_rows(rail: &[RailItem]) -> usize {
+    let over = rail.len().checked_sub(2).and_then(|at| rail.get(at));
+    if over == Some(&RailItem::Volume) { 2 } else { 1 }
 }
 
 /// Where a page is on FORGE-01's rail.
@@ -397,6 +437,8 @@ pub struct InGame {
     last_fm: Option<FrameMetrics>,
     page: Page,
     chosen: usize,
+    /// The slider that a pointer holds: its setting, its track and where it was.
+    sliding: Option<(usize, Rect, Slide)>,
     sidebar_focus: bool,
     asking: Option<(Ask, bool)>,
     said: String,
@@ -481,6 +523,9 @@ fn ago(saved: std::time::SystemTime) -> String {
     }
 }
 
+/// The app's own volume, which is also on the menu's first page.
+const VOLUME: &str = "volume";
+
 /// A setting's row, enriched with description and per-game override status.
 fn setting_row(setting: &SettingNow, overridden: bool) -> Row {
     let mut row = Row::new(setting.name, Does::Setting(setting.index));
@@ -489,6 +534,13 @@ fn setting_row(setting: &SettingNow, overridden: bool) -> Row {
     } else {
         setting.values.show(setting.value)
     };
+    if let Values::Range(first, last, step, _) = setting.values
+        && setting.values.is_volume(setting.id)
+    {
+        let by = if setting.id == VOLUME { 1 } else { step.max(1) };
+        row.slide = Some(Slide { value: setting.value, ends: (first, last), by });
+        row.value = setting.values.show(setting.value);
+    }
     let desc = core_settings::description(setting.id);
     row.detail = match (desc.is_empty(), setting.at_reset, overridden) {
         (false, true, true) => format!("{desc} (per-game, applies after reset)"),
@@ -513,6 +565,7 @@ impl InGame {
             last_fm: None,
             page: Page::Main,
             chosen: 0,
+            sliding: None,
             sidebar_focus: false,
             asking: None,
             said: String::new(),
@@ -736,10 +789,17 @@ impl InGame {
                 &self.ctx.frontend_data,
                 &self.active_emulator,
             );
+            let under = store.under(&core_settings::ProfileTarget::Game {
+                game_id: self.active_game_id.clone(),
+                title: String::new(),
+            });
+            let data = &self.ctx.frontend_data;
+            let under = core_settings::resolve_launch_touch(&under, data, &layout.system);
+            let text = layout.to_text();
             store.set_game_touch_override(
                 &self.active_game_id,
                 &self.active_game_title,
-                Some(layout.to_text()),
+                (text != under.to_text()).then_some(text),
             );
             if let Err(e) = self.save_store(&self.active_emulator, &store) {
                 self.said = format!("Could not save touch layout: {e}");
@@ -783,7 +843,14 @@ impl InGame {
         let key = self.game_id_key(game);
         let title = self.clean_game_title(game);
         let mut store = self.load_store(game);
-        store.set_game_controls_override(&key, &title, Some(text.clone()));
+        let under = store.under(&core_settings::ProfileTarget::Game {
+            game_id: key.clone(),
+            title: String::new(),
+        });
+        let dir = self.core_data_dir(game);
+        let under = core_settings::resolve_launch_controls(&under, Some(&dir));
+        let own = self.ctrl_editor.as_ref().and_then(|ed| ed.controls_unlike(under.as_deref()));
+        store.set_game_controls_override(&key, &title, own);
         let _ = self.save_store(emu, &store);
         game.set_controls_text(&text);
     }
@@ -1016,6 +1083,24 @@ impl InGame {
 
     /// **The rows of a page,** from the game's data.
     pub fn rows(&self, page: Page, game: &dyn Control) -> Vec<Row> {
+        let mut rows = self.rows_of(page, game);
+        if page == Page::Main
+            && !self.is_forge01()
+            && let Some(volume) = self.volume_row(game)
+        {
+            // On a phone held upright, Resume and the four tiles are above the list.
+            let above = |r: &Row| match r.does {
+                Does::Resume => true,
+                Does::Screenshot => self.is_mobile() && !self.is_mobile_landscape(),
+                _ => false,
+            };
+            let at = rows.iter().rposition(above).map_or(0, |at| at + 1);
+            rows.insert(at, volume);
+        }
+        rows
+    }
+
+    fn rows_of(&self, page: Page, game: &dyn Control) -> Vec<Row> {
         let settings = forge_app::control::settings_of(game);
         let emu_name = game.session().emulator().name;
         match page {
@@ -1270,6 +1355,16 @@ impl InGame {
         }
     }
 
+    /// The volume, on the first page: a game that is too loud is the first thing to put right.
+    fn volume_row(&self, game: &dyn Control) -> Option<Row> {
+        let settings = forge_app::control::settings_of(game);
+        let volume = settings.iter().find(|s| s.id == VOLUME)?;
+        let mut row = setting_row(volume, false);
+        let own = self.load_store(game).is_game_setting_overridden(&self.game_id_key(game), VOLUME);
+        row.detail = if own { "For this game" } else { "From its profile" }.into();
+        Some(row)
+    }
+
     /// **What the menu shows now.**
     pub fn shown(&self, game: &dyn Control) -> Shown {
         let session = game.session();
@@ -1290,9 +1385,13 @@ impl InGame {
             Vec::new()
         };
         let (south_lbl, north_lbl, west_lbl, east_lbl) = pad_button_labels(&self.live_pads);
+        let rows = self.rows(self.page, game);
         let hint = match (self.asking, self.page) {
             (Some(_), _) => {
                 format!("Left/Right  Pick      {south_lbl}  Confirm      {east_lbl}  Cancel")
+            }
+            (None, Page::Main) if rows.get(self.chosen).is_some_and(|r| r.slide.is_some()) => {
+                format!("Left/Right  Change      {east_lbl} / Start  Resume")
             }
             (None, Page::Main) => format!("{south_lbl}  Choose      {east_lbl} / Start  Resume"),
             (None, Page::SaveStates) => {
@@ -1323,7 +1422,7 @@ impl InGame {
             game: session.title().to_owned(),
             about,
             stopped: session.stopped().is_some(),
-            rows: self.rows(self.page, game),
+            rows,
             slots,
             chosen: self.chosen,
             asking: self.asking,
@@ -1425,7 +1524,36 @@ impl InGame {
         let settings = game.session().settings();
         let Some(setting) = settings.iter().find(|s| s.index == index) else { return };
         let value = setting.values.step(setting.value, up, wrap);
-        if value != setting.value || matches!(setting.values, Values::Toggle) {
+        self.put(game, index, value, true);
+    }
+
+    /// Drops what this game has of its own and is the same in its profile.
+    fn settle(
+        store: &mut core_settings::CoreProfileStore,
+        key: &str,
+        game: &dyn Control,
+    ) -> bool {
+        let target = core_settings::ProfileTarget::Game { game_id: key.into(), title: String::new() };
+        let settings = game.session().settings();
+        let default = |s: &SettingNow| core_settings::format_setting_now_value(s.values, s.default);
+        store.settle(&target, settings.iter().map(|s| (s.id, s.name, default(s))))
+    }
+
+    /// Gives a setting a value, and keeps it for this game. A slider that is still held is heard,
+    /// and kept when it is let go.
+    fn put(&mut self, game: &mut dyn Control, index: usize, value: i32, keep: bool) {
+        let settings = game.session().settings();
+        let Some(setting) = settings.iter().find(|s| s.index == index) else { return };
+        if !keep {
+            if value != setting.value {
+                game.set(index, value);
+            }
+            return;
+        }
+        if value != setting.value
+            || matches!(setting.values, Values::Toggle)
+            || setting.values.is_volume(setting.id)
+        {
             let (id, name) = (setting.id, setting.name.to_owned());
             let at_reset = setting.at_reset;
             let persisted = core_settings::format_setting_now_value(setting.values, value);
@@ -1435,6 +1563,7 @@ impl InGame {
             let title = self.clean_game_title(game);
             let mut store = self.load_store(game);
             store.set_game_setting_override(&key, &title, id, &persisted);
+            Self::settle(&mut store, &key, game);
             let _ = self.save_store(emu, &store);
             if at_reset && !self.pending_reset.contains(&name) {
                 self.pending_reset.push(name);
@@ -1505,6 +1634,7 @@ impl InGame {
                 self.asking = Some((ask, false));
                 MenuFlow::Stay
             }
+            Does::Setting(_) if row.slide.is_some() => MenuFlow::Stay,
             Does::Setting(index) => {
                 self.step(game, index, true, true);
                 MenuFlow::Stay
@@ -2725,7 +2855,8 @@ impl InGame {
                 }
 
                 let icon_col = if danger { c.danger } else { c.accent };
-                let icon = Self::does_icon(row.does);
+                let icon =
+                    if row.slide.is_some() { ui::SPEAKER } else { Self::does_icon(row.does) };
                 self.text.draw(
                     canvas,
                     (r.x + 14.0 * u, r.y + r.h * 0.5 + 6.0 * u),
@@ -2742,7 +2873,10 @@ impl InGame {
                 } else {
                     (self.text.width(&row.value, 12.5 * u, Face::Bold) + 18.0 * u).min(r.w * 0.42)
                 };
-                let right_reserve = val_w + if has_chevron { 24.0 * u } else { 12.0 * u };
+                let val_w = if row.slide.is_some() { 52.0 * u } else { val_w };
+                let track_w = if row.slide.is_some() { r.w * 0.35 } else { 0.0 };
+                let between = if row.slide.is_some() { 12.0 * u } else { 0.0 };
+                let right_reserve = between + track_w + val_w + if has_chevron { 24.0 * u } else { 12.0 * u };
                 let max_tw = (r.x + r.w - right_reserve - tx - 8.0 * u).max(60.0 * u);
 
                 let lbl_col = if danger { c.danger } else { c.text };
@@ -2804,6 +2938,14 @@ impl InGame {
 
                 if vis_h >= 36.0 * u {
                     self.hits.push((Rect::new(r.x, y0, r.w, vis_h), MenuHit::Item(idx)));
+                }
+                if let Some(slide) = row.slide {
+                    let x = rx - val_w - 12.0 * u - track_w;
+                    let track = Rect::new(x, r.y, track_w, r.h);
+                    crate::style::draw_slider(canvas, track, slide.at(), focused, theme, u);
+                    if vis_h >= 36.0 * u {
+                        self.hits.push((Rect::new(x, y0, track_w, vis_h), MenuHit::Slide(idx)));
+                    }
                 }
             }
             y += step;
@@ -3806,6 +3948,7 @@ struct ForgeCtx {
     cats: Vec<SettingCategory>,
     /// For each row of the page: `Some(on)` when it is an on/off setting.
     toggles: Vec<Option<bool>>,
+    volume: Option<Slide>,
     /// The line under the game's name: the emulator and the release's region.
     sub: String,
     /// How many save state slots hold a state.
@@ -3892,6 +4035,11 @@ impl InGame {
             RailItem::Page(Page::Main),
             RailItem::Quit,
         ]);
+        if settings.iter().any(|s| s.id == VOLUME) {
+            // In columns it has a whole row, as Quit does.
+            let at = if self.forge_rail_cols() == 1 { 1 } else { rail.len() - 1 };
+            rail.insert(at, RailItem::Volume);
+        }
         rail
     }
 
@@ -3920,6 +4068,7 @@ impl InGame {
             rail: self.forge_rail(game),
             cats: core_settings::present_categories(emu, &settings),
             toggles,
+            volume: self.volume_row(game).and_then(|row| row.slide),
             sub,
             used_slots: game.session().slots().iter().filter(|s| s.saved.is_some()).count(),
         }
@@ -3949,6 +4098,7 @@ impl InGame {
     /// Short (grid) or full (list) label of a rail entry.
     fn rail_label(item: RailItem, short: bool) -> &'static str {
         match (item, short) {
+            (RailItem::Volume, _) => "VOLUME",
             (RailItem::Resume, true) => "RESUME",
             (RailItem::Resume, false) => "RESUME GAME",
             (RailItem::Page(Page::SaveStates), true) => "STATES",
@@ -3987,6 +4137,7 @@ impl InGame {
         self.sidebar_focus = true;
         match item {
             RailItem::Resume => MenuFlow::Resume,
+            RailItem::Volume => MenuFlow::Stay,
             RailItem::Page(page) => {
                 if !same_rail_page(page, self.page) {
                     self.open_page(page, game);
@@ -4054,13 +4205,21 @@ impl InGame {
         if self.sidebar_focus {
             let i = self.rail.min(n.saturating_sub(1));
             let last = n.saturating_sub(1);
-            // Entries before Quit flow in `cols` columns; Quit takes a whole row under them.
+            // The entries flow in `cols` columns, and the last ones take a whole row each.
+            let flow = n.saturating_sub(whole_rows(&rail));
             let col = i % cols;
             match button {
+                Button::Left | Button::Right if rail.get(i) == Some(&RailItem::Volume) => {
+                    let settings = game.session().settings();
+                    if let Some(volume) = settings.iter().find(|s| s.id == VOLUME) {
+                        self.step(game, volume.index, button == Button::Right, false);
+                    }
+                }
                 Button::Up if cols == 1 => self.move_rail((i + n - 1) % n, &rail, game),
                 Button::Down if cols == 1 => self.move_rail((i + 1) % n, &rail, game),
-                Button::Up if i == last => {
-                    self.move_rail((last.saturating_sub(1) / cols) * cols, &rail, game);
+                Button::Up if i > flow => self.move_rail(i - 1, &rail, game),
+                Button::Up if i == flow => {
+                    self.move_rail((flow.saturating_sub(1) / cols) * cols, &rail, game);
                 }
                 Button::Up if i >= cols => self.move_rail(i - cols, &rail, game),
                 Button::Down if i == last => {
@@ -4068,11 +4227,12 @@ impl InGame {
                         self.sidebar_focus = false;
                     }
                 }
-                Button::Down => self.move_rail((i + cols).min(last), &rail, game),
-                Button::Left if cols > 1 && i < last && col > 0 => {
+                Button::Down if i >= flow => self.move_rail(i + 1, &rail, game),
+                Button::Down => self.move_rail((i + cols).min(flow), &rail, game),
+                Button::Left if cols > 1 && i < flow && col > 0 => {
                     self.move_rail(i - 1, &rail, game);
                 }
-                Button::Right if cols > 1 && i < last && col < cols - 1 && i + 1 < last => {
+                Button::Right if cols > 1 && i < flow && col < cols - 1 && i + 1 < flow => {
                     self.move_rail(i + 1, &rail, game);
                 }
                 Button::Right if !stacked => self.sidebar_focus = false,
@@ -4145,9 +4305,9 @@ impl InGame {
             SLOTS.div_ceil(2)
         };
         let (rail, detail) = if stacked {
-            // Header, then Resume..Reset in two rows of four, then Quit: at most ~220 dp.
+            // Header, then Resume..Reset in two rows of four, the volume, and Quit: at most ~270 dp.
             let rail_h =
-                (3.0 * u + 10.0 * u + 40.0 * u + 3.0 * 44.0 * u + 2.0 * 6.0 * u + 10.0 * u)
+                (3.0 * u + 10.0 * u + 40.0 * u + 4.0 * 44.0 * u + 3.0 * 6.0 * u + 10.0 * u)
                     .min(area.h * 0.5);
             let rail = Rect::new(area.x, area.y, area.w, rail_h);
             let top = rail.y + rail.h + gap;
@@ -4205,12 +4365,12 @@ impl InGame {
 
         canvas.push_region(UiRegionKind::Rail, "pause_rail", "Pause rail", lay.rail);
         canvas.push_region(UiRegionKind::Details, "pause_detail", shown.page.title(), lay.detail);
-        self.draw_forge01_rail(canvas, &p, &lay, shown, fc);
+        self.draw_forge01_rail(canvas, theme, &p, &lay, shown, fc);
         self.draw_forge01_detail(canvas, theme, &p, &lay, fm, shown, fc);
 
         if let Some(bar) = lay.footer {
             canvas.push_region(UiRegionKind::BottomBar, "pause_prompts", "Prompt bar", bar);
-            self.draw_forge01_footer(canvas, &p, u, bar, shown);
+            self.draw_forge01_footer(canvas, &p, u, bar, shown, fc.rail.get(self.rail) == Some(&RailItem::Volume));
         } else if !shown.said.is_empty() && shown.asking.is_none() {
             let toast_h = 36.0 * u;
             let max_w = (lay.safe.w - 24.0 * u).min(420.0 * u);
@@ -4243,6 +4403,7 @@ impl InGame {
     fn draw_forge01_rail(
         &mut self,
         canvas: &mut Canvas<'_>,
+        theme: &Theme,
         p: &F01,
         lay: &ForgeLayout,
         shown: &Shown,
@@ -4324,7 +4485,8 @@ impl InGame {
             y += 42.0 * u;
         } else {
             y += 16.0 * u;
-            if let Some(wm_img) = wm.as_deref() {
+            let room = !lay.mobile || r.h >= 420.0 * u;
+            if let Some(wm_img) = wm.as_deref().filter(|_| room) {
                 let drawn = crate::style::draw_wordmark_badge(
                     canvas,
                     wm_img,
@@ -4375,10 +4537,10 @@ impl InGame {
         }
         let cols = lay.rail_cols;
         let short = cols > 1;
-        let igap = 6.0 * u;
+        let mut igap = 6.0 * u;
         let bottom = r.y + r.h - ip;
         let mut item_h = if lay.mobile { 44.0 * u } else { 34.0 * u };
-        let flow = n - 1;
+        let flow = if cols == 1 { n - 1 } else { n - whole_rows(&fc.rail) };
         let flow_rows = flow.div_ceil(cols);
         if cols == 1 {
             // Quit is pinned to the bottom; the rest shrink (never under 26) to fit above it.
@@ -4387,15 +4549,21 @@ impl InGame {
             if need > room {
                 item_h = ((room / flow as f32) - igap).max(26.0 * u);
             }
+        } else {
+            let rows = (flow_rows + n - flow) as f32;
+            if rows * (item_h + igap) - igap > bottom - y {
+                igap = 4.0 * u;
+                item_h = ((bottom - y + igap) / rows - igap).clamp(36.0 * u, item_h);
+            }
         }
         let cell_w = (w - igap * (cols - 1) as f32) / cols as f32;
         let (south_lbl, _, west_lbl, east_lbl) = pad_button_labels(&self.live_pads);
         for (i, &item) in fc.rail.iter().enumerate() {
-            let rect = if i == n - 1 {
+            let rect = if i >= flow {
                 let qy = if cols == 1 {
                     bottom - item_h
                 } else {
-                    y + flow_rows as f32 * (item_h + igap)
+                    y + (flow_rows + i - flow) as f32 * (item_h + igap)
                 };
                 Rect::new(x, qy, w, item_h)
             } else {
@@ -4448,6 +4616,33 @@ impl InGame {
                             p.on_accent,
                         );
                     }
+                }
+                RailItem::Volume => {
+                    let Some(slide) = fc.volume else { continue };
+                    canvas.fill(rect, p.surface2);
+                    canvas.outline(rect, 0.0, 1.0, p.border);
+                    if focused {
+                        canvas.outline(rect.inset(-2.0 * u), 0.0, 2.0 * u, p.accent);
+                    }
+                    let name_w = if rect.w < 240.0 * u {
+                        let at = (rect.x + 10.0 * u, mid + 1.5 * u);
+                        self.text.draw(canvas, at, ui::SPEAKER, 15.0 * u, Face::Icons, p.ink);
+                        15.0 * u
+                    } else {
+                        self.text.draw(canvas, (rect.x + 10.0 * u, mid), label, size, Face::Bold, p.ink)
+                    };
+                    let value = format!("{}%", slide.value);
+                    let vw = self.text.width(&value, 10.5 * u, Face::MonoBold);
+                    let vx = rect.x + rect.w - 10.0 * u;
+                    let at = (vx - vw, mid);
+                    self.text.draw(canvas, at, &value, 10.5 * u, Face::MonoBold, p.accent);
+                    let left = rect.x + 10.0 * u + name_w + 12.0 * u;
+                    let end = vx - self.text.width("100%", 10.5 * u, Face::MonoBold) - 10.0 * u;
+                    let track = Rect::new(left, rect.y, (end - left).max(40.0 * u), rect.h);
+                    crate::style::draw_slider(canvas, track, slide.at(), focused, theme, u);
+                    self.hits.push((rect, MenuHit::Rail(i)));
+                    self.hits.push((track, MenuHit::RailSlide));
+                    continue;
                 }
                 RailItem::Quit => {
                     canvas.fill(rect, if focused { p.danger_soft } else { p.danger.alpha(14) });
@@ -4681,6 +4876,45 @@ impl InGame {
         }
     }
 
+    /// A pointer holds a slider, moves it and lets it go.
+    fn slide(&mut self, phase: DragPhase, at: (f32, f32), game: &mut dyn Control) -> bool {
+        if phase == DragPhase::Start {
+            let hit = self.hits.iter().rev().find(|(rect, _)| rect.contains(at)).copied();
+            self.sliding = None;
+            let row = match hit {
+                _ if self.asking.is_some() => None,
+                Some((_, MenuHit::Slide(line))) => {
+                    self.chosen = line;
+                    self.sidebar_focus = false;
+                    self.rows(self.page, game).get(line).cloned()
+                }
+                Some((_, MenuHit::RailSlide)) => {
+                    let rail = self.forge_rail(game);
+                    self.rail = rail.iter().position(|i| *i == RailItem::Volume).unwrap_or(0);
+                    self.sidebar_focus = true;
+                    self.volume_row(game)
+                }
+                _ => None,
+            };
+            if let (Some((track, _)), Some(row)) = (hit, row)
+                && let (Does::Setting(index), Some(slide)) = (row.does, row.slide)
+            {
+                self.sliding = Some((index, track, slide));
+            }
+        }
+        let Some((index, track, mut slide)) = self.sliding else { return false };
+        self.changed = true;
+        if phase == DragPhase::End {
+            self.sliding = None;
+            self.put(game, index, slide.value, true);
+        } else {
+            slide.value = slide.value_at(track, at.0);
+            self.sliding = Some((index, track, slide));
+            self.put(game, index, slide.value, false);
+        }
+        true
+    }
+
     /// Keeps the chosen item of a scrolled body in view while following, and returns the offset.
     fn forge_scroll(&mut self, top: f32, h: f32, whole: f32, area_h: f32) -> f32 {
         self.mobile_max_scroll = (whole - area_h).max(0.0);
@@ -4780,7 +5014,19 @@ impl InGame {
             let overridden = row.value.starts_with("* ");
             let value = row.value.trim_start_matches("* ");
             let mut left_edge = rx;
+            let mut track = None;
             match (fc.toggles.get(i).copied().flatten(), row.does) {
+                (None, _) if row.slide.is_some() => {
+                    let fs = 12.0 * u;
+                    let end = rx - self.text.width("100%", fs, Face::MonoBold);
+                    let vx = rx - self.text.width(value, fs, Face::MonoBold);
+                    let vy = r.y + r.h * 0.5 + fs * 0.36;
+                    self.text.draw(canvas, (vx, vy), value, fs, Face::MonoBold, p.accent);
+                    let w = (r.w * 0.4).min(320.0 * u);
+                    let at = Rect::new(end - 14.0 * u - w, r.y, w, r.h);
+                    track = Some(at);
+                    left_edge = at.x;
+                }
                 (Some(on), _) => {
                     let (sw_w, sw_h) =
                         if lay.mobile { (52.0 * u, 28.0 * u) } else { (44.0 * u, 22.0 * u) };
@@ -4919,6 +5165,10 @@ impl InGame {
             let min_hit = if lay.mobile { 36.0 * u } else { 14.0 * u };
             if y1 - y0 >= min_hit {
                 self.hits.push((Rect::new(r.x, y0, r.w, y1 - y0), MenuHit::Item(i)));
+                if let (Some(track), Some(slide)) = (track, row.slide) {
+                    crate::style::draw_slider(canvas, track, slide.at(), focused, theme, u);
+                    self.hits.push((track, MenuHit::Slide(i)));
+                }
             }
         }
         canvas.unclip();
@@ -5100,6 +5350,7 @@ impl InGame {
         u: f32,
         bar: Rect,
         shown: &Shown,
+        on_volume: bool,
     ) {
         canvas.fill(bar, p.surface);
         canvas.fill(Rect::new(bar.x, bar.y, bar.w, 1.0), p.border_hi);
@@ -5121,7 +5372,11 @@ impl InGame {
             let mut chips: Vec<(String, &str, bool)> = Vec::new();
             if self.sidebar_focus {
                 chips.push((back, "RESUME GAME", true));
-                chips.push((south.to_owned(), "OPEN", false));
+                if on_volume {
+                    chips.push(("LEFT / RIGHT".into(), "CHANGE", false));
+                } else {
+                    chips.push((south.to_owned(), "OPEN", false));
+                }
                 chips.push(("LB / RB".into(), "PAGE", false));
             } else {
                 match shown.page {
@@ -5133,6 +5388,9 @@ impl InGame {
                     Page::Settings(_) => {
                         chips.push(("LEFT / RIGHT".into(), "CHANGE", false));
                         chips.push(("LT / RT".into(), "TAB", false));
+                    }
+                    _ if shown.rows.get(shown.chosen).is_some_and(|r| r.slide.is_some()) => {
+                        chips.push(("LEFT / RIGHT".into(), "CHANGE", false));
                     }
                     Page::Controls => {
                         chips.push((south.to_owned(), "REMAP", false));
@@ -5385,6 +5643,10 @@ impl GameMenu for InGame {
             self.mobile_ctrl_tab = MobileCtrlTab::Gamepad;
         }
         self.cached_store.borrow_mut().take();
+        let (mut store, key) = (self.load_store(game), self.game_id_key(game));
+        if Self::settle(&mut store, &key, game) {
+            let _ = self.save_store(game.session().emulator().name, &store);
+        }
         self.ensure_touch_layout(game);
         let hk = forge_app::hotkeys::Hotkeys::read(&self.ctx.frontend_data);
         self.shortcuts = crate::controllers::live_shortcut_summary(&hk);
@@ -5662,6 +5924,12 @@ impl GameMenu for InGame {
             return MenuFlow::Stay;
         }
         match hit {
+            MenuHit::Slide(_) | MenuHit::RailSlide => {
+                if self.slide(DragPhase::Start, at, game) {
+                    self.slide(DragPhase::End, at, game);
+                }
+                MenuFlow::Stay
+            }
             MenuHit::Back => self.back(game),
             MenuHit::Resume => MenuFlow::Resume,
             MenuHit::OpenPage(page) => {
@@ -5904,7 +6172,10 @@ impl GameMenu for InGame {
         }
     }
 
-    fn drag(&mut self, phase: DragPhase, at: (f64, f64), _game: &mut dyn Control) -> bool {
+    fn drag(&mut self, phase: DragPhase, at: (f64, f64), game: &mut dyn Control) -> bool {
+        if self.slide(phase, (at.0 as f32, at.1 as f32), game) {
+            return true;
+        }
         if phase == DragPhase::Start {
             self.scroll_over.touch_down();
         }
@@ -6266,6 +6537,18 @@ impl GameMenu for InGame {
                             m.label = format!("Slot {i}");
                         }
                     }
+                }
+                MenuHit::Slide(i) => {
+                    m.role = UiRole::Slider;
+                    m.label = shown.rows[i].label.clone();
+                    m.value = Some(shown.rows[i].value.clone());
+                    m.pad_focusable = false;
+                }
+                MenuHit::RailSlide => {
+                    m.role = UiRole::Slider;
+                    m.label = "VOLUME".into();
+                    m.value = self.volume_row(game).map(|row| row.value);
+                    m.pad_focusable = false;
                 }
                 MenuHit::Rail(i) => {
                     let item = rail.get(i).copied().unwrap_or(RailItem::Resume);
@@ -6962,6 +7245,12 @@ fn draw_rows(
         } else {
             text.width(&row.value, t.row.size * u, t.button.face).min(r.w * 0.42)
         };
+        let track = row.slide.map(|slide| {
+            let end = r.x + r.w - 18.0 * u - text.width("100%", t.row.size * u, t.button.face);
+            let w = (r.w * 0.36).min(340.0 * u);
+            (slide, Rect::new(end - 16.0 * u - w, r.y, w, r.h))
+        });
+        let value_w = track.map_or(value_w, |(_, track)| r.x + r.w - 18.0 * u - track.x);
         let label_w = (r.w - 36.0 * u - value_w - 12.0 * u).max(60.0 * u);
         let (label_y, detail_y) = if row.detail.is_empty() {
             (r.y + r.h / 2.0 + t.row.size * u / 3.0, 0.0)
@@ -6997,10 +7286,16 @@ fn draw_rows(
             } else {
                 c.dim
             };
-            let at = (r.x + r.w - 18.0 * u - w, label_y);
+            let mid = r.y + r.h / 2.0 + t.row.size * u / 3.0;
+            let y = if track.is_some() { mid } else { label_y };
+            let at = (r.x + r.w - 18.0 * u - w, y);
             text.draw(canvas, at, &value, t.row.size * u, t.button.face, colour);
         }
         hits.push((r, MenuHit::Item(line)));
+        if let Some((slide, track)) = track {
+            crate::style::draw_slider(canvas, track, slide.at(), chosen, theme, u);
+            hits.push((track, MenuHit::Slide(line)));
+        }
     }
     canvas.unclip();
 }
@@ -7369,6 +7664,190 @@ mod tests {
         assert_eq!(kept.choice_label(), "DualShock");
     }
 
+    /// A game whose core has these settings besides the app's own.
+    fn far_with(settings: serde_json::Value) -> Far {
+        let mut all = vec![serde_json::json!({
+            "id": "volume", "name": "Volume", "owner": "app", "kind": "range",
+            "min": 0, "max": 100, "step": 5, "unit": "%", "default": 100,
+        })];
+        all.extend(settings.as_array().cloned().unwrap_or_default());
+        // Each is a build of its own, as what a build says is kept.
+        let build = serde_json::json!(all).to_string().len().to_string();
+        let hello = serde_json::json!({
+            "emulator": {"name": "nesemu", "version": build, "commit": null, "files": ["nes"]},
+            "buttons": [{"name": "up", "pad": "up"}, {"name": "a", "pad": "east"}],
+            "settings": all,
+        });
+        let game = forge_app::mirror::Game {
+            id: "ab".repeat(20),
+            title: "A Game".into(),
+            frame_rate: 60.0,
+            changes_discs: false,
+        };
+        Far(forge_app::mirror::open(&hello, &game, &[]).expect("it opens"))
+    }
+
+    #[test]
+    fn the_first_page_of_every_theme_has_the_volume_as_a_slider() {
+        let root = std::env::temp_dir().join(format!("emuforge-volume-{}", std::process::id()));
+        let volume = |game: &Far| {
+            game.session().settings().iter().find(|s| s.id == VOLUME).expect("there is one").value
+        };
+        let mobile = |mobile_mode| MenuContext {
+            frontend_data: root.clone(),
+            mobile_mode,
+            ..MenuContext::default()
+        };
+        for style in crate::theme::UiStyle::ALL {
+            for (size, phone) in
+                [((1280, 720), false), ((412, 915), true), ((915, 412), true), ((1920, 1080), false)]
+            {
+                let _ = std::fs::remove_dir_all(&root);
+                let what = format!("{style:?} {size:?}");
+                let mut game = far_with(serde_json::json!([]));
+                let mut menu = InGame::new();
+                let spec = crate::theme::ThemeSpec { style, ..Default::default() };
+                menu.set_theme(spec.resolve(Some(true), None));
+                menu.set_context(mobile(phone));
+                menu.open(&mut game);
+                let mut pixels = vec![0u8; (size.0 * size.1 * 4) as usize];
+                menu.draw(&mut pixels, size, &game);
+                let (track, line) = (menu.hits.iter())
+                    .find_map(|&(r, h)| match h {
+                        MenuHit::Slide(i) => Some((r, i)),
+                        MenuHit::RailSlide => Some((r, usize::MAX)),
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| panic!("{what}: no slider"));
+                assert!(track.w >= 80.0 && track.x >= 0.0, "{what}: {track:?}");
+                // A pointer chooses any value, and it is kept when it is let go.
+                let y = f64::from(track.y + track.h * 0.5);
+                let x = |at: f32| f64::from(track.x + track.w * at);
+                assert!(menu.drag(DragPhase::Start, (x(0.9), y), &mut game), "{what}");
+                assert!(menu.drag(DragPhase::Move, (x(0.43), y + 300.0), &mut game));
+                assert_eq!(volume(&game), 43, "{what}");
+                assert!(!root.exists(), "{what}: it is still held");
+                assert!(menu.drag(DragPhase::End, (0.0, 0.0), &mut game));
+                assert!(!menu.drag(DragPhase::Move, (x(0.9), y), &mut game), "{what}: let go");
+                let store = core_settings::CoreProfileStore::load(&root, "nesemu");
+                let key = menu.game_id_key(&game);
+                assert!(store.is_game_setting_overridden(&key, VOLUME), "{what}");
+                // Buttons go from step to step, and stop at the ends.
+                if line == usize::MAX {
+                    assert_eq!(menu.forge_rail(&game)[menu.rail], RailItem::Volume, "{what}");
+                } else {
+                    assert_eq!(menu.chosen, line, "{what}");
+                }
+                for (a, (one, hit)) in menu.hits.iter().enumerate() {
+                    assert!(one.y + one.h <= size.1 as f32, "{what}: {hit:?} is off the screen");
+                    for (two, other) in &menu.hits[a + 1..] {
+                        let rail = |h: &MenuHit| matches!(h, MenuHit::Rail(_));
+                        let over = one.x < two.x + two.w - 0.5
+                            && two.x < one.x + one.w - 0.5
+                            && one.y < two.y + two.h - 0.5
+                            && two.y < one.y + one.h - 0.5;
+                        assert!(!(over && rail(hit) && rail(other)), "{what}: {hit:?} {other:?}");
+                    }
+                }
+                menu.press(Button::Right, &mut game);
+                assert_eq!(volume(&game), 45, "{what}");
+                for _ in 0..12 {
+                    menu.press(Button::Left, &mut game);
+                }
+                assert_eq!(volume(&game), 0, "{what}");
+                menu.press(Button::South, &mut game);
+                assert_eq!(volume(&game), 0, "{what}: choosing it is not loud");
+                menu.point((x(0.999), y), Point::Click, &mut game);
+                assert_eq!(volume(&game), 100, "{what}: a click on it goes there");
+                menu.point((f64::from(track.x) - 8.0, y), Point::Click, &mut game);
+                assert_eq!(volume(&game), 100, "{what}: and one on its name does not");
+                if let Some(to) = std::env::var_os("VOLUME_PICTURES") {
+                    menu.point((x(0.35), y), Point::Click, &mut game);
+                    pixels.fill(0);
+                    menu.draw(&mut pixels, size, &game);
+                    let name = format!("{style:?}-{}.png", size.0);
+                    let to = std::path::Path::new(&to).join(name);
+                    forge_app::files::write_png(&to, size, &pixels).expect("it is written");
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_game_that_is_like_its_profile_again_is_not_custom() {
+        let home = tempfile::tempdir().expect("a folder");
+        let mut game = far_with(serde_json::json!([{
+            "id": "filter", "name": "Filter", "owner": "core", "kind": "choice",
+            "choices": ["Off", "Soft", "Sharp"], "default": "Off",
+        }]));
+        let mut menu = InGame::new();
+        menu.set_context(MenuContext { frontend_data: home.path().into(), ..Default::default() });
+        menu.open(&mut game);
+        let index = |game: &Far, id: &str| {
+            game.session().settings().iter().find(|s| s.id == id).expect("there is one").index
+        };
+        let (volume, filter) = (index(&game, VOLUME), index(&game, "filter"));
+        let label = |menu: &InGame, game: &Far| {
+            core_settings::CoreProfileStore::load(home.path(), "nesemu")
+                .game_profile_label(&menu.game_id_key(game))
+        };
+        menu.step(&mut game, volume, false, false);
+        menu.step(&mut game, filter, true, true);
+        assert_eq!(label(&menu, &game), "Custom");
+        menu.step(&mut game, volume, true, false);
+        assert_eq!(label(&menu, &game), "Custom", "the filter is still its own");
+        menu.step(&mut game, filter, false, true);
+        assert_eq!(label(&menu, &game), "Default");
+
+        // It goes back to the profile that it had, and what that profile has is not a default.
+        let mut store = core_settings::CoreProfileStore::load(home.path(), "nesemu");
+        let mut soft = core_settings::ProfileData::default();
+        soft.settings.insert("filter".into(), "Soft".into());
+        store.create_profile("Soft", Some(soft)).expect("a profile");
+        let key = menu.game_id_key(&game);
+        store.assign_game_profile(&key, "A Game", Some("Soft"));
+        store.set_game_setting_override(&key, "A Game", "volume", "100");
+        store.save(home.path(), "nesemu").expect("kept");
+        menu.open(&mut game);
+        assert_eq!(label(&menu, &game), "Soft", "one that was kept before is dropped too");
+        menu.put(&mut game, filter, 0, true);
+        menu.put(&mut game, filter, 2, true);
+        assert_eq!(label(&menu, &game), "Custom");
+        menu.put(&mut game, filter, 1, true);
+        assert_eq!(label(&menu, &game), "Soft");
+
+        // The same with the touch controls and the buttons.
+        menu.ensure_touch_layout(&game);
+        let first = menu.touch_layout.as_ref().expect("a layout").enabled;
+        for (enabled, is) in [(!first, "Custom"), (first, "Soft")] {
+            menu.touch_layout.as_mut().expect("a layout").enabled = enabled;
+            menu.save_touch_layout_live(&mut game);
+            assert_eq!(label(&menu, &game), is);
+        }
+        menu.ensure_ctrl_editor(&game);
+        let first = menu.ctrl_editor.as_ref().expect("an editor").controls_text().expect("some");
+        let other = first.replacen("key up = ArrowUp", "key up = KeyT", 1);
+        assert_ne!(other, first, "{first}");
+        for (text, is) in [(&other, "Custom"), (&first, "Soft")] {
+            menu.ctrl_editor.as_mut().expect("an editor").apply_controls_text(Some(text));
+            menu.sync_in_game_controls(&mut game);
+            assert_eq!(label(&menu, &game), is, "{text}");
+        }
+    }
+
+    #[test]
+    fn audio_has_a_page_only_when_there_is_more_than_the_volume() {
+        let pages = |game: &Far| InGame::new().sidebar_pages(game);
+        let audio = Page::Settings(SettingCategory::Audio);
+        assert!(!pages(&far_with(serde_json::json!([]))).contains(&audio));
+        let more = serde_json::json!([{
+            "id": "fm_volume", "name": "FM volume", "owner": "core", "kind": "range",
+            "min": 0, "max": 200, "step": 10, "unit": "%", "default": 100,
+        }]);
+        assert!(pages(&far_with(more)).contains(&audio));
+    }
+
     #[test]
     fn a_page_that_is_drawn_points_at_its_rows_and_a_question_at_its_answers() {
         let shown = Shown {
@@ -7456,6 +7935,7 @@ mod tests {
             ],
             cats: vec![SettingCategory::Video, SettingCategory::System],
             toggles: Vec::new(),
+            volume: None,
             sub: "TESTEMU 0.1 \u{b7} USA".into(),
             used_slots: 1,
         };

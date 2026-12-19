@@ -388,6 +388,8 @@ pub enum CoreSettingsHit {
     EditorTab(ProfileEditorTab),
     /// Step setting at visible index `idx` (`true` = next, `false` = prev).
     StepSetting(usize, bool),
+    /// The slider of the setting at visible index `idx`.
+    SlideSetting(usize),
     /// Reset setting at visible index `idx` back to inherited default.
     ResetSetting(usize),
     /// Restore all settings, controls, and touch overrides on the open profile/game target.
@@ -1349,8 +1351,15 @@ impl Setup {
             let emulator = emulator.clone();
             let target = target.clone();
             let text = self.touch_layout.to_text();
+            let under = self.core_settings.store.under(&target);
+            let system = &self.touch_layout.system;
+            let under = core_settings::resolve_launch_touch(&under, &self.facts.data, system);
+            let own = (text != under.to_text()).then_some(text);
             if let Some(data) = self.core_settings.store.target_data_mut(&target) {
-                data.touch_layout = Some(text);
+                data.touch_layout = own;
+                if let ProfileTarget::Game { game_id, .. } = &target {
+                    self.core_settings.store.prune_game_if_default(game_id);
+                }
                 let _ = self.core_settings.store.save(&self.facts.data, &emulator);
             }
             return;
@@ -1519,12 +1528,40 @@ impl Setup {
             .get(setting_name)
             .and_then(|raw| item.values.parse(raw))
             .unwrap_or(item.default);
-        let next = item.values.step(cur, up, true);
+        // A volume does not go from silent to its loudest.
+        let next = item.values.step(cur, up, item.values.slide(setting_name, cur).is_none());
         let persisted = item.values.format_persisted(next);
-        if let Some(data) = self.core_settings.store.target_data_mut(&target) {
+        let store = &mut self.core_settings.store;
+        if let Some(data) = store.target_data_mut(&target) {
             data.settings.insert(setting_name.to_owned(), persisted);
-            let _ = self.core_settings.store.save(&self.facts.data, &emulator);
+            store.settle(&target, core_settings::defaults_of(&defs));
+            let _ = store.save(&self.facts.data, &emulator);
         }
+        }
+    }
+
+    /// Slides the volume at visible index `idx` to `at`, from 0 to 1. It is kept when it is let go.
+    pub fn slide_profile_setting(&mut self, idx: usize, at: f32, keep: bool) {
+        let CoreSettingsPage::Edit { emulator, target, tab, .. } = self.core_settings.page.clone()
+        else {
+            return;
+        };
+        let Some(found) = crate::cores::loaded(&emulator) else { return };
+        let Ok(core) = found.core() else { return };
+        let dir = core_settings::core_data_dir(&self.facts.data, self.facts.android, &emulator);
+        let defs = core_settings::settings_for_emulator(core.emulator, Some(&dir));
+        let mut of_tab = defs.iter().filter(|d| Some(d.category) == tab.setting_category());
+        let Some(item) = of_tab.nth(idx) else { return };
+        let Some(value) = item.values.slid(&item.name, at) else { return };
+        self.core_settings.selected = idx;
+        self.sidebar_focus = false;
+        let store = &mut self.core_settings.store;
+        if let Some(data) = store.target_data_mut(&target) {
+            data.settings.insert(item.name.clone(), item.values.format_persisted(value));
+            if keep {
+                store.settle(&target, core_settings::defaults_of(&defs));
+                let _ = store.save(&self.facts.data, &emulator);
+            }
         }
     }
 
@@ -1555,10 +1592,15 @@ impl Setup {
         else {
             return;
         };
-        if let Some(text) = self.controller_editor.controls_text()
-            && let Some(data) = self.core_settings.store.target_data_mut(&target)
-        {
-            data.controls = Some(text);
+        let under = self.core_settings.store.under(&target);
+        let dir = core_settings::core_data_dir(&self.facts.data, self.facts.android, &emulator);
+        let under = core_settings::resolve_launch_controls(&under, Some(&dir));
+        let own = self.controller_editor.controls_unlike(under.as_deref());
+        if let Some(data) = self.core_settings.store.target_data_mut(&target) {
+            data.controls = own;
+            if let ProfileTarget::Game { game_id, .. } = &target {
+                self.core_settings.store.prune_game_if_default(game_id);
+            }
             let _ = self.core_settings.store.save(&self.facts.data, &emulator);
         }
     }
@@ -2241,6 +2283,7 @@ impl Setup {
                 }
             }
             CoreSettingsHit::EditorTab(tab) => self.set_profile_editor_tab(tab),
+            CoreSettingsHit::SlideSetting(_) => {}
             CoreSettingsHit::StepSetting(idx, up) => {
                 if let CoreSettingsPage::Edit { emulator, tab, .. } =
                     self.core_settings.page.clone()
@@ -3807,6 +3850,7 @@ impl Setup {
                         self.core_settings.selected = (self.core_settings.selected + 1) % len;
                     }
                     Button::Left => self.step_profile_setting(&active_name, false),
+                    Button::South if active_name.ends_with("volume") => {}
                     Button::Right | Button::South => self.step_profile_setting(&active_name, true),
                     Button::West
                         if self

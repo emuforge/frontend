@@ -12,6 +12,8 @@ pub mod ui {
     pub const CONTROLLER: &str = "\u{e26e}";
     /// Settings gear icon.
     pub const GEAR: &str = "\u{e270}";
+    /// Speaker icon.
+    pub const SPEAKER: &str = "\u{e44a}";
     /// Sliders icon.
     pub const SLIDERS: &str = "\u{e434}";
     /// Search magnifying glass icon.

@@ -261,6 +261,8 @@ pub struct SetupView {
     touch_rgba: Vec<u8>,
     system_icons: Vec<Option<Image>>,
     wheel_rect: Rect,
+    /// The slider that a pointer holds: its row, its track and where it is.
+    sliding: Option<(usize, Rect, f32)>,
     val_slider_rect: Rect,
     custom_dragging: Option<CustomDrag>,
     wheel_cache: Option<WheelCache>,
@@ -418,6 +420,34 @@ impl SetupView {
             },
             DragPhase::End => self.custom_dragging.take().is_some(),
         }
+    }
+
+    /// A pointer holds a slider, moves it and lets it go.
+    pub fn handle_slider_drag(
+        &mut self,
+        phase: DragPhase,
+        at: (f64, f64),
+        setup: &mut Setup,
+    ) -> bool {
+        let at = (at.0 as f32, at.1 as f32);
+        if phase == DragPhase::Start {
+            let hit = self.hits.iter().rev().find(|(rect, _)| rect.contains(at)).copied();
+            self.sliding = match hit {
+                Some((track, Hit::CoreSettings(CoreSettingsHit::SlideSetting(idx)))) => {
+                    Some((idx, track, 0.0))
+                }
+                _ => None,
+            };
+        }
+        let Some((idx, track, mut to)) = self.sliding else { return false };
+        if phase == DragPhase::End {
+            self.sliding = None;
+        } else {
+            to = (at.0 - track.x) / track.w.max(1.0);
+            self.sliding = Some((idx, track, to));
+        }
+        setup.slide_profile_setting(idx, to, phase == DragPhase::End);
+        true
     }
 
     /// Direct 1:1 pointer drag handler for repositioning touch controls inside the preview or

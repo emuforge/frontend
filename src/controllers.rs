@@ -1249,6 +1249,16 @@ impl ControllerEditor {
         }
     }
 
+    /// The controls as [`Self::controls_text`] has them, or nothing when they are the same as
+    /// those of `under`: a file of controls, or nothing for the defaults.
+    #[must_use]
+    pub fn controls_unlike(&self, under: Option<&str>) -> Option<String> {
+        let mut same = self.clone();
+        same.apply_controls_text(under);
+        let under = same.controls_text();
+        self.controls_text().filter(|text| Some(text) != under.as_ref())
+    }
+
     /// Active deadzone override, or `default`.
     #[must_use]
     pub fn deadzone_or(&self, default: u8) -> u8 {
