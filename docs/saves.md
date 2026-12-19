@@ -28,3 +28,13 @@ Third-party libretro cores store their isolated saves and core options under
 
 Open **Settings -> Saves** (or **Game Saves** inside the in-game pause menu) to inspect per-game
 battery saves and savestate slots, export normalized backups, or clean up unused slots.
+
+## With a server's library
+
+A server ([emuserver](https://github.com/emuforge/emuserver)) keeps the saves of its games for every
+device. One save of each game is in use: the one that was written last. Before a game starts, the app
+gets it, and after the game ended, what it kept goes back. Without the server, the game plays on with
+the save that is here, which goes there the next time.
+
+**Saves...** in a game's menu, and **Settings -> Saves**, show all of them, each with its device and
+date, to take another one into use or to delete one. Savestates stay on the device.
