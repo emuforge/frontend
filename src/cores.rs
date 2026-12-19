@@ -429,8 +429,10 @@ pub struct Found {
     pub tag: String,
     /// The channel that it is of, or nothing for such a build.
     pub channel: Option<Channel>,
-    /// The channel that is wanted, which may be still to come.
-    pub wanted: Channel,
+    /// The channel that is wanted, or such a build. It may be still to come.
+    pub wanted: Option<Channel>,
+    /// Whether there is such a build.
+    pub own: bool,
     /// The releases that there are.
     pub stable: Option<String>,
     /// See `stable`.
@@ -442,6 +444,17 @@ pub struct Found {
 
 #[cfg(target_family = "wasm")]
 impl Found {
+    /// What can be chosen: a build of the admin's own (nothing), and the channels that have one.
+    #[must_use]
+    pub fn choices(&self) -> Vec<Option<Channel>> {
+        let all = [
+            (self.own, None),
+            (self.stable.is_some(), Some(Channel::Stable)),
+            (self.nightly.is_some(), Some(Channel::Nightly)),
+        ];
+        all.into_iter().filter_map(|(is, choice)| is.then_some(choice)).collect()
+    }
+
     /// What the core is, as its settings and controls need it. It does not run here.
     ///
     /// # Errors
@@ -468,7 +481,8 @@ pub fn set_server_cores(cores: &[serde_json::Value]) {
             version: text(&hello["emulator"], "version").unwrap_or_default(),
             tag: text(core, "tag").unwrap_or_default(),
             channel: text(core, "channel").and_then(|c| Channel::parse(&c)),
-            wanted: text(core, "wanted").and_then(|c| Channel::parse(&c)).unwrap_or_default(),
+            wanted: text(core, "wanted").and_then(|c| Channel::parse(&c)),
+            own: core["own"] == true,
             stable: text(core, "stable"),
             nightly: text(core, "nightly"),
             emulator: forge_app::mirror::emulator(hello).ok(),
@@ -519,7 +533,7 @@ impl CoreUpdater {
                 installed: Some(InstalledMeta {
                     emulator: core.name.clone(),
                     channel: core.channel.unwrap_or_default(),
-                    tag: if core.tag.is_empty() { "own build".into() } else { core.tag.clone() },
+                    tag: if core.tag.is_empty() { core.version.clone() } else { core.tag.clone() },
                     date: String::new(),
                     sha256: None,
                     library: format!("{}.wasm", core.name),
@@ -528,10 +542,7 @@ impl CoreUpdater {
                 latest_nightly: core.nightly.clone(),
                 up_to_date: true,
                 // The other channel's comes.
-                updating: match core.wanted {
-                    Channel::Stable => core.stable.is_some(),
-                    Channel::Nightly => core.nightly.is_some(),
-                } && core.channel.is_some_and(|is| is != core.wanted),
+                updating: core.channel != core.wanted && core.choices().contains(&core.wanted),
                 ..CoreState::default()
             };
             (core.name.clone(), state)
@@ -583,31 +594,48 @@ pub fn loaded(emulator_id: &str) -> Option<&'static Found> {
     registry().read().unwrap_or_else(PoisonError::into_inner).get(emulator_id).copied()
 }
 
-/// The channel that an emulator's core is taken from: the player's choice, or the server's in a page.
+/// **The channels that an emulator's core can be taken from**, and the place of the one that is:
+/// the player's choice, or the server's in a page, where a build of the admin's own is one too
+/// (nothing). Where there is no other, there is nothing to choose.
 #[must_use]
-pub fn channel(settings: &crate::settings::Settings, emulator_id: &str) -> Channel {
+pub fn choices(
+    settings: &crate::settings::Settings,
+    emulator_id: &str,
+) -> Option<(Vec<Option<Channel>>, usize)> {
+    let core = loaded(emulator_id)?;
     #[cfg(not(target_family = "wasm"))]
-    {
-        settings.channel_for(emulator_id)
-    }
+    let (all, is) = {
+        let _ = core;
+        (
+            vec![Some(Channel::Stable), Some(Channel::Nightly)],
+            Some(settings.channel_for(emulator_id)),
+        )
+    };
     #[cfg(target_family = "wasm")]
-    {
+    let (all, is) = {
         let _ = settings;
-        loaded(emulator_id).map(|core| core.wanted).unwrap_or_default()
-    }
+        (core.choices(), core.wanted)
+    };
+    let at = all.iter().position(|one| *one == is).unwrap_or(0);
+    (all.len() > 1).then_some((all, at))
 }
 
-/// Whether another channel can be chosen for it: in a page only where
-/// there are both, and it is no build of the admin's own.
+/// The channel that comes after it in the switch.
 #[must_use]
-pub fn has_channels(emulator_id: &str) -> bool {
-    #[cfg(not(target_family = "wasm"))]
-    {
-        loaded(emulator_id).is_some()
-    }
-    #[cfg(target_family = "wasm")]
-    {
-        loaded(emulator_id).is_some_and(|core| core.stable.is_some() && core.nightly.is_some())
+pub fn next_choice(
+    settings: &crate::settings::Settings,
+    emulator_id: &str,
+) -> Option<Option<Channel>> {
+    let (all, at) = choices(settings, emulator_id)?;
+    Some(all[(at + 1) % all.len()])
+}
+
+/// What a choice is called.
+#[must_use]
+pub const fn choice_label(choice: Option<Channel>) -> &'static str {
+    match choice {
+        Some(channel) => channel.label(),
+        None => "Own Build",
     }
 }
 

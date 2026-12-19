@@ -3837,7 +3837,7 @@ impl Setup {
                 let sys_idx = order[self.cores_selected - 1];
                 if self.chooses_cores()
                     && let Some(id) = SYSTEMS[sys_idx].emulator_id()
-                    && crate::cores::has_channels(id)
+                    && crate::cores::loaded(id).is_some()
                 {
                     return Effect::SwitchCoreChannel(id.to_owned());
                 }

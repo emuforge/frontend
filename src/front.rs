@@ -577,16 +577,18 @@ impl Front {
                 self.home.ports = self.settings.port_tunings();
             }
             Effect::SwitchCoreChannel(emu_id) => {
-                let next = crate::cores::channel(&self.settings, &emu_id).toggle();
+                let Some(next) = crate::cores::next_choice(&self.settings, &emu_id) else { return };
                 if cfg!(target_family = "wasm") {
                     let action = "server_core_channel";
-                    let ask = serde_json::json!({ "action": action, "id": emu_id, "channel": next.as_str() });
+                    let ask = serde_json::json!({ "action": action, "id": emu_id, "channel": next.map_or("own", crate::cores::Channel::as_str) });
                     self.pending_actions.push(ask.to_string());
                     if let Some(setup) = &mut self.setup {
-                        setup.said = Some(format!("The server gets {emu_id} ({})...", next.label()));
+                        let what = crate::cores::choice_label(next);
+                        setup.said = Some(format!("The server gets {emu_id} ({what})..."));
                     }
                     return;
                 }
+                let next = next.unwrap_or_default();
                 self.settings.core_channels.insert(emu_id.clone(), next);
                 self.updater.switch_channel_async(emu_id.clone(), next);
                 self.note_restart_required(format!("{emu_id} channel ({})", next.label()));

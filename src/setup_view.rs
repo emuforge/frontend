@@ -5260,8 +5260,7 @@ impl SetupView {
                     Face::Regular,
                     c.dim,
                 );
-                if can_switch && crate::cores::has_channels(emu_id) {
-                    let ch = crate::cores::channel(settings, emu_id);
+                if can_switch && let Some((all, at)) = crate::cores::choices(settings, emu_id) {
                     let bw = 84.0 * u;
                     let bh = 38.0 * u;
                     let br = Rect::new(r.x + r.w - bw - 10.0 * u, r.y + (r.h - bh) * 0.5, bw, bh);
@@ -5269,7 +5268,7 @@ impl SetupView {
                     text.draw_centred(
                         canvas,
                         (br.x + br.w * 0.5, br.y + br.h * 0.5 + 4.5 * u),
-                        ch.label(),
+                        crate::cores::choice_label(all[at]),
                         12.0 * u,
                         Face::Bold,
                         c.text,
@@ -6302,14 +6301,13 @@ impl SetupView {
             let mut rx = row.x + row.w - 10.0 * u;
 
             // Post-download Stable / Nightly channel toggle button (desktop only, once installed)
-            if let Some(id) = emu_id.filter(|id| crate::cores::has_channels(id))
+            if let Some((all, at)) = emu_id.and_then(|id| crate::cores::choices(settings, id))
                 && setup.chooses_cores()
             {
-                let ch = crate::cores::channel(settings, id);
-                let ch_lbl = format!("{}  <>", ch.label());
+                let ch_lbl = format!("{}  <>", crate::cores::choice_label(all[at]));
                 let cw = 96.0 * u;
                 let cr = Rect::new(rx - cw, row.y + 5.0 * u, cw, row.h - 10.0 * u);
-                let bg = if ch == crate::cores::Channel::Nightly {
+                let bg = if all[at] == Some(crate::cores::Channel::Nightly) {
                     Rgba::hex(0xd99b26).alpha(55)
                 } else {
                     c.panel
