@@ -42,6 +42,8 @@ pub enum Category {
     CoreSettings,
     /// Battery saves, multi-save backups, import/export, and savestates across all cores.
     Saves,
+    /// Self-hosted emuserver administration (ROM folders, keys, scraper, sign out).
+    Server,
     /// Version and open-source attributions.
     About,
 }
@@ -56,6 +58,19 @@ impl Category {
         Self::Metadata,
         Self::Controllers,
         Self::Appearance,
+        Self::About,
+    ];
+
+    /// All categories in sidebar order when connected to `emuserver`.
+    pub const SERVER_ALL: [Self; 9] = [
+        Self::Library,
+        Self::Cores,
+        Self::CoreSettings,
+        Self::Saves,
+        Self::Metadata,
+        Self::Controllers,
+        Self::Appearance,
+        Self::Server,
         Self::About,
     ];
 
@@ -77,6 +92,12 @@ impl Category {
         if mobile_bundled { &Self::MOBILE_ALL } else { &Self::ALL }
     }
 
+    /// Visible categories including `Server` when connected to `emuserver`.
+    #[must_use]
+    pub const fn visible_for(mobile_bundled: bool, server_mode: bool) -> &'static [Self] {
+        if server_mode { &Self::SERVER_ALL } else { Self::visible(mobile_bundled) }
+    }
+
     /// Sidebar label.
     pub fn label(self) -> &'static str {
         match self {
@@ -87,6 +108,7 @@ impl Category {
             Self::Cores => "Cores",
             Self::CoreSettings => "Core Settings",
             Self::Saves => "Saves",
+            Self::Server => "Server",
             Self::About => "About",
         }
     }
@@ -101,6 +123,7 @@ impl Category {
             Self::Cores => ui::CPU,
             Self::CoreSettings => ui::SLIDERS,
             Self::Saves => ui::DATABASE,
+            Self::Server => ui::GEAR,
             Self::About => ui::INFO,
         }
     }
@@ -810,6 +833,60 @@ pub enum Effect {
     RestoreGamepadDefaults,
     /// Restart the frontend application to apply settings that require a restart.
     RestartApp,
+    /// Server admin: trigger read-only ROM folder rescan.
+    ServerRescan,
+    /// Server admin: request adding a read-only ROM folder path.
+    ServerAddFolder(String),
+    /// Server admin: remove a configured ROM folder path.
+    ServerRemoveFolder(String),
+    /// Server admin: mint a new pairing/application key with the given name.
+    ServerCreateKey(String),
+    /// Server admin: revoke an application key by ID.
+    ServerRevokeKey(String),
+    /// Server admin: scrape missing metadata & artwork on the server.
+    ServerScrapeMissing,
+    /// Server admin: open the Metadata category.
+    ServerOpenMetadata,
+    /// Server admin: sign out of the current session.
+    ServerSignOut,
+}
+
+/// Summary of one `emuserver` pairing/application key shown inside Settings -> Server.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ServerKeyInfo {
+    /// Key identifier.
+    pub id: String,
+    /// Human-readable label.
+    pub name: String,
+    /// Safe non-secret prefix (e.g. `efk_ab12...`).
+    pub prefix: String,
+    /// Creation timestamp (Unix seconds).
+    pub created_at: i64,
+    /// Last-used timestamp (Unix seconds), if any.
+    pub last_used: Option<i64>,
+}
+
+/// Live `emuserver` status displayed inside Settings -> Server.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ServerInfo {
+    /// Server version string.
+    pub version: String,
+    /// Number of games indexed across read-only folders.
+    pub games: usize,
+    /// Number of available `.wasm` cores.
+    pub cores: usize,
+    /// Configured read-only ROM directories on the server.
+    pub folders: Vec<String>,
+    /// Active pairing/application keys.
+    pub keys: Vec<ServerKeyInfo>,
+    /// Newly minted key shown once after creation.
+    pub last_created_key: Option<String>,
+    /// Live scraper status summary (e.g. `"Scraping 4/20..."`).
+    pub scrape_status: Option<String>,
+    /// Whether IGDB credentials are configured on the server.
+    pub has_igdb: bool,
+    /// Whether a SteamGridDB API key is configured on the server.
+    pub has_sgdb: bool,
 }
 
 /// Clickable sub-part of a row.
@@ -858,6 +935,10 @@ pub struct Facts {
     pub restart_required: Vec<String>,
     /// Map of canonical game IDs (and ROM stems) to clean display titles from the library.
     pub game_titles: HashMap<String, String>,
+    /// `true` when running connected to `emuserver` (exposes the Server admin category).
+    pub server_mode: bool,
+    /// Live `emuserver` status, folders, and pairing keys for Settings -> Server.
+    pub server_info: ServerInfo,
 }
 
 /// **The settings screen state.**
@@ -2226,6 +2307,7 @@ impl Setup {
                 | Category::Cores
                 | Category::CoreSettings
                 | Category::Saves
+                | Category::Server
                 | Category::About => Vec::new(),
             },
             Page::BrowseRoot(browser) => browser_rows_root(browser),
@@ -2973,13 +3055,15 @@ impl Setup {
                         return Effect::Close;
                     }
                     Button::L1 if !in_subtabs => {
-                        let cats = Category::visible(self.facts.android);
+                        let cats =
+                            Category::visible_for(self.facts.android, self.facts.server_mode);
                         let next = self.category.step_in(cats, -1);
                         self.set_category(next, settings);
                         return Effect::None;
                     }
                     Button::R1 if !in_subtabs => {
-                        let cats = Category::visible(self.facts.android);
+                        let cats =
+                            Category::visible_for(self.facts.android, self.facts.server_mode);
                         let next = self.category.step_in(cats, 1);
                         self.set_category(next, settings);
                         return Effect::None;
@@ -2988,7 +3072,7 @@ impl Setup {
                 }
                 // Strict Left/Right sidebar focus model (including bottom Restore All Defaults):
                 if self.sidebar_focus {
-                    let cats = Category::visible(self.facts.android);
+                    let cats = Category::visible_for(self.facts.android, self.facts.server_mode);
                     let first = cats[0];
                     let last = *cats.last().unwrap_or(&Category::About);
                     match button {
@@ -3031,6 +3115,12 @@ impl Setup {
                     Category::Saves => return self.press_saves(button),
                     Category::Cores => return self.press_cores(button),
                     Category::Appearance => return self.press_appearance(button, settings),
+                    Category::Server => {
+                        if button == Button::Left || button == Button::East {
+                            self.sidebar_focus = true;
+                        }
+                        return Effect::None;
+                    }
                     Category::About => return self.press_about(button),
                     Category::Metadata => return self.press_metadata(button, settings),
                     Category::Library => {}

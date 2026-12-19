@@ -59,6 +59,12 @@ pub struct Front {
     settings_dirty: bool,
     #[cfg(target_family = "wasm")]
     rescan_requested: bool,
+    /// When `true`, Settings exposes the `Server` admin category (`emuserver`).
+    pub server_mode: bool,
+    /// Live `emuserver` status displayed inside Settings -> Server.
+    pub server_info: crate::setup::ServerInfo,
+    /// JSON actions queued by Settings -> Server / Metadata for the browser host to dispatch.
+    pub pending_actions: Vec<String>,
 }
 
 impl Front {
@@ -114,7 +120,25 @@ impl Front {
             settings_dirty: false,
             #[cfg(target_family = "wasm")]
             rescan_requested: false,
+            server_mode: false,
+            server_info: crate::setup::ServerInfo::default(),
+            pending_actions: Vec::new(),
         }
+    }
+
+    /// Updates live `emuserver` status inside the open Settings view (if open) and cache.
+    pub fn set_server_info(&mut self, info: crate::setup::ServerInfo) {
+        self.server_info = info.clone();
+        if let Some(setup) = &mut self.setup {
+            setup.facts.server_mode = self.server_mode;
+            setup.facts.server_info = info;
+        }
+        self.changed = true;
+    }
+
+    /// Drains queued JSON actions (scrape, credentials, server admin) for the host to execute.
+    pub fn take_pending_actions(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.pending_actions)
     }
 
     /// Returns updated `settings.txt` text whenever a setting changed in the browser.
@@ -130,6 +154,17 @@ impl Front {
     #[cfg(target_family = "wasm")]
     pub fn take_rescan_requested(&mut self) -> bool {
         std::mem::take(&mut self.rescan_requested)
+    }
+
+    /// Opens or closes Settings (used by the Xbox / Guide button on controllers).
+    pub fn toggle_settings(&mut self) {
+        if self.setup.is_some() {
+            self.setup = None;
+            self.home.mark_changed();
+        } else {
+            self.open_settings(None);
+        }
+        self.changed = true;
     }
 
     /// Marks `Front` dirty so the browser host redraws on the next frame.
@@ -245,6 +280,8 @@ impl Front {
             pending_reports,
             restart_required: self.restart_required.clone(),
             game_titles,
+            server_mode: self.server_mode,
+            server_info: self.server_info.clone(),
         }
     }
 
@@ -474,6 +511,17 @@ impl Front {
             }
             Effect::SaveCredentials => {
                 if let Some(setup) = &self.setup {
+                    if self.server_mode {
+                        let json = serde_json::json!({
+                            "action": "save_creds",
+                            "igdb_id": setup.igdb_client_id.trim(),
+                            "igdb_secret": setup.igdb_client_secret.trim(),
+                            "sgdb_key": setup.sgdb_api_key.trim(),
+                        })
+                        .to_string();
+                        self.pending_actions.push(json);
+                        return;
+                    }
                     let mut creds = Credentials::read(&self.data);
                     creds.igdb_client_id = setup.igdb_client_id.trim().to_owned();
                     creds.igdb_client_secret = setup.igdb_client_secret.trim().to_owned();
@@ -486,6 +534,16 @@ impl Front {
                 return;
             }
             Effect::TestIgdb { client_id, client_secret } => {
+                if self.server_mode {
+                    let json = serde_json::json!({
+                        "action": "test_igdb",
+                        "client_id": client_id,
+                        "client_secret": client_secret,
+                    })
+                    .to_string();
+                    self.pending_actions.push(json);
+                    return;
+                }
                 if let Some(meta) = &mut self.home.meta {
                     meta.test_igdb(client_id, client_secret);
                 } else if let Some(setup) = &mut self.setup {
@@ -494,6 +552,15 @@ impl Front {
                 return;
             }
             Effect::TestSteamGridDb { api_key } => {
+                if self.server_mode {
+                    let json = serde_json::json!({
+                        "action": "test_sgdb",
+                        "api_key": api_key,
+                    })
+                    .to_string();
+                    self.pending_actions.push(json);
+                    return;
+                }
                 if let Some(meta) = &mut self.home.meta {
                     meta.test_steamgriddb(api_key);
                 } else if let Some(setup) = &mut self.setup {
@@ -515,8 +582,64 @@ impl Front {
                 self.home.fetch_arcade_art();
             }
             Effect::ScrapeSystem(sys) => {
+                if self.server_mode {
+                    let folder = sys.and_then(|i| SYSTEMS.get(i)).map(|s| s.folder);
+                    let json = serde_json::json!({
+                        "action": "scrape",
+                        "system": folder,
+                    })
+                    .to_string();
+                    self.pending_actions.push(json);
+                    if let Some(setup) = &mut self.setup {
+                        setup.said = Some("Started server-side metadata scrape...".into());
+                    }
+                    return;
+                }
                 self.home.scrape_system(sys, true);
                 self.setup = None;
+                return;
+            }
+            Effect::ServerRescan => {
+                self.pending_actions.push(r#"{"action":"server_rescan"}"#.into());
+                return;
+            }
+            Effect::ServerAddFolder(path) => {
+                self.pending_actions.push(
+                    serde_json::json!({ "action": "server_add_folder", "path": path }).to_string(),
+                );
+                return;
+            }
+            Effect::ServerRemoveFolder(path) => {
+                self.pending_actions.push(
+                    serde_json::json!({ "action": "server_remove_folder", "path": path })
+                        .to_string(),
+                );
+                return;
+            }
+            Effect::ServerCreateKey(name) => {
+                self.pending_actions.push(
+                    serde_json::json!({ "action": "server_create_key", "name": name }).to_string(),
+                );
+                return;
+            }
+            Effect::ServerRevokeKey(id) => {
+                self.pending_actions.push(
+                    serde_json::json!({ "action": "server_revoke_key", "id": id }).to_string(),
+                );
+                return;
+            }
+            Effect::ServerScrapeMissing => {
+                self.pending_actions.push(r#"{"action":"scrape","system":null}"#.into());
+                return;
+            }
+            Effect::ServerOpenMetadata => {
+                if let Some(setup) = &mut self.setup {
+                    setup.set_category(Category::Metadata, &self.settings);
+                }
+                return;
+            }
+            Effect::ServerSignOut => {
+                self.pending_actions.push(r#"{"action":"server_signout"}"#.into());
                 return;
             }
         }
@@ -932,6 +1055,26 @@ impl View for Front {
                 self.changed = true;
                 return Flow::Stay;
             }
+            Hit::ServerRescan => Effect::ServerRescan,
+            Hit::ServerAddFolder => Effect::ServerAddFolder(String::new()),
+            Hit::ServerRemoveFolder(i) => {
+                if let Some(path) = self.server_info.folders.get(i).cloned() {
+                    Effect::ServerRemoveFolder(path)
+                } else {
+                    Effect::None
+                }
+            }
+            Hit::ServerCreateKey => Effect::ServerCreateKey(String::new()),
+            Hit::ServerRevokeKey(i) => {
+                if let Some(k) = self.server_info.keys.get(i) {
+                    Effect::ServerRevokeKey(k.id.clone())
+                } else {
+                    Effect::None
+                }
+            }
+            Hit::ServerScrapeMissing => Effect::ServerScrapeMissing,
+            Hit::ServerOpenMetadata => Effect::ServerOpenMetadata,
+            Hit::ServerSignOut => Effect::ServerSignOut,
         };
         if !matches!(hit, Hit::Row(_, Part::Row)) {
             self.view.follow();
@@ -966,6 +1109,17 @@ impl View for Front {
         } else if self.view.scroll_end(self.home.gpu_accelerated) {
             self.changed = true;
         }
+    }
+
+    fn hover(&mut self, at: Option<(f64, f64)>) -> bool {
+        if self.setup.is_none() {
+            return self.home.hover(at);
+        }
+        let (interactive, changed) = self.view.set_hover(at);
+        if changed {
+            self.changed = true;
+        }
+        interactive
     }
 
     fn drag(&mut self, phase: DragPhase, at: (f64, f64)) -> bool {

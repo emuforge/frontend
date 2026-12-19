@@ -497,6 +497,7 @@ pub struct Home {
     pub(crate) top: f32,
     changed: bool,
     pub(crate) hits: Vec<(Rect, Hit)>,
+    hover_rect: Option<Rect>,
     pub(crate) seen: (usize, usize),
     pub(crate) search: Search,
     pub(crate) versions: Option<usize>,
@@ -690,6 +691,7 @@ impl Home {
             top: 0.0,
             changed: true,
             hits: Vec::new(),
+            hover_rect: None,
             seen: (1, 1),
             search: Search::default(),
             versions: None,
@@ -6294,8 +6296,39 @@ impl View for Home {
         }
         let mut canvas = Canvas::new(rgba, size);
         self.draw_all(&mut canvas);
+        if let Some(hr) = self.hover_rect {
+            let mut hi = self.theme.colours.accent;
+            hi.3 = 44;
+            canvas.rounded(hr, 8.0 * self.last_u.max(0.5), hi);
+            let mut ring = self.theme.colours.accent;
+            ring.3 = 195;
+            canvas.outline(hr, 8.0 * self.last_u.max(0.5), (1.5 * self.last_u).max(1.0), ring);
+        }
         self.changed = false;
         self.want_seen();
+    }
+
+    fn hover(&mut self, at: Option<(f64, f64)>) -> bool {
+        if self.playing.is_some() {
+            return false;
+        }
+        let next = at.and_then(|(x, y)| {
+            let pos = (x as f32, y as f32);
+            self.hits.iter().rev().find_map(|(rect, hit)| {
+                if !rect.contains(pos) {
+                    return None;
+                }
+                if matches!(hit, Hit::QuitOutside | Hit::QuitPanel) {
+                    return None;
+                }
+                Some(*rect)
+            })
+        });
+        if next != self.hover_rect {
+            self.hover_rect = next;
+            self.changed = true;
+        }
+        next.is_some()
     }
 
     fn press(&mut self, button: Button) -> Flow {
