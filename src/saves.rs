@@ -72,7 +72,7 @@ pub fn create_backup(
     }
     let dir = backups_dir(core_data_dir, game_id);
     std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create backup folder: {e}"))?;
-    let secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let secs = forge_app::clock::unix_secs();
     let path = dir.join(format!("backup-{secs}.srm"));
     std::fs::write(&path, save_bytes).map_err(|e| format!("cannot write backup: {e}"))?;
     Ok(path)
@@ -179,7 +179,12 @@ pub fn format_bytes(bytes: u64) -> String {
 #[must_use]
 pub fn format_age(modified: Option<SystemTime>) -> String {
     let Some(t) = modified else { return String::new() };
-    let Ok(el) = SystemTime::now().duration_since(t) else { return "just now".into() };
+    let secs = t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let now = forge_app::clock::unix_secs();
+    if now < secs {
+        return "just now".into();
+    }
+    let el = std::time::Duration::from_secs(now - secs);
     let secs = el.as_secs();
     if secs < 60 {
         "just now".into()

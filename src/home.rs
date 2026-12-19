@@ -6230,9 +6230,7 @@ impl Home {
 }
 
 pub(crate) fn ago(then: i64) -> String {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64);
+    let now = forge_app::clock::unix_secs() as i64;
     match (now - then).max(0) / 86_400 {
         0 => "today".into(),
         1 => "yesterday".into(),
