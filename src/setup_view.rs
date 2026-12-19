@@ -6394,11 +6394,25 @@ impl SetupView {
         let warn_col = Rgba(235, 168, 66, 255);
         let pad = 18.0 * u;
         let gap = 12.0 * u;
-        let mut y = area.y;
+        let row_h = 34.0 * u;
+        let ov_h = 84.0 * u;
+        let f_rows = info.folders.len().max(1);
+        let f_h = 54.0 * u + f_rows as f32 * (row_h + 6.0 * u) + 12.0 * u;
+        let sc_h = 84.0 * u;
+        let has_new = info.last_created_key.is_some();
+        let k_rows = info.keys.len().max(1);
+        let k_h = 54.0 * u
+            + if has_new { 40.0 * u } else { 0.0 }
+            + k_rows as f32 * (row_h + 6.0 * u)
+            + 12.0 * u;
+        let total_h = ov_h + gap + f_h + gap + sc_h + gap + k_h + 8.0 * u;
+        self.max_scroll = (total_h - area.h).max(0.0);
+        self.scrolled = self.scrolled.clamp(0.0, self.max_scroll);
+        let mut y = area.y - self.scrolled;
+        let hits_start = self.hits.len();
         canvas.clip(area);
 
         // 1. Server Overview Card
-        let ov_h = 84.0 * u;
         let ov = Rect::new(area.x, y, area.w, ov_h);
         canvas.rounded(ov, 12.0 * u, c.panel);
         canvas.outline(ov, 12.0 * u, 1.0 * u, c.high);
@@ -6444,9 +6458,6 @@ impl SetupView {
         y += ov_h + gap;
 
         // 2. Read-Only ROM Folders Card
-        let row_h = 34.0 * u;
-        let f_rows = info.folders.len().max(1);
-        let f_h = 54.0 * u + f_rows as f32 * (row_h + 6.0 * u) + 12.0 * u;
         let fc = Rect::new(area.x, y, area.w, f_h);
         canvas.rounded(fc, 12.0 * u, c.panel);
         canvas.outline(fc, 12.0 * u, 1.0 * u, c.high);
@@ -6515,7 +6526,6 @@ impl SetupView {
         y += f_h + gap;
 
         // 3. Metadata & Scraping Card
-        let sc_h = 84.0 * u;
         let sc = Rect::new(area.x, y, area.w, sc_h);
         canvas.rounded(sc, 12.0 * u, c.panel);
         canvas.outline(sc, 12.0 * u, 1.0 * u, c.high);
@@ -6563,9 +6573,6 @@ impl SetupView {
         y += sc_h + gap;
 
         // 4. Pairing / Application Keys Card
-        let has_new = info.last_created_key.is_some();
-        let k_rows = info.keys.len().max(1);
-        let k_h = 54.0 * u + if has_new { 40.0 * u } else { 0.0 } + k_rows as f32 * (row_h + 6.0 * u) + 12.0 * u;
         let kc = Rect::new(area.x, y, area.w, k_h);
         canvas.rounded(kc, 12.0 * u, c.panel);
         canvas.outline(kc, 12.0 * u, 1.0 * u, c.high);
@@ -6631,6 +6638,21 @@ impl SetupView {
             }
         }
         canvas.unclip();
+        let top = area.y;
+        let bot = area.y + area.h;
+        let mut idx = hits_start;
+        while idx < self.hits.len() {
+            let r = &mut self.hits[idx].0;
+            let y0 = r.y.max(top);
+            let y1 = (r.y + r.h).min(bot);
+            if y1 <= y0 {
+                self.hits.remove(idx);
+            } else {
+                r.y = y0;
+                r.h = y1 - y0;
+                idx += 1;
+            }
+        }
     }
 
     #[allow(clippy::too_many_arguments)]

@@ -651,8 +651,7 @@ impl Home {
         self.pending_launch.take()
     }
 
-    /// Marks the home view dirty so the browser canvas repaints on the next frame.
-    #[cfg(target_family = "wasm")]
+    /// Marks the home view dirty so the host redraws on the next frame.
     pub fn mark_changed(&mut self) {
         self.changed = true;
     }

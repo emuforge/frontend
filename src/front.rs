@@ -141,6 +141,22 @@ impl Front {
         std::mem::take(&mut self.pending_actions)
     }
 
+    /// Delivers the result of an IGDB credential test executed remotely by `emuserver`.
+    pub fn apply_igdb_test(&mut self, res: Result<String, String>) {
+        if let Some(setup) = &mut self.setup {
+            setup.apply_igdb_test(res);
+        }
+        self.changed = true;
+    }
+
+    /// Delivers the result of a SteamGridDB credential test executed remotely by `emuserver`.
+    pub fn apply_sgdb_test(&mut self, res: Result<String, String>) {
+        if let Some(setup) = &mut self.setup {
+            setup.apply_sgdb_test(res);
+        }
+        self.changed = true;
+    }
+
     /// Returns updated `settings.txt` text whenever a setting changed in the browser.
     #[cfg(target_family = "wasm")]
     pub fn take_settings_text(&mut self) -> Option<String> {
