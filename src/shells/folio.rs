@@ -281,7 +281,7 @@ fn draw_atelier_rail(
     }
     home.tabs_moved = home.tabs_moved.clamp(0.0, home.tabs_max_scroll);
 
-    canvas.push_scroll_clip(list_area);
+    canvas.push_scroll_clip(list_area.taller(crate::style::OPTION_GAP * u));
     if let Some(hy) = heading_y {
         let draw_hy = list_area.y + hy - home.tabs_moved;
         if !collapsed {
@@ -578,7 +578,8 @@ fn draw_editorial_topbar(home: &mut Home, canvas: &mut Canvas<'_>, bar: Rect, u:
         .iter()
         .map(|(l, _)| home.text.width(l, 12.0 * u, Face::Bold) + 20.0 * u)
         .collect();
-    let tabs_w = widths.iter().sum::<f32>() + 6.0 * u;
+    let tab_gap = crate::style::OPTION_GAP * u;
+    let tabs_w = widths.iter().sum::<f32>() + tab_gap * 3.0 + 6.0 * u;
     let title_min = 130.0 * u;
     let pill_right = mr.x - 10.0 * u;
 
@@ -648,7 +649,7 @@ fn draw_editorial_topbar(home: &mut Home, canvas: &mut Canvas<'_>, bar: Rect, u:
                 if active || foc { c.text } else { c.dim },
             );
             home.hits.push((sr, Hit::SetLayout(layout)));
-            tx += w;
+            tx += w + tab_gap;
         }
         right = pill.x - 12.0 * u;
     } else {
@@ -1573,7 +1574,7 @@ fn draw_folio_dossier(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f
     home.scroll_step_px = row_h;
 
     let list_clip = Rect::new(area.x, list.y, (list.x + list.w + gap - area.x).max(list.w), list.h);
-    canvas.push_scroll_clip(list_clip);
+    canvas.push_scroll_clip(list_clip.taller(crate::style::OPTION_GAP * u));
     let first = home.top.floor().max(0.0) as usize;
     let start = first.saturating_sub(2);
     let end = (first + rows + 4).min(shown.len());
@@ -2279,7 +2280,7 @@ fn draw_mobile_landscape(
     }
     home.tabs_moved = home.tabs_moved.clamp(0.0, home.tabs_max_scroll);
 
-    canvas.push_scroll_clip(list_r);
+    canvas.push_scroll_clip(list_r.taller(crate::style::OPTION_GAP * u));
     for (at, &kind) in tabs.iter().enumerate() {
         let y = list_r.y + at as f32 * step_h - home.tabs_moved - home.tabs_over.offset;
         if y < list_r.y - 0.5 || y + row_h > list_r.y + list_r.h + 0.5 {
@@ -2902,7 +2903,7 @@ fn draw_mobile_content(
             home.scroll_step_px = row_h;
 
             let list_clip = Rect::new(area.x, list.y, area.w, list.h);
-            canvas.push_scroll_clip(list_clip);
+            canvas.push_scroll_clip(list_clip.taller(crate::style::OPTION_GAP * u));
             let first = home.top.floor().max(0.0) as usize;
             let start = first.saturating_sub(2);
             let end = (first + rows + 4).min(shown.len());

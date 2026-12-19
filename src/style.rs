@@ -253,6 +253,10 @@ pub fn draw_surface(
     }
 }
 
+/// The least room between two options in a row, as parts of the interface's unit: the focus ring goes
+/// around its option, and what is beside it is not to be under it or over it.
+pub const OPTION_GAP: f32 = 4.0;
+
 /// Draws an unmistakable style-tailored focus indicator around `rect`.
 pub fn draw_focus_ring(
     canvas: &mut Canvas<'_>,

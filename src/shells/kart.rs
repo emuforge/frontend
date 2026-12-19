@@ -311,7 +311,8 @@ fn draw_marquee_header(home: &mut Home, canvas: &mut Canvas<'_>, bar: Rect, u: f
     // Center: Optional Collection Marquee Readout + 4-View Collector Switcher.
     let avail = (right - lx).max(60.0 * u);
     let seg_w = 72.0 * u;
-    let sw_w = seg_w * 4.0 + 10.0 * u;
+    let seg_gap = crate::style::OPTION_GAP * u;
+    let sw_w = seg_w * 4.0 + seg_gap * 3.0 + 6.0 * u;
     let use_view_tabs = avail >= sw_w + 12.0 * u;
 
     let col_pill_w = (224.0 * u).min((avail - sw_w - 20.0 * u).max(0.0));
@@ -377,7 +378,7 @@ fn draw_marquee_header(home: &mut Home, canvas: &mut Canvas<'_>, bar: Rect, u: f
         let inner_h = sw_h - 6.0 * u;
         for (i, (lbl, layout)) in views.into_iter().enumerate() {
             let sr = Rect::new(
-                sw_r.x + 3.0 * u + i as f32 * (seg_w + 1.0 * u),
+                sw_r.x + 3.0 * u + i as f32 * (seg_w + seg_gap),
                 sw_r.y + 3.0 * u,
                 seg_w,
                 inner_h,

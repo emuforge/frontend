@@ -166,6 +166,12 @@ impl Rect {
         Self::new(x, y, (self.x + self.w).round() - x, (self.y + self.h).round() - y)
     }
 
+    /// It, with `by` more above and below: a list's clip, so that the focus ring of its first and last
+    /// row is whole.
+    pub fn taller(&self, by: f32) -> Self {
+        Self::new(self.x, self.y - by, self.w, self.h + 2.0 * by)
+    }
+
     /// It, smaller by `by` on each side.
     pub fn inset(&self, by: f32) -> Self {
         Self::new(
