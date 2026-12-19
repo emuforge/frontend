@@ -271,6 +271,27 @@ fn is_kind(path: &Path, kinds: &[&str]) -> bool {
     kinds.iter().any(|kind| end.eq_ignore_ascii_case(kind))
 }
 
+/// **The files that a game is in**, with its own first: a `.cue`'s tracks, a playlist's discs with
+/// theirs, and the `.sbi` beside a disc. Each is where it is on the disk.
+pub fn files_of(game: &Path) -> Vec<PathBuf> {
+    let there = |path: &Path| {
+        let (folder, name) = (path.parent()?, path.file_name()?.to_str()?);
+        Some(forge_disc::opened::beside(folder, name)).filter(|path| path.is_file())
+    };
+    let mut all = vec![game.to_owned()];
+    let mut next = 0;
+    while let Some(path) = all.get(next).cloned() {
+        next += 1;
+        let sbi = is_kind(&path, &["cue", "chd"]).then(|| path.with_extension("sbi"));
+        for other in tracks(&path).into_iter().chain(m3u_discs(&path)).chain(sbi) {
+            if let Some(other) = there(&other).filter(|other| !all.contains(other)) {
+                all.push(other);
+            }
+        }
+    }
+    all
+}
+
 /// The disc files referenced by an ES-DE `.m3u` playlist, so individual discs stay hidden.
 fn m3u_discs(path: &Path) -> Vec<PathBuf> {
     if !is_kind(path, &["m3u"]) {
@@ -358,6 +379,29 @@ mod tests {
             .map(|path| path.strip_prefix(games).expect("in it").to_string_lossy().into_owned())
             .collect();
         assert_eq!(found, ["A game.zip", "Disc/Disc.cue", "USA/Sonic/Sonic.md", "b game.bin", "segacd/Other (USA)/Other.cue"]);
+    }
+
+    #[test]
+    fn a_games_files_are_its_tracks_and_discs() {
+        let home = tempfile::tempdir().expect("a folder");
+        let put = |path: &str, text: &str| {
+            let path = home.path().join(path);
+            std::fs::create_dir_all(path.parent().expect("a folder")).expect("folders");
+            std::fs::write(path, text).expect("a file");
+        };
+        put("a.m3u", "discs/1.cue\ndiscs/2.chd\n../secret.txt\n");
+        put("discs/1.cue", "FILE \"C:\\x\\ONE.BIN\" BINARY\nFILE \"none.bin\" BINARY\n");
+        put("discs/one.bin", "");
+        put("discs/2.chd", "");
+        put("discs/2.sbi", "");
+        put("discs/other.bin", "");
+        let of = |game: &str| -> Vec<String> {
+            (files_of(&home.path().join(game)).iter())
+                .map(|p| p.strip_prefix(home.path()).expect("in it").to_string_lossy().into_owned())
+                .collect()
+        };
+        assert_eq!(of("a.m3u"), ["a.m3u", "discs/1.cue", "discs/2.chd", "discs/one.bin", "discs/2.sbi"]);
+        assert_eq!(of("discs/other.bin"), ["discs/other.bin"]);
     }
 
     #[test]
