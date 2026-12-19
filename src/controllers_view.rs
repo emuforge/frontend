@@ -660,8 +660,16 @@ fn draw_gui_mode(
     let c = &theme.colours;
     let spec = editor.spec();
     let has_gauges = !spec.sticks.is_empty() || !spec.triggers.is_empty();
-    let bottom_h = if has_gauges { 132.0 * u } else { 112.0 * u };
-    let stage = Rect::new(body.x, body.y, body.w, (body.h - bottom_h - 10.0 * u).max(160.0 * u));
+    // Under the controller: its live sticks and triggers, and every control with what it is bound to.
+    let gap = 8.0 * u;
+    let gauge_h = if has_gauges { 98.0 * u + gap } else { 0.0 };
+    let cols = legend_columns(spec.hotspots.len(), body.w / u);
+    let rows = spec.hotspots.len().div_ceil(cols).max(1) as f32;
+    let least = (body.h * 0.34).max(120.0 * u);
+    let row_h =
+        ((body.h - least - gap - gauge_h - LEGEND_PAD * 2.0 * u) / rows).clamp(19.0 * u, 30.0 * u);
+    let legend_h = row_h * rows + LEGEND_PAD * 2.0 * u;
+    let stage = Rect::new(body.x, body.y, body.w, (body.h - legend_h - gap - gauge_h).max(least));
 
     // Main Interactive Controller Stage
     canvas.rounded(stage, 14.0 * u, c.panel);
@@ -700,15 +708,25 @@ fn draw_gui_mode(
     let dz = editor.deadzone_or(port.deadzone);
     draw_interactive_controller(canvas, theme, u, pad_area, spec, live_pad, dz, editor, art, hits);
 
-    // Bottom Strip: Live Analog Stick / Trigger Gauges OR Compact Clickable Binding Summary
-    let foot = Rect::new(body.x, stage.y + stage.h + 10.0 * u, body.w, bottom_h);
+    let mut y = stage.y + stage.h + gap;
     if has_gauges {
+        let foot = Rect::new(body.x, y, body.w, gauge_h - gap);
         draw_analog_gauges_strip(
             canvas, text, theme, u, foot, port, live_pad, editor, spec, true, hits,
         );
-    } else {
-        draw_binding_legend_strip(canvas, text, theme, u, foot, live_pad, editor, spec, hits);
+        y += gauge_h;
     }
+    let foot = Rect::new(body.x, y, body.w, legend_h);
+    draw_binding_legend_strip(canvas, text, theme, u, foot, live_pad, editor, spec, hits);
+}
+
+/// The space around the list of controls, in the design's pixels.
+const LEGEND_PAD: f32 = 8.0;
+
+/// How many controls are side by side in their list, which is `width` of the design's pixels wide.
+fn legend_columns(controls: usize, width: f32) -> usize {
+    let fit = (width / 155.0) as usize;
+    (if controls > 15 { 5 } else { 4 }).min(fit.max(2))
 }
 
 /// Controller Navigation Mode: Lichii-inspired 3-column spatial cards flanking the live controller.
@@ -966,7 +984,7 @@ fn draw_analog_gauges_strip(
     let trig_th = editor.trigger_threshold_or(50);
 
     let mut x = area.x + 10.0 * u;
-    let stick_card_w = 152.0 * u;
+    let stick_card_w = 190.0 * u;
     for stick in spec.sticks {
         if x + stick_card_w > area.x + area.w {
             break;
@@ -1105,10 +1123,11 @@ fn draw_stick_gauge(
 
     // Readout next to gauge
     let tx = cx + r + 10.0 * u;
-    text.draw(canvas, (tx, area.y + 24.0 * u), stick.label, 12.5 * u, Face::Bold, c.text);
+    let name = text.fit(stick.label, 12.5 * u, Face::Bold, area.x + area.w - tx);
+    text.draw(canvas, (tx, cy - 24.0 * u), &name, 12.5 * u, Face::Bold, c.text);
     text.draw(
         canvas,
-        (tx, area.y + 44.0 * u),
+        (tx, cy - 6.0 * u),
         &format!("X: {:+.2}", raw_x),
         11.5 * u,
         Face::Regular,
@@ -1116,14 +1135,14 @@ fn draw_stick_gauge(
     );
     text.draw(
         canvas,
-        (tx, area.y + 62.0 * u),
+        (tx, cy + 11.0 * u),
         &format!("Y: {:+.2}", raw_y),
         11.5 * u,
         Face::Regular,
         c.dim,
     );
     let gate_lbl = if stick.gate == StickGate::Octagon { "Octagon" } else { "Circular" };
-    text.draw(canvas, (tx, area.y + 80.0 * u), gate_lbl, 11.0 * u, Face::Regular, c.dim);
+    text.draw(canvas, (tx, cy + 28.0 * u), gate_lbl, 11.0 * u, Face::Regular, c.dim);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1170,7 +1189,7 @@ fn draw_trigger_gauges(
     }
 }
 
-/// Compact multi-column binding legend under non-analog controllers (NES, SNES, MD, SMS, SG-1000).
+/// Every control of the console with the gamepad's button and the key that it is bound to.
 #[allow(clippy::too_many_arguments)]
 fn draw_binding_legend_strip(
     canvas: &mut Canvas<'_>,
@@ -1185,18 +1204,20 @@ fn draw_binding_legend_strip(
 ) {
     let c = &theme.colours;
     canvas.rounded(area, 12.0 * u, c.panel);
-    let cols = 4usize;
-    let pad = 10.0 * u;
-    let gap = 8.0 * u;
+    let cols = legend_columns(spec.hotspots.len(), area.w / u);
+    let pad = LEGEND_PAD * u;
+    let gap = 6.0 * u;
     let cell_w = (area.w - pad * 2.0 - gap * (cols as f32 - 1.0)) / cols as f32;
-    let cell_h = 26.0 * u;
-    let rows_fit = (((area.h - pad * 2.0) / (cell_h + 5.0 * u)).floor() as usize).max(1);
-    for (idx, hs) in spec.hotspots.iter().enumerate().take(cols * rows_fit) {
+    let rows = spec.hotspots.len().div_ceil(cols).max(1) as f32;
+    let row_h = (area.h - pad * 2.0) / rows;
+    let between = (row_h * 0.15).min(5.0 * u);
+    let cell_h = row_h - between;
+    for (idx, hs) in spec.hotspots.iter().enumerate() {
         let col = idx % cols;
         let row = idx / cols;
         let r = Rect::new(
             area.x + pad + col as f32 * (cell_w + gap),
-            area.y + pad + row as f32 * (cell_h + 5.0 * u),
+            area.y + pad + row as f32 * row_h,
             cell_w,
             cell_h,
         );
@@ -1218,10 +1239,12 @@ fn draw_binding_legend_strip(
             canvas.outline(r, 6.0 * u, 1.5 * u, c.accent);
         }
         let (p_lbl, k_lbl) = editor.binding_labels(idx);
-        let by = r.y + r.h * 0.68;
-        text.draw(canvas, (r.x + 8.0 * u, by), hs.label, 12.0 * u, Face::Bold, c.text);
+        let by = r.y + r.h * 0.5 + 4.2 * u;
+        let name = text.fit(hs.label, 11.5 * u, Face::Bold, r.w * 0.55);
+        let name_w = text.width(&name, 11.5 * u, Face::Bold);
+        text.draw(canvas, (r.x + 8.0 * u, by), &name, 11.5 * u, Face::Bold, c.text);
         let val = format!("{p_lbl} / {k_lbl}");
-        let vfit = text.fit(&val, 11.0 * u, Face::Regular, r.w - 64.0 * u);
+        let vfit = text.fit(&val, 11.0 * u, Face::Regular, r.w - name_w - 22.0 * u);
         let vw = text.width(&vfit, 11.0 * u, Face::Regular);
         text.draw(
             canvas,

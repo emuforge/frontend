@@ -119,9 +119,6 @@ pub struct Sizes {
 pub struct Places {
     /// How much of the width a list takes, with what is known of the chosen thing beside it.
     pub list: f32,
-    /// How wide a dialog is, as a share of the window, and at least how wide, in the design's
-    /// pixels.
-    pub dialog: (f32, f32),
     /// The widest that a screen's column of rows gets, in the design's pixels: on a wide window,
     /// rows are not stretched over all of it.
     pub column: f32,
@@ -1104,7 +1101,7 @@ pub const DARK: Theme = Theme {
         radius: 10.0,
         line: 2.0,
     },
-    places: Places { list: 0.42, dialog: (0.6, 480.0), column: 900.0, slots: 5, menu: 560.0 },
+    places: Places { list: 0.42, column: 900.0, slots: 5, menu: 560.0 },
     cards: Cards {
         radius: 12.0,
         band: 6.0,

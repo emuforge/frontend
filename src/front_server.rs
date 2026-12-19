@@ -653,10 +653,8 @@ impl Front {
         if self.setup.as_ref().is_none_or(|s| s.category != Category::Server) {
             self.open_settings(Some(Category::Server));
         }
-        let pairing = crate::qr::build_sealskin_pairing(
-            &key,
-            &crate::server_tls::with_certificate(&url, &sha256),
-        );
+        let pairing =
+            crate::qr::pairing_text(&key, &crate::server_tls::with_certificate(&url, &sha256));
         if let Some(setup) = &mut self.setup {
             setup.ask_certificate(&url, &sha256, changed, pairing);
         }

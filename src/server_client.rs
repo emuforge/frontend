@@ -1,5 +1,5 @@
 //! Native HTTP client for connecting the desktop/mobile `emuforge` frontend to one or more
-//! `emuserver` instances using sealskin-style `efk_<id>_<secret>` application keys.
+//! `emuserver` instances with `efk_<id>_<secret>` pairing keys.
 //!
 //! Covers auth verification, server overview, profiles, QR key creation/revocation, library &
 //! artwork sync, settings/hotkeys sync, immutable versioned saves, play history, and HTTP byte

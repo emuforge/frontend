@@ -184,7 +184,7 @@ pub enum Hit {
     ServerOpenQr,
     /// Server admin -> close Pair Device QR modal.
     ServerCloseQr,
-    /// Server admin -> toggle QR modal between sealskin app key and browser link.
+    /// Server admin -> the QR code is of the key for the app, or of the browser link.
     ServerQrMode(bool),
     /// Server admin -> copy current pairing string to clipboard.
     ServerCopyQr,
@@ -5424,18 +5424,21 @@ impl SetupView {
         let safe = fm.safe;
         let pad = 18.0 * u;
         let w = (safe.w - 28.0 * u).min(420.0 * u);
-        let h = 196.0 * u;
+        let question = text.wrap(&confirm.question, 17.5 * u, Face::Bold, w - pad * 2.0, 2);
+        let detail = text.wrap(&confirm.detail, 13.5 * u, Face::Regular, w - pad * 2.0, 4);
+        let said = 22.0 * question.len() as f32 + 18.0 * detail.len() as f32;
+        let h = (36.0 + said + 64.0) * u;
         let panel = Rect::new(safe.x + (safe.w - w) * 0.5, safe.y + (safe.h - h) * 0.5, w, h);
         canvas.rounded(panel, 18.0 * u, c.panel);
         canvas.outline(panel, 18.0 * u, 1.5 * u, c.high);
         self.hits.push((panel, Hit::Panel));
 
         let mut y = panel.y + 36.0 * u;
-        for line in text.wrap(&confirm.question, 17.5 * u, Face::Bold, w - pad * 2.0, 2) {
+        for line in question {
             text.draw(canvas, (panel.x + pad, y), &line, 17.5 * u, Face::Bold, c.text);
             y += 22.0 * u;
         }
-        for line in text.wrap(&confirm.detail, 13.5 * u, Face::Regular, w - pad * 2.0, 2) {
+        for line in detail {
             text.draw(canvas, (panel.x + pad, y + 6.0 * u), &line, 13.5 * u, Face::Regular, c.dim);
             y += 18.0 * u;
         }
@@ -6578,7 +6581,7 @@ impl SetupView {
         } else if awaited.is_some() {
             "Switch to another library below, or wait: it is asked again.".into()
         } else {
-            "Scan or paste a server QR pairing string (efk_...@host or emuforge://pair?...).".into()
+            "Scan a server's QR code, or paste its pairing key or link.".into()
         };
         let subfit = text.fit(&sub_line, 12.0 * u, Face::Regular, ov.w - 170.0 * u);
         text.draw(canvas, (ov.x + pad, ov.y + 59.0 * u), &subfit, 12.0 * u, Face::Regular, c.dim);
@@ -6660,7 +6663,7 @@ impl SetupView {
             text.draw(
                 canvas,
                 (src_c.x + pad, sy + 20.0 * u),
-                "Connected to this emuserver origin. Add another server anytime with + Pair Server.",
+                "You are signed in to this server.",
                 12.0 * u,
                 Face::Regular,
                 c.dim,
@@ -6881,7 +6884,7 @@ impl SetupView {
                 text.draw(
                     canvas,
                     (tx, banner.y + 64.0 * u),
-                    "Shown once (sealskin-style key@url). Store or scan now.",
+                    "Shown once. Scan it or keep it now.",
                     11.0 * u,
                     Face::Regular,
                     c.dim,
@@ -7210,7 +7213,7 @@ impl SetupView {
         text.draw_centred(
             canvas,
             (card.x + card.w * 0.5, card.y + 56.0 * u),
-            &format!("Profile: {kprof}   ·   Shown once (key is hashed on server)"),
+            &format!("Profile: {kprof}   ·   Shown once"),
             12.0 * u,
             Face::Regular,
             c.dim,
@@ -7235,7 +7238,7 @@ impl SetupView {
         text.draw_centred(
             canvas,
             (app_btn.x + app_btn.w * 0.5, app_btn.y + app_btn.h * 0.5 + 4.0 * u),
-            "App Key (efk_@url)",
+            "For the App",
             11.5 * u,
             Face::Bold,
             if !setup.qr_browser_mode { c.on_accent } else { c.dim },
@@ -7243,7 +7246,7 @@ impl SetupView {
         text.draw_centred(
             canvas,
             (web_btn.x + web_btn.w * 0.5, web_btn.y + web_btn.h * 0.5 + 4.0 * u),
-            "Browser Link (#key=)",
+            "For a Browser",
             11.5 * u,
             Face::Bold,
             if setup.qr_browser_mode { c.on_accent } else { c.dim },
@@ -7731,7 +7734,7 @@ impl SetupView {
         self.hits.push((full, Hit::Outside));
         let w = (460.0 * u).min(size.0 - 32.0 * u);
         let detail = text.wrap(&confirm.detail, 14.5 * u, Face::Regular, w - 44.0 * u, 7);
-        let h = (166.0 + 20.0 * detail.len().max(1) as f32) * u;
+        let h = (134.0 + 20.0 * detail.len().max(1) as f32) * u;
         let panel = Rect::new((size.0 - w) / 2.0, (size.1 - h) / 2.0, w, h);
         canvas.rounded(panel, 16.0 * u, c.panel);
         canvas.outline(panel, 16.0 * u, 1.5 * u, c.high);

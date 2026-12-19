@@ -943,7 +943,7 @@ pub struct ServerInfo {
     pub keys: Vec<ServerKeyInfo>,
     /// Newly minted key shown once after creation.
     pub last_created_key: Option<String>,
-    /// Sealskin-style pairing string (`efk_<id>_<secret>@<url>`) for QR pairing.
+    /// The pairing key with the address (`efk_<id>_<secret>@<url>`), for its QR code.
     pub last_created_qr: Option<String>,
     /// Browser auto-sign-in link (`<url>/#key=efk_...`) for camera QR scanning.
     pub last_created_browser_url: Option<String>,
@@ -1053,7 +1053,7 @@ pub struct Setup {
     pub confirm: Option<Confirm>,
     /// Whether the enlarged Pair Device QR modal is open over Settings -> Server.
     pub qr_open: bool,
-    /// `false` = sealskin-style app key (`efk_...@url`), `true` = browser link (`url/#key=...`).
+    /// `false` = key for the app (`efk_...@url`), `true` = browser link (`url/#key=...`).
     pub qr_browser_mode: bool,
     /// Status message displayed at the bottom.
     pub said: Option<String>,

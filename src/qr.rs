@@ -200,8 +200,8 @@ pub struct PairingSpec {
     pub profile: Option<String>,
 }
 
-/// Builds a compact sealskin-style pairing string: `efk_<id>_<secret>@<url>`.
-pub fn build_sealskin_pairing(key: &str, url: &str) -> String {
+/// A pairing key with its server's address: `efk_<id>_<secret>@<url>`.
+pub fn pairing_text(key: &str, url: &str) -> String {
     let base = key.trim().split('@').next().unwrap_or(key).trim();
     let clean_url = url.trim().trim_end_matches('/');
     if clean_url.is_empty() { base.to_owned() } else { format!("{base}@{clean_url}") }
@@ -217,7 +217,7 @@ pub fn build_browser_link(url: &str, key: &str) -> String {
 /// Parses a pairing string from any supported format:
 /// - `emuforge://pair?url=...&key=efk_...(&name=...&profile=...)`
 /// - `https://host:port/#key=efk_...`
-/// - `efk_<id>_<secret>@https://host:port` (sealskin style)
+/// - `efk_<id>_<secret>@https://host:port`
 /// - `efk_<id>_<secret>@host:port`
 pub fn parse_pairing(raw: &str) -> Result<PairingSpec, String> {
     let s = raw.trim();

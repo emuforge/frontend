@@ -3821,15 +3821,15 @@ impl InGame {
         canvas.fill(full, c.shade.alpha(200));
         self.hits.push((full, MenuHit::ModalBackdrop));
 
-        let w = (safe.w - 32.0 * u).min(380.0 * u);
-        let h = 166.0 * u;
+        let w = (safe.w - 32.0 * u).min(360.0 * u);
+        let lines = self.text.wrap(&ask.question(), 16.0 * u, Face::Bold, w - 32.0 * u, 3);
+        let h = (126.0 + 22.0 * (lines.len().max(1) - 1) as f32) * u;
         let card = Rect::new(safe.x + (safe.w - w) * 0.5, safe.y + (safe.h - h) * 0.5, w, h);
         canvas.rounded(card, 18.0 * u, c.panel);
         canvas.outline(card, 18.0 * u, 1.5 * u, c.high);
 
-        let q = ask.question();
-        let mut ty = card.y + 42.0 * u;
-        for line in self.text.wrap(&q, 16.0 * u, Face::Bold, card.w - 32.0 * u, 2) {
+        let mut ty = card.y + 38.0 * u;
+        for line in lines {
             self.text.draw_centred(
                 canvas,
                 (card.x + card.w * 0.5, ty),
@@ -5513,9 +5513,12 @@ impl InGame {
                 | Ask::RestoreControls
         );
         let safe = lay.safe;
-        let w = (safe.w - 32.0 * u).min(460.0 * u);
+        let question = ask.question();
+        let asks = self.text.width(&question, 15.0 * u, Face::Bold) + 36.0 * u;
+        let w = asks.clamp(340.0 * u, 460.0 * u).min(safe.w - 32.0 * u);
+        let lines = self.text.wrap(&question, 15.0 * u, Face::Bold, w - 32.0 * u, 3);
         let bh = if lay.mobile { 46.0 * u } else { 38.0 * u };
-        let h = 3.0 * u + 30.0 * u + 48.0 * u + bh + 18.0 * u;
+        let h = 48.0 * u + 20.0 * u * lines.len().max(1) as f32 + bh + 16.0 * u;
         let card = Rect::new(safe.x + (safe.w - w) * 0.5, safe.y + (safe.h - h) * 0.5, w, h);
         canvas.fill(card, p.surface);
         canvas.outline(card, 0.0, 1.0, p.border_hi);
@@ -5532,7 +5535,7 @@ impl InGame {
             top,
         );
         let mut ty = card.y + 48.0 * u;
-        for line in self.text.wrap(&ask.question(), 15.0 * u, Face::Bold, iw, 2) {
+        for line in lines {
             self.text.draw(canvas, (x, ty), &line, 15.0 * u, Face::Bold, p.ink);
             ty += 20.0 * u;
         }
@@ -7499,25 +7502,30 @@ fn draw_question(
     let size = canvas.size();
     let u = theme.unit(size);
     canvas.fill(Rect::new(0.0, 0.0, size.0, size.1), c.shade);
-    let w = (theme.places.dialog.0 * size.0).max(460.0 * u).min(size.0 - 32.0 * u);
-    let h = 180.0 * u;
+    let q = ask.question();
+    let q_face =
+        if theme.style == crate::theme::UiStyle::Folio { Face::SerifBold } else { t.heading.face };
+    // As wide as what it says, within bounds.
+    let asks = text.width(&q, t.heading.size * u, q_face) + 56.0 * u;
+    let w = asks.clamp(340.0 * u, 480.0 * u).min(size.0 - 32.0 * u);
+    let lines = text.wrap(&q, t.heading.size * u, q_face, w - 40.0 * u, 3);
+    let line_h = t.heading.size * u * 1.3;
+    let h = 130.0 * u + line_h * (lines.len().max(1) - 1) as f32;
     let dialog = Rect::new((size.0 - w) / 2.0, (size.1 - h) / 2.0, w, h);
     canvas.rounded(dialog, s.panel_radius * u, c.panel);
     canvas.outline(dialog, s.panel_radius * u, s.line * u, c.high);
     let middle = dialog.x + w / 2.0;
-    let at = (middle, dialog.y + 56.0 * u);
-    let q = ask.question();
-    let q_face =
-        if theme.style == crate::theme::UiStyle::Folio { Face::SerifBold } else { t.heading.face };
-    let q_fit = text.fit(&q, t.heading.size * u, q_face, w - 36.0 * u);
-    text.draw_centred(canvas, at, &q_fit, t.heading.size * u, q_face, c.text);
+    for (i, line) in lines.iter().enumerate() {
+        let at = (middle, dialog.y + 42.0 * u + line_h * i as f32);
+        text.draw_centred(canvas, at, line, t.heading.size * u, q_face, c.text);
+    }
     let (left_lbl, right_lbl) = ask.buttons();
-    let bw = ((w - 60.0 * u) / 2.0).clamp(120.0 * u, 210.0 * u);
-    let bh = 44.0 * u;
+    let bw = ((w - 52.0 * u) / 2.0).clamp(100.0 * u, 210.0 * u);
+    let bh = 42.0 * u;
     let mut hits = Vec::new();
     for (n, label) in [left_lbl, right_lbl].into_iter().enumerate() {
-        let x = middle + if n == 0 { -bw - 10.0 * u } else { 10.0 * u };
-        let r = Rect::new(x, dialog.y + h - bh - 26.0 * u, bw, bh);
+        let x = middle + if n == 0 { -bw - 6.0 * u } else { 6.0 * u };
+        let r = Rect::new(x, dialog.y + h - bh - 20.0 * u, bw, bh);
         let chosen = (n == 1) == yes;
         let (back, front): (Rgba, Rgba) =
             if chosen { (c.accent, c.on_accent) } else { (c.raised, c.text) };
@@ -7784,6 +7792,42 @@ mod tests {
             }
         }
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_question_is_as_big_as_what_it_says() {
+        for style in crate::theme::UiStyle::ALL {
+            for (size, phone) in [((1280, 720), false), ((2560, 1440), false), ((412, 915), true)] {
+                let mut game = far_with(serde_json::json!([]));
+                let mut menu = InGame::new();
+                let spec = crate::theme::ThemeSpec { style, ..Default::default() };
+                menu.set_theme(spec.resolve(Some(true), None));
+                menu.set_context(MenuContext { mobile_mode: phone, ..MenuContext::default() });
+                menu.open(&mut game);
+                for (name, ask) in [
+                    ("quit", Ask::Quit),
+                    ("restore", Ask::RestoreControls),
+                    ("report", Ask::ReportAction(ReportKind::Bug, CompatStage::InGame)),
+                ] {
+                    menu.asking = Some((ask, true));
+                    let mut pixels = vec![0u8; (size.0 * size.1 * 4) as usize];
+                    menu.draw(&mut pixels, size, &game);
+                    let answers: Vec<Rect> = (menu.hits.iter())
+                        .filter_map(|(r, h)| matches!(h, MenuHit::Item(_)).then_some(*r))
+                        .collect();
+                    let [no, yes] = answers[..] else { panic!("{style:?}: two answers") };
+                    let unit = if phone { 1.0 } else { size.1 as f32 / 720.0 };
+                    let wide = yes.x + yes.w - no.x;
+                    assert!(wide <= 460.0 * unit, "{style:?} {size:?} {name}: {wide}");
+                    assert!(no.x >= 0.0 && yes.x + yes.w <= size.0 as f32);
+                    if let Some(to) = std::env::var_os("VOLUME_PICTURES") {
+                        let name = format!("ask-{style:?}-{}-{name}.png", size.0);
+                        let to = std::path::Path::new(&to).join(name);
+                        forge_app::files::write_png(&to, size, &pixels).expect("it is written");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

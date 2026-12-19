@@ -654,7 +654,7 @@ pub fn parse_dynamic_spec(
     if parsed.control.is_empty() {
         return None;
     }
-    let hotspots: Vec<Hotspot> = parsed
+    let mut hotspots: Vec<Hotspot> = parsed
         .control
         .into_iter()
         .map(|c| {
@@ -700,6 +700,39 @@ pub fn parse_dynamic_spec(
                 pad: if stick_idx == 0 { "left_y" } else { "right_y" },
                 keys: i16::MAX,
             });
+        }
+        // A stick's directions are controls too, also where the layout has only the stick.
+        let (side, group, pads) = if stick_idx == 0 {
+            let pads = [["left_left", "left_right"], ["left_down", "left_up"]];
+            ("L", ControlGroup::LeftStick, pads)
+        } else {
+            let pads = [["right_left", "right_right"], ["right_down", "right_up"]];
+            ("R", ControlGroup::RightStick, pads)
+        };
+        let ways = [["Left", "Right"], ["Down", "Up"]];
+        for (across, names) in [&s.x_axis, &s.y_axis].into_iter().enumerate() {
+            for (way, name) in names.iter().enumerate().take(2) {
+                if names.len() != 2 || hotspots.iter().any(|h| h.id == name) {
+                    continue;
+                }
+                let off = if way == 0 { -1.0 } else { 1.0 };
+                // Outside of the stick, where a D-pad may be drawn. Down is below.
+                let (x, y) = if across == 0 {
+                    (s.x + off * s.r * 1.75, s.y)
+                } else {
+                    (s.x, s.y - off * s.r * 2.6)
+                };
+                hotspots.push(Hotspot {
+                    id: leak_str(name.clone()),
+                    label: leak_str(format!("{side} Stick {}", ways[across][way])),
+                    default_pad: pads[across][way],
+                    group,
+                    x: x.clamp(0.0, 1.0),
+                    y: y.clamp(0.0, 1.0),
+                    r: 0.02,
+                    analog: true,
+                });
+            }
         }
         sticks.push(StickSpec {
             label: leak_str(s.label),
@@ -1651,7 +1684,13 @@ impl ControllerEditor {
 
     fn advance_wizard(&mut self, idx: usize) {
         let spec = self.spec();
-        let next = idx + 1;
+        // The other players' coins and starts are only for the keyboard, as each has a gamepad.
+        let of_others = |id: &str| {
+            let number = id.strip_prefix("start").or_else(|| id.strip_prefix("coin"));
+            number.is_some_and(|n| n.parse::<u8>().is_ok())
+        };
+        let left = spec.hotspots.iter().skip(idx + 1);
+        let next = idx + 1 + left.take_while(|h| of_others(h.id)).count();
         if next < spec.hotspots.len() {
             self.focused = next;
             self.capture = Some(Capture::Wizard(next));
@@ -2282,8 +2321,15 @@ gate = "circle"
 "#;
         let spec = parse_dynamic_spec("atari2600", "Atari", toml, None, STANDARD_PNG)
             .expect("parsed layout");
-        assert_eq!(spec.hotspots.len(), 2);
         assert_eq!(spec.hotspots[0].id, "up");
+        let ids: Vec<_> = spec.hotspots.iter().skip(2).map(|h| (h.id, h.default_pad)).collect();
+        let stick = [
+            ("stick_left", "left_left"),
+            ("stick_right", "left_right"),
+            ("stick_down", "left_down"),
+            ("stick_up", "left_up"),
+        ];
+        assert_eq!(ids, stick, "a stick's directions are controls too");
         assert_eq!(spec.hotspots[1].group, ControlGroup::Face);
         assert_eq!(spec.sticks.len(), 1);
         assert_eq!(spec.axes.len(), 2);

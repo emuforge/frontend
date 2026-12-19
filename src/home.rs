@@ -5707,7 +5707,7 @@ impl Home {
         let w = (460.0 * u).min(area.w - 32.0 * u);
         let pad = 22.0 * u;
         let detail = self.text.wrap(&question.detail, 14.5 * u, Face::Regular, w - pad * 2.0, 6);
-        let h = (166.0 + 20.0 * detail.len().max(1) as f32) * u;
+        let h = (134.0 + 20.0 * detail.len().max(1) as f32) * u;
         let panel = Rect::new(area.x + (area.w - w) / 2.0, area.y + (area.h - h) / 2.0, w, h);
         canvas.rounded(panel, 16.0 * u, c.panel);
         canvas.outline(panel, 16.0 * u, 1.5 * u, c.high);
