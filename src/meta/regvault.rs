@@ -54,7 +54,8 @@ pub fn systems_for(folder: &str, disc: bool, is_32x: bool, in_list: bool) -> Vec
         "gba" => vec!["gba"],
         "ds" | "nds" => vec!["nds"],
         "pce" | "pcengine" => vec!["pcengine"],
-        "ng" | "neogeo" => vec!["neogeo"],
+        // It has none of the Neo Geo's.
+        "ng" | "neogeo" => Vec::new(),
         "ngp" => vec!["ngpc", "ngp"],
         "lynx" => vec!["lynx"],
         "ws" | "wonderswan" => vec!["wonderswan", "wonderswancolor"],
@@ -193,6 +194,21 @@ fn search_words(name: &str) -> String {
     let end =
         [" - ", ": ", " ("].iter().filter_map(|cut| name.find(cut)).min().unwrap_or(name.len());
     name[..end].trim().to_owned()
+}
+
+/// The names in a name: a disc's file has both of a game that has two ("A ~ B").
+pub(crate) fn each_name(names: &mut Vec<String>) {
+    *names = (names.iter())
+        .flat_map(|name| bare(name).split(" ~ ").map(|name| name.trim().to_owned()).collect::<Vec<_>>())
+        .filter(|name| !name.is_empty())
+        .collect();
+    let mut seen = Vec::new();
+    names.retain(|name| {
+        let name = plain(name);
+        let new = !seen.contains(&name);
+        seen.push(name);
+        new
+    });
 }
 
 /// A name, made plain, with "The" and the like where they are and without them.
@@ -370,10 +386,9 @@ impl Provider for RegVault {
         names.extend(known.iter().filter_map(|r| r.titles.get("en").cloned()));
         names.push(first.name.clone());
         names.extend(first.identity.label.clone().filter(|_| first.disc));
-        names.retain(|n| !bare(n).is_empty());
-        names.dedup_by(|a, b| plain(bare(a)) == plain(bare(b)));
+        each_name(&mut names);
         let Some(system) = systems.first() else { return Ok(None) };
-        for name in names.iter().take(2) {
+        for name in names.iter().take(3) {
             if let Some(record) = self.by_name(system, name, ask)? {
                 return Ok(Some((record, 0)));
             }

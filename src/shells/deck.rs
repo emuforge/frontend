@@ -2549,6 +2549,7 @@ pub fn draw_mobile(home: &mut Home, canvas: &mut Canvas<'_>, fm: FrameMetrics) {
         }
         home.art_modal = Some(modal);
     }
+    home.draw_transfer(canvas, safe, u);
     home.draw_save_picker(canvas, full, safe, u);
     if let Some(yes) = home.quit_confirm {
         home.draw_quit_confirm(canvas, full, u, yes);

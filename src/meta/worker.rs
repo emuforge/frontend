@@ -902,6 +902,22 @@ fn scrape_one(
         }
     }
 
+    // The arcade's catalog has the Neo Geo's games too, for what the console's one does not say.
+    if !is_arcade && first.set.is_some() && provider != ProviderChoice::ArcadeDb {
+        let kept = existing.iter().any(|m| {
+            m.provider == arcade::NAME && (m.key.is_some() || today - m.day < ASK_AGAIN)
+        });
+        let facts = join(game, &records, art);
+        let lacks = facts.description.is_none() || facts.picture.is_none() || facts.hero.is_none();
+        if lacks && !(kept && missing_only) {
+            let mut ask = Ask { net, store };
+            if let Ok(found) = arcade::look_up(game, &mut ask) {
+                matched |= found.is_some();
+                keep_found(store, game, arcade::NAME, found, today, &mut records);
+            }
+        }
+    }
+
     // Step 3: Optional SteamGridDB API v2 Artwork Enhancer (Heroes, transparent Logos, Grids).
     if creds.has_steamgriddb() && sgdb_opts.any() {
         let already_sgdb =
@@ -1300,6 +1316,7 @@ mod tests {
             name: "Game".into(),
             tags: String::new(),
             disc: false,
+            set: None,
         }
     }
 

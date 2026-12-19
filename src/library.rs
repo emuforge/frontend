@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 #[cfg(not(target_family = "wasm"))]
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -86,16 +86,31 @@ impl Entry {
 
     /// The name of a Neo Geo's set, whose file has only its short one ("mslug.zip").
     fn neogeo_label(&self) -> Option<&'static str> {
-        static SETS: OnceLock<HashMap<&str, &str>> = OnceLock::new();
-        if SYSTEMS[self.system].folder != "neogeo" {
+        self.neogeo_zip().map(|(_, name)| name)
+    }
+
+    /// The Neo Geo's set that it is, where it is a ZIP of one.
+    fn neogeo_zip(&self) -> Option<(&'static str, &'static str)> {
+        let neogeo = SYSTEMS[self.system].folder == crate::identify::NEOGEO_FOLDER;
+        crate::identify::neogeo_set(&self.path).filter(|_| neogeo)
+    }
+
+    /// Whether it is a ZIP of chips, which has a set's name and no hash that a catalog knows.
+    pub fn is_set(&self) -> bool {
+        self.is_arcade() || self.neogeo_zip().is_some()
+    }
+
+    /// **The name of its set**, which an arcade's catalog has it by: for the Neo Geo, whose games
+    /// are in both, also that of the cartridge of a disc's game.
+    pub fn set(&self) -> Option<String> {
+        if self.is_arcade() {
+            return self.identity.as_ref()?.serial.clone();
+        }
+        if SYSTEMS[self.system].folder != crate::identify::NEOGEO_FOLDER {
             return None;
         }
-        let sets = SETS.get_or_init(|| {
-            let all = include_str!("../assets/titles/neogeo-sets.tsv").lines();
-            all.filter(|line| !line.starts_with('#')).filter_map(|l| l.split_once('\t')).collect()
-        });
-        let file = self.path.file_stem()?.to_str()?.to_ascii_lowercase();
-        sets.get(file.as_str()).copied()
+        let set = self.neogeo_zip().map(|(set, _)| set);
+        set.or_else(|| crate::identify::neogeo_set_named(&self.name())).map(str::to_owned)
     }
 
     /// The name that the core has for an arcade set ("Galaga (Namco rev. B)"), as its file's is
@@ -118,7 +133,9 @@ impl Entry {
         #[cfg(not(target_family = "wasm"))]
         {
             if !self.is_arcade() {
-                return false;
+                // The core's own id takes the place of the one that its name gave it.
+                return self.neogeo_zip().is_some()
+                    && self.identity.as_ref().is_none_or(|known| known.label.is_none());
             }
             let Some(core) = crate::cores::loaded(SYSTEMS[self.system].desktop.id) else {
                 return false;
@@ -172,6 +189,16 @@ pub(crate) fn disc_of(tags: &str) -> Option<(String, String)> {
     });
     let (_, number) = disc.first()?.split_once(char::is_whitespace)?;
     Some((number.trim().to_ascii_uppercase(), rest.join(", ").to_lowercase()))
+}
+
+/// Where the library that is kept in `file` has a system's game whose file has this name.
+#[cfg(not(target_family = "wasm"))]
+pub fn known_file(file: &Path, system: usize, name: &str) -> Option<PathBuf> {
+    let db = Connection::open_with_flags(file, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    let mut paths = db.prepare("SELECT path FROM files WHERE system = ?1").ok()?;
+    let paths = paths.query_map([SYSTEMS[system].folder], |row| row.get::<_, String>(0)).ok()?;
+    let is_it = |path: &PathBuf| path.file_name().is_some_and(|n| n == name) && path.is_file();
+    paths.flatten().map(PathBuf::from).find(is_it)
 }
 
 /// **The discs of the game that a file is one of**, in their order, by their names ("Disc 1"): the

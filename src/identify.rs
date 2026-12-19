@@ -35,6 +35,50 @@ pub struct Identity {
 /// The folder of the arcade's system, whose games are known by their set's name.
 pub const ARCADE_FOLDER: &str = "arcade";
 
+/// The folder of the Neo Geo, whose cartridges are sets too, as MAME has them.
+pub const NEOGEO_FOLDER: &str = "neogeo";
+
+/// The Neo Geo's sets, by their ZIPs' names, in the order of the list.
+fn neogeo_sets() -> &'static [(&'static str, &'static str)] {
+    static SETS: std::sync::OnceLock<Vec<(&str, &str)>> = std::sync::OnceLock::new();
+    SETS.get_or_init(|| {
+        let all = include_str!("../assets/titles/neogeo-sets.tsv").lines();
+        all.filter(|line| !line.starts_with('#')).filter_map(|l| l.split_once('\t')).collect()
+    })
+}
+
+/// The Neo Geo's set that a ZIP is of, and its name.
+pub fn neogeo_set(path: &Path) -> Option<(&'static str, &'static str)> {
+    static BY_NAME: std::sync::OnceLock<std::collections::HashMap<&str, &str>> =
+        std::sync::OnceLock::new();
+    if !path.extension().is_some_and(|end| end.eq_ignore_ascii_case("zip")) {
+        return None;
+    }
+    let sets = BY_NAME.get_or_init(|| neogeo_sets().iter().copied().collect());
+    let file = path.file_stem()?.to_str()?.to_ascii_lowercase();
+    sets.get_key_value(file.as_str()).map(|(set, name)| (*set, *name))
+}
+
+/// The set of a Neo Geo's game by its name, as a disc or a `.neo` file has it.
+pub fn neogeo_set_named(name: &str) -> Option<&'static str> {
+    let plain = |name: &str| {
+        let name = name.split(['(', '[']).next().unwrap_or_default().trim();
+        let name = name.strip_suffix(", The").unwrap_or(name).to_lowercase();
+        let words: String = name.chars().filter(|c| c.is_alphanumeric()).collect();
+        words.strip_prefix("the").map(str::to_owned).unwrap_or(words)
+    };
+    let names = |all: &str| all.split([
+        '/', '~',
+    ]).map(plain).filter(|name| !name.is_empty()).collect::<Vec<_>>();
+    let wanted = names(name);
+    // The first of a game's sets is its usual one.
+    (neogeo_sets().iter())
+        .find(|(_, label)| {
+            names(label.split(['(', '[']).next().unwrap_or(label)).iter().any(|n| wanted.contains(n))
+        })
+        .map(|(set, _)| *set)
+}
+
 /// **The id of an arcade set**, as cabemu makes it from its parent's name.
 pub fn set_id(parent: &str) -> String {
     hex(&Sha1::digest(format!("cabemu:set:{}", parent.to_ascii_lowercase()).as_bytes()))
@@ -159,6 +203,21 @@ fn identify_catalog(entry: &crate::cores::CatalogEntry, path: &Path) -> Result<I
         }
         // Fallback before the core finishes downloading: lightweight disc fingerprint.
         return fallback_disc(entry.folder, path);
+    }
+
+    // A Neo Geo's cartridge in a ZIP is a set of chips. No catalog has a hash of that, but each has
+    // its name. Without a label, the core is asked about it again.
+    if entry.folder == NEOGEO_FOLDER && let Some((set, name)) = neogeo_set(path) {
+        let known = core_id.filter(|core| !core.id.is_empty());
+        return Ok(Identity {
+            label: known.as_ref().map(|core| core.label.clone().unwrap_or_else(|| name.into())),
+            id: known.map_or_else(
+                || hex(&Sha1::digest(format!("neogeo:set:{set}").as_bytes())),
+                |core| core.id,
+            ),
+            serial: Some(set.into()),
+            ..Identity::default()
+        });
     }
 
     // 2. Cartridge systems: read the file once to compute standard hashes (CRC32/MD5/SHA1/SHA256)
@@ -446,5 +505,23 @@ mod tests {
         assert_eq!(identity.label.as_deref(), Some("OVERSEAS NAME"));
         assert_eq!(identity.serial.as_deref(), Some("GM 00001009-00"));
         assert_eq!(identity.region.as_deref(), Some("JUE"));
+    }
+}
+
+#[cfg(test)]
+mod neogeo_tests {
+    use super::*;
+
+    #[test]
+    fn a_neo_geos_game_has_its_sets_name() {
+        assert_eq!(neogeo_set(Path::new("/x/kof2000.zip")).map(|s| s.0), Some("kof2000"));
+        assert_eq!(neogeo_set(Path::new("/x/KOF2000.ZIP")).map(|s| s.0), Some("kof2000"));
+        assert_eq!(neogeo_set(Path::new("/x/kof2000.neo")), None);
+        let named = neogeo_set_named;
+        assert_eq!(named("Sonic Wings 3 ~ Aero Fighters 3 (Japan) (En,Ja)"), Some("sonicwi3"));
+        assert_eq!(named("King of Fighters 2000, The"), Some("kof2000"));
+        assert_eq!(named("The King of Fighters 2000"), Some("kof2000"));
+        assert_eq!(named("No Such Game"), None);
+        assert_eq!(named(""), None);
     }
 }

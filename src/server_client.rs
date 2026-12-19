@@ -37,6 +37,15 @@ pub struct RemoteCore {
     pub size: u64,
 }
 
+/// A file of a game on a server, from `GET /api/games/{id}/files`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct RemoteFile {
+    /// Its name beside the game.
+    pub name: String,
+    /// Its size, in bytes.
+    pub size: u64,
+}
+
 /// A save that this device brings to a server.
 #[derive(Clone, Copy, Debug)]
 pub struct NewSave<'a> {
@@ -557,6 +566,11 @@ impl ServerClient {
             404 => Ok(None),
             status => Err(format!("{name}: HTTP {status}")),
         }
+    }
+
+    /// The files that a game is of, its own first: a disc's tracks, a playlist's discs.
+    pub fn game_files(&self, game_id: &str) -> Result<Vec<RemoteFile>, String> {
+        self.get_json(&format!("/api/games/{game_id}/files"))
     }
 
     /// A part of such a file.

@@ -611,6 +611,7 @@ mod tests {
             name: format!("Game {id}"),
             tags: String::new(),
             disc: false,
+            set: None,
         };
         Game { versions: ids.iter().map(version).collect() }
     }

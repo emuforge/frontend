@@ -32,6 +32,8 @@ pub enum ContextAction {
     Versions,
     /// Open the list of the game's saves on the server.
     Saves,
+    /// Download the game to the own library, or stop doing so.
+    Download,
     /// Clear manual player edits for this title.
     ResetEdits,
     /// Scrape missing metadata for one system (or all systems if `None`).
@@ -54,13 +56,15 @@ pub struct ContextMenu {
 }
 
 impl ContextMenu {
-    /// Context menu for a single game.
+    /// Context menu for a single game. `download` is for one of a server's: whether a download to the
+    /// own library is going on.
     pub fn for_game(
         at: (f32, f32),
         title: String,
         has_versions: bool,
         has_player_edits: bool,
         has_saves: bool,
+        download: Option<bool>,
     ) -> Self {
         let mut items = vec![
             (ui::PLAY, "Play".into(), ContextAction::Play, false),
@@ -71,6 +75,16 @@ impl ContextMenu {
         ];
         if has_saves {
             items.insert(1, (ui::DATABASE, "Saves...".into(), ContextAction::Saves, false));
+        }
+        match download {
+            Some(false) => {
+                let label = "Download to Local Library".into();
+                items.insert(2, (ui::CLOUD_DOWN, label, ContextAction::Download, false));
+            }
+            Some(true) => {
+                items.insert(2, (ui::CLOSE, "Cancel Download".into(), ContextAction::Download, true));
+            }
+            None => {}
         }
         if has_versions {
             items.push((ui::SLIDERS, "Versions & Core...".into(), ContextAction::Versions, false));

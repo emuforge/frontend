@@ -11,12 +11,13 @@ use forge_app::clock::Instant;
 
 use super::Front;
 use crate::game_menu::{DiscChoice, FetchDisc};
-use crate::home::AwaitedSource;
+use crate::home::{AwaitedSource, Question, Transfer};
 use crate::meta::Meta;
 use crate::places;
 use crate::remote::{Save, SavedGame};
 use crate::save_picker::SaveAsk;
 use crate::server_client::ServerClient;
+use crate::server_download::{self, Plan};
 use crate::server_files::GameFiles;
 use crate::server_link::ServerLink;
 use crate::server_saves::GameSaves;
@@ -59,6 +60,21 @@ struct Coming {
     told: Instant,
 }
 
+/// A game that comes to the own library.
+struct Download {
+    name: String,
+    there: Arc<AtomicU64>,
+    stop: Arc<AtomicBool>,
+    told: Instant,
+    plan: Option<Plan>,
+    step: Receiver<Step>,
+}
+
+enum Step {
+    Planned(Result<Plan, String>),
+    Saved(Result<(), String>),
+}
+
 /// What the front end has of a server.
 #[derive(Default)]
 pub(super) struct Server {
@@ -68,6 +84,8 @@ pub(super) struct Server {
     /// When a server that did not answer is asked again.
     retry: Option<Instant>,
     coming: Option<Coming>,
+    /// The game that comes to the own library. It goes on when another library is shown.
+    download: Option<Download>,
     /// The files of the game that is played, while they are read on the server.
     files: Vec<GameFiles>,
     /// What it keeps.
@@ -290,15 +308,164 @@ impl Front {
         if let Some(game) = self.home.wants_game.take() {
             self.get_game(game);
         }
-        if let Some(coming) = &mut self.server.coming
-            && coming.told.elapsed() >= TELL
-        {
-            coming.told = Instant::now();
-            let what = match coming.there.load(Ordering::Relaxed) * 100 / coming.size.max(1) {
-                0 => format!("Getting {}...", coming.name),
-                share => format!("Getting {}... {share}%", coming.name),
-            };
-            self.home.say(what);
+        if let Some(game) = self.home.wants_download.take() {
+            self.download_game(&game);
+        }
+        self.download_woken();
+        if std::mem::take(&mut self.home.wants_cancel) {
+            if self.server.coming.is_some() {
+                self.cancel_coming();
+            } else if let Some(download) = self.server.download.take() {
+                download.stop.store(true, Ordering::Relaxed);
+                self.home.say(format!("{} is not downloaded", download.name));
+            }
+        }
+        self.show_transfer();
+    }
+
+    /// Shows how much is there of what is coming, now and then.
+    fn show_transfer(&mut self) {
+        self.home.downloading = self.server.download.is_some();
+        let now = Instant::now();
+        let transfer = if let Some(coming) = &mut self.server.coming {
+            if coming.told.elapsed() < TELL {
+                return;
+            }
+            coming.told = now;
+            Some(Transfer {
+                title: format!("Getting {}", coming.name),
+                there: coming.there.load(Ordering::Relaxed),
+                size: coming.size,
+                to_play: true,
+            })
+        } else if let Some(download) = &mut self.server.download {
+            // The player is asked whether to overwrite it.
+            if download.plan.is_none() || download.told.elapsed() < TELL {
+                return;
+            }
+            download.told = now;
+            Some(Transfer {
+                title: format!("Downloading {}", download.name),
+                there: download.there.load(Ordering::Relaxed),
+                size: download.plan.as_ref().map_or(0, |plan| plan.size),
+                to_play: false,
+            })
+        } else {
+            None
+        };
+        if self.home.transfer != transfer {
+            self.home.transfer = transfer;
+            self.home.mark_changed();
+            self.changed = true;
+        }
+    }
+
+    /// Looks at what a game is of, to download it to the own library.
+    fn download_game(&mut self, path: &Path) {
+        if let Some(download) = &self.server.download {
+            let name = download.name.clone();
+            self.say_anywhere(format!("{name} is being downloaded: one at a time"));
+            return;
+        }
+        let Some(server) = self.server() else { return };
+        // All discs of it.
+        let mut paths: Vec<PathBuf> =
+            self.home.discs_of(path).into_iter().map(|(_, path)| path).collect();
+        if paths.is_empty() {
+            paths.push(path.to_owned());
+        }
+        let is_of = |path: &PathBuf| {
+            let id = crate::remote::id_of(path)?;
+            self.server_games.iter().find(|game| game.id == id).cloned()
+        };
+        let games: Vec<_> = paths.iter().filter_map(is_of).collect();
+        let beside: Vec<_> = (games.first().into_iter())
+            .flat_map(|game| crate::remote::sets_beside(&self.server_games, game))
+            .cloned()
+            .collect();
+        let name = self.home.name_at(path).unwrap_or_else(|| "The game".into());
+        let (settings, data) = (self.settings.clone(), self.data.clone());
+        let step = self.step(move || {
+            let client = ServerClient::new(&server.url, &server.key);
+            let file = data.join("library.sqlite");
+            let known = |system, name: &str| crate::library::known_file(&file, system, name);
+            let games = (games.as_slice(), beside.as_slice());
+            Step::Planned(server_download::plan(&client, games, (&settings, &data), &known))
+        });
+        self.server.download = Some(Download {
+            name,
+            there: Arc::default(),
+            stop: Arc::default(),
+            told: Instant::now(),
+            plan: None,
+            step,
+        });
+    }
+
+    /// Does a part of a download on another thread.
+    fn step(&self, run: impl FnOnce() -> Step + Send + 'static) -> Receiver<Step> {
+        let (send, step) = channel();
+        let waker = self.waker.clone();
+        std::thread::spawn(move || {
+            let _ = send.send(run());
+            waker.wake();
+        });
+        step
+    }
+
+    fn download_woken(&mut self) {
+        let answer = self.home.answered.take();
+        let Some(download) = &mut self.server.download else { return };
+        match download.step.try_recv() {
+            Ok(Step::Planned(Ok(plan))) => {
+                let first = plan.there.first().cloned();
+                download.plan = Some(plan);
+                let Some(first) = first else { return self.start_download() };
+                let title = format!("Overwrite {}?", download.name);
+                let detail = format!(
+                    "It is in your library already: {}. The server's takes its place.",
+                    first.display()
+                );
+                self.home.ask(Question { title, detail, yes: "Overwrite" });
+            }
+            Ok(Step::Planned(Err(e)) | Step::Saved(Err(e))) => {
+                let name = download.name.clone();
+                self.server.download = None;
+                self.say_anywhere(format!("{name} is not downloaded: {e}"));
+            }
+            Ok(Step::Saved(Ok(()))) => {
+                let folder = download.plan.as_ref().map(|plan| plan.folder.display().to_string());
+                let said = format!("{} is in {}", download.name, folder.unwrap_or_default());
+                self.server.download = None;
+                // The own library may be shown by now.
+                if !self.shows_server() && self.home.source.is_none() {
+                    self.rescan_own();
+                }
+                self.say_anywhere(said);
+            }
+            Err(_) => match answer {
+                Some(true) => self.start_download(),
+                Some(false) => self.server.download = None,
+                None => {}
+            },
+        }
+    }
+
+    fn start_download(&mut self) {
+        let Some(server) = self.server() else {
+            self.server.download = None;
+            return;
+        };
+        let Some(download) = &self.server.download else { return };
+        let Some(plan) = download.plan.clone() else { return };
+        let (there, stop) = (download.there.clone(), download.stop.clone());
+        let data = self.data.clone();
+        let step = self.step(move || {
+            let client = ServerClient::new(&server.url, &server.key);
+            Step::Saved(server_download::run(&client, &plan, &data, &there, &stop))
+        });
+        if let Some(download) = &mut self.server.download {
+            download.step = step;
         }
     }
 
@@ -419,12 +586,18 @@ impl Front {
         // What a press asked for is looked at right after it.
         let asked = self.home.wants_game.is_some()
             || !self.home.save_asks.is_empty()
+            || self.home.wants_download.is_some()
+            || self.home.wants_cancel
+            || self.home.answered.is_some()
             || self.setup.as_ref().is_some_and(|setup| !setup.saves.asks.is_empty());
         if asked {
             return Some(Instant::now());
         }
         let told = self.server.coming.as_ref().map(|coming| coming.told + TELL);
-        [told, self.server.retry].into_iter().flatten().min()
+        let download = (self.server.download.as_ref())
+            .filter(|download| download.plan.is_some() && told.is_none())
+            .map(|download| download.told + TELL);
+        [told, download, self.server.retry].into_iter().flatten().min()
     }
 
     /// Whether the library is a server's.
@@ -539,6 +712,8 @@ impl Front {
     fn cancel_coming(&mut self) {
         if let Some(coming) = self.server.coming.take() {
             coming.stop.store(true, Ordering::Relaxed);
+            self.home.transfer = None;
+            self.home.mark_changed();
         }
     }
 
@@ -566,7 +741,8 @@ impl Front {
         self.server.coming = Some(Coming {
             path: path.clone(),
             name: self.home.name_at(&path).unwrap_or_else(|| game.file.clone()),
-            size: game.size,
+            // A disc that is read as it is needed does not come whole.
+            size: if streams { 0 } else { game.size },
             there: there.clone(),
             stop: stop.clone(),
             told: Instant::now(),

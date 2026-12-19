@@ -377,7 +377,8 @@ pub fn search(
     net: &mut Net,
     store: &Store,
 ) -> Result<Vec<Candidate>, String> {
-    let clean = bare(query).trim();
+    // What is prefilled can be both names of a game that has two.
+    let clean = bare(query).split(" ~ ").next().unwrap_or_default().trim();
     if clean.is_empty() {
         return Ok(Vec::new());
     }
@@ -432,8 +433,7 @@ pub fn look_up(
     names.extend(game.title().map(|t| t.name.to_owned()));
     names.extend(known.iter().filter_map(|r| r.titles.get("en").cloned()));
     names.push(first.name.clone());
-    names.retain(|n| !bare(n).is_empty());
-    names.dedup_by(|a, b| plain(bare(a)) == plain(bare(b)));
+    super::regvault::each_name(&mut names);
     let plats = platform_ids(folder, first.disc);
     let plat_clause = if plats.is_empty() {
         String::new()
@@ -441,7 +441,7 @@ pub fn look_up(
         let list = plats.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
         format!(" where platforms = ({list});")
     };
-    for name in names.iter().take(2) {
+    for name in names.iter().take(3) {
         let cleaned = normalize_search_title(name);
         let escaped = escape_apicalypse(&cleaned);
         let q = format!("search \"{escaped}\"; {FIELDS}{plat_clause} limit 10;");

@@ -316,6 +316,8 @@ pub(crate) enum Hit {
     EmptyPair,
     /// Opens the settings of servers and of the own library.
     SwitchSource,
+    /// Stops what is coming from the server.
+    CancelTransfer,
     /// Asks the server again.
     RetrySource,
     StartItem(usize),
@@ -487,6 +489,30 @@ struct LibraryCache {
     playable_count: usize,
 }
 
+/// What is coming from a server.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Transfer {
+    /// What it is.
+    pub title: String,
+    /// How many bytes are there.
+    pub there: u64,
+    /// How many there will be, or 0 when that is not known.
+    pub size: u64,
+    /// Whether it is played when it is there: then the button that goes back stops it.
+    pub to_play: bool,
+}
+
+/// A question with two answers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Question {
+    /// The question.
+    pub title: String,
+    /// What there is to know for it.
+    pub detail: String,
+    /// The answer that does it.
+    pub yes: &'static str,
+}
+
 /// A server whose library is to be shown, and which did not answer yet.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AwaitedSource {
@@ -577,6 +603,18 @@ pub struct Home {
     pub wants_source: bool,
     /// Whether to ask the server again.
     pub wants_retry: bool,
+    /// What is coming from the server, as it is shown.
+    pub transfer: Option<Transfer>,
+    /// Whether a game comes to the own library.
+    pub downloading: bool,
+    /// Whether to stop what is coming.
+    pub wants_cancel: bool,
+    /// The server's game to download to the own library.
+    pub wants_download: Option<PathBuf>,
+    /// What the player is asked, in place of whether to quit.
+    question: Option<Question>,
+    /// What they said.
+    pub answered: Option<bool>,
     /// Whether the player requested an immediate ROM library rescan from the Start menu.
     pub wants_rescan: bool,
     /// Whether the player toggled fullscreen from the top bar or Start menu.
@@ -793,6 +831,12 @@ impl Home {
             source: None,
             wants_source: false,
             wants_retry: false,
+            transfer: None,
+            downloading: false,
+            wants_cancel: false,
+            wants_download: None,
+            question: None,
+            answered: None,
             wants_rescan: false,
             wants_fullscreen: false,
             stage_filter: 0,
@@ -2682,7 +2726,11 @@ impl Home {
     pub fn scrape_chosen(&mut self) {
         let Some(group) = self.chosen_group().cloned() else { return };
         let Some(mgame) = self.meta_game_for(&group) else {
-            self.say("Still identifying game; try again in a moment");
+            let why = self.entry(group.chosen()).failed.clone();
+            self.say(why.map_or_else(
+                || "Still identifying game; try again in a moment".into(),
+                |why| format!("It is not known what this file is: {why}"),
+            ));
             return;
         };
         let name = self.display_name(self.entry(group.chosen()));
@@ -2897,12 +2945,13 @@ impl Home {
             return;
         };
         let name = self.display_name(self.entry(group.chosen()));
-        let provider = self.provider_of(Some(group.system));
-        let providers = if SYSTEMS[group.system].folder == crate::identify::ARCADE_FOLDER {
-            ProviderChoice::ARCADE
+        let providers = ProviderChoice::of_game(self.entry(group.chosen()));
+        let chosen = if self.entry(group.chosen()).is_set() {
+            self.arcade_provider
         } else {
-            ProviderChoice::CONSOLES
+            self.provider
         };
+        let provider = if providers.contains(&chosen) { chosen } else { providers[0] };
         self.research_modal = Some(ResearchModal::new(name.clone(), provider, providers));
         self.context = None;
         if let Some(meta) = &mut self.meta {
@@ -2975,7 +3024,7 @@ impl Home {
             .and_then(|(m, id)| m.facts(entry.system, &id.id))
             .is_some_and(|f| f.matched.iter().any(|(_, how)| *how == How::Player));
         let has_saves = crate::remote::id_of(&entry.path).is_some();
-        self.context = Some(ContextMenu::for_game(at, title, has_versions, has_edits, has_saves));
+        self.context = Some(ContextMenu::for_game(at, title, has_versions, has_edits, has_saves, self.download_choice(&entry)));
         self.changed = true;
     }
 
@@ -2990,11 +3039,41 @@ impl Home {
             ContextAction::EditMetadata => self.open_edit_modal(),
             ContextAction::Versions => self.open_versions(),
             ContextAction::Saves => self.open_saves(),
+            ContextAction::Download if self.downloading => self.wants_cancel = true,
+            ContextAction::Download => self.wants_download = self.chosen_path(),
             ContextAction::ResetEdits => self.reset_player_edits(),
             ContextAction::ScrapeSystemMissing(sys) => self.scrape_system(sys, true),
             ContextAction::ScrapeSystemAll(sys) => self.scrape_system(sys, false),
         }
         Flow::Stay
+    }
+
+    /// Whether a game can be downloaded to the own library, and whether one is now.
+    fn download_choice(&self, entry: &Entry) -> Option<bool> {
+        let can = !cfg!(target_family = "wasm") && crate::remote::id_of(&entry.path).is_some();
+        can.then_some(self.downloading)
+    }
+
+    /// Asks the player something. The answer is in `answered`.
+    pub fn ask(&mut self, question: Question) {
+        self.quit_confirm = Some(false);
+        self.question = Some(question);
+        self.changed = true;
+    }
+
+    /// Whether the player is asked something.
+    pub fn asks(&self) -> bool {
+        self.question.is_some()
+    }
+
+    /// Takes the answer to a question: whether the app is to close, where that was the question.
+    fn answer(&mut self, yes: bool) -> bool {
+        self.quit_confirm = None;
+        if self.question.take().is_some() {
+            self.answered = Some(yes);
+            return false;
+        }
+        yes
     }
 
     /// Opens the list of the chosen game's saves on the server.
@@ -3776,6 +3855,7 @@ impl Home {
             }
             self.art_modal = Some(modal);
         }
+        self.draw_transfer(canvas, safe, u);
         self.draw_save_picker(canvas, full, safe, u);
         if let Some(yes) = self.quit_confirm {
             self.draw_quit_confirm(canvas, full, u, yes);
@@ -5488,6 +5568,49 @@ impl Home {
         Flow::Stay
     }
 
+    /// Shows what is coming from the server, with a way to stop it.
+    pub(crate) fn draw_transfer(&mut self, canvas: &mut Canvas<'_>, safe: Rect, u: f32) {
+        let Some(transfer) = self.transfer.clone().filter(|_| !self.has_modal()) else { return };
+        let c = self.theme.colours;
+        let w = (safe.w - 24.0 * u).min(540.0 * u);
+        let h = 68.0 * u;
+        // Over what the bottom of the screen has, and over a word that is said there.
+        let bottom = if self.said.is_some() { 142.0 } else { 98.0 } * u;
+        let r = Rect::new(safe.x + (safe.w - w) * 0.5, safe.y + safe.h - bottom - h, w, h);
+        canvas.rounded(r, 14.0 * u, c.panel);
+        canvas.outline(r, 14.0 * u, 1.5 * u, c.accent);
+        self.hits.push((r, Hit::InfoPanel));
+        let stop = Rect::new(r.x + w - 100.0 * u, r.y + 13.0 * u, 88.0 * u, 42.0 * u);
+        canvas.rounded(stop, 10.0 * u, c.raised);
+        let at = (stop.x + stop.w * 0.5, stop.y + stop.h * 0.5 + 5.0 * u);
+        self.text.draw_centred(canvas, at, "Cancel", 14.0 * u, Face::Bold, c.text);
+        self.hits.push((stop, Hit::CancelTransfer));
+
+        let (x, room) = (r.x + 16.0 * u, stop.x - r.x - 32.0 * u);
+        let title = self.text.fit(&transfer.title, 14.0 * u, Face::Bold, room).into_owned();
+        self.text.draw(canvas, (x, r.y + 24.0 * u), &title, 14.0 * u, Face::Bold, c.text);
+        let share = if transfer.size == 0 {
+            0.0
+        } else {
+            (transfer.there as f32 / transfer.size as f32).clamp(0.0, 1.0)
+        };
+        let mb = |bytes: u64| format!("{:.1}", bytes as f64 / 1e6);
+        let much = if transfer.size == 0 {
+            "Starting...".into()
+        } else {
+            let percent = (share * 100.0) as u32;
+            format!("{percent}%   {} of {} MB", mb(transfer.there), mb(transfer.size))
+        };
+        let much = self.text.fit(&much, 12.0 * u, Face::Mono, room).into_owned();
+        self.text.draw(canvas, (x, r.y + 42.0 * u), &much, 12.0 * u, Face::Mono, c.dim);
+        let bar = Rect::new(x, r.y + 52.0 * u, room, 5.0 * u);
+        canvas.rounded(bar, 2.5 * u, c.raised);
+        if share > 0.0 {
+            let done = Rect::new(bar.x, bar.y, (bar.w * share).max(5.0 * u), bar.h);
+            canvas.rounded(done, 2.5 * u, c.accent);
+        }
+    }
+
     pub(crate) fn draw_quit_confirm(
         &mut self,
         canvas: &mut Canvas<'_>,
@@ -5498,43 +5621,33 @@ impl Home {
         let c = self.theme.colours;
         canvas.fill(area, c.shade);
         self.hits.push((area, Hit::QuitOutside));
+        let question = self.question.clone().unwrap_or_else(|| Question {
+            title: "Exit emuforge?".into(),
+            detail: "Close the application and return to your desktop.".into(),
+            yes: "Exit emuforge",
+        });
         let w = (460.0 * u).min(area.w - 32.0 * u);
-        let h = 186.0 * u;
+        let pad = 22.0 * u;
+        let detail = self.text.wrap(&question.detail, 14.5 * u, Face::Regular, w - pad * 2.0, 6);
+        let h = (166.0 + 20.0 * detail.len().max(1) as f32) * u;
         let panel = Rect::new(area.x + (area.w - w) / 2.0, area.y + (area.h - h) / 2.0, w, h);
         canvas.rounded(panel, 16.0 * u, c.panel);
         canvas.outline(panel, 16.0 * u, 1.5 * u, c.high);
         self.hits.push((panel, Hit::QuitPanel));
 
-        let pad = 22.0 * u;
-        let q = self.text.fit("Exit emuforge?", 19.0 * u, Face::Bold, w - pad * 2.0);
-        self.text.draw(
-            canvas,
-            (panel.x + pad, panel.y + 42.0 * u),
-            &q,
-            19.0 * u,
-            Face::Bold,
-            c.text,
-        );
-        let d = self.text.fit(
-            "Close the application and return to your desktop.",
-            14.5 * u,
-            Face::Regular,
-            w - pad * 2.0,
-        );
-        self.text.draw(
-            canvas,
-            (panel.x + pad, panel.y + 74.0 * u),
-            &d,
-            14.5 * u,
-            Face::Regular,
-            c.dim,
-        );
+        let title = self.text.fit(&question.title, 19.0 * u, Face::Bold, w - pad * 2.0).into_owned();
+        let at = (panel.x + pad, panel.y + 42.0 * u);
+        self.text.draw(canvas, at, &title, 19.0 * u, Face::Bold, c.text);
+        for (i, line) in detail.iter().enumerate() {
+            let at = (panel.x + pad, panel.y + (74.0 + 20.0 * i as f32) * u);
+            self.text.draw(canvas, at, line, 14.5 * u, Face::Regular, c.dim);
+        }
 
         let bw = (w - pad * 2.0 - 12.0 * u) / 2.0;
         let by = panel.y + h - 54.0 * u;
         for (i, (label, is_exit, bg)) in [
             ("Cancel", false, if !yes { c.accent } else { c.raised }),
-            ("Exit emuforge", true, if yes { c.danger } else { c.raised }),
+            (question.yes, true, if yes { c.danger } else { c.raised }),
         ]
         .into_iter()
         .enumerate()
@@ -6619,17 +6732,22 @@ impl View for Home {
                     self.quit_confirm = Some(!yes);
                 }
                 Button::South => {
-                    self.quit_confirm = None;
-                    if yes {
+                    if self.answer(yes) {
                         return Flow::Leave;
                     }
                 }
                 Button::East | Button::Start => {
-                    self.quit_confirm = None;
+                    self.answer(false);
                 }
                 _ => {}
             }
             self.changed = true;
+            return Flow::Stay;
+        }
+
+        let coming = self.transfer.as_ref().is_some_and(|transfer| transfer.to_play);
+        if button == Button::East && coming && !self.has_modal() {
+            self.wants_cancel = true;
             return Flow::Stay;
         }
 
@@ -7227,13 +7345,12 @@ impl View for Home {
 
         match hit {
             Hit::QuitOutside => {
-                self.quit_confirm = None;
+                self.answer(false);
                 return Flow::Stay;
             }
             Hit::QuitPanel => return Flow::Stay,
             Hit::QuitConfirm(yes) => {
-                self.quit_confirm = None;
-                if yes {
+                if self.answer(yes) {
                     return Flow::Leave;
                 }
                 return Flow::Stay;
@@ -7441,7 +7558,7 @@ impl View for Home {
                         .is_some_and(|f| f.matched.iter().any(|(_, h)| *h == How::Player));
                     let has_saves = crate::remote::id_of(&entry.path).is_some();
                     let menu =
-                        ContextMenu::for_game(pos, title, has_versions, has_edits, has_saves);
+                        ContextMenu::for_game(pos, title, has_versions, has_edits, has_saves, self.download_choice(&entry));
                     self.context = Some(menu);
                 }
             }
@@ -7450,6 +7567,7 @@ impl View for Home {
             Hit::EmptyAddFolder => self.wants_add_rom_folder = true,
             Hit::EmptyPair => self.wants_pair = true,
             Hit::SwitchSource => self.wants_source = true,
+            Hit::CancelTransfer => self.wants_cancel = true,
             Hit::RetrySource => self.wants_retry = true,
             Hit::StartOutside => self.start_menu = None,
             Hit::StartItem(i) => {

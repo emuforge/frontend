@@ -134,6 +134,31 @@ pub fn draw_qr(canvas: &mut Canvas<'_>, bounds: Rect, qr: &QrCode, quiet: usize)
     }
 }
 
+/// **A QR code as a picture (PNG) to send to somebody**: large, on white, with what it is for under it.
+/// `None` for a text that is too long.
+pub fn picture(text: &str, words: [&str; 2]) -> Option<Vec<u8>> {
+    const SIDE: u32 = 1200;
+    const FOOT: u32 = 180;
+    let qr = QrCode::encode(text, Ecc::M)?;
+    let size = (SIDE, SIDE + FOOT);
+    let mut rgba = vec![255; size.0 as usize * size.1 as usize * 4];
+    let mut canvas = Canvas::new(&mut rgba, size);
+    draw_qr(&mut canvas, Rect::new(0.0, 0.0, SIDE as f32, SIDE as f32), &qr, 4);
+    let mut font = crate::draw::Text::new();
+    let faces = [(44.0, crate::draw::Face::Bold), (32.0, crate::draw::Face::Regular)];
+    for (i, (words, (height, face))) in words.into_iter().zip(faces).enumerate() {
+        let words = font.fit(words, height, face, SIDE as f32 - 120.0).into_owned();
+        let at = (SIDE as f32 / 2.0, SIDE as f32 + 36.0 + 56.0 * i as f32);
+        font.draw_centred(&mut canvas, at, &words, height, face, Rgba(12, 16, 24, 255));
+    }
+    let mut data = Vec::new();
+    let mut png = png::Encoder::new(&mut data, size.0, size.1);
+    png.set_color(png::ColorType::Rgba);
+    png.set_depth(png::BitDepth::Eight);
+    png.write_header().ok()?.write_image_data(&rgba).ok()?;
+    Some(data)
+}
+
 /// Parsed pairing credentials accepted from QR codes or pasted text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PairingSpec {

@@ -280,6 +280,16 @@ impl Front {
         self.home.mark_changed();
     }
 
+    /// What the QR code that is shown says, and whether it is the link for a browser.
+    fn qr_text(&self) -> Option<(String, bool)> {
+        let info = &self.server_info;
+        let link = self.setup.as_ref().is_some_and(|setup| setup.qr_browser_mode);
+        let link = link.then(|| info.last_created_browser_url.clone()).flatten();
+        let browser = link.is_some();
+        let text = link.or_else(|| info.last_created_qr.clone());
+        Some((text.or_else(|| info.last_created_key.clone())?, browser))
+    }
+
     /// Lists the app's own folders again, unless a server's library is shown.
     fn rescan_own(&mut self) {
         #[cfg(not(target_family = "wasm"))]
@@ -952,6 +962,7 @@ impl View for Front {
         #[cfg(not(target_family = "wasm"))]
         {
             self.waker = waker.clone();
+            crate::server_download::clean(&self.data);
             if !self.shows_server() {
                 self.sync_server();
             }
@@ -1393,21 +1404,15 @@ impl View for Front {
                 }
                 Effect::None
             }
-            Hit::ServerCopyQr => {
-                let use_browser = self.setup.as_ref().is_some_and(|s| s.qr_browser_mode);
-                let text = if use_browser {
-                    self.server_info
-                        .last_created_browser_url
-                        .clone()
-                        .or_else(|| self.server_info.last_created_qr.clone())
-                        .or_else(|| self.server_info.last_created_key.clone())
-                } else {
-                    self.server_info
-                        .last_created_qr
-                        .clone()
-                        .or_else(|| self.server_info.last_created_key.clone())
-                };
-                text.map_or(Effect::None, Effect::ServerCopy)
+            Hit::ServerCopyQr => self.qr_text().map_or(Effect::None, |(text, _)| Effect::ServerCopy(text)),
+            Hit::ServerSaveQr => {
+                if let Some((text, browser)) = self.qr_text() {
+                    let name = self.server_info.last_created_key_name.clone().unwrap_or_default();
+                    let action = "server_save_qr";
+                    let ask = serde_json::json!({ "action": action, "text": text, "name": name, "browser": browser });
+                    self.pending_actions.push(ask.to_string());
+                }
+                Effect::None
             }
             Hit::ServerDismissKey => Effect::ServerDismissKey,
             Hit::ServerClearCache => Effect::ServerClearCache,

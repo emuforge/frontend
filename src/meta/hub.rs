@@ -155,7 +155,7 @@ impl Provider for Hub {
         let Some(id) = id else { return Ok(None) };
         let emulator = emulator(system);
         let titles = self.titles(emulator, ask)?;
-        if super::arcade::is_arcade(game) {
+        if SYSTEMS[system].folder == crate::identify::ARCADE_FOLDER {
             // It lists the arcade by its parent sets' names, which the id is made from.
             let own = &game.first().identity.id;
             let found = titles.values().find(|e| crate::identify::set_id(&e.id) == *own);

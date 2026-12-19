@@ -71,6 +71,18 @@ impl ProviderChoice {
     /// The providers of the arcade, its default first.
     pub const ARCADE: &[Self] = &[Self::ArcadeDb, Self::Igdb];
 
+    /// The providers of a Neo Geo's cartridge, and of its discs. REG-Vault has none of them.
+    pub const NEOGEO: &[Self] = &[Self::ArcadeDb, Self::Igdb];
+
+    /// The providers that can be searched for a game, its own first.
+    pub fn of_game(entry: &Entry) -> &'static [Self] {
+        match SYSTEMS[entry.system].folder {
+            crate::identify::ARCADE_FOLDER => Self::ARCADE,
+            crate::identify::NEOGEO_FOLDER => Self::NEOGEO,
+            _ => Self::CONSOLES,
+        }
+    }
+
     /// The one after it in `among` (`by` 1) or before it (-1), and round again.
     #[must_use]
     pub fn step(self, among: &[Self], by: isize) -> Self {
@@ -214,19 +226,22 @@ pub struct Version {
     pub tags: String,
     /// Whether it is a disc.
     pub disc: bool,
+    /// The name of its set, where an arcade's catalog has it ([`Entry::set`]).
+    pub set: Option<String>,
 }
 
 impl Version {
     /// A library's entry, once it is known what it is.
     pub fn of(entry: &Entry) -> Option<Self> {
         let identity = entry.identity.clone()?;
-        let disc = identity.file.is_none() && !entry.is_arcade();
+        let disc = identity.file.is_none() && !entry.is_set();
         Some(Self {
             system: entry.system,
             identity,
             title: entry.title,
             name: entry.name(),
             tags: entry.tags(),
+            set: entry.set(),
             disc,
         })
     }

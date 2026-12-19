@@ -186,6 +186,8 @@ pub enum Hit {
     ServerQrMode(bool),
     /// Server admin -> copy current pairing string to clipboard.
     ServerCopyQr,
+    /// Save the QR code as a picture.
+    ServerSaveQr,
     /// Server admin -> dismiss the one-time newly created key/QR banner.
     ServerDismissKey,
     /// Server / client -> clear local cached cores, ROMs, and artwork.
@@ -7084,16 +7086,28 @@ impl SetupView {
         );
 
         let by = card.y + card.h - 56.0 * u;
-        let copy = Rect::new(card.x + 28.0 * u, by, (card.w - 68.0 * u) * 0.5, 38.0 * u);
+        let save = Rect::new(card.x + 28.0 * u, by, (card.w - 80.0 * u) / 3.0, 38.0 * u);
+        let copy = Rect::new(save.x + save.w + 12.0 * u, by, save.w, 38.0 * u);
         let close = Rect::new(copy.x + copy.w + 12.0 * u, by, copy.w, 38.0 * u);
-        canvas.rounded(copy, 9.0 * u, c.accent);
+        canvas.rounded(save, 9.0 * u, c.accent);
         text.draw_centred(
             canvas,
-            (copy.x + copy.w * 0.5, copy.y + copy.h * 0.5 + 4.5 * u),
-            "Copy Pairing String",
+            (save.x + save.w * 0.5, save.y + save.h * 0.5 + 4.5 * u),
+            "Save Image",
             12.5 * u,
             Face::Bold,
             c.on_accent,
+        );
+        self.hits.push((save, Hit::ServerSaveQr));
+        canvas.rounded(copy, 9.0 * u, c.raised);
+        canvas.outline(copy, 9.0 * u, 1.0 * u, c.high);
+        text.draw_centred(
+            canvas,
+            (copy.x + copy.w * 0.5, copy.y + copy.h * 0.5 + 4.5 * u),
+            "Copy Text",
+            12.5 * u,
+            Face::Bold,
+            c.text,
         );
         canvas.rounded(close, 9.0 * u, c.raised);
         canvas.outline(close, 9.0 * u, 1.0 * u, c.high);

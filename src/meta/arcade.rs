@@ -20,7 +20,7 @@ use super::regvault::plain_text;
 use super::store::Store;
 use super::{Ask, Found, Game};
 use crate::SYSTEMS;
-use crate::identify::{ARCADE_FOLDER, set_id};
+use crate::identify::{ARCADE_FOLDER, NEOGEO_FOLDER, neogeo_set_named, set_id};
 
 /// The provider's name, in the table of matches.
 pub const NAME: &str = "arcadedb";
@@ -31,9 +31,15 @@ pub const SITE: &str = "https://adb.arcadeitalia.net";
 /// The largest answer that is read.
 const MOST_BYTES: u64 = 1 << 20;
 
-/// Whether a game is an arcade game, which this provider is asked about first.
+/// Whether a game is an arcade game, which this provider is asked about first: a cartridge of the
+/// Neo Geo is one too.
 pub fn is_arcade(game: &Game) -> bool {
-    SYSTEMS[game.first().system].folder == ARCADE_FOLDER
+    let first = game.first();
+    match SYSTEMS[first.system].folder {
+        ARCADE_FOLDER => true,
+        NEOGEO_FOLDER => !first.disc && first.set.is_some(),
+        _ => false,
+    }
 }
 
 /// Whether the pictures of the set with this id are never shown: it is, or could be, for adults.
@@ -165,11 +171,13 @@ fn by_set(name: &str, how: How, net: &mut Net, store: &Store) -> Result<Option<R
 pub fn look_up(game: &Game, ask: &mut Ask<'_>) -> Result<Option<Found>, Later> {
     let mut tried: Vec<&str> = Vec::new();
     for (at, version) in game.versions.iter().enumerate() {
-        let Some(name) = version.identity.serial.as_deref() else { continue };
+        let Some(name) = version.set.as_deref() else { continue };
         if tried.contains(&name) {
             continue;
         }
-        if let Some(record) = by_set(name, How::SharedId, ask.net, ask.store)? {
+        // Of a disc, it is the cartridge with the same name.
+        let how = if version.disc { How::Name } else { How::SharedId };
+        if let Some(record) = by_set(name, how, ask.net, ask.store)? {
             return Ok(Some((record, at)));
         }
         tried.push(name);
@@ -190,10 +198,13 @@ pub fn search(
     net: &mut Net,
     store: &Store,
 ) -> Result<Vec<Candidate>, String> {
-    let own = game.first().identity.serial.clone().unwrap_or_default();
+    let own = game.first().set.clone().unwrap_or_default();
     let typed = query.trim().to_ascii_lowercase();
+    // A Neo Geo's game is found by its name as well.
+    let neogeo = SYSTEMS[game.first().system].folder == NEOGEO_FOLDER;
+    let named = neogeo.then(|| neogeo_set_named(query)).flatten().unwrap_or_default().to_owned();
     let mut found = Vec::new();
-    for name in [typed, own] {
+    for name in [typed, named, own] {
         if found.iter().any(|c: &Candidate| c.key == name) {
             continue;
         }

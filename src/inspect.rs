@@ -129,7 +129,8 @@ pub(crate) fn inspect_home(home: &mut Home, size: (u32, u32), out: &mut UiRecord
             | HomeHit::EmptyAddFolder
             | HomeHit::EmptyPair
             | HomeHit::SwitchSource
-            | HomeHit::RetrySource => expand(&mut lib_hull, ir),
+            | HomeHit::RetrySource
+            | HomeHit::CancelTransfer => expand(&mut lib_hull, ir),
             HomeHit::StageFilter(_) | HomeHit::SortCycle | HomeHit::SortBy(_) => {
                 expand(&mut filter_hull, ir)
             }
@@ -532,6 +533,10 @@ fn describe_home_hit(
             m.focused = !modal_open;
             m.pad_focusable = true;
         }
+        HomeHit::CancelTransfer => {
+            m.role = UiRole::Button;
+            m.label = "Cancel".into();
+        }
         HomeHit::RetrySource => {
             m.role = UiRole::Button;
             m.label = "Try Again".into();
@@ -557,7 +562,7 @@ fn describe_home_hit(
         HomeHit::QuitConfirm(yes) => {
             m.role = UiRole::Button;
             m.group = Some("quit_confirm".into());
-            m.label = if yes { "Exit" } else { "Cancel" }.into();
+            m.label = if yes { "Yes" } else { "Cancel" }.into();
             m.focused = home.quit_confirm == Some(yes);
             m.pad_focusable = true;
         }
