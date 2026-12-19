@@ -55,6 +55,10 @@ pub struct Front {
     wants_quit_for_restart: bool,
     window_cmd: Option<WindowCommand>,
     last_caret_visible: bool,
+    #[cfg(target_family = "wasm")]
+    settings_dirty: bool,
+    #[cfg(target_family = "wasm")]
+    rescan_requested: bool,
 }
 
 impl Front {
@@ -106,7 +110,33 @@ impl Front {
             wants_quit_for_restart: false,
             window_cmd: None,
             last_caret_visible: true,
+            #[cfg(target_family = "wasm")]
+            settings_dirty: false,
+            #[cfg(target_family = "wasm")]
+            rescan_requested: false,
         }
+    }
+
+    /// Returns updated `settings.txt` text whenever a setting changed in the browser.
+    #[cfg(target_family = "wasm")]
+    pub fn take_settings_text(&mut self) -> Option<String> {
+        self.settings_dirty.then(|| {
+            self.settings_dirty = false;
+            self.settings.text()
+        })
+    }
+
+    /// Returns `true` if the user triggered a library rescan from the UI on WebAssembly.
+    #[cfg(target_family = "wasm")]
+    pub fn take_rescan_requested(&mut self) -> bool {
+        std::mem::take(&mut self.rescan_requested)
+    }
+
+    /// Marks `Front` dirty so the browser host redraws on the next frame.
+    #[cfg(target_family = "wasm")]
+    pub fn mark_changed(&mut self) {
+        self.changed = true;
+        self.home.mark_changed();
     }
 
     fn note_restart_required(&mut self, setting: impl Into<String>) {
@@ -251,6 +281,12 @@ impl Front {
     }
 
     fn keep(&mut self) {
+        #[cfg(target_family = "wasm")]
+        {
+            self.settings_dirty = true;
+            return;
+        }
+        #[cfg(not(target_family = "wasm"))]
         if let Err(e) = self.settings.write(&self.data) {
             let why = format!("The settings cannot be kept: {e}");
             log::error!(target: "app", "{why}");
@@ -497,10 +533,18 @@ impl Front {
         }
         if self.home.wants_rescan {
             self.home.wants_rescan = false;
-            let folders = places::folders(&self.settings, &self.data);
-            self.home.rescan(&folders);
-            self.trigger_core_sync();
-            self.home.say("Rescanned ROM folders");
+            #[cfg(target_family = "wasm")]
+            {
+                self.rescan_requested = true;
+                self.home.say("Rescanning server ROM folders...");
+            }
+            #[cfg(not(target_family = "wasm"))]
+            {
+                let folders = places::folders(&self.settings, &self.data);
+                self.home.rescan(&folders);
+                self.trigger_core_sync();
+                self.home.say("Rescanned ROM folders");
+            }
         }
         if self.home.wants_add_rom_folder {
             self.open_add_rom_root();
