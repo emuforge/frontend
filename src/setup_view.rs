@@ -6595,7 +6595,8 @@ impl SetupView {
             bg.3 = 36;
             canvas.rounded(banner, 8.0 * u, bg);
             canvas.outline(banner, 8.0 * u, 1.0 * u, ok_col);
-            let fit = text.fit(&format!("New key (copy now, shown once): {secret}"), 11.5 * u, Face::Mono, banner.w - 20.0 * u);
+            let key_msg = format!("New key (copy now, shown once): {secret}");
+            let fit = text.fit(&key_msg, 11.5 * u, Face::Mono, banner.w - 20.0 * u);
             text.draw(canvas, (banner.x + 10.0 * u, banner.y + 20.0 * u), &fit, 11.5 * u, Face::Mono, ok_col);
             ky += 40.0 * u;
         }
