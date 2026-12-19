@@ -79,6 +79,57 @@ impl RemoteGame {
     }
 }
 
+/// A save of a person's on a server.
+///
+/// Of a game's own save (what its battery, its memory card or its disk keeps) there is one **in
+/// use**, which every device plays on with. The others are kept, and can be taken into use again.
+/// Savestates are each their own.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Save {
+    /// Its number.
+    pub id: i64,
+    /// `battery`, `memcard`, `files` or `state`.
+    pub kind: String,
+    /// What its maker says of it.
+    pub note: String,
+    /// Its size, in bytes.
+    pub size: u64,
+    /// Its SHA-256.
+    pub sha256: String,
+    /// When it was last written, in seconds since 1970.
+    pub at: i64,
+    /// The device that wrote it, as a person knows it.
+    pub device: String,
+    /// The core that wrote it, and its build, where that is known.
+    pub core: String,
+    /// See `core`.
+    pub build: String,
+    /// Whether it is the one in use.
+    pub in_use: bool,
+}
+
+impl Save {
+    /// Whether it is a savestate, of which there can be many.
+    pub fn is_state(&self) -> bool {
+        self.kind == "state"
+    }
+}
+
+/// A game, or a memory card, that a person has saves of on a server.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedGame {
+    /// The server's id of a file of it, if it is still there.
+    pub file: Option<String>,
+    /// Its system's folder.
+    pub system: String,
+    /// Its name.
+    pub name: String,
+    /// Its saves, the last one first.
+    pub saves: Vec<Save>,
+}
+
 /// The server's id of the file that the library has by this path, if it is one of a server's.
 pub fn id_of(path: &Path) -> Option<&str> {
     match path.strip_prefix(ROOT).ok()?.components().next()? {

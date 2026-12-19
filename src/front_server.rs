@@ -15,6 +15,7 @@ use crate::places;
 use crate::server_client::ServerClient;
 use crate::server_files::GameFiles;
 use crate::server_link::ServerLink;
+use crate::server_saves::GameSaves;
 use crate::server_sync::{self, ServerSyncSnapshot};
 use crate::settings::ServerProfile;
 
@@ -26,7 +27,16 @@ enum Done {
     Paired(Result<ServerProfile, String>),
     Synced(Box<Result<ServerSyncSnapshot, String>>),
     Said(String),
-    Got { game: PathBuf, here: Result<PathBuf, String>, files: Option<GameFiles> },
+    Told(String),
+    Quiet,
+    Got {
+        game: PathBuf,
+        here: Result<PathBuf, String>,
+        files: Option<GameFiles>,
+        saves: Option<GameSaves>,
+        /// What the player has to know of the saves.
+        warning: Option<String>,
+    },
 }
 
 /// A game that is coming from the server.
@@ -48,6 +58,8 @@ pub(super) struct Server {
     coming: Option<Coming>,
     /// The files of the game that is played, while they are read on the server.
     files: Option<GameFiles>,
+    /// What it keeps.
+    saves: Option<GameSaves>,
 }
 
 /// Whether a game's file is read on the server as it is needed. Others are small, or have to be
@@ -198,7 +210,9 @@ impl Front {
                     self.say_anywhere(what);
                     self.sync_server();
                 }
-                Done::Got { game, here, files } => {
+                Done::Told(what) => self.say_anywhere(what),
+                Done::Quiet => {}
+                Done::Got { game, here, files, saves, warning } => {
                     // The player chose another game while this one was coming.
                     if self.server.coming.as_ref().is_none_or(|coming| coming.path != game) {
                         continue;
@@ -206,6 +220,10 @@ impl Front {
                     self.server.coming = None;
                     // What was played before has ended.
                     self.server.files = files;
+                    self.server.saves = saves;
+                    if let Some(warning) = warning {
+                        self.home.say(warning);
+                    }
                     match here {
                         Ok(here) => {
                             if let Some(id) = crate::remote::id_of(&game).map(str::to_owned) {
@@ -238,6 +256,15 @@ impl Front {
         // Its files are closed on another thread: it notes there what came.
         if let Some(files) = self.server.files.take() {
             std::thread::spawn(move || drop(files));
+        }
+        if let Some(saves) = self.server.saves.take() {
+            self.in_background(move || match saves.after() {
+                Ok(()) => Done::Quiet,
+                Err(e) => {
+                    log::warn!(target: "server", "saves: {e}");
+                    Done::Told("The save stays here, and goes to the server the next time".into())
+                }
+            });
         }
     }
 
@@ -356,6 +383,30 @@ impl Front {
             told: Instant::now(),
         });
         let data = self.data.clone();
+        let saves = core.map(|core| {
+            let (name, build) = (core.name.clone(), core.commit.clone());
+            let build = build.unwrap_or_else(|| core.version.clone());
+            let folder = crate::core_settings::core_data_dir(&self.data, self.android, &name);
+            let known = game.game.as_ref().map(|game| game.id.clone()).unwrap_or_default();
+            let (data, server, game) = (data.clone(), server.clone(), game.clone());
+            // A file that is here says what it is as the core sees it, which its save is named by.
+            move |here: Option<&std::path::Path>| {
+                let id = here.and_then(|here| core.identify(here).ok()).map_or(known, |g| g.id);
+                let client = ServerClient::new(&server.url, &server.key);
+                let saves = GameSaves::new(
+                    client,
+                    data,
+                    server.id,
+                    (game.id, game.system, id),
+                    (name, build, folder),
+                );
+                let warning = saves.before().err().map(|e| {
+                    log::warn!(target: "server", "saves: {e}");
+                    "The server's save did not come: this plays on with the one here".to_owned()
+                });
+                (saves, warning)
+            }
+        });
         if streams {
             let cache = server_sync::cached_rom(&data, &server.id, &game);
             let cache = cache.parent().map(std::path::Path::to_owned).unwrap_or_default();
@@ -364,7 +415,9 @@ impl Front {
                 let client = ServerClient::new(&server.url, &server.key);
                 let files = GameFiles::open(client, game.id, &path, cache);
                 let here = crate::server_files::warm(&path).map(|()| path.clone());
-                Done::Got { game: path, here, files: Some(files) }
+                let (saves, warning) = saves.map(|saves| saves(None)).unzip();
+                let warning = warning.flatten();
+                Done::Got { game: path, here, files: Some(files), saves, warning }
             });
             return;
         }
@@ -375,7 +428,9 @@ impl Front {
                 there.store(n, Ordering::Relaxed);
                 !stop.load(Ordering::Relaxed)
             });
-            Done::Got { game: path, here, files: None }
+            let (saves, warning) = saves.map(|saves| saves(here.as_deref().ok())).unzip();
+            let warning = warning.flatten();
+            Done::Got { game: path, here, files: None, saves, warning }
         });
     }
 }

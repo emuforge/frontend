@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::remote::RemoteGame;
+use crate::remote::{RemoteGame, Save, SavedGame};
 use crate::setup::{ServerInfo, ServerKeyInfo, ServerProfileSummary};
 
 /// Result of `GET /api/me`.
@@ -35,22 +35,24 @@ pub struct RemoteCore {
     pub size: u64,
 }
 
-/// One immutable save version from `GET /api/games/{id}/saves`.
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-pub struct RemoteSave {
-    pub id: i64,
-    pub game_id: String,
-    pub kind: String,
-    #[serde(default)]
-    pub note: String,
-    pub size: u64,
-    pub sha256: String,
-    pub created_at: i64,
-    /// The core that wrote it, and its build, where that is known.
-    #[serde(default)]
-    pub core: String,
-    #[serde(default)]
-    pub build: String,
+/// A save that this device brings to a server.
+#[derive(Clone, Copy, Debug)]
+pub struct NewSave<'a> {
+    /// `battery`, `memcard`, `files` or `state`.
+    pub kind: &'a str,
+    /// Which memory card, from 1.
+    pub slot: usize,
+    pub note: &'a str,
+    /// This device's name.
+    pub device: &'a str,
+    pub core: &'a str,
+    pub build: &'a str,
+    /// The time of play that it is from: what comes again from one is one save.
+    pub session: &'a str,
+    /// When it was written, in seconds since 1970.
+    pub at: i64,
+    /// Whether it is in use from now on.
+    pub use_it: bool,
 }
 
 /// One profile row from `GET /api/server/profiles`.
@@ -126,6 +128,9 @@ pub struct CreatedKeyMeta {
     #[serde(default)]
     pub profile: String,
 }
+
+/// The largest save that is taken, in bytes.
+const MOST_SAVED: u64 = 64 << 20;
 
 /// Authenticated REST client targeting a single `emuserver` origin.
 #[derive(Clone, Debug)]
@@ -563,77 +568,108 @@ impl ServerClient {
         }
     }
 
-    /// Lists immutable save versions for `game_id` belonging to the active profile.
-    pub fn list_saves(&self, game_id: &str) -> Result<Vec<RemoteSave>, String> {
+    /// This person's saves of a game, and of its system's memory cards.
+    pub fn saves(&self, game_id: &str) -> Result<Vec<Save>, String> {
         self.get_json(&format!("/api/games/{game_id}/saves"))
     }
 
-    /// Downloads the latest save bytes for `kind` (`None` when the server returns `204`/`404`).
-    pub fn latest_save(&self, game_id: &str, kind: &str) -> Result<Option<Vec<u8>>, String> {
-        let path = format!("/api/games/{game_id}/saves/latest?kind={kind}");
-        let mut resp = self
+    /// All of this person's saves, by game.
+    pub fn all_saves(&self) -> Result<Vec<SavedGame>, String> {
+        self.get_json("/api/saves")
+    }
+
+    /// The save of a kind that is in use, if there is one.
+    pub fn save_in_use(
+        &self,
+        game_id: &str,
+        kind: &str,
+        slot: usize,
+    ) -> Result<Option<(Save, Vec<u8>)>, String> {
+        let path = format!("/api/games/{game_id}/saves/latest?kind={kind}&slot={slot}");
+        let mut answer = self
             .agent
             .get(&self.url(&path))
             .header("Authorization", &self.auth_header())
             .call()
-            .map_err(|e| format!("GET {path}: {e}"))?;
-        let status = resp.status().as_u16();
-        if status == 204 || status == 404 {
-            return Ok(None);
+            .map_err(|e| e.to_string())?;
+        match answer.status().as_u16() {
+            204 => return Ok(None),
+            200 => {}
+            status => return Err(format!("the save in use: HTTP {status}")),
         }
-        if status >= 400 {
-            return Err(format!("GET {path} returned HTTP {status}"));
-        }
-        resp.body_mut()
+        let about = answer.headers().get("x-save").and_then(|about| about.to_str().ok());
+        let save = serde_json::from_str(about.unwrap_or("")).map_err(|e| e.to_string())?;
+        let bytes = answer
+            .body_mut()
             .with_config()
-            .limit(64 * 1024 * 1024)
+            .limit(MOST_SAVED)
             .read_to_vec()
-            .map(Some)
-            .map_err(|e| format!("read save {game_id}: {e}"))
+            .map_err(|e| e.to_string())?;
+        Ok(Some((save, bytes)))
     }
 
-    /// Uploads a new immutable save version (`kind`: `"battery"`, `"state"`, or `"memcard"`).
-    pub fn upload_save(
-        &self,
-        game_id: &str,
-        kind: &str,
-        note: &str,
-        bytes: &[u8],
-    ) -> Result<RemoteSave, String> {
-        let path = format!("/api/games/{game_id}/saves?kind={kind}&note={}", urlencode(note));
-        let mut resp = self
+    /// Brings a save.
+    pub fn bring_save(&self, game_id: &str, new: &NewSave<'_>, bytes: &[u8]) -> Result<Save, String> {
+        let path = format!(
+            "/api/games/{game_id}/saves?kind={}&slot={}&note={}&device={}&core={}&build={}\
+             &session={}&at={}&use_it={}",
+            new.kind,
+            new.slot,
+            urlencode(new.note),
+            urlencode(new.device),
+            urlencode(new.core),
+            urlencode(new.build),
+            urlencode(new.session),
+            new.at,
+            new.use_it
+        );
+        let mut answer = self
             .agent
             .post(&self.url(&path))
             .header("Authorization", &self.auth_header())
             .header("Content-Type", "application/octet-stream")
             .send(bytes)
-            .map_err(|e| format!("POST {path}: {e}"))?;
-        let status = resp.status().as_u16();
-        if status >= 400 {
-            return Err(format!("POST {path} returned HTTP {status}"));
+            .map_err(|e| e.to_string())?;
+        if answer.status().as_u16() >= 400 {
+            return Err(format!("bringing a save: HTTP {}", answer.status().as_u16()));
         }
-        let out = resp
-            .body_mut()
-            .with_config()
-            .limit(1024 * 1024)
-            .read_to_vec()
-            .map_err(|e| format!("read save upload: {e}"))?;
-        serde_json::from_slice::<RemoteSave>(&out).map_err(|e| format!("decode save upload: {e}"))
+        let kept = answer.body_mut().read_to_vec().map_err(|e| e.to_string())?;
+        serde_json::from_slice(&kept).map_err(|e| e.to_string())
     }
 
-    /// Deletes a save version belonging to the active profile.
-    pub fn delete_save(&self, game_id: &str, version_id: i64) -> Result<(), String> {
-        let path = format!("/api/games/{game_id}/saves/{version_id}");
-        let resp = self
+    /// A save's bytes.
+    pub fn save_bytes(&self, id: i64) -> Result<Vec<u8>, String> {
+        let mut answer = self
             .agent
-            .delete(&self.url(&path))
+            .get(&self.url(&format!("/api/saves/{id}")))
             .header("Authorization", &self.auth_header())
             .call()
-            .map_err(|e| format!("DELETE {path}: {e}"))?;
-        if resp.status().as_u16() >= 400 {
-            return Err(format!("DELETE {path} returned HTTP {}", resp.status().as_u16()));
+            .map_err(|e| e.to_string())?;
+        if answer.status().as_u16() != 200 {
+            return Err(format!("the save: HTTP {}", answer.status().as_u16()));
         }
+        answer.body_mut().with_config().limit(MOST_SAVED).read_to_vec().map_err(|e| e.to_string())
+    }
+
+    /// Every device plays on with this save.
+    pub fn use_save(&self, id: i64) -> Result<(), String> {
+        let _: serde_json::Value =
+            self.post_json(&format!("/api/saves/{id}/use"), &serde_json::json!({}))?;
         Ok(())
+    }
+
+    /// Deletes a save.
+    pub fn delete_save(&self, id: i64) -> Result<(), String> {
+        let answer = self
+            .agent
+            .delete(&self.url(&format!("/api/saves/{id}")))
+            .header("Authorization", &self.auth_header())
+            .call()
+            .map_err(|e| e.to_string())?;
+        match answer.status().as_u16() {
+            200..300 => Ok(()),
+            status => Err(format!("HTTP {status}")),
+        }
     }
 
     /// Records a play count increment for the active profile.
