@@ -14,6 +14,12 @@ Versioned release notes for the emuforge frontend.
   does. What you accept is kept, and you are asked again when the server has another one.
 - **Android:** pair with a server by scanning its QR code.
 - **A server that does not answer** when the app starts is asked again, with a way to another library.
+- **Download to Local Library** in a game's actions gets a server's game, with all of its discs and
+  files, into your own folder of games. It asks before it overwrites one.
+- What is coming from a server has its progress on the screen, and a **Cancel** button.
+- **Android:** the code scanner reads a QR code from a picture too.
+- **Neo Geo** games have their facts and pictures: cartridge sets from Arcade Italia, discs from IGDB
+  and from Arcade Italia, and both can be searched by hand.
 
 ## 0.1.2
 
