@@ -10,6 +10,8 @@ Versioned release notes for the emuforge frontend.
 - **Change Disc** in the menu over a game with several discs, also from an `.m3u` playlist.
 - **emuserver:** pair the app with a server to play its library. Discs are read as they are needed,
   and saves and savestates are the same on every device.
+- **A server with its own certificate** is asked about, with the certificate's SHA-256, as a browser
+  does. What you accept is kept, and you are asked again when the server has another one.
 
 ## 0.1.2
 
@@ -18,8 +20,6 @@ mouse-to-touch testing support, in-game pause menu stability fixes, and `xbemu` 
 
 ### Highlights
 
-- **A server with its own certificate** is asked about, with the certificate's SHA-256, as a browser
-  does. What you accept is kept, and you are asked again when the server has another one.
 - **Kinetic touch scrolling and mobile UX:** added inertial touch fling scrolling with touch-down
   catch across mobile lists, carousels, tabs, sheets, Settings, and pause menus; fixed horizontal
   touch scrolling on FOLIO's bottom strip; hid the unused Cores settings tab on bundled mobile
