@@ -382,23 +382,18 @@ mod tests {
         hyper-neo-geo-64 neo-geo-x sega-pico colecoadam supervision supracan msx msx2 bios emulators \
         steam windows nintendo-dsi new-nintendo-3ds lynx-camputers saves media gamelists";
 
-    /// A build without the arcade knows its folders, and has no system for them.
-    fn is_there(system: &str) -> bool {
-        crate::system(system).is_some() || system == crate::identify::ARCADE_FOLDER
-    }
-
     #[test]
     fn every_systems_folder_in_the_lists_is_known_and_no_other() {
         for name in LISTS.split_whitespace() {
             let system = system_of(name);
-            assert!(system.is_some_and(is_there), "{name}: {system:?}");
+            assert!(system.is_some_and(|s| crate::system(s).is_some()), "{name}: {system:?}");
             assert_eq!(system_of(&name.to_uppercase()), system, "{name}");
         }
         for name in OTHERS.split_whitespace() {
             assert_eq!(system_of(name), None, "{name}");
         }
         for (system, names) in FOLDER_NAMES {
-            assert!(is_there(system) && names.contains(&system), "{system}");
+            assert!(crate::system(system).is_some() && names.contains(&system), "{system}");
             for name in names {
                 assert_eq!(plain(name), *name);
                 assert_eq!(system_of(name), Some(system), "{name} is in two");

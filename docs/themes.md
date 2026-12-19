@@ -53,7 +53,7 @@ compatibility meters.
 
 - **Dark, Light, and Auto OS:** every theme adapts cleanly across Dark and Light polarity with
   high-contrast text and icon legibility.
-- **21 official emulator palettes:** enable **Dynamic Emulator Theme** to shift accent colors
+- **22 official emulator palettes:** enable **Dynamic Emulator Theme** to shift accent colors
   automatically to match the currently selected console (or lock onto any single emulator palette
   or custom HSV color wheel override).
 - **Ambient Hero Backdrops:** washes the background and details headers with per-pixel edge

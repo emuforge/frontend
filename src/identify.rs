@@ -44,7 +44,7 @@ pub fn set_id(parent: &str) -> String {
 /// of chips has no hash that a catalog knows, and its name is the same in every one of them.
 ///
 /// Until the core is there, the file's name stands in, without a label
-/// ([`crate::library::Library::waits_for_arcade`] asks again then).
+/// ([`crate::library::Library::waits_for_core`] asks again then).
 fn identify_arcade(entry: &crate::cores::CatalogEntry, path: &Path) -> Result<Identity, String> {
     #[cfg(not(target_family = "wasm"))]
     if let Some(core) = crate::cores::loaded(entry.emulator_id) {

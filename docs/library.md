@@ -32,6 +32,7 @@ too. Setting `online = off` in `settings.txt` sends zero network requests.
 | [Hasheous](https://hasheous.org) | Cartridge MD5 (for titles not in local lists) | Canonical dump name, region, and year |
 | [IGDB](https://www.igdb.com) *(optional personal credentials)* | Title search | Descriptions, genres, dates, and covers |
 | [SteamGridDB API v2](https://www.steamgriddb.com/api/v2) *(optional personal API key)* | Canonical title name | Safe-for-work widescreen Hero banners, transparent title Logos, and 2:3 Grids |
+| [Arcade Italia](https://adb.arcadeitalia.net) | An arcade set's name | Descriptions, year, maker, flyers, marquees and other art of arcade games |
 
 Daily rate budgets and backoff keep requests well within provider limits. Titles flagged for adult
 content never fetch or display artwork.

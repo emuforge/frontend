@@ -32,6 +32,7 @@ This table is generated directly from [`src/cores.rs`](../src/cores.rs) by
 | Intellivision | `intellivision` | [ivemu](https://emuforge.org/emulators/ivemu/) | Console | `.int`, `.bin`, `.rom`, `.zip` |
 | Odyssey 2 / Videopac | `odyssey2` | [odemu](https://emuforge.org/emulators/odemu/) | Console | `.bin`, `.rom`, `.zip` |
 | Vectrex | `vectrex` | [vexemu](https://emuforge.org/emulators/vexemu/) | Handheld | `.vec`, `.bin`, `.gam`, `.zip` |
+| Arcade | `arcade` | [cabemu](https://emuforge.org/emulators/cabemu/) | Console | `.zip` |
 <!-- END:SYSTEMS_TABLE -->
 
 ## What a system's folder can be called

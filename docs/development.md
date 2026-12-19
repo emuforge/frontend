@@ -56,13 +56,6 @@ cargo run -- --mobile --mouse-touch --size 412x915 --data-dir /tmp/emuforge-dev 
 
 ## The arcade
 
-cabemu's system is behind the `arcade` feature, which is off until cabemu has a stable release. Everything
-else of it is always built and tested.
-
-```sh
-cargo run --release --features arcade -- --data-dir /tmp/arcade --folder arcade=/path/to/sets
-```
-
 - **A game is known by its set's name**, which is its ZIP's. The core says which set a ZIP is, its full name and its
   parent; the id is made from the parent's name, so clones are versions of one game. A set that the core does not
   know is asked about again when the core's build changes.
@@ -77,12 +70,3 @@ cargo run --release --features arcade -- --data-dir /tmp/arcade --folder arcade=
   **Settings -> Metadata -> Arcade Artwork** changes both for every game, and **Change Artwork** for one.
 - **Pictures that are never shown:** `assets/titles/arcade-no-pictures.txt` has the names in cabemu's
   `apps/cabemu-lab/not-listed.tsv`. Keep the two the same.
-
-To switch it on for everyone, once cabemu has a stable release and its core is small enough for a phone (it was 18 MB
-packed in December 2026, where all of the others together were 30 MB):
-
-1. Add `default = ["arcade"]` to `[features]` in `Cargo.toml`.
-2. Move the entry from `ARCADE` into `CATALOG` in `src/cores.rs`. The tools read it there: the docs' tables
-   (run `tools/gen-docs-tables.py`), and the cores that go into the Android and iOS packages
-   (`tools/fetch-android-cores.sh`, `tools/fetch-ios-cores.sh`).
-3. Add Arcade Italia to the providers in `docs/library.md`.

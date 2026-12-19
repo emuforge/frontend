@@ -42,6 +42,7 @@ No emuforge core requires a console BIOS or firmware dump. This table is generat
 | Intellivision | `intellivision` | [ivemu](https://github.com/emuforge/ivemu) | Console | `.int`, `.bin`, `.rom`, `.zip` |
 | Odyssey 2 / Videopac | `odyssey2` | [odemu](https://github.com/emuforge/odemu) | Console | `.bin`, `.rom`, `.zip` |
 | Vectrex | `vectrex` | [vexemu](https://github.com/emuforge/vexemu) | Handheld | `.vec`, `.bin`, `.gam`, `.zip` |
+| Arcade | `arcade` | [cabemu](https://github.com/emuforge/cabemu) | Console | `.zip` |
 <!-- END:SYSTEMS_TABLE -->
 
 On Linux, macOS, and Windows, you can also point `emuforge` at an existing directory of third-party

@@ -985,7 +985,6 @@ pub const EMULATOR_THEMES: &[EmulatorPalette] = &[
         label: "Vectrex",
         svg: include_str!("../assets/systems/vexemu-text.svg"),
     },
-    #[cfg(feature = "arcade")]
     EmulatorPalette {
         id: "cabemu",
         folder: "arcade",

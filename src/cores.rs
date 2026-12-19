@@ -130,22 +130,10 @@ pub fn bundled_icon(emulator_id: &str) -> Option<&'static [u8]> {
         "ivemu" => include_bytes!("../assets/systems/ivemu.png"),
         "odemu" => include_bytes!("../assets/systems/odemu.png"),
         "vexemu" => include_bytes!("../assets/systems/vexemu.png"),
-        #[cfg(feature = "arcade")]
         "cabemu" => include_bytes!("../assets/systems/cabemu.png"),
         _ => return None,
     })
 }
-
-/// The arcade, which is in [`CATALOG`] only with the `arcade` feature.
-#[cfg(feature = "arcade")]
-const ARCADE: CatalogEntry = CatalogEntry {
-    folder: crate::identify::ARCADE_FOLDER,
-    label: "Arcade",
-    name: "Arcade",
-    emulator_id: "cabemu",
-    extensions: &["zip"],
-    own_screen: false,
-};
 
 /// Complete catalog of all emuforge systems that this build has.
 pub const CATALOG: &[CatalogEntry] = &[
@@ -317,8 +305,14 @@ pub const CATALOG: &[CatalogEntry] = &[
         extensions: &["vec", "bin", "gam", "zip"],
         own_screen: true,
     },
-    #[cfg(feature = "arcade")]
-    ARCADE,
+    CatalogEntry {
+        folder: "arcade",
+        label: "Arcade",
+        name: "Arcade",
+        emulator_id: "cabemu",
+        extensions: &["zip"],
+        own_screen: false,
+    },
 ];
 
 /// Looks up a catalog entry by canonical system folder id.
@@ -1277,7 +1271,7 @@ mod tests {
 
     #[test]
     fn catalog_covers_all_emuforge_systems_uniquely() {
-        assert_eq!(CATALOG.len(), 21 + usize::from(cfg!(feature = "arcade")));
+        assert_eq!(CATALOG.len(), 22);
         let mut folders = std::collections::HashSet::new();
         let mut emus = std::collections::HashSet::new();
         for entry in CATALOG {

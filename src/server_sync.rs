@@ -156,6 +156,23 @@ pub fn ensure_cached_rom(
     Ok(dest)
 }
 
+/// Puts the sets that an arcade set can need beside it ([`crate::remote::sets_beside`]), under
+/// their own names.
+pub fn ensure_beside(
+    client: &ServerClient,
+    here: &Path,
+    sets: &[RemoteGame],
+    told: &mut dyn FnMut(u64) -> bool,
+) -> Result<(), String> {
+    for set in sets {
+        let dest = here.with_file_name(set.file.replace(['/', '\\'], "_"));
+        if !dest.metadata().is_ok_and(|m| m.len() == set.size) {
+            client.download_rom_told(&set.id, &dest, told)?;
+        }
+    }
+    Ok(())
+}
+
 /// The most that games of servers take on the disk, in bytes.
 pub const MOST_CACHED: u64 = 64 << 30;
 

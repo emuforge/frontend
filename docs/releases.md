@@ -2,6 +2,15 @@
 
 Versioned release notes for the emuforge frontend.
 
+## Next
+
+- **Arcade:** cabemu's games have their system, with descriptions and artwork from Arcade Italia.
+- **Folders of other front ends** are found as they are: ES-DE, Batocera, RomM and iiSU, No-Intro and
+  Redump names, `roms/{system}` and `{system}/roms`, and a disc in its own folder.
+- **Change Disc** in the menu over a game with several discs, also from an `.m3u` playlist.
+- **emuserver:** pair the app with a server to play its library. Discs are read as they are needed,
+  and saves and savestates are the same on every device.
+
 ## 0.1.2
 
 Mobile touch polish, smooth scrolling and clipping across all four themes, desktop touch and

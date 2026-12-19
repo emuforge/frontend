@@ -549,12 +549,18 @@ impl Front {
             });
             return;
         }
+        let beside = crate::remote::sets_beside(&self.server_games, &game);
+        let beside: Vec<_> = beside.into_iter().cloned().collect();
         self.in_background(move || {
             server_sync::make_room(&data, std::path::Path::new(""));
             let client = ServerClient::new(&server.url, &server.key);
             let here = server_sync::ensure_cached_rom(&client, &data, &server.id, &game, &mut |n| {
                 there.store(n, Ordering::Relaxed);
                 !stop.load(Ordering::Relaxed)
+            })
+            .and_then(|here| {
+                let going = &mut |_| !stop.load(Ordering::Relaxed);
+                server_sync::ensure_beside(&client, &here, &beside, going).map(|()| here)
             });
             let (saves, warning) = saves.map(|saves| saves(here.as_deref().ok())).unzip();
             let warning = warning.flatten();

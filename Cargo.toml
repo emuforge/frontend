@@ -17,11 +17,6 @@ missing_docs = "warn"
 all = { level = "deny", priority = -1 }
 undocumented_unsafe_blocks = "deny"
 
-[features]
-# The arcade, with cabemu: off until cabemu has a stable release. To switch it on for everyone, see
-# "The arcade" in docs/development.md.
-arcade = []
-
 [[bin]]
 name = "emuforge"
 path = "src/main.rs"

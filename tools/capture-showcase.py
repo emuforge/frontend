@@ -985,7 +985,7 @@ def main():
                 "id": "feature-appearance",
                 "category": "Display & Themes",
                 "title": "Appearance & Dynamic Emulator Palettes",
-                "caption": "Switch live between all included interface shells, Dark/Light/Custom palettes, Ambient Hero backdrops, Mobile Mode, and 21 official emulator color schemes.",
+                "caption": "Switch live between all included interface shells, Dark/Light/Custom palettes, Ambient Hero backdrops, Mobile Mode, and 22 official emulator color schemes.",
                 "kind": "desktop",
                 **pair,
             }

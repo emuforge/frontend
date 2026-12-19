@@ -11,7 +11,7 @@ four distinct desktop and mobile themes while idling at near-zero CPU.
 - **Zero bundled core bloat on desktop:** the app links no emulator crates at compile time. When a
   system appears in your library, emuforge fetches its signed/checksum-verified `forge-c` core from
   `emuforge.org/hub/api/v1/manifest.json` and hot-loads it without restarting.
-- **Four switchable themes with Dark, Light, and 21 emulator palettes:** switch live between
+- **Four switchable themes with Dark, Light, and 22 emulator palettes:** switch live between
   **DECK** (10-foot handheld and couch shell), **KART** (cartridge rack and PVM monitor bay),
   **FOLIO** (editorial museum archive), and **FORGE-01** (industrial command deck), plus a
   dedicated Mobile Mode layout for phones and small touchscreens.
