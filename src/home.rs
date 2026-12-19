@@ -6295,14 +6295,6 @@ impl View for Home {
         }
         let mut canvas = Canvas::new(rgba, size);
         self.draw_all(&mut canvas);
-        if let Some(hr) = self.hover_rect {
-            let mut hi = self.theme.colours.accent;
-            hi.3 = 44;
-            canvas.rounded(hr, 8.0 * self.last_u.max(0.5), hi);
-            let mut ring = self.theme.colours.accent;
-            ring.3 = 195;
-            canvas.outline(hr, 8.0 * self.last_u.max(0.5), (1.5 * self.last_u).max(1.0), ring);
-        }
         self.changed = false;
         self.want_seen();
     }
@@ -6323,10 +6315,7 @@ impl View for Home {
                 Some(*rect)
             })
         });
-        if next != self.hover_rect {
-            self.hover_rect = next;
-            self.changed = true;
-        }
+        self.hover_rect = next;
         next.is_some()
     }
 

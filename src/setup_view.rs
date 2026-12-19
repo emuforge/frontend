@@ -683,10 +683,8 @@ impl SetupView {
                 Some(*rect)
             })
         });
-        let changed = next != self.hover_rect;
-        if changed {
-            self.hover_rect = next;
-        }
+        let changed = false;
+        self.hover_rect = next;
         (next.is_some(), changed)
     }
 
@@ -1086,13 +1084,6 @@ impl SetupView {
             self.draw_confirm(canvas, text, theme, u, size, confirm);
         } else if setup.qr_open {
             self.draw_qr_modal(canvas, text, theme, u, size, setup);
-        } else if let Some(hr) = self.hover_rect {
-            let mut hi = theme.colours.accent;
-            hi.3 = 36;
-            canvas.rounded(hr, 8.0 * u, hi);
-            let mut ring = theme.colours.accent;
-            ring.3 = 175;
-            canvas.outline(hr, 8.0 * u, (1.5 * u).max(1.0), ring);
         }
     }
 
@@ -8062,13 +8053,6 @@ impl SetupView {
             self.draw_confirm(canvas, text, theme, u, size, confirm);
         } else if setup.qr_open {
             self.draw_qr_modal(canvas, text, theme, u, size, setup);
-        } else if let Some(hr) = self.hover_rect {
-            let mut hi = theme.colours.accent;
-            hi.3 = 36;
-            canvas.rounded(hr, 8.0 * u, hi);
-            let mut ring = theme.colours.accent;
-            ring.3 = 175;
-            canvas.outline(hr, 8.0 * u, (1.5 * u).max(1.0), ring);
         }
     }
 

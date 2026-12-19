@@ -14,7 +14,7 @@ use sha1::{Digest, Sha1};
 use sha2::Sha256;
 
 /// What a file was found to be.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Identity {
     /// Our own id: the SHA-1 of a cartridge's data, disc id, or Xbox title id.
     pub id: String,
@@ -75,7 +75,7 @@ pub fn arcade_refusal(core: &forge_c::host::Found) -> String {
 }
 
 /// The hashes of some bytes, in lower-case hexadecimal.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Hashes {
     /// CRC32.
     pub crc32: String,
