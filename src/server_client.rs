@@ -244,6 +244,55 @@ impl ServerClient {
         Ok(self.get_json::<Body>(path)?.text)
     }
 
+    /// What happens on the server, as it does: server-sent events, until the connection ends.
+    pub fn events(&self) -> Result<impl std::io::BufRead + use<>, String> {
+        let answer = self
+            .agent
+            .get(&self.url("/api/events"))
+            .header("Authorization", &self.auth_header())
+            .config()
+            .timeout_global(None)
+            .build()
+            .call()
+            .map_err(|e| format!("events: {e}"))?;
+        match answer.status().as_u16() {
+            200 => Ok(std::io::BufReader::new(answer.into_body().into_reader())),
+            status => Err(format!("events: HTTP {status}")),
+        }
+    }
+
+    /// Asks the server's metadata worker. It answers with events.
+    pub fn ask(&self, client: &str, asks: &[crate::meta::link::Ask]) -> Result<(), String> {
+        let body = serde_json::to_vec(asks).map_err(|e| e.to_string())?;
+        let answer = self
+            .agent
+            .post(&self.url(&format!("/api/meta/ask?client={client}")))
+            .header("Authorization", &self.auth_header())
+            .header("Content-Type", "application/json")
+            .send(body.as_slice())
+            .map_err(|e| e.to_string())?;
+        match answer.status().as_u16() {
+            200..300 => Ok(()),
+            status => Err(format!("HTTP {status}")),
+        }
+    }
+
+    /// Takes a folder of games from the server's list (admin only). No file is touched.
+    pub fn remove_folder(&self, path: &str) -> Result<(), String> {
+        let answer = self
+            .agent
+            .delete(&self.url("/api/server/folders"))
+            .header("Authorization", &self.auth_header())
+            .header("Content-Type", "application/json")
+            .force_send_body()
+            .send(serde_json::json!({ "path": path }).to_string())
+            .map_err(|e| e.to_string())?;
+        match answer.status().as_u16() {
+            200..300 => Ok(()),
+            status => Err(format!("HTTP {status}")),
+        }
+    }
+
     /// Verifies authentication and returns active profile & role.
     pub fn me(&self) -> Result<MeReply, String> {
         self.get_json("/api/me")
@@ -381,17 +430,35 @@ impl ServerClient {
 
     /// Streams a game ROM straight to `dest` without buffering the whole file in RAM.
     pub fn download_rom(&self, game_id: &str, dest: &Path) -> Result<u64, String> {
+        self.download_rom_told(game_id, dest, &mut |_| true)
+    }
+
+    /// The same, and says how much is there as it comes. It stops when `told` says `false`.
+    pub fn download_rom_told(
+        &self,
+        game_id: &str,
+        dest: &Path,
+        told: &mut dyn FnMut(u64) -> bool,
+    ) -> Result<u64, String> {
         let path = format!("/api/games/{game_id}/rom");
         let mut resp = self
             .agent
             .get(&self.url(&path))
             .header("Authorization", &self.auth_header())
+            .config()
+            .timeout_global(None)
+            .build()
             .call()
             .map_err(|e| format!("GET {path}: {e}"))?;
         let status = resp.status().as_u16();
         if status >= 400 {
             return Err(format!("GET {path} returned HTTP {status}"));
         }
+        let length: Option<u64> = resp
+            .headers()
+            .get("content-length")
+            .and_then(|l| l.to_str().ok())
+            .and_then(|l| l.parse().ok());
         if let Some(parent) = dest.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
@@ -399,8 +466,25 @@ impl ServerClient {
         let mut file = std::fs::File::create(&tmp)
             .map_err(|e| format!("create {}: {e}", tmp.display()))?;
         let mut reader = resp.body_mut().as_reader();
-        let written = std::io::copy(&mut reader, &mut file)
-            .map_err(|e| format!("stream rom {game_id}: {e}"))?;
+        let mut written = 0;
+        let mut part = vec![0; 256 << 10];
+        loop {
+            let count = std::io::Read::read(&mut reader, &mut part)
+                .map_err(|e| format!("stream rom {game_id}: {e}"))?;
+            if count == 0 {
+                break;
+            }
+            file.write_all(&part[..count]).map_err(|e| format!("{}: {e}", tmp.display()))?;
+            written += count as u64;
+            if !told(written) {
+                let _ = std::fs::remove_file(&tmp);
+                return Err("cancelled".into());
+            }
+        }
+        if length.is_some_and(|length| length != written) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!("the connection ended after {written} bytes"));
+        }
         file.flush().map_err(|e| format!("flush {}: {e}", tmp.display()))?;
         drop(file);
         std::fs::rename(&tmp, dest).map_err(|e| format!("rename {}: {e}", dest.display()))?;

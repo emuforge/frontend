@@ -8,9 +8,8 @@
 //! Both are JSON. A game is named by its system's folder and its versions' ids ([`GameRef`]), and
 //! the server looks it up in its own library, so nobody can tell it what a game is.
 
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
 
 use forge_app::standalone::Waker;
 use serde::{Deserialize, Serialize};
@@ -343,41 +342,59 @@ impl Tell {
 }
 
 /// **The other end of a [`Meta`](super::Meta) whose worker is on a server**: its host takes what is
-/// asked from here to the server, and brings what the server says.
+/// asked from here to the server, and brings what the server says. Each part can be on a thread
+/// of its own.
 pub struct Remote {
-    pub(super) jobs: Receiver<(u64, Job)>,
-    pub(super) back: Sender<(u64, Back)>,
-    pub(super) pictures: Receiver<String>,
-    pub(super) waker: Arc<Mutex<Waker>>,
+    /// What is asked.
+    pub asks: Asks,
+    /// The pictures that are to be shown.
+    pub pictures: Pictures,
+    /// Where pictures and what the server says go.
+    pub teller: Teller,
 }
 
 impl Remote {
+    pub(super) fn new(
+        jobs: Receiver<(u64, Job)>,
+        files: Receiver<String>,
+        back: Sender<(u64, Back)>,
+        waker: Arc<Mutex<Waker>>,
+    ) -> Self {
+        let (asks, pictures) = (Asks(jobs), Pictures(files));
+        Self { asks, pictures, teller: Teller { back, waker } }
+    }
+}
+
+/// See [`Remote::asks`].
+pub struct Asks(Receiver<(u64, Job)>);
+
+impl Asks {
     /// What was asked since the last time.
-    pub fn asked(&self) -> Vec<Ask> {
-        self.jobs.try_iter().filter_map(|(_, job)| Ask::of(job)).collect()
+    pub fn take(&self) -> Vec<Ask> {
+        self.0.try_iter().filter_map(|(_, job)| Ask::of(job)).collect()
     }
 
-    /// The same, after waiting up to `wait` for the first. `None`: nobody asks any more.
-    pub fn wait_asked(&self, wait: Duration) -> Option<Vec<Ask>> {
-        match self.jobs.recv_timeout(wait) {
-            Ok((_, job)) => {
-                let mut all: Vec<Ask> = Ask::of(job).into_iter().collect();
-                all.extend(self.asked());
-                Some(all)
-            }
-            Err(RecvTimeoutError::Timeout) => Some(Vec::new()),
-            Err(RecvTimeoutError::Disconnected) => None,
-        }
+    /// The same, after waiting for the first. `None`: nobody asks any more.
+    pub fn wait(&self) -> Option<Vec<Ask>> {
+        let (_, job) = self.0.recv().ok()?;
+        let mut all: Vec<Ask> = Ask::of(job).into_iter().collect();
+        all.extend(self.take());
+        Some(all)
+    }
+}
+
+/// See [`Remote::pictures`].
+pub struct Pictures(Receiver<String>);
+
+impl Pictures {
+    /// The files that were asked for since the last time.
+    pub fn take(&self) -> Vec<String> {
+        self.0.try_iter().collect()
     }
 
-    /// The files of pictures that are to be shown.
-    pub fn wanted_pictures(&self) -> Vec<String> {
-        self.pictures.try_iter().collect()
-    }
-
-    /// Where pictures and what the server says go, for another thread.
-    pub fn teller(&self) -> Teller {
-        Teller { back: self.back.clone(), waker: self.waker.clone() }
+    /// The next one, after waiting for it. `None`: nobody asks any more.
+    pub fn wait(&self) -> Option<String> {
+        self.0.recv().ok()
     }
 }
 
@@ -393,6 +410,11 @@ impl Teller {
         if self.back.send((0, back)).is_ok() {
             self.waker.lock().unwrap_or_else(PoisonError::into_inner).wake();
         }
+    }
+
+    /// Makes the front end look at what else its host has for it.
+    pub fn wake(&self) {
+        self.waker.lock().unwrap_or_else(PoisonError::into_inner).wake();
     }
 
     /// What the server said.
@@ -539,7 +561,7 @@ mod base64 {
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
 
     use super::*;
     use crate::identify::{Hashes, Identity};
@@ -595,7 +617,7 @@ mod tests {
             };
             while Instant::now() < end {
                 for (&number, (_, remote)) in &self.clients {
-                    for ask in remote.asked() {
+                    for ask in remote.asks.take() {
                         let text = serde_json::to_string(&ask).expect("JSON");
                         let ask: Ask = serde_json::from_str(&text).expect("what was written");
                         self.desk.ask(number, ask, &find);
@@ -605,7 +627,7 @@ mod tests {
                     for (&number, (_, remote)) in &self.clients {
                         if to == Audience::All || to == Audience::One(number) {
                             let tell: Tell = serde_json::from_str(&text).expect("what was written");
-                            remote.teller().tell(tell);
+                            remote.teller.tell(tell);
                         }
                     }
                 }
@@ -681,10 +703,10 @@ mod tests {
         server.until(1, |meta| meta.take_notice().is_some_and(|n| n.starts_with("Applied")));
         assert!(server.meta(1).grid(nes, "a").is_none(), "it is asked for first");
         let remote = &server.clients[&1].1;
-        let wanted = remote.wanted_pictures();
+        let wanted = remote.pictures.take();
         assert!(wanted.len() == 1 && wanted[0].starts_with("local_"), "{wanted:?}");
         let file = std::fs::read(data.path().join("pictures").join(&wanted[0])).expect("a file");
-        remote.teller().picture(wanted[0].clone(), Some(&file));
+        remote.teller.picture(wanted[0].clone(), Some(&file));
         server.meta(1).take_found();
         let image = server.meta(1).grid(nes, "a").expect("a picture");
         assert_eq!((image.pixels().1, image.pixels().2), (60, 90));
@@ -693,12 +715,17 @@ mod tests {
     #[test]
     fn a_new_connection_asks_again() {
         let (mut meta, remote) = Meta::remote();
-        let asks = |remote: &Remote| remote.asked().len();
+        let asks = |remote: &Remote| remote.asks.take().len();
         meta.want(vec![game(&["a"])]);
         meta.want(vec![game(&["a"])]);
         assert_eq!(asks(&remote), 1, "a game is asked about once");
-        remote.teller().connected();
+        let options = SgdbOptions { heroes: false, logos: true, grids: true };
+        meta.set_sgdb_options(options);
+        assert_eq!(asks(&remote), 1);
+        remote.teller.connected();
         assert_eq!(meta.take_found(), (true, true));
+        // What the player wants is told to the new one, which may be another server by now.
+        assert_eq!(remote.asks.take(), [Ask::Sgdb { options }]);
         meta.want(vec![game(&["a"])]);
         assert_eq!(asks(&remote), 1);
     }

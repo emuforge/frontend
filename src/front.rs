@@ -22,6 +22,10 @@ use crate::setup_view::{Hit, SetupView};
 use crate::theme::{CustomTheme, DARK, EMULATOR_THEMES, LIGHT, ThemeMode};
 use crate::{SYSTEMS, places};
 
+
+#[cfg(not(target_family = "wasm"))]
+#[path = "front_server.rs"]
+mod server;
 /// What an in-flight Android SAF folder picker is selecting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PickTarget {
@@ -70,17 +74,14 @@ pub struct Front {
     /// Set when the user modifies a hotkey inside Settings -> Controllers -> Hotkeys.
     pub hotkeys_dirty: bool,
     was_on_server: bool,
-    /// Pending background sync with the selected native `emuserver` profile.
+    /// The connection to a server, and what is done with it.
     #[cfg(not(target_family = "wasm"))]
-    server_sync_rx: Option<
-        std::sync::mpsc::Receiver<Result<crate::server_sync::ServerSyncSnapshot, String>>,
-    >,
+    server: server::Server,
+    #[cfg(not(target_family = "wasm"))]
+    waker: Waker,
     /// Games cached from the active native `emuserver` session.
     #[cfg(not(target_family = "wasm"))]
     pub server_games: Vec<crate::remote::RemoteGame>,
-    /// Cores advertised by the active native `emuserver` session.
-    #[cfg(not(target_family = "wasm"))]
-    pub server_cores: Vec<crate::server_client::RemoteCore>,
 }
 
 impl Front {
@@ -89,7 +90,7 @@ impl Front {
         home.set_layout(settings.view);
         home.set_theme_spec(settings.theme.clone());
         home.set_provider(settings.provider);
-        if let Some(meta) = &home.meta {
+        if let Some(meta) = &mut home.meta {
             meta.set_sgdb_options(settings.sgdb_options());
         }
         home.set_arcade(settings.arcade_provider, settings.arcade_art);
@@ -142,104 +143,12 @@ impl Front {
             hotkeys_dirty: false,
             was_on_server: false,
             #[cfg(not(target_family = "wasm"))]
-            server_sync_rx: None,
+            server: server::Server::default(),
+            #[cfg(not(target_family = "wasm"))]
+            waker: Waker::none(),
             #[cfg(not(target_family = "wasm"))]
             server_games: Vec::new(),
-            #[cfg(not(target_family = "wasm"))]
-            server_cores: Vec::new(),
         }
-    }
-
-    /// Returns a native [`crate::server_client::ServerClient`] for the active saved server, if any.
-    #[cfg(not(target_family = "wasm"))]
-    pub fn active_server_client(&self) -> Option<crate::server_client::ServerClient> {
-        let id = self.settings.active_server.as_deref()?;
-        let srv = self.settings.servers.iter().find(|s| s.id == id)?;
-        Some(crate::server_client::ServerClient::new(&srv.url, &srv.key))
-    }
-
-    /// Triggers an asynchronous sync with the currently selected native `emuserver`.
-    #[cfg(not(target_family = "wasm"))]
-    pub fn sync_active_server(&mut self) {
-        let Some(id) = self.settings.active_server.clone() else {
-            self.server_sync_rx = None;
-            self.server_games.clear();
-            self.server_cores.clear();
-            return;
-        };
-        let Some(srv) = self.settings.servers.iter().find(|s| s.id == id).cloned() else {
-            return;
-        };
-        self.server_sync_rx = Some(crate::server_sync::spawn_sync(
-            self.data.clone(),
-            srv.id,
-            srv.name,
-            srv.url,
-            srv.key,
-        ));
-    }
-
-    /// Pairs a native frontend with an `emuserver` from any supported QR pairing string
-    /// (`efk_<id>_<secret>@<url>`, `<url>/#key=efk_...`, or `emuforge://pair?...`),
-    /// verifies authentication live via `/api/me`, persists it into `settings.txt`, activates it,
-    /// and kicks off background sync.
-    #[cfg(not(target_family = "wasm"))]
-    pub fn pair_server_native(
-        &mut self,
-        raw: &str,
-        label: Option<&str>,
-    ) -> Result<crate::settings::ServerProfile, String> {
-        let (client, spec) = crate::server_client::ServerClient::from_pairing(raw)?;
-        let me = client.me()?;
-        if !me.authenticated {
-            return Err("server rejected pairing key".into());
-        }
-        let info = client.server_info().ok();
-        let profile_name = info
-            .as_ref()
-            .map(|i| i.current_profile_name.clone())
-            .filter(|s| !s.is_empty())
-            .or(me.user)
-            .unwrap_or_else(|| "Player".into());
-        let host = spec
-            .url
-            .trim_start_matches("https://")
-            .trim_start_matches("http://")
-            .trim_end_matches('/');
-        let name = label
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-            .unwrap_or_else(|| host.to_owned());
-        let id = self
-            .settings
-            .servers
-            .iter()
-            .find(|s| s.url == spec.url && s.profile == profile_name)
-            .map(|s| s.id.clone())
-            .unwrap_or_else(|| {
-                (1usize..)
-                    .map(|n| format!("srv-{n}"))
-                    .find(|cand| !self.settings.servers.iter().any(|s| s.id == *cand))
-                    .unwrap_or_else(|| "srv-1".into())
-            });
-        let entry = crate::settings::ServerProfile {
-            id: id.clone(),
-            name,
-            url: spec.url,
-            profile: profile_name,
-            key: spec.key,
-        };
-        if let Some(existing) = self.settings.servers.iter_mut().find(|s| s.id == id) {
-            *existing = entry.clone();
-        } else {
-            self.settings.servers.push(entry.clone());
-        }
-        self.settings.active_server = Some(id);
-        let _ = self.settings.write(&self.data);
-        self.sync_active_server();
-        self.changed = true;
-        Ok(entry)
     }
 
     /// Loads persisted `hotkeys.txt` text from `emuserver` into `Front` and any open Settings view.
@@ -334,6 +243,17 @@ impl Front {
     pub fn mark_changed(&mut self) {
         self.changed = true;
         self.home.mark_changed();
+    }
+
+    /// Lists the app's own folders again, unless a server's library is shown.
+    fn rescan_own(&mut self) {
+        #[cfg(not(target_family = "wasm"))]
+        if self.shows_server() {
+            self.sync_server();
+            return;
+        }
+        let folders = places::folders(&self.settings, &self.data);
+        self.home.rescan(&folders);
     }
 
     fn note_restart_required(&mut self, setting: impl Into<String>) {
@@ -548,8 +468,7 @@ impl Front {
                 return;
             }
             Effect::Folders => {
-                let folders = places::folders(&self.settings, &self.data);
-                self.home.rescan(&folders);
+                self.rescan_own();
                 self.trigger_core_sync();
                 let facts = self.facts();
                 if let Some(setup) = &mut self.setup {
@@ -705,7 +624,7 @@ impl Front {
                 return;
             }
             Effect::SgdbOptions => {
-                if let Some(meta) = &self.home.meta {
+                if let Some(meta) = &mut self.home.meta {
                     meta.set_sgdb_options(self.settings.sgdb_options());
                 }
             }
@@ -722,16 +641,25 @@ impl Front {
                 return;
             }
             Effect::ServerRescan => {
+                #[cfg(not(target_family = "wasm"))]
+                self.ask_server("The server listed its games again", |c| c.rescan().map(|_| ()));
                 self.pending_actions.push(r#"{"action":"server_rescan"}"#.into());
                 return;
             }
             Effect::ServerAddFolder(path) => {
+                #[cfg(not(target_family = "wasm"))]
+                self.on_the_servers_page();
                 self.pending_actions.push(
                     serde_json::json!({ "action": "server_add_folder", "path": path }).to_string(),
                 );
                 return;
             }
             Effect::ServerRemoveFolder(path) => {
+                #[cfg(not(target_family = "wasm"))]
+                {
+                    let path = path.clone();
+                    self.ask_server("Folder removed from the list", move |c| c.remove_folder(&path));
+                }
                 self.pending_actions.push(
                     serde_json::json!({ "action": "server_remove_folder", "path": path })
                         .to_string(),
@@ -739,12 +667,19 @@ impl Front {
                 return;
             }
             Effect::ServerCreateKey(name) => {
+                #[cfg(not(target_family = "wasm"))]
+                self.on_the_servers_page();
                 self.pending_actions.push(
                     serde_json::json!({ "action": "server_create_key", "name": name }).to_string(),
                 );
                 return;
             }
             Effect::ServerRevokeKey(id) => {
+                #[cfg(not(target_family = "wasm"))]
+                {
+                    let id = id.clone();
+                    self.ask_server("Key revoked", move |c| c.revoke_key(&id));
+                }
                 self.pending_actions.push(
                     serde_json::json!({ "action": "server_revoke_key", "id": id }).to_string(),
                 );
@@ -796,33 +731,30 @@ impl Front {
                 return;
             }
             Effect::ServerSignOut => {
+                #[cfg(not(target_family = "wasm"))]
+                {
+                    self.settings.active_server = None;
+                    let _ = self.settings.write(&self.data);
+                    self.leave_server();
+                }
                 self.pending_actions.push(r#"{"action":"server_signout"}"#.into());
                 return;
             }
             Effect::ServerPairServer => {
+                #[cfg(not(target_family = "wasm"))]
+                {
+                    let text = forge_app::shell::read_clipboard().unwrap_or_default();
+                    self.pair(&text);
+                }
                 self.pending_actions.push(r#"{"action":"server_pair"}"#.into());
                 return;
             }
             Effect::ServerSelectSource(id) => {
-                self.settings.active_server = id.clone();
                 #[cfg(not(target_family = "wasm"))]
+                self.use_library(id.clone());
+                #[cfg(target_family = "wasm")]
                 {
-                    let _ = self.settings.write(&self.data);
-                    if id.is_some() {
-                        self.sync_active_server();
-                    } else {
-                        self.server_sync_rx = None;
-                        self.server_games.clear();
-                        self.server_cores.clear();
-                        self.server_info = crate::setup::ServerInfo::default();
-                        self.server_mode = false;
-                        let folders = places::folders(&self.settings, &self.data);
-                        self.home.rescan(&folders);
-                        if let Some(setup) = &mut self.setup {
-                            setup.facts.server_mode = false;
-                            setup.facts.server_info = self.server_info.clone();
-                        }
-                    }
+                    self.settings.active_server = id.clone();
                 }
                 #[cfg(target_family = "wasm")]
                 {
@@ -843,6 +775,8 @@ impl Front {
                 self.settings.servers.retain(|s| s.id != id);
                 if self.settings.active_server.as_deref() == Some(id.as_str()) {
                     self.settings.active_server = None;
+                    #[cfg(not(target_family = "wasm"))]
+                    self.leave_server();
                 }
                 #[cfg(not(target_family = "wasm"))]
                 let _ = self.settings.write(&self.data);
@@ -856,16 +790,25 @@ impl Front {
                 return;
             }
             Effect::ServerCreateProfile => {
+                #[cfg(not(target_family = "wasm"))]
+                self.on_the_servers_page();
                 self.pending_actions.push(r#"{"action":"server_create_profile"}"#.into());
                 return;
             }
             Effect::ServerSwitchProfile(id) => {
+                #[cfg(not(target_family = "wasm"))]
+                self.on_the_servers_page();
                 self.pending_actions.push(
                     serde_json::json!({ "action": "server_switch_profile", "id": id }).to_string(),
                 );
                 return;
             }
             Effect::ServerDeleteProfile(id) => {
+                #[cfg(not(target_family = "wasm"))]
+                {
+                    let id = id.clone();
+                    self.ask_server("Profile deleted", move |c| c.delete_profile(&id));
+                }
                 self.pending_actions.push(
                     serde_json::json!({ "action": "server_delete_profile", "id": id }).to_string(),
                 );
@@ -914,8 +857,7 @@ impl Front {
             }
             #[cfg(not(target_family = "wasm"))]
             {
-                let folders = places::folders(&self.settings, &self.data);
-                self.home.rescan(&folders);
+                self.rescan_own();
                 self.trigger_core_sync();
                 self.home.say("Rescanned ROM folders");
             }
@@ -945,6 +887,13 @@ impl Front {
 impl View for Front {
     fn shown(&mut self, waker: Waker) {
         self.updater.set_waker(waker.clone());
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.waker = waker.clone();
+            if !self.shows_server() {
+                self.sync_server();
+            }
+        }
         self.trigger_core_sync();
         self.home.shown(waker);
     }
@@ -1520,45 +1469,11 @@ impl View for Front {
             self.view.clear_core_summaries();
             self.changed = true;
             if self.home.library.waits_for_arcade() {
-                let folders = places::folders(&self.settings, &self.data);
-                self.home.rescan(&folders);
+                self.rescan_own();
             }
         }
         #[cfg(not(target_family = "wasm"))]
-        if let Some(rx) = &self.server_sync_rx
-            && let Ok(res) = rx.try_recv()
-        {
-            self.server_sync_rx = None;
-            match res {
-                Ok(snap) => {
-                    let entries = crate::server_sync::to_entries(&snap.games);
-                    self.home.set_remote_entries(entries);
-                    self.server_games = snap.games;
-                    self.server_cores = snap.cores;
-                    self.server_info = snap.info;
-                    self.server_mode = true;
-                    if let Some(hk) = snap.hotkeys_text {
-                        self.set_hotkeys_text(&hk);
-                    }
-                    if let Some(setup) = &mut self.setup {
-                        setup.facts.server_mode = true;
-                        setup.facts.server_info = self.server_info.clone();
-                        setup.said = Some(format!(
-                            "Synced {} ({} games, {} cores).",
-                            snap.server_name,
-                            self.server_games.len(),
-                            self.server_cores.len()
-                        ));
-                    }
-                }
-                Err(err) => {
-                    if let Some(setup) = &mut self.setup {
-                        setup.said = Some(format!("Server sync failed: {err}"));
-                    }
-                }
-            }
-            self.changed = true;
-        }
+        self.server_woken();
         if let Some(res) = self.home.meta.as_mut().and_then(Meta::take_igdb_test) {
             self.handle_igdb_test(res);
         }
@@ -1591,7 +1506,11 @@ impl View for Front {
         let setup_anim =
             self.setup.as_ref().and_then(|_| self.view.next_frame(self.home.gpu_accelerated));
         let caret = self.typing().then(|| crate::draw::next_caret_blink(Instant::now()));
-        [home, setup_anim, caret].into_iter().flatten().min()
+        #[cfg(not(target_family = "wasm"))]
+        let server = self.server_next();
+        #[cfg(target_family = "wasm")]
+        let server = None;
+        [home, setup_anim, caret, server].into_iter().flatten().min()
     }
 
     fn close(&mut self) -> Flow {

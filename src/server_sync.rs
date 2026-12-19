@@ -4,12 +4,11 @@
 #![allow(missing_docs)]
 
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver};
-use std::thread;
 
 use crate::library::Entry;
 use crate::remote::RemoteGame;
-use crate::server_client::{RemoteCore, ServerClient};
+use crate::server_client::ServerClient;
+use crate::settings::ServerProfile;
 use crate::setup::ServerInfo;
 
 /// Per-bucket byte and file count totals for the native disk cache.
@@ -22,16 +21,15 @@ pub struct DiskCacheStats {
     pub art_bytes: u64,
 }
 
-/// Snapshot fetched off the main UI thread when connecting to or refreshing an `emuserver`.
+/// What a server was found to have. See [`sync`].
 #[derive(Clone, Debug)]
 pub struct ServerSyncSnapshot {
+    /// The server's id in the settings.
     pub server_id: String,
-    pub server_name: String,
+    /// What its settings page shows.
     pub info: ServerInfo,
-    pub cores: Vec<RemoteCore>,
+    /// Its games.
     pub games: Vec<RemoteGame>,
-    pub settings_text: Option<String>,
-    pub hotkeys_text: Option<String>,
 }
 
 /// Returns `<data_dir>/server_cache/<server_id>` (creating nothing on read).
@@ -134,27 +132,27 @@ pub fn ensure_cached_art(
     Ok(dest)
 }
 
-/// Ensures a game ROM is cached under `<data_dir>/server_cache/<server_id>/roms/`
-/// using versioned filename `<id>-<size>-<modified>-<filename>` so repeat launches skip download.
+/// The place of a server's game in the cache. Its file keeps its name, as some cores know a game
+/// by it, and a file that changed on the server is another one.
+pub fn cached_rom(data_dir: &Path, server_id: &str, game: &RemoteGame) -> PathBuf {
+    let file = game.file.replace(['/', '\\'], "_");
+    let folder = format!("{}-{}-{}", sanitize_id(&game.id), game.size, game.modified);
+    cache_root(data_dir, Some(server_id)).join("roms").join(folder).join(file)
+}
+
+/// A server's game on this computer: from the cache, or downloaded into it now. `told` hears how
+/// many bytes are there, and stops it with `false`.
 pub fn ensure_cached_rom(
     client: &ServerClient,
     data_dir: &Path,
     server_id: &str,
     game: &RemoteGame,
+    told: &mut dyn FnMut(u64) -> bool,
 ) -> Result<PathBuf, String> {
-    let safe_file: String = game
-        .file
-        .chars()
-        .map(|c| if c == '/' || c == '\\' { '_' } else { c })
-        .collect();
-    let name = format!("{}-{}-{}-{}", sanitize_id(&game.id), game.size, game.modified, safe_file);
-    let dest = cache_root(data_dir, Some(server_id)).join("roms").join(name);
-    if dest.is_file()
-        && dest.metadata().is_ok_and(|m| m.len() == game.size)
-    {
-        return Ok(dest);
+    let dest = cached_rom(data_dir, server_id, game);
+    if !dest.metadata().is_ok_and(|m| m.len() == game.size) {
+        client.download_rom_told(&game.id, &dest, told)?;
     }
-    client.download_rom(&game.id, &dest)?;
     Ok(dest)
 }
 
@@ -181,37 +179,35 @@ pub fn to_entries(games: &[RemoteGame]) -> Vec<Entry> {
     games.iter().filter_map(RemoteGame::entry).collect()
 }
 
-/// Spawns a non-blocking sync thread pulling server info, cores, games, settings, and hotkeys.
-pub fn spawn_sync(
-    data_dir: PathBuf,
-    server_id: String,
-    server_name: String,
-    url: String,
-    key: String,
-) -> Receiver<Result<ServerSyncSnapshot, String>> {
-    let (tx, rx) = mpsc::channel();
-    thread::spawn(move || {
-        let client = ServerClient::new(&url, &key);
-        let result = (|| {
-            let mut info = client.server_info()?;
-            let cores = client.list_cores()?;
-            let games = client.list_games()?;
-            let settings_text = client.get_settings().ok().filter(|s| !s.trim().is_empty());
-            let hotkeys_text = client.get_hotkeys().ok().filter(|s| !s.trim().is_empty());
-            apply_cache_stats(&mut info, disk_cache_stats(&data_dir, Some(&server_id)));
-            Ok(ServerSyncSnapshot {
-                server_id,
-                server_name,
-                info,
-                cores,
-                games,
-                settings_text,
-                hotkeys_text,
-            })
-        })();
-        let _ = tx.send(result);
-    });
-    rx
+/// The server's library, and what its settings page shows.
+pub fn sync(data_dir: &Path, server: &ServerProfile) -> Result<ServerSyncSnapshot, String> {
+    let client = ServerClient::new(&server.url, &server.key);
+    let mut info = client.server_info()?;
+    let games = client.list_games()?;
+    apply_cache_stats(&mut info, disk_cache_stats(data_dir, Some(&server.id)));
+    Ok(ServerSyncSnapshot { server_id: server.id.clone(), info, games })
+}
+
+/// The server that a pairing text is for, once it took the key. Its id is still to be given.
+pub fn pair(text: &str) -> Result<ServerProfile, String> {
+    let (client, spec) = ServerClient::from_pairing(text)?;
+    let me = client.me()?;
+    if !me.authenticated {
+        return Err("the server does not take this key".into());
+    }
+    let name = spec
+        .url
+        .trim_start_matches("https://")
+        .trim_start_matches("http://")
+        .trim_end_matches('/')
+        .to_owned();
+    Ok(ServerProfile {
+        id: String::new(),
+        name,
+        url: spec.url,
+        profile: me.user.unwrap_or_else(|| "Player".into()),
+        key: spec.key,
+    })
 }
 
 #[cfg(test)]

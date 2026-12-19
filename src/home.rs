@@ -6,7 +6,7 @@
 
 #[cfg(not(target_family = "wasm"))]
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 #[cfg(not(target_family = "wasm"))]
 use std::time::{Duration, Instant};
 #[cfg(target_family = "wasm")]
@@ -488,6 +488,7 @@ pub struct Home {
     pub(crate) provider: ProviderChoice,
     /// The provider of arcade games.
     arcade_provider: ProviderChoice,
+    arcade_art: meta::ArcadeArt,
     /// The system that was scanned last, or all of them.
     last_scan: Option<usize>,
     pub(crate) tab: usize,
@@ -510,6 +511,12 @@ pub struct Home {
     pub(crate) research_modal: Option<ResearchModal>,
     pub(crate) art_modal: Option<ArtModal>,
     wants_art_file: bool,
+    /// A server's game that was started and is not on this computer, for the host to get.
+    pub(crate) wants_game: Option<PathBuf>,
+    /// The file here of the server's game that is started now.
+    #[cfg(not(target_family = "wasm"))]
+    game_here: Option<PathBuf>,
+    waker: Waker,
     /// What the bottom bar says for a while, such as why a game did not start.
     pub said: Option<(String, Instant)>,
     /// A game that is being played: nothing else is done in the meantime.
@@ -676,6 +683,7 @@ impl Home {
             theme: DARK,
             provider: ProviderChoice::RegVault,
             arcade_provider: ProviderChoice::ArcadeDb,
+            arcade_art: meta::ArcadeArt::default(),
             last_scan: None,
             tab: 0,
             tabs_moved: 0.0,
@@ -696,6 +704,10 @@ impl Home {
             research_modal: None,
             art_modal: None,
             wants_art_file: false,
+            wants_game: None,
+            #[cfg(not(target_family = "wasm"))]
+            game_here: None,
+            waker: Waker::none(),
             said: None,
             playing: None,
             game: None,
@@ -1007,6 +1019,45 @@ impl Home {
             self.regroup();
         }
         self
+    }
+
+    /// What is known of the games.
+    pub fn meta(&self) -> Option<&Meta> {
+        self.meta.as_ref()
+    }
+
+    /// See [`Home::meta`].
+    pub fn meta_mut(&mut self) -> Option<&mut Meta> {
+        self.meta.as_mut()
+    }
+
+    /// Shows the metadata of another library from now on: a server's, or the app's own.
+    pub fn set_meta(&mut self, mut meta: Meta) {
+        meta.set_waker(self.waker.clone());
+        self.meta = Some(meta);
+        self.meta_gen = self.meta_gen.wrapping_add(1);
+        self.set_arcade(self.arcade_provider, self.arcade_art);
+        self.regroup();
+    }
+
+    /// The name of the game that the library has at `path`.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn name_at(&self, path: &Path) -> Option<String> {
+        self.library.games.iter().find(|game| game.path == path).map(|game| self.display_name(game))
+    }
+
+    /// Starts the server's game that is at `path` in the library, whose file is `here` now.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn play_fetched(&mut self, path: &Path, here: PathBuf) {
+        let Some(at) = self.library.games.iter().position(|game| game.path == path) else { return };
+        let Some(group) = self.groups.iter().position(|g| g.versions.contains(&at)) else { return };
+        // The player may have gone on to another game in the meantime: this one is played.
+        let Some(shown) = self.visible().iter().position(|&g| g == group) else { return };
+        self.select(shown);
+        self.game_here = Some(here);
+        let version = self.groups[group].versions.iter().position(|&v| v == at);
+        self.play_version(version);
+        self.game_here = None;
     }
 
     /// All top-bar tabs in display order (`Favorites` first when non-empty, then `All`, then systems).
@@ -2587,7 +2638,7 @@ impl Home {
 
     /// Which provider arcade games are asked of from now on, and which pictures stand for one.
     pub fn set_arcade(&mut self, provider: ProviderChoice, art: meta::ArcadeArt) {
-        self.arcade_provider = provider;
+        (self.arcade_provider, self.arcade_art) = (provider, art);
         if let Some(meta) = &mut self.meta {
             meta.set_arcade(crate::system(crate::identify::ARCADE_FOLDER), provider, art);
         }
@@ -3031,11 +3082,22 @@ impl Home {
                 return Flow::Stay;
             }
         };
+        let mut play = play;
+        if crate::remote::id_of(&play.path).is_some() {
+            let Some(here) = self.game_here.take() else {
+                self.versions = None;
+                self.context = None;
+                self.say(format!("Getting {}...", play.name));
+                self.wants_game = Some(play.path);
+                return Flow::Stay;
+            };
+            play.path = here;
+        }
         self.versions = None;
         self.context = None;
         self.search.open = false;
         self.search.keys = None;
-        self.library.played(&play.path);
+        self.library.played(&entry_snapshot.path);
         self.library.pause(true);
         if let Some(meta) = &self.meta {
             meta.pause(true);
@@ -6280,7 +6342,8 @@ impl View for Home {
         if let Some(meta) = &mut self.meta {
             meta.set_waker(waker.clone());
         }
-        self.library.set_waker(waker);
+        self.library.set_waker(waker.clone());
+        self.waker = waker;
         self.library.start();
         self.changed = true;
     }

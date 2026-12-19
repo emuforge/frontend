@@ -424,6 +424,9 @@ pub struct Meta {
     to_pictures: Sender<String>,
     /// Whether the worker is on a server ([`link`]).
     remote: bool,
+    /// What the player wants of the worker, which a server is told again on each connection.
+    sgdb: Option<SgdbOptions>,
+    arcade: Option<(ProviderChoice, ArcadeArt)>,
     facts: HashMap<usize, HashMap<String, Arc<Facts>>>,
     /// The small copy of each game's artwork files, by its system and id.
     picture_files: HashMap<usize, HashMap<String, PictureFiles>>,
@@ -496,7 +499,7 @@ impl Meta {
         let (send, back) = channel();
         let (to_pictures, pictures) = channel();
         let meta = Self::with(to_worker, back, to_pictures, true);
-        let remote = link::Remote { jobs, back: send, pictures, waker: meta.waker.clone() };
+        let remote = link::Remote::new(jobs, pictures, send, meta.waker.clone());
         (meta, remote)
     }
 
@@ -511,6 +514,8 @@ impl Meta {
             back,
             to_pictures,
             remote,
+            sgdb: None,
+            arcade: None,
             facts: HashMap::new(),
             picture_files: HashMap::new(),
             groups: HashMap::new(),
@@ -654,13 +659,15 @@ impl Meta {
     }
 
     /// Updates which SteamGridDB artwork classes (Heroes, Logos, Grids) are fetched on scrape.
-    pub fn set_sgdb_options(&self, options: SgdbOptions) {
+    pub fn set_sgdb_options(&mut self, options: SgdbOptions) {
+        self.sgdb = Some(options);
         self.ask(Job::SetSgdbOptions(options));
     }
 
     /// Which provider arcade games are asked of from now on, whatever the other systems' is, and
     /// which pictures stand for one: the games of `system` are shown again.
     pub fn set_arcade(&mut self, system: Option<usize>, provider: ProviderChoice, art: ArcadeArt) {
+        self.arcade = Some((provider, art));
         self.ask(Job::SetArcade(provider, art));
         if let Some(system) = system {
             self.asked.remove(&system);
@@ -742,6 +749,7 @@ impl Meta {
     /// Takes what was found, and says whether anything changed, and whether a group did.
     pub fn take_found(&mut self) -> (bool, bool) {
         let (mut changed, mut grouped) = (false, false);
+        let mut again = false;
         for (_, back) in self.back.try_iter() {
             changed = true;
             match back {
@@ -789,12 +797,21 @@ impl Meta {
                     self.last_notice = Some(msg);
                 }
                 Back::Again => {
+                    again = true;
                     self.asked.clear();
                     // A picture that was asked for and did not come has no image yet.
                     self.images.retain(|_, (image, _)| image.is_some());
                     self.progress = None;
                     grouped = true;
                 }
+            }
+        }
+        if again {
+            if let Some(options) = self.sgdb {
+                self.ask(Job::SetSgdbOptions(options));
+            }
+            if let Some((provider, art)) = self.arcade {
+                self.ask(Job::SetArcade(provider, art));
             }
         }
         (changed, grouped)

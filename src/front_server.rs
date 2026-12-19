@@ -1,0 +1,328 @@
+//! The front end with a server's library: pairing, the connection to it, what its settings page
+//! asks of it, and getting a game that is started. Nothing here waits on the screen's thread.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, channel};
+use std::time::Duration;
+
+use forge_app::clock::Instant;
+
+use super::Front;
+use crate::meta::Meta;
+use crate::places;
+use crate::server_client::ServerClient;
+use crate::server_link::ServerLink;
+use crate::server_sync::{self, ServerSyncSnapshot};
+use crate::settings::ServerProfile;
+
+/// How often a game that is coming says how much of it is there.
+const TELL: Duration = Duration::from_millis(250);
+
+/// What was done on another thread.
+enum Done {
+    Paired(Result<ServerProfile, String>),
+    Synced(Box<Result<ServerSyncSnapshot, String>>),
+    Said(String),
+    Got { game: PathBuf, here: Result<PathBuf, String> },
+}
+
+/// A game that is coming from the server.
+struct Coming {
+    name: String,
+    size: u64,
+    there: Arc<AtomicU64>,
+    stop: Arc<AtomicBool>,
+    told: Instant,
+}
+
+/// What the front end has of a server.
+#[derive(Default)]
+pub(super) struct Server {
+    link: Option<ServerLink>,
+    jobs: Vec<Receiver<Done>>,
+    syncing: bool,
+    coming: Option<Coming>,
+}
+
+impl Front {
+    /// The server whose library is shown, or is to be shown.
+    fn server(&self) -> Option<ServerProfile> {
+        let id = self.settings.active_server.as_deref()?;
+        self.settings.servers.iter().find(|s| s.id == id).cloned()
+    }
+
+    fn in_background(&mut self, run: impl FnOnce() -> Done + Send + 'static) {
+        let (send, done) = channel();
+        let waker = self.waker.clone();
+        let spawned = std::thread::Builder::new().name("server".into()).spawn(move || {
+            let _ = send.send(run());
+            waker.wake();
+        });
+        match spawned {
+            Ok(_) => self.server.jobs.push(done),
+            Err(e) => log::error!(target: "server", "{e}"),
+        }
+    }
+
+    fn say_anywhere(&mut self, what: impl Into<String>) {
+        let what = what.into();
+        match &mut self.setup {
+            Some(setup) => setup.said = Some(what),
+            None => self.home.say(what),
+        }
+        self.changed = true;
+    }
+
+    /// **Pairs with a server** by what its settings page gives: `efk_...@address`, an
+    /// `emuforge://pair` link, or the link for a browser.
+    pub fn pair(&mut self, text: &str) {
+        let text = text.trim().to_owned();
+        if crate::qr::parse_pairing(&text).is_err() {
+            self.say_anywhere(
+                "Copy a pairing key on the server's Settings -> Server first, then press this",
+            );
+            return;
+        }
+        self.say_anywhere("Pairing...");
+        self.in_background(move || Done::Paired(server_sync::pair(&text)));
+    }
+
+    /// Shows the library of a server of the settings, or the app's own (`None`).
+    pub fn use_library(&mut self, server: Option<String>) {
+        self.leave_server();
+        self.settings.active_server = server;
+        let _ = self.settings.write(&self.data);
+        self.sync_server();
+    }
+
+    /// Gets the server's library, and connects to it.
+    pub(super) fn sync_server(&mut self) {
+        let Some(server) = self.server() else { return };
+        if std::mem::replace(&mut self.server.syncing, true) {
+            return;
+        }
+        let data = self.data.clone();
+        self.in_background(move || Done::Synced(Box::new(server_sync::sync(&data, &server))));
+    }
+
+    /// Shows the app's own library again.
+    pub(super) fn leave_server(&mut self) {
+        self.cancel_coming();
+        let shown = self.server.link.take().is_some();
+        self.server.syncing = false;
+        self.server.jobs.clear();
+        self.server_mode = false;
+        self.server_info = crate::setup::ServerInfo::default();
+        if shown {
+            match Meta::open(&self.data, &self.data.join("library.sqlite"), self.settings.online) {
+                Ok(mut meta) => {
+                    meta.set_sgdb_options(self.settings.sgdb_options());
+                    self.home.set_meta(meta);
+                }
+                Err(e) => log::error!(target: "app", "what is known of the games: {e}"),
+            }
+        }
+        let folders = places::folders(&self.settings, &self.data);
+        self.home.rescan(&folders);
+        if let Some(setup) = &mut self.setup {
+            setup.facts.server_mode = false;
+            setup.facts.server_info = self.server_info.clone();
+        }
+    }
+
+    /// Asks something of the server, and says how that went.
+    pub(super) fn ask_server(
+        &mut self,
+        done: &'static str,
+        ask: impl FnOnce(&ServerClient) -> Result<(), String> + Send + 'static,
+    ) {
+        let Some(server) = self.server() else {
+            self.say_anywhere("Pair with a server first");
+            return;
+        };
+        self.in_background(move || {
+            let client = ServerClient::new(&server.url, &server.key);
+            Done::Said(match ask(&client) {
+                Ok(()) => done.into(),
+                Err(e) => format!("The server did not do that: {e}"),
+            })
+        });
+    }
+
+    /// For what needs words from the player, which the server's own page asks for.
+    pub(super) fn on_the_servers_page(&mut self) {
+        self.say_anywhere("Open the server in a browser for this");
+    }
+
+    /// Looks at what the server's threads have done.
+    pub(super) fn server_woken(&mut self) {
+        if self.server.link.as_ref().is_some_and(ServerLink::library_changed) {
+            self.sync_server();
+        }
+        let mut all = Vec::new();
+        self.server.jobs.retain(|job| match job.try_recv() {
+            Ok(done) => {
+                all.push(done);
+                false
+            }
+            Err(e) => e == std::sync::mpsc::TryRecvError::Empty,
+        });
+        for done in all {
+            match done {
+                Done::Paired(Ok(found)) => self.paired(found),
+                Done::Paired(Err(e)) => self.say_anywhere(format!("Not paired: {e}")),
+                Done::Synced(result) => {
+                    self.server.syncing = false;
+                    self.synced(*result);
+                }
+                Done::Said(what) => {
+                    self.say_anywhere(what);
+                    self.sync_server();
+                }
+                Done::Got { game, here } => {
+                    self.server.coming = None;
+                    match here {
+                        Ok(here) => {
+                            if let Some(id) = crate::remote::id_of(&game).map(str::to_owned) {
+                                self.ask_server_quietly(move |client| client.record_play(&id));
+                            }
+                            self.home.play_fetched(&game, here);
+                        }
+                        Err(e) => self.say_anywhere(format!("The game did not come: {e}")),
+                    }
+                }
+            }
+        }
+        if let Some(game) = self.home.wants_game.take() {
+            self.get_game(game);
+        }
+        if let Some(coming) = &mut self.server.coming
+            && coming.told.elapsed() >= TELL
+        {
+            coming.told = Instant::now();
+            let share = coming.there.load(Ordering::Relaxed) * 100 / coming.size.max(1);
+            let what = format!("Getting {}... {share}%", coming.name);
+            self.home.say(what);
+        }
+    }
+
+    /// When it has to look again by itself.
+    pub(super) fn server_next(&self) -> Option<Instant> {
+        self.server.coming.as_ref().map(|coming| coming.told + TELL)
+    }
+
+    /// Whether the library is a server's.
+    pub(super) fn shows_server(&self) -> bool {
+        self.server.link.is_some()
+    }
+
+    fn ask_server_quietly(
+        &mut self,
+        ask: impl FnOnce(&ServerClient) -> Result<(), String> + Send + 'static,
+    ) {
+        let Some(server) = self.server() else { return };
+        std::thread::spawn(move || {
+            if let Err(e) = ask(&ServerClient::new(&server.url, &server.key)) {
+                log::info!(target: "server", "{e}");
+            }
+        });
+    }
+
+    fn paired(&mut self, found: ServerProfile) {
+        let servers = &mut self.settings.servers;
+        let id = match servers.iter_mut().find(|s| s.url == found.url && s.profile == found.profile)
+        {
+            Some(known) => {
+                known.key = found.key;
+                known.id.clone()
+            }
+            None => {
+                let id = (1..)
+                    .map(|n| format!("srv-{n}"))
+                    .find(|id| servers.iter().all(|s| s.id != *id))
+                    .unwrap_or_default();
+                servers.push(ServerProfile { id: id.clone(), ..found });
+                id
+            }
+        };
+        self.settings.active_server = Some(id);
+        // Another server's library may be shown: this one's connection is a new one.
+        self.server.link = None;
+        self.keep();
+        self.sync_server();
+    }
+
+    fn synced(&mut self, result: Result<ServerSyncSnapshot, String>) {
+        let found = match result {
+            Ok(found) => found,
+            Err(e) => {
+                let name = self.server().map_or_else(|| "The server".into(), |s| s.name);
+                self.say_anywhere(format!("{name} cannot be reached: {e}"));
+                return;
+            }
+        };
+        // The player may have gone to another library in the meantime.
+        let Some(server) = self.server().filter(|s| s.id == found.server_id) else { return };
+        if self.server.link.as_ref().is_none_or(|link| link.server != server.id) {
+            let (mut meta, remote) = Meta::remote();
+            let client = ServerClient::new(&server.url, &server.key);
+            let link = ServerLink::open(server.id.clone(), client, self.data.clone(), remote);
+            self.server.link = Some(link);
+            meta.set_sgdb_options(self.settings.sgdb_options());
+            self.home.set_meta(meta);
+            self.say_anywhere(format!("{}: {} games", server.name, found.games.len()));
+        }
+        self.home.set_remote_entries(server_sync::to_entries(&found.games));
+        self.server_games = found.games;
+        self.server_info = found.info;
+        self.server_mode = true;
+        if let Some(setup) = &mut self.setup {
+            setup.facts.server_mode = true;
+            setup.facts.server_info = self.server_info.clone();
+            setup.note_server_accounts();
+        }
+        self.trigger_core_sync();
+        self.changed = true;
+    }
+
+    fn cancel_coming(&mut self) {
+        if let Some(coming) = self.server.coming.take() {
+            coming.stop.store(true, Ordering::Relaxed);
+        }
+    }
+
+    fn get_game(&mut self, path: PathBuf) {
+        self.cancel_coming();
+        let Some(server) = self.server() else { return };
+        let id = crate::remote::id_of(&path).unwrap_or_default();
+        let Some(game) = self.server_games.iter().find(|g| g.id == id).cloned() else {
+            self.say_anywhere("The server does not have this game any more");
+            return;
+        };
+        if game.file.rsplit_once('.').is_some_and(|(_, end)| {
+            end.eq_ignore_ascii_case("cue") || end.eq_ignore_ascii_case("m3u")
+        }) {
+            self.say_anywhere("A game of several files cannot come from a server yet");
+            return;
+        }
+        let (there, stop) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicBool::new(false)));
+        self.server.coming = Some(Coming {
+            name: self.home.name_at(&path).unwrap_or_else(|| game.file.clone()),
+            size: game.size,
+            there: there.clone(),
+            stop: stop.clone(),
+            told: Instant::now(),
+        });
+        let data = self.data.clone();
+        self.in_background(move || {
+            let client = ServerClient::new(&server.url, &server.key);
+            let here = server_sync::ensure_cached_rom(&client, &data, &server.id, &game, &mut |n| {
+                there.store(n, Ordering::Relaxed);
+                !stop.load(Ordering::Relaxed)
+            });
+            Done::Got { game: path, here }
+        });
+    }
+}
