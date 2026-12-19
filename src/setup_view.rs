@@ -188,6 +188,8 @@ pub enum Hit {
     ServerCopyQr,
     /// Server admin -> dismiss the one-time newly created key/QR banner.
     ServerDismissKey,
+    /// Server / client -> clear local cached cores, ROMs, and artwork.
+    ServerClearCache,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -6436,6 +6438,7 @@ impl SetupView {
             0.0
         };
         let sc_h = if connected && is_admin { 84.0 * u } else { 0.0 };
+        let cache_h = if connected { 84.0 * u } else { 0.0 };
 
         let has_new = info.last_created_key.is_some();
         let k_rows = info.keys.len().max(1);
@@ -6458,6 +6461,9 @@ impl SetupView {
         }
         if sc_h > 0.0 {
             total_h += gap + sc_h;
+        }
+        if cache_h > 0.0 {
+            total_h += gap + cache_h;
         }
         self.max_scroll = (total_h - area.h).max(0.0);
         self.scrolled = self.scrolled.clamp(0.0, self.max_scroll);
@@ -6900,6 +6906,42 @@ impl SetupView {
                 c.text,
             );
             self.hits.push((meta_btn, Hit::ServerOpenMetadata));
+            y += sc_h + gap;
+        }
+
+        // 7. Local Device Cache Card (available to every profile)
+        if connected {
+            let cc = Rect::new(area.x, y, area.w, cache_h);
+            canvas.rounded(cc, 12.0 * u, c.panel);
+            canvas.outline(cc, 12.0 * u, 1.0 * u, c.high);
+            text.draw(canvas, (cc.x + pad, cc.y + 30.0 * u), "Local Cache  (cores, ROMs & artwork)", 15.0 * u, Face::Bold, c.text);
+            let mb = |b: u64| format!("{:.1} MB", b as f64 / (1024.0 * 1024.0));
+            let cache_txt = if info.cache_entries == 0 && info.cache_bytes == 0 {
+                "Empty  (items cache automatically on first launch)".into()
+            } else {
+                format!(
+                    "{} items  ({})   |   Cores: {}   |   ROMs: {}   |   Art: {}",
+                    info.cache_entries,
+                    mb(info.cache_bytes),
+                    mb(info.cache_cores_bytes),
+                    mb(info.cache_roms_bytes),
+                    mb(info.cache_art_bytes),
+                )
+            };
+            let cfit = text.fit(&cache_txt, 12.0 * u, Face::Regular, cc.w - pad * 2.0 - 134.0 * u);
+            text.draw(canvas, (cc.x + pad, cc.y + 58.0 * u), &cfit, 12.0 * u, Face::Regular, c.dim);
+            let clr_btn = Rect::new(cc.x + cc.w - pad - 116.0 * u, cc.y + 24.0 * u, 116.0 * u, 34.0 * u);
+            canvas.rounded(clr_btn, 8.0 * u, c.raised);
+            canvas.outline(clr_btn, 8.0 * u, 1.0 * u, c.high);
+            text.draw_centred(
+                canvas,
+                (clr_btn.x + clr_btn.w * 0.5, clr_btn.y + clr_btn.h * 0.5 + 4.5 * u),
+                "Clear Cache",
+                12.0 * u,
+                Face::Bold,
+                c.text,
+            );
+            self.hits.push((clr_btn, Hit::ServerClearCache));
         }
 
         canvas.unclip();

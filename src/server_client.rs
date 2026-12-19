@@ -322,6 +322,11 @@ impl ServerClient {
             scrape_status: raw.scrape_status,
             has_igdb: raw.has_igdb,
             has_sgdb: raw.has_sgdb,
+            cache_entries: 0,
+            cache_bytes: 0,
+            cache_cores_bytes: 0,
+            cache_roms_bytes: 0,
+            cache_art_bytes: 0,
         })
     }
 

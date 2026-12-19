@@ -1442,10 +1442,10 @@ fn draw_hotkeys_tab(
     let hk = &editor.hotkeys;
     let mut y = area.y;
 
-    // Optional capture / feedback banner
+    // Always reserve the status/capture banner height so the table never shifts on click.
+    let nr = Rect::new(area.x, y, area.w, 28.0 * u);
+    let cap = editor.capture.is_some();
     if let Some(note) = &editor.note {
-        let nr = Rect::new(area.x, y, area.w, 28.0 * u);
-        let cap = editor.capture.is_some();
         canvas.rounded(nr, 7.0 * u, if cap { c.accent.alpha(42) } else { c.raised });
         if cap {
             canvas.outline(nr, 7.0 * u, 1.5 * u, c.accent);
@@ -1472,8 +1472,17 @@ fn draw_hotkeys_tab(
             );
             hits.push((cancel, CtrlHit::CancelCapture));
         }
-        y += 34.0 * u;
+    } else {
+        canvas.rounded(nr, 7.0 * u, c.panel);
+        let hint = text.fit(
+            "Click any key or pad cell to rebind. Changes sync to your active profile.",
+            11.5 * u,
+            Face::Regular,
+            nr.w - 24.0 * u,
+        );
+        text.draw(canvas, (nr.x + 12.0 * u, nr.y + 18.5 * u), &hint, 11.5 * u, Face::Regular, c.dim);
     }
+    y += 34.0 * u;
 
     // Top Card: Combo & Hotkey Enable Settings (5 rows)
     let meta_rows: [(&str, String, bool); 5] = [

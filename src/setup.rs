@@ -839,6 +839,10 @@ pub enum Effect {
     ServerScrapeMissing,
     /// Server admin: open the Metadata category.
     ServerOpenMetadata,
+    /// Server / client: refresh local cache statistics (browser Cache API or native cache dir).
+    ServerRefreshCache,
+    /// Server / client: clear local downloaded cores, ROMs, and artwork cache.
+    ServerClearCache,
     /// Server admin: sign out of the current session.
     ServerSignOut,
     /// Server / profile: prompt to pair a new `emuserver` using a QR pairing string.
@@ -932,6 +936,16 @@ pub struct ServerInfo {
     pub has_igdb: bool,
     /// Whether a SteamGridDB API key is configured on the server.
     pub has_sgdb: bool,
+    /// Number of entries cached locally (browser Cache API or native cache folder).
+    pub cache_entries: usize,
+    /// Total bytes cached locally across cores, ROMs, and artwork.
+    pub cache_bytes: u64,
+    /// Cached core bytes.
+    pub cache_cores_bytes: u64,
+    /// Cached ROM bytes.
+    pub cache_roms_bytes: u64,
+    /// Cached artwork bytes.
+    pub cache_art_bytes: u64,
 }
 
 /// Clickable sub-part of a row.

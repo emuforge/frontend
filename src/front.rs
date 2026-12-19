@@ -693,6 +693,23 @@ impl Front {
                 }
                 return;
             }
+            Effect::ServerRefreshCache => {
+                self.pending_actions.push(r#"{"action":"server_refresh_cache"}"#.into());
+                return;
+            }
+            Effect::ServerClearCache => {
+                self.server_info.cache_entries = 0;
+                self.server_info.cache_bytes = 0;
+                self.server_info.cache_cores_bytes = 0;
+                self.server_info.cache_roms_bytes = 0;
+                self.server_info.cache_art_bytes = 0;
+                if let Some(setup) = &mut self.setup {
+                    setup.facts.server_info = self.server_info.clone();
+                    setup.said = Some("Cleared local cache.".into());
+                }
+                self.pending_actions.push(r#"{"action":"server_clear_cache"}"#.into());
+                return;
+            }
             Effect::ServerSignOut => {
                 self.pending_actions.push(r#"{"action":"server_signout"}"#.into());
                 return;
@@ -1273,6 +1290,7 @@ impl View for Front {
                 text.map_or(Effect::None, Effect::ServerCopy)
             }
             Hit::ServerDismissKey => Effect::ServerDismissKey,
+            Hit::ServerClearCache => Effect::ServerClearCache,
         };
         if !matches!(hit, Hit::Row(_, Part::Row)) {
             self.view.follow();
