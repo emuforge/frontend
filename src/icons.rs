@@ -20,6 +20,8 @@ pub mod ui {
     pub const CLOUD_DOWN: &str = "\u{e1ac}";
     /// Database icon.
     pub const DATABASE: &str = "\u{e1de}";
+    /// Disc icon.
+    pub const DISC: &str = "\u{e564}";
     /// Globe / region icon.
     pub const GLOBE: &str = "\u{e288}";
     /// Key / credentials icon.

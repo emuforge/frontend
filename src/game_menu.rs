@@ -18,6 +18,7 @@
 //! desktop and on mobile (stacked in portrait). The other shells keep their own layouts.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, mpsc};
 use forge_app::clock::Instant;
 
@@ -52,6 +53,8 @@ pub enum Page {
     SaveStates,
     /// Battery / memory card save backup, restore, export, and import.
     GameSaves,
+    /// The discs of the game, to put another one in.
+    Discs,
     /// Controller and keyboard button mapping for this console.
     Controls,
     /// Settings for one category (Video, Audio, System, Enhancements, Input).
@@ -66,6 +69,7 @@ impl Page {
             Self::Main => "Paused",
             Self::SaveStates => "Save States",
             Self::GameSaves => "Game Saves",
+            Self::Discs => "Change Disc",
             Self::Controls => "Controls",
             Self::Settings(cat) => cat.label(),
             Self::Report => "Report Compatibility / Bug",
@@ -138,6 +142,8 @@ pub enum Does {
     Setting(usize),
     /// Cycle the active core profile for this game (`Default` or any named profile).
     CycleProfile(isize),
+    /// Puts the disc at this place of [`MenuContext::discs`] in.
+    Disc(usize),
     /// Take a screenshot right now.
     Screenshot,
     /// Create a named SRM backup snapshot.
@@ -229,6 +235,37 @@ pub struct Shown {
     pub shortcuts: Vec<(&'static str, String)>,
 }
 
+/// Brings a disc here that is elsewhere: hears how far it is (in percent) and whether to stop, and
+/// gives where it is then.
+pub type FetchDisc = Arc<dyn Fn(&AtomicU32, &AtomicBool) -> Result<PathBuf, String> + Send + Sync>;
+
+/// One of the discs of the game that is played.
+#[derive(Clone)]
+pub struct DiscChoice {
+    /// What it is called ("Disc 2").
+    pub name: String,
+    /// Its file in the library.
+    pub path: PathBuf,
+    /// How it comes here, when it is on a server.
+    pub fetch: Option<FetchDisc>,
+}
+
+/// A disc on its way into the drive.
+struct ComingDisc {
+    /// Its place in [`MenuContext::discs`].
+    at: usize,
+    there: Arc<AtomicU32>,
+    shown: u32,
+    stop: Arc<AtomicBool>,
+    done: mpsc::Receiver<Result<PathBuf, String>>,
+}
+
+impl Drop for ComingDisc {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
 /// Context passed from [`crate::home::Home`] when a game launches so the pause menu knows the
 /// system index, frontend data dir, canonical game identity, cached artwork, and session start time.
 #[derive(Clone, Default)]
@@ -255,6 +292,10 @@ pub struct MenuContext {
     pub logo: Option<Arc<Image>>,
     /// Cached game Cover / Box artwork from the frontend library, if available.
     pub cover: Option<Arc<Image>>,
+    /// The game's discs, if it has more than one.
+    pub discs: Vec<DiscChoice>,
+    /// The place of the one in the drive.
+    pub disc: usize,
 }
 
 /// Resolves the lazily rasterized emulator text wordmark (`<id>-text.svg`) for the active session.
@@ -392,6 +433,8 @@ pub struct InGame {
     /// Current compatibility status fetched asynchronously from the hub API.
     current_compat: Option<CompatStage>,
     compat_rx: Option<mpsc::Receiver<CompatStage>>,
+    coming_disc: Option<ComingDisc>,
+    put_in: Option<PathBuf>,
     /// Set when analog capture completes during `pads()` so controls sync cleanly.
     needs_reload_controls: bool,
     /// Set when touch drag finishes so the next turn pushes the updated layout live to `game`.
@@ -495,6 +538,8 @@ impl InGame {
             imports: Vec::new(),
             current_compat: None,
             compat_rx: None,
+            coming_disc: None,
+            put_in: None,
             needs_reload_controls: false,
             needs_sync_touch: false,
             active_emulator: String::new(),
@@ -534,12 +579,99 @@ impl InGame {
     fn sidebar_pages(&self, game: &dyn Control) -> Vec<Page> {
         let settings = forge_app::control::settings_of(game);
         let emu_name = game.session().emulator().name;
-        let mut pages = vec![Page::Main, Page::SaveStates, Page::GameSaves, Page::Controls];
+        let mut pages = vec![Page::Main, Page::SaveStates, Page::GameSaves];
+        if self.has_discs(game) {
+            pages.push(Page::Discs);
+        }
+        pages.push(Page::Controls);
         for cat in core_settings::present_categories(emu_name, &settings) {
             pages.push(Page::Settings(cat));
         }
         pages.push(Page::Report);
         pages
+    }
+
+    /// Whether there is another disc of the game, and a drive to put it in.
+    fn has_discs(&self, game: &dyn Control) -> bool {
+        self.ctx.discs.len() > 1 && game.session().changes_discs()
+    }
+
+    fn disc_row(&self) -> Row {
+        let now = self.ctx.discs.get(self.ctx.disc).map(|disc| disc.name.clone());
+        Row::new("Change Disc", Does::Open(Page::Discs))
+            .value(now.unwrap_or_default())
+            .detail("Put another disc of this game in the drive")
+    }
+
+    /// The library's file of the disc that was put in, if one was since the game started.
+    pub fn disc_put_in(&self) -> Option<&PathBuf> {
+        self.put_in.as_ref()
+    }
+
+    /// A disc was chosen: it is put in, once it is here.
+    fn choose_disc(&mut self, at: usize, game: &mut dyn Control) -> MenuFlow {
+        if at == self.ctx.disc {
+            return MenuFlow::Resume;
+        }
+        let Some(disc) = self.ctx.discs.get(at) else { return MenuFlow::Stay };
+        let Some(fetch) = disc.fetch.clone() else {
+            return self.put_disc_in(at, Ok(disc.path.clone()), game);
+        };
+        let (there, stop) = (Arc::new(AtomicU32::new(0)), Arc::new(AtomicBool::new(false)));
+        let (tell, done) = mpsc::channel();
+        self.said = format!("Getting {}...", disc.name);
+        self.coming_disc =
+            Some(ComingDisc { at, there: there.clone(), shown: 0, stop: stop.clone(), done });
+        std::thread::spawn(move || tell.send(fetch(&there, &stop)));
+        MenuFlow::Stay
+    }
+
+    /// Puts the disc in that came, if one did.
+    fn disc_came(&mut self, game: &mut dyn Control) -> MenuFlow {
+        let Some(coming) = &mut self.coming_disc else { return MenuFlow::Stay };
+        let at = coming.at;
+        match coming.done.try_recv() {
+            Ok(here) => {
+                self.coming_disc = None;
+                self.put_disc_in(at, here, game)
+            }
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.coming_disc = None;
+                self.put_disc_in(at, Err("it did not come".into()), game)
+            }
+            Err(mpsc::TryRecvError::Empty) => {
+                let there = coming.there.load(Ordering::Relaxed);
+                if there != coming.shown {
+                    coming.shown = there;
+                    self.said = format!("Getting {}... {there}%", self.ctx.discs[at].name);
+                    self.changed = true;
+                }
+                MenuFlow::Stay
+            }
+        }
+    }
+
+    fn put_disc_in(
+        &mut self,
+        at: usize,
+        here: Result<PathBuf, String>,
+        game: &mut dyn Control,
+    ) -> MenuFlow {
+        self.changed = true;
+        let disc = &self.ctx.discs[at];
+        match here.and_then(|here| game.session_mut().insert_disc(&here)) {
+            Ok(()) => {
+                game.say(&format!("{} is in the drive", disc.name));
+                self.said.clear();
+                self.put_in = Some(disc.path.clone());
+                self.ctx.disc = at;
+                MenuFlow::Resume
+            }
+            Err(why) => {
+                self.said = format!("{}: {why}", disc.name);
+                MenuFlow::Stay
+            }
+        }
     }
 
     fn load_store(&self, game: &dyn Control) -> core_settings::CoreProfileStore {
@@ -746,6 +878,8 @@ impl InGame {
         self.ctrl_editor = None;
         self.current_compat = None;
         self.compat_rx = None;
+        self.coming_disc = None;
+        self.put_in = None;
         self.pending_reset.clear();
     }
 
@@ -927,6 +1061,9 @@ impl InGame {
                             .value(prof_label)
                             .detail(prof_detail),
                     ];
+                    if self.has_discs(game) {
+                        rows.push(self.disc_row());
+                    }
                     let cats = core_settings::present_categories(emu_name, &settings);
                     for cat in cats {
                         let count = core_settings::in_category(emu_name, &settings, cat).len();
@@ -971,6 +1108,9 @@ impl InGame {
                     Row::new("Controls", Does::Open(Page::Controls))
                         .detail("Game-only controller and keyboard button bindings"),
                 ];
+                if self.has_discs(game) {
+                    rows.insert(rows.len() - 1, self.disc_row());
+                }
                 let cats = core_settings::present_categories(emu_name, &settings);
                 for cat in cats {
                     let count = core_settings::in_category(emu_name, &settings, cat).len();
@@ -1079,6 +1219,14 @@ impl InGame {
                 );
                 rows
             }
+            Page::Discs => (self.ctx.discs.iter().enumerate())
+                .map(|(at, disc)| {
+                    let file = disc.path.file_name().unwrap_or_default().to_string_lossy();
+                    Row::new(&disc.name, Does::Disc(at))
+                        .value(if at == self.ctx.disc { "In the drive" } else { "" })
+                        .detail(file)
+                })
+                .collect(),
             Page::SaveStates | Page::Controls => Vec::new(),
         }
     }
@@ -1112,6 +1260,9 @@ impl InGame {
                 format!(
                     "{south_lbl}  Save      {north_lbl}  Load      {west_lbl}  Delete      {east_lbl}  Back"
                 )
+            }
+            (None, Page::Discs) => {
+                format!("{south_lbl}  Put It In      {east_lbl}  Back      Start  Resume")
             }
             (None, Page::GameSaves) => {
                 format!("{south_lbl}  Run Action      {east_lbl}  Back      Start  Resume")
@@ -1298,6 +1449,7 @@ impl InGame {
                 self.step(game, index, true, true);
                 MenuFlow::Stay
             }
+            Does::Disc(at) => self.choose_disc(at, game),
             Does::CycleProfile(by) => {
                 self.cycle_game_profile(game, by);
                 MenuFlow::Stay
@@ -1607,6 +1759,7 @@ impl InGame {
             Page::Main => ui::PLAY,
             Page::SaveStates => ui::DATABASE,
             Page::GameSaves => ui::FOLDER,
+            Page::Discs => ui::DISC,
             Page::Controls => ui::CONTROLLER,
             Page::Settings(SettingCategory::Video) => ui::MONITOR,
             Page::Settings(SettingCategory::Audio) => ui::SLIDERS,
@@ -1630,6 +1783,7 @@ impl InGame {
             Does::Resume => ui::PLAY,
             Does::ApplyRestart => ui::REFRESH,
             Does::Open(p) => Self::page_icon(p),
+            Does::Disc(_) => ui::DISC,
             Does::Screenshot => ui::IMAGE,
             Does::CreateSaveBackup
             | Does::RestoreSaveBackup(_)
@@ -3598,6 +3752,7 @@ fn forge_action(does: Does) -> Option<(&'static str, bool)> {
         Does::Resume => ("RESUME", false),
         Does::ApplyRestart => ("RESTART NOW", false),
         Does::Open(_) => ("OPEN", false),
+        Does::Disc(_) => ("PUT IN", false),
         Does::Screenshot => ("CAPTURE", false),
         Does::CreateSaveBackup => ("CREATE BACKUP", false),
         Does::RestoreSaveBackup(_) => ("RESTORE", false),
@@ -3637,8 +3792,11 @@ impl InGame {
             RailItem::Resume,
             RailItem::Page(Page::SaveStates),
             RailItem::Page(Page::GameSaves),
-            RailItem::Page(Page::Controls),
         ];
+        if self.has_discs(game) {
+            rail.push(RailItem::Page(Page::Discs));
+        }
+        rail.push(RailItem::Page(Page::Controls));
         let first = cats
             .iter()
             .copied()
@@ -3716,6 +3874,8 @@ impl InGame {
             (RailItem::Page(Page::SaveStates), false) => "SAVE STATES",
             (RailItem::Page(Page::GameSaves), true) => "SAVES",
             (RailItem::Page(Page::GameSaves), false) => "GAME SAVES (SRM)",
+            (RailItem::Page(Page::Discs), true) => "DISC",
+            (RailItem::Page(Page::Discs), false) => "CHANGE DISC",
             (RailItem::Page(Page::Controls), _) => "CONTROLS",
             (RailItem::Page(Page::Settings(_)), true) => "SETTINGS",
             (RailItem::Page(Page::Settings(_)), false) => "CORE SETTINGS",
@@ -4306,6 +4466,10 @@ impl InGame {
             Page::GameSaves => (
                 "GAME SAVES (BATTERY SRM)",
                 "Back up, restore, export or import this game's own save data".into(),
+            ),
+            Page::Discs => (
+                "CHANGE DISC // DRIVE",
+                "The lid opens, the disc is changed, and the game goes on".into(),
             ),
             Page::Controls => (
                 "IN-GAME CONTROLS",
@@ -5111,6 +5275,7 @@ impl GameMenu for InGame {
         self.chosen = 0;
         self.sidebar_focus = false;
         self.asking = None;
+        self.coming_disc = None;
         self.said.clear();
         self.changed = true;
         self.mobile_scroll = 0.0;
@@ -5153,6 +5318,10 @@ impl GameMenu for InGame {
             self.sidebar_focus = true;
             self.open_page(Page::SaveStates, game);
         }
+    }
+
+    fn turn(&mut self, game: &mut dyn Control) -> MenuFlow {
+        self.disc_came(game)
     }
 
     fn changed(&self) -> bool {
@@ -5797,8 +5966,9 @@ impl GameMenu for InGame {
     }
 
     fn next(&self) -> Option<Instant> {
+        let waits = self.compat_rx.is_some() || self.coming_disc.is_some();
         let compat =
-            self.compat_rx.as_ref().map(|_| Instant::now() + std::time::Duration::from_millis(120));
+            waits.then(|| Instant::now() + std::time::Duration::from_millis(120));
         [self.scroll_over.next_frame(), compat].into_iter().flatten().min()
     }
 

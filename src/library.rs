@@ -147,6 +147,56 @@ fn name_parts(stem: &str) -> (String, String) {
     (name.trim().to_owned(), tags.join(", "))
 }
 
+/// Which disc of its game a file is, from what is in its name's brackets ("USA, Disc 2"), and the
+/// rest of that: "2" and "USA".
+pub(crate) fn disc_of(tags: &str) -> Option<(String, String)> {
+    let (disc, rest): (Vec<&str>, Vec<&str>) = tags.split(", ").partition(|tag| {
+        let mut words = tag.split_whitespace();
+        words.next().is_some_and(|w| ["disc", "disk", "cd"].iter().any(|d| w.eq_ignore_ascii_case(d)))
+            && words.next().is_some()
+    });
+    let (_, number) = disc.first()?.split_once(char::is_whitespace)?;
+    Some((number.trim().to_ascii_uppercase(), rest.join(", ").to_lowercase()))
+}
+
+/// **The discs of the game that a file is one of**, in their order, by their names ("Disc 1"): the
+/// files of the same system whose names differ only by the disc. None, for a game with one disc.
+pub fn discs_of(games: &[Entry], path: &Path) -> Vec<(String, PathBuf)> {
+    let Some(entry) = games.iter().find(|game| game.path == path) else { return Vec::new() };
+    let game_of = |entry: &Entry| {
+        let (name, tags) = file_name_parts(&entry.path);
+        disc_of(&tags).map(|(disc, rest)| (disc, (entry.system, name.to_lowercase(), rest)))
+    };
+    let Some((_, game)) = game_of(entry) else { return Vec::new() };
+    let mut discs: Vec<(String, PathBuf)> = (games.iter())
+        .filter_map(|other| {
+            let (disc, its) = game_of(other)?;
+            // Each disc once, and this very file where there are two of it.
+            (its == game).then(|| (disc, other.path.clone()))
+        })
+        .collect();
+    let number = |disc: &str| disc.split_whitespace().next().and_then(|n| n.parse::<u32>().ok());
+    discs.sort_by(|(a, at_a), (b, at_b)| {
+        (number(a).unwrap_or(u32::MAX), a, at_a != path, at_a)
+            .cmp(&(number(b).unwrap_or(u32::MAX), b, at_b != path, at_b))
+    });
+    discs.dedup_by(|(b, _), (a, _)| a == b);
+    if discs.len() < 2 {
+        return Vec::new();
+    }
+    discs.into_iter().map(|(disc, path)| (format!("Disc {disc}"), path)).collect()
+}
+
+/// The discs that a playlist (`.m3u`) names, by their names. Nothing for another file.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn playlist_discs(path: &Path) -> Option<Vec<(String, PathBuf)>> {
+    if !path.extension()?.eq_ignore_ascii_case("m3u") {
+        return None;
+    }
+    let discs = forge_disc::playlist(path).ok()?;
+    Some((1..).map(|n| format!("Disc {n}")).zip(discs).collect())
+}
+
 /// What the thread that identifies games found out about one.
 struct Found {
     path: PathBuf,
@@ -712,5 +762,69 @@ mod tests {
         assert_eq!(game.identity.as_ref().map(|i| i.id.clone()), Some(id));
         assert_eq!(game.plays, 1);
         assert!(again.queue.is_empty(), "nothing is read again");
+    }
+
+    #[test]
+    fn the_discs_of_a_game_are_found_by_their_names() {
+        let ps1 = crate::system("ps1").or_else(|| crate::system("psx")).expect("the PlayStation");
+        let entry = |system: usize, name: &str| Entry {
+            system,
+            path: PathBuf::from("/roms").join(name),
+            size: 1,
+            modified: 1,
+            identity: None,
+            failed: None,
+            title: None,
+            plays: 0,
+            played: None,
+        };
+        let games: Vec<Entry> = [
+            "Final Game VII (USA) (disc 2).chd",
+            "Final Game VII (USA) (disc 1).chd",
+            "Final Game VII (USA) (disc 10).chd",
+            "Final Game VII (Europe) (Disc 1).chd",
+            "Solid (USA) (Disc 1) (Rev 1).zip",
+            "Solid (USA) (Disc 2) (Rev 1).zip",
+            "Solid (USA) (Disc 2).zip",
+            "Solid (USA) (Disc 2) (Rev 1).chd",
+            "Discworld (USA).chd",
+            "Alone (USA) (Disc 1).chd",
+            "Sides (Japan) (Disc A).chd",
+            "Sides (Japan) (Disc B).chd",
+        ]
+        .map(|name| entry(ps1, name))
+        .into_iter()
+        .chain([entry(0, "Final Game VII (USA) (disc 3).chd")])
+        .collect();
+        let of = |name: &str| -> Vec<String> {
+            (discs_of(&games, &PathBuf::from("/roms").join(name)).into_iter())
+                .map(|(disc, path)| {
+                    format!("{disc}: {}", path.file_name().expect("a name").to_string_lossy())
+                })
+                .collect()
+        };
+        let seven = [
+            "Disc 1: Final Game VII (USA) (disc 1).chd",
+            "Disc 2: Final Game VII (USA) (disc 2).chd",
+            "Disc 10: Final Game VII (USA) (disc 10).chd",
+        ];
+        for disc in ["1", "2", "10"] {
+            assert_eq!(of(&format!("Final Game VII (USA) (disc {disc}).chd")), seven);
+        }
+        // Another version's disc is none of this one's, and each disc is there once.
+        assert_eq!(
+            of("Solid (USA) (Disc 2) (Rev 1).zip"),
+            ["Disc 1: Solid (USA) (Disc 1) (Rev 1).zip", "Disc 2: Solid (USA) (Disc 2) (Rev 1).zip"]
+        );
+        assert_eq!(of("Sides (Japan) (Disc B).chd").len(), 2);
+        for alone in [
+            "Solid (USA) (Disc 2).zip",
+            "Final Game VII (Europe) (Disc 1).chd",
+            "Discworld (USA).chd",
+            "Alone (USA) (Disc 1).chd",
+            "not there (Disc 1).chd",
+        ] {
+            assert!(of(alone).is_empty(), "{alone}");
+        }
     }
 }

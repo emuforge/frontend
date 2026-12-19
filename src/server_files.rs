@@ -361,7 +361,11 @@ pub fn warm(game: &Path) -> Result<(), String> {
             Ok(_) => Ok(()),
             // An Xbox's image is no disc that forge knows.
             Err(_) if end == "iso" => read_start(game).map_err(says),
-            Err(e) => Err(e),
+            // The player knows it by its name.
+            Err(e) => Err(match game.parent() {
+                Some(folder) => e.replace(&format!("{}/", folder.display()), ""),
+                None => e,
+            }),
         };
     }
     read_start(game).map_err(says)?;

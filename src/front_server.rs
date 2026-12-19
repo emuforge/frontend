@@ -1,7 +1,7 @@
 //! The front end with a server's library: pairing, the connection to it, what its settings page
 //! asks of it, and getting a game that is started. Nothing here waits on the screen's thread.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, channel};
@@ -10,6 +10,7 @@ use std::time::Duration;
 use forge_app::clock::Instant;
 
 use super::Front;
+use crate::game_menu::{DiscChoice, FetchDisc};
 use crate::meta::Meta;
 use crate::places;
 use crate::remote::{Save, SavedGame};
@@ -62,7 +63,7 @@ pub(super) struct Server {
     syncing: bool,
     coming: Option<Coming>,
     /// The files of the game that is played, while they are read on the server.
-    files: Option<GameFiles>,
+    files: Vec<GameFiles>,
     /// What it keeps.
     saves: Option<GameSaves>,
 }
@@ -232,7 +233,7 @@ impl Front {
                     }
                     self.server.coming = None;
                     // What was played before has ended.
-                    self.server.files = files;
+                    self.server.files = files.into_iter().collect();
                     self.server.saves = saves;
                     if let Some(warning) = warning {
                         self.home.say(warning);
@@ -242,7 +243,8 @@ impl Front {
                             if let Some(id) = crate::remote::id_of(&game).map(str::to_owned) {
                                 self.ask_server_quietly(move |client| client.record_play(&id));
                             }
-                            self.home.play_fetched(&game, here);
+                            let discs = self.server_discs(&game);
+                            self.home.play_fetched(&game, here, discs);
                         }
                         Err(e) => self.say_anywhere(format!("The game did not come: {e}")),
                     }
@@ -270,8 +272,13 @@ impl Front {
     /// The game that was played ended.
     pub(super) fn server_game_ended(&mut self) {
         // Its files are closed on another thread: it notes there what came.
-        if let Some(files) = self.server.files.take() {
+        let files = std::mem::take(&mut self.server.files);
+        if !files.is_empty() {
             std::thread::spawn(move || drop(files));
+        }
+        // The server's library starts the game with the disc that was in the drive, too.
+        if let Some(id) = self.home.disc_put_in().and_then(crate::remote::id_of).map(str::to_owned) {
+            self.ask_server_quietly(move |client| client.record_play(&id));
         }
         if let Some(saves) = self.server.saves.take() {
             self.in_background(move || match saves.after() {
@@ -282,6 +289,49 @@ impl Front {
                 }
             });
         }
+    }
+
+    /// The discs of the game that has this file, which come when they are chosen.
+    fn server_discs(&mut self, playing: &Path) -> Vec<DiscChoice> {
+        if let Some(discs) = crate::library::playlist_discs(playing) {
+            // They are beside it, and are read as it is.
+            return (discs.into_iter())
+                .map(|(name, path)| {
+                    let at = path.clone();
+                    let fetch: FetchDisc =
+                        Arc::new(move |_, _| crate::server_files::warm(&at).map(|()| at.clone()));
+                    DiscChoice { name, path, fetch: Some(fetch) }
+                })
+                .collect();
+        }
+        let discs = self.home.discs_of(playing);
+        let (Some(server), false) = (self.server(), discs.is_empty()) else { return Vec::new() };
+        let mut choices = Vec::new();
+        for (name, path) in discs {
+            let id = crate::remote::id_of(&path).unwrap_or_default();
+            let Some(game) = self.server_games.iter().find(|g| g.id == id).cloned() else {
+                continue;
+            };
+            let client = ServerClient::new(&server.url, &server.key);
+            let (data, server_id, at) = (self.data.clone(), server.id.clone(), path.clone());
+            let fetch: FetchDisc = if streams(&game.file) {
+                if path != playing {
+                    let cache = server_sync::cached_rom(&data, &server_id, &game);
+                    let cache = cache.parent().map(Path::to_owned).unwrap_or_default();
+                    self.server.files.push(GameFiles::open(client, game.id, &path, cache));
+                }
+                Arc::new(move |_, _| crate::server_files::warm(&at).map(|()| at.clone()))
+            } else {
+                Arc::new(move |there, stop| {
+                    server_sync::ensure_cached_rom(&client, &data, &server_id, &game, &mut |n| {
+                        there.store((n * 100 / game.size.max(1)) as u32, Ordering::Relaxed);
+                        !stop.load(Ordering::Relaxed)
+                    })
+                })
+            };
+            choices.push(DiscChoice { name, path, fetch: Some(fetch) });
+        }
+        choices
     }
 
     fn ask_saves(&mut self, ask: SaveAsk) {
@@ -368,6 +418,8 @@ impl Front {
             let client = ServerClient::new(&server.url, &server.key);
             let link = ServerLink::open(server.id.clone(), client, self.data.clone(), remote);
             self.server.link = Some(link);
+            // What another person or server has says nothing of this one's.
+            self.home.set_remote_entries(Vec::new());
             meta.set_sgdb_options(self.settings.sgdb_options());
             self.home.set_meta(meta);
             self.say_anywhere(format!("{}: {} games", server.name, found.games.len()));

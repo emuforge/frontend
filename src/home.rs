@@ -533,6 +533,9 @@ pub struct Home {
     /// Pending browser launch request populated when Play is pressed on WebAssembly.
     #[cfg(target_family = "wasm")]
     pub pending_launch: Option<(usize, String, String, String)>,
+    /// The discs of the server's game that is started next ([`Home::play_fetched`]).
+    #[cfg(not(target_family = "wasm"))]
+    discs_here: Vec<crate::game_menu::DiscChoice>,
     /// Whether each game gets a socket that programs control it through (`--control`).
     pub control: bool,
     play: Option<Play>,
@@ -646,10 +649,30 @@ pub struct Home {
 
 impl Home {
     /// Replaces the displayed library entries with remote server entries and refreshes cached views.
-    pub fn set_remote_entries(&mut self, games: Vec<Entry>) {
+    pub fn set_remote_entries(&mut self, mut games: Vec<Entry>) {
+        // What was played since the server was asked is known here only.
+        let played: std::collections::HashMap<&Path, (Option<i64>, u32)> =
+            (self.library.games.iter()).map(|g| (g.path.as_path(), (g.played, g.plays))).collect();
+        for game in &mut games {
+            if let Some(&(played, plays)) = played.get(game.path.as_path())
+                && played > game.played
+            {
+                (game.played, game.plays) = (played, plays.max(game.plays));
+            }
+        }
         self.library.set_entries(games);
         self.regroup();
         self.changed = true;
+    }
+
+    /// Notes that the server's game with this id was played now.
+    #[cfg(target_family = "wasm")]
+    pub fn played_remote(&mut self, id: &str) {
+        let is_it = |g: &&Entry| crate::remote::id_of(&g.path) == Some(id);
+        if let Some(path) = self.library.games.iter().find(is_it).map(|g| g.path.clone()) {
+            self.library.played(&path);
+            self.regroup();
+        }
     }
 
     /// Takes a pending WebAssembly game launch request `(system_idx, emulator_id, path, title)`.
@@ -723,6 +746,8 @@ impl Home {
             in_game: InGame::new(),
             #[cfg(target_family = "wasm")]
             pending_launch: None,
+            #[cfg(not(target_family = "wasm"))]
+            discs_here: Vec::new(),
             control: false,
             play: None,
             data,
@@ -1057,16 +1082,34 @@ impl Home {
 
     /// Starts the server's game that is at `path` in the library, whose file is `here` now.
     #[cfg(not(target_family = "wasm"))]
-    pub(crate) fn play_fetched(&mut self, path: &Path, here: PathBuf) {
+    pub(crate) fn play_fetched(
+        &mut self,
+        path: &Path,
+        here: PathBuf,
+        discs: Vec<crate::game_menu::DiscChoice>,
+    ) {
         let Some(at) = self.library.games.iter().position(|game| game.path == path) else { return };
         let Some(group) = self.groups.iter().position(|g| g.versions.contains(&at)) else { return };
         // The player may have gone on to another game in the meantime: this one is played.
         let Some(shown) = self.visible().iter().position(|&g| g == group) else { return };
         self.select(shown);
         self.game_here = Some(here);
+        self.discs_here = discs;
         let version = self.groups[group].versions.iter().position(|&v| v == at);
         self.play_version(version);
         self.game_here = None;
+        self.discs_here.clear();
+    }
+
+    /// The library's file of the disc that was put in while the last game was played, if one was.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn disc_put_in(&self) -> Option<&Path> {
+        self.in_game.disc_put_in().map(PathBuf::as_path)
+    }
+
+    /// The discs of the game that has this file, by their names.
+    pub fn discs_of(&self, path: &Path) -> Vec<(String, PathBuf)> {
+        crate::library::discs_of(&self.library.games, path)
     }
 
     /// All top-bar tabs in display order (`Favorites` first when non-empty, then `All`, then systems).
@@ -2973,6 +3016,11 @@ impl Home {
 
     fn back_from(&mut self, failed: Option<String>) {
         self.playing = None;
+        // The game goes on with the disc that was in the drive, where its states are.
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(disc) = self.in_game.disc_put_in() {
+            self.library.played(disc);
+        }
         self.library.pause(false);
         if let Some(meta) = &self.meta {
             meta.pause(false);
@@ -3204,6 +3252,14 @@ impl Home {
             sys_folder,
         );
         let (art_hero, art_logo, art_cover, _) = self.artwork_of(&entry_snapshot);
+        let mut discs = std::mem::take(&mut self.discs_here);
+        if crate::remote::id_of(&entry_snapshot.path).is_none() {
+            let local = |(name, path)| crate::game_menu::DiscChoice { name, path, fetch: None };
+            let named = crate::library::playlist_discs(&entry_snapshot.path);
+            let found = named.unwrap_or_else(|| self.discs_of(&entry_snapshot.path));
+            discs = found.into_iter().map(local).collect();
+        }
+        let disc = discs.iter().position(|d| d.path == entry_snapshot.path).unwrap_or(0);
         self.in_game.set_context(crate::game_menu::MenuContext {
             system_idx: Some(play.system),
             frontend_data: self.frontend_data.clone(),
@@ -3216,6 +3272,8 @@ impl Home {
             hero: art_hero,
             logo: art_logo,
             cover: art_cover,
+            discs,
+            disc,
         });
         self.game = Some(
             Game::new(core, args)
@@ -8390,6 +8448,34 @@ mod tests {
             m_game_bottom <= m_key_y,
             "mobile DECK results ({m_game_bottom}) must not overlap OSK ({m_key_y})"
         );
+    }
+
+    #[test]
+    fn a_servers_list_does_not_forget_what_was_played_since_it_was_asked() {
+        let disc = |n: u32, played: Option<i64>| {
+            crate::remote::RemoteGame {
+                id: format!("f{n}"),
+                system: "nes".into(),
+                file: format!("Some Game (USA) (Disc {n}).nes"),
+                plays: u32::from(played.is_some()),
+                played,
+                ..Default::default()
+            }
+            .entry()
+            .expect("an entry")
+        };
+        let mut screen = Home::new(Library::from_entries(Vec::new()), Vec::new(), false, None);
+        let first = |screen: &Home| screen.entry(screen.groups[0].chosen()).path.clone();
+        screen.set_remote_entries(vec![disc(1, Some(100)), disc(2, None)]);
+        assert_eq!(first(&screen), disc(1, None).path);
+        let two = disc(2, None).path;
+        screen.library.played(&two);
+        // It was asked before that.
+        screen.set_remote_entries(vec![disc(1, Some(100)), disc(2, None)]);
+        assert_eq!(first(&screen), two);
+        // Another device played the first one later.
+        screen.set_remote_entries(vec![disc(1, Some(i64::MAX)), disc(2, Some(200))]);
+        assert_eq!(first(&screen), disc(1, None).path);
     }
 
     #[test]

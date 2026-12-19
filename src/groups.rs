@@ -7,7 +7,7 @@
 //! The version that is played unless the player chooses is the one they played last, or else
 //! the first of these: one for the whole world, the USA, Europe, Japan, any other, or the
 //! regions in the order that the player chose (`crate::settings`); and among those, a sold game
-//! before a prototype, a demo or a hack.
+//! before a prototype, a demo or a hack, and a first disc before the others.
 
 use std::collections::HashMap;
 
@@ -86,7 +86,7 @@ pub const USUAL_REGIONS: [&str; 4] = ["world", "usa", "europe", "japan"];
 
 /// How much a version is wanted first: less is more. Its region is the best of those that it
 /// has, by their place in `regions`; a region that is not there comes after them.
-fn rank(entry: &Entry, regions: &[impl AsRef<str>]) -> (u8, usize, usize) {
+fn rank(entry: &Entry, regions: &[impl AsRef<str>]) -> (u8, usize, usize, u32) {
     let tags = entry.tags().to_lowercase();
     let region = tags
         .split([',', '(', ')'])
@@ -102,7 +102,10 @@ fn rank(entry: &Entry, regions: &[impl AsRef<str>]) -> (u8, usize, usize) {
     let odd =
         ["beta", "proto", "demo", "sample", "pirate", "hack", "program", "aftermarket", "bootleg"];
     let kind = u8::from(odd.iter().any(|word| tags.contains(word)));
-    (kind, region, tags.len())
+    let disc = crate::library::disc_of(&tags)
+        .and_then(|(disc, _)| disc.split_whitespace().next()?.parse().ok())
+        .unwrap_or(0);
+    (kind, region, tags.len(), disc)
 }
 
 /// **The games of a library**, in its order, each with its versions. Two versions are one game
@@ -274,6 +277,19 @@ mod tests {
         assert_eq!(group(&games)[0].chosen(), 0);
         assert_eq!(group_by(&games, &["japan", "usa"])[0].chosen(), 1);
         assert_eq!(group_by(&games, &["europe"])[0].chosen(), 2, "one of its regions");
+    }
+
+    #[test]
+    fn a_game_starts_with_its_first_disc_and_goes_on_with_the_last_one_played() {
+        // A server's files have paths that say nothing of their order.
+        let mut games = [
+            entry(0, "a/Game (USA) (Disc 3).nes", None),
+            entry(0, "b/Game (USA) (Disc 1).nes", None),
+            entry(0, "c/Game (USA) (Disc 2).nes", None),
+        ];
+        assert_eq!(group(&games)[0].versions, vec![1, 2, 0]);
+        games[2].played = Some(100);
+        assert_eq!(group(&games)[0].chosen(), 2);
     }
 
     #[test]

@@ -64,6 +64,9 @@ wordmark, cached game artwork, and quick access to:
 
 - **Resume**, **Reset**, and **Quit to Library**
 - **Save States:** 10 visual slots with live thumbnails and automatic battery-save backups
+- **Change Disc:** puts another disc of the game in while it runs. The discs are the files whose
+  names differ only by `(Disc 1)`, or those in a playlist (`.m3u`). The game starts with the disc
+  that was in the drive the next time, and each disc has its own save states
 - **Controls:** per-game or per-core button and analog remapping
 - **Core Settings:** live-applied emulator options and extras (shaders, overscan, speed, filters)
 - **Report Compatibility:** opens a pre-filled compatibility or bug report link for the running
