@@ -69,6 +69,7 @@ pub struct Front {
     pub hotkeys_text: String,
     /// Set when the user modifies a hotkey inside Settings -> Controllers -> Hotkeys.
     pub hotkeys_dirty: bool,
+    was_on_server: bool,
     /// Pending background sync with the selected native `emuserver` profile.
     #[cfg(not(target_family = "wasm"))]
     server_sync_rx: Option<
@@ -140,6 +141,7 @@ impl Front {
             pending_actions: Vec::new(),
             hotkeys_text: forge_app::hotkeys::Hotkeys::default().text(),
             hotkeys_dirty: false,
+            was_on_server: false,
             #[cfg(not(target_family = "wasm"))]
             server_sync_rx: None,
             #[cfg(not(target_family = "wasm"))]
@@ -990,6 +992,7 @@ impl View for Front {
         let settings = &mut self.settings;
         let effect = match hit {
             Hit::Category(cat) => {
+                let entering_server = cat == Category::Server && setup.category != Category::Server;
                 if setup.category != cat {
                     self.view.anim.trigger(self.home.gpu_accelerated);
                 }
@@ -998,7 +1001,13 @@ impl View for Front {
                     setup.sidebar_focus = false;
                     setup.controller_editor.mode = ControlUiMode::Gui;
                 }
-                Effect::None
+                if entering_server {
+                    self.was_on_server = true;
+                    Effect::ServerRefreshCache
+                } else {
+                    self.was_on_server = cat == Category::Server;
+                    Effect::None
+                }
             }
             Hit::Row(row, part) => setup.point(row, part, settings),
             Hit::Back => setup.back_button(settings),
@@ -1461,6 +1470,11 @@ impl View for Front {
         if self.setup.is_some() && self.view.tick(now, self.home.gpu_accelerated) {
             self.changed = true;
         }
+        let on_server = self.setup.as_ref().is_some_and(|s| s.category == Category::Server);
+        if on_server && !self.was_on_server {
+            self.apply(Effect::ServerRefreshCache);
+        }
+        self.was_on_server = on_server;
         let flow = self.home.woken();
         let updater_ver = self.updater.version();
         let snap = if updater_ver != self.last_updater_version {
