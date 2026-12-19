@@ -2,43 +2,54 @@
 
 Versioned release notes for the emuforge frontend.
 
-## Next
+## 0.2.0
 
-- **Arcade:** cabemu's games have their system, with descriptions and artwork from Arcade Italia.
+Arcade games, your own server, and touch controls that fit the game.
+
+### New
+
+- **Arcade:** cabemu's games are a system of their own, with descriptions and artwork from Arcade Italia.
+  On the keyboard they have MAME's keys: coins on `5` to `8`, starts on `1` to `4`.
+- **Your own server:** the app pairs with emuserver and plays its library. Discs are read as they are
+  needed, and saves and savestates are the same on every device.
+  - Pairing is by a key, or on Android by a QR code, with the camera or from a picture.
+  - A server with its own certificate is asked about, with the certificate's SHA-256, as a browser does.
+    What you accept is kept, and you are asked again when the server has another one.
+  - **Download to Local Library** gets a server's game, with all of its files, into your own folder.
+  - A server that does not answer when the app starts is asked again, with a way to another library.
+- **Touch controls that fit the game:**
+  - Arcade games have their own number of buttons, a joystick under your thumb, and a low layout for
+    vertical games. Racing games have pedals, gears and their own buttons by name, light guns shoot where
+    you tap, and games with two joysticks have two.
+  - PlayStation games have the Digital Pad or the DualShock. The game decides, and **Controller** on the
+    Touch page chooses by hand.
+  - On Android, a finger on the picture is the stylus or the mouse, as for a Nintendo DS.
+- **Volume** is a slider on the first page of the menu over a game, in every theme, for that game. Core
+  Settings has the same slider for a whole console and for a profile.
+- **Change Disc** in the menu over a game with several discs, also from an `.m3u` playlist.
 - **Folders of other front ends** are found as they are: ES-DE, Batocera, RomM and iiSU, No-Intro and
   Redump names, `roms/{system}` and `{system}/roms`, and a disc in its own folder.
-- **Change Disc** in the menu over a game with several discs, also from an `.m3u` playlist.
-- **emuserver:** pair the app with a server to play its library. Discs are read as they are needed,
-  and saves and savestates are the same on every device.
-- **A server with its own certificate** is asked about, with the certificate's SHA-256, as a browser
-  does. What you accept is kept, and you are asked again when the server has another one.
-- **Android:** pair with a server by scanning its QR code.
-- **A server that does not answer** when the app starts is asked again, with a way to another library.
-- **Download to Local Library** in a game's actions gets a server's game, with all of its discs and
-  files, into your own folder of games. It asks before it overwrites one.
 - **The triggers skip by letter** (`L2`/`R2`, `Page Up`/`Page Down`), and show the letter.
-- What you change in the menu over a game is there the next time that it starts, and each setting is
-  on its own page.
-- What is coming from a server has its progress on the screen, and a **Cancel** button.
-- **Android:** the code scanner reads a QR code from a picture too.
-- **Touch controls for PlayStation games:** the Digital Pad and the DualShock, each with its own
-  layout. The game decides which is shown, and **Controller** on the Touch page chooses by hand.
-- **Touch controls for arcade games:** each game's own number of buttons, a joystick under your thumb,
-  and a low layout for vertical games. Racing games have pedals, gears and their own buttons by name,
-  light guns shoot where you tap, and games with two joysticks have two.
-- **Android:** a finger on the picture is the stylus or the mouse, as for a Nintendo DS.
-- **Edit 1:1 Over Game** no longer closes the app.
-- **Volume** is a slider on the first page of the menu over a game, in every theme, for that game. Core
-  Settings has the same slider for a whole console and for a profile. There is an Audio page only when
-  a core has more sound settings.
+
+### Better
+
 - **Controls** lists every control with its gamepad button and its key, also for controllers with sticks.
-- **The keyboard in arcade games** is as in MAME: coins on `5` to `8`, starts on `1` to `4`.
-- **A game whose settings are the same as its profile's again** has that profile, and is no longer
-  shown as Custom.
-- The ring around what is selected is whole, also beside other options and at the top of a list.
-- The edge of a hero banner no longer shines through its shade.
-- **Neo Geo** games have their facts and pictures: cartridge sets from Arcade Italia, discs from IGDB
-  and from Arcade Italia, and both can be searched by hand.
+- What you change in the menu over a game is there the next time that it starts, and each setting is on
+  its own page. A game whose settings are the same as its profile's again is no longer shown as Custom.
+- **Neo Geo** games have their facts and pictures: cartridge sets from Arcade Italia, discs from IGDB and
+  from Arcade Italia, and both can be searched by hand.
+- Questions are as big as what they say, the ring around what is selected is whole, and the edge of a
+  hero banner no longer shines through its shade.
+
+### Fixed
+
+- **Edit 1:1 Over Game** no longer closes the app.
+
+### Documentation
+
+- [Getting started and using](using.md) | [Themes and layouts](themes.md) |
+  [Controls and touch overlay](controls.md) | [Supported systems and cores](systems.md) |
+  [Integrating emuforge cores](integrating.md) | [Releasing](releasing.md)
 
 ## 0.1.2
 
