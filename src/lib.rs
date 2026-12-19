@@ -20,26 +20,19 @@
 pub mod anim;
 pub mod browse;
 pub mod cards;
-#[cfg(not(target_family = "wasm"))]
 pub mod controllers;
-#[cfg(not(target_family = "wasm"))]
 pub mod controllers_view;
-#[cfg(not(target_family = "wasm"))]
 pub mod core_settings;
-#[cfg(not(target_family = "wasm"))]
 pub mod core_settings_view;
 pub mod cores;
 pub mod draw;
-#[cfg(not(target_family = "wasm"))]
 pub mod front;
-#[cfg(not(target_family = "wasm"))]
 pub mod game_menu;
 pub mod games;
 pub mod groups;
 pub mod home;
 pub mod icons;
 pub mod identify;
-#[cfg(not(target_family = "wasm"))]
 pub mod inspect;
 pub mod library;
 #[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
@@ -48,16 +41,11 @@ pub mod meta;
 pub mod meta_ui;
 pub mod mobile;
 pub mod places;
-#[cfg(not(target_family = "wasm"))]
 pub mod report;
-#[cfg(not(target_family = "wasm"))]
 pub mod saves;
-#[cfg(not(target_family = "wasm"))]
 pub mod saves_view;
 pub mod settings;
-#[cfg(not(target_family = "wasm"))]
 pub mod setup;
-#[cfg(not(target_family = "wasm"))]
 pub mod setup_view;
 pub mod shells;
 pub mod style;
@@ -139,7 +127,6 @@ pub fn system(folder: &str) -> Option<usize> {
 }
 
 /// The version of the front end, and of each installed dynamic core.
-#[cfg(not(target_family = "wasm"))]
 pub fn versions() -> Vec<String> {
     let commit = option_env!("EMUFORGE_BUILD_COMMIT").filter(|c| !c.is_empty());
     let mut all = vec![format!(
@@ -147,6 +134,7 @@ pub fn versions() -> Vec<String> {
         env!("CARGO_PKG_VERSION"),
         commit.map(|c| format!(" ({c})")).unwrap_or_default()
     )];
+    #[cfg(not(target_family = "wasm"))]
     for system in SYSTEMS.iter() {
         for player in &system.cores {
             match player {
@@ -167,6 +155,10 @@ pub fn versions() -> Vec<String> {
                 }
             }
         }
+    }
+    #[cfg(target_family = "wasm")]
+    for id in cores::wasm_available_ids() {
+        all.push(format!("{id} (wasm)"));
     }
     all
 }

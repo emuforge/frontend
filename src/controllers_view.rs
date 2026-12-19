@@ -10,7 +10,7 @@
 //! - RetroArch-parity Hotkeys & Combos editor (`hotkeys.txt`).
 
 use std::collections::HashMap;
-use std::time::Instant;
+use forge_app::clock::Instant;
 
 use forge_app::hotkeys::HotkeyAction;
 use forge_app::shell::PadSnapshot;
@@ -697,7 +697,7 @@ fn draw_gui_mode(
 
     let pad_area =
         Rect::new(stage.x + 14.0 * u, stage.y + 28.0 * u, stage.w - 28.0 * u, stage.h - 36.0 * u);
-    let dz = editor.core_controls.as_ref().map_or(port.deadzone, |cc| cc.deadzone());
+    let dz = editor.deadzone_or(port.deadzone);
     draw_interactive_controller(canvas, theme, u, pad_area, spec, live_pad, dz, editor, art, hits);
 
     // Bottom Strip: Live Analog Stick / Trigger Gauges OR Compact Clickable Binding Summary
@@ -791,7 +791,7 @@ fn draw_gamepad_mode(
             .max(110.0 * u);
     let diagram_box = Rect::new(mid_col.x, diagram_y, mid_col.w, diagram_h);
     canvas.rounded(diagram_box, 12.0 * u, c.panel);
-    let dz = editor.core_controls.as_ref().map_or(port.deadzone, |cc| cc.deadzone());
+    let dz = editor.deadzone_or(port.deadzone);
     draw_interactive_controller(
         canvas,
         theme,
@@ -961,9 +961,9 @@ fn draw_analog_gauges_strip(
 ) {
     let c = &theme.colours;
     canvas.rounded(area, 12.0 * u, c.panel);
-    let dz = editor.core_controls.as_ref().map_or(port.deadzone, |cc| cc.deadzone());
-    let rng = editor.core_controls.as_ref().map_or(100, |cc| cc.range());
-    let trig_th = editor.core_controls.as_ref().map_or(50, |cc| cc.trigger_threshold());
+    let dz = editor.deadzone_or(port.deadzone);
+    let rng = editor.range_or(100);
+    let trig_th = editor.trigger_threshold_or(50);
 
     let mut x = area.x + 10.0 * u;
     let stick_card_w = 152.0 * u;

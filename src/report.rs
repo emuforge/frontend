@@ -131,6 +131,13 @@ pub struct PendingReport {
 /// Returns `CompatStage::Untested` when offline or not yet in the database.
 #[must_use]
 pub fn fetch_current_status(emulator: &str, game_id: &str) -> CompatStage {
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = (emulator, game_id);
+        return CompatStage::Untested;
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
     if emulator.is_empty() || game_id.is_empty() {
         return CompatStage::Untested;
     }
@@ -149,6 +156,7 @@ pub fn fetch_current_status(emulator: &str, game_id: &str) -> CompatStage {
         return CompatStage::Untested;
     };
     val["entry"]["stage"].as_str().map(CompatStage::from_api).unwrap_or(CompatStage::Untested)
+    }
 }
 
 /// Path where saved/queued reports are stored (`<data_dir>/pending_reports.json`).
@@ -370,6 +378,9 @@ pub fn open_browser(url: &str) -> Result<(), String> {
     #[cfg(target_os = "ios")]
     let status: std::io::Result<std::process::Child> =
         Err(std::io::Error::other("open the URL from Safari on iOS"));
+    #[cfg(target_family = "wasm")]
+    let status: std::io::Result<std::process::Child> =
+        Err(std::io::Error::other("opening links is handled by the browser"));
     status.map(|_| ()).map_err(|e| format!("could not open browser: {e}"))
 }
 

@@ -3,7 +3,8 @@
 //! [`Settings`] (and `credentials.toml` for IGDB auth).
 
 use std::path::PathBuf;
-use std::time::Instant;
+
+use forge_app::clock::Instant;
 
 use forge_app::shell::{
     Button, DisplayMetrics, DragPhase, Ended, Flow, Game, GameMenu, InputSource, PadSnapshot,
@@ -62,6 +63,7 @@ impl Front {
         home.set_layout(settings.view);
         home.set_theme_spec(settings.theme.clone());
         home.set_provider(settings.provider);
+        #[cfg(not(target_family = "wasm"))]
         if let Some(meta) = &home.meta {
             meta.set_sgdb_options(settings.sgdb_options());
         }
@@ -464,6 +466,7 @@ impl Front {
                 return;
             }
             Effect::SgdbOptions => {
+                #[cfg(not(target_family = "wasm"))]
                 if let Some(meta) = &self.home.meta {
                     meta.set_sgdb_options(self.settings.sgdb_options());
                 }

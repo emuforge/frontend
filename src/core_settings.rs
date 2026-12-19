@@ -910,10 +910,13 @@ pub fn available_cores() -> Vec<(String, String, usize, &'static Emulator)> {
         if seen.contains(&entry.emulator_id) {
             continue;
         }
+        #[cfg(not(target_family = "wasm"))]
+        {
         let Some(found) = crate::cores::loaded(entry.emulator_id) else { continue };
         let Ok(core) = found.core() else { continue };
         seen.push(entry.emulator_id);
         out.push((entry.emulator_id.to_owned(), entry.name.to_owned(), sys_idx, core.emulator));
+        }
     }
     out
 }

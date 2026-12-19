@@ -444,6 +444,74 @@ pub fn wasm_available(emulator_id: &str) -> bool {
     wasm_cores().read().unwrap_or_else(PoisonError::into_inner).contains(emulator_id)
 }
 
+/// Lists all emulator IDs that currently have a `.wasm` core available from `emuserver`.
+#[cfg(target_family = "wasm")]
+#[must_use]
+pub fn wasm_available_ids() -> Vec<String> {
+    let mut ids: Vec<String> =
+        wasm_cores().read().unwrap_or_else(PoisonError::into_inner).iter().cloned().collect();
+    ids.sort();
+    ids
+}
+
+/// Stub `CoreUpdater` on WebAssembly (core availability comes from `emuserver`).
+#[cfg(target_family = "wasm")]
+pub struct CoreUpdater;
+
+#[cfg(target_family = "wasm")]
+impl CoreUpdater {
+    /// Creates a no-op updater for the browser frontend.
+    #[must_use]
+    pub fn new(_data_dir: PathBuf) -> Self {
+        Self
+    }
+
+    /// Monotonic update version counter (always zero on WebAssembly).
+    #[must_use]
+    pub fn version(&self) -> u64 {
+        0
+    }
+
+    /// Registers a wake callback (no-op on WebAssembly).
+    pub fn set_waker(&self, _waker: Waker) {}
+
+    /// Returns a snapshot reflecting the `.wasm` cores served by `emuserver`.
+    #[must_use]
+    pub fn snapshot(&self) -> UpdateSnapshot {
+        let mut cores = HashMap::new();
+        for id in wasm_available_ids() {
+            cores.insert(
+                id.clone(),
+                CoreState {
+                    installed: Some(InstalledMeta {
+                        emulator: id.clone(),
+                        channel: Channel::Stable,
+                        tag: "wasm".into(),
+                        date: String::new(),
+                        sha256: None,
+                        library: format!("{id}.wasm"),
+                    }),
+                    latest_stable: Some("wasm".into()),
+                    up_to_date: true,
+                    ..CoreState::default()
+                },
+            );
+        }
+        UpdateSnapshot { phase: UpdatePhase::Idle, cores }
+    }
+
+    /// No-op on WebAssembly.
+    pub fn sync_async(
+        &self,
+        _targets: Vec<String>,
+        _channels: HashMap<String, Channel>,
+    ) {
+    }
+
+    /// No-op on WebAssembly.
+    pub fn switch_channel_async(&self, _emulator_id: String, _channel: Channel) {}
+}
+
 fn core_status_map() -> &'static RwLock<HashMap<String, String>> {
     CORE_STATUS.get_or_init(|| RwLock::new(HashMap::new()))
 }

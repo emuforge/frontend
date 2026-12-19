@@ -881,6 +881,13 @@ fn draw_profile_editor(
 
     // Settings category tab (Video, Audio, System, Enhancements, Input)
     let cat = tab.setting_category()?;
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = (emulator, cat);
+        return None;
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
     let found = crate::cores::loaded(emulator)?;
     let Ok(core) = found.core() else { return None };
     let core_dir = core_settings::core_data_dir(&setup.facts.data, setup.facts.android, emulator);
@@ -1023,6 +1030,7 @@ fn draw_profile_editor(
     }
     canvas.unclip();
     None
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

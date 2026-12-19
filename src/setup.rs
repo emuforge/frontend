@@ -1249,6 +1249,7 @@ impl Setup {
         let resolved = self.core_settings.store.resolve_for_target(&target);
         let core_dir = core_settings::core_data_dir(&self.facts.data, self.facts.android, emulator);
         let ctrl_text = core_settings::resolve_launch_controls(&resolved, Some(&core_dir));
+        #[cfg(not(target_family = "wasm"))]
         if let Some(found) = crate::cores::loaded(emulator)
             && let Ok(core) = found.core()
         {
@@ -1321,6 +1322,13 @@ impl Setup {
         else {
             return;
         };
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = (&emulator, &target, &setting_name, up);
+            return;
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
         let Some(found) = crate::cores::loaded(&emulator) else { return };
         let Ok(core) = found.core() else { return };
         let core_dir =
@@ -1338,6 +1346,7 @@ impl Setup {
         if let Some(data) = self.core_settings.store.target_data_mut(&target) {
             data.settings.insert(setting_name.to_owned(), persisted);
             let _ = self.core_settings.store.save(&self.facts.data, &emulator);
+        }
         }
     }
 
@@ -2031,6 +2040,7 @@ impl Setup {
             }
             CoreSettingsHit::EditorTab(tab) => self.set_profile_editor_tab(tab),
             CoreSettingsHit::StepSetting(idx, up) => {
+                #[cfg(not(target_family = "wasm"))]
                 if let CoreSettingsPage::Edit { emulator, tab, .. } =
                     self.core_settings.page.clone()
                     && let Some(cat) = tab.setting_category()
@@ -2053,8 +2063,11 @@ impl Setup {
                         self.step_profile_setting(name, up);
                     }
                 }
+                #[cfg(target_family = "wasm")]
+                let _ = (idx, up);
             }
             CoreSettingsHit::ResetSetting(idx) => {
+                #[cfg(not(target_family = "wasm"))]
                 if let CoreSettingsPage::Edit { emulator, tab, .. } =
                     self.core_settings.page.clone()
                     && let Some(cat) = tab.setting_category()
@@ -2655,7 +2668,7 @@ impl Setup {
 
     /// Ticks deliberate analog stick / trigger capture against the live gamepad snapshots.
     /// Returns `true` when the UI needs to repaint (binding committed or hold bar animating).
-    pub fn tick_pad_capture(&mut self, now: std::time::Instant) -> bool {
+    pub fn tick_pad_capture(&mut self, now: forge_app::clock::Instant) -> bool {
         if !self.capturing_input() {
             return false;
         }
@@ -3517,6 +3530,13 @@ impl Setup {
                     return Effect::None;
                 }
                 let Some(cat) = tab.setting_category() else { return Effect::None };
+                #[cfg(target_family = "wasm")]
+                {
+                    let _ = (&emulator, cat, button);
+                    return Effect::None;
+                }
+                #[cfg(not(target_family = "wasm"))]
+                {
                 let Some(found) = crate::cores::loaded(&emulator) else { return Effect::None };
                 let Ok(core) = found.core() else { return Effect::None };
                 let core_dir =
@@ -3556,6 +3576,7 @@ impl Setup {
                     _ => {}
                 }
                 Effect::None
+                }
             }
         }
     }
@@ -3582,12 +3603,15 @@ impl Setup {
                     return Effect::CheckCoreUpdates;
                 }
                 let sys_idx = order[self.cores_selected - 1];
+                #[cfg(not(target_family = "wasm"))]
                 if !self.facts.android
                     && let Some(id) = SYSTEMS[sys_idx].emulator_id()
                     && crate::cores::loaded(id).is_some()
                 {
                     return Effect::SwitchCoreChannel(id.to_owned());
                 }
+                #[cfg(target_family = "wasm")]
+                let _ = sys_idx;
                 Effect::None
             }
             _ => Effect::None,

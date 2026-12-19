@@ -497,8 +497,16 @@ pub fn delete_state_slot(
     game_id: &str,
     slot: usize,
 ) -> Result<(), String> {
-    let slots = forge_app::slots::Slots::new(core_dir, emulator, game_id);
-    slots.delete(slot).map_err(|e| format!("cannot delete slot {slot}: {e}"))
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = (core_dir, emulator, game_id, slot);
+        return Err("slot deletion is handled by emuserver in the browser".into());
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let slots = forge_app::slots::Slots::new(core_dir, emulator, game_id);
+        slots.delete(slot).map_err(|e| format!("cannot delete slot {slot}: {e}"))
+    }
 }
 
 /// Deletes every occupied savestate slot for `(core_dir, game_id)`.
@@ -510,15 +518,23 @@ pub fn clear_all_game_states(
     emulator: &'static str,
     game_id: &str,
 ) -> Result<usize, String> {
-    let slots = forge_app::slots::Slots::new(core_dir, emulator, game_id);
-    let mut removed = 0usize;
-    for slot in 0..forge_menu::SLOTS {
-        if slots.is_used(slot) {
-            slots.delete(slot).map_err(|e| format!("cannot delete slot {slot}: {e}"))?;
-            removed += 1;
-        }
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = (core_dir, emulator, game_id);
+        return Ok(0);
     }
-    Ok(removed)
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let slots = forge_app::slots::Slots::new(core_dir, emulator, game_id);
+        let mut removed = 0usize;
+        for slot in 0..forge_menu::SLOTS {
+            if slots.is_used(slot) {
+                slots.delete(slot).map_err(|e| format!("cannot delete slot {slot}: {e}"))?;
+                removed += 1;
+            }
+        }
+        Ok(removed)
+    }
 }
 
 /// Exports a savestate `.state` file into `<core_dir>/save_exports/<safe_title>_slot<N>.state`.

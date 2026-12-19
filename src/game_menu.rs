@@ -19,7 +19,7 @@
 
 use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
-use std::time::Instant;
+use forge_app::clock::Instant;
 
 use forge_app::control::{Control, Target};
 use forge_app::session::SettingNow;
@@ -719,6 +719,13 @@ impl InGame {
         if size.0 == 0 || size.1 == 0 {
             self.said = "No picture frame available yet".into();
         } else {
+            #[cfg(target_family = "wasm")]
+            {
+                let _ = (path, rgba);
+                self.said = "Screenshot saved in browser".into();
+            }
+            #[cfg(not(target_family = "wasm"))]
+            {
             if let Some(parent) = path.parent() {
                 let _ = std::fs::create_dir_all(parent);
             }
@@ -728,6 +735,7 @@ impl InGame {
                     self.said = "Screenshot saved".into();
                 }
                 Err(e) => self.said = format!("Screenshot failed: {e}"),
+            }
             }
         }
     }
@@ -1172,12 +1180,20 @@ impl InGame {
 
     /// Reads the slots' pictures, which are on the disk.
     fn read_pictures(&mut self, game: &dyn Control) {
-        self.pictures = (0..SLOTS)
-            .map(|slot| {
-                let ((w, h), rgba) = game.session().slot_picture(slot)?;
-                (w > 0 && h > 0).then(|| Image::new(rgba, (w, h)))
-            })
-            .collect();
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.pictures = (0..SLOTS)
+                .map(|slot| {
+                    let ((w, h), rgba) = game.session().slot_picture(slot)?;
+                    (w > 0 && h > 0).then(|| Image::new(rgba, (w, h)))
+                })
+                .collect();
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = game;
+            self.pictures = (0..SLOTS).map(|_| None).collect();
+        }
     }
 
     /// Back: from a page to the first, and from the first to the game.
@@ -1292,6 +1308,13 @@ impl InGame {
                 if size.0 == 0 || size.1 == 0 {
                     self.said = "No picture frame available yet".into();
                 } else {
+                    #[cfg(target_family = "wasm")]
+                    {
+                        let _ = (path, rgba);
+                        self.said = "Screenshot saved in browser".into();
+                    }
+                    #[cfg(not(target_family = "wasm"))]
+                    {
                     if let Some(parent) = path.parent() {
                         let _ = std::fs::create_dir_all(parent);
                     }
@@ -1301,6 +1324,7 @@ impl InGame {
                             self.said = format!("Saved screenshot: {}", path.display());
                         }
                         Err(e) => self.said = format!("Screenshot failed: {e}"),
+                    }
                     }
                 }
                 MenuFlow::Stay

@@ -648,7 +648,7 @@ impl SetupView {
     }
 
     /// Advances inertial coasting, overscroll spring-back, and GPU panel fade animations.
-    pub fn tick(&mut self, now: std::time::Instant, gpu: bool) -> bool {
+    pub fn tick(&mut self, now: forge_app::clock::Instant, gpu: bool) -> bool {
         self.scroll_over.tick_pos(&mut self.scrolled, self.max_scroll, now)
             | self.cat_over.tick_pos(&mut self.cat_scroll, self.cat_max_scroll, now)
             | self.touch_sys_over.tick_pos(
@@ -676,7 +676,7 @@ impl SetupView {
 
     /// Monotonic deadline for the next animation frame (strictly `None` when idle or on CPU).
     #[must_use]
-    pub fn next_frame(&self, gpu: bool) -> Option<std::time::Instant> {
+    pub fn next_frame(&self, gpu: bool) -> Option<forge_app::clock::Instant> {
         if !gpu {
             return None;
         }
@@ -5133,7 +5133,7 @@ impl SetupView {
         if banner.y + banner.h > area.y && banner.y < area.y + area.h {
             canvas.rounded(banner, 12.0 * u, c.panel);
             canvas.outline(banner, 12.0 * u, 1.0 * u, c.high);
-            let loaded_count = crate::cores::all_loaded().len();
+            let loaded_count = crate::cores::loaded_count();
             let status = if setup.facts.android {
                 if loaded_count > 0 {
                     format!("{loaded_count} bundled cores loaded in APK")
@@ -5162,8 +5162,11 @@ impl SetupView {
             if vis_bot > vis_top {
                 canvas.rounded(r, 12.0 * u, c.panel);
                 let emu_id = sys.emulator_id().unwrap_or("");
-                let installed = crate::cores::loaded(emu_id);
-                let dot_col = if installed.is_some() { ok_col } else { c.high };
+                #[cfg(not(target_family = "wasm"))]
+                let is_installed = crate::cores::loaded(emu_id).is_some();
+                #[cfg(target_family = "wasm")]
+                let is_installed = crate::cores::wasm_available(emu_id);
+                let dot_col = if is_installed { ok_col } else { c.high };
                 canvas.circle((r.x + 18.0 * u, r.y + r.h * 0.5), 5.0 * u, dot_col);
                 let title = text.fit(sys.name, 14.5 * u, Face::Bold, r.w - 130.0 * u);
                 text.draw(
@@ -5174,9 +5177,16 @@ impl SetupView {
                     Face::Bold,
                     c.text,
                 );
-                let sub = match &installed {
+                #[cfg(not(target_family = "wasm"))]
+                let sub = match crate::cores::loaded(emu_id) {
                     Some(found) => format!("{}  v{}", found.name, found.version),
                     None => format!("{emu_id} (not bundled)"),
+                };
+                #[cfg(target_family = "wasm")]
+                let sub = if is_installed {
+                    format!("{emu_id}  (wasm ready)")
+                } else {
+                    format!("{emu_id} (stream only)")
                 };
                 let sfit = text.fit(&sub, 12.0 * u, Face::Regular, r.w - 130.0 * u);
                 text.draw(
@@ -5187,7 +5197,7 @@ impl SetupView {
                     Face::Regular,
                     c.dim,
                 );
-                if installed.is_some() && !setup.facts.android {
+                if is_installed && !setup.facts.android {
                     let ch = settings.channel_for(emu_id);
                     let bw = 84.0 * u;
                     let bh = 38.0 * u;
@@ -6217,7 +6227,10 @@ impl SetupView {
             text.draw(canvas, (row.x + 28.0 * u, by), &name_fit, 14.0 * u, Face::Bold, c.text);
 
             let emu_id = sys.emulator_id();
+            #[cfg(not(target_family = "wasm"))]
             let loaded = emu_id.and_then(crate::cores::loaded);
+            #[cfg(target_family = "wasm")]
+            let loaded: Option<()> = emu_id.filter(|id| crate::cores::wasm_available(id)).map(|_| ());
             let core_state = emu_id.and_then(|id| setup.facts.core_snapshot.cores.get(id));
             let mut rx = row.x + row.w - 10.0 * u;
 
@@ -6253,11 +6266,20 @@ impl SetupView {
             }
 
             let (badge_icon, badge_txt, badge_col) = if let Some(found) = loaded {
-                let tag = core_state
-                    .and_then(|s| s.installed.as_ref())
-                    .map(|m| m.tag.clone())
-                    .unwrap_or_else(|| found.version.clone());
-                (Some(ui::CHECK_CIRCLE), format!("{} {tag}", found.name), ok_col)
+                #[cfg(not(target_family = "wasm"))]
+                let (tag, name) = (
+                    core_state
+                        .and_then(|s| s.installed.as_ref())
+                        .map(|m| m.tag.clone())
+                        .unwrap_or_else(|| found.version.clone()),
+                    found.name.clone(),
+                );
+                #[cfg(target_family = "wasm")]
+                let (tag, name) = {
+                    let _ = found;
+                    ("wasm".to_owned(), emu_id.unwrap_or("core").to_owned())
+                };
+                (Some(ui::CHECK_CIRCLE), format!("{name} {tag}"), ok_col)
             } else if core_state.is_some_and(|s| s.updating) {
                 (Some(ui::CLOUD_DOWN), "Downloading...".into(), c.accent)
             } else if let Some(err) = core_state.and_then(|s| s.error.as_deref()) {
@@ -6326,7 +6348,7 @@ impl SetupView {
             format!(
                 "Version {}  -  {} emulator cores loaded",
                 env!("CARGO_PKG_VERSION"),
-                crate::cores::all_loaded().len()
+                crate::cores::loaded_count()
             ),
             "Need help or found a bug? Report it on GitHub or contribute fixes using emuforge/harness.".into(),
             "All game files stay on your machine and are never modified or uploaded.".into(),

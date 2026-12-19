@@ -10,7 +10,6 @@
 
 #[cfg(not(target_family = "wasm"))]
 pub mod arcade;
-#[cfg(not(target_family = "wasm"))]
 pub mod creds;
 #[cfg(not(target_family = "wasm"))]
 pub mod hasheous;
