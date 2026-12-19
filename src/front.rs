@@ -69,6 +69,17 @@ pub struct Front {
     pub hotkeys_text: String,
     /// Set when the user modifies a hotkey inside Settings -> Controllers -> Hotkeys.
     pub hotkeys_dirty: bool,
+    /// Pending background sync with the selected native `emuserver` profile.
+    #[cfg(not(target_family = "wasm"))]
+    server_sync_rx: Option<
+        std::sync::mpsc::Receiver<Result<crate::server_sync::ServerSyncSnapshot, String>>,
+    >,
+    /// Games cached from the active native `emuserver` session.
+    #[cfg(not(target_family = "wasm"))]
+    pub server_games: Vec<crate::server_client::RemoteGame>,
+    /// Cores advertised by the active native `emuserver` session.
+    #[cfg(not(target_family = "wasm"))]
+    pub server_cores: Vec<crate::server_client::RemoteCore>,
 }
 
 impl Front {
@@ -129,7 +140,42 @@ impl Front {
             pending_actions: Vec::new(),
             hotkeys_text: forge_app::hotkeys::Hotkeys::default().text(),
             hotkeys_dirty: false,
+            #[cfg(not(target_family = "wasm"))]
+            server_sync_rx: None,
+            #[cfg(not(target_family = "wasm"))]
+            server_games: Vec::new(),
+            #[cfg(not(target_family = "wasm"))]
+            server_cores: Vec::new(),
         }
+    }
+
+    /// Returns a native [`crate::server_client::ServerClient`] for the active saved server, if any.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn active_server_client(&self) -> Option<crate::server_client::ServerClient> {
+        let id = self.settings.active_server.as_deref()?;
+        let srv = self.settings.servers.iter().find(|s| s.id == id)?;
+        Some(crate::server_client::ServerClient::new(&srv.url, &srv.key))
+    }
+
+    /// Triggers an asynchronous sync with the currently selected native `emuserver`.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn sync_active_server(&mut self) {
+        let Some(id) = self.settings.active_server.clone() else {
+            self.server_sync_rx = None;
+            self.server_games.clear();
+            self.server_cores.clear();
+            return;
+        };
+        let Some(srv) = self.settings.servers.iter().find(|s| s.id == id).cloned() else {
+            return;
+        };
+        self.server_sync_rx = Some(crate::server_sync::spawn_sync(
+            self.data.clone(),
+            srv.id,
+            srv.name,
+            srv.url,
+            srv.key,
+        ));
     }
 
     /// Loads persisted `hotkeys.txt` text from `emuserver` into `Front` and any open Settings view.
@@ -694,10 +740,27 @@ impl Front {
                 return;
             }
             Effect::ServerRefreshCache => {
+                #[cfg(not(target_family = "wasm"))]
+                {
+                    let stats = crate::server_sync::disk_cache_stats(
+                        &self.data,
+                        self.settings.active_server.as_deref(),
+                    );
+                    crate::server_sync::apply_cache_stats(&mut self.server_info, stats);
+                    if let Some(setup) = &mut self.setup {
+                        setup.facts.server_info = self.server_info.clone();
+                    }
+                    self.changed = true;
+                }
                 self.pending_actions.push(r#"{"action":"server_refresh_cache"}"#.into());
                 return;
             }
             Effect::ServerClearCache => {
+                #[cfg(not(target_family = "wasm"))]
+                let _ = crate::server_sync::clear_disk_cache(
+                    &self.data,
+                    self.settings.active_server.as_deref(),
+                );
                 self.server_info.cache_entries = 0;
                 self.server_info.cache_bytes = 0;
                 self.server_info.cache_cores_bytes = 0;
@@ -721,7 +784,21 @@ impl Front {
             Effect::ServerSelectSource(id) => {
                 self.settings.active_server = id.clone();
                 #[cfg(not(target_family = "wasm"))]
-                let _ = self.settings.write(&self.data);
+                {
+                    let _ = self.settings.write(&self.data);
+                    if id.is_some() {
+                        self.sync_active_server();
+                    } else {
+                        self.server_sync_rx = None;
+                        self.server_games.clear();
+                        self.server_cores.clear();
+                        self.server_info = crate::setup::ServerInfo::default();
+                        self.server_mode = false;
+                        if let Some(setup) = &mut self.setup {
+                            setup.facts.server_info = self.server_info.clone();
+                        }
+                    }
+                }
                 #[cfg(target_family = "wasm")]
                 {
                     self.settings_dirty = true;
@@ -732,7 +809,7 @@ impl Front {
                 if let Some(setup) = &mut self.setup {
                     setup.said = Some(match id {
                         None => "Switched to Local Library mode.".into(),
-                        Some(sid) => format!("Switched active server to {sid}."),
+                        Some(sid) => format!("Connecting to server {sid}..."),
                     });
                 }
                 return;
@@ -1409,6 +1486,39 @@ impl View for Front {
                 let folders = places::folders(&self.settings, &self.data);
                 self.home.rescan(&folders);
             }
+        }
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(rx) = &self.server_sync_rx
+            && let Ok(res) = rx.try_recv()
+        {
+            self.server_sync_rx = None;
+            match res {
+                Ok(snap) => {
+                    self.server_games = snap.games;
+                    self.server_cores = snap.cores;
+                    self.server_info = snap.info;
+                    self.server_mode = true;
+                    if let Some(hk) = snap.hotkeys_text {
+                        self.set_hotkeys_text(&hk);
+                    }
+                    if let Some(setup) = &mut self.setup {
+                        setup.facts.server_mode = true;
+                        setup.facts.server_info = self.server_info.clone();
+                        setup.said = Some(format!(
+                            "Synced {} ({} games, {} cores).",
+                            snap.server_name,
+                            self.server_games.len(),
+                            self.server_cores.len()
+                        ));
+                    }
+                }
+                Err(err) => {
+                    if let Some(setup) = &mut self.setup {
+                        setup.said = Some(format!("Server sync failed: {err}"));
+                    }
+                }
+            }
+            self.changed = true;
         }
         if let Some(res) = self.home.meta.as_mut().and_then(Meta::take_igdb_test) {
             self.handle_igdb_test(res);
