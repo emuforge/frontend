@@ -886,6 +886,8 @@ impl InGame {
     /// Updates the active game context (called right before launching a game).
     pub fn set_context(&mut self, ctx: MenuContext) {
         self.ctx = ctx;
+        // Its profiles may have been changed in the settings since.
+        self.cached_store.take();
         self.ctrl_editor = None;
         self.current_compat = None;
         self.compat_rx = None;

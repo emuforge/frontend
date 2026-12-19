@@ -16,6 +16,9 @@ Versioned release notes for the emuforge frontend.
 - **A server that does not answer** when the app starts is asked again, with a way to another library.
 - **Download to Local Library** in a game's actions gets a server's game, with all of its discs and
   files, into your own folder of games. It asks before it overwrites one.
+- **The triggers skip by letter** (`L2`/`R2`, `Page Up`/`Page Down`), and show the letter.
+- What you change in the menu over a game is there the next time that it starts, and each setting is
+  on its own page.
 - What is coming from a server has its progress on the screen, and a **Cancel** button.
 - **Android:** the code scanner reads a QR code from a picture too.
 - **Neo Geo** games have their facts and pictures: cartridge sets from Arcade Italia, discs from IGDB
