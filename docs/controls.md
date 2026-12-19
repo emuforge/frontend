@@ -40,5 +40,9 @@ On Android, iOS, and desktop Mobile Mode, emuforge renders an interactive touch 
 - An arcade game has the buttons that its panel had, from none to six, and a joystick that comes to
   wherever your left thumb goes down. A vertical game has its controls in the strip below its picture.
   The Touch page changes the number of buttons, or puts a D-pad in place of the joystick.
+- A racing game has an analog stick, pedals (slide down on one for less), its gears, and its own buttons
+  by their names. A light-gun game has a stick that points at the screen, and **a tap on the picture is
+  a shot there**, as a click of the mouse is. A game with two joysticks has two.
+- A finger on the picture is the mouse or the stylus for every game that has one.
 - Fullscreen 1:1 touch layout editing inside the pause menu lets you drag, resize, and reposition
   controls directly over the paused game and persists changes per system and orientation.
