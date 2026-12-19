@@ -31,6 +31,8 @@ Versioned release notes for the emuforge frontend.
 - **Volume** is a slider on the first page of the menu over a game, in every theme, for that game. Core
   Settings has the same slider for a whole console and for a profile. There is an Audio page only when
   a core has more sound settings.
+- **Controls** lists every control with its gamepad button and its key, also for controllers with sticks.
+- **The keyboard in arcade games** is as in MAME: coins on `5` to `8`, starts on `1` to `4`.
 - **A game whose settings are the same as its profile's again** has that profile, and is no longer
   shown as Custom.
 - The ring around what is selected is whole, also beside other options and at the top of a list.
