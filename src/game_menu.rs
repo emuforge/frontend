@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, mpsc};
 use forge_app::clock::Instant;
 
-use forge_app::control::{Control, Target};
+use forge_app::control::{Control, Itself, Target};
 use forge_app::session::SettingNow;
 use forge_app::shell::{
     Button, DisplayMetrics, DragPhase, GameMenu, InputSource, MenuFlow, PadSnapshot, Point,
@@ -284,6 +284,8 @@ pub struct MenuContext {
     pub game_name: Option<String>,
     /// Canonical release tag (`world-564e51f6`, etc.), if available.
     pub release: Option<String>,
+    /// How far the game is known to get, where that cannot be asked while it runs.
+    pub stage: Option<CompatStage>,
     /// Timestamp when the running game session started.
     pub started_at: Option<Instant>,
     /// Cached game Hero artwork from the frontend library, if available.
@@ -468,7 +470,8 @@ impl Default for InGame {
 
 /// When a state was saved, in few words.
 fn ago(saved: std::time::SystemTime) -> String {
-    let secs = saved.elapsed().map_or(0, |d| d.as_secs());
+    let saved = saved.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let secs = forge_app::clock::unix_secs().saturating_sub(saved);
     match secs {
         0..60 => "Just now".into(),
         60..3600 => format!("{} min ago", secs / 60),
@@ -485,7 +488,7 @@ fn setting_row(setting: &SettingNow, overridden: bool) -> Row {
     } else {
         setting.values.show(setting.value)
     };
-    let desc = core_settings::description(setting.name);
+    let desc = core_settings::description(setting.id);
     row.detail = match (desc.is_empty(), setting.at_reset, overridden) {
         (false, true, true) => format!("{desc} (per-game, applies after reset)"),
         (false, true, false) => format!("{desc} (applies after reset)"),
@@ -661,7 +664,10 @@ impl InGame {
         let disc = &self.ctx.discs[at];
         match here.and_then(|here| game.session_mut().insert_disc(&here)) {
             Ok(()) => {
-                game.say(&format!("{} is in the drive", disc.name));
+                // A page says so when its worker put it in.
+                if !cfg!(target_family = "wasm") {
+                    game.say(&format!("{} is in the drive", disc.name));
+                }
                 self.said.clear();
                 self.put_in = Some(disc.path.clone());
                 self.ctx.disc = at;
@@ -782,7 +788,8 @@ impl InGame {
         for s in &live_settings {
             let target_val = resolved
                 .settings
-                .get(s.name)
+                .get(s.id)
+                .or_else(|| resolved.settings.get(s.name))
                 .and_then(|raw| core_settings::parse_setting_now_value(s.values, raw))
                 .unwrap_or(s.default);
             if target_val != s.value {
@@ -846,6 +853,10 @@ impl InGame {
     }
 
     fn take_screenshot(&mut self, game: &mut dyn Control) {
+        if game.does_itself(Itself::Screenshot) {
+            self.said = "Screenshot saved".into();
+            return;
+        }
         let path = game.screenshot_file();
         let (size, rgba) = game.picture();
         if size.0 == 0 || size.1 == 0 {
@@ -854,7 +865,7 @@ impl InGame {
             #[cfg(target_family = "wasm")]
             {
                 let _ = (path, rgba);
-                self.said = "Screenshot saved in browser".into();
+                
             }
             #[cfg(not(target_family = "wasm"))]
             {
@@ -956,6 +967,10 @@ impl InGame {
 
     fn start_compat_lookup(&mut self, game: &dyn Control) {
         if self.current_compat.is_some() || self.compat_rx.is_some() {
+            return;
+        }
+        if cfg!(target_family = "wasm") {
+            self.current_compat = Some(self.ctx.stage.unwrap_or_default());
             return;
         }
         let emu = game.session().emulator().name.to_owned();
@@ -1163,22 +1178,32 @@ impl InGame {
                 rows.extend(
                     core_settings::in_category(emu_name, &settings, cat)
                         .into_iter()
-                        .map(|s| setting_row(s, store.is_game_setting_overridden(&key, s.name))),
+                        .map(|s| setting_row(s, store.is_game_setting_overridden(&key, s.id))),
                 );
                 rows
             }
             Page::GameSaves => {
                 let live_size = game.save_data().map(|b| b.len());
+                let (keep, how) = if cfg!(target_family = "wasm") {
+                    ("Save Now", "Bring this game's save to the server now, for every device")
+                } else {
+                    ("Create Backup", "Keep a copy of this game's current save data")
+                };
+                let export = if cfg!(target_family = "wasm") {
+                    "Download the save as a standalone .srm file"
+                } else {
+                    "Write a standalone .srm save file to the exports folder"
+                };
                 let mut rows = vec![
-                    Row::new("Create Backup", Does::CreateSaveBackup)
+                    Row::new(keep, Does::CreateSaveBackup)
                         .value(
                             live_size
                                 .map(|n| format!("{} KB", n.div_ceil(1024)))
                                 .unwrap_or_else(|| "No save".into()),
                         )
-                        .detail("Keep a copy of this game's current save data"),
+                        .detail(how),
                     Row::new("Export Save (.srm)", Does::ExportSave)
-                        .detail("Write a standalone .srm save file to the exports folder"),
+                        .detail(export),
                 ];
                 for (idx, b) in self.backups.iter().enumerate() {
                     rows.push(
@@ -1331,20 +1356,41 @@ impl InGame {
 
     /// Reads the slots' pictures, which are on the disk.
     fn read_pictures(&mut self, game: &dyn Control) {
-        #[cfg(not(target_family = "wasm"))]
-        {
-            self.pictures = (0..SLOTS)
-                .map(|slot| {
-                    let ((w, h), rgba) = game.session().slot_picture(slot)?;
-                    (w > 0 && h > 0).then(|| Image::new(rgba, (w, h)))
-                })
-                .collect();
-        }
-        #[cfg(target_family = "wasm")]
-        {
-            let _ = game;
-            self.pictures = (0..SLOTS).map(|_| None).collect();
-        }
+        self.pictures = (0..SLOTS)
+            .map(|slot| {
+                let ((w, h), rgba) = game.session().slot_picture(slot)?;
+                (w > 0 && h > 0).then(|| Image::new(rgba, (w, h)))
+            })
+            .collect();
+    }
+
+    /// The host has other states in the slots now.
+    pub fn slots_changed(&mut self, game: &dyn Control) {
+        self.read_pictures(game);
+        self.changed = true;
+    }
+
+    /// The host says this in the menu.
+    pub fn told(&mut self, what: impl Into<String>) {
+        self.said = what.into();
+        self.changed = true;
+    }
+
+    /// The host could not put the disc in that was chosen.
+    pub fn disc_is_still(&mut self, disc: usize) {
+        self.ctx.disc = disc;
+        self.put_in = None;
+        self.changed = true;
+    }
+
+    /// The place of the disc in the drive, among the game's.
+    pub fn disc(&self) -> usize {
+        self.ctx.disc
+    }
+
+    /// What the player chose for this game: its own settings, or its profile's.
+    pub fn profile_of(&self, game: &dyn Control) -> core_settings::ProfileData {
+        self.load_store(game).resolve_for_game(&self.game_id_key(game))
     }
 
     /// Back: from a page to the first, and from the first to the game.
@@ -1366,7 +1412,7 @@ impl InGame {
         let Some(setting) = settings.iter().find(|s| s.index == index) else { return };
         let value = setting.values.step(setting.value, up, wrap);
         if value != setting.value || matches!(setting.values, Values::Toggle) {
-            let name = setting.name.to_owned();
+            let (id, name) = (setting.id, setting.name.to_owned());
             let at_reset = setting.at_reset;
             let persisted = core_settings::format_setting_now_value(setting.values, value);
             game.set(index, value);
@@ -1374,7 +1420,7 @@ impl InGame {
             let key = self.game_id_key(game);
             let title = self.clean_game_title(game);
             let mut store = self.load_store(game);
-            store.set_game_setting_override(&key, &title, &name, &persisted);
+            store.set_game_setting_override(&key, &title, id, &persisted);
             let _ = self.save_store(emu, &store);
             if at_reset && !self.pending_reset.contains(&name) {
                 self.pending_reset.push(name);
@@ -1454,6 +1500,10 @@ impl InGame {
                 self.cycle_game_profile(game, by);
                 MenuFlow::Stay
             }
+            Does::Screenshot if game.does_itself(Itself::Screenshot) => {
+                self.said = "Screenshot saved".into();
+                MenuFlow::Stay
+            }
             Does::Screenshot => {
                 let path = game.screenshot_file();
                 let (size, rgba) = game.picture();
@@ -1463,7 +1513,7 @@ impl InGame {
                     #[cfg(target_family = "wasm")]
                     {
                         let _ = (path, rgba);
-                        self.said = "Screenshot saved in browser".into();
+                        
                     }
                     #[cfg(not(target_family = "wasm"))]
                     {
@@ -1479,6 +1529,14 @@ impl InGame {
                     }
                     }
                 }
+                MenuFlow::Stay
+            }
+            Does::CreateSaveBackup if game.does_itself(Itself::KeepSave) => {
+                self.said = "The save is on the server".into();
+                MenuFlow::Stay
+            }
+            Does::ExportSave if game.does_itself(Itself::ExportSave) => {
+                self.said = "The save is in your downloads".into();
                 MenuFlow::Stay
             }
             Does::CreateSaveBackup => {
@@ -1556,6 +1614,9 @@ impl InGame {
             }
             Does::OpenHelp => {
                 let url = "https://github.com/emuforge/harness";
+                if game.does_itself(Itself::Open(url.into())) {
+                    return MenuFlow::Stay;
+                }
                 match report::open_browser(url) {
                     Ok(()) => self.said = "Opened emuforge/harness on GitHub".into(),
                     Err(e) => self.said = format!("Visit {url} ({e})"),
@@ -1599,7 +1660,11 @@ impl InGame {
                 let rep = self.build_report(game, kind, stage);
                 if yes {
                     let url = report::github_issue_url(&rep);
-                    match report::open_browser(&url) {
+                    let opened = match game.does_itself(Itself::Open(url.clone())) {
+                        true => Ok(()),
+                        false => report::open_browser(&url),
+                    };
+                    match opened {
                         Ok(()) => {
                             self.said = match kind {
                                 ReportKind::Compatibility => {
@@ -7132,6 +7197,93 @@ fn draw_question(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A game that runs elsewhere, which does as it is told.
+    struct Far(forge_app::session::Session);
+
+    impl Control for Far {
+        fn session(&self) -> &forge_app::session::Session {
+            &self.0
+        }
+        fn session_mut(&mut self) -> &mut forge_app::session::Session {
+            &mut self.0
+        }
+        fn has_app_settings(&self) -> bool {
+            true
+        }
+        fn paused(&self) -> bool {
+            true
+        }
+        fn frame(&self) -> u64 {
+            0
+        }
+        fn slot(&self) -> usize {
+            0
+        }
+        fn pause(&mut self, _: bool) {}
+        fn set(&mut self, setting: usize, value: i32) {
+            self.0.set(setting, value);
+        }
+        fn save_state(&mut self, _: &Target) -> Result<(), String> {
+            Ok(())
+        }
+        fn load_state(&mut self, _: &Target) -> Result<bool, String> {
+            Ok(false)
+        }
+        fn reset(&mut self, _: bool) -> Result<forge_app::session::ResetHow, String> {
+            Ok(forge_app::session::ResetHow::Power)
+        }
+        fn picture(&self) -> ((u32, u32), Vec<u8>) {
+            ((0, 0), Vec::new())
+        }
+        fn quit(&mut self) {}
+    }
+
+    #[test]
+    fn what_is_chosen_in_the_menu_is_there_the_next_time_the_game_starts() {
+        let home = tempfile::tempdir().expect("a folder");
+        let hello = serde_json::json!({
+            "emulator": {"name": "menuemu", "version": "1", "files": ["bin"]},
+            "buttons": [],
+            "settings": [{"id": "ntsc_filter", "name": "Video filter", "owner": "core",
+                "kind": "choice", "choices": ["Off", "Colors"], "default": "Off"}],
+        });
+        let game = forge_app::mirror::Game { id: "0123456789".into(), ..Default::default() };
+        let session = forge_app::mirror::open(&hello, &game, &[]).expect("a session");
+        let emulator = session.emulator();
+        let mut game = Far(session);
+        let mut menu = InGame::new();
+        menu.set_context(MenuContext {
+            frontend_data: home.path().into(),
+            game_name: Some("A Game".into()),
+            ..MenuContext::default()
+        });
+        menu.open(&mut game);
+        let video = Page::Settings(SettingCategory::Video);
+        let rows = menu.rows(video, &game);
+        let labels: Vec<&str> = rows.iter().map(|row| row.label.as_str()).collect();
+        assert!(labels.contains(&"Aspect") && labels.contains(&"Video filter"), "{labels:?}");
+        let filter = rows.iter().find(|r| r.label == "Video filter").expect("the filter");
+        let Does::Setting(index) = filter.does else { panic!("it is a setting") };
+        menu.step(&mut game, index, true, true);
+
+        let launch = |menu: &InGame| {
+            let profile = menu.profile_of(&game);
+            core_settings::resolve_launch_settings(emulator, None, &profile)
+        };
+        assert_eq!(launch(&menu), [(index, 1)]);
+        // One that an older menu kept by its label is found too.
+        let mut store = core_settings::CoreProfileStore::default();
+        store.set_game_setting_override("a-game", "A Game", "Video filter", "Colors");
+        store.save(home.path(), "menuemu").expect("kept");
+        let mut menu = InGame::new();
+        menu.set_context(MenuContext {
+            frontend_data: home.path().into(),
+            game_name: Some("A Game".into()),
+            ..MenuContext::default()
+        });
+        assert_eq!(launch(&menu), [(index, 1)]);
+    }
 
     #[test]
     fn a_page_that_is_drawn_points_at_its_rows_and_a_question_at_its_answers() {

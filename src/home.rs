@@ -7,27 +7,18 @@
 #[cfg(not(target_family = "wasm"))]
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-#[cfg(not(target_family = "wasm"))]
-use std::time::{Duration, Instant};
-#[cfg(target_family = "wasm")]
 use std::time::Duration;
 
-#[cfg(target_family = "wasm")]
 use forge_app::clock::Instant;
-
-#[cfg(not(target_family = "wasm"))]
 use forge_app::shell::{
     Button, DisplayMetrics, Ended, Flow, Game, GameMenu, Point, View, WindowCommand,
 };
-#[cfg(target_family = "wasm")]
-use forge_app::shell::{Button, DisplayMetrics, Ended, Flow, Game, Point, View, WindowCommand};
 use forge_app::standalone::Waker;
 
 use crate::SYSTEMS;
 use crate::cards;
 use crate::save_picker::{self, SaveAsk, SaveFlow, SaveHit, SavePicker};
 use crate::draw::{Canvas, Face, Image, Rect, Rgba, Text};
-#[cfg(not(target_family = "wasm"))]
 use crate::game_menu::InGame;
 use crate::groups::{self, Group};
 use crate::icons::ui;
@@ -575,7 +566,6 @@ pub struct Home {
     /// A game that is being played: nothing else is done in the meantime.
     pub playing: Option<String>,
     game: Option<Game>,
-    #[cfg(not(target_family = "wasm"))]
     in_game: InGame,
     /// Pending browser launch request populated when Play is pressed on WebAssembly.
     #[cfg(target_family = "wasm")]
@@ -816,7 +806,6 @@ impl Home {
             said: None,
             playing: None,
             game: None,
-            #[cfg(not(target_family = "wasm"))]
             in_game: InGame::new(),
             #[cfg(target_family = "wasm")]
             pending_launch: None,
@@ -954,7 +943,6 @@ impl Home {
         let next = self.theme_spec.resolve(self.display.dark_mode, active_folder);
         if self.theme != next {
             self.theme = next;
-            #[cfg(not(target_family = "wasm"))]
             self.in_game.set_theme(next);
             self.changed = true;
         }
@@ -1194,6 +1182,12 @@ impl Home {
     }
 
     /// The discs of the game that has this file, by their names.
+    /// The menu over a game, for a host that runs the game itself.
+    pub fn in_game(&mut self) -> &mut InGame {
+        &mut self.in_game
+    }
+
+    /// See [`crate::library::discs_of`].
     pub fn discs_of(&self, path: &Path) -> Vec<(String, PathBuf)> {
         crate::library::discs_of(&self.library.games, path)
     }
@@ -3270,7 +3264,7 @@ impl Home {
         let player = crate::games::player_for(play.system, &play.path);
         #[cfg(target_family = "wasm")]
         {
-            let _ = (known_title, fallback_tags, fallback_id, entry_snapshot);
+            let _ = fallback_id;
             if !player.is_installed() {
                 self.versions = None;
                 self.say(format!(
@@ -3285,6 +3279,35 @@ impl Home {
             self.search.keys = None;
             self.library.played(&play.path);
             self.playing = Some(play.name.clone());
+            let (title_id, game_name, release) = match known_title {
+                Some(t) => (t.id.to_owned(), t.name.to_owned(), Some(t.release.to_owned())),
+                None => {
+                    let slug = crate::report::slugify_title(&play.name);
+                    (slug, play.name.clone(), (!fallback_tags.is_empty()).then_some(fallback_tags))
+                }
+            };
+            let (hero, logo, cover, _) = self.artwork_of(&entry_snapshot);
+            let stage = self.facts_only_of(&entry_snapshot).and_then(|f| f.stage.as_ref().map(|s| s.0));
+            let discs: Vec<_> = (self.discs_of(&entry_snapshot.path).into_iter())
+                .map(|(name, path)| crate::game_menu::DiscChoice { name, path, fetch: None })
+                .collect();
+            let disc = discs.iter().position(|d| d.path == entry_snapshot.path).unwrap_or(0);
+            self.in_game.set_context(crate::game_menu::MenuContext {
+                system_idx: Some(play.system),
+                frontend_data: self.frontend_data.clone(),
+                android: false,
+                mobile_mode: self.mobile_mode,
+                title_id: Some(title_id),
+                game_name: Some(game_name),
+                release,
+                stage: stage.map(crate::report::CompatStage::of),
+                started_at: Some(Instant::now()),
+                hero,
+                logo,
+                cover,
+                discs,
+                disc,
+            });
             self.pending_launch = Some((
                 play.system,
                 player.name(),
@@ -3411,6 +3434,7 @@ impl Home {
             title_id,
             game_name,
             release,
+            stage: None,
             started_at: Some(std::time::Instant::now()),
             hero: art_hero,
             logo: art_logo,
@@ -7942,7 +7966,6 @@ impl View for Home {
         if self.display != metrics {
             self.display = metrics;
             self.touch = metrics.touch;
-            #[cfg(not(target_family = "wasm"))]
             self.in_game.display_metrics(metrics);
             self.refresh_theme();
             self.changed = true;
@@ -8184,7 +8207,6 @@ impl View for Home {
         });
     }
 
-    #[cfg(not(target_family = "wasm"))]
     fn game_menu(&mut self) -> Option<&mut dyn GameMenu> {
         Some(&mut self.in_game)
     }

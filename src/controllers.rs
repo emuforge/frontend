@@ -25,10 +25,7 @@ use forge_app::clock::Instant;
 
 use forge_app::hotkeys::{Combo, HotkeyAction, Hotkeys, PadInput};
 use forge_app::shell::{Button, PAD_GUIDE, PAD_L3, PAD_R3, PadSnapshot};
-#[cfg(not(target_family = "wasm"))]
 use forge_app::standalone::{Axis, Controls};
-#[cfg(target_family = "wasm")]
-use forge_app::standalone::Axis;
 use serde::Deserialize;
 
 use crate::SYSTEMS;
@@ -1129,7 +1126,6 @@ pub struct ControllerEditor {
     /// Analog stick & trigger hold-to-register + return-to-center capture engine.
     pub analog: AnalogCapture,
     /// Loaded `Controls` for the currently selected console, if applicable.
-    #[cfg(not(target_family = "wasm"))]
     pub core_controls: Option<Controls>,
     /// Path to `<core_data_dir>/controls.txt` for standalone file saving (unused in managed
     /// profile mode).
@@ -1174,7 +1170,6 @@ impl ControllerEditor {
             tuning_focus: None,
             capture: None,
             analog: AnalogCapture::default(),
-            #[cfg(not(target_family = "wasm"))]
             core_controls: None,
             core_controls_path: None,
             managed_controls: false,
@@ -1225,7 +1220,6 @@ impl ControllerEditor {
     /// Reloads `core_controls` from `controls_text` overlaid onto console defaults without
     /// touching disk.
     pub fn apply_controls_text(&mut self, controls_text: Option<&str>) {
-        #[cfg(not(target_family = "wasm"))]
         {
         let ControlScope::System(sys) = self.scope;
         let spec = spec_for_system(SYSTEMS[sys].folder);
@@ -1244,60 +1238,38 @@ impl ControllerEditor {
             .unwrap_or(defaults);
         self.core_controls = Some(loaded);
         }
-        #[cfg(target_family = "wasm")]
-        let _ = controls_text;
         self.controls_dirty = false;
     }
 
     /// Serializes the active console controls into `controls.txt` format.
     #[must_use]
     pub fn controls_text(&self) -> Option<String> {
-        #[cfg(not(target_family = "wasm"))]
         {
             self.core_controls.as_ref().map(Controls::write)
-        }
-        #[cfg(target_family = "wasm")]
-        {
-            None
         }
     }
 
     /// Active deadzone override, or `default`.
     #[must_use]
     pub fn deadzone_or(&self, default: u8) -> u8 {
-        #[cfg(not(target_family = "wasm"))]
         {
             self.core_controls.as_ref().map_or(default, |cc| cc.deadzone())
-        }
-        #[cfg(target_family = "wasm")]
-        {
-            default
         }
     }
 
     /// Active analog range override, or `default`.
     #[must_use]
     pub fn range_or(&self, default: u8) -> u8 {
-        #[cfg(not(target_family = "wasm"))]
         {
             self.core_controls.as_ref().map_or(default, |cc| cc.range())
-        }
-        #[cfg(target_family = "wasm")]
-        {
-            default
         }
     }
 
     /// Active trigger threshold override, or `default`.
     #[must_use]
     pub fn trigger_threshold_or(&self, default: u8) -> u8 {
-        #[cfg(not(target_family = "wasm"))]
         {
             self.core_controls.as_ref().map_or(default, |cc| cc.trigger_threshold())
-        }
-        #[cfg(target_family = "wasm")]
-        {
-            default
         }
     }
 
@@ -1342,7 +1314,6 @@ impl ControllerEditor {
         if self.managed_controls {
             return;
         }
-        #[cfg(not(target_family = "wasm"))]
         {
         self.core_controls = None;
         self.core_controls_path = None;
@@ -1375,7 +1346,6 @@ impl ControllerEditor {
             self.controls_dirty = true;
             return;
         }
-        #[cfg(not(target_family = "wasm"))]
         if let (Some(ctrl), Some(path)) = (&self.core_controls, &self.core_controls_path)
             && let Err(e) = forge_app::files::replace(path, ctrl.write().as_bytes())
         {
@@ -1386,7 +1356,6 @@ impl ControllerEditor {
     /// Saves `hotkeys.txt` into the frontend's data folder (marks dirty for remote hosts on wasm).
     pub fn save_hotkeys(&mut self) {
         self.hotkeys_dirty = true;
-        #[cfg(not(target_family = "wasm"))]
         if let Err(e) = self.hotkeys.write(&self.data_dir) {
             self.note = Some(format!("Could not save hotkeys: {e}"));
         }
@@ -1398,7 +1367,6 @@ impl ControllerEditor {
         let Some(h) = spec.hotspots.get(idx) else {
             return (String::new(), String::new());
         };
-        #[cfg(not(target_family = "wasm"))]
         if let Some(ctrl) = &self.core_controls {
             let names = ctrl.control_names();
             if let Some(ci) = names.iter().position(|&n| n == h.id) {
@@ -1414,7 +1382,6 @@ impl ControllerEditor {
     pub fn is_hotspot_pressed(&self, idx: usize, pad: &PadSnapshot) -> bool {
         let spec = self.spec();
         let Some(h) = spec.hotspots.get(idx) else { return false };
-        #[cfg(not(target_family = "wasm"))]
         let bound = if let Some(ctrl) = &self.core_controls {
             let names = ctrl.control_names();
             names
@@ -1425,8 +1392,6 @@ impl ControllerEditor {
         } else {
             h.default_pad.to_owned()
         };
-        #[cfg(target_family = "wasm")]
-        let bound = h.default_pad.to_owned();
         bound.split_whitespace().any(|tok| is_pad_token_pressed(tok, pad))
     }
 
@@ -1493,7 +1458,6 @@ impl ControllerEditor {
     pub fn reset_single(&mut self, idx: usize) {
         let spec = self.spec();
         let Some(h) = spec.hotspots.get(idx) else { return };
-        #[cfg(not(target_family = "wasm"))]
         if let Some(ctrl) = &mut self.core_controls {
             let names = ctrl.control_names();
             if let Some(ci) = names.iter().position(|&n| n == h.id) {
@@ -1507,7 +1471,6 @@ impl ControllerEditor {
 
     /// Resets the entire active console mapping to defaults.
     pub fn reset_console_defaults(&mut self) {
-        #[cfg(not(target_family = "wasm"))]
         {
         let ControlScope::System(sys) = self.scope;
         let spec = spec_for_system(SYSTEMS[sys].folder);
@@ -1530,12 +1493,6 @@ impl ControllerEditor {
 
     /// Adjusts deadzone / range / trigger threshold on the active console (or returns `false` if Global).
     pub fn step_tuning(&mut self, which: u8, delta: i8) -> bool {
-        #[cfg(target_family = "wasm")]
-        {
-            let _ = (which, delta);
-            return false;
-        }
-        #[cfg(not(target_family = "wasm"))]
         {
         let Some(ctrl) = &mut self.core_controls else { return false };
         match which {
@@ -1659,7 +1616,6 @@ impl ControllerEditor {
     fn apply_binding(&mut self, idx: usize, pad_name: Option<&str>, key_name: Option<&str>) {
         let spec = self.spec();
         let Some(h) = spec.hotspots.get(idx) else { return };
-        #[cfg(not(target_family = "wasm"))]
         if let Some(ctrl) = &mut self.core_controls {
             let names = ctrl.control_names();
             if let Some(ci) = names.iter().position(|&n| n == h.id) {

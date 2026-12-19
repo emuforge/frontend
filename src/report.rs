@@ -31,6 +31,18 @@ pub enum CompatStage {
 }
 
 impl CompatStage {
+    /// What the database says of a game.
+    pub fn of(stage: crate::meta::Stage) -> Self {
+        use crate::meta::Stage;
+        match stage {
+            Stage::Nothing => Self::Nothing,
+            Stage::Picture => Self::Picture,
+            Stage::Responds => Self::Responds,
+            Stage::InGame => Self::InGame,
+            Stage::Playable => Self::Playable,
+        }
+    }
+
     /// All selectable stages for updating compatibility, best first.
     pub const SELECTABLE: [Self; 5] =
         [Self::Playable, Self::InGame, Self::Responds, Self::Picture, Self::Nothing];
@@ -168,7 +180,7 @@ pub fn pending_path(data_dir: &Path) -> PathBuf {
 /// Loads all saved reports queued for filing later.
 #[must_use]
 pub fn load_pending(data_dir: &Path) -> Vec<PendingReport> {
-    let Ok(text) = std::fs::read_to_string(pending_path(data_dir)) else {
+    let Some(text) = forge_app::texts::read(&pending_path(data_dir)) else {
         return Vec::new();
     };
     serde_json::from_str(&text).unwrap_or_default()
@@ -189,8 +201,7 @@ pub fn save_pending(data_dir: &Path, report: PendingReport) -> std::io::Result<u
     all.push(report);
     let count = all.len();
     let json = serde_json::to_string_pretty(&all).unwrap_or_else(|_| "[]".into());
-    std::fs::create_dir_all(data_dir)?;
-    std::fs::write(pending_path(data_dir), json)?;
+    forge_app::texts::write(&pending_path(data_dir), &json)?;
     Ok(count)
 }
 
@@ -203,7 +214,7 @@ pub fn remove_pending(data_dir: &Path, index: usize) -> std::io::Result<()> {
     if index < all.len() {
         all.remove(index);
         let json = serde_json::to_string_pretty(&all).unwrap_or_else(|_| "[]".into());
-        std::fs::write(pending_path(data_dir), json)?;
+        forge_app::texts::write(&pending_path(data_dir), &json)?;
     }
     Ok(())
 }

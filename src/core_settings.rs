@@ -225,7 +225,7 @@ impl CoreProfileStore {
     #[must_use]
     pub fn load(frontend_data: &Path, emulator: &str) -> Self {
         let path = Self::path(frontend_data, emulator);
-        let Ok(raw) = std::fs::read_to_string(&path) else {
+        let Some(raw) = forge_app::texts::read(&path) else {
             return Self::default();
         };
         serde_json::from_str(&raw).unwrap_or_default()
@@ -237,12 +237,9 @@ impl CoreProfileStore {
     /// Returns an I/O or serialization error if writing fails.
     pub fn save(&self, frontend_data: &Path, emulator: &str) -> std::io::Result<()> {
         let path = Self::path(frontend_data, emulator);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
         let json =
             serde_json::to_string_pretty(self).map_err(|e| std::io::Error::other(e.to_string()))?;
-        forge_app::files::replace(&path, json.as_bytes())
+        forge_app::texts::write(&path, &json)
     }
 
     /// Sorted list of custom named profile names for this core.
@@ -604,16 +601,9 @@ impl CoreProfileStore {
 /// core and game returns to factory defaults.
 pub fn clear_all_stores(frontend_data: &Path) {
     let dir = frontend_data.join("core_settings");
-    let Ok(entries) = std::fs::read_dir(&dir) else { return };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_file()
-            && path
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| e.eq_ignore_ascii_case("json"))
-        {
-            let _ = std::fs::remove_file(path);
+    for path in forge_app::texts::list(&dir) {
+        if path.extension().is_some_and(|end| end.eq_ignore_ascii_case("json")) {
+            let _ = forge_app::texts::remove(&path);
         }
     }
 }
@@ -852,7 +842,9 @@ pub fn resolve_launch_settings(
     let defs = settings_for_emulator(emulator, core_data_dir);
     let mut out = Vec::new();
     for item in &defs {
-        if let Some(raw) = profile.settings.get(&item.name)
+        // The menu over a game once kept them by their labels.
+        let chosen = profile.settings.get(&item.name).or_else(|| profile.settings.get(&item.label));
+        if let Some(raw) = chosen
             && let Some(val) = item.values.parse(raw)
         {
             out.push((item.index, val));
@@ -871,7 +863,7 @@ pub fn resolve_launch_controls(
     if let Some(text) = &profile.controls {
         return Some(text.clone());
     }
-    core_data_dir.and_then(|dir| std::fs::read_to_string(dir.join("controls.txt")).ok())
+    core_data_dir.and_then(|dir| forge_app::texts::read(&dir.join("controls.txt")))
 }
 
 /// Resolves the initial mobile [`TouchLayout`] for launch: uses the profile's stored layout if
@@ -997,7 +989,7 @@ pub fn in_category<'a>(
     settings: &'a [forge_app::session::SettingNow],
     category: SettingCategory,
 ) -> Vec<&'a forge_app::session::SettingNow> {
-    settings.iter().filter(|s| classify(emulator, s.name, s.on_controls).0 == category).collect()
+    settings.iter().filter(|s| classify(emulator, s.id, s.on_controls).0 == category).collect()
 }
 
 /// Short player-facing description for a setting name, or `""`.
@@ -1193,7 +1185,7 @@ pub fn game_override_path(core_data_dir: &Path, game_id: &str) -> PathBuf {
 #[must_use]
 pub fn read_kv(path: &Path) -> BTreeMap<String, String> {
     let mut map = BTreeMap::new();
-    let Ok(text) = std::fs::read_to_string(path) else {
+    let Some(text) = forge_app::texts::read(path) else {
         return map;
     };
     for line in text.lines() {
@@ -1213,9 +1205,6 @@ pub fn read_kv(path: &Path) -> BTreeMap<String, String> {
 /// # Errors
 /// Parent directories cannot be created or the file cannot be written.
 pub fn write_kv(path: &Path, map: &BTreeMap<String, String>) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
     let mut out = String::new();
     for (k, v) in map {
         out.push_str(k);
@@ -1223,7 +1212,7 @@ pub fn write_kv(path: &Path, map: &BTreeMap<String, String>) -> std::io::Result<
         out.push_str(v);
         out.push('\n');
     }
-    std::fs::write(path, out)
+    forge_app::texts::write(path, &out)
 }
 
 /// Saves a single setting override for `game_id`.
@@ -1255,10 +1244,7 @@ pub fn clear_game_override(
     let mut map = read_kv(&path);
     map.remove(setting_id);
     if map.is_empty() {
-        if path.exists() {
-            std::fs::remove_file(path)?;
-        }
-        return Ok(());
+        return forge_app::texts::remove(&path);
     }
     write_kv(&path, &map)
 }
@@ -1269,10 +1255,7 @@ pub fn clear_game_override(
 /// File I/O failure.
 pub fn clear_all_game_overrides(core_data_dir: &Path, game_id: &str) -> std::io::Result<()> {
     let path = game_override_path(core_data_dir, game_id);
-    if path.exists() {
-        std::fs::remove_file(path)?;
-    }
-    Ok(())
+    forge_app::texts::remove(&path)
 }
 
 #[cfg(test)]
