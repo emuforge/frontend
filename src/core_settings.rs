@@ -846,8 +846,8 @@ pub fn settings_for_emulator(
 ) -> Vec<CoreSettingItem> {
     let mut out = Vec::with_capacity(APP_SETTINGS.len() + emulator.settings.len() + 1);
     for (index, &(name, label, values, default)) in APP_SETTINGS.iter().enumerate() {
-        // These run by themselves, and start in the shape of their own picture.
-        let own_shape = emulator.own_screen || matches!(emulator.name, "xbemu" | "ps2emu");
+        // xbemu runs by itself, and starts in the shape of its own picture.
+        let own_shape = emulator.own_screen || emulator.name == "xbemu";
         let default = if index == 1 && own_shape { 1 } else { default };
         let (category, description) = classify(emulator.name, name, false);
         out.push(CoreSettingItem {
