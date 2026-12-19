@@ -401,6 +401,10 @@ impl Front {
         self.home.wants_settings = false;
         self.home.wants_meta_settings = false;
         self.home.wants_add_rom_folder = false;
+        if self.server_mode {
+            self.apply(Effect::ServerAddFolder(String::new()));
+            return;
+        }
         let mode = match self.last_input {
             InputSource::Gamepad => ControlUiMode::Gamepad,
             InputSource::MouseKeyboard => ControlUiMode::Gui,

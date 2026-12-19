@@ -6174,6 +6174,12 @@ impl SetupView {
         canvas.rounded(banner, 9.0 * u, c.raised);
         let warn_col = Rgba::hex(0xd99b26);
         let (icon, status_text, status_col) = match &setup.facts.core_snapshot.phase {
+            // In a browser the cores are the server's.
+            _ if cfg!(target_family = "wasm") => (
+                ui::CHECK_CIRCLE,
+                format!("{} cores play here. They come with the server.", crate::cores::loaded_count()),
+                ok_col,
+            ),
             crate::cores::UpdatePhase::Checking => {
                 (ui::REFRESH, "Checking emuforge.org for core updates...".into(), c.accent)
             }
@@ -6214,7 +6220,7 @@ impl SetupView {
         );
         text.draw(canvas, (banner.x + 36.0 * u, bby), &fit, 13.5 * u, Face::Bold, status_col);
 
-        if !setup.facts.android {
+        if !setup.facts.android && !cfg!(target_family = "wasm") {
             let chk_r = Rect::new(
                 banner.x + banner.w - btn_w - 6.0 * u,
                 banner.y + 6.0 * u,
@@ -6307,6 +6313,7 @@ impl SetupView {
             // Post-download Stable / Nightly channel toggle button (desktop only, once installed)
             if let (Some(id), Some(_found)) = (emu_id, loaded)
                 && !setup.facts.android
+                && !cfg!(target_family = "wasm")
             {
                 let ch = settings.channel_for(id);
                 let ch_lbl = format!("{}  <>", ch.label());
@@ -6347,13 +6354,15 @@ impl SetupView {
                 #[cfg(target_family = "wasm")]
                 let (tag, name) = {
                     let _ = found;
-                    ("wasm".to_owned(), emu_id.unwrap_or("core").to_owned())
+                    ("plays here".to_owned(), emu_id.unwrap_or("core").to_owned())
                 };
                 (Some(ui::CHECK_CIRCLE), format!("{name} {tag}"), ok_col)
             } else if core_state.is_some_and(|s| s.updating) {
                 (Some(ui::CLOUD_DOWN), "Downloading...".into(), c.accent)
             } else if let Some(err) = core_state.and_then(|s| s.error.as_deref()) {
                 (Some(ui::WARNING), err.to_owned(), warn_col)
+            } else if let Some(id) = emu_id.filter(|_| cfg!(target_family = "wasm")) {
+                (None, format!("{id} plays in the app, and not in a browser"), c.dim)
             } else if let Some(id) = emu_id {
                 let owned = setup.facts.owned_systems.contains(&i);
                 let txt = if owned {
@@ -6378,6 +6387,9 @@ impl SetupView {
         }
         canvas.unclip();
 
+        if cfg!(target_family = "wasm") {
+            return;
+        }
         let lr = settings
             .libretro
             .as_ref()

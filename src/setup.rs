@@ -2424,7 +2424,7 @@ impl Setup {
 
     fn library_rows(&self, settings: &Settings) -> Vec<Row> {
         let mut rows = vec![Row::heading("GAME FOLDERS")];
-        for place in &settings.rom_roots {
+        for place in settings.rom_roots.iter().filter(|_| !self.facts.server_mode) {
             let (label, summary) = self
                 .facts
                 .rom_root_summaries
@@ -2439,16 +2439,28 @@ impl Setup {
                     .detail("Console subfolders inside this folder are scanned automatically"),
             );
         }
-        rows.push(
-            Row::new("Add ROM Folder", Kind::Action, Act::AddRomRoot)
-                .icon(ui::PLUS)
-                .detail("Choose a folder containing your games"),
-        );
-        rows.push(
-            Row::new("Rescan All Folders", Kind::Action, Act::LookAgain)
-                .icon(ui::REFRESH)
-                .detail("Check your game folders for added or removed files"),
-        );
+        let server = self.facts.server_mode;
+        let info = &self.facts.server_info;
+        for folder in info.folders.iter().filter(|_| server) {
+            rows.push(
+                Row::new(folder.clone(), Kind::Fixed, Act::None)
+                    .icon(ui::FOLDER_OPEN)
+                    .value("on the server")
+                    .detail("The server only reads it. Settings -> Server takes it from the list"),
+            );
+        }
+        if !server || info.is_admin {
+            rows.push(
+                Row::new("Add ROM Folder", Kind::Action, Act::AddRomRoot)
+                    .icon(ui::PLUS)
+                    .detail("Choose a folder containing your games"),
+            );
+            rows.push(
+                Row::new("Rescan All Folders", Kind::Action, Act::LookAgain)
+                    .icon(ui::REFRESH)
+                    .detail("Check your game folders for added or removed files"),
+            );
+        }
         rows.push(
             Row::new("Scan Missing Title Metadata", Kind::Action, Act::ScrapeSystem(None))
                 .icon(ui::CLOUD_DOWN)
@@ -2473,6 +2485,9 @@ impl Setup {
             .icon(ui::SEARCH)
             .detail("Off searches every system at once; on limits search to the selected tab"),
         );
+        if server {
+            return rows;
+        }
         rows.push(Row::heading("PER-SYSTEM FOLDERS"));
         for (at, system) in SYSTEMS.iter().enumerate() {
             let added = settings.folders_of(system.folder);
@@ -4995,6 +5010,11 @@ impl Setup {
     fn activate(&mut self, act: &Act, dir: isize, settings: &mut Settings) -> Effect {
         match act {
             Act::None => Effect::None,
+            // The folders of a server are its own.
+            Act::AddRomRoot if dir == 0 && self.facts.server_mode => {
+                return Effect::ServerAddFolder(String::new());
+            }
+            Act::LookAgain if dir == 0 && self.facts.server_mode => return Effect::ServerRescan,
             Act::AddRomRoot if dir == 0 => {
                 if self.facts.android {
                     return Effect::PickRomRoot;
@@ -5246,6 +5266,33 @@ mod tests {
             regvault_limit: 1000,
             ..Facts::default()
         }
+    }
+
+    #[test]
+    fn the_folders_of_a_server_are_its_own() {
+        let facts = |is_admin| Facts {
+            server_mode: true,
+            server_info: ServerInfo {
+                folders: vec!["/srv/roms".into()],
+                is_admin,
+                ..ServerInfo::default()
+            },
+            ..Facts::default()
+        };
+        let mut settings = Settings::default();
+        settings.rom_roots.push(Place::Path("/home/me/roms".into()));
+        let mut setup = Setup::new(facts(true));
+        let names: Vec<String> =
+            setup.library_rows(&settings).into_iter().map(|row| row.label).collect();
+        assert!(names.contains(&"/srv/roms".into()) && names.contains(&"Add ROM Folder".into()));
+        assert!(!names.iter().any(|n| n == "/home/me/roms" || n == "PER-SYSTEM FOLDERS"));
+        let add = setup.activate(&Act::AddRomRoot, 0, &mut settings);
+        assert!(matches!(add, Effect::ServerAddFolder(_)) && matches!(setup.page, Page::Main));
+        assert!(matches!(setup.activate(&Act::LookAgain, 0, &mut settings), Effect::ServerRescan));
+        // A player has nothing there that the server would refuse.
+        let names: Vec<String> =
+            Setup::new(facts(false)).library_rows(&settings).into_iter().map(|r| r.label).collect();
+        assert!(!names.iter().any(|n| n == "Add ROM Folder" || n == "Rescan All Folders"));
     }
 
     #[test]
