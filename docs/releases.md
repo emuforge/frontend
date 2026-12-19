@@ -12,6 +12,8 @@ Versioned release notes for the emuforge frontend.
   and saves and savestates are the same on every device.
 - **A server with its own certificate** is asked about, with the certificate's SHA-256, as a browser
   does. What you accept is kept, and you are asked again when the server has another one.
+- **Android:** pair with a server by scanning its QR code.
+- **A server that does not answer** when the app starts is asked again, with a way to another library.
 
 ## 0.1.2
 

@@ -52,6 +52,9 @@ pub struct Front {
     changed: bool,
     fullscreen: Option<bool>,
     pick: Option<PickTarget>,
+    /// Whether the camera is wanted, for a server's QR code.
+    #[cfg(target_os = "android")]
+    scan: bool,
     picking: Option<PickTarget>,
     last_input: InputSource,
     updater: crate::cores::CoreUpdater,
@@ -125,6 +128,8 @@ impl Front {
             changed: true,
             fullscreen: None,
             pick: None,
+            #[cfg(target_os = "android")]
+            scan: false,
             picking: None,
             last_input: InputSource::MouseKeyboard,
             updater,
@@ -278,7 +283,7 @@ impl Front {
     /// Lists the app's own folders again, unless a server's library is shown.
     fn rescan_own(&mut self) {
         #[cfg(not(target_family = "wasm"))]
-        if self.shows_server() {
+        if self.shows_server() || self.home.source.is_some() {
             self.sync_server();
             return;
         }
@@ -782,7 +787,11 @@ impl Front {
                 return;
             }
             Effect::ServerPairServer => {
-                #[cfg(not(target_family = "wasm"))]
+                #[cfg(target_os = "android")]
+                {
+                    self.scan = true;
+                }
+                #[cfg(not(any(target_family = "wasm", target_os = "android")))]
                 {
                     let text = forge_app::shell::read_clipboard().unwrap_or_default();
                     self.pair(&text);
@@ -902,6 +911,18 @@ impl Front {
                 self.trigger_core_sync();
                 self.home.say("Rescanned ROM folders");
             }
+        }
+        if std::mem::take(&mut self.home.wants_pair) {
+            self.open_settings(Some(Category::Server));
+            self.apply(Effect::ServerPairServer);
+        }
+        if std::mem::take(&mut self.home.wants_source) {
+            self.open_settings(Some(Category::Server));
+        }
+        #[cfg(not(target_family = "wasm"))]
+        if std::mem::take(&mut self.home.wants_retry) {
+            self.home.source.iter_mut().for_each(|source| source.why = None);
+            self.sync_server();
         }
         if self.home.wants_add_rom_folder {
             self.open_add_rom_root();
@@ -1644,6 +1665,21 @@ impl View for Front {
             }
             self.changed = true;
         }
+    }
+
+    #[cfg(target_os = "android")]
+    fn scan_code(&mut self) -> Option<String> {
+        std::mem::take(&mut self.scan).then(|| {
+            "Scan the QR code of a key: on the server, Settings, Server, Create Key".into()
+        })
+    }
+
+    #[cfg(target_os = "android")]
+    fn scanned_code(&mut self, text: Option<String>) {
+        if let Some(text) = text {
+            self.pair(&text);
+        }
+        self.changed = true;
     }
 
     fn pick_folder(&mut self) -> bool {

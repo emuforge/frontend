@@ -340,6 +340,7 @@ jobs:
           LABEL: ${{ needs.label.outputs.label }}
           FILE_PREFIX: ${{ needs.label.outputs.prefix }}
           ANDROID_INTERNET: 1
+          ANDROID_SCAN: 1
           ANDROID_EXTRA_LIBS_DIR: ${{ github.workspace }}/android-cores
           EMUFORGE_KEYSTORE_BASE64: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || needs.label.outputs.release == 'true') && secrets.EMUFORGE_KEYSTORE_BASE64 || '' }}
           EMUFORGE_KEYSTORE_PASSWORD: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || needs.label.outputs.release == 'true') && secrets.EMUFORGE_KEYSTORE_PASSWORD || '' }}

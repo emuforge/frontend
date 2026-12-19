@@ -6422,7 +6422,9 @@ impl SetupView {
     ) {
         let c = &theme.colours;
         let info = &setup.facts.server_info;
-        let connected = setup.facts.server_mode || settings.active_server.is_some();
+        let connected = setup.facts.server_mode;
+        let awaited = (settings.servers.iter())
+            .find(|s| !connected && settings.active_server.as_ref() == Some(&s.id));
         let is_admin = !setup.facts.server_mode || info.is_admin;
         let ok_col = Rgba(74, 212, 134, 255);
         let warn_col = Rgba(235, 168, 66, 255);
@@ -6487,7 +6489,13 @@ impl SetupView {
         let ov = Rect::new(area.x, y, area.w, ov_h);
         canvas.rounded(ov, 12.0 * u, c.panel);
         canvas.outline(ov, 12.0 * u, 1.0 * u, c.high);
-        canvas.circle((ov.x + pad + 5.0 * u, ov.y + 27.0 * u), 5.0 * u, if connected { ok_col } else { c.accent });
+        canvas.circle((ov.x + pad + 5.0 * u, ov.y + 27.0 * u), 5.0 * u, if connected {
+            ok_col
+        } else if awaited.is_some() {
+            warn_col
+        } else {
+            c.accent
+        });
         let header_line = if connected {
             let prof = if info.current_profile_name.is_empty() {
                 "Admin"
@@ -6496,6 +6504,8 @@ impl SetupView {
             };
             let ver = if info.version.is_empty() { "0.1.0" } else { &info.version };
             format!("emuserver {ver}  -  signed in as {prof}")
+        } else if let Some(server) = awaited {
+            format!("{} does not answer", server.name)
         } else {
             "Local Library Mode  -  pair with emuserver to stream & sync".into()
         };
@@ -6509,6 +6519,8 @@ impl SetupView {
                 info.cores,
                 info.keys.len()
             )
+        } else if awaited.is_some() {
+            "Switch to another library below, or wait: it is asked again.".into()
         } else {
             "Scan or paste a server QR pairing string (efk_...@host or emuforge://pair?...).".into()
         };

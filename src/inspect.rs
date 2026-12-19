@@ -126,7 +126,10 @@ pub(crate) fn inspect_home(home: &mut Home, size: (u32, u32), out: &mut UiRecord
             | HomeHit::RowFavorite(_)
             | HomeHit::RowMore(_)
             | HomeHit::CarouselStep(_)
-            | HomeHit::EmptyAddFolder => expand(&mut lib_hull, ir),
+            | HomeHit::EmptyAddFolder
+            | HomeHit::EmptyPair
+            | HomeHit::SwitchSource
+            | HomeHit::RetrySource => expand(&mut lib_hull, ir),
             HomeHit::StageFilter(_) | HomeHit::SortCycle | HomeHit::SortBy(_) => {
                 expand(&mut filter_hull, ir)
             }
@@ -522,6 +525,20 @@ fn describe_home_hit(
             m.label = "Add ROM Folder".into();
             m.focused = !modal_open && visible.is_empty();
             m.pad_focusable = true;
+        }
+        HomeHit::SwitchSource => {
+            m.role = UiRole::Button;
+            m.label = "Switch Source".into();
+            m.focused = !modal_open;
+            m.pad_focusable = true;
+        }
+        HomeHit::RetrySource => {
+            m.role = UiRole::Button;
+            m.label = "Try Again".into();
+        }
+        HomeHit::EmptyPair => {
+            m.role = UiRole::Button;
+            m.label = "Pair with a Server".into();
         }
         HomeHit::StartItem(i) => {
             m.role = UiRole::MenuItem;

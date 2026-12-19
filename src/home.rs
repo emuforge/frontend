@@ -312,6 +312,12 @@ pub(crate) enum Hit {
     DetailResearch,
     DetailEdit,
     EmptyAddFolder,
+    /// Pairs with a server.
+    EmptyPair,
+    /// Opens the settings of servers and of the own library.
+    SwitchSource,
+    /// Asks the server again.
+    RetrySource,
     StartItem(usize),
     StartOutside,
     InfoAction(usize),
@@ -481,6 +487,15 @@ struct LibraryCache {
     playable_count: usize,
 }
 
+/// A server whose library is to be shown, and which did not answer yet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AwaitedSource {
+    /// Its name.
+    pub name: String,
+    /// Why not, once that is known. It is asked again all the same.
+    pub why: Option<String>,
+}
+
 /// The home screen.
 pub struct Home {
     /// The library.
@@ -554,6 +569,14 @@ pub struct Home {
     pub wants_meta_settings: bool,
     /// Whether the player clicked Add ROM Folder on the landing page or Start menu.
     pub wants_add_rom_folder: bool,
+    /// Whether to pair with a server.
+    pub wants_pair: bool,
+    /// The server that is not there yet.
+    pub source: Option<AwaitedSource>,
+    /// Whether to choose another server, or the own library.
+    pub wants_source: bool,
+    /// Whether to ask the server again.
+    pub wants_retry: bool,
     /// Whether the player requested an immediate ROM library rescan from the Start menu.
     pub wants_rescan: bool,
     /// Whether the player toggled fullscreen from the top bar or Start menu.
@@ -766,6 +789,10 @@ impl Home {
             wants_settings: false,
             wants_meta_settings: false,
             wants_add_rom_folder: false,
+            wants_pair: false,
+            source: None,
+            wants_source: false,
+            wants_retry: false,
             wants_rescan: false,
             wants_fullscreen: false,
             stage_filter: 0,
@@ -4236,10 +4263,22 @@ impl Home {
     ) {
         let c = self.theme.colours;
         let u = fm.u;
+        if self.draw_source(canvas, area, u) {
+            return;
+        }
         let pad = 16.0 * u;
         let card_w = (area.w - pad * 2.0).min(460.0 * u);
         let stacked = fm.portrait || card_w < 380.0 * u;
-        let card_h = if stacked { 320.0 * u } else { 250.0 * u };
+        let mut buttons = vec![
+            ("+ Add ROM Folder", Hit::EmptyAddFolder),
+            ("Pair with a Server", Hit::EmptyPair),
+            ("Open Settings", Hit::Settings),
+        ];
+        // A browser's library is its server's.
+        if cfg!(target_family = "wasm") {
+            buttons.remove(1);
+        }
+        let card_h = if stacked { 320.0 + 58.0 * (buttons.len() - 2) as f32 } else { 250.0 } * u;
         let card = Rect::new(
             area.x + (area.w - card_w) * 0.5,
             area.y + ((area.h - card_h) * 0.42).max(12.0 * u),
@@ -4262,7 +4301,11 @@ impl Home {
         );
         y += 26.0 * u;
         for line in self.text.wrap(
-            "Choose your ROMs folder to scan your games automatically by console subfolder.",
+            if cfg!(target_family = "wasm") {
+                "Choose your ROMs folder to scan your games automatically by console subfolder."
+            } else {
+                "Choose your folder of games, with a subfolder for each console, or play those of your emuserver."
+            },
             14.0 * u,
             Face::Regular,
             card.w - 36.0 * u,
@@ -4273,58 +4316,20 @@ impl Home {
         }
         y += 14.0 * u;
         let btn_h = 48.0 * u;
-        if stacked {
-            let bw = card.w - 36.0 * u;
-            let bx = card.x + 18.0 * u;
-            let add_r = Rect::new(bx, y, bw, btn_h);
-            canvas.rounded(add_r, 12.0 * u, c.accent);
-            self.text.draw_centred(
-                canvas,
-                (add_r.x + add_r.w * 0.5, add_r.y + add_r.h * 0.5 + 5.5 * u),
-                "+ Add ROM Folder",
-                15.5 * u,
-                Face::Bold,
-                c.on_accent,
-            );
-            self.hits.push((add_r, Hit::EmptyAddFolder));
-
-            let set_r = Rect::new(bx, y + btn_h + 10.0 * u, bw, btn_h);
-            canvas.rounded(set_r, 12.0 * u, c.raised);
-            self.text.draw_centred(
-                canvas,
-                (set_r.x + set_r.w * 0.5, set_r.y + set_r.h * 0.5 + 5.5 * u),
-                "Open Settings",
-                15.0 * u,
-                Face::Bold,
-                c.text,
-            );
-            self.hits.push((set_r, Hit::Settings));
-        } else {
-            let gap = 12.0 * u;
-            let bw = (card.w - 36.0 * u - gap) * 0.5;
-            let add_r = Rect::new(card.x + 18.0 * u, y, bw, btn_h);
-            canvas.rounded(add_r, 12.0 * u, c.accent);
-            self.text.draw_centred(
-                canvas,
-                (add_r.x + add_r.w * 0.5, add_r.y + add_r.h * 0.5 + 5.5 * u),
-                "+ Add ROM Folder",
-                15.0 * u,
-                Face::Bold,
-                c.on_accent,
-            );
-            self.hits.push((add_r, Hit::EmptyAddFolder));
-
-            let set_r = Rect::new(add_r.x + bw + gap, y, bw, btn_h);
-            canvas.rounded(set_r, 12.0 * u, c.raised);
-            self.text.draw_centred(
-                canvas,
-                (set_r.x + set_r.w * 0.5, set_r.y + set_r.h * 0.5 + 5.5 * u),
-                "Settings",
-                15.0 * u,
-                Face::Bold,
-                c.text,
-            );
-            self.hits.push((set_r, Hit::Settings));
+        let gap = 10.0 * u;
+        let n = buttons.len() as f32;
+        let whole = card.w - 36.0 * u;
+        let bw = if stacked { whole } else { (whole - gap * (n - 1.0)) / n };
+        let size = if stacked || n < 3.0 { 15.0 } else { 13.0 } * u;
+        for (i, (label, hit)) in buttons.into_iter().enumerate() {
+            let at = i as f32;
+            let (dx, dy) = if stacked { (0.0, at * (btn_h + gap)) } else { (at * (bw + gap), 0.0) };
+            let r = Rect::new(card.x + 18.0 * u + dx, y + dy, bw, btn_h);
+            let (back, front) = if i == 0 { (c.accent, c.on_accent) } else { (c.raised, c.text) };
+            canvas.rounded(r, 12.0 * u, back);
+            let at = (r.x + r.w * 0.5, r.y + r.h * 0.5 + 5.5 * u);
+            self.text.draw_centred(canvas, at, label, size, Face::Bold, front);
+            self.hits.push((r, hit));
         }
     }
 
@@ -5221,7 +5226,56 @@ impl Home {
         }
     }
 
+    /// Says that the server is not there yet, with a way to another source.
+    fn draw_source(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) -> bool {
+        let Some(source) = self.source.clone() else { return false };
+        let c = self.theme.colours;
+        let w = (area.w - 32.0 * u).min(460.0 * u);
+        let title = match source.why {
+            Some(_) => format!("{} cannot be reached", source.name),
+            None => format!("Connecting to {}...", source.name),
+        };
+        let why = source.why.unwrap_or_default();
+        let lines = self.text.wrap(&why, 13.5 * u, Face::Regular, w - 36.0 * u, 3);
+        let h = (206.0 + 20.0 * lines.len() as f32) * u;
+        let card = Rect::new(
+            area.x + (area.w - w) * 0.5,
+            area.y + ((area.h - h) * 0.42).max(12.0 * u),
+            w,
+            h,
+        );
+        canvas.rounded(card, 18.0 * u, c.panel);
+        canvas.outline(card, 18.0 * u, 1.5 * u, c.high);
+        let cx = card.x + w * 0.5;
+        self.text.draw_centred(canvas, (cx, card.y + 48.0 * u), ui::CLOUD_DOWN, 36.0 * u, Face::Icons, c.accent);
+        let title = self.text.fit(&title, 20.0 * u, Face::Bold, w - 36.0 * u).into_owned();
+        self.text.draw_centred(canvas, (cx, card.y + 88.0 * u), &title, 20.0 * u, Face::Bold, c.text);
+        let mut y = card.y + 114.0 * u;
+        for line in lines {
+            self.text.draw_centred(canvas, (cx, y), &line, 13.5 * u, Face::Regular, c.dim);
+            y += 20.0 * u;
+        }
+        let gap = 10.0 * u;
+        let bw = (w - 36.0 * u - gap) * 0.5;
+        let buttons = [
+            ("Switch Source", Hit::SwitchSource, c.accent, c.on_accent),
+            ("Try Again", Hit::RetrySource, c.raised, c.text),
+        ];
+        for (i, (label, hit, back, front)) in buttons.into_iter().enumerate() {
+            let x = card.x + 18.0 * u + i as f32 * (bw + gap);
+            let r = Rect::new(x, card.y + h - 66.0 * u, bw, 48.0 * u);
+            canvas.rounded(r, 12.0 * u, back);
+            let at = (r.x + bw * 0.5, r.y + r.h * 0.5 + 5.5 * u);
+            self.text.draw_centred(canvas, at, label, 15.0 * u, Face::Bold, front);
+            self.hits.push((r, hit));
+        }
+        true
+    }
+
     pub(crate) fn draw_empty(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
+        if self.draw_source(canvas, area, u) {
+            return;
+        }
         let c = self.theme.colours;
         let card_w = (area.w * 0.62).clamp(480.0 * u, 680.0 * u).min(area.w - 40.0 * u);
         let card_h = 310.0 * u;
@@ -7067,6 +7121,8 @@ impl View for Home {
         if self.library.games.is_empty() {
             match button {
                 Button::Up => self.focus = FocusZone::TopBar(2),
+                Button::South if self.source.is_some() => self.wants_source = true,
+                Button::West if self.source.is_some() => self.wants_retry = true,
                 Button::South => self.wants_add_rom_folder = true,
                 Button::Start => {
                     self.start_menu = Some(0);
@@ -7392,6 +7448,9 @@ impl View for Home {
             Hit::FullscreenToggle => self.wants_fullscreen = true,
             Hit::Settings => self.wants_settings = true,
             Hit::EmptyAddFolder => self.wants_add_rom_folder = true,
+            Hit::EmptyPair => self.wants_pair = true,
+            Hit::SwitchSource => self.wants_source = true,
+            Hit::RetrySource => self.wants_retry = true,
             Hit::StartOutside => self.start_menu = None,
             Hit::StartItem(i) => {
                 let items = self.start_menu_items();

@@ -11,6 +11,7 @@ use forge_app::clock::Instant;
 
 use super::Front;
 use crate::game_menu::{DiscChoice, FetchDisc};
+use crate::home::AwaitedSource;
 use crate::meta::Meta;
 use crate::places;
 use crate::remote::{Save, SavedGame};
@@ -22,6 +23,9 @@ use crate::server_saves::GameSaves;
 use crate::server_sync::{self, Failed, ServerSyncSnapshot};
 use crate::settings::ServerProfile;
 use crate::setup::Category;
+
+/// How soon a server that did not answer is asked again.
+const AGAIN: Duration = Duration::from_secs(5);
 
 /// How often a game that is coming says how much of it is there.
 const TELL: Duration = Duration::from_millis(250);
@@ -61,6 +65,8 @@ pub(super) struct Server {
     link: Option<ServerLink>,
     jobs: Vec<Receiver<Done>>,
     syncing: bool,
+    /// When a server that did not answer is asked again.
+    retry: Option<Instant>,
     coming: Option<Coming>,
     /// The files of the game that is played, while they are read on the server.
     files: Vec<GameFiles>,
@@ -140,8 +146,25 @@ impl Front {
         if std::mem::replace(&mut self.server.syncing, true) {
             return;
         }
+        self.server.retry = None;
+        // What is here is not the server's: that comes when it answers.
+        if self.server.link.is_none() {
+            if self.home.source.is_none() {
+                self.home.set_remote_entries(Vec::new());
+            }
+            // What was wrong is still shown while it is asked again by itself.
+            if self.home.source.as_ref().is_none_or(|source| source.name != server.name) {
+                self.await_server(&server.name, None);
+            }
+        }
         let data = self.data.clone();
         self.in_background(move || Done::Synced(Box::new(server_sync::sync(&data, &server))));
+    }
+
+    fn await_server(&mut self, name: &str, why: Option<String>) {
+        self.home.source = Some(AwaitedSource { name: name.to_owned(), why });
+        self.home.mark_changed();
+        self.changed = true;
     }
 
     /// Shows the app's own library again.
@@ -149,6 +172,8 @@ impl Front {
         self.cancel_coming();
         let shown = self.server.link.take().is_some();
         self.server.syncing = false;
+        self.server.retry = None;
+        self.home.source = None;
         self.server.jobs.clear();
         self.server_mode = false;
         self.server_info = crate::setup::ServerInfo::default();
@@ -195,7 +220,8 @@ impl Front {
 
     /// Looks at what the server's threads have done.
     pub(super) fn server_woken(&mut self) {
-        if self.server.link.as_ref().is_some_and(ServerLink::library_changed) {
+        let due = self.server.retry.is_some_and(|at| at <= Instant::now());
+        if due || self.server.link.as_ref().is_some_and(ServerLink::library_changed) {
             self.sync_server();
         }
         let mut all = Vec::new();
@@ -397,7 +423,8 @@ impl Front {
         if asked {
             return Some(Instant::now());
         }
-        self.server.coming.as_ref().map(|coming| coming.told + TELL)
+        let told = self.server.coming.as_ref().map(|coming| coming.told + TELL);
+        [told, self.server.retry].into_iter().flatten().min()
     }
 
     /// Whether the library is a server's.
@@ -463,10 +490,22 @@ impl Front {
     fn synced(&mut self, result: Result<ServerSyncSnapshot, Failed>) {
         let found = match result {
             Ok(found) => found,
-            Err(unknown @ Failed::Certificate { .. }) => return self.ask_certificate(unknown),
+            Err(unknown @ Failed::Certificate { .. }) => {
+                if let Some(server) = self.server().filter(|_| self.server.link.is_none()) {
+                    self.await_server(&server.name, Some("Its certificate is not accepted yet.".into()));
+                }
+                return self.ask_certificate(unknown);
+            }
             Err(Failed::Other(e)) => {
                 let name = self.server().map_or_else(|| "The server".into(), |s| s.name);
-                self.say_anywhere(format!("{name} cannot be reached: {e}"));
+                if self.server.link.is_some() {
+                    self.say_anywhere(format!("{name} cannot be reached: {e}"));
+                } else {
+                    // Which address it was says nothing to a player.
+                    let why = e.strip_prefix("GET ").and_then(|e| Some(e.split_once(": ")?.1));
+                    self.await_server(&name, Some(why.unwrap_or(&e).to_owned()));
+                    self.server.retry = Some(Instant::now() + AGAIN);
+                }
                 return;
             }
         };
@@ -483,6 +522,7 @@ impl Front {
             self.home.set_meta(meta);
             self.say_anywhere(format!("{}: {} games", server.name, found.games.len()));
         }
+        self.home.source = None;
         self.home.set_remote_entries(server_sync::to_entries(&found.games));
         self.server_games = found.games;
         self.server_info = found.info;
