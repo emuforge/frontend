@@ -108,6 +108,56 @@ pub fn disk_cache_stats(data_dir: &Path, server_id: Option<&str>) -> DiskCacheSt
     }
 }
 
+/// Ensures artwork for `art_key` is cached under `<data_dir>/server_cache/<server_id>/art/`
+/// and returns its local path (skipping the network when already cached).
+pub fn ensure_cached_art(
+    client: &ServerClient,
+    data_dir: &Path,
+    server_id: &str,
+    art_key: &str,
+) -> Result<PathBuf, String> {
+    if art_key.contains("..") || art_key.starts_with('/') {
+        return Err(format!("invalid art key: {art_key}"));
+    }
+    let clean_name = art_key.replace(['/', '\\'], "_");
+    let dest = cache_root(data_dir, Some(server_id)).join("art").join(clean_name);
+    if dest.is_file() {
+        return Ok(dest);
+    }
+    let bytes = client.fetch_art(art_key)?;
+    if let Some(parent) = dest.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let tmp = dest.with_extension("part");
+    std::fs::write(&tmp, &bytes).map_err(|e| format!("write art cache {}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, &dest).map_err(|e| format!("rename art cache {}: {e}", dest.display()))?;
+    Ok(dest)
+}
+
+/// Ensures a game ROM is cached under `<data_dir>/server_cache/<server_id>/roms/`
+/// using versioned filename `<id>-<size>-<modified>-<filename>` so repeat launches skip download.
+pub fn ensure_cached_rom(
+    client: &ServerClient,
+    data_dir: &Path,
+    server_id: &str,
+    game: &RemoteGame,
+) -> Result<PathBuf, String> {
+    let safe_file: String = game
+        .filename
+        .chars()
+        .map(|c| if c == '/' || c == '\\' { '_' } else { c })
+        .collect();
+    let name = format!("{}-{}-{}-{}", sanitize_id(&game.id), game.size, game.modified, safe_file);
+    let dest = cache_root(data_dir, Some(server_id)).join("roms").join(name);
+    if dest.is_file()
+        && dest.metadata().is_ok_and(|m| m.len() == game.size)
+    {
+        return Ok(dest);
+    }
+    client.download_rom(&game.id, &dest)?;
+    Ok(dest)
+}
+
 /// Clears cached cores, ROMs, and artwork for one server (or all servers when `None`).
 pub fn clear_disk_cache(data_dir: &Path, server_id: Option<&str>) -> Result<(), String> {
     let root = cache_root(data_dir, server_id);
@@ -253,5 +303,39 @@ mod tests {
         assert_eq!(entries[0].plays, 3);
         assert_eq!(entries[0].played, Some(999));
         assert_eq!(entries[0].identity.as_ref().unwrap().id, "g42");
+    }
+
+    #[test]
+    fn ensure_cached_art_hits_disk_on_second_call_and_rejects_traversal() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_bg = Arc::clone(&hits);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            let (mut sock, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = sock.read(&mut buf);
+            hits_bg.fetch_add(1, Ordering::SeqCst);
+            let resp = "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nWEBP";
+            sock.write_all(resp.as_bytes()).unwrap();
+        });
+
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+        let tmp = std::env::temp_dir().join(format!("ef-artcache-{}-{nanos}", std::process::id()));
+        let client = ServerClient::new(&format!("http://{addr}"), "efk_test");
+
+        assert!(ensure_cached_art(&client, &tmp, "srv1", "../etc/passwd").is_err());
+        let p1 = ensure_cached_art(&client, &tmp, "srv1", "box1.webp").unwrap();
+        let p2 = ensure_cached_art(&client, &tmp, "srv1", "box1.webp").unwrap();
+        assert_eq!(p1, p2);
+        assert_eq!(std::fs::read(&p1).unwrap(), b"WEBP");
+        handle.join().unwrap();
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }
