@@ -68,15 +68,26 @@ def render_table(entries, link_site=True):
     return "\n".join(lines)
 
 
-def sync_file(path: Path, table: str, check: bool) -> bool:
+def folder_table():
+    """The names that a system's folder can have, from src/folder_names.rs."""
+    src = (ROOT / "src" / "folder_names.rs").read_text(encoding="utf-8")
+    src = src[src.index("pub const FOLDER_NAMES"):src.index("/// Who made it")]
+    rows = re.findall(r'\(\s*"(\w+)",\s*&\[(.*?)\],?\s*\)', src, re.S)
+    if len(rows) < 20:
+        raise SystemExit("Failed to parse FOLDER_NAMES from src/folder_names.rs")
+    lines = ["| Folder | Also found as |", "|---|---|"]
+    for system, names in rows:
+        others = [n for n in re.findall(r'"(\w+)"', names) if n != system]
+        lines.append(f"| `{system}` | {', '.join(f'`{n}`' for n in others) or '-'} |")
+    return "\n".join(lines)
+
+
+def sync_file(path: Path, table: str, check: bool, begin=BEGIN_MARKER, end=END_MARKER) -> bool:
     text = path.read_text(encoding="utf-8")
-    pattern = re.compile(
-        re.escape(BEGIN_MARKER) + r".*?" + re.escape(END_MARKER),
-        re.S,
-    )
-    replacement = f"{BEGIN_MARKER}\n{table}\n{END_MARKER}"
+    pattern = re.compile(re.escape(begin) + r".*?" + re.escape(end), re.S)
+    replacement = f"{begin}\n{table}\n{end}"
     if not pattern.search(text):
-        raise SystemExit(f"{path}: missing {BEGIN_MARKER} / {END_MARKER} markers")
+        raise SystemExit(f"{path}: missing {begin} / {end} markers")
     updated = pattern.sub(replacement, text, count=1)
     if updated == text:
         return True
@@ -98,6 +109,8 @@ def main():
     docs_systems = ROOT / "docs" / "systems.md"
     if docs_systems.exists():
         ok &= sync_file(docs_systems, render_table(entries, link_site=True), check)
+        begin, end = "<!-- BEGIN:FOLDERS_TABLE -->", "<!-- END:FOLDERS_TABLE -->"
+        ok &= sync_file(docs_systems, folder_table(), check, begin, end)
     readme = ROOT / "README.md"
     if readme.exists():
         ok &= sync_file(readme, render_table(entries, link_site=False), check)

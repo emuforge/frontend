@@ -5179,19 +5179,8 @@ fn first_choosable(rows: &[Row]) -> usize {
 }
 
 fn browser_rows_root(browser: &Browser) -> Vec<Row> {
-    let discovered = browser
-        .rows
-        .iter()
-        .filter(|row| {
-            matches!(
-                row,
-                browse::Row::Folder { name, .. }
-                    if crate::places::match_system_folder(name)
-                        .and_then(crate::system)
-                        .is_some()
-            )
-        })
-        .count();
+    let discovered =
+        browser.at.as_ref().map_or(0, |at| crate::places::discover_in_root(at).len());
     browser
         .rows
         .iter()

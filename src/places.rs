@@ -8,6 +8,8 @@
 use std::path::{Path, PathBuf};
 
 use crate::SYSTEMS;
+pub use crate::folder_names::system_of as match_system_folder;
+use crate::folder_names::{holds_systems, system_of};
 use crate::settings::{Place, Settings};
 
 /// A file or a folder in a folder.
@@ -138,179 +140,25 @@ pub fn own_folder(data: &Path, system: usize) -> PathBuf {
     data.join("games").join(SYSTEMS[system].folder)
 }
 
-/// Maps a subfolder name inside a root ROM directory to a canonical emuforge system folder id.
-///
-/// Recognizes the full spectrum of standard directory naming conventions without collisions:
-/// - ES-DE canonical shortnames (`nes`, `snes`, `megadrive`, `genesis`, `n64`, `mastersystem`, `sg-1000`, `gamegear`, `xbox`, ...)
-/// - Short community aliases (`md`, `sms`, `sg1000`, `gg`, `sfc`, `fc`, `32x`, `mcd`, `tg16`, `pce`, ...)
-/// - No-Intro / Redump / Myrient full folder names (`Nintendo - Super Nintendo Entertainment System`,
-///   `Sega - Mega Drive - Genesis`, `Nintendo - Nintendo 64 (BigEndian)`, `Sega - Master System - Mark III`, ...)
-pub fn match_system_folder(dir_name: &str) -> Option<&'static str> {
-    let raw = dir_name.trim().to_ascii_lowercase();
-    if raw.is_empty() {
-        return None;
-    }
-    // Strip trailing parenthetical qualifiers like "(Headered)", "(BigEndian)", "(LNX)", "(BIN)".
-    let stripped = raw.split('(').next().unwrap_or(&raw).trim();
-    // Normalized spacing (underscores/hyphens/slashes/ampersands collapsed to single spaces).
-    let norm: String = stripped
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { ' ' })
-        .collect::<String>()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
+/// How deep in a root the systems' folders are: in itself, in its `roms`, or in a maker's there.
+const HOLDERS_DEEP: usize = 2;
 
-    let id = match norm.as_str() {
-        // NES & Famicom / FDS
-        "nes"
-        | "fc"
-        | "famicom"
-        | "fds"
-        | "nes fds"
-        | "nintendo entertainment system"
-        | "nintendo nintendo entertainment system"
-        | "nintendo family computer disk system"
-        | "family computer disk system"
-        | "family computer" => "nes",
-
-        // SG-1000 & SC-3000
-        "sg1000" | "sg 1000" | "sc3000" | "sc 3000" | "sega sg 1000" | "sega sg1000"
-        | "sega sc 3000" | "sega sc3000" => "sg1000",
-
-        // Master System / Mark III & Game Gear
-        "sms"
-        | "mastersystem"
-        | "master system"
-        | "markiii"
-        | "mark iii"
-        | "sega master system"
-        | "sega master system mark iii"
-        | "gg"
-        | "gamegear"
-        | "game gear"
-        | "sega game gear" => "sms",
-
-        // Super Nintendo / Super Famicom
-        "snes"
-        | "sfc"
-        | "supernes"
-        | "super nes"
-        | "supernintendo"
-        | "super nintendo"
-        | "super famicom"
-        | "snes msu1"
-        | "snesmsu1"
-        | "satellaview"
-        | "sufami"
-        | "super nintendo entertainment system"
-        | "nintendo super nintendo entertainment system"
-        | "nintendo satellaview"
-        | "nintendo sufami turbo" => "snes",
-
-        // Mega Drive / Genesis / Mega CD / 32X
-        "md"
-        | "megadrive"
-        | "mega drive"
-        | "genesis"
-        | "gen"
-        | "segacd"
-        | "sega cd"
-        | "megacd"
-        | "mega cd"
-        | "mcd"
-        | "md cd"
-        | "sega32x"
-        | "sega 32x"
-        | "32x"
-        | "sega mega drive"
-        | "sega genesis"
-        | "sega mega drive genesis"
-        | "sega mega cd sega cd"
-        | "sega mega cd"
-        | "sega sega cd" => "md",
-
-        // Nintendo 64 & 64DD
-        "n64"
-        | "n64dd"
-        | "nintendo64"
-        | "nintendo 64"
-        | "nintendo nintendo 64"
-        | "nintendo nintendo 64dd" => "n64",
-
-        // Original Xbox
-        "xbox" | "ogxbox" | "microsoft xbox" => "xbox",
-
-        // All emuforge handheld, arcade, and classic console systems (standard ES-DE + No-Intro names)
-        "gb"
-        | "gameboy"
-        | "game boy"
-        | "nintendo game boy"
-        | "gbc"
-        | "gameboycolor"
-        | "game boy color"
-        | "nintendo game boy color" => "gb",
-        "gba" | "gameboyadvance" | "game boy advance" | "nintendo game boy advance" => "gba",
-        "nds" | "ds" | "nintendods" | "nintendo ds" | "nintendo nintendo ds" => "nds",
-        "psx" | "ps1" | "playstation" | "sony playstation" => "psx",
-        "pcengine"
-        | "pce"
-        | "tg16"
-        | "pcenginecd"
-        | "pcecd"
-        | "tgcd"
-        | "turbografx16"
-        | "turbografx 16"
-        | "supergrafx"
-        | "nec pc engine turbografx 16"
-        | "nec pc engine cd turbografx cd"
-        | "nec pc engine supergrafx" => "pcengine",
-        "neogeo" | "neo geo" | "snk neo geo" | "neogeocd" | "snk neo geo cd" => "neogeo",
-        "ngp"
-        | "ngpc"
-        | "neogeopocket"
-        | "neogeo pocket"
-        | "snk neogeo pocket"
-        | "snk neogeo pocket color" => "ngp",
-        "lynx" | "atarilynx" | "atari lynx" | "atari atari lynx" => "lynx",
-        "wonderswan"
-        | "ws"
-        | "bandai wonderswan"
-        | "wonderswancolor"
-        | "wsc"
-        | "bandai wonderswan color" => "wonderswan",
-        "colecovision" | "coleco" | "cv" | "coleco colecovision" => "colecovision",
-        "atari2600" | "a2600" | "2600" | "atari 2600" | "atari atari 2600" | "atari5200"
-        | "a5200" | "5200" | "atari 5200" | "atari atari 5200" | "atari7800" | "a7800" | "7800"
-        | "atari 7800" | "atari atari 7800" => "atari2600",
-        "intellivision" | "intv" | "mattel intellivision" => "intellivision",
-        "odyssey2" | "o2" | "videopac" | "magnavox odyssey 2" | "philips videopac g7000" => {
-            "odyssey2"
-        }
-        "vectrex" | "gce vectrex" => "vectrex",
-        "arcade" | "cabemu" | "mame" | "fbneo" | "fba" | "final burn neo" => "arcade",
-        _ => return None,
-    };
-    Some(id)
-}
-
-/// Discovers matching `(system_index, subfolder_path)` pairs inside a root ROM directory.
+/// **The systems' folders in a folder of games**, with each system's place in [`SYSTEMS`], by what
+/// they are called ([`crate::folder_names`]): those in it, in its `roms` (`roms/snes`), and in a
+/// maker's (`Nintendo/SNES`). A system can have several.
 pub fn discover_in_root(root_dir: &Path) -> Vec<(usize, PathBuf)> {
-    let mut found = Vec::new();
-    for item in list(root_dir) {
-        if !item.folder {
-            continue;
-        }
-        let Some(name) = item.path.file_name().and_then(|n| n.to_str()) else {
-            continue;
-        };
-        let Some(sys_id) = match_system_folder(name) else {
-            continue;
-        };
-        if let Some(at) = crate::system(sys_id) {
-            found.push((at, item.path));
+    fn look(folder: &Path, deep: usize, found: &mut Vec<(usize, PathBuf)>) {
+        for item in list(folder).into_iter().filter(|item| item.folder) {
+            let Some(name) = item.path.file_name().and_then(|n| n.to_str()) else { continue };
+            if let Some(system) = system_of(name).and_then(crate::system) {
+                found.push((system, item.path));
+            } else if deep > 0 && holds_systems(name) {
+                look(&item.path, deep - 1, found);
+            }
         }
     }
+    let mut found = Vec::new();
+    look(root_dir, HOLDERS_DEEP, &mut found);
     found.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
     found
 }
@@ -539,13 +387,38 @@ mod tests {
         }
         let found = discover_in_root(root_dir.path());
         assert_eq!(found.len(), 9, "bios_dumps ignored; all 9 console dirs discovered");
+    }
+
+    #[test]
+    fn the_layouts_of_other_front_ends_are_found() {
+        let at = tempfile::tempdir().expect("a folder");
+        for folder in [
+            "roms/genesis",
+            "roms/segacd/Sonic CD (USA)",
+            "roms/Nintendo/Game Boy",
+            "bios/psx",
+            "snes/roms",
+            "snes/bios",
+            "holiday/nes",
+        ] {
+            std::fs::create_dir_all(at.path().join(folder)).expect("folders");
+        }
+        let found: Vec<(&str, String)> = discover_in_root(at.path())
+            .into_iter()
+            .map(|(system, path)| {
+                let path = path.strip_prefix(at.path()).expect("in it");
+                (SYSTEMS[system].folder, path.to_string_lossy().into_owned())
+            })
+            .collect();
+        let of = |system, path: &str| (system, path.to_owned());
         assert_eq!(
-            match_system_folder("Nintendo - Nintendo Entertainment System (Headered)"),
-            Some("nes")
+            found,
+            [
+                of("snes", "snes"),
+                of("md", "roms/genesis"),
+                of("md", "roms/segacd"),
+                of("gb", "roms/Nintendo/Game Boy"),
+            ]
         );
-        assert_eq!(match_system_folder("Sega - Master System - Mark III"), Some("sms"));
-        assert_eq!(match_system_folder("Sega - Mega CD & Sega CD"), Some("md"));
-        assert_eq!(match_system_folder("Sega - SG-1000"), Some("sg1000"));
-        assert_eq!(match_system_folder("bios_dumps"), None);
     }
 }

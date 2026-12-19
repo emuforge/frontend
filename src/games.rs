@@ -217,14 +217,14 @@ pub fn find(folder: &Path, kinds: &[&str]) -> Vec<PathBuf> {
 pub fn find_items(folder: &Path, kinds: &[&str]) -> Vec<Item> {
     let mut found = Vec::new();
     walk(folder, kinds, 0, &mut found);
-    let mut hidden: HashSet<PathBuf> = found.iter().flat_map(|item| tracks(&item.path)).collect();
-    for item in &found {
-        hidden.extend(m3u_discs(&item.path));
-    }
+    // A sheet that was made on Windows can have other capitals than its files.
+    let key = |path: &Path| path.to_string_lossy().to_lowercase();
+    let named = found.iter().flat_map(|item| [tracks(&item.path), m3u_discs(&item.path)]);
+    let hidden: HashSet<String> = named.flatten().map(|path| key(&path)).collect();
     let mut games: Vec<Item> = found
         .into_iter()
         .filter(|item| {
-            is_kind(&item.path, kinds) && !hidden.contains(&item.path) && !is_bios(&item.path)
+            is_kind(&item.path, kinds) && !hidden.contains(&key(&item.path)) && !is_bios(&item.path)
         })
         .collect();
     games.sort_by(|a, b| a.path.cmp(&b.path));
@@ -251,6 +251,12 @@ fn walk(folder: &Path, kinds: &[&str], depth: usize, found: &mut Vec<Item>) {
         return;
     }
     for inner in folders {
+        // RomM can have a console's files beside its games: `snes/roms` and `snes/bios`.
+        let name = inner.path.file_name().unwrap_or_default().to_string_lossy();
+        if crate::folder_names::is_for_bios(&name) {
+            continue;
+        }
+        drop(name);
         walk(&inner.path, kinds, depth + 1, found);
     }
 }
@@ -284,7 +290,7 @@ fn m3u_discs(path: &Path) -> Vec<PathBuf> {
     text.lines()
         .map(str::trim)
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .map(|rel| folder.join(rel))
+        .map(|rel| folder.join(if cfg!(windows) { rel.into() } else { rel.replace('\\', "/") }))
         .collect()
 }
 
@@ -312,7 +318,8 @@ fn tracks(path: &Path) -> Vec<PathBuf> {
                 Some(quoted) => quoted.split('"').next()?,
                 None => rest.rsplit_once(' ').map_or(rest, |(name, _)| name),
             };
-            Some(folder.join(name))
+            // Only its name counts: a sheet can have a path of the computer that made it.
+            Some(folder.join(name.rsplit(['/', '\\']).next()?))
         })
         .collect()
 }
@@ -342,12 +349,15 @@ mod tests {
         put("Disc/Disc (Track 1).bin", "");
         put("Disc/Disc (Track 2).bin", "");
         put("a/b/c/d/too deep.md", "");
+        put("segacd/Other (USA)/Other.cue", "FILE \"C:\\rips\\OTHER.BIN\" BINARY\n");
+        put("segacd/Other (USA)/Other.bin", "");
+        put("bios/boot.bin", "");
         put("[BIOS] 32X M68000 (USA).zip", "");
         let found: Vec<String> = find(games, &["md", "bin", "cue", "zip"])
             .iter()
             .map(|path| path.strip_prefix(games).expect("in it").to_string_lossy().into_owned())
             .collect();
-        assert_eq!(found, ["A game.zip", "Disc/Disc.cue", "USA/Sonic/Sonic.md", "b game.bin"]);
+        assert_eq!(found, ["A game.zip", "Disc/Disc.cue", "USA/Sonic/Sonic.md", "b game.bin", "segacd/Other (USA)/Other.cue"]);
     }
 
     #[test]
