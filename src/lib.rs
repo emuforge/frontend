@@ -45,6 +45,8 @@ pub mod qr;
 pub mod report;
 pub mod saves;
 pub mod saves_view;
+#[cfg(not(target_family = "wasm"))]
+pub mod server_client;
 pub mod settings;
 pub mod setup;
 pub mod setup_view;
