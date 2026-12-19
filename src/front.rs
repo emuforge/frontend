@@ -180,6 +180,69 @@ impl Front {
         ));
     }
 
+    /// Pairs a native frontend with an `emuserver` from any supported QR pairing string
+    /// (`efk_<id>_<secret>@<url>`, `<url>/#key=efk_...`, or `emuforge://pair?...`),
+    /// verifies authentication live via `/api/me`, persists it into `settings.txt`, activates it,
+    /// and kicks off background sync.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn pair_server_native(
+        &mut self,
+        raw: &str,
+        label: Option<&str>,
+    ) -> Result<crate::settings::ServerProfile, String> {
+        let (client, spec) = crate::server_client::ServerClient::from_pairing(raw)?;
+        let me = client.me()?;
+        if !me.authenticated {
+            return Err("server rejected pairing key".into());
+        }
+        let info = client.server_info().ok();
+        let profile_name = info
+            .as_ref()
+            .map(|i| i.current_profile_name.clone())
+            .filter(|s| !s.is_empty())
+            .or(me.user)
+            .unwrap_or_else(|| "Player".into());
+        let host = spec
+            .url
+            .trim_start_matches("https://")
+            .trim_start_matches("http://")
+            .trim_end_matches('/');
+        let name = label
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| host.to_owned());
+        let id = self
+            .settings
+            .servers
+            .iter()
+            .find(|s| s.url == spec.url && s.profile == profile_name)
+            .map(|s| s.id.clone())
+            .unwrap_or_else(|| {
+                (1usize..)
+                    .map(|n| format!("srv-{n}"))
+                    .find(|cand| !self.settings.servers.iter().any(|s| s.id == *cand))
+                    .unwrap_or_else(|| "srv-1".into())
+            });
+        let entry = crate::settings::ServerProfile {
+            id: id.clone(),
+            name,
+            url: spec.url,
+            profile: profile_name,
+            key: spec.key,
+        };
+        if let Some(existing) = self.settings.servers.iter_mut().find(|s| s.id == id) {
+            *existing = entry.clone();
+        } else {
+            self.settings.servers.push(entry.clone());
+        }
+        self.settings.active_server = Some(id);
+        let _ = self.settings.write(&self.data);
+        self.sync_active_server();
+        self.changed = true;
+        Ok(entry)
+    }
+
     /// Loads persisted `hotkeys.txt` text from `emuserver` into `Front` and any open Settings view.
     pub fn set_hotkeys_text(&mut self, text: &str) {
         if text.trim().is_empty() {
