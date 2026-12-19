@@ -30,6 +30,8 @@ pub enum ContextAction {
     EditMetadata,
     /// Open the Versions & Core picker.
     Versions,
+    /// Open the list of the game's saves on the server.
+    Saves,
     /// Clear manual player edits for this title.
     ResetEdits,
     /// Scrape missing metadata for one system (or all systems if `None`).
@@ -58,6 +60,7 @@ impl ContextMenu {
         title: String,
         has_versions: bool,
         has_player_edits: bool,
+        has_saves: bool,
     ) -> Self {
         let mut items = vec![
             (ui::PLAY, "Play".into(), ContextAction::Play, false),
@@ -66,6 +69,9 @@ impl ContextMenu {
             (ui::IMAGE, "Change Artwork...".into(), ContextAction::ChangeArtwork, false),
             (ui::EDIT, "Edit Metadata...".into(), ContextAction::EditMetadata, false),
         ];
+        if has_saves {
+            items.insert(1, (ui::DATABASE, "Saves...".into(), ContextAction::Saves, false));
+        }
         if has_versions {
             items.push((ui::SLIDERS, "Versions & Core...".into(), ContextAction::Versions, false));
         }

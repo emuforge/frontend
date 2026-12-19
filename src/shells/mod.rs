@@ -345,6 +345,7 @@ pub(crate) fn draw_overlays(home: &mut Home, canvas: &mut Canvas<'_>, overlay: R
         }
         home.art_modal = Some(modal);
     }
+    home.draw_save_picker(canvas, Rect::new(0.0, 0.0, size.0, size.1), overlay, u);
     if let Some((said, _)) = &home.said
         && !matches!(theme.style, UiStyle::Deck | UiStyle::Forge01)
         && !(matches!(theme.style, UiStyle::Folio | UiStyle::Kart) && !home.is_mobile_mode())

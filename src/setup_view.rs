@@ -7579,6 +7579,43 @@ impl SetupView {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// The saves on the server whose library is shown, and the list of one game's over them.
+    fn draw_server_saves(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        text: &mut Text,
+        theme: &Theme,
+        u: f32,
+        area: Rect,
+        setup: &Setup,
+    ) {
+        let mut scrolled = self.scrolled + self.scroll_over.offset;
+        let chosen = (!setup.sidebar_focus).then_some(setup.saves.selected);
+        let mut games = Vec::new();
+        crate::save_picker::draw_games(
+            canvas,
+            text,
+            theme,
+            u,
+            area,
+            setup.saves.server.as_ref(),
+            chosen,
+            (&mut scrolled, self.follow, &mut self.max_scroll),
+            &mut games,
+        );
+        if self.follow {
+            self.scrolled = scrolled;
+        }
+        let hit = |(place, at)| (place, Hit::Saves(SavesHit::OpenServerGame(at)));
+        self.hits.extend(games.into_iter().map(hit));
+        if let Some(picker) = &setup.saves.picker {
+            let mut found = Vec::new();
+            crate::save_picker::draw(canvas, text, theme, u, area, picker, &mut found);
+            let hit = |(place, hit)| (place, Hit::Saves(SavesHit::Picker(hit)));
+            self.hits.extend(found.into_iter().map(hit));
+        }
+    }
+
     fn draw_saves(
         &mut self,
         canvas: &mut Canvas<'_>,
@@ -7589,6 +7626,10 @@ impl SetupView {
         mobile: bool,
         setup: &Setup,
     ) {
+        if setup.facts.server_mode {
+            self.draw_server_saves(canvas, text, theme, u, area, setup);
+            return;
+        }
         let mut scroll_pos = self.scrolled + self.scroll_over.offset;
         crate::saves_view::draw(
             canvas,
@@ -8811,6 +8852,13 @@ fn bottom_hints(setup: &Setup) -> Vec<(&'static str, &'static str)> {
                 (prompt::B, "Profiles"),
             ],
         },
+        Page::Main if setup.category == Category::Saves && setup.facts.server_mode => {
+            if setup.saves.picker.is_some() {
+                vec![(prompt::A, "Use Save"), (prompt::X, "Delete"), (prompt::B, "Close")]
+            } else {
+                vec![(prompt::DPAD, "Select Game"), (prompt::A, "Saves"), (prompt::B, "Sidebar")]
+            }
+        }
         Page::Main if setup.category == Category::Saves => match &setup.saves.page {
             SavesPage::CoreList => {
                 vec![(prompt::DPAD, "Select Core"), (prompt::A, "Open"), (prompt::B, "Sidebar")]

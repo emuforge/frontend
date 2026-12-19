@@ -16,6 +16,8 @@ use crate::controllers::ControlUiMode;
 use crate::draw::{Canvas, Text};
 use crate::home::Home;
 use crate::meta::{Meta, ProviderChoice, creds::Credentials};
+use crate::remote::{Save, SavedGame};
+use crate::save_picker::SaveAsk;
 use crate::settings::{Place, Settings};
 use crate::setup::{Category, Effect, Facts, MobileCtrlTab, Part, Setup};
 use crate::setup_view::{Hit, SetupView};
@@ -234,6 +236,34 @@ impl Front {
             self.home.mark_changed();
         } else {
             self.open_settings(None);
+        }
+        self.changed = true;
+    }
+
+    /// What the screens of saves ask of the server, for the host.
+    pub fn take_save_asks(&mut self) -> Vec<SaveAsk> {
+        let mut all = std::mem::take(&mut self.home.save_asks);
+        if let Some(setup) = &mut self.setup {
+            all.append(&mut setup.saves.asks);
+        }
+        all
+    }
+
+    /// The saves of the game of a file on the server came, or why they did not.
+    pub fn saves_came(&mut self, file: &str, saves: Result<Vec<Save>, String>) {
+        let open = self.setup.as_mut().and_then(|setup| setup.saves.picker.as_mut());
+        for picker in open.into_iter().chain(&mut self.home.save_picker) {
+            if picker.file == file {
+                picker.came(saves.clone());
+            }
+        }
+        self.changed = true;
+    }
+
+    /// All saves on the server came, or why they did not.
+    pub fn all_saves_came(&mut self, saves: Result<Vec<SavedGame>, String>) {
+        if let Some(setup) = &mut self.setup {
+            setup.saves.server = Some(saves);
         }
         self.changed = true;
     }

@@ -25,6 +25,7 @@ use forge_app::standalone::Waker;
 
 use crate::SYSTEMS;
 use crate::cards;
+use crate::save_picker::{self, SaveAsk, SaveFlow, SaveHit, SavePicker};
 use crate::draw::{Canvas, Face, Image, Rect, Rgba, Text};
 #[cfg(not(target_family = "wasm"))]
 use crate::game_menu::InGame;
@@ -279,6 +280,8 @@ pub(crate) struct KartNav {
 /// What can be pointed at on the home screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Hit {
+    /// The list of saves.
+    Saves(SaveHit),
     TitleBarDrag,
     WinMinimize,
     WinMaximize,
@@ -511,6 +514,9 @@ pub struct Home {
     pub(crate) research_modal: Option<ResearchModal>,
     pub(crate) art_modal: Option<ArtModal>,
     wants_art_file: bool,
+    pub(crate) save_picker: Option<SavePicker>,
+    /// What the list of saves asks of the server, for the host.
+    pub(crate) save_asks: Vec<SaveAsk>,
     /// A server's game that was started and is not on this computer, for the host to get.
     pub(crate) wants_game: Option<PathBuf>,
     /// The file here of the server's game that is started now.
@@ -704,6 +710,8 @@ impl Home {
             research_modal: None,
             art_modal: None,
             wants_art_file: false,
+            save_picker: None,
+            save_asks: Vec::new(),
             wants_game: None,
             #[cfg(not(target_family = "wasm"))]
             game_here: None,
@@ -785,6 +793,7 @@ impl Home {
             || self.versions.is_some()
             || self.edit_modal.is_some()
             || self.research_modal.is_some()
+            || self.save_picker.is_some()
             || self.art_modal.is_some()
             || self.start_menu.is_some()
             || self.context.is_some()
@@ -2886,7 +2895,8 @@ impl Home {
             .zip(entry.identity.as_ref())
             .and_then(|(m, id)| m.facts(entry.system, &id.id))
             .is_some_and(|f| f.matched.iter().any(|(_, how)| *how == How::Player));
-        self.context = Some(ContextMenu::for_game(at, title, has_versions, has_edits));
+        let has_saves = crate::remote::id_of(&entry.path).is_some();
+        self.context = Some(ContextMenu::for_game(at, title, has_versions, has_edits, has_saves));
         self.changed = true;
     }
 
@@ -2900,11 +2910,32 @@ impl Home {
             ContextAction::ChangeArtwork => self.open_art_modal(ArtSlot::Cover),
             ContextAction::EditMetadata => self.open_edit_modal(),
             ContextAction::Versions => self.open_versions(),
+            ContextAction::Saves => self.open_saves(),
             ContextAction::ResetEdits => self.reset_player_edits(),
             ContextAction::ScrapeSystemMissing(sys) => self.scrape_system(sys, true),
             ContextAction::ScrapeSystemAll(sys) => self.scrape_system(sys, false),
         }
         Flow::Stay
+    }
+
+    /// Opens the list of the chosen game's saves on the server.
+    fn open_saves(&mut self) {
+        let Some(group) = self.chosen_group().cloned() else { return };
+        let entry = self.entry(group.chosen()).clone();
+        let Some(file) = crate::remote::id_of(&entry.path) else { return };
+        let picker = SavePicker::new(file.to_owned(), self.display_name(&entry));
+        self.save_asks.push(picker.ask());
+        self.save_picker = Some(picker);
+        self.anim.on_overlay_open(self.gpu_accelerated);
+    }
+
+    fn save_flow(&mut self, flow: SaveFlow) {
+        match flow {
+            SaveFlow::Stay => {}
+            SaveFlow::Close => self.save_picker = None,
+            SaveFlow::Ask(ask) => self.save_asks.push(ask),
+        }
+        self.changed = true;
     }
 
     fn chosen_path(&self) -> Option<PathBuf> {
@@ -3649,9 +3680,26 @@ impl Home {
             }
             self.art_modal = Some(modal);
         }
+        self.draw_save_picker(canvas, full, safe, u);
         if let Some(yes) = self.quit_confirm {
             self.draw_quit_confirm(canvas, full, u, yes);
         }
+    }
+
+    /// Draws the list of saves, if it is open, in `safe` over all of `full`.
+    pub(crate) fn draw_save_picker(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        full: Rect,
+        safe: Rect,
+        u: f32,
+    ) {
+        let Some(picker) = &self.save_picker else { return };
+        self.hits.push((full, Hit::Saves(SaveHit::Outside)));
+        let mut found = Vec::new();
+        let theme = self.theme;
+        save_picker::draw(canvas, &mut self.text, &theme, u, safe, picker, &mut found);
+        self.hits.extend(found.into_iter().map(|(place, hit)| (place, Hit::Saves(hit))));
     }
 
     fn draw_mobile_landscape_systems(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
@@ -6447,6 +6495,11 @@ impl View for Home {
             return Flow::Stay;
         }
 
+        if let Some(flow) = self.save_picker.as_mut().map(|picker| picker.press(button)) {
+            self.save_flow(flow);
+            return Flow::Stay;
+        }
+
         // 0. Change Artwork picker modal
         let is_mobile_now = self.is_mobile_mode();
         if let Some(modal) = &mut self.art_modal {
@@ -7155,6 +7208,12 @@ impl View for Home {
                 }
                 return Flow::Stay;
             }
+            Hit::Saves(hit) => {
+                if let Some(flow) = self.save_picker.as_mut().map(|picker| picker.hit(hit)) {
+                    self.save_flow(flow);
+                }
+                return Flow::Stay;
+            }
             Hit::Context(ch) => {
                 match ch {
                     ContextHit::Item(i) => {
@@ -7228,7 +7287,10 @@ impl View for Home {
                         .facts_of(&entry)
                         .0
                         .is_some_and(|f| f.matched.iter().any(|(_, h)| *h == How::Player));
-                    self.context = Some(ContextMenu::for_game(pos, title, has_versions, has_edits));
+                    let has_saves = crate::remote::id_of(&entry.path).is_some();
+                    let menu =
+                        ContextMenu::for_game(pos, title, has_versions, has_edits, has_saves);
+                    self.context = Some(menu);
                 }
             }
             Hit::FullscreenToggle => self.wants_fullscreen = true,
@@ -7414,6 +7476,7 @@ impl View for Home {
             && self.versions.is_none()
             && self.edit_modal.is_none()
             && self.research_modal.is_none()
+            && self.save_picker.is_none()
             && self.art_modal.is_none()
             && self.quit_confirm.is_none()
         {
@@ -7550,6 +7613,7 @@ impl View for Home {
     fn close(&mut self) -> Flow {
         if self.edit_modal.take().is_some()
             || self.research_modal.take().is_some()
+            || self.save_picker.take().is_some()
             || self.art_modal.take().is_some()
             || self.versions.take().is_some()
             || self.info_overlay.take().is_some()
@@ -7791,6 +7855,7 @@ impl View for Home {
         if self.playing.is_none()
             && self.edit_modal.is_none()
             && self.research_modal.is_none()
+            && self.save_picker.is_none()
             && self.art_modal.is_none()
         {
             self.open_search(false);
@@ -8325,6 +8390,59 @@ mod tests {
             m_game_bottom <= m_key_y,
             "mobile DECK results ({m_game_bottom}) must not overlap OSK ({m_key_y})"
         );
+    }
+
+    #[test]
+    fn the_saves_of_a_servers_game_are_chosen_from_in_every_shell() {
+        let game = crate::remote::RemoteGame {
+            id: "f1".into(),
+            system: "nes".into(),
+            file: "Some Game (USA).nes".into(),
+            game: Some(crate::identify::Identity { id: "abc".into(), ..Default::default() }),
+            ..Default::default()
+        };
+        let mut screen = Home::new(Library::from_entries(Vec::new()), Vec::new(), false, None);
+        screen.set_remote_entries(vec![game.entry().expect("an entry")]);
+        let save = |id, at, in_use| crate::remote::Save {
+            id,
+            at,
+            in_use,
+            kind: "battery".into(),
+            device: "deck".into(),
+            ..Default::default()
+        };
+        for style in crate::theme::UiStyle::ALL {
+            screen.set_theme_spec(ThemeSpec { style, ..Default::default() });
+            for (size, mobile) in [((1280, 720), false), ((390, 844), true), ((844, 390), true)] {
+                screen.mobile_mode = mobile;
+                screen.open_game_context((200.0, 200.0));
+                let menu = screen.context.clone().expect("a menu");
+                let at = menu.items.iter().position(|item| item.2 == ContextAction::Saves);
+                screen.run_context_action(menu.items[at.expect("its saves")].2);
+                assert_eq!(std::mem::take(&mut screen.save_asks), [SaveAsk::Of { file: "f1".into() }]);
+                let picker = screen.save_picker.as_mut().expect("the list");
+                picker.came(Ok((1..=9).map(|id| save(id, id * 1000, id == 4)).collect()));
+                let mut pixels = vec![0; size.0 as usize * size.1 as usize * 4];
+                let press = |screen: &mut Home, pixels: &mut Vec<u8>, want: SaveHit| {
+                    screen.draw(pixels, size);
+                    let place = screen.hits.iter().rev().find(|(_, hit)| *hit == Hit::Saves(want));
+                    let (r, _) = place.unwrap_or_else(|| panic!("{want:?} {style:?} {size:?}"));
+                    assert!(r.x >= 0.0 && r.x + r.w <= size.0 as f32, "{want:?} {style:?} {size:?}");
+                    assert!(r.y >= 0.0 && r.y + r.h <= size.1 as f32, "{want:?} {style:?} {size:?}");
+                    let at = (f64::from(r.x + r.w / 2.0), f64::from(r.y + r.h / 2.0));
+                    screen.point(at, Point::Click);
+                };
+                press(&mut screen, &mut pixels, SaveHit::Row(1));
+                press(&mut screen, &mut pixels, SaveHit::Use);
+                let ask = SaveAsk::Use { file: "f1".into(), id: 9 };
+                assert_eq!(std::mem::take(&mut screen.save_asks), [ask]);
+                press(&mut screen, &mut pixels, SaveHit::Delete);
+                press(&mut screen, &mut pixels, SaveHit::Keep);
+                assert!(screen.save_asks.is_empty());
+                press(&mut screen, &mut pixels, SaveHit::Close);
+                assert!(screen.save_picker.is_none(), "{style:?}");
+            }
+        }
     }
 
     #[test]

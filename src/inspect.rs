@@ -16,6 +16,7 @@ use crate::SYSTEMS;
 use crate::draw::{Canvas, Text, to_inspect_rect};
 use crate::home::{FocusZone, Hit as HomeHit, Home, TabKind};
 use crate::meta_ui::{ArtHit, ContextHit, EditHit, ResearchHit, ScanHit};
+use crate::save_picker::{SaveHit, SavePicker};
 use crate::settings::Settings;
 use crate::setup::{Category, Page as SetupPage, Part, Setup};
 use crate::setup_view::{Hit as SetupHit, SetupView};
@@ -34,6 +35,8 @@ pub(crate) fn inspect_home(home: &mut Home, size: (u32, u32), out: &mut UiRecord
         stack.push("quit_confirm".into());
     } else if home.art_modal.is_some() {
         stack.push("art_modal".into());
+    } else if home.save_picker.is_some() {
+        stack.push("saves".into());
     } else if home.research_modal.is_some() {
         stack.push("research_modal".into());
     } else if home.edit_modal.is_some() {
@@ -144,6 +147,7 @@ pub(crate) fn inspect_home(home: &mut Home, size: (u32, u32), out: &mut UiRecord
             | HomeHit::Context(ContextHit::Item(_))
             | HomeHit::Edit(_)
             | HomeHit::Research(_)
+            | HomeHit::Saves(_)
             | HomeHit::Art(_)
             | HomeHit::QuitPanel
             | HomeHit::QuitConfirm(_)
@@ -212,6 +216,8 @@ fn is_active_modal_hit(home: &Home, hit: HomeHit) -> bool {
         matches!(hit, HomeHit::QuitConfirm(_) | HomeHit::QuitPanel | HomeHit::QuitOutside)
     } else if home.art_modal.is_some() {
         matches!(hit, HomeHit::Art(_))
+    } else if home.save_picker.is_some() {
+        matches!(hit, HomeHit::Saves(_))
     } else if home.research_modal.is_some() {
         matches!(hit, HomeHit::Research(_))
     } else if home.edit_modal.is_some() {
@@ -229,6 +235,23 @@ fn is_active_modal_hit(home: &Home, hit: HomeHit) -> bool {
     } else {
         true
     }
+}
+
+/// What is under the pointer in the list of saves.
+fn save_element(m: &mut UiElementMeta, hit: SaveHit, picker: Option<&SavePicker>) {
+    (m.role, m.label) = match hit {
+        SaveHit::Row(at) => {
+            m.focused = picker.is_some_and(|picker| picker.chosen == at);
+            (UiRole::MenuItem, format!("Save {}", at + 1))
+        }
+        SaveHit::Use => (UiRole::Button, "Use This Save".into()),
+        SaveHit::Delete => (UiRole::Button, "Delete Save".into()),
+        SaveHit::Keep => (UiRole::Button, "Keep Save".into()),
+        SaveHit::Close => (UiRole::Button, "Close".into()),
+        SaveHit::Outside => (UiRole::Backdrop, "Backdrop".into()),
+        SaveHit::Panel => (UiRole::Backdrop, "Saves".into()),
+    };
+    m.pad_focusable = m.role != UiRole::Backdrop;
 }
 
 /// Runs a full inspection pass on Settings ([`SetupView`] + [`Setup`]).
@@ -597,6 +620,9 @@ fn describe_home_hit(
                 m.label = "Modal".into();
             }
         },
+        HomeHit::Saves(hit) => {
+            save_element(&mut m, hit, home.save_picker.as_ref());
+        }
         HomeHit::Research(r) => match r {
             ResearchHit::QueryBox => {
                 m.role = UiRole::Input;

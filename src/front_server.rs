@@ -12,12 +12,15 @@ use forge_app::clock::Instant;
 use super::Front;
 use crate::meta::Meta;
 use crate::places;
+use crate::remote::{Save, SavedGame};
+use crate::save_picker::SaveAsk;
 use crate::server_client::ServerClient;
 use crate::server_files::GameFiles;
 use crate::server_link::ServerLink;
 use crate::server_saves::GameSaves;
 use crate::server_sync::{self, ServerSyncSnapshot};
 use crate::settings::ServerProfile;
+use crate::setup::Category;
 
 /// How often a game that is coming says how much of it is there.
 const TELL: Duration = Duration::from_millis(250);
@@ -28,6 +31,8 @@ enum Done {
     Synced(Box<Result<ServerSyncSnapshot, String>>),
     Said(String),
     Told(String),
+    Saves(String, Result<Vec<Save>, String>),
+    AllSaves(Result<Vec<SavedGame>, String>),
     Quiet,
     Got {
         game: PathBuf,
@@ -212,6 +217,14 @@ impl Front {
                 }
                 Done::Told(what) => self.say_anywhere(what),
                 Done::Quiet => {}
+                Done::Saves(file, saves) => {
+                    self.saves_came(&file, saves);
+                    // The page behind the list shows which one is in use.
+                    if self.setup.as_ref().is_some_and(|s| s.category == Category::Saves) {
+                        self.ask_saves(SaveAsk::All);
+                    }
+                }
+                Done::AllSaves(saves) => self.all_saves_came(saves),
                 Done::Got { game, here, files, saves, warning } => {
                     // The player chose another game while this one was coming.
                     if self.server.coming.as_ref().is_none_or(|coming| coming.path != game) {
@@ -235,6 +248,9 @@ impl Front {
                     }
                 }
             }
+        }
+        for ask in self.take_save_asks() {
+            self.ask_saves(ask);
         }
         if let Some(game) = self.home.wants_game.take() {
             self.get_game(game);
@@ -268,8 +284,30 @@ impl Front {
         }
     }
 
+    fn ask_saves(&mut self, ask: SaveAsk) {
+        let Some(server) = self.server() else { return };
+        self.in_background(move || {
+            let client = ServerClient::new(&server.url, &server.key);
+            let (file, done) = match ask {
+                SaveAsk::All => return Done::AllSaves(client.all_saves()),
+                SaveAsk::Of { file } => (file, Ok(())),
+                SaveAsk::Use { file, id } => (file, client.use_save(id)),
+                SaveAsk::Delete { file, id } => (file, client.delete_save(id)),
+            };
+            let saves = done.and_then(|()| client.saves(&file));
+            Done::Saves(file, saves)
+        });
+    }
+
     /// When it has to look again by itself.
     pub(super) fn server_next(&self) -> Option<Instant> {
+        // What a press asked for is looked at right after it.
+        let asked = self.home.wants_game.is_some()
+            || !self.home.save_asks.is_empty()
+            || self.setup.as_ref().is_some_and(|setup| !setup.saves.asks.is_empty());
+        if asked {
+            return Some(Instant::now());
+        }
         self.server.coming.as_ref().map(|coming| coming.told + TELL)
     }
 

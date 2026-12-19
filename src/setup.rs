@@ -21,6 +21,8 @@ use crate::core_settings::{
 use crate::icons::ui;
 use crate::meta::ProviderChoice;
 use crate::meta::creds::Credentials;
+use crate::remote::SavedGame;
+use crate::save_picker::{SaveAsk, SaveFlow, SaveHit, SavePicker};
 use crate::settings::{Place, PortConfig, Settings, region_name};
 use crate::theme::{CustomSlot, CustomTheme, EMULATOR_THEMES, ThemeMode, hsv_to_rgb, rgb_to_hsv};
 
@@ -462,11 +464,21 @@ pub struct SavesUi {
     pub selected: usize,
     /// Horizontal action button column on the focused row.
     pub action_col: usize,
+    /// The saves on the server whose library is shown, once they came.
+    pub server: Option<Result<Vec<SavedGame>, String>>,
+    /// The list of one game's, if it is open.
+    pub picker: Option<SavePicker>,
+    /// What is asked of the server, for the host.
+    pub asks: Vec<SaveAsk>,
 }
 
 /// Click/tap actions emitted by the Global `Saves` view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SavesHit {
+    /// Open the list of a game's saves on the server, by its place.
+    OpenServerGame(usize),
+    /// In that list.
+    Picker(SaveHit),
     /// Open the global data folder in the OS file manager (desktop).
     OpenDataFolder,
     /// Open the active core's data folder in the OS file manager (desktop).
@@ -1229,6 +1241,10 @@ impl Setup {
             self.saves.page = SavesPage::CoreList;
             self.saves.selected = 0;
             self.saves.action_col = 0;
+            self.saves.picker = None;
+            if self.facts.server_mode {
+                self.saves.asks.push(SaveAsk::All);
+            }
         }
         self.chosen = first_choosable(&self.rows(settings));
     }
@@ -1719,6 +1735,9 @@ impl Setup {
 
     /// Steps one level up inside `Category::Saves`. Returns `true` if handled.
     pub fn back_saves(&mut self) -> bool {
+        if self.saves.picker.take().is_some() {
+            return true;
+        }
         match self.saves.page.clone() {
             SavesPage::GameDetail { emulator, display_name, core_dir, .. } => {
                 self.saves.page = SavesPage::CoreGames { emulator, display_name, core_dir };
@@ -1741,6 +1760,27 @@ impl Setup {
         self.sidebar_focus = false;
         self.said = None;
         match hit {
+            SavesHit::OpenServerGame(at) => {
+                self.saves.selected = at;
+                let game = self.saves.server.as_ref().and_then(|all| all.as_ref().ok()?.get(at));
+                match game.map(|game| (game.file.clone(), game.name.clone())) {
+                    Some((Some(file), name)) => {
+                        let picker = SavePicker::new(file, name);
+                        self.saves.asks.push(picker.ask());
+                        self.saves.picker = Some(picker);
+                    }
+                    Some((None, _)) => {
+                        self.said = Some("Its game is not on the server any more".into());
+                    }
+                    None => {}
+                }
+                Effect::None
+            }
+            SavesHit::Picker(hit) => {
+                let flow = self.saves.picker.as_mut().map(|picker| picker.hit(hit));
+                self.save_flow(flow);
+                Effect::None
+            }
             SavesHit::OpenDataFolder => Effect::OpenFolder(self.facts.data.clone()),
             SavesHit::OpenCoreFolder => match &self.saves.page {
                 SavesPage::CoreGames { core_dir, .. } | SavesPage::GameDetail { core_dir, .. } => {
@@ -3105,6 +3145,10 @@ impl Setup {
                 self.press_folders(sys, button, settings)
             }
             Page::Main => {
+                // The list of saves is over the page, and has every button.
+                if self.category == Category::Saves && self.saves.picker.is_some() {
+                    return self.press_server_saves(button);
+                }
                 let in_subtabs = !self.sidebar_focus
                     && (self.category == Category::Controllers
                         || (self.category == Category::CoreSettings
@@ -4065,7 +4109,41 @@ impl Setup {
         crate::draw::caret_reset();
     }
 
+    fn save_flow(&mut self, flow: Option<SaveFlow>) {
+        match flow {
+            Some(SaveFlow::Close) => self.saves.picker = None,
+            Some(SaveFlow::Ask(ask)) => self.saves.asks.push(ask),
+            Some(SaveFlow::Stay) | None => {}
+        }
+    }
+
+    /// The page of the saves on a server.
+    fn press_server_saves(&mut self, button: Button) -> Effect {
+        if self.saves.picker.is_some() {
+            let flow = self.saves.picker.as_mut().map(|picker| picker.press(button));
+            self.save_flow(flow);
+            return Effect::None;
+        }
+        let count = self.saves.server.as_ref().map_or(0, |all| all.as_ref().map_or(0, Vec::len));
+        self.saves.selected = self.saves.selected.min(count.saturating_sub(1));
+        match button {
+            Button::Left => self.sidebar_focus = true,
+            Button::Up if count > 0 => {
+                self.saves.selected = (self.saves.selected + count - 1) % count;
+            }
+            Button::Down if count > 0 => self.saves.selected = (self.saves.selected + 1) % count,
+            Button::South if count > 0 => {
+                return self.apply_saves_hit(SavesHit::OpenServerGame(self.saves.selected));
+            }
+            _ => {}
+        }
+        Effect::None
+    }
+
     fn press_saves(&mut self, button: Button) -> Effect {
+        if self.facts.server_mode {
+            return self.press_server_saves(button);
+        }
         let base_idx = usize::from(!self.facts.android);
         match self.saves.page.clone() {
             SavesPage::CoreList => {
