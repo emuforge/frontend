@@ -37,4 +37,4 @@ gets it, and after the game ended, what it kept goes back. Without the server, t
 the save that is here, which goes there the next time.
 
 **Saves...** in a game's menu, and **Settings -> Saves**, show all of them, each with its device and
-date, to take another one into use or to delete one. Savestates stay on the device.
+date, to take another one into use or to delete one. The ten slots of savestates are the same on every device and in the browser, with the last state that was saved in each; an Xbox game's stay on the device, as they are large.

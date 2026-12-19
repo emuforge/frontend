@@ -53,6 +53,8 @@ pub struct NewSave<'a> {
     pub at: i64,
     /// Whether it is in use from now on.
     pub use_it: bool,
+    /// The save that it is written over, by its number: the last one in a savestate's slot.
+    pub replaces: Option<i64>,
 }
 
 /// One profile row from `GET /api/server/profiles`.
@@ -612,7 +614,7 @@ impl ServerClient {
     pub fn bring_save(&self, game_id: &str, new: &NewSave<'_>, bytes: &[u8]) -> Result<Save, String> {
         let path = format!(
             "/api/games/{game_id}/saves?kind={}&slot={}&note={}&device={}&core={}&build={}\
-             &session={}&at={}&use_it={}",
+             &session={}&at={}&use_it={}&replaces={}",
             new.kind,
             new.slot,
             urlencode(new.note),
@@ -621,7 +623,8 @@ impl ServerClient {
             urlencode(new.build),
             urlencode(new.session),
             new.at,
-            new.use_it
+            new.use_it,
+            new.replaces.unwrap_or(0)
         );
         let mut answer = self
             .agent
@@ -649,6 +652,34 @@ impl ServerClient {
             return Err(format!("the save: HTTP {}", answer.status().as_u16()));
         }
         answer.body_mut().with_config().limit(MOST_SAVED).read_to_vec().map_err(|e| e.to_string())
+    }
+
+    /// The picture of a savestate, if it has one.
+    pub fn save_picture(&self, id: i64) -> Result<Vec<u8>, String> {
+        let mut answer = self
+            .agent
+            .get(&self.url(&format!("/api/saves/{id}/picture")))
+            .header("Authorization", &self.auth_header())
+            .call()
+            .map_err(|e| e.to_string())?;
+        if answer.status().as_u16() != 200 {
+            return Err(format!("its picture: HTTP {}", answer.status().as_u16()));
+        }
+        answer.body_mut().with_config().limit(8 << 20).read_to_vec().map_err(|e| e.to_string())
+    }
+
+    /// Gives a savestate its picture.
+    pub fn bring_picture(&self, id: i64, picture: &[u8]) -> Result<(), String> {
+        let answer = self
+            .agent
+            .put(&self.url(&format!("/api/saves/{id}/picture")))
+            .header("Authorization", &self.auth_header())
+            .send(picture)
+            .map_err(|e| e.to_string())?;
+        match answer.status().as_u16() {
+            200..300 => Ok(()),
+            status => Err(format!("its picture: HTTP {status}")),
+        }
     }
 
     /// Every device plays on with this save.

@@ -1,6 +1,7 @@
 //! **A game of a library that is on a server**, as the server lists it and as a front end shows
 //! it: one format for the server, the browser and the app.
 
+use forge_menu::SLOTS;
 use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -107,6 +108,8 @@ pub struct Save {
     pub build: String,
     /// Whether it is the one in use.
     pub in_use: bool,
+    /// Whether there is a picture of it.
+    pub picture: bool,
 }
 
 impl Save {
@@ -114,6 +117,21 @@ impl Save {
     pub fn is_state(&self) -> bool {
         self.kind == "state"
     }
+
+    /// The slot that a savestate is in. One without is kept beside them.
+    pub fn slot(&self) -> Option<usize> {
+        self.is_state().then(|| slot_of(&self.note)).flatten()
+    }
+}
+
+/// The note of the savestate in a slot.
+pub fn slot_note(slot: usize) -> String {
+    format!("slot-{slot}")
+}
+
+/// The slot that a savestate's note says.
+pub fn slot_of(note: &str) -> Option<usize> {
+    (0..SLOTS).find(|&slot| note == slot_note(slot))
 }
 
 /// A game, or a memory card, that a person has saves of on a server.

@@ -66,6 +66,8 @@ pub(super) struct Server {
     files: Vec<GameFiles>,
     /// What it keeps.
     saves: Option<GameSaves>,
+    /// The savestates of each of its discs that was in the drive.
+    states: Vec<GameSaves>,
 }
 
 /// Whether a game's file is read on the server as it is needed. Others are small, or have to be
@@ -234,6 +236,10 @@ impl Front {
                     self.server.coming = None;
                     // What was played before has ended.
                     self.server.files = files.into_iter().collect();
+                    self.server.states = saves.iter().cloned().collect();
+                    if here.is_ok() {
+                        self.states_of(saves.clone());
+                    }
                     self.server.saves = saves;
                     if let Some(warning) = warning {
                         self.home.say(warning);
@@ -280,6 +286,9 @@ impl Front {
         if let Some(id) = self.home.disc_put_in().and_then(crate::remote::id_of).map(str::to_owned) {
             self.ask_server_quietly(move |client| client.record_play(&id));
         }
+        for states in std::mem::take(&mut self.server.states) {
+            self.states_of(Some(states));
+        }
         if let Some(saves) = self.server.saves.take() {
             self.in_background(move || match saves.after() {
                 Ok(()) => Done::Quiet,
@@ -289,6 +298,17 @@ impl Front {
                 }
             });
         }
+    }
+
+    /// Makes a game's savestates the same here and on the server.
+    fn states_of(&mut self, saves: Option<GameSaves>) {
+        let Some(saves) = saves else { return };
+        self.in_background(move || {
+            if let Err(e) = saves.states() {
+                log::info!(target: "server", "savestates: {e}");
+            }
+            Done::Quiet
+        });
     }
 
     /// The discs of the game that has this file, which come when they are chosen.
@@ -312,6 +332,7 @@ impl Front {
             let Some(game) = self.server_games.iter().find(|g| g.id == id).cloned() else {
                 continue;
             };
+            let (file, known) = (game.id.clone(), game.game.clone());
             let client = ServerClient::new(&server.url, &server.key);
             let (data, server_id, at) = (self.data.clone(), server.id.clone(), path.clone());
             let fetch: FetchDisc = if streams(&game.file) {
@@ -329,6 +350,23 @@ impl Front {
                     })
                 })
             };
+            // Its states are here when it is put in, as they come for a game that is started.
+            let what = known.map(|game| game.id).unwrap_or_default();
+            let states = (path != playing)
+                .then(|| self.server.saves.as_ref().map(|saves| saves.of_disc(file, what)))
+                .flatten();
+            self.server.states.extend(states.clone());
+            let fetch: FetchDisc = Arc::new(move |there, stop| {
+                let here = fetch(there, stop)?;
+                if let Some(states) = states.clone() {
+                    std::thread::spawn(move || {
+                        if let Err(e) = states.states() {
+                            log::info!(target: "server", "savestates: {e}");
+                        }
+                    });
+                }
+                Ok(here)
+            });
             choices.push(DiscChoice { name, path, fetch: Some(fetch) });
         }
         choices

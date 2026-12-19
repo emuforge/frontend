@@ -660,8 +660,10 @@ impl Home {
                 (game.played, game.plays) = (played, plays.max(game.plays));
             }
         }
+        // The groups are of the games that were there before, of which there can be more.
+        let chosen = self.chosen_path();
         self.library.set_entries(games);
-        self.regroup();
+        self.regroup_keeping(chosen);
         self.changed = true;
     }
 
@@ -8473,6 +8475,11 @@ mod tests {
         // It was asked before that.
         screen.set_remote_entries(vec![disc(1, Some(100)), disc(2, None)]);
         assert_eq!(first(&screen), two);
+        // A library with fewer games.
+        screen.select(0);
+        screen.set_remote_entries(vec![disc(1, Some(100))]);
+        screen.set_remote_entries(Vec::new());
+        screen.set_remote_entries(vec![disc(1, Some(100)), disc(2, None)]);
         // Another device played the first one later.
         screen.set_remote_entries(vec![disc(1, Some(i64::MAX)), disc(2, Some(200))]);
         assert_eq!(first(&screen), disc(1, None).path);

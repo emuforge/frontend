@@ -8,8 +8,12 @@
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+#[path = "server_states.rs"]
+mod states;
 
 use sha2::{Digest, Sha256};
 
@@ -117,7 +121,10 @@ impl GameSaves {
         (core, build, folder): (String, String, PathBuf),
     ) -> Self {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-        let session = format!("{:x}-{:x}", now.as_nanos(), std::process::id());
+        // A clock can say the same twice.
+        static COUNT: AtomicU32 = AtomicU32::new(0);
+        let count = COUNT.fetch_add(1, Ordering::Relaxed);
+        let session = format!("{:x}-{:x}-{count:x}", now.as_nanos(), std::process::id());
         Self { client, data, server, file, system, game, core, build, folder, session }
     }
 
@@ -196,6 +203,7 @@ impl GameSaves {
             session,
             at,
             use_it,
+            replaces: None,
         };
         self.client.bring_save(&self.file, &new, bytes).map(|_| ())
     }
@@ -219,6 +227,18 @@ pub fn device() -> String {
 
 fn sha256(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// What a savestate's slot had in common with a server is not known any more.
+fn forget(data: &Path, key: &str) {
+    let _one = KNOWING.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut all = all_known(data);
+    if all.remove(key).is_some() {
+        let text = serde_json::to_vec_pretty(&all).unwrap_or_default();
+        if let Err(e) = put(&data.join(KNOWN), &text) {
+            log::warn!(target: "server", "{KNOWN}: {e}");
+        }
+    }
 }
 
 /// Only one thread at a time changes what is known.
