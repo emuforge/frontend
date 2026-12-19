@@ -99,8 +99,8 @@ impl<S: RangeSource> RangeReader<S> {
     }
 
     fn insert_block(&mut self, block_idx: u64, data: Vec<u8>) {
-        if self.blocks.contains_key(&block_idx) {
-            self.blocks.insert(block_idx, data);
+        if let Some(block) = self.blocks.get_mut(&block_idx) {
+            *block = data;
             self.touch_lru(block_idx);
             return;
         }
@@ -228,9 +228,7 @@ impl RangeSource for HttpRangeSource {
     }
 
     fn read_range(&mut self, offset: u64, len: u64) -> io::Result<Vec<u8>> {
-        self.client
-            .fetch_rom_range(&self.game_id, offset, len)
-            .map_err(|e| io::Error::new(io::ErrorKind::Other, e))
+        self.client.fetch_rom_range(&self.game_id, offset, len).map_err(io::Error::other)
     }
 }
 

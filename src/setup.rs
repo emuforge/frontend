@@ -5090,9 +5090,9 @@ impl Setup {
             Act::None => Effect::None,
             // The folders of a server are its own.
             Act::AddRomRoot if dir == 0 && self.facts.server_mode => {
-                return Effect::ServerAddFolder(String::new());
+                Effect::ServerAddFolder(String::new())
             }
-            Act::LookAgain if dir == 0 && self.facts.server_mode => return Effect::ServerRescan,
+            Act::LookAgain if dir == 0 && self.facts.server_mode => Effect::ServerRescan,
             Act::AddRomRoot if dir == 0 => {
                 if self.facts.android {
                     return Effect::PickRomRoot;

@@ -1244,7 +1244,7 @@ impl ControllerEditor {
     /// Serializes the active console controls into `controls.txt` format.
     #[must_use]
     pub fn controls_text(&self) -> Option<String> {
-        { self.core_controls.as_ref().map(Controls::write) }
+        self.core_controls.as_ref().map(Controls::write)
     }
 
     /// The controls as [`Self::controls_text`] has them, or nothing when they are the same as
@@ -1260,19 +1260,19 @@ impl ControllerEditor {
     /// Active deadzone override, or `default`.
     #[must_use]
     pub fn deadzone_or(&self, default: u8) -> u8 {
-        { self.core_controls.as_ref().map_or(default, |cc| cc.deadzone()) }
+        self.core_controls.as_ref().map_or(default, |cc| cc.deadzone())
     }
 
     /// Active analog range override, or `default`.
     #[must_use]
     pub fn range_or(&self, default: u8) -> u8 {
-        { self.core_controls.as_ref().map_or(default, |cc| cc.range()) }
+        self.core_controls.as_ref().map_or(default, |cc| cc.range())
     }
 
     /// Active trigger threshold override, or `default`.
     #[must_use]
     pub fn trigger_threshold_or(&self, default: u8) -> u8 {
-        { self.core_controls.as_ref().map_or(default, |cc| cc.trigger_threshold()) }
+        self.core_controls.as_ref().map_or(default, |cc| cc.trigger_threshold())
     }
 
     /// Consumes and returns whether managed controls were edited since the last check.

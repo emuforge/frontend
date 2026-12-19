@@ -31,7 +31,8 @@ const AGAIN: Duration = Duration::from_secs(5);
 /// How often a game that is coming says how much of it is there.
 const TELL: Duration = Duration::from_millis(250);
 
-/// What was done on another thread.
+/// What was done on another thread. There are few of them, and none is kept.
+#[allow(clippy::large_enum_variant)]
 enum Done {
     Paired(Result<ServerProfile, Failed>),
     Synced(Box<Result<ServerSyncSnapshot, Failed>>),

@@ -205,10 +205,7 @@ impl Streamed {
         let known = std::fs::read(with_end(&part, "map")).unwrap_or_default();
         let mut state = State { missing: size.div_ceil(BLOCK), ..State::default() };
         if cache.metadata()?.len() == size && known.len() == words * 8 {
-            state.have = known
-                .chunks_exact(8)
-                .map(|w| u64::from_le_bytes(w.try_into().expect("8")))
-                .collect();
+            state.have = known.as_chunks().0.iter().map(|word| u64::from_le_bytes(*word)).collect();
             state.missing -= state.have.iter().map(|w| u64::from(w.count_ones())).sum::<u64>();
         } else {
             cache.set_len(0)?;

@@ -7850,6 +7850,7 @@ impl SetupView {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn draw_saves(
         &mut self,
         canvas: &mut Canvas<'_>,

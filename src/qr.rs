@@ -442,11 +442,7 @@ fn alignment_positions(version: usize) -> Vec<usize> {
     }
     let num = version / 7 + 2;
     let size = version * 4 + 17;
-    let step = if version == 32 {
-        26
-    } else {
-        ((version * 4 + 4) + (num * 2 - 2) - 1) / (num * 2 - 2) * 2
-    };
+    let step = if version == 32 { 26 } else { (version * 4 + 4).div_ceil(num * 2 - 2) * 2 };
     let mut out = vec![6];
     let mut pos = size - 7;
     while out.len() < num {

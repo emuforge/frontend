@@ -1222,6 +1222,10 @@ fn run_sync(
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
+/// Fetches a list of cores and reads it.
+///
+/// # Errors
+/// It does not come, or is no list.
 pub fn fetch_manifest(url: &str) -> Result<Manifest, String> {
     let agent = ureq::Agent::config_builder()
         .timeout_global(Some(std::time::Duration::from_secs(15)))
