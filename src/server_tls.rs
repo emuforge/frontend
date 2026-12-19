@@ -57,8 +57,7 @@ impl ServerCertVerifier for Verifier {
         if self.accepted.as_ref() == Some(&sha256) {
             return Ok(ServerCertVerified::assertion());
         }
-        let vouched =
-            self.vouched.verify_server_cert(certificate, intermediates, name, ocsp, now);
+        let vouched = self.vouched.verify_server_cert(certificate, intermediates, name, ocsp, now);
         if vouched.is_err() {
             *self.unknown.lock().unwrap_or_else(PoisonError::into_inner) = Some(sha256);
         }
@@ -171,10 +170,10 @@ pub fn agent(
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(verifier))
         .with_no_client_auth();
-    let connector = ()
-        .chain(ConnectProxyConnector::default())
-        .chain(TcpConnector::default())
-        .chain(Tls(Arc::new(tls)));
+    let connector =
+        ().chain(ConnectProxyConnector::default())
+            .chain(TcpConnector::default())
+            .chain(Tls(Arc::new(tls)));
     Ok((ureq::Agent::with_parts(config, connector, DefaultResolver::default()), unknown))
 }
 

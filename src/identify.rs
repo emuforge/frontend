@@ -67,14 +67,16 @@ pub fn neogeo_set_named(name: &str) -> Option<&'static str> {
         let words: String = name.chars().filter(|c| c.is_alphanumeric()).collect();
         words.strip_prefix("the").map(str::to_owned).unwrap_or(words)
     };
-    let names = |all: &str| all.split([
-        '/', '~',
-    ]).map(plain).filter(|name| !name.is_empty()).collect::<Vec<_>>();
+    let names = |all: &str| {
+        all.split(['/', '~']).map(plain).filter(|name| !name.is_empty()).collect::<Vec<_>>()
+    };
     let wanted = names(name);
     // The first of a game's sets is its usual one.
     (neogeo_sets().iter())
         .find(|(_, label)| {
-            names(label.split(['(', '[']).next().unwrap_or(label)).iter().any(|n| wanted.contains(n))
+            names(label.split(['(', '[']).next().unwrap_or(label))
+                .iter()
+                .any(|n| wanted.contains(n))
         })
         .map(|(set, _)| *set)
 }
@@ -181,81 +183,83 @@ fn identify_catalog(entry: &crate::cores::CatalogEntry, path: &Path) -> Result<I
     }
     #[cfg(not(target_family = "wasm"))]
     {
-    // 1. Ask the dynamically loaded `forge-c` core first for canonical game id + metadata.
-    let core_id =
-        crate::cores::loaded(entry.emulator_id).and_then(|found| found.identify(path).ok());
+        // 1. Ask the dynamically loaded `forge-c` core first for canonical game id + metadata.
+        let core_id =
+            crate::cores::loaded(entry.emulator_id).and_then(|found| found.identify(path).ok());
 
-    // For disc-based systems (Xbox, Mega CD, PC Engine CD), avoid hashing gigabyte images.
-    if entry.folder == "xbox" || is_disc(path) {
-        if let Some(id) = core_id {
-            let mut identity = Identity {
-                id: id.id,
-                label: id.label,
-                serial: id.serial,
-                region: id.region,
-                version: id.version,
-                ..Identity::default()
-            };
-            if entry.folder == "md" && identity.label.is_none() {
-                try_mega_cd_header(path, &mut identity);
+        // For disc-based systems (Xbox, Mega CD, PC Engine CD), avoid hashing gigabyte images.
+        if entry.folder == "xbox" || is_disc(path) {
+            if let Some(id) = core_id {
+                let mut identity = Identity {
+                    id: id.id,
+                    label: id.label,
+                    serial: id.serial,
+                    region: id.region,
+                    version: id.version,
+                    ..Identity::default()
+                };
+                if entry.folder == "md" && identity.label.is_none() {
+                    try_mega_cd_header(path, &mut identity);
+                }
+                return Ok(identity);
             }
-            return Ok(identity);
+            // Fallback before the core finishes downloading: lightweight disc fingerprint.
+            return fallback_disc(entry.folder, path);
         }
-        // Fallback before the core finishes downloading: lightweight disc fingerprint.
-        return fallback_disc(entry.folder, path);
-    }
 
-    // A Neo Geo's cartridge in a ZIP is a set of chips. No catalog has a hash of that, but each has
-    // its name. Without a label, the core is asked about it again.
-    if entry.folder == NEOGEO_FOLDER && let Some((set, name)) = neogeo_set(path) {
-        let known = core_id.filter(|core| !core.id.is_empty());
-        return Ok(Identity {
-            label: known.as_ref().map(|core| core.label.clone().unwrap_or_else(|| name.into())),
-            id: known.map_or_else(
-                || hex(&Sha1::digest(format!("neogeo:set:{set}").as_bytes())),
-                |core| core.id,
-            ),
-            serial: Some(set.into()),
-            ..Identity::default()
-        });
-    }
+        // A Neo Geo's cartridge in a ZIP is a set of chips. No catalog has a hash of that, but each has
+        // its name. Without a label, the core is asked about it again.
+        if entry.folder == NEOGEO_FOLDER
+            && let Some((set, name)) = neogeo_set(path)
+        {
+            let known = core_id.filter(|core| !core.id.is_empty());
+            return Ok(Identity {
+                label: known.as_ref().map(|core| core.label.clone().unwrap_or_else(|| name.into())),
+                id: known.map_or_else(
+                    || hex(&Sha1::digest(format!("neogeo:set:{set}").as_bytes())),
+                    |core| core.id,
+                ),
+                serial: Some(set.into()),
+                ..Identity::default()
+            });
+        }
 
-    // 2. Cartridge systems: read the file once to compute standard hashes (CRC32/MD5/SHA1/SHA256)
-    //    for metadata providers (REG-Vault, Hasheous, No-Intro) and merge with core_id if present.
-    let exts: Vec<&str> = entry
-        .extensions
-        .iter()
-        .copied()
-        .filter(|&e| !matches!(e, "zip" | "cue" | "chd" | "m3u"))
-        .collect();
-    let file = forge_app::files::read_game(path, &exts)?;
-    let data = strip_header(entry.folder, &file)?;
-    let whole = Hashes::of(&file);
-    let hashed = (data != file).then(|| Hashes::of(&data));
+        // 2. Cartridge systems: read the file once to compute standard hashes (CRC32/MD5/SHA1/SHA256)
+        //    for metadata providers (REG-Vault, Hasheous, No-Intro) and merge with core_id if present.
+        let exts: Vec<&str> = entry
+            .extensions
+            .iter()
+            .copied()
+            .filter(|&e| !matches!(e, "zip" | "cue" | "chd" | "m3u"))
+            .collect();
+        let file = forge_app::files::read_game(path, &exts)?;
+        let data = strip_header(entry.folder, &file)?;
+        let whole = Hashes::of(&file);
+        let hashed = (data != file).then(|| Hashes::of(&data));
 
-    let id = core_id
-        .as_ref()
-        .filter(|c| !c.id.is_empty())
-        .map(|c| c.id.clone())
-        .unwrap_or_else(|| hashed.as_ref().unwrap_or(&whole).sha1.clone());
+        let id = core_id
+            .as_ref()
+            .filter(|c| !c.id.is_empty())
+            .map(|c| c.id.clone())
+            .unwrap_or_else(|| hashed.as_ref().unwrap_or(&whole).sha1.clone());
 
-    let mut identity = Identity {
-        id,
-        file: Some(whole),
-        data: hashed,
-        label: core_id.as_ref().and_then(|c| c.label.clone()),
-        serial: core_id.as_ref().and_then(|c| c.serial.clone()),
-        region: core_id.as_ref().and_then(|c| c.region.clone()),
-        version: core_id.as_ref().and_then(|c| c.version.clone()),
-    };
+        let mut identity = Identity {
+            id,
+            file: Some(whole),
+            data: hashed,
+            label: core_id.as_ref().and_then(|c| c.label.clone()),
+            serial: core_id.as_ref().and_then(|c| c.serial.clone()),
+            region: core_id.as_ref().and_then(|c| c.region.clone()),
+            version: core_id.as_ref().and_then(|c| c.version.clone()),
+        };
 
-    match entry.folder {
-        "md" if identity.label.is_none() => sega_header(&data, &mut identity),
-        "n64" if identity.label.is_none() => n64_header(&data, &mut identity),
-        _ => {}
-    }
+        match entry.folder {
+            "md" if identity.label.is_none() => sega_header(&data, &mut identity),
+            "n64" if identity.label.is_none() => n64_header(&data, &mut identity),
+            _ => {}
+        }
 
-    Ok(identity)
+        Ok(identity)
     }
 }
 

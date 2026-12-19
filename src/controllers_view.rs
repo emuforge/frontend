@@ -9,8 +9,8 @@
 //! - Guided "Map All Buttons" wizard banner + glowing target ring in both modes.
 //! - RetroArch-parity Hotkeys & Combos editor (`hotkeys.txt`).
 
-use std::collections::HashMap;
 use forge_app::clock::Instant;
+use std::collections::HashMap;
 
 use forge_app::hotkeys::HotkeyAction;
 use forge_app::shell::PadSnapshot;
@@ -1480,7 +1480,14 @@ fn draw_hotkeys_tab(
             Face::Regular,
             nr.w - 24.0 * u,
         );
-        text.draw(canvas, (nr.x + 12.0 * u, nr.y + 18.5 * u), &hint, 11.5 * u, Face::Regular, c.dim);
+        text.draw(
+            canvas,
+            (nr.x + 12.0 * u, nr.y + 18.5 * u),
+            &hint,
+            11.5 * u,
+            Face::Regular,
+            c.dim,
+        );
     }
     y += 34.0 * u;
 

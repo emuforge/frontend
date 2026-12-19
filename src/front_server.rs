@@ -253,7 +253,9 @@ impl Front {
         for done in all {
             match done {
                 Done::Paired(Ok(found)) => self.paired(found),
-                Done::Paired(Err(Failed::Other(e))) => self.say_anywhere(format!("Not paired: {e}")),
+                Done::Paired(Err(Failed::Other(e))) => {
+                    self.say_anywhere(format!("Not paired: {e}"))
+                }
                 Done::Paired(Err(unknown)) => self.ask_certificate(unknown),
                 Done::Synced(result) => {
                     self.server.syncing = false;
@@ -477,7 +479,8 @@ impl Front {
             std::thread::spawn(move || drop(files));
         }
         // The server's library starts the game with the disc that was in the drive, too.
-        if let Some(id) = self.home.disc_put_in().and_then(crate::remote::id_of).map(str::to_owned) {
+        if let Some(id) = self.home.disc_put_in().and_then(crate::remote::id_of).map(str::to_owned)
+        {
             self.ask_server_quietly(move |client| client.record_play(&id));
         }
         for states in std::mem::take(&mut self.server.states) {
@@ -619,9 +622,8 @@ impl Front {
 
     fn paired(&mut self, found: ServerProfile) {
         let servers = &mut self.settings.servers;
-        let same = |s: &&mut ServerProfile| {
-            s.address() == found.address() && s.profile == found.profile
-        };
+        let same =
+            |s: &&mut ServerProfile| s.address() == found.address() && s.profile == found.profile;
         let id = match servers.iter_mut().find(same) {
             Some(known) => {
                 known.url = found.url;
@@ -665,7 +667,10 @@ impl Front {
             Ok(found) => found,
             Err(unknown @ Failed::Certificate { .. }) => {
                 if let Some(server) = self.server().filter(|_| self.server.link.is_none()) {
-                    self.await_server(&server.name, Some("Its certificate is not accepted yet.".into()));
+                    self.await_server(
+                        &server.name,
+                        Some("Its certificate is not accepted yet.".into()),
+                    );
                 }
                 return self.ask_certificate(unknown);
             }
@@ -729,12 +734,13 @@ impl Front {
             return;
         };
         let system = crate::system(&game.system);
-        let core = system
-            .and_then(|at| crate::SYSTEMS[at].emulator_id())
-            .and_then(crate::cores::loaded);
+        let core =
+            system.and_then(|at| crate::SYSTEMS[at].emulator_id()).and_then(crate::cores::loaded);
         let streams = streams(&game.file) && core.is_some_and(|core| core.reads_sources());
         if !streams && is_of_several_files(&game.file) {
-            self.say_anywhere("This game is of several files, which needs a newer build of its core");
+            self.say_anywhere(
+                "This game is of several files, which needs a newer build of its core",
+            );
             return;
         }
         let (there, stop) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicBool::new(false)));
@@ -791,14 +797,15 @@ impl Front {
         self.in_background(move || {
             server_sync::make_room(&data, std::path::Path::new(""));
             let client = ServerClient::new(&server.url, &server.key);
-            let here = server_sync::ensure_cached_rom(&client, &data, &server.id, &game, &mut |n| {
-                there.store(n, Ordering::Relaxed);
-                !stop.load(Ordering::Relaxed)
-            })
-            .and_then(|here| {
-                let going = &mut |_| !stop.load(Ordering::Relaxed);
-                server_sync::ensure_beside(&client, &here, &beside, going).map(|()| here)
-            });
+            let here =
+                server_sync::ensure_cached_rom(&client, &data, &server.id, &game, &mut |n| {
+                    there.store(n, Ordering::Relaxed);
+                    !stop.load(Ordering::Relaxed)
+                })
+                .and_then(|here| {
+                    let going = &mut |_| !stop.load(Ordering::Relaxed);
+                    server_sync::ensure_beside(&client, &here, &beside, going).map(|()| here)
+                });
             let (saves, warning) = saves.map(|saves| saves(here.as_deref().ok())).unzip();
             let warning = warning.flatten();
             Done::Got { game: path, here, files: None, saves, warning }

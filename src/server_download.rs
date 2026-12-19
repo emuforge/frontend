@@ -112,7 +112,12 @@ pub fn plan(
             let dest = place.join(name);
             let twice = files.iter().any(|file| file.dest == dest);
             if !twice && (needed || !dest.exists()) {
-                files.push(Wanted { game: game.id.clone(), name: part.name, size: part.size, dest });
+                files.push(Wanted {
+                    game: game.id.clone(),
+                    name: part.name,
+                    size: part.size,
+                    dest,
+                });
             }
         }
     }
@@ -140,12 +145,13 @@ pub fn run(
         .filter(|folder| !folder.exists())
         .map(Path::to_owned)
         .collect();
-    let got = plan.files.iter().try_for_each(|file| get(client, file, there, stop)).and_then(|()| {
-        plan.files.iter().try_for_each(|file| {
-            std::fs::rename(file.part(), &file.dest)
-                .map_err(|e| format!("{}: {e}", file.dest.display()))
-        })
-    });
+    let got =
+        plan.files.iter().try_for_each(|file| get(client, file, there, stop)).and_then(|()| {
+            plan.files.iter().try_for_each(|file| {
+                std::fs::rename(file.part(), &file.dest)
+                    .map_err(|e| format!("{}: {e}", file.dest.display()))
+            })
+        });
     if got.is_err() {
         parts.iter().for_each(|part| drop(std::fs::remove_file(part)));
         // Only those that it made, and only while nothing is in them.
@@ -221,7 +227,10 @@ mod tests {
     #[test]
     fn games_go_to_the_players_own_folders() {
         let (data, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let (nes, md) = (crate::system("nes").unwrap(), crate::system("genesis").or(crate::system("md")).unwrap());
+        let (nes, md) = (
+            crate::system("nes").unwrap(),
+            crate::system("genesis").or(crate::system("md")).unwrap(),
+        );
         let mut settings = Settings::default();
         assert_eq!(folder_for(nes, &settings, data.path()), places::own_folder(data.path(), nes));
         std::fs::create_dir(root.path().join("Genesis")).unwrap();

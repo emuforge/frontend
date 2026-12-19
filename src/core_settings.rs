@@ -583,7 +583,9 @@ impl CoreProfileStore {
         let own = match target {
             ProfileTarget::Default => Some(&mut self.default),
             ProfileTarget::Named(name) => self.profiles.get_mut(name),
-            ProfileTarget::Game { game_id, .. } => self.games.get_mut(game_id).map(|g| &mut g.custom),
+            ProfileTarget::Game { game_id, .. } => {
+                self.games.get_mut(game_id).map(|g| &mut g.custom)
+            }
         };
         let Some(own) = own else { return false };
         let before = own.settings.len();
@@ -987,10 +989,10 @@ pub fn available_cores() -> Vec<(String, String, usize, &'static Emulator)> {
             continue;
         }
         {
-        let Some(found) = crate::cores::loaded(entry.emulator_id) else { continue };
-        let Ok(core) = found.core() else { continue };
-        seen.push(entry.emulator_id);
-        out.push((entry.emulator_id.to_owned(), entry.name.to_owned(), sys_idx, core.emulator));
+            let Some(found) = crate::cores::loaded(entry.emulator_id) else { continue };
+            let Ok(core) = found.core() else { continue };
+            seen.push(entry.emulator_id);
+            out.push((entry.emulator_id.to_owned(), entry.name.to_owned(), sys_idx, core.emulator));
         }
     }
     out

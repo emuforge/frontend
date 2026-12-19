@@ -150,24 +150,25 @@ pub fn fetch_current_status(emulator: &str, game_id: &str) -> CompatStage {
     }
     #[cfg(not(target_family = "wasm"))]
     {
-    if emulator.is_empty() || game_id.is_empty() {
-        return CompatStage::Untested;
-    }
-    let url = format!("{HUB_API_BASE}/{emulator}/titles/{game_id}.json");
-    let agent = ureq::Agent::config_builder()
-        .timeout_global(Some(std::time::Duration::from_secs(4)))
-        .build()
-        .new_agent();
-    let Ok(mut resp) = agent.get(&url).header("User-Agent", "emuforge-frontend/0.1").call() else {
-        return CompatStage::Untested;
-    };
-    let Ok(text) = resp.body_mut().read_to_string() else {
-        return CompatStage::Untested;
-    };
-    let Ok(val) = serde_json::from_str::<serde_json::Value>(&text) else {
-        return CompatStage::Untested;
-    };
-    val["entry"]["stage"].as_str().map(CompatStage::from_api).unwrap_or(CompatStage::Untested)
+        if emulator.is_empty() || game_id.is_empty() {
+            return CompatStage::Untested;
+        }
+        let url = format!("{HUB_API_BASE}/{emulator}/titles/{game_id}.json");
+        let agent = ureq::Agent::config_builder()
+            .timeout_global(Some(std::time::Duration::from_secs(4)))
+            .build()
+            .new_agent();
+        let Ok(mut resp) = agent.get(&url).header("User-Agent", "emuforge-frontend/0.1").call()
+        else {
+            return CompatStage::Untested;
+        };
+        let Ok(text) = resp.body_mut().read_to_string() else {
+            return CompatStage::Untested;
+        };
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(&text) else {
+            return CompatStage::Untested;
+        };
+        val["entry"]["stage"].as_str().map(CompatStage::from_api).unwrap_or(CompatStage::Untested)
     }
 }
 

@@ -556,7 +556,8 @@ pub(crate) fn draw_deck_hero_stage(
                 canvas.shadow(card_r, rad, 18.0 * u, 8.0 * u, Rgba(0, 0, 0, 115));
             }
             canvas.rounded(card_r, rad, Rgba::hex(0x0b1020));
-            let (under, under_r) = (card_r.inset(crate::draw::UNDER_SHADES), rad - crate::draw::UNDER_SHADES);
+            let (under, under_r) =
+                (card_r.inset(crate::draw::UNDER_SHADES), rad - crate::draw::UNDER_SHADES);
             if gpu
                 && let Some(prev) = home.anim.prev_hero.as_deref()
                 && hero_out > 0.01

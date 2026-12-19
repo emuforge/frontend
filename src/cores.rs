@@ -552,12 +552,7 @@ impl CoreUpdater {
     }
 
     /// No-op on WebAssembly.
-    pub fn sync_async(
-        &self,
-        _targets: Vec<String>,
-        _channels: HashMap<String, Channel>,
-    ) {
-    }
+    pub fn sync_async(&self, _targets: Vec<String>, _channels: HashMap<String, Channel>) {}
 
     /// No-op on WebAssembly.
     pub fn switch_channel_async(&self, _emulator_id: String, _channel: Channel) {}
@@ -709,10 +704,7 @@ pub fn load_installed(data_dir: &Path) -> usize {
                     found.version,
                     found.library.display()
                 );
-                OWN_CORES
-                    .write()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .push(found.name.clone());
+                OWN_CORES.write().unwrap_or_else(PoisonError::into_inner).push(found.name.clone());
                 register(found);
                 count += 1;
             }

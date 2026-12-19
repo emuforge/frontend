@@ -42,10 +42,8 @@ pub fn cache_root(data_dir: &Path, server_id: Option<&str>) -> PathBuf {
 }
 
 fn sanitize_id(raw: &str) -> String {
-    let out: String = raw
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
-        .collect();
+    let out: String =
+        raw.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').collect();
     if out.is_empty() { "default".into() } else { out }
 }
 
@@ -128,7 +126,8 @@ pub fn ensure_cached_art(
     }
     let tmp = dest.with_extension("part");
     std::fs::write(&tmp, &bytes).map_err(|e| format!("write art cache {}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, &dest).map_err(|e| format!("rename art cache {}: {e}", dest.display()))?;
+    std::fs::rename(&tmp, &dest)
+        .map_err(|e| format!("rename art cache {}: {e}", dest.display()))?;
     Ok(dest)
 }
 
@@ -183,9 +182,8 @@ pub fn make_room(data_dir: &Path, keep: &Path) {
 }
 
 fn trim(root: &Path, keep: &Path, most: u64) {
-    let folders = |of: &Path| {
-        std::fs::read_dir(of).into_iter().flatten().flatten().map(|entry| entry.path())
-    };
+    let folders =
+        |of: &Path| std::fs::read_dir(of).into_iter().flatten().flatten().map(|entry| entry.path());
     let mut games: Vec<(std::time::SystemTime, u64, PathBuf)> = folders(root)
         .flat_map(|server| folders(&server.join("roms")).collect::<Vec<_>>())
         .filter(|game| game.is_dir())
@@ -285,8 +283,8 @@ impl Failed {
 /// The server's library, and what its settings page shows.
 pub fn sync(data_dir: &Path, server: &ServerProfile) -> Result<ServerSyncSnapshot, Failed> {
     let client = ServerClient::new(&server.url, &server.key);
-    let mut info = (client.server_info())
-        .map_err(|e| Failed::of(&client, &server.url, &server.key, e))?;
+    let mut info =
+        (client.server_info()).map_err(|e| Failed::of(&client, &server.url, &server.key, e))?;
     let games = client.list_games()?;
     apply_cache_stats(&mut info, disk_cache_stats(data_dir, Some(&server.id)));
     Ok(ServerSyncSnapshot { server_id: server.id.clone(), info, games })
@@ -368,8 +366,8 @@ mod tests {
     fn ensure_cached_art_hits_disk_on_second_call_and_rejects_traversal() {
         use std::io::{Read, Write};
         use std::net::TcpListener;
-        use std::sync::atomic::{AtomicUsize, Ordering};
         use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
 
         let hits = Arc::new(AtomicUsize::new(0));
         let hits_bg = Arc::clone(&hits);

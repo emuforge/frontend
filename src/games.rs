@@ -380,7 +380,16 @@ mod tests {
             .iter()
             .map(|path| path.strip_prefix(games).expect("in it").to_string_lossy().into_owned())
             .collect();
-        assert_eq!(found, ["A game.zip", "Disc/Disc.cue", "USA/Sonic/Sonic.md", "b game.bin", "segacd/Other (USA)/Other.cue"]);
+        assert_eq!(
+            found,
+            [
+                "A game.zip",
+                "Disc/Disc.cue",
+                "USA/Sonic/Sonic.md",
+                "b game.bin",
+                "segacd/Other (USA)/Other.cue"
+            ]
+        );
     }
 
     #[test]
@@ -402,7 +411,10 @@ mod tests {
                 .map(|p| p.strip_prefix(home.path()).expect("in it").to_string_lossy().into_owned())
                 .collect()
         };
-        assert_eq!(of("a.m3u"), ["a.m3u", "discs/1.cue", "discs/2.chd", "discs/one.bin", "discs/2.sbi"]);
+        assert_eq!(
+            of("a.m3u"),
+            ["a.m3u", "discs/1.cue", "discs/2.chd", "discs/one.bin", "discs/2.sbi"]
+        );
         assert_eq!(of("discs/other.bin"), ["discs/other.bin"]);
     }
 

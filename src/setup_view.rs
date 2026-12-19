@@ -917,7 +917,8 @@ impl SetupView {
         text.draw(canvas, (gap * 1.3 + 30.0 * u, by), &setup.title(), 22.0 * u, head_face, c.text);
 
         // Client-side window buttons (hidden in fullscreen and on Android).
-        let right_edge = if !setup.facts.is_fullscreen && !setup.facts.android && crate::OWN_WINDOW {
+        let right_edge = if !setup.facts.is_fullscreen && !setup.facts.android && crate::OWN_WINDOW
+        {
             let ([min_r, max_r, close_r], next_right) = crate::draw::draw_window_controls(
                 canvas,
                 text,
@@ -1374,7 +1375,10 @@ impl SetupView {
             );
             self.hits.push((back_r, Hit::Back));
 
-            let title_right = if !fm.portrait && !setup.facts.is_fullscreen && !setup.facts.android && crate::OWN_WINDOW
+            let title_right = if !fm.portrait
+                && !setup.facts.is_fullscreen
+                && !setup.facts.android
+                && crate::OWN_WINDOW
             {
                 let ([min_r, max_r, close_r], next_right) = crate::draw::draw_window_controls(
                     canvas,
@@ -1900,7 +1904,12 @@ impl SetupView {
         canvas.outline(frame, 14.0 * u, 1.5 * u, c.high);
 
         let ct = console_theme(&setup.touch_layout.system);
-        let vp = compute_viewport_for((pw_u, ph_u), [0.0; 4], setup.touch_layout.shape(), &setup.touch_layout);
+        let vp = compute_viewport_for(
+            (pw_u, ph_u),
+            [0.0; 4],
+            setup.touch_layout.shape(),
+            &setup.touch_layout,
+        );
         let gr = Rect::new(
             prect.x + vp.game_rect[0],
             prect.y + vp.game_rect[1],
@@ -2080,7 +2089,8 @@ impl SetupView {
         if setup.touch_layout.pad().is_some() && cy + bh <= ctrl_bot {
             let r = Rect::new(ctrl_area.x, cy, ctrl_area.w, bh);
             let layout = &setup.touch_layout;
-            let places = crate::mobile::draw_touch_choices(canvas, text, theme, r, layout, u, false);
+            let places =
+                crate::mobile::draw_touch_choices(canvas, text, theme, r, layout, u, false);
             self.hits.extend(places.into_iter().map(|(r, what)| (r, Hit::TouchPad(what))));
             cy += bh + 6.0 * u;
         }
@@ -2657,7 +2667,8 @@ impl SetupView {
         if setup.touch_layout.pad().is_some() {
             let r = Rect::new(area.x, y - 4.0 * u, area.w, pill_h);
             let layout = &setup.touch_layout;
-            let places = crate::mobile::draw_touch_choices(canvas, text, theme, r, layout, u, false);
+            let places =
+                crate::mobile::draw_touch_choices(canvas, text, theme, r, layout, u, false);
             self.hits.extend(places.into_iter().map(|(r, what)| (r, Hit::TouchPad(what))));
             y += pill_h + 6.0 * u;
         }
@@ -2694,7 +2705,12 @@ impl SetupView {
 
         // Simulated game screen behind the touch layout so Overlay vs Bezel is crystal clear.
         let ct = console_theme(&setup.touch_layout.system);
-        let vp = compute_viewport_for((pw_u, ph_u), [0.0; 4], setup.touch_layout.shape(), &setup.touch_layout);
+        let vp = compute_viewport_for(
+            (pw_u, ph_u),
+            [0.0; 4],
+            setup.touch_layout.shape(),
+            &setup.touch_layout,
+        );
         let gr = Rect::new(
             prect.x + vp.game_rect[0],
             prect.y + vp.game_rect[1],
@@ -2887,7 +2903,12 @@ impl SetupView {
         let (w, h) = (wf.round().max(1.0) as u32, hf.round().max(1.0) as u32);
         let full = Rect::new(0.0, 0.0, wf, hf);
         let ct = console_theme(&setup.touch_layout.system);
-        let vp = compute_viewport_for((w, h), self.display.insets, setup.touch_layout.shape(), &setup.touch_layout);
+        let vp = compute_viewport_for(
+            (w, h),
+            self.display.insets,
+            setup.touch_layout.shape(),
+            &setup.touch_layout,
+        );
         let gr = Rect::new(vp.game_rect[0], vp.game_rect[1], vp.game_rect[2], vp.game_rect[3]);
 
         canvas.fill(full, Rgba::hex(0x07090d));
@@ -6205,7 +6226,10 @@ impl SetupView {
             // In a browser the cores are the server's.
             _ if cfg!(target_family = "wasm") => (
                 ui::CHECK_CIRCLE,
-                format!("{} cores play here. The server keeps them up to date.", crate::cores::loaded_count()),
+                format!(
+                    "{} cores play here. The server keeps them up to date.",
+                    crate::cores::loaded_count()
+                ),
                 ok_col,
             ),
             crate::cores::UpdatePhase::Checking => {
@@ -6367,33 +6391,34 @@ impl SetupView {
 
             // A page knows when the server gets another one in its place.
             let replaced = cfg!(target_family = "wasm") && core_state.is_some_and(|s| s.updating);
-            let (badge_icon, badge_txt, badge_col) = if let Some(found) = loaded.filter(|_| !replaced) {
-                let (tag, name) = (
-                    core_state
-                        .and_then(|s| s.installed.as_ref())
-                        .map(|m| m.tag.clone())
-                        .unwrap_or_else(|| found.version.clone()),
-                    found.name.clone(),
-                );
-                (Some(ui::CHECK_CIRCLE), format!("{name} {tag}"), ok_col)
-            } else if core_state.is_some_and(|s| s.updating) {
-                (Some(ui::CLOUD_DOWN), "Downloading...".into(), c.accent)
-            } else if let Some(err) = core_state.and_then(|s| s.error.as_deref()) {
-                (Some(ui::WARNING), err.to_owned(), warn_col)
-            } else if let Some(id) = emu_id.filter(|_| cfg!(target_family = "wasm")) {
-                (None, format!("{id} plays in the app, and not in a browser"), c.dim)
-            } else if let Some(id) = emu_id {
-                let owned = setup.facts.owned_systems.contains(&i);
-                let txt = if owned {
-                    format!("{id} (waiting to download)")
+            let (badge_icon, badge_txt, badge_col) =
+                if let Some(found) = loaded.filter(|_| !replaced) {
+                    let (tag, name) = (
+                        core_state
+                            .and_then(|s| s.installed.as_ref())
+                            .map(|m| m.tag.clone())
+                            .unwrap_or_else(|| found.version.clone()),
+                        found.name.clone(),
+                    );
+                    (Some(ui::CHECK_CIRCLE), format!("{name} {tag}"), ok_col)
+                } else if core_state.is_some_and(|s| s.updating) {
+                    (Some(ui::CLOUD_DOWN), "Downloading...".into(), c.accent)
+                } else if let Some(err) = core_state.and_then(|s| s.error.as_deref()) {
+                    (Some(ui::WARNING), err.to_owned(), warn_col)
+                } else if let Some(id) = emu_id.filter(|_| cfg!(target_family = "wasm")) {
+                    (None, format!("{id} plays in the app, and not in a browser"), c.dim)
+                } else if let Some(id) = emu_id {
+                    let owned = setup.facts.owned_systems.contains(&i);
+                    let txt = if owned {
+                        format!("{id} (waiting to download)")
+                    } else {
+                        format!("{id} (downloads when games are found)")
+                    };
+                    (None, txt, c.dim)
                 } else {
-                    format!("{id} (downloads when games are found)")
+                    let names: Vec<String> = sys.cores.iter().map(|p| p.name()).collect();
+                    (None, names.join(" / "), c.dim)
                 };
-                (None, txt, c.dim)
-            } else {
-                let names: Vec<String> = sys.cores.iter().map(|p| p.name()).collect();
-                (None, names.join(" / "), c.dim)
-            };
 
             let bw = text.width(&badge_txt, 13.0 * u, Face::Regular);
             let iw = badge_icon.map_or(0.0, |ic| text.width(ic, 14.0 * u, Face::Icons) + 5.0 * u);
@@ -6401,7 +6426,8 @@ impl SetupView {
             if let Some(ic) = badge_icon {
                 text.draw(canvas, (bx, by), ic, 14.0 * u, Face::Icons, badge_col);
             }
-            let bfit = text.fit(&badge_txt, 13.0 * u, Face::Regular, (rx - bx - iw + u).max(40.0 * u));
+            let bfit =
+                text.fit(&badge_txt, 13.0 * u, Face::Regular, (rx - bx - iw + u).max(40.0 * u));
             text.draw(canvas, (bx + iw, by), &bfit, 13.0 * u, Face::Regular, badge_col);
         }
         canvas.unclip();
@@ -6508,13 +6534,17 @@ impl SetupView {
         let ov = Rect::new(area.x, y, area.w, ov_h);
         canvas.rounded(ov, 12.0 * u, c.panel);
         canvas.outline(ov, 12.0 * u, 1.0 * u, c.high);
-        canvas.circle((ov.x + pad + 5.0 * u, ov.y + 27.0 * u), 5.0 * u, if connected {
-            ok_col
-        } else if awaited.is_some() {
-            warn_col
-        } else {
-            c.accent
-        });
+        canvas.circle(
+            (ov.x + pad + 5.0 * u, ov.y + 27.0 * u),
+            5.0 * u,
+            if connected {
+                ok_col
+            } else if awaited.is_some() {
+                warn_col
+            } else {
+                c.accent
+            },
+        );
         let header_line = if connected {
             let prof = if info.current_profile_name.is_empty() {
                 "Admin"
@@ -6529,7 +6559,14 @@ impl SetupView {
             "Local Library Mode  -  pair with emuserver to stream & sync".into()
         };
         let hfit = text.fit(&header_line, 15.0 * u, Face::Bold, ov.w - 170.0 * u);
-        text.draw(canvas, (ov.x + pad + 18.0 * u, ov.y + 32.0 * u), &hfit, 15.0 * u, Face::Bold, c.text);
+        text.draw(
+            canvas,
+            (ov.x + pad + 18.0 * u, ov.y + 32.0 * u),
+            &hfit,
+            15.0 * u,
+            Face::Bold,
+            c.text,
+        );
         let sub_line = if connected {
             let url_part = if info.public_url.is_empty() { "connected" } else { &info.public_url };
             format!(
@@ -6567,8 +6604,16 @@ impl SetupView {
         let src_c = Rect::new(area.x, y, area.w, src_h);
         canvas.rounded(src_c, 12.0 * u, c.panel);
         canvas.outline(src_c, 12.0 * u, 1.0 * u, c.high);
-        text.draw(canvas, (src_c.x + pad, src_c.y + 30.0 * u), "Library Source & Servers", 15.0 * u, Face::Bold, c.text);
-        let pair_btn = Rect::new(src_c.x + src_c.w - pad - 124.0 * u, src_c.y + 12.0 * u, 124.0 * u, 30.0 * u);
+        text.draw(
+            canvas,
+            (src_c.x + pad, src_c.y + 30.0 * u),
+            "Library Source & Servers",
+            15.0 * u,
+            Face::Bold,
+            c.text,
+        );
+        let pair_btn =
+            Rect::new(src_c.x + src_c.w - pad - 124.0 * u, src_c.y + 12.0 * u, 124.0 * u, 30.0 * u);
         canvas.rounded(pair_btn, 8.0 * u, c.accent);
         text.draw_centred(
             canvas,
@@ -6588,7 +6633,14 @@ impl SetupView {
             if active {
                 canvas.outline(r, 8.0 * u, 1.0 * u, ok_col);
             }
-            text.draw(canvas, (r.x + 12.0 * u, r.y + 22.0 * u), "Local Library  (this device)", 12.5 * u, Face::Bold, c.text);
+            text.draw(
+                canvas,
+                (r.x + 12.0 * u, r.y + 22.0 * u),
+                "Local Library  (this device)",
+                12.5 * u,
+                Face::Bold,
+                c.text,
+            );
             let badge = Rect::new(r.x + r.w - 88.0 * u, r.y + 5.0 * u, 80.0 * u, r.h - 10.0 * u);
             canvas.rounded(badge, 6.0 * u, if active { ok_col } else { c.panel });
             text.draw_centred(
@@ -6621,10 +6673,21 @@ impl SetupView {
                 if active {
                     canvas.outline(r, 8.0 * u, 1.0 * u, ok_col);
                 }
-                let p_tag = if srv.profile.is_empty() { String::new() } else { format!(" · {}", srv.profile) };
+                let p_tag = if srv.profile.is_empty() {
+                    String::new()
+                } else {
+                    format!(" · {}", srv.profile)
+                };
                 let label = format!("{}{}   ({})", srv.name, p_tag, srv.address());
                 let fit = text.fit(&label, 12.0 * u, Face::Mono, r.w - 188.0 * u);
-                text.draw(canvas, (r.x + 12.0 * u, r.y + 22.0 * u), &fit, 12.0 * u, Face::Mono, c.text);
+                text.draw(
+                    canvas,
+                    (r.x + 12.0 * u, r.y + 22.0 * u),
+                    &fit,
+                    12.0 * u,
+                    Face::Mono,
+                    c.text,
+                );
                 let rm = Rect::new(r.x + r.w - 82.0 * u, r.y + 5.0 * u, 74.0 * u, r.h - 10.0 * u);
                 canvas.rounded(rm, 6.0 * u, c.panel);
                 text.draw_centred(
@@ -6659,9 +6722,17 @@ impl SetupView {
             let pc = Rect::new(area.x, y, area.w, prof_h);
             canvas.rounded(pc, 12.0 * u, c.panel);
             canvas.outline(pc, 12.0 * u, 1.0 * u, c.high);
-            text.draw(canvas, (pc.x + pad, pc.y + 30.0 * u), "Profiles  (isolated saves & settings)", 15.0 * u, Face::Bold, c.text);
+            text.draw(
+                canvas,
+                (pc.x + pad, pc.y + 30.0 * u),
+                "Profiles  (isolated saves & settings)",
+                15.0 * u,
+                Face::Bold,
+                c.text,
+            );
             if is_admin {
-                let add_p = Rect::new(pc.x + pc.w - pad - 122.0 * u, pc.y + 12.0 * u, 122.0 * u, 30.0 * u);
+                let add_p =
+                    Rect::new(pc.x + pc.w - pad - 122.0 * u, pc.y + 12.0 * u, 122.0 * u, 30.0 * u);
                 canvas.rounded(add_p, 8.0 * u, c.accent);
                 text.draw_centred(
                     canvas,
@@ -6675,7 +6746,14 @@ impl SetupView {
             }
             let mut py = pc.y + 52.0 * u;
             if info.profiles.is_empty() {
-                text.draw(canvas, (pc.x + pad, py + 20.0 * u), "Default Admin profile active.", 12.5 * u, Face::Regular, c.dim);
+                text.draw(
+                    canvas,
+                    (pc.x + pad, py + 20.0 * u),
+                    "Default Admin profile active.",
+                    12.5 * u,
+                    Face::Regular,
+                    c.dim,
+                );
             } else {
                 for (i, prof) in info.profiles.iter().enumerate() {
                     let r = Rect::new(pc.x + pad, py, pc.w - pad * 2.0, row_h);
@@ -6687,9 +6765,21 @@ impl SetupView {
                     }
                     let role = if prof.is_admin { "admin" } else { "player" };
                     let label = format!("{}   [{}]", prof.name, role);
-                    text.draw(canvas, (r.x + 12.0 * u, r.y + 22.0 * u), &label, 12.5 * u, Face::Bold, c.text);
+                    text.draw(
+                        canvas,
+                        (r.x + 12.0 * u, r.y + 22.0 * u),
+                        &label,
+                        12.5 * u,
+                        Face::Bold,
+                        c.text,
+                    );
                     if is_admin && !prof.is_admin {
-                        let del = Rect::new(r.x + r.w - 82.0 * u, r.y + 5.0 * u, 74.0 * u, r.h - 10.0 * u);
+                        let del = Rect::new(
+                            r.x + r.w - 82.0 * u,
+                            r.y + 5.0 * u,
+                            74.0 * u,
+                            r.h - 10.0 * u,
+                        );
                         canvas.rounded(del, 6.0 * u, c.panel);
                         text.draw_centred(
                             canvas,
@@ -6701,7 +6791,11 @@ impl SetupView {
                         );
                         self.hits.push((del, Hit::ServerDeleteProfile(i)));
                     }
-                    let sw_x = if is_admin && !prof.is_admin { r.x + r.w - 166.0 * u } else { r.x + r.w - 86.0 * u };
+                    let sw_x = if is_admin && !prof.is_admin {
+                        r.x + r.w - 166.0 * u
+                    } else {
+                        r.x + r.w - 86.0 * u
+                    };
                     let sw = Rect::new(sw_x, r.y + 5.0 * u, 76.0 * u, r.h - 10.0 * u);
                     canvas.rounded(sw, 6.0 * u, if active { ok_col } else { c.panel });
                     text.draw_centred(
@@ -6726,8 +6820,16 @@ impl SetupView {
             let kc = Rect::new(area.x, y, area.w, k_h);
             canvas.rounded(kc, 12.0 * u, c.panel);
             canvas.outline(kc, 12.0 * u, 1.0 * u, c.high);
-            text.draw(canvas, (kc.x + pad, kc.y + 30.0 * u), "Application & Pairing Keys (QR)", 15.0 * u, Face::Bold, c.text);
-            let new_k = Rect::new(kc.x + kc.w - pad - 122.0 * u, kc.y + 12.0 * u, 122.0 * u, 30.0 * u);
+            text.draw(
+                canvas,
+                (kc.x + pad, kc.y + 30.0 * u),
+                "Application & Pairing Keys (QR)",
+                15.0 * u,
+                Face::Bold,
+                c.text,
+            );
+            let new_k =
+                Rect::new(kc.x + kc.w - pad - 122.0 * u, kc.y + 12.0 * u, 122.0 * u, 30.0 * u);
             canvas.rounded(new_k, 8.0 * u, c.accent);
             text.draw_centred(
                 canvas,
@@ -6746,11 +6848,8 @@ impl SetupView {
                 canvas.rounded(banner, 10.0 * u, bg);
                 canvas.outline(banner, 10.0 * u, 1.0 * u, ok_col);
 
-                let qr_payload = info
-                    .last_created_qr
-                    .as_deref()
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or(secret);
+                let qr_payload =
+                    info.last_created_qr.as_deref().filter(|s| !s.is_empty()).unwrap_or(secret);
                 let qr_box = Rect::new(banner.x + 10.0 * u, banner.y + 9.0 * u, 96.0 * u, 96.0 * u);
                 if let Some(qr) = crate::qr::QrCode::encode(qr_payload, crate::qr::Ecc::M) {
                     crate::qr::draw_qr(canvas, qr_box, &qr, 2);
@@ -6762,9 +6861,23 @@ impl SetupView {
                 let klabel = info.last_created_key_name.as_deref().unwrap_or("New Device Key");
                 let kprof = info.last_created_key_profile.as_deref().unwrap_or("Admin");
                 let head = format!("Scan to sign in:  {klabel}  ({kprof})");
-                text.draw(canvas, (tx, banner.y + 24.0 * u), &text.fit(&head, 13.0 * u, Face::Bold, tw), 13.0 * u, Face::Bold, ok_col);
+                text.draw(
+                    canvas,
+                    (tx, banner.y + 24.0 * u),
+                    &text.fit(&head, 13.0 * u, Face::Bold, tw),
+                    13.0 * u,
+                    Face::Bold,
+                    ok_col,
+                );
                 let key_msg = text.fit(qr_payload, 11.0 * u, Face::Mono, tw);
-                text.draw(canvas, (tx, banner.y + 46.0 * u), &key_msg, 11.0 * u, Face::Mono, c.text);
+                text.draw(
+                    canvas,
+                    (tx, banner.y + 46.0 * u),
+                    &key_msg,
+                    11.0 * u,
+                    Face::Mono,
+                    c.text,
+                );
                 text.draw(
                     canvas,
                     (tx, banner.y + 64.0 * u),
@@ -6786,7 +6899,12 @@ impl SetupView {
                 );
                 self.hits.push((enlarge, Hit::ServerOpenQr));
 
-                let copy = Rect::new(enlarge.x + enlarge.w + 8.0 * u, banner.y + 76.0 * u, 92.0 * u, 28.0 * u);
+                let copy = Rect::new(
+                    enlarge.x + enlarge.w + 8.0 * u,
+                    banner.y + 76.0 * u,
+                    92.0 * u,
+                    28.0 * u,
+                );
                 canvas.rounded(copy, 6.0 * u, c.panel);
                 canvas.outline(copy, 6.0 * u, 1.0 * u, ok_col);
                 text.draw_centred(
@@ -6799,7 +6917,8 @@ impl SetupView {
                 );
                 self.hits.push((copy, Hit::ServerCopyQr));
 
-                let dismiss = Rect::new(copy.x + copy.w + 8.0 * u, banner.y + 76.0 * u, 88.0 * u, 28.0 * u);
+                let dismiss =
+                    Rect::new(copy.x + copy.w + 8.0 * u, banner.y + 76.0 * u, 88.0 * u, 28.0 * u);
                 canvas.rounded(dismiss, 6.0 * u, c.panel);
                 text.draw_centred(
                     canvas,
@@ -6814,7 +6933,14 @@ impl SetupView {
                 ky += qr_banner_h;
             }
             if info.keys.is_empty() {
-                text.draw(canvas, (kc.x + pad, ky + 20.0 * u), "No pairing keys created yet.", 12.5 * u, Face::Regular, c.dim);
+                text.draw(
+                    canvas,
+                    (kc.x + pad, ky + 20.0 * u),
+                    "No pairing keys created yet.",
+                    12.5 * u,
+                    Face::Regular,
+                    c.dim,
+                );
             } else {
                 for (i, k) in info.keys.iter().enumerate() {
                     let r = Rect::new(kc.x + pad, ky, kc.w - pad * 2.0, row_h);
@@ -6831,7 +6957,8 @@ impl SetupView {
                         Face::Mono,
                         if k.state == "expired" { warn_col } else { c.text },
                     );
-                    let rv = Rect::new(r.x + r.w - 82.0 * u, r.y + 5.0 * u, 74.0 * u, r.h - 10.0 * u);
+                    let rv =
+                        Rect::new(r.x + r.w - 82.0 * u, r.y + 5.0 * u, 74.0 * u, r.h - 10.0 * u);
                     canvas.rounded(rv, 6.0 * u, c.panel);
                     text.draw_centred(
                         canvas,
@@ -6853,8 +6980,16 @@ impl SetupView {
             let fc = Rect::new(area.x, y, area.w, f_h);
             canvas.rounded(fc, 12.0 * u, c.panel);
             canvas.outline(fc, 12.0 * u, 1.0 * u, c.high);
-            text.draw(canvas, (fc.x + pad, fc.y + 30.0 * u), "Read-Only ROM Folders", 15.0 * u, Face::Bold, c.text);
-            let rescan_r = Rect::new(fc.x + fc.w - pad - 104.0 * u, fc.y + 12.0 * u, 104.0 * u, 30.0 * u);
+            text.draw(
+                canvas,
+                (fc.x + pad, fc.y + 30.0 * u),
+                "Read-Only ROM Folders",
+                15.0 * u,
+                Face::Bold,
+                c.text,
+            );
+            let rescan_r =
+                Rect::new(fc.x + fc.w - pad - 104.0 * u, fc.y + 12.0 * u, 104.0 * u, 30.0 * u);
             canvas.rounded(rescan_r, 8.0 * u, c.accent);
             text.draw_centred(
                 canvas,
@@ -6880,14 +7015,29 @@ impl SetupView {
 
             let mut fy = fc.y + 52.0 * u;
             if info.folders.is_empty() {
-                text.draw(canvas, (fc.x + pad, fy + 20.0 * u), "No ROM folders configured yet.", 12.5 * u, Face::Regular, c.dim);
+                text.draw(
+                    canvas,
+                    (fc.x + pad, fy + 20.0 * u),
+                    "No ROM folders configured yet.",
+                    12.5 * u,
+                    Face::Regular,
+                    c.dim,
+                );
             } else {
                 for (i, folder) in info.folders.iter().enumerate() {
                     let r = Rect::new(fc.x + pad, fy, fc.w - pad * 2.0, row_h);
                     canvas.rounded(r, 8.0 * u, c.raised);
                     let fit = text.fit(folder, 12.5 * u, Face::Mono, r.w - 102.0 * u);
-                    text.draw(canvas, (r.x + 12.0 * u, r.y + 22.0 * u), &fit, 12.5 * u, Face::Mono, c.text);
-                    let rm = Rect::new(r.x + r.w - 82.0 * u, r.y + 5.0 * u, 74.0 * u, r.h - 10.0 * u);
+                    text.draw(
+                        canvas,
+                        (r.x + 12.0 * u, r.y + 22.0 * u),
+                        &fit,
+                        12.5 * u,
+                        Face::Mono,
+                        c.text,
+                    );
+                    let rm =
+                        Rect::new(r.x + r.w - 82.0 * u, r.y + 5.0 * u, 74.0 * u, r.h - 10.0 * u);
                     canvas.rounded(rm, 6.0 * u, c.panel);
                     text.draw_centred(
                         canvas,
@@ -6909,7 +7059,14 @@ impl SetupView {
             let sc = Rect::new(area.x, y, area.w, sc_h);
             canvas.rounded(sc, 12.0 * u, c.panel);
             canvas.outline(sc, 12.0 * u, 1.0 * u, c.high);
-            text.draw(canvas, (sc.x + pad, sc.y + 30.0 * u), "Metadata & Artwork Scraper", 15.0 * u, Face::Bold, c.text);
+            text.draw(
+                canvas,
+                (sc.x + pad, sc.y + 30.0 * u),
+                "Metadata & Artwork Scraper",
+                15.0 * u,
+                Face::Bold,
+                c.text,
+            );
             let scrape_txt = info.scrape_status.clone().unwrap_or_else(|| {
                 format!(
                     "IGDB: {}   |   SteamGridDB: {}   |   REG-Vault: built-in",
@@ -6926,7 +7083,8 @@ impl SetupView {
                 Face::Regular,
                 if info.scrape_status.is_some() { warn_col } else { c.dim },
             );
-            let scrape_btn = Rect::new(sc.x + sc.w - pad - 132.0 * u, sc.y + 24.0 * u, 132.0 * u, 34.0 * u);
+            let scrape_btn =
+                Rect::new(sc.x + sc.w - pad - 132.0 * u, sc.y + 24.0 * u, 132.0 * u, 34.0 * u);
             canvas.rounded(scrape_btn, 8.0 * u, c.accent);
             text.draw_centred(
                 canvas,
@@ -6937,7 +7095,8 @@ impl SetupView {
                 c.on_accent,
             );
             self.hits.push((scrape_btn, Hit::ServerScrapeMissing));
-            let meta_btn = Rect::new(scrape_btn.x - 130.0 * u, sc.y + 24.0 * u, 120.0 * u, 34.0 * u);
+            let meta_btn =
+                Rect::new(scrape_btn.x - 130.0 * u, sc.y + 24.0 * u, 120.0 * u, 34.0 * u);
             canvas.rounded(meta_btn, 8.0 * u, c.raised);
             canvas.outline(meta_btn, 8.0 * u, 1.0 * u, c.high);
             text.draw_centred(
@@ -6957,7 +7116,14 @@ impl SetupView {
             let cc = Rect::new(area.x, y, area.w, cache_h);
             canvas.rounded(cc, 12.0 * u, c.panel);
             canvas.outline(cc, 12.0 * u, 1.0 * u, c.high);
-            text.draw(canvas, (cc.x + pad, cc.y + 30.0 * u), "Local Cache  (cores, ROMs & artwork)", 15.0 * u, Face::Bold, c.text);
+            text.draw(
+                canvas,
+                (cc.x + pad, cc.y + 30.0 * u),
+                "Local Cache  (cores, ROMs & artwork)",
+                15.0 * u,
+                Face::Bold,
+                c.text,
+            );
             let mb = |b: u64| format!("{:.1} MB", b as f64 / (1024.0 * 1024.0));
             let cache_txt = if info.cache_entries == 0 && info.cache_bytes == 0 {
                 "Empty  (items cache automatically on first launch)".into()
@@ -6973,7 +7139,8 @@ impl SetupView {
             };
             let cfit = text.fit(&cache_txt, 12.0 * u, Face::Regular, cc.w - pad * 2.0 - 134.0 * u);
             text.draw(canvas, (cc.x + pad, cc.y + 58.0 * u), &cfit, 12.0 * u, Face::Regular, c.dim);
-            let clr_btn = Rect::new(cc.x + cc.w - pad - 116.0 * u, cc.y + 24.0 * u, 116.0 * u, 34.0 * u);
+            let clr_btn =
+                Rect::new(cc.x + cc.w - pad - 116.0 * u, cc.y + 24.0 * u, 116.0 * u, 34.0 * u);
             canvas.rounded(clr_btn, 8.0 * u, c.raised);
             canvas.outline(clr_btn, 8.0 * u, 1.0 * u, c.high);
             text.draw_centred(
@@ -7019,7 +7186,10 @@ impl SetupView {
         let c = &theme.colours;
         let info = &setup.facts.server_info;
         let (w, h) = size;
-        canvas.fill(Rect::new(0.0, 0.0, w, h), Rgba(c.background.0, c.background.1, c.background.2, 224));
+        canvas.fill(
+            Rect::new(0.0, 0.0, w, h),
+            Rgba(c.background.0, c.background.1, c.background.2, 224),
+        );
 
         let mw = (w * 0.72).clamp(340.0 * u, 500.0 * u);
         let mh = (h * 0.84).clamp(430.0 * u, 560.0 * u);
@@ -7052,8 +7222,16 @@ impl SetupView {
         let half = (tog.w - 4.0 * u) * 0.5;
         let app_btn = Rect::new(tog.x + 2.0 * u, tog.y + 2.0 * u, half, tog.h - 4.0 * u);
         let web_btn = Rect::new(app_btn.x + half, tog.y + 2.0 * u, half, tog.h - 4.0 * u);
-        canvas.rounded(app_btn, 7.0 * u, if !setup.qr_browser_mode { c.accent } else { Rgba(0, 0, 0, 0) });
-        canvas.rounded(web_btn, 7.0 * u, if setup.qr_browser_mode { c.accent } else { Rgba(0, 0, 0, 0) });
+        canvas.rounded(
+            app_btn,
+            7.0 * u,
+            if !setup.qr_browser_mode { c.accent } else { Rgba(0, 0, 0, 0) },
+        );
+        canvas.rounded(
+            web_btn,
+            7.0 * u,
+            if setup.qr_browser_mode { c.accent } else { Rgba(0, 0, 0, 0) },
+        );
         text.draw_centred(
             canvas,
             (app_btn.x + app_btn.w * 0.5, app_btn.y + app_btn.h * 0.5 + 4.0 * u),
@@ -7080,14 +7258,12 @@ impl SetupView {
                 .or(info.last_created_key.as_deref())
                 .unwrap_or("")
         } else {
-            info.last_created_qr
-                .as_deref()
-                .or(info.last_created_key.as_deref())
-                .unwrap_or("")
+            info.last_created_qr.as_deref().or(info.last_created_key.as_deref()).unwrap_or("")
         };
 
         let qr_side = (mw - 104.0 * u).min(mh - 230.0 * u).max(160.0 * u);
-        let qr_box = Rect::new(card.x + (card.w - qr_side) * 0.5, card.y + 122.0 * u, qr_side, qr_side);
+        let qr_box =
+            Rect::new(card.x + (card.w - qr_side) * 0.5, card.y + 122.0 * u, qr_side, qr_side);
         if let Some(qr) = crate::qr::QrCode::encode(payload, crate::qr::Ecc::M) {
             crate::qr::draw_qr(canvas, qr_box, &qr, 3);
         }
@@ -7832,10 +8008,10 @@ fn f01_hints(setup: &Setup) -> Vec<(String, String, bool)> {
         && matches!(
             setup.category,
             Category::Library
-            | Category::Metadata
-            | Category::Appearance
-            | Category::Server
-            | Category::About
+                | Category::Metadata
+                | Category::Appearance
+                | Category::Server
+                | Category::About
         )
     {
         return vec![
@@ -8033,7 +8209,8 @@ impl SetupView {
         f01_button(canvas, text, &f, back_r, back_label, false, false, u);
         self.hits.push((back_r, Hit::Back));
 
-        let right_edge = if !setup.facts.is_fullscreen && !setup.facts.android && crate::OWN_WINDOW {
+        let right_edge = if !setup.facts.is_fullscreen && !setup.facts.android && crate::OWN_WINDOW
+        {
             let ([min_r, max_r, close_r], next_right) = crate::draw::draw_window_controls(
                 canvas,
                 text,
@@ -8678,7 +8855,11 @@ impl SetupView {
         );
         self.hits.push((back_r, Hit::Back));
 
-        let title_right = if !fm.portrait && !setup.facts.is_fullscreen && !setup.facts.android && crate::OWN_WINDOW {
+        let title_right = if !fm.portrait
+            && !setup.facts.is_fullscreen
+            && !setup.facts.android
+            && crate::OWN_WINDOW
+        {
             let ([min_r, max_r, close_r], next_right) = crate::draw::draw_window_controls(
                 canvas,
                 text,

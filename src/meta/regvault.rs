@@ -199,7 +199,9 @@ fn search_words(name: &str) -> String {
 /// The names in a name: a disc's file has both of a game that has two ("A ~ B").
 pub(crate) fn each_name(names: &mut Vec<String>) {
     *names = (names.iter())
-        .flat_map(|name| bare(name).split(" ~ ").map(|name| name.trim().to_owned()).collect::<Vec<_>>())
+        .flat_map(|name| {
+            bare(name).split(" ~ ").map(|name| name.trim().to_owned()).collect::<Vec<_>>()
+        })
         .filter(|name| !name.is_empty())
         .collect();
     let mut seen = Vec::new();

@@ -41,17 +41,41 @@ impl Ecc {
 }
 
 const ECC_CODEWORDS_PER_BLOCK: [[usize; 41]; 4] = [
-    [0, 7, 10, 15, 20, 26, 18, 20, 24, 30, 18, 20, 24, 26, 30, 22, 24, 28, 30, 28, 28, 28, 28, 30, 30, 26, 28, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30],
-    [0, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26, 30, 22, 22, 24, 24, 28, 28, 26, 26, 26, 26, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28],
-    [0, 13, 22, 18, 26, 18, 24, 18, 22, 20, 24, 28, 26, 24, 20, 30, 24, 28, 28, 26, 30, 28, 30, 30, 30, 30, 28, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30],
-    [0, 17, 28, 22, 16, 22, 28, 26, 26, 24, 28, 24, 28, 22, 24, 24, 30, 28, 28, 26, 28, 30, 24, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30],
+    [
+        0, 7, 10, 15, 20, 26, 18, 20, 24, 30, 18, 20, 24, 26, 30, 22, 24, 28, 30, 28, 28, 28, 28,
+        30, 30, 26, 28, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30,
+    ],
+    [
+        0, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26, 30, 22, 22, 24, 24, 28, 28, 26, 26, 26, 26, 28,
+        28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28,
+    ],
+    [
+        0, 13, 22, 18, 26, 18, 24, 18, 22, 20, 24, 28, 26, 24, 20, 30, 24, 28, 28, 26, 30, 28, 30,
+        30, 30, 30, 28, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30,
+    ],
+    [
+        0, 17, 28, 22, 16, 22, 28, 26, 26, 24, 28, 24, 28, 22, 24, 24, 30, 28, 28, 26, 28, 30, 24,
+        30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30,
+    ],
 ];
 
 const NUM_ECC_BLOCKS: [[usize; 41]; 4] = [
-    [0, 1, 1, 1, 1, 1, 2, 2, 2, 2, 4, 4, 4, 4, 4, 6, 6, 6, 6, 7, 8, 8, 9, 9, 10, 12, 12, 12, 13, 14, 15, 16, 17, 18, 19, 19, 20, 21, 22, 24, 25],
-    [0, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5, 5, 8, 9, 9, 10, 10, 11, 13, 14, 16, 17, 17, 18, 20, 21, 23, 25, 26, 28, 29, 31, 33, 35, 37, 38, 40, 43, 45, 47, 49],
-    [0, 1, 1, 2, 2, 4, 4, 6, 6, 8, 8, 8, 10, 12, 16, 12, 17, 16, 18, 21, 20, 23, 23, 25, 27, 29, 34, 34, 35, 38, 40, 43, 45, 48, 51, 53, 56, 59, 62, 65, 68],
-    [0, 1, 1, 2, 4, 4, 4, 5, 6, 8, 8, 11, 11, 16, 16, 18, 16, 19, 21, 25, 25, 25, 34, 30, 32, 35, 37, 40, 42, 45, 48, 51, 54, 57, 60, 63, 66, 70, 74, 77, 81],
+    [
+        0, 1, 1, 1, 1, 1, 2, 2, 2, 2, 4, 4, 4, 4, 4, 6, 6, 6, 6, 7, 8, 8, 9, 9, 10, 12, 12, 12, 13,
+        14, 15, 16, 17, 18, 19, 19, 20, 21, 22, 24, 25,
+    ],
+    [
+        0, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5, 5, 8, 9, 9, 10, 10, 11, 13, 14, 16, 17, 17, 18, 20, 21,
+        23, 25, 26, 28, 29, 31, 33, 35, 37, 38, 40, 43, 45, 47, 49,
+    ],
+    [
+        0, 1, 1, 2, 2, 4, 4, 6, 6, 8, 8, 8, 10, 12, 16, 12, 17, 16, 18, 21, 20, 23, 23, 25, 27, 29,
+        34, 34, 35, 38, 40, 43, 45, 48, 51, 53, 56, 59, 62, 65, 68,
+    ],
+    [
+        0, 1, 1, 2, 4, 4, 4, 5, 6, 8, 8, 11, 11, 16, 16, 18, 16, 19, 21, 25, 25, 25, 34, 30, 32,
+        35, 37, 40, 42, 45, 48, 51, 54, 57, 60, 63, 66, 70, 74, 77, 81,
+    ],
 ];
 
 const PENALTY_N1: i32 = 3;
@@ -119,7 +143,11 @@ pub fn draw_qr(canvas: &mut Canvas<'_>, bounds: Rect, qr: &QrCode, quiet: usize)
     let ox = (bounds.x + (bounds.w - actual) * 0.5).floor();
     let oy = (bounds.y + (bounds.h - actual) * 0.5).floor();
 
-    canvas.rounded(Rect::new(ox, oy, actual, actual), (cell * 1.6).clamp(4.0, 12.0), Rgba(255, 255, 255, 255));
+    canvas.rounded(
+        Rect::new(ox, oy, actual, actual),
+        (cell * 1.6).clamp(4.0, 12.0),
+        Rgba(255, 255, 255, 255),
+    );
     let dark = Rgba(12, 16, 24, 255);
     let q = quiet as f32;
     for y in 0..qr.size {
@@ -176,11 +204,7 @@ pub struct PairingSpec {
 pub fn build_sealskin_pairing(key: &str, url: &str) -> String {
     let base = key.trim().split('@').next().unwrap_or(key).trim();
     let clean_url = url.trim().trim_end_matches('/');
-    if clean_url.is_empty() {
-        base.to_owned()
-    } else {
-        format!("{base}@{clean_url}")
-    }
+    if clean_url.is_empty() { base.to_owned() } else { format!("{base}@{clean_url}") }
 }
 
 /// Builds a browser auto-sign-in link using a URL fragment (never sent in HTTP access logs).
@@ -249,7 +273,13 @@ fn normalize_url(raw: &str) -> String {
         t.to_owned()
     } else if t.ends_with(":8443") || t.ends_with(":443") {
         format!("https://{t}")
-    } else if t.contains("localhost") || t.starts_with("127.") || t.starts_with("10.") || t.starts_with("192.168.") || t.starts_with("172.") || t.contains(':') {
+    } else if t.contains("localhost")
+        || t.starts_with("127.")
+        || t.starts_with("10.")
+        || t.starts_with("192.168.")
+        || t.starts_with("172.")
+        || t.contains(':')
+    {
         format!("http://{t}")
     } else {
         format!("https://{t}")
@@ -440,7 +470,13 @@ struct Symbol {
 impl Symbol {
     fn new(version: usize, ecc: Ecc) -> Self {
         let size = version * 4 + 17;
-        Self { version, ecc, size, modules: vec![false; size * size], is_fn: vec![false; size * size] }
+        Self {
+            version,
+            ecc,
+            size,
+            modules: vec![false; size * size],
+            is_fn: vec![false; size * size],
+        }
     }
 
     fn set_fn(&mut self, x: usize, y: usize, dark: bool) {
@@ -597,15 +633,19 @@ impl Symbol {
             }
         }
         for i in 0..self.size.saturating_sub(6) {
-            if !(get(i) && !get(i + 1) && get(i + 2) && get(i + 3) && get(i + 4) && !get(i + 5) && get(i + 6)) {
+            if !(get(i)
+                && !get(i + 1)
+                && get(i + 2)
+                && get(i + 3)
+                && get(i + 4)
+                && !get(i + 5)
+                && get(i + 6))
+            {
                 continue;
             }
             let light_before = i >= 4 && !get(i - 1) && !get(i - 2) && !get(i - 3) && !get(i - 4);
-            let light_after = i + 10 < self.size
-                && !get(i + 7)
-                && !get(i + 8)
-                && !get(i + 9)
-                && !get(i + 10);
+            let light_after =
+                i + 10 < self.size && !get(i + 7) && !get(i + 8) && !get(i + 9) && !get(i + 10);
             if light_before || light_after {
                 p += PENALTY_N3;
             }

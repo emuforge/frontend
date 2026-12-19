@@ -24,7 +24,6 @@ use crate::setup_view::{Hit, SetupView};
 use crate::theme::{CustomTheme, DARK, EMULATOR_THEMES, LIGHT, ThemeMode};
 use crate::{SYSTEMS, places};
 
-
 #[cfg(not(target_family = "wasm"))]
 #[path = "front_server.rs"]
 mod server;
@@ -453,7 +452,8 @@ impl Front {
         };
         let mut setup = Setup::with_mode(self.facts(), mode);
         if self.server_mode && !self.hotkeys_text.is_empty() {
-            setup.controller_editor.hotkeys = forge_app::hotkeys::Hotkeys::parse(&self.hotkeys_text);
+            setup.controller_editor.hotkeys =
+                forge_app::hotkeys::Hotkeys::parse(&self.hotkeys_text);
             setup.controller_editor.hotkeys_dirty = false;
         }
         if let Some(cat) = category {
@@ -759,7 +759,9 @@ impl Front {
                 #[cfg(not(target_family = "wasm"))]
                 {
                     let path = path.clone();
-                    self.ask_server("Folder removed from the list", move |c| c.remove_folder(&path));
+                    self.ask_server("Folder removed from the list", move |c| {
+                        c.remove_folder(&path)
+                    });
                 }
                 self.pending_actions.push(
                     serde_json::json!({ "action": "server_remove_folder", "path": path })
@@ -927,9 +929,8 @@ impl Front {
                 return;
             }
             Effect::ServerCopy(text) => {
-                self.pending_actions.push(
-                    serde_json::json!({ "action": "server_copy", "text": text }).to_string(),
-                );
+                self.pending_actions
+                    .push(serde_json::json!({ "action": "server_copy", "text": text }).to_string());
                 if let Some(setup) = &mut self.setup {
                     setup.said = Some("Copied pairing string.".into());
                 }
@@ -1465,7 +1466,9 @@ impl View for Front {
                 }
                 Effect::None
             }
-            Hit::ServerCopyQr => self.qr_text().map_or(Effect::None, |(text, _)| Effect::ServerCopy(text)),
+            Hit::ServerCopyQr => {
+                self.qr_text().map_or(Effect::None, |(text, _)| Effect::ServerCopy(text))
+            }
             Hit::ServerSaveQr => {
                 if let Some((text, browser)) = self.qr_text() {
                     let name = self.server_info.last_created_key_name.clone().unwrap_or_default();

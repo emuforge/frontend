@@ -17,7 +17,6 @@ use forge_app::standalone::Waker;
 
 use crate::SYSTEMS;
 use crate::cards;
-use crate::save_picker::{self, SaveAsk, SaveFlow, SaveHit, SavePicker};
 use crate::draw::{Canvas, Face, Image, Rect, Rgba, Text};
 use crate::game_menu::InGame;
 use crate::groups::{self, Group};
@@ -28,6 +27,7 @@ use crate::meta_ui::{
     self, ArtHit, ArtModal, ContextAction, ContextHit, ContextMenu, EDIT_FIELDS, EditHit,
     EditModal, ResearchHit, ResearchModal, ScanHit,
 };
+use crate::save_picker::{self, SaveAsk, SaveFlow, SaveHit, SavePicker};
 use crate::theme::{DARK, Theme, ThemeSpec};
 
 /// How long the bottom bar says something.
@@ -2925,11 +2925,8 @@ impl Home {
         };
         let name = self.display_name(self.entry(group.chosen()));
         let providers = ProviderChoice::of_game(self.entry(group.chosen()));
-        let chosen = if self.entry(group.chosen()).is_set() {
-            self.arcade_provider
-        } else {
-            self.provider
-        };
+        let chosen =
+            if self.entry(group.chosen()).is_set() { self.arcade_provider } else { self.provider };
         let provider = if providers.contains(&chosen) { chosen } else { providers[0] };
         self.research_modal = Some(ResearchModal::new(name.clone(), provider, providers));
         self.context = None;
@@ -3003,7 +3000,14 @@ impl Home {
             .and_then(|(m, id)| m.facts(entry.system, &id.id))
             .is_some_and(|f| f.matched.iter().any(|(_, how)| *how == How::Player));
         let has_saves = crate::remote::id_of(&entry.path).is_some();
-        self.context = Some(ContextMenu::for_game(at, title, has_versions, has_edits, has_saves, self.download_choice(&entry)));
+        self.context = Some(ContextMenu::for_game(
+            at,
+            title,
+            has_versions,
+            has_edits,
+            has_saves,
+            self.download_choice(&entry),
+        ));
         self.changed = true;
     }
 
@@ -3209,7 +3213,10 @@ impl Home {
         let to = if forward {
             (self.chosen + 1..count).find(|&at| self.letter_of(at) != here)
         } else {
-            (0..self.chosen).rev().find(|&at| self.letter_of(at) != here).map(|at| start_of(self, at))
+            (0..self.chosen)
+                .rev()
+                .find(|&at| self.letter_of(at) != here)
+                .map(|at| start_of(self, at))
         };
         // In the first or the last letter, it goes to that end of the list.
         self.select(to.unwrap_or(if forward { count - 1 } else { 0 }));
@@ -3272,10 +3279,7 @@ impl Home {
             let _ = fallback_id;
             if !player.is_installed() {
                 self.versions = None;
-                self.say(format!(
-                    "{} has no browser core available yet",
-                    player.name()
-                ));
+                self.say(format!("{} has no browser core available yet", player.name()));
                 return Flow::Stay;
             }
             self.versions = None;
@@ -3292,7 +3296,8 @@ impl Home {
                 }
             };
             let (hero, logo, cover, _) = self.artwork_of(&entry_snapshot);
-            let stage = self.facts_only_of(&entry_snapshot).and_then(|f| f.stage.as_ref().map(|s| s.0));
+            let stage =
+                self.facts_only_of(&entry_snapshot).and_then(|f| f.stage.as_ref().map(|s| s.0));
             let discs: Vec<_> = (self.discs_of(&entry_snapshot.path).into_iter())
                 .map(|(name, path)| crate::game_menu::DiscChoice { name, path, fetch: None })
                 .collect();
@@ -3324,139 +3329,141 @@ impl Home {
         }
         #[cfg(not(target_family = "wasm"))]
         {
-        let core = match player.core() {
-            Ok(core) => core,
-            Err(why) => {
-                self.versions = None;
-                self.say(format!("{}: {why}", player.name()));
-                return Flow::Stay;
-            }
-        };
-        let mut play = play;
-        if crate::remote::id_of(&play.path).is_some() {
-            let Some(here) = self.game_here.take() else {
-                self.versions = None;
-                self.context = None;
-                self.say(format!("Getting {}...", play.name));
-                self.wants_game = Some(play.path);
-                return Flow::Stay;
+            let core = match player.core() {
+                Ok(core) => core,
+                Err(why) => {
+                    self.versions = None;
+                    self.say(format!("{}: {why}", player.name()));
+                    return Flow::Stay;
+                }
             };
-            play.path = here;
-        }
-        self.versions = None;
-        self.context = None;
-        self.search.open = false;
-        self.search.keys = None;
-        self.library.played(&entry_snapshot.path);
-        self.library.pause(true);
-        if let Some(meta) = &self.meta {
-            meta.pause(true);
-        }
-        self.playing = Some(play.name.clone());
-        self.changed = true;
-        let mut args: Vec<OsString> = vec![play.path.clone().into()];
-        let data = self.data.as_ref().map(|data| data.join(core.emulator.name));
-        if let Some(data) = data.or_else(|| player.data_dir()) {
-            args.extend(["--data-dir".into(), data.into()]);
-        }
-        if self.control {
-            args.push("--control".into());
-        }
-        log::info!(target: "app", "{}: {}", core.emulator.name, play.path.display());
-        let sys_folder = SYSTEMS[play.system].folder;
-        let core_ident = crate::cores::loaded(core.emulator.name)
-            .and_then(|found| found.identify(&play.path).ok());
-        let resolved_title = known_title.or_else(|| {
-            core_ident
-                .as_ref()
-                .and_then(|ident| crate::titles::find(sys_folder, &ident.id))
-                .or_else(|| {
-                    fallback_id.as_deref().and_then(|id| crate::titles::find(sys_folder, id))
-                })
-        });
-        let (title_id, game_name, release) = if let Some(t) = resolved_title {
-            (Some(t.id.to_owned()), Some(t.name.to_owned()), Some(t.release.to_owned()))
-        } else if sys_folder == "xbox" {
-            let id = core_ident.as_ref().map(|i| i.id.clone()).or(fallback_id);
-            let rel = core_ident
-                .as_ref()
-                .and_then(|i| i.version.clone().or_else(|| i.region.clone()))
-                .or_else(|| (!fallback_tags.is_empty()).then_some(fallback_tags));
-            (id, Some(play.name.clone()), rel)
-        } else {
-            let slug = crate::report::slugify_title(&play.name);
-            let rel = core_ident
-                .as_ref()
-                .and_then(|i| match (i.region.as_deref(), i.version.as_deref()) {
-                    (Some(r), Some(v)) if !r.is_empty() && !v.is_empty() => {
-                        Some(format!("{r}-{v}"))
-                    }
-                    (Some(r), _) if !r.is_empty() => Some(r.to_owned()),
-                    (_, Some(v)) if !v.is_empty() => Some(v.to_owned()),
-                    _ => None,
-                })
-                .or_else(|| (!fallback_tags.is_empty()).then_some(fallback_tags));
-            (Some(slug), Some(play.name.clone()), rel)
-        };
-        let game_key =
-            title_id.as_deref().filter(|id| !id.is_empty()).map(str::to_owned).unwrap_or_else(
-                || crate::report::slugify_title(game_name.as_deref().unwrap_or(&play.name)),
+            let mut play = play;
+            if crate::remote::id_of(&play.path).is_some() {
+                let Some(here) = self.game_here.take() else {
+                    self.versions = None;
+                    self.context = None;
+                    self.say(format!("Getting {}...", play.name));
+                    self.wants_game = Some(play.path);
+                    return Flow::Stay;
+                };
+                play.path = here;
+            }
+            self.versions = None;
+            self.context = None;
+            self.search.open = false;
+            self.search.keys = None;
+            self.library.played(&entry_snapshot.path);
+            self.library.pause(true);
+            if let Some(meta) = &self.meta {
+                meta.pause(true);
+            }
+            self.playing = Some(play.name.clone());
+            self.changed = true;
+            let mut args: Vec<OsString> = vec![play.path.clone().into()];
+            let data = self.data.as_ref().map(|data| data.join(core.emulator.name));
+            if let Some(data) = data.or_else(|| player.data_dir()) {
+                args.extend(["--data-dir".into(), data.into()]);
+            }
+            if self.control {
+                args.push("--control".into());
+            }
+            log::info!(target: "app", "{}: {}", core.emulator.name, play.path.display());
+            let sys_folder = SYSTEMS[play.system].folder;
+            let core_ident = crate::cores::loaded(core.emulator.name)
+                .and_then(|found| found.identify(&play.path).ok());
+            let resolved_title = known_title.or_else(|| {
+                core_ident
+                    .as_ref()
+                    .and_then(|ident| crate::titles::find(sys_folder, &ident.id))
+                    .or_else(|| {
+                        fallback_id.as_deref().and_then(|id| crate::titles::find(sys_folder, id))
+                    })
+            });
+            let (title_id, game_name, release) = if let Some(t) = resolved_title {
+                (Some(t.id.to_owned()), Some(t.name.to_owned()), Some(t.release.to_owned()))
+            } else if sys_folder == "xbox" {
+                let id = core_ident.as_ref().map(|i| i.id.clone()).or(fallback_id);
+                let rel = core_ident
+                    .as_ref()
+                    .and_then(|i| i.version.clone().or_else(|| i.region.clone()))
+                    .or_else(|| (!fallback_tags.is_empty()).then_some(fallback_tags));
+                (id, Some(play.name.clone()), rel)
+            } else {
+                let slug = crate::report::slugify_title(&play.name);
+                let rel = core_ident
+                    .as_ref()
+                    .and_then(|i| match (i.region.as_deref(), i.version.as_deref()) {
+                        (Some(r), Some(v)) if !r.is_empty() && !v.is_empty() => {
+                            Some(format!("{r}-{v}"))
+                        }
+                        (Some(r), _) if !r.is_empty() => Some(r.to_owned()),
+                        (_, Some(v)) if !v.is_empty() => Some(v.to_owned()),
+                        _ => None,
+                    })
+                    .or_else(|| (!fallback_tags.is_empty()).then_some(fallback_tags));
+                (Some(slug), Some(play.name.clone()), rel)
+            };
+            let game_key =
+                title_id.as_deref().filter(|id| !id.is_empty()).map(str::to_owned).unwrap_or_else(
+                    || crate::report::slugify_title(game_name.as_deref().unwrap_or(&play.name)),
+                );
+            let core_dir = crate::core_settings::core_data_dir(
+                &self.frontend_data,
+                self.data.is_some(),
+                core.emulator.name,
             );
-        let core_dir = crate::core_settings::core_data_dir(
-            &self.frontend_data,
-            self.data.is_some(),
-            core.emulator.name,
-        );
-        let profile_store =
-            crate::core_settings::CoreProfileStore::load(&self.frontend_data, core.emulator.name);
-        let resolved_profile = profile_store.resolve_for_game(&game_key);
-        let launch_settings = crate::core_settings::resolve_launch_settings(
-            core.emulator,
-            Some(&core_dir),
-            &resolved_profile,
-        );
-        let launch_controls =
-            crate::core_settings::resolve_launch_controls(&resolved_profile, Some(&core_dir));
-        let launch_touch = crate::core_settings::resolve_launch_touch(
-            &resolved_profile,
-            &self.frontend_data,
-            sys_folder,
-        );
-        let (art_hero, art_logo, art_cover, _) = self.artwork_of(&entry_snapshot);
-        let mut discs = std::mem::take(&mut self.discs_here);
-        if crate::remote::id_of(&entry_snapshot.path).is_none() {
-            let local = |(name, path)| crate::game_menu::DiscChoice { name, path, fetch: None };
-            let named = crate::library::playlist_discs(&entry_snapshot.path);
-            let found = named.unwrap_or_else(|| self.discs_of(&entry_snapshot.path));
-            discs = found.into_iter().map(local).collect();
-        }
-        let disc = discs.iter().position(|d| d.path == entry_snapshot.path).unwrap_or(0);
-        self.in_game.set_context(crate::game_menu::MenuContext {
-            system_idx: Some(play.system),
-            frontend_data: self.frontend_data.clone(),
-            android: self.data.is_some(),
-            mobile_mode: self.mobile_mode,
-            title_id,
-            game_name,
-            release,
-            stage: None,
-            started_at: Some(std::time::Instant::now()),
-            hero: art_hero,
-            logo: art_logo,
-            cover: art_cover,
-            discs,
-            disc,
-        });
-        self.game = Some(
-            Game::new(core, args)
-                .with_ports(self.ports.clone())
-                .with_settings(launch_settings)
-                .with_controls_text(launch_controls)
-                .with_touch_layout(Some(launch_touch))
-                .with_managed_settings(true),
-        );
-        self.play = Some(play);
-        Flow::Stay
+            let profile_store = crate::core_settings::CoreProfileStore::load(
+                &self.frontend_data,
+                core.emulator.name,
+            );
+            let resolved_profile = profile_store.resolve_for_game(&game_key);
+            let launch_settings = crate::core_settings::resolve_launch_settings(
+                core.emulator,
+                Some(&core_dir),
+                &resolved_profile,
+            );
+            let launch_controls =
+                crate::core_settings::resolve_launch_controls(&resolved_profile, Some(&core_dir));
+            let launch_touch = crate::core_settings::resolve_launch_touch(
+                &resolved_profile,
+                &self.frontend_data,
+                sys_folder,
+            );
+            let (art_hero, art_logo, art_cover, _) = self.artwork_of(&entry_snapshot);
+            let mut discs = std::mem::take(&mut self.discs_here);
+            if crate::remote::id_of(&entry_snapshot.path).is_none() {
+                let local = |(name, path)| crate::game_menu::DiscChoice { name, path, fetch: None };
+                let named = crate::library::playlist_discs(&entry_snapshot.path);
+                let found = named.unwrap_or_else(|| self.discs_of(&entry_snapshot.path));
+                discs = found.into_iter().map(local).collect();
+            }
+            let disc = discs.iter().position(|d| d.path == entry_snapshot.path).unwrap_or(0);
+            self.in_game.set_context(crate::game_menu::MenuContext {
+                system_idx: Some(play.system),
+                frontend_data: self.frontend_data.clone(),
+                android: self.data.is_some(),
+                mobile_mode: self.mobile_mode,
+                title_id,
+                game_name,
+                release,
+                stage: None,
+                started_at: Some(std::time::Instant::now()),
+                hero: art_hero,
+                logo: art_logo,
+                cover: art_cover,
+                discs,
+                disc,
+            });
+            self.game = Some(
+                Game::new(core, args)
+                    .with_ports(self.ports.clone())
+                    .with_settings(launch_settings)
+                    .with_controls_text(launch_controls)
+                    .with_touch_layout(Some(launch_touch))
+                    .with_managed_settings(true),
+            );
+            self.play = Some(play);
+            Flow::Stay
         }
     }
 
@@ -5384,9 +5391,23 @@ impl Home {
         canvas.rounded(card, 18.0 * u, c.panel);
         canvas.outline(card, 18.0 * u, 1.5 * u, c.high);
         let cx = card.x + w * 0.5;
-        self.text.draw_centred(canvas, (cx, card.y + 48.0 * u), ui::CLOUD_DOWN, 36.0 * u, Face::Icons, c.accent);
+        self.text.draw_centred(
+            canvas,
+            (cx, card.y + 48.0 * u),
+            ui::CLOUD_DOWN,
+            36.0 * u,
+            Face::Icons,
+            c.accent,
+        );
         let title = self.text.fit(&title, 20.0 * u, Face::Bold, w - 36.0 * u).into_owned();
-        self.text.draw_centred(canvas, (cx, card.y + 88.0 * u), &title, 20.0 * u, Face::Bold, c.text);
+        self.text.draw_centred(
+            canvas,
+            (cx, card.y + 88.0 * u),
+            &title,
+            20.0 * u,
+            Face::Bold,
+            c.text,
+        );
         let mut y = card.y + 114.0 * u;
         for line in lines {
             self.text.draw_centred(canvas, (cx, y), &line, 13.5 * u, Face::Regular, c.dim);
@@ -5692,7 +5713,8 @@ impl Home {
         canvas.outline(panel, 16.0 * u, 1.5 * u, c.high);
         self.hits.push((panel, Hit::QuitPanel));
 
-        let title = self.text.fit(&question.title, 19.0 * u, Face::Bold, w - pad * 2.0).into_owned();
+        let title =
+            self.text.fit(&question.title, 19.0 * u, Face::Bold, w - pad * 2.0).into_owned();
         let at = (panel.x + pad, panel.y + 42.0 * u);
         self.text.draw(canvas, at, &title, 19.0 * u, Face::Bold, c.text);
         for (i, line) in detail.iter().enumerate() {
@@ -7499,12 +7521,10 @@ impl View for Home {
                             self.apply_art_choice(ArtChoice::Url(url));
                         }
                     }
-                    ArtHit::LocalToggle => {
-                        match &mut self.art_modal {
-                            Some(m) if m.local_path.is_some() => m.local_path = None,
-                            _ => self.open_own_art(),
-                        }
-                    }
+                    ArtHit::LocalToggle => match &mut self.art_modal {
+                        Some(m) if m.local_path.is_some() => m.local_path = None,
+                        _ => self.open_own_art(),
+                    },
                     ArtHit::LocalInput => {
                         if self.art_modal.as_ref().is_some_and(|m| m.local_path.is_none()) {
                             self.open_own_art();
@@ -7622,8 +7642,14 @@ impl View for Home {
                         .0
                         .is_some_and(|f| f.matched.iter().any(|(_, h)| *h == How::Player));
                     let has_saves = crate::remote::id_of(&entry.path).is_some();
-                    let menu =
-                        ContextMenu::for_game(pos, title, has_versions, has_edits, has_saves, self.download_choice(&entry));
+                    let menu = ContextMenu::for_game(
+                        pos,
+                        title,
+                        has_versions,
+                        has_edits,
+                        has_saves,
+                        self.download_choice(&entry),
+                    );
                     self.context = Some(menu);
                 }
             }
@@ -8641,7 +8667,8 @@ mod tests {
             }
         }
         // It goes away by itself.
-        screen.letter = screen.letter.map(|(l, _)| (l, Instant::now().checked_sub(LETTER).unwrap()));
+        screen.letter =
+            screen.letter.map(|(l, _)| (l, Instant::now().checked_sub(LETTER).unwrap()));
         assert!(screen.changed());
         screen.draw(&mut pixels, (1280, 720));
         assert!(screen.letter.is_none());
@@ -8841,7 +8868,10 @@ mod tests {
                 let menu = screen.context.clone().expect("a menu");
                 let at = menu.items.iter().position(|item| item.2 == ContextAction::Saves);
                 screen.run_context_action(menu.items[at.expect("its saves")].2);
-                assert_eq!(std::mem::take(&mut screen.save_asks), [SaveAsk::Of { file: "f1".into() }]);
+                assert_eq!(
+                    std::mem::take(&mut screen.save_asks),
+                    [SaveAsk::Of { file: "f1".into() }]
+                );
                 let picker = screen.save_picker.as_mut().expect("the list");
                 picker.came(Ok((1..=9).map(|id| save(id, id * 1000, id == 4)).collect()));
                 let mut pixels = vec![0; size.0 as usize * size.1 as usize * 4];
@@ -8849,8 +8879,14 @@ mod tests {
                     screen.draw(pixels, size);
                     let place = screen.hits.iter().rev().find(|(_, hit)| *hit == Hit::Saves(want));
                     let (r, _) = place.unwrap_or_else(|| panic!("{want:?} {style:?} {size:?}"));
-                    assert!(r.x >= 0.0 && r.x + r.w <= size.0 as f32, "{want:?} {style:?} {size:?}");
-                    assert!(r.y >= 0.0 && r.y + r.h <= size.1 as f32, "{want:?} {style:?} {size:?}");
+                    assert!(
+                        r.x >= 0.0 && r.x + r.w <= size.0 as f32,
+                        "{want:?} {style:?} {size:?}"
+                    );
+                    assert!(
+                        r.y >= 0.0 && r.y + r.h <= size.1 as f32,
+                        "{want:?} {style:?} {size:?}"
+                    );
                     let at = (f64::from(r.x + r.w / 2.0), f64::from(r.y + r.h / 2.0));
                     screen.point(at, Point::Click);
                 };

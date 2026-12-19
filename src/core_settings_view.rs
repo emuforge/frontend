@@ -882,165 +882,171 @@ fn draw_profile_editor(
     // Settings category tab (Video, Audio, System, Enhancements, Input)
     let cat = tab.setting_category()?;
     {
-    let found = crate::cores::loaded(emulator)?;
-    let Ok(core) = found.core() else { return None };
-    let core_dir = core_settings::core_data_dir(&setup.facts.data, setup.facts.android, emulator);
-    let items: Vec<core_settings::CoreSettingItem> =
-        core_settings::settings_for_emulator(core.emulator, Some(&core_dir))
-            .into_iter()
-            .filter(|s| s.category == cat)
-            .collect();
+        let found = crate::cores::loaded(emulator)?;
+        let Ok(core) = found.core() else { return None };
+        let core_dir =
+            core_settings::core_data_dir(&setup.facts.data, setup.facts.android, emulator);
+        let items: Vec<core_settings::CoreSettingItem> =
+            core_settings::settings_for_emulator(core.emulator, Some(&core_dir))
+                .into_iter()
+                .filter(|s| s.category == cat)
+                .collect();
 
-    if items.is_empty() {
-        let card = Rect::new(body.x, body.y, body.w, 54.0 * u);
-        canvas.rounded(card, 10.0 * u, c.panel);
-        text.draw(
-            canvas,
-            (card.x + 14.0 * u, card.y + 32.0 * u),
-            "No settings in this category for this core.",
-            13.0 * u,
-            Face::Regular,
-            c.dim,
-        );
-        *max_scroll = 0.0;
-        return None;
-    }
-
-    let resolved = setup.core_settings.store.resolve_for_target(target);
-    let row_h = 60.0 * u;
-    let gap = 8.0 * u;
-    let content_h = items.len() as f32 * (row_h + gap);
-    *max_scroll = (content_h - body.h).max(0.0);
-    if follow && !setup.sidebar_focus {
-        let sel_y = setup.core_settings.selected as f32 * (row_h + gap);
-        if sel_y < *scrolled {
-            *scrolled = sel_y;
-        } else if sel_y + row_h > *scrolled + body.h {
-            *scrolled = sel_y + row_h - body.h;
-        }
-    }
-    let scroll = scrolled.clamp(0.0, *max_scroll);
-
-    canvas.clip(body);
-    let mut ry = body.y - scroll;
-    for (idx, item) in items.iter().enumerate() {
-        let r = Rect::new(body.x, ry, body.w, row_h);
-        if r.y + r.h >= body.y && r.y <= body.y + body.h {
-            let sel = !setup.sidebar_focus && setup.core_settings.selected == idx;
-            let explicit = setup.core_settings.store.is_target_setting_explicit(target, &item.name);
-            canvas.rounded(r, 10.0 * u, if sel { c.high } else { c.panel });
-            if sel {
-                canvas.outline(r, 10.0 * u, 1.5 * u, c.accent);
-            }
-            let cur_val = resolved
-                .settings
-                .get(&item.name)
-                .and_then(|raw| item.values.parse(raw))
-                .unwrap_or(item.default);
-            let val_str = item.values.format_display(cur_val);
-
-            let btn_h = 30.0 * u;
-            let by = r.y + (r.h - btn_h) * 0.5;
-            let mut rx = r.x + r.w - 10.0 * u;
-
-            if explicit {
-                let rst_w = 54.0 * u;
-                let rst_r = Rect::new(rx - rst_w, by, rst_w, btn_h);
-                canvas.rounded(rst_r, 7.0 * u, c.danger.alpha(35));
-                text.draw_centred(
-                    canvas,
-                    (rst_r.x + rst_r.w * 0.5, rst_r.y + rst_r.h * 0.67),
-                    "Reset",
-                    11.5 * u,
-                    Face::Bold,
-                    c.danger,
-                );
-                push_clipped(
-                    hits,
-                    body,
-                    rst_r,
-                    Hit::CoreSettings(CoreSettingsHit::ResetSetting(idx)),
-                );
-                rx = rst_r.x - 6.0 * u;
-            }
-
-            let slide = item.values.slide(&item.name, cur_val);
-            let val_w =
-                (text.width(&val_str, 13.0 * u, Face::Bold) + 24.0 * u).clamp(78.0 * u, 168.0 * u);
-            let val_r = Rect::new(rx - val_w, by, val_w, btn_h);
-            canvas.rounded(val_r, 7.0 * u, if explicit { c.accent.alpha(42) } else { c.raised });
-            text.draw_centred(
+        if items.is_empty() {
+            let card = Rect::new(body.x, body.y, body.w, 54.0 * u);
+            canvas.rounded(card, 10.0 * u, c.panel);
+            text.draw(
                 canvas,
-                (val_r.x + val_r.w * 0.5, val_r.y + val_r.h * 0.67),
-                &text.fit(&val_str, 13.0 * u, Face::Bold, val_r.w - 10.0 * u),
+                (card.x + 14.0 * u, card.y + 32.0 * u),
+                "No settings in this category for this core.",
                 13.0 * u,
-                Face::Bold,
-                if explicit { c.accent } else { c.text },
-            );
-            let val_r = if let Some(at) = slide {
-                let w = (r.w * 0.34).min(320.0 * u);
-                let track = Rect::new(val_r.x - 14.0 * u - w, r.y, w, r.h);
-                crate::style::draw_slider(canvas, track, at, sel, theme, u);
-                push_clipped(
-                    hits,
-                    body,
-                    track,
-                    Hit::CoreSettings(CoreSettingsHit::SlideSetting(idx)),
-                );
-                track
-            } else {
-                push_clipped(
-                    hits,
-                    body,
-                    val_r,
-                    Hit::CoreSettings(CoreSettingsHit::StepSetting(idx, true)),
-                );
-                val_r
-            };
-
-            let text_max = (val_r.x - r.x - 24.0 * u).max(80.0 * u);
-            let mut label_full = item.label.clone();
-            if explicit {
-                label_full.push_str("  [Modified]");
-            }
-            if item.at_reset {
-                label_full.push_str("  (restart)");
-            }
-            text.draw(
-                canvas,
-                (r.x + 14.0 * u, r.y + 24.0 * u),
-                &text.fit(&label_full, 13.5 * u, Face::Bold, text_max),
-                13.5 * u,
-                Face::Bold,
-                c.text,
-            );
-            let desc = if item.description.is_empty() {
-                format!("Default: {}", item.values.format_display(item.default))
-            } else {
-                item.description.to_owned()
-            };
-            text.draw(
-                canvas,
-                (r.x + 14.0 * u, r.y + 44.0 * u),
-                &text.fit(&desc, 11.5 * u, Face::Regular, text_max),
-                11.5 * u,
                 Face::Regular,
                 c.dim,
             );
-            let click_left = Rect::new(r.x, r.y, (val_r.x - r.x).max(0.0), r.h);
-            if slide.is_none() {
-                push_clipped(
-                    hits,
-                    body,
-                    click_left,
-                    Hit::CoreSettings(CoreSettingsHit::StepSetting(idx, true)),
-                );
+            *max_scroll = 0.0;
+            return None;
+        }
+
+        let resolved = setup.core_settings.store.resolve_for_target(target);
+        let row_h = 60.0 * u;
+        let gap = 8.0 * u;
+        let content_h = items.len() as f32 * (row_h + gap);
+        *max_scroll = (content_h - body.h).max(0.0);
+        if follow && !setup.sidebar_focus {
+            let sel_y = setup.core_settings.selected as f32 * (row_h + gap);
+            if sel_y < *scrolled {
+                *scrolled = sel_y;
+            } else if sel_y + row_h > *scrolled + body.h {
+                *scrolled = sel_y + row_h - body.h;
             }
         }
-        ry += row_h + gap;
-    }
-    canvas.unclip();
-    None
+        let scroll = scrolled.clamp(0.0, *max_scroll);
+
+        canvas.clip(body);
+        let mut ry = body.y - scroll;
+        for (idx, item) in items.iter().enumerate() {
+            let r = Rect::new(body.x, ry, body.w, row_h);
+            if r.y + r.h >= body.y && r.y <= body.y + body.h {
+                let sel = !setup.sidebar_focus && setup.core_settings.selected == idx;
+                let explicit =
+                    setup.core_settings.store.is_target_setting_explicit(target, &item.name);
+                canvas.rounded(r, 10.0 * u, if sel { c.high } else { c.panel });
+                if sel {
+                    canvas.outline(r, 10.0 * u, 1.5 * u, c.accent);
+                }
+                let cur_val = resolved
+                    .settings
+                    .get(&item.name)
+                    .and_then(|raw| item.values.parse(raw))
+                    .unwrap_or(item.default);
+                let val_str = item.values.format_display(cur_val);
+
+                let btn_h = 30.0 * u;
+                let by = r.y + (r.h - btn_h) * 0.5;
+                let mut rx = r.x + r.w - 10.0 * u;
+
+                if explicit {
+                    let rst_w = 54.0 * u;
+                    let rst_r = Rect::new(rx - rst_w, by, rst_w, btn_h);
+                    canvas.rounded(rst_r, 7.0 * u, c.danger.alpha(35));
+                    text.draw_centred(
+                        canvas,
+                        (rst_r.x + rst_r.w * 0.5, rst_r.y + rst_r.h * 0.67),
+                        "Reset",
+                        11.5 * u,
+                        Face::Bold,
+                        c.danger,
+                    );
+                    push_clipped(
+                        hits,
+                        body,
+                        rst_r,
+                        Hit::CoreSettings(CoreSettingsHit::ResetSetting(idx)),
+                    );
+                    rx = rst_r.x - 6.0 * u;
+                }
+
+                let slide = item.values.slide(&item.name, cur_val);
+                let val_w = (text.width(&val_str, 13.0 * u, Face::Bold) + 24.0 * u)
+                    .clamp(78.0 * u, 168.0 * u);
+                let val_r = Rect::new(rx - val_w, by, val_w, btn_h);
+                canvas.rounded(
+                    val_r,
+                    7.0 * u,
+                    if explicit { c.accent.alpha(42) } else { c.raised },
+                );
+                text.draw_centred(
+                    canvas,
+                    (val_r.x + val_r.w * 0.5, val_r.y + val_r.h * 0.67),
+                    &text.fit(&val_str, 13.0 * u, Face::Bold, val_r.w - 10.0 * u),
+                    13.0 * u,
+                    Face::Bold,
+                    if explicit { c.accent } else { c.text },
+                );
+                let val_r = if let Some(at) = slide {
+                    let w = (r.w * 0.34).min(320.0 * u);
+                    let track = Rect::new(val_r.x - 14.0 * u - w, r.y, w, r.h);
+                    crate::style::draw_slider(canvas, track, at, sel, theme, u);
+                    push_clipped(
+                        hits,
+                        body,
+                        track,
+                        Hit::CoreSettings(CoreSettingsHit::SlideSetting(idx)),
+                    );
+                    track
+                } else {
+                    push_clipped(
+                        hits,
+                        body,
+                        val_r,
+                        Hit::CoreSettings(CoreSettingsHit::StepSetting(idx, true)),
+                    );
+                    val_r
+                };
+
+                let text_max = (val_r.x - r.x - 24.0 * u).max(80.0 * u);
+                let mut label_full = item.label.clone();
+                if explicit {
+                    label_full.push_str("  [Modified]");
+                }
+                if item.at_reset {
+                    label_full.push_str("  (restart)");
+                }
+                text.draw(
+                    canvas,
+                    (r.x + 14.0 * u, r.y + 24.0 * u),
+                    &text.fit(&label_full, 13.5 * u, Face::Bold, text_max),
+                    13.5 * u,
+                    Face::Bold,
+                    c.text,
+                );
+                let desc = if item.description.is_empty() {
+                    format!("Default: {}", item.values.format_display(item.default))
+                } else {
+                    item.description.to_owned()
+                };
+                text.draw(
+                    canvas,
+                    (r.x + 14.0 * u, r.y + 44.0 * u),
+                    &text.fit(&desc, 11.5 * u, Face::Regular, text_max),
+                    11.5 * u,
+                    Face::Regular,
+                    c.dim,
+                );
+                let click_left = Rect::new(r.x, r.y, (val_r.x - r.x).max(0.0), r.h);
+                if slide.is_none() {
+                    push_clipped(
+                        hits,
+                        body,
+                        click_left,
+                        Hit::CoreSettings(CoreSettingsHit::StepSetting(idx, true)),
+                    );
+                }
+            }
+            ry += row_h + gap;
+        }
+        canvas.unclip();
+        None
     }
 }
 

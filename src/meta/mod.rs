@@ -17,9 +17,9 @@ pub mod hasheous;
 pub mod hub;
 #[cfg(not(target_family = "wasm"))]
 pub mod igdb;
+pub mod link;
 #[cfg(not(target_family = "wasm"))]
 pub mod net;
-pub mod link;
 pub mod pictures;
 pub mod record;
 #[cfg(not(target_family = "wasm"))]
@@ -612,12 +612,7 @@ impl Meta {
         label: impl Into<String>,
     ) {
         self.cancel.store(false, Ordering::Release);
-        self.ask(Job::Scrape {
-            games,
-            provider,
-            missing_only,
-            label: label.into(),
-        });
+        self.ask(Job::Scrape { games, provider, missing_only, label: label.into() });
     }
 
     /// Cancels an in-progress batch scrape.

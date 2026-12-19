@@ -251,7 +251,8 @@ impl ServerClient {
         struct Body<'a> {
             text: &'a str,
         }
-        let payload = serde_json::to_vec(&Body { text }).map_err(|e| format!("encode {path}: {e}"))?;
+        let payload =
+            serde_json::to_vec(&Body { text }).map_err(|e| format!("encode {path}: {e}"))?;
         let resp = self
             .agent
             .put(&self.url(path))
@@ -467,8 +468,8 @@ impl ServerClient {
             let _ = std::fs::create_dir_all(parent);
         }
         let tmp = dest.with_extension("part");
-        let mut file = std::fs::File::create(&tmp)
-            .map_err(|e| format!("create {}: {e}", tmp.display()))?;
+        let mut file =
+            std::fs::File::create(&tmp).map_err(|e| format!("create {}: {e}", tmp.display()))?;
         let mut reader = resp.body_mut().as_reader();
         let mut written = 0;
         let mut part = vec![0; 256 << 10];
@@ -613,7 +614,12 @@ impl ServerClient {
     }
 
     /// Brings a save.
-    pub fn bring_save(&self, game_id: &str, new: &NewSave<'_>, bytes: &[u8]) -> Result<Save, String> {
+    pub fn bring_save(
+        &self,
+        game_id: &str,
+        new: &NewSave<'_>,
+        bytes: &[u8],
+    ) -> Result<Save, String> {
         let path = format!(
             "/api/games/{game_id}/saves?kind={}&slot={}&note={}&device={}&core={}&build={}\
              &session={}&at={}&use_it={}&replaces={}",
@@ -774,7 +780,6 @@ impl ServerClient {
         }
         Ok(())
     }
-
 }
 
 fn urlencode(text: &str) -> String {

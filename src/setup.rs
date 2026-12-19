@@ -7,9 +7,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use forge_app::shell::{Button, PadSnapshot};
-use forge_app::touch_controls::{
-    ScreenPlacement, TouchLayout, TouchMode, TouchOrientation,
-};
+use forge_app::touch_controls::{ScreenPlacement, TouchLayout, TouchMode, TouchOrientation};
 
 use crate::SYSTEMS;
 use crate::browse::{self, Browser, Chosen};
@@ -1516,27 +1514,27 @@ impl Setup {
             return;
         };
         {
-        let Some(found) = crate::cores::loaded(&emulator) else { return };
-        let Ok(core) = found.core() else { return };
-        let core_dir =
-            core_settings::core_data_dir(&self.facts.data, self.facts.android, &emulator);
-        let defs = core_settings::settings_for_emulator(core.emulator, Some(&core_dir));
-        let Some(item) = defs.iter().find(|d| d.name == setting_name) else { return };
-        let resolved = self.core_settings.store.resolve_for_target(&target);
-        let cur = resolved
-            .settings
-            .get(setting_name)
-            .and_then(|raw| item.values.parse(raw))
-            .unwrap_or(item.default);
-        // A volume does not go from silent to its loudest.
-        let next = item.values.step(cur, up, item.values.slide(setting_name, cur).is_none());
-        let persisted = item.values.format_persisted(next);
-        let store = &mut self.core_settings.store;
-        if let Some(data) = store.target_data_mut(&target) {
-            data.settings.insert(setting_name.to_owned(), persisted);
-            store.settle(&target, core_settings::defaults_of(&defs));
-            let _ = store.save(&self.facts.data, &emulator);
-        }
+            let Some(found) = crate::cores::loaded(&emulator) else { return };
+            let Ok(core) = found.core() else { return };
+            let core_dir =
+                core_settings::core_data_dir(&self.facts.data, self.facts.android, &emulator);
+            let defs = core_settings::settings_for_emulator(core.emulator, Some(&core_dir));
+            let Some(item) = defs.iter().find(|d| d.name == setting_name) else { return };
+            let resolved = self.core_settings.store.resolve_for_target(&target);
+            let cur = resolved
+                .settings
+                .get(setting_name)
+                .and_then(|raw| item.values.parse(raw))
+                .unwrap_or(item.default);
+            // A volume does not go from silent to its loudest.
+            let next = item.values.step(cur, up, item.values.slide(setting_name, cur).is_none());
+            let persisted = item.values.format_persisted(next);
+            let store = &mut self.core_settings.store;
+            if let Some(data) = store.target_data_mut(&target) {
+                data.settings.insert(setting_name.to_owned(), persisted);
+                store.settle(&target, core_settings::defaults_of(&defs));
+                let _ = store.save(&self.facts.data, &emulator);
+            }
         }
     }
 
@@ -3309,7 +3307,10 @@ impl Setup {
                         if self.qr_open {
                             if matches!(button, Button::East | Button::South) {
                                 self.qr_open = false;
-                            } else if matches!(button, Button::Left | Button::Right | Button::L1 | Button::R1) {
+                            } else if matches!(
+                                button,
+                                Button::Left | Button::Right | Button::L1 | Button::R1
+                            ) {
                                 self.qr_browser_mode = !self.qr_browser_mode;
                             }
                             return Effect::None;
@@ -3823,46 +3824,52 @@ impl Setup {
                 }
                 let Some(cat) = tab.setting_category() else { return Effect::None };
                 {
-                let Some(found) = crate::cores::loaded(&emulator) else { return Effect::None };
-                let Ok(core) = found.core() else { return Effect::None };
-                let core_dir =
-                    core_settings::core_data_dir(&self.facts.data, self.facts.android, &emulator);
-                let items: Vec<String> =
-                    core_settings::settings_for_emulator(core.emulator, Some(&core_dir))
-                        .into_iter()
-                        .filter(|s| s.category == cat)
-                        .map(|s| s.name)
-                        .collect();
-                if items.is_empty() {
-                    if button == Button::Left {
-                        self.back_core_settings();
+                    let Some(found) = crate::cores::loaded(&emulator) else { return Effect::None };
+                    let Ok(core) = found.core() else { return Effect::None };
+                    let core_dir = core_settings::core_data_dir(
+                        &self.facts.data,
+                        self.facts.android,
+                        &emulator,
+                    );
+                    let items: Vec<String> =
+                        core_settings::settings_for_emulator(core.emulator, Some(&core_dir))
+                            .into_iter()
+                            .filter(|s| s.category == cat)
+                            .map(|s| s.name)
+                            .collect();
+                    if items.is_empty() {
+                        if button == Button::Left {
+                            self.back_core_settings();
+                        }
+                        return Effect::None;
                     }
-                    return Effect::None;
-                }
-                let len = items.len();
-                self.core_settings.selected = self.core_settings.selected.min(len - 1);
-                let active_name = items[self.core_settings.selected].clone();
-                match button {
-                    Button::Up => {
-                        self.core_settings.selected = (self.core_settings.selected + len - 1) % len;
+                    let len = items.len();
+                    self.core_settings.selected = self.core_settings.selected.min(len - 1);
+                    let active_name = items[self.core_settings.selected].clone();
+                    match button {
+                        Button::Up => {
+                            self.core_settings.selected =
+                                (self.core_settings.selected + len - 1) % len;
+                        }
+                        Button::Down => {
+                            self.core_settings.selected = (self.core_settings.selected + 1) % len;
+                        }
+                        Button::Left => self.step_profile_setting(&active_name, false),
+                        Button::South if active_name.ends_with("volume") => {}
+                        Button::Right | Button::South => {
+                            self.step_profile_setting(&active_name, true)
+                        }
+                        Button::West
+                            if self
+                                .core_settings
+                                .store
+                                .is_target_setting_explicit(&target, &active_name) =>
+                        {
+                            self.reset_profile_setting(&active_name);
+                        }
+                        _ => {}
                     }
-                    Button::Down => {
-                        self.core_settings.selected = (self.core_settings.selected + 1) % len;
-                    }
-                    Button::Left => self.step_profile_setting(&active_name, false),
-                    Button::South if active_name.ends_with("volume") => {}
-                    Button::Right | Button::South => self.step_profile_setting(&active_name, true),
-                    Button::West
-                        if self
-                            .core_settings
-                            .store
-                            .is_target_setting_explicit(&target, &active_name) =>
-                    {
-                        self.reset_profile_setting(&active_name);
-                    }
-                    _ => {}
-                }
-                Effect::None
+                    Effect::None
                 }
             }
         }
@@ -5250,8 +5257,7 @@ fn first_choosable(rows: &[Row]) -> usize {
 }
 
 fn browser_rows_root(browser: &Browser) -> Vec<Row> {
-    let discovered =
-        browser.at.as_ref().map_or(0, |at| crate::places::discover_in_root(at).len());
+    let discovered = browser.at.as_ref().map_or(0, |at| crate::places::discover_in_root(at).len());
     browser
         .rows
         .iter()

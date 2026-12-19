@@ -205,11 +205,14 @@ fn run(store: &Store, jobs: &Receiver<(Who, Job)>, out: &Out, shared: &Shared) {
                     shared.cancel.store(false, Ordering::Release);
                     let total = games.len();
                     if total == 0 {
-                        out.send(ALL, Back::Progress(ScrapeProgress {
-                            label,
-                            note: Some("Nothing to scrape".into()),
-                            ..ScrapeProgress::default()
-                        }));
+                        out.send(
+                            ALL,
+                            Back::Progress(ScrapeProgress {
+                                label,
+                                note: Some("Nothing to scrape".into()),
+                                ..ScrapeProgress::default()
+                            }),
+                        );
                         continue;
                     }
                     let started = ActiveBatch {
@@ -232,11 +235,14 @@ fn run(store: &Store, jobs: &Receiver<(Who, Job)>, out: &Out, shared: &Shared) {
                 Job::CancelScrape => {
                     shared.cancel.store(true, Ordering::Release);
                     if let Some(b) = batch.take() {
-                        out.send(ALL, Back::Progress(ScrapeProgress {
-                            active: false,
-                            note: Some("Cancelled".into()),
-                            ..b.progress()
-                        }));
+                        out.send(
+                            ALL,
+                            Back::Progress(ScrapeProgress {
+                                active: false,
+                                note: Some("Cancelled".into()),
+                                ..b.progress()
+                            }),
+                        );
                     }
                 }
                 Job::Search { game, query, provider } => {
@@ -300,10 +306,13 @@ fn run(store: &Store, jobs: &Receiver<(Who, Job)>, out: &Out, shared: &Shared) {
                         send_quota(store, out, ALL);
                         emit_facts(&game, facts, file, &mut sent, out, ALL);
                     } else {
-                        out.send(who, Back::Notice(format!(
-                            "Could not fetch details for {}",
-                            candidate.title
-                        )));
+                        out.send(
+                            who,
+                            Back::Notice(format!(
+                                "Could not fetch details for {}",
+                                candidate.title
+                            )),
+                        );
                     }
                     let _ = (system, id);
                 }
@@ -488,11 +497,14 @@ fn run(store: &Store, jobs: &Receiver<(Who, Job)>, out: &Out, shared: &Shared) {
         // Priority 2: active manual scrape batch, one game per loop iteration so UI stays snappy.
         if let Some(mut active) = batch.take() {
             if shared.cancel.load(Ordering::Acquire) {
-                out.send(ALL, Back::Progress(ScrapeProgress {
-                    active: false,
-                    note: Some("Cancelled".into()),
-                    ..active.progress()
-                }));
+                out.send(
+                    ALL,
+                    Back::Progress(ScrapeProgress {
+                        active: false,
+                        note: Some("Cancelled".into()),
+                        ..active.progress()
+                    }),
+                );
                 continue;
             }
             if active.wait().is_some() {
@@ -551,10 +563,13 @@ fn run(store: &Store, jobs: &Receiver<(Who, Job)>, out: &Out, shared: &Shared) {
                     }
                 }
                 let more = !active.queue.is_empty();
-                out.send(ALL, Back::Progress(ScrapeProgress {
-                    note: (!more).then(|| active.summary()),
-                    ..active.progress()
-                }));
+                out.send(
+                    ALL,
+                    Back::Progress(ScrapeProgress {
+                        note: (!more).then(|| active.summary()),
+                        ..active.progress()
+                    }),
+                );
                 if more {
                     batch = Some(active);
                 }
@@ -904,9 +919,9 @@ fn scrape_one(
 
     // The arcade's catalog has the Neo Geo's games too, for what the console's one does not say.
     if !is_arcade && first.set.is_some() && provider != ProviderChoice::ArcadeDb {
-        let kept = existing.iter().any(|m| {
-            m.provider == arcade::NAME && (m.key.is_some() || today - m.day < ASK_AGAIN)
-        });
+        let kept = existing
+            .iter()
+            .any(|m| m.provider == arcade::NAME && (m.key.is_some() || today - m.day < ASK_AGAIN));
         let facts = join(game, &records, art);
         let lacks = facts.description.is_none() || facts.picture.is_none() || facts.hero.is_none();
         if lacks && !(kept && missing_only) {

@@ -1221,22 +1221,22 @@ impl ControllerEditor {
     /// touching disk.
     pub fn apply_controls_text(&mut self, controls_text: Option<&str>) {
         {
-        let ControlScope::System(sys) = self.scope;
-        let spec = spec_for_system(SYSTEMS[sys].folder);
-        let defaults = if let Some((name, buttons)) = self.profile_core {
-            Controls::new(name, buttons, spec.axes)
-        } else if let Some(core) =
-            SYSTEMS.get(sys).and_then(|s| s.cores.first()).and_then(|p| p.core().ok())
-        {
-            Controls::new(core.emulator.name, core.emulator.buttons, spec.axes)
-        } else {
-            return;
-        };
-        let loaded = controls_text
-            .filter(|t| !t.trim().is_empty())
-            .and_then(|text| defaults.clone().read(text).ok())
-            .unwrap_or(defaults);
-        self.core_controls = Some(loaded);
+            let ControlScope::System(sys) = self.scope;
+            let spec = spec_for_system(SYSTEMS[sys].folder);
+            let defaults = if let Some((name, buttons)) = self.profile_core {
+                Controls::new(name, buttons, spec.axes)
+            } else if let Some(core) =
+                SYSTEMS.get(sys).and_then(|s| s.cores.first()).and_then(|p| p.core().ok())
+            {
+                Controls::new(core.emulator.name, core.emulator.buttons, spec.axes)
+            } else {
+                return;
+            };
+            let loaded = controls_text
+                .filter(|t| !t.trim().is_empty())
+                .and_then(|text| defaults.clone().read(text).ok())
+                .unwrap_or(defaults);
+            self.core_controls = Some(loaded);
         }
         self.controls_dirty = false;
     }
@@ -1244,9 +1244,7 @@ impl ControllerEditor {
     /// Serializes the active console controls into `controls.txt` format.
     #[must_use]
     pub fn controls_text(&self) -> Option<String> {
-        {
-            self.core_controls.as_ref().map(Controls::write)
-        }
+        { self.core_controls.as_ref().map(Controls::write) }
     }
 
     /// The controls as [`Self::controls_text`] has them, or nothing when they are the same as
@@ -1262,25 +1260,19 @@ impl ControllerEditor {
     /// Active deadzone override, or `default`.
     #[must_use]
     pub fn deadzone_or(&self, default: u8) -> u8 {
-        {
-            self.core_controls.as_ref().map_or(default, |cc| cc.deadzone())
-        }
+        { self.core_controls.as_ref().map_or(default, |cc| cc.deadzone()) }
     }
 
     /// Active analog range override, or `default`.
     #[must_use]
     pub fn range_or(&self, default: u8) -> u8 {
-        {
-            self.core_controls.as_ref().map_or(default, |cc| cc.range())
-        }
+        { self.core_controls.as_ref().map_or(default, |cc| cc.range()) }
     }
 
     /// Active trigger threshold override, or `default`.
     #[must_use]
     pub fn trigger_threshold_or(&self, default: u8) -> u8 {
-        {
-            self.core_controls.as_ref().map_or(default, |cc| cc.trigger_threshold())
-        }
+        { self.core_controls.as_ref().map_or(default, |cc| cc.trigger_threshold()) }
     }
 
     /// Consumes and returns whether managed controls were edited since the last check.
@@ -1325,29 +1317,29 @@ impl ControllerEditor {
             return;
         }
         {
-        self.core_controls = None;
-        self.core_controls_path = None;
-        let ControlScope::System(sys) = self.scope;
-        let Some(player) = SYSTEMS.get(sys).and_then(|s| s.cores.first()) else { return };
-        let Ok(core) = player.core() else { return };
-        let spec = spec_for_system(SYSTEMS[sys].folder);
-        let defaults = Controls::new(core.emulator.name, core.emulator.buttons, spec.axes);
-        let dir = if self.android {
-            Some(self.data_dir.join(core.emulator.name))
-        } else {
-            player.data_dir().or_else(|| forge_app::files::default_data_dir(core.emulator.name))
-        };
-        let Some(dir) = dir else {
-            self.core_controls = Some(defaults);
-            return;
-        };
-        let path = dir.join("controls.txt");
-        let loaded = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|text| defaults.clone().read(&text).ok())
-            .unwrap_or(defaults);
-        self.core_controls = Some(loaded);
-        self.core_controls_path = Some(path);
+            self.core_controls = None;
+            self.core_controls_path = None;
+            let ControlScope::System(sys) = self.scope;
+            let Some(player) = SYSTEMS.get(sys).and_then(|s| s.cores.first()) else { return };
+            let Ok(core) = player.core() else { return };
+            let spec = spec_for_system(SYSTEMS[sys].folder);
+            let defaults = Controls::new(core.emulator.name, core.emulator.buttons, spec.axes);
+            let dir = if self.android {
+                Some(self.data_dir.join(core.emulator.name))
+            } else {
+                player.data_dir().or_else(|| forge_app::files::default_data_dir(core.emulator.name))
+            };
+            let Some(dir) = dir else {
+                self.core_controls = Some(defaults);
+                return;
+            };
+            let path = dir.join("controls.txt");
+            let loaded = std::fs::read_to_string(&path)
+                .ok()
+                .and_then(|text| defaults.clone().read(&text).ok())
+                .unwrap_or(defaults);
+            self.core_controls = Some(loaded);
+            self.core_controls_path = Some(path);
         }
     }
 
@@ -1482,47 +1474,47 @@ impl ControllerEditor {
     /// Resets the entire active console mapping to defaults.
     pub fn reset_console_defaults(&mut self) {
         {
-        let ControlScope::System(sys) = self.scope;
-        let spec = spec_for_system(SYSTEMS[sys].folder);
-        let defaults = if let Some((name, buttons)) = self.profile_core {
-            Some(Controls::new(name, buttons, spec.axes))
-        } else {
-            SYSTEMS
-                .get(sys)
-                .and_then(|s| s.cores.first())
-                .and_then(|player| player.core().ok())
-                .map(|core| Controls::new(core.emulator.name, core.emulator.buttons, spec.axes))
-        };
-        if let Some(ctrl) = defaults {
-            self.core_controls = Some(ctrl);
-            self.save_core_controls();
-            self.note = Some(format!("{} controls reset to defaults", SYSTEMS[sys].label));
-        }
+            let ControlScope::System(sys) = self.scope;
+            let spec = spec_for_system(SYSTEMS[sys].folder);
+            let defaults = if let Some((name, buttons)) = self.profile_core {
+                Some(Controls::new(name, buttons, spec.axes))
+            } else {
+                SYSTEMS
+                    .get(sys)
+                    .and_then(|s| s.cores.first())
+                    .and_then(|player| player.core().ok())
+                    .map(|core| Controls::new(core.emulator.name, core.emulator.buttons, spec.axes))
+            };
+            if let Some(ctrl) = defaults {
+                self.core_controls = Some(ctrl);
+                self.save_core_controls();
+                self.note = Some(format!("{} controls reset to defaults", SYSTEMS[sys].label));
+            }
         }
     }
 
     /// Adjusts deadzone / range / trigger threshold on the active console (or returns `false` if Global).
     pub fn step_tuning(&mut self, which: u8, delta: i8) -> bool {
         {
-        let Some(ctrl) = &mut self.core_controls else { return false };
-        match which {
-            0 => {
-                let next = (i16::from(ctrl.deadzone()) + i16::from(delta)).clamp(0, 45) as u8;
-                ctrl.set_deadzone(next);
+            let Some(ctrl) = &mut self.core_controls else { return false };
+            match which {
+                0 => {
+                    let next = (i16::from(ctrl.deadzone()) + i16::from(delta)).clamp(0, 45) as u8;
+                    ctrl.set_deadzone(next);
+                }
+                1 => {
+                    let next = (i16::from(ctrl.range()) + i16::from(delta)).clamp(60, 140) as u8;
+                    ctrl.set_range(next);
+                }
+                2 => {
+                    let next = (i16::from(ctrl.trigger_threshold()) + i16::from(delta))
+                        .clamp(15, 90) as u8;
+                    ctrl.set_trigger_threshold(next);
+                }
+                _ => return false,
             }
-            1 => {
-                let next = (i16::from(ctrl.range()) + i16::from(delta)).clamp(60, 140) as u8;
-                ctrl.set_range(next);
-            }
-            2 => {
-                let next =
-                    (i16::from(ctrl.trigger_threshold()) + i16::from(delta)).clamp(15, 90) as u8;
-                ctrl.set_trigger_threshold(next);
-            }
-            _ => return false,
-        }
-        self.save_core_controls();
-        true
+            self.save_core_controls();
+            true
         }
     }
 

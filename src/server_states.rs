@@ -76,17 +76,20 @@ impl GameSaves {
                 if sha256(&state) != there.sha256 {
                     return Err("the savestate did not come whole".into());
                 }
-                let picture = there.picture.then(|| self.client.save_picture(there.id)).and_then(Result::ok);
+                let picture =
+                    there.picture.then(|| self.client.save_picture(there.id)).and_then(Result::ok);
                 let picture = picture.and_then(|bytes| crate::meta::pictures::decode(&bytes).ok());
                 // The player saved in it while it came: that one is the last.
                 let now = self.state(&slots, slot);
                 if now.as_ref().map(|(_, sha, _)| sha) != here.as_ref().map(|(_, sha, _)| sha) {
                     continue;
                 }
-                let (size, rgba) = picture.map_or(((0, 0), Vec::new()), |(rgba, w, h)| ((w, h), rgba));
+                let (size, rgba) =
+                    picture.map_or(((0, 0), Vec::new()), |(rgba, w, h)| ((w, h), rgba));
                 slots.save(slot, &state, size, &rgba).map_err(|e| e.to_string())?;
                 let file = std::fs::File::options().write(true).open(slots.state_path(slot));
-                file.and_then(|file| file.set_modified(time(there.at))).map_err(|e| e.to_string())?;
+                file.and_then(|file| file.set_modified(time(there.at)))
+                    .map_err(|e| e.to_string())?;
                 note(&self.data, &key, &there.sha256);
             }
         }

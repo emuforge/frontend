@@ -1667,7 +1667,8 @@ impl Image {
         #[cfg(target_family = "wasm")]
         {
             let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
-            decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+            decoder
+                .set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
             let mut reader = decoder.read_info().ok()?;
             let buf_len = reader.output_buffer_size()?;
             let mut buf = vec![0u8; buf_len];

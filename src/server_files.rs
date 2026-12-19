@@ -205,8 +205,10 @@ impl Streamed {
         let known = std::fs::read(with_end(&part, "map")).unwrap_or_default();
         let mut state = State { missing: size.div_ceil(BLOCK), ..State::default() };
         if cache.metadata()?.len() == size && known.len() == words * 8 {
-            state.have =
-                known.chunks_exact(8).map(|w| u64::from_le_bytes(w.try_into().expect("8"))).collect();
+            state.have = known
+                .chunks_exact(8)
+                .map(|w| u64::from_le_bytes(w.try_into().expect("8")))
+                .collect();
             state.missing -= state.have.iter().map(|w| u64::from(w.count_ones())).sum::<u64>();
         } else {
             cache.set_len(0)?;
@@ -224,9 +226,7 @@ impl Streamed {
         });
         for n in 0..REQUESTS {
             let shared = shared.clone();
-            std::thread::Builder::new()
-                .name(format!("disc-{n}"))
-                .spawn(move || shared.work())?;
+            std::thread::Builder::new().name(format!("disc-{n}")).spawn(move || shared.work())?;
         }
         Ok(Self(shared))
     }
@@ -290,9 +290,7 @@ impl Drop for Streamed {
         };
         self.0.changed.notify_all();
         self.0.note();
-        if missing == 0
-            && std::fs::rename(&self.0.part, &self.0.whole).is_ok()
-        {
+        if missing == 0 && std::fs::rename(&self.0.part, &self.0.whole).is_ok() {
             let _ = std::fs::remove_file(self.0.map());
         }
     }

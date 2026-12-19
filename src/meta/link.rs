@@ -140,9 +140,7 @@ impl Ask {
             Job::Search { game: g, query, provider } => {
                 Self::Search { game: game(&g), query, provider }
             }
-            Job::ApplyCandidate { game: g, candidate } => {
-                Self::Apply { game: game(&g), candidate }
-            }
+            Job::ApplyCandidate { game: g, candidate } => Self::Apply { game: game(&g), candidate },
             Job::SavePlayerEdit { game: g, edit } => Self::Edit { game: game(&g), edit },
             Job::ResetPlayerEdit { game: g } => Self::ResetEdit { game: game(&g) },
             Job::BrowseArtwork { game: g, slot, sgdb_id, query } => {
@@ -227,11 +225,7 @@ pub enum Tell {
     /// How far a scan is.
     Progress { scan: ScrapeProgress },
     /// What a search found.
-    Search {
-        query: String,
-        provider: ProviderChoice,
-        result: Result<Vec<Candidate>, String>,
-    },
+    Search { query: String, provider: ProviderChoice, result: Result<Vec<Candidate>, String> },
     /// What IGDB said.
     IgdbTest { result: Result<String, String> },
     /// What SteamGridDB said.
@@ -543,8 +537,8 @@ mod base64 {
     pub(super) fn encode(bytes: &[u8]) -> String {
         let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
         for chunk in bytes.chunks(3) {
-            let word = chunk.iter().fold(0u32, |w, &b| (w << 8) | u32::from(b))
-                << (8 * (3 - chunk.len()));
+            let word =
+                chunk.iter().fold(0u32, |w, &b| (w << 8) | u32::from(b)) << (8 * (3 - chunk.len()));
             for at in 0..4 {
                 let digit = DIGITS[(word >> (18 - 6 * at)) as usize & 63];
                 out.push(if at <= chunk.len() { char::from(digit) } else { '=' });

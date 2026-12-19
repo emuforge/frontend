@@ -268,7 +268,11 @@ mod tests {
 
         let stats = reader.stats();
         // With block_size=1024 and read_ahead=2, sequential misses fetch 3 blocks in one call.
-        assert!(reader.source.calls.len() < 8, "expected coalescing, got {:?}", reader.source.calls);
+        assert!(
+            reader.source.calls.len() < 8,
+            "expected coalescing, got {:?}",
+            reader.source.calls
+        );
         assert!(stats.evictions > 0, "expected LRU eviction with max_blocks=4");
         assert_eq!(stats.cached_blocks, 4);
         assert_eq!(stats.bytes_fetched, data.len() as u64);
@@ -297,7 +301,10 @@ mod tests {
         assert_eq!(reader.stats().cache_misses, misses_before);
 
         // Negative seek returns InvalidInput.
-        assert_eq!(reader.seek(SeekFrom::Current(-1000)).unwrap_err().kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(
+            reader.seek(SeekFrom::Current(-1000)).unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
         // Seek from end works cleanly.
         assert_eq!(reader.seek(SeekFrom::End(-4)).unwrap(), data.len() as u64 - 4);
         let mut tail = [0u8; 4];

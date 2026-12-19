@@ -17,10 +17,10 @@
 //! (Resume, the pages, Screenshot, Quit) beside a detail pane, with a prompt bar under them, on
 //! desktop and on mobile (stacked in portrait). The other shells keep their own layouts.
 
+use forge_app::clock::Instant;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, mpsc};
-use forge_app::clock::Instant;
 
 use forge_app::control::{Control, Itself, Target};
 use forge_app::session::SettingNow;
@@ -944,20 +944,19 @@ impl InGame {
             #[cfg(target_family = "wasm")]
             {
                 let _ = (path, rgba);
-                
             }
             #[cfg(not(target_family = "wasm"))]
             {
-            if let Some(parent) = path.parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
-            match forge_app::files::write_png(&path, size, &rgba) {
-                Ok(()) => {
-                    game.say("Screenshot saved");
-                    self.said = "Screenshot saved".into();
+                if let Some(parent) = path.parent() {
+                    let _ = std::fs::create_dir_all(parent);
                 }
-                Err(e) => self.said = format!("Screenshot failed: {e}"),
-            }
+                match forge_app::files::write_png(&path, size, &rgba) {
+                    Ok(()) => {
+                        game.say("Screenshot saved");
+                        self.said = "Screenshot saved".into();
+                    }
+                    Err(e) => self.said = format!("Screenshot failed: {e}"),
+                }
             }
         }
     }
@@ -1301,8 +1300,7 @@ impl InGame {
                                 .unwrap_or_else(|| "No save".into()),
                         )
                         .detail(how),
-                    Row::new("Export Save (.srm)", Does::ExportSave)
-                        .detail(export),
+                    Row::new("Export Save (.srm)", Does::ExportSave).detail(export),
                 ];
                 for (idx, b) in self.backups.iter().enumerate() {
                     rows.push(
@@ -1528,12 +1526,9 @@ impl InGame {
     }
 
     /// Drops what this game has of its own and is the same in its profile.
-    fn settle(
-        store: &mut core_settings::CoreProfileStore,
-        key: &str,
-        game: &dyn Control,
-    ) -> bool {
-        let target = core_settings::ProfileTarget::Game { game_id: key.into(), title: String::new() };
+    fn settle(store: &mut core_settings::CoreProfileStore, key: &str, game: &dyn Control) -> bool {
+        let target =
+            core_settings::ProfileTarget::Game { game_id: key.into(), title: String::new() };
         let settings = game.session().settings();
         let default = |s: &SettingNow| core_settings::format_setting_now_value(s.values, s.default);
         store.settle(&target, settings.iter().map(|s| (s.id, s.name, default(s))))
@@ -1657,20 +1652,19 @@ impl InGame {
                     #[cfg(target_family = "wasm")]
                     {
                         let _ = (path, rgba);
-                        
                     }
                     #[cfg(not(target_family = "wasm"))]
                     {
-                    if let Some(parent) = path.parent() {
-                        let _ = std::fs::create_dir_all(parent);
-                    }
-                    match forge_app::files::write_png(&path, size, &rgba) {
-                        Ok(()) => {
-                            game.say("Screenshot saved");
-                            self.said = format!("Saved screenshot: {}", path.display());
+                        if let Some(parent) = path.parent() {
+                            let _ = std::fs::create_dir_all(parent);
                         }
-                        Err(e) => self.said = format!("Screenshot failed: {e}"),
-                    }
+                        match forge_app::files::write_png(&path, size, &rgba) {
+                            Ok(()) => {
+                                game.say("Screenshot saved");
+                                self.said = format!("Saved screenshot: {}", path.display());
+                            }
+                            Err(e) => self.said = format!("Screenshot failed: {e}"),
+                        }
                     }
                 }
                 MenuFlow::Stay
@@ -2876,7 +2870,8 @@ impl InGame {
                 let val_w = if row.slide.is_some() { 52.0 * u } else { val_w };
                 let track_w = if row.slide.is_some() { r.w * 0.35 } else { 0.0 };
                 let between = if row.slide.is_some() { 12.0 * u } else { 0.0 };
-                let right_reserve = between + track_w + val_w + if has_chevron { 24.0 * u } else { 12.0 * u };
+                let right_reserve =
+                    between + track_w + val_w + if has_chevron { 24.0 * u } else { 12.0 * u };
                 let max_tw = (r.x + r.w - right_reserve - tx - 8.0 * u).max(60.0 * u);
 
                 let lbl_col = if danger { c.danger } else { c.text };
@@ -3337,7 +3332,8 @@ impl InGame {
         if layout.pad().is_some() {
             let r = Rect::new(ctrl_space.x, cy, ctrl_space.w, bh);
             let text = &mut self.text;
-            let places = crate::mobile::draw_touch_choices(canvas, text, theme, r, &layout, u, true);
+            let places =
+                crate::mobile::draw_touch_choices(canvas, text, theme, r, &layout, u, true);
             self.hits.extend(places.into_iter().map(|(r, what)| (r, MenuHit::TouchPad(what))));
             cy += bh + 7.0 * u;
         }
@@ -4370,7 +4366,14 @@ impl InGame {
 
         if let Some(bar) = lay.footer {
             canvas.push_region(UiRegionKind::BottomBar, "pause_prompts", "Prompt bar", bar);
-            self.draw_forge01_footer(canvas, &p, u, bar, shown, fc.rail.get(self.rail) == Some(&RailItem::Volume));
+            self.draw_forge01_footer(
+                canvas,
+                &p,
+                u,
+                bar,
+                shown,
+                fc.rail.get(self.rail) == Some(&RailItem::Volume),
+            );
         } else if !shown.said.is_empty() && shown.asking.is_none() {
             let toast_h = 36.0 * u;
             let max_w = (lay.safe.w - 24.0 * u).min(420.0 * u);
@@ -4629,7 +4632,14 @@ impl InGame {
                         self.text.draw(canvas, at, ui::SPEAKER, 15.0 * u, Face::Icons, p.ink);
                         15.0 * u
                     } else {
-                        self.text.draw(canvas, (rect.x + 10.0 * u, mid), label, size, Face::Bold, p.ink)
+                        self.text.draw(
+                            canvas,
+                            (rect.x + 10.0 * u, mid),
+                            label,
+                            size,
+                            Face::Bold,
+                            p.ink,
+                        )
                     };
                     let value = format!("{}%", slide.value);
                     let vw = self.text.width(&value, 10.5 * u, Face::MonoBold);
@@ -6345,8 +6355,7 @@ impl GameMenu for InGame {
 
     fn next(&self) -> Option<Instant> {
         let waits = self.compat_rx.is_some() || self.coming_disc.is_some();
-        let compat =
-            waits.then(|| Instant::now() + std::time::Duration::from_millis(120));
+        let compat = waits.then(|| Instant::now() + std::time::Duration::from_millis(120));
         [self.scroll_over.next_frame(), compat].into_iter().flatten().min()
     }
 
@@ -7699,9 +7708,12 @@ mod tests {
             ..MenuContext::default()
         };
         for style in crate::theme::UiStyle::ALL {
-            for (size, phone) in
-                [((1280, 720), false), ((412, 915), true), ((915, 412), true), ((1920, 1080), false)]
-            {
+            for (size, phone) in [
+                ((1280, 720), false),
+                ((412, 915), true),
+                ((915, 412), true),
+                ((1920, 1080), false),
+            ] {
                 let _ = std::fs::remove_dir_all(&root);
                 let what = format!("{style:?} {size:?}");
                 let mut game = far_with(serde_json::json!([]));

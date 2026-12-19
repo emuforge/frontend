@@ -461,11 +461,12 @@ impl Settings {
                         }
                     }
                     "active_server" => {
-                        settings.active_server = if value.is_empty() || value.eq_ignore_ascii_case("local") {
-                            None
-                        } else {
-                            Some(value.to_owned())
-                        };
+                        settings.active_server =
+                            if value.is_empty() || value.eq_ignore_ascii_case("local") {
+                                None
+                            } else {
+                                Some(value.to_owned())
+                            };
                     }
                     "server" => {
                         if let Some(srv) = ServerProfile::parse(value) {

@@ -21,13 +21,13 @@ use forge_app::standalone::Waker;
 #[cfg(not(target_family = "wasm"))]
 use rusqlite::{Connection, params};
 
+use crate::SYSTEMS;
+#[cfg(not(target_family = "wasm"))]
+use crate::games;
 #[cfg(not(target_family = "wasm"))]
 use crate::identify::Hashes;
 use crate::identify::{ARCADE_FOLDER, Identity};
 use crate::titles::{self, Title};
-#[cfg(not(target_family = "wasm"))]
-use crate::games;
-use crate::SYSTEMS;
 
 /// The version of the file's tables.
 const SCHEMA: i64 = 1;
@@ -184,7 +184,9 @@ fn name_parts(stem: &str) -> (String, String) {
 pub(crate) fn disc_of(tags: &str) -> Option<(String, String)> {
     let (disc, rest): (Vec<&str>, Vec<&str>) = tags.split(", ").partition(|tag| {
         let mut words = tag.split_whitespace();
-        words.next().is_some_and(|w| ["disc", "disk", "cd"].iter().any(|d| w.eq_ignore_ascii_case(d)))
+        words
+            .next()
+            .is_some_and(|w| ["disc", "disk", "cd"].iter().any(|d| w.eq_ignore_ascii_case(d)))
             && words.next().is_some()
     });
     let (_, number) = disc.first()?.split_once(char::is_whitespace)?;
@@ -219,8 +221,12 @@ pub fn discs_of(games: &[Entry], path: &Path) -> Vec<(String, PathBuf)> {
         .collect();
     let number = |disc: &str| disc.split_whitespace().next().and_then(|n| n.parse::<u32>().ok());
     discs.sort_by(|(a, at_a), (b, at_b)| {
-        (number(a).unwrap_or(u32::MAX), a, at_a != path, at_a)
-            .cmp(&(number(b).unwrap_or(u32::MAX), b, at_b != path, at_b))
+        (number(a).unwrap_or(u32::MAX), a, at_a != path, at_a).cmp(&(
+            number(b).unwrap_or(u32::MAX),
+            b,
+            at_b != path,
+            at_b,
+        ))
     });
     discs.dedup_by(|(b, _), (a, _)| a == b);
     if discs.len() < 2 {
@@ -372,8 +378,7 @@ impl Library {
         )
         .map_err(|e| e.to_string())?;
         // A library from before has no such column.
-        let _ =
-            db.execute("ALTER TABLE files ADD COLUMN by_core INTEGER NOT NULL DEFAULT 0", []);
+        let _ = db.execute("ALTER TABLE files ADD COLUMN by_core INTEGER NOT NULL DEFAULT 0", []);
         db.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('schema', ?1)", [SCHEMA])
             .map_err(|e| e.to_string())?;
         let mut library = Self {
@@ -457,7 +462,10 @@ impl Library {
                     entry.identity = identity;
                     entry.failed = failed;
                     again = disc_stale(*system, &path, by_core);
-                    if !by_core && !again && crate::identify::is_disc_of(SYSTEMS[*system].folder, &path) {
+                    if !by_core
+                        && !again
+                        && crate::identify::is_disc_of(SYSTEMS[*system].folder, &path)
+                    {
                         self.unsure.insert((*system, path.clone()));
                     }
                 }
@@ -518,10 +526,7 @@ impl Library {
                 None => None,
             };
             let failed: Option<String> = row.get(4)?;
-            Ok((
-                path,
-                (row.get(1)?, row.get(2)?, identity, failed, row.get::<_, i64>(17)? != 0),
-            ))
+            Ok((path, (row.get(1)?, row.get(2)?, identity, failed, row.get::<_, i64>(17)? != 0)))
         })?;
         let mut map = HashMap::new();
         for row in rows {
@@ -875,7 +880,10 @@ mod tests {
         // Another version's disc is none of this one's, and each disc is there once.
         assert_eq!(
             of("Solid (USA) (Disc 2) (Rev 1).zip"),
-            ["Disc 1: Solid (USA) (Disc 1) (Rev 1).zip", "Disc 2: Solid (USA) (Disc 2) (Rev 1).zip"]
+            [
+                "Disc 1: Solid (USA) (Disc 1) (Rev 1).zip",
+                "Disc 2: Solid (USA) (Disc 2) (Rev 1).zip"
+            ]
         );
         assert_eq!(of("Sides (Japan) (Disc B).chd").len(), 2);
         for alone in [

@@ -82,7 +82,10 @@ impl ContextMenu {
                 items.insert(2, (ui::CLOUD_DOWN, label, ContextAction::Download, false));
             }
             Some(true) => {
-                items.insert(2, (ui::CLOSE, "Cancel Download".into(), ContextAction::Download, true));
+                items.insert(
+                    2,
+                    (ui::CLOSE, "Cancel Download".into(), ContextAction::Download, true),
+                );
             }
             None => {}
         }

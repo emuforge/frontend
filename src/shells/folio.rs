@@ -2764,7 +2764,8 @@ fn draw_mobile_content(
                 if let Some(himg) = hero_img.as_deref() {
                     let scrim = Rgba::hex(0x0a0b0f);
                     canvas.rounded(banner, r, scrim);
-                    let (under, under_r) = (banner.inset(crate::draw::UNDER_SHADES), r - crate::draw::UNDER_SHADES);
+                    let (under, under_r) =
+                        (banner.inset(crate::draw::UNDER_SHADES), r - crate::draw::UNDER_SHADES);
                     canvas.image_rounded(under, under_r, himg, 1.0, true);
                     canvas.rounded_grad_v(banner, r, scrim.alpha(24), scrim.alpha(236));
                     canvas.outline(

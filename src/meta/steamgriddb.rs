@@ -13,7 +13,9 @@
 use serde_json::Value;
 
 use super::net::{Answer, Later, Net, STEAMGRIDDB};
-use super::record::{ArtCandidate, ArtGameMatch, ArtSlot, Credit, How, Kind, Picture, Record, SgdbOptions};
+use super::record::{
+    ArtCandidate, ArtGameMatch, ArtSlot, Credit, How, Kind, Picture, Record, SgdbOptions,
+};
 use super::regvault::bare;
 use super::store::Store;
 use super::{Ask, Found, Game};
