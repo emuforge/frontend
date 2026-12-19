@@ -20,32 +20,44 @@
 pub mod anim;
 pub mod browse;
 pub mod cards;
+#[cfg(not(target_family = "wasm"))]
 pub mod controllers;
+#[cfg(not(target_family = "wasm"))]
 pub mod controllers_view;
+#[cfg(not(target_family = "wasm"))]
 pub mod core_settings;
+#[cfg(not(target_family = "wasm"))]
 pub mod core_settings_view;
 pub mod cores;
 pub mod draw;
+#[cfg(not(target_family = "wasm"))]
 pub mod front;
+#[cfg(not(target_family = "wasm"))]
 pub mod game_menu;
 pub mod games;
 pub mod groups;
 pub mod home;
 pub mod icons;
 pub mod identify;
+#[cfg(not(target_family = "wasm"))]
 pub mod inspect;
 pub mod library;
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
 pub mod libretro;
 pub mod meta;
 pub mod meta_ui;
 pub mod mobile;
 pub mod places;
+#[cfg(not(target_family = "wasm"))]
 pub mod report;
+#[cfg(not(target_family = "wasm"))]
 pub mod saves;
+#[cfg(not(target_family = "wasm"))]
 pub mod saves_view;
 pub mod settings;
+#[cfg(not(target_family = "wasm"))]
 pub mod setup;
+#[cfg(not(target_family = "wasm"))]
 pub mod setup_view;
 pub mod shells;
 pub mod style;
@@ -79,7 +91,7 @@ impl Systems {
     /// **Adds the libretro cores** that a folder has, before the systems are first used: each is a
     /// second choice for a system of ours ([`System::cores`]), or a system of its own. It says
     /// whether it was in time.
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
     pub fn with_libretro(&self, found: Vec<forge_libretro::host::Found>) -> bool {
         let mut added = false;
         self.0.get_or_init(|| {
@@ -127,6 +139,7 @@ pub fn system(folder: &str) -> Option<usize> {
 }
 
 /// The version of the front end, and of each installed dynamic core.
+#[cfg(not(target_family = "wasm"))]
 pub fn versions() -> Vec<String> {
     let commit = option_env!("EMUFORGE_BUILD_COMMIT").filter(|c| !c.is_empty());
     let mut all = vec![format!(
@@ -148,7 +161,7 @@ pub fn versions() -> Vec<String> {
                         all.push(format!("{} {}{}", found.name, found.version, commit));
                     }
                 }
-                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                #[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
                 Player::Libretro(_) => {
                     all.push(format!("{} (libretro, {})", player.name(), system.folder));
                 }

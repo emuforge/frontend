@@ -12,14 +12,22 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
+#[cfg(not(target_family = "wasm"))]
+use std::time::{SystemTime, UNIX_EPOCH};
 
+use forge_app::clock::Instant;
 use forge_app::standalone::Waker;
+#[cfg(not(target_family = "wasm"))]
 use rusqlite::{Connection, params};
 
-use crate::identify::{ARCADE_FOLDER, Hashes, Identity};
+#[cfg(not(target_family = "wasm"))]
+use crate::identify::Hashes;
+use crate::identify::{ARCADE_FOLDER, Identity};
 use crate::titles::{self, Title};
-use crate::{SYSTEMS, games};
+#[cfg(not(target_family = "wasm"))]
+use crate::games;
+use crate::SYSTEMS;
 
 /// The version of the file's tables.
 const SCHEMA: i64 = 1;
@@ -88,16 +96,23 @@ impl Entry {
     /// Whether an arcade set is to be asked about again, as the core that knows the sets was not
     /// there the last time, or was another build.
     fn arcade_stale(&self) -> bool {
-        if !self.is_arcade() {
-            return false;
+        #[cfg(target_family = "wasm")]
+        {
+            false
         }
-        let Some(core) = crate::cores::loaded(SYSTEMS[self.system].desktop.id) else {
-            return false;
-        };
-        match (&self.identity, &self.failed) {
-            (Some(identity), _) => identity.label.is_none(),
-            (None, Some(why)) => *why != crate::identify::arcade_refusal(core),
-            (None, None) => false,
+        #[cfg(not(target_family = "wasm"))]
+        {
+            if !self.is_arcade() {
+                return false;
+            }
+            let Some(core) = crate::cores::loaded(SYSTEMS[self.system].desktop.id) else {
+                return false;
+            };
+            match (&self.identity, &self.failed) {
+                (Some(identity), _) => identity.label.is_none(),
+                (None, Some(why)) => *why != crate::identify::arcade_refusal(core),
+                (None, None) => false,
+            }
         }
     }
 }
@@ -142,6 +157,7 @@ struct Found {
 
 /// The library.
 pub struct Library {
+    #[cfg(not(target_family = "wasm"))]
     db: Connection,
     /// Every game that is there, in the order of [`Library::sort`].
     pub games: Vec<Entry>,
@@ -157,15 +173,49 @@ pub struct Library {
 }
 
 fn now() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+    #[cfg(not(target_family = "wasm"))]
+    {
+        SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        forge_app::clock::unix_secs() as i64
+    }
 }
 
 impl Library {
+    /// Creates an in-memory library directly from pre-scanned entries (e.g. from `emuserver`).
+    #[must_use]
+    pub fn from_entries(games: Vec<Entry>) -> Self {
+        let mut lib = Self {
+            #[cfg(not(target_family = "wasm"))]
+            db: Connection::open_in_memory().expect("in-memory sqlite"),
+            games,
+            queue: Vec::new(),
+            results: None,
+            working: (0, 0),
+            waker: Arc::new(Mutex::new(Waker::none())),
+            paused: Arc::new(AtomicBool::new(false)),
+        };
+        lib.sort();
+        lib
+    }
+
+    /// Replaces the entries in this library and re-sorts them.
+    pub fn set_entries(&mut self, games: Vec<Entry>) {
+        self.games = games;
+        self.queue.clear();
+        self.results = None;
+        self.working = (0, 0);
+        self.sort();
+    }
+
     /// **Opens the library** in `file`, and lists the games in each system's folders (by the
     /// systems' places in [`SYSTEMS`]). What is known already comes from the file.
     ///
     /// # Errors
     /// The file cannot be opened or made.
+    #[cfg(not(target_family = "wasm"))]
     pub fn open(file: &Path, folders: &[(usize, PathBuf)]) -> Result<Self, String> {
         if let Some(parent) = file.parent() {
             std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
@@ -178,10 +228,12 @@ impl Library {
     ///
     /// # Errors
     /// SQLite cannot make it.
+    #[cfg(not(target_family = "wasm"))]
     pub fn in_memory(folders: &[(usize, PathBuf)]) -> Result<Self, String> {
         Self::with(Connection::open_in_memory().map_err(|e| e.to_string())?, folders)
     }
 
+    #[cfg(not(target_family = "wasm"))]
     fn with(db: Connection, folders: &[(usize, PathBuf)]) -> Result<Self, String> {
         db.busy_timeout(Duration::from_secs(5)).map_err(|e| e.to_string())?;
         db.execute_batch(
@@ -228,6 +280,14 @@ impl Library {
     ///
     /// # Errors
     /// The library's file cannot be read.
+    /// No-op on WebAssembly; the browser refreshes entries from `emuserver`.
+    #[cfg(target_family = "wasm")]
+    pub fn rescan(&mut self, _folders: &[(usize, PathBuf)]) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// Lists the games in the folders, updating cached identities and play counts.
+    #[cfg(not(target_family = "wasm"))]
     pub fn rescan(&mut self, folders: &[(usize, PathBuf)]) -> Result<(), String> {
         // A thread that is still at work stops at its next game: what it did not finish is
         // listed again.
@@ -241,6 +301,7 @@ impl Library {
 
     /// Lists the games in the folders, hydrating cached identities and play counts in two bulk
     /// SQLite queries instead of 2N per-file round-trips.
+    #[cfg(not(target_family = "wasm"))]
     fn scan(&mut self, folders: &[(usize, PathBuf)]) -> Result<(), String> {
         let mut cached_files = self.load_cached_files().map_err(|e| e.to_string())?;
         let cached_played = self.load_cached_played().map_err(|e| e.to_string())?;
@@ -297,6 +358,7 @@ impl Library {
         Ok(())
     }
 
+    #[cfg(not(target_family = "wasm"))]
     fn load_cached_files(&self) -> rusqlite::Result<HashMap<String, CachedFileRow>> {
         let mut stmt = self.db.prepare(
             "SELECT path, size, modified, id, failed, crc32, md5, sha1, sha256,
@@ -342,6 +404,7 @@ impl Library {
         Ok(map)
     }
 
+    #[cfg(not(target_family = "wasm"))]
     fn load_cached_played(&self) -> rusqlite::Result<HashMap<String, (u32, i64)>> {
         let mut stmt = self.db.prepare("SELECT path, plays, last FROM played")?;
         let rows = stmt.query_map([], |row| {
@@ -434,6 +497,7 @@ impl Library {
         if self.working.1 >= self.working.0 {
             self.results = None;
         }
+        #[cfg(not(target_family = "wasm"))]
         if let Err(e) = self.keep(&found) {
             log::error!(target: "library", "cannot keep what was found: {e}");
         }
@@ -469,6 +533,7 @@ impl Library {
         true
     }
 
+    #[cfg(not(target_family = "wasm"))]
     fn keep(&mut self, found: &[Found]) -> rusqlite::Result<()> {
         let index: Option<HashMap<&Path, usize>> = (found.len() > 4)
             .then(|| self.games.iter().enumerate().map(|(i, g)| (g.path.as_path(), i)).collect());
@@ -529,13 +594,16 @@ impl Library {
     /// Notes that a game was played now.
     pub fn played(&mut self, path: &Path) {
         let now = now();
-        let kept = self.db.execute(
-            "INSERT INTO played (path, plays, last) VALUES (?1, 1, ?2)
-             ON CONFLICT(path) DO UPDATE SET plays = plays + 1, last = ?2",
-            params![path.to_string_lossy(), now],
-        );
-        if let Err(e) = kept {
-            log::warn!(target: "library", "cannot keep that a game was played: {e}");
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let kept = self.db.execute(
+                "INSERT INTO played (path, plays, last) VALUES (?1, 1, ?2)
+                 ON CONFLICT(path) DO UPDATE SET plays = plays + 1, last = ?2",
+                params![path.to_string_lossy(), now],
+            );
+            if let Err(e) = kept {
+                log::warn!(target: "library", "cannot keep that a game was played: {e}");
+            }
         }
         if let Some(entry) = self.games.iter_mut().find(|g| g.path == path) {
             entry.plays += 1;

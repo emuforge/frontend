@@ -4,18 +4,29 @@
 //! 1,000 calls/day usage bar, right-click context menus, a Manual Metadata Editor, and an
 //! Interactive Re-Search picker.
 
+#[cfg(not(target_family = "wasm"))]
 use std::ffi::OsString;
 use std::path::PathBuf;
+#[cfg(not(target_family = "wasm"))]
 use std::time::{Duration, Instant};
+#[cfg(target_family = "wasm")]
+use std::time::Duration;
 
+#[cfg(target_family = "wasm")]
+use forge_app::clock::Instant;
+
+#[cfg(not(target_family = "wasm"))]
 use forge_app::shell::{
     Button, DisplayMetrics, Ended, Flow, Game, GameMenu, Point, View, WindowCommand,
 };
+#[cfg(target_family = "wasm")]
+use forge_app::shell::{Button, DisplayMetrics, Ended, Flow, Game, Point, View, WindowCommand};
 use forge_app::standalone::Waker;
 
 use crate::SYSTEMS;
 use crate::cards;
 use crate::draw::{Canvas, Face, Image, Rect, Rgba, Text};
+#[cfg(not(target_family = "wasm"))]
 use crate::game_menu::InGame;
 use crate::groups::{self, Group};
 use crate::icons::ui;
@@ -502,7 +513,11 @@ pub struct Home {
     /// A game that is being played: nothing else is done in the meantime.
     pub playing: Option<String>,
     game: Option<Game>,
+    #[cfg(not(target_family = "wasm"))]
     in_game: InGame,
+    /// Pending browser launch request populated when Play is pressed on WebAssembly.
+    #[cfg(target_family = "wasm")]
+    pub pending_launch: Option<(usize, String, String, String)>,
     /// Whether each game gets a socket that programs control it through (`--control`).
     pub control: bool,
     play: Option<Play>,
@@ -615,6 +630,39 @@ pub struct Home {
 }
 
 impl Home {
+    /// Replaces the displayed library entries on WebAssembly and refreshes cached views.
+    #[cfg(target_family = "wasm")]
+    pub fn set_remote_entries(&mut self, games: Vec<Entry>) {
+        self.library.set_entries(games);
+        self.regroup();
+        self.changed = true;
+    }
+
+    /// Mutable access to the metadata store so the WebAssembly host can inject fetched facts/art.
+    #[cfg(target_family = "wasm")]
+    pub fn meta_mut(&mut self) -> Option<&mut Meta> {
+        self.meta.as_mut()
+    }
+
+    /// Takes a pending WebAssembly game launch request `(system_idx, emulator_id, path, title)`.
+    #[cfg(target_family = "wasm")]
+    pub fn take_pending_launch(&mut self) -> Option<(usize, String, String, String)> {
+        self.pending_launch.take()
+    }
+
+    /// Marks the home view dirty so the browser canvas repaints on the next frame.
+    #[cfg(target_family = "wasm")]
+    pub fn mark_changed(&mut self) {
+        self.changed = true;
+    }
+
+    /// Returns the currently active `ThemeSpec`.
+    #[cfg(target_family = "wasm")]
+    #[must_use]
+    pub fn theme_spec(&self) -> &ThemeSpec {
+        &self.theme_spec
+    }
+
     /// The home screen of a library.
     pub fn new(library: Library, empty: Vec<String>, touch: bool, data: Option<PathBuf>) -> Self {
         let logos = Logos {
@@ -655,7 +703,10 @@ impl Home {
             said: None,
             playing: None,
             game: None,
+            #[cfg(not(target_family = "wasm"))]
             in_game: InGame::new(),
+            #[cfg(target_family = "wasm")]
+            pending_launch: None,
             control: false,
             play: None,
             data,
@@ -775,6 +826,7 @@ impl Home {
         let next = self.theme_spec.resolve(self.display.dark_mode, active_folder);
         if self.theme != next {
             self.theme = next;
+            #[cfg(not(target_family = "wasm"))]
             self.in_game.set_theme(next);
             self.changed = true;
         }
@@ -2926,6 +2978,34 @@ impl Home {
         let fallback_tags = game.tags();
         let fallback_id = game.identity.as_ref().map(|i| i.id.clone());
         let player = crate::games::player_for(play.system, &play.path);
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = (known_title, fallback_tags, fallback_id, entry_snapshot);
+            if !player.is_installed() {
+                self.versions = None;
+                self.say(format!(
+                    "{} has no browser core available yet",
+                    player.name()
+                ));
+                return Flow::Stay;
+            }
+            self.versions = None;
+            self.context = None;
+            self.search.open = false;
+            self.search.keys = None;
+            self.library.played(&play.path);
+            self.playing = Some(play.name.clone());
+            self.pending_launch = Some((
+                play.system,
+                player.name(),
+                play.path.to_string_lossy().into_owned(),
+                play.name,
+            ));
+            self.changed = true;
+            return Flow::Stay;
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
         let core = match player.core() {
             Ok(core) => core,
             Err(why) => {
@@ -3037,6 +3117,7 @@ impl Home {
         );
         self.play = Some(play);
         Flow::Stay
+        }
     }
 
     fn open_versions(&mut self) {
@@ -7387,6 +7468,7 @@ impl View for Home {
         if self.display != metrics {
             self.display = metrics;
             self.touch = metrics.touch;
+            #[cfg(not(target_family = "wasm"))]
             self.in_game.display_metrics(metrics);
             self.refresh_theme();
             self.changed = true;
@@ -7625,10 +7707,12 @@ impl View for Home {
         });
     }
 
+    #[cfg(not(target_family = "wasm"))]
     fn game_menu(&mut self) -> Option<&mut dyn GameMenu> {
         Some(&mut self.in_game)
     }
 
+    #[cfg(not(target_family = "wasm"))]
     fn inspect(&mut self, size: (u32, u32), out: &mut forge_app::ui_inspect::UiRecorder) {
         crate::inspect::inspect_home(self, size, out);
     }

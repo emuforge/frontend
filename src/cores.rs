@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 
 use forge_app::standalone::Waker;
+#[cfg(not(target_family = "wasm"))]
 use forge_c::host::Found;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -411,12 +412,36 @@ pub struct UpdateSnapshot {
 
 // --- Process-wide dynamic `forge-c` core registry ---
 
+#[cfg(not(target_family = "wasm"))]
 static REGISTRY: OnceLock<RwLock<HashMap<String, &'static Found>>> = OnceLock::new();
+#[cfg(target_family = "wasm")]
+static WASM_CORES: OnceLock<RwLock<std::collections::HashSet<String>>> = OnceLock::new();
 static CORE_STATUS: OnceLock<RwLock<HashMap<String, String>>> = OnceLock::new();
 static CORE_DOWNLOADING: OnceLock<RwLock<std::collections::HashSet<String>>> = OnceLock::new();
 
+#[cfg(not(target_family = "wasm"))]
 fn registry() -> &'static RwLock<HashMap<String, &'static Found>> {
     REGISTRY.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+#[cfg(target_family = "wasm")]
+fn wasm_cores() -> &'static RwLock<std::collections::HashSet<String>> {
+    WASM_CORES.get_or_init(|| RwLock::new(std::collections::HashSet::new()))
+}
+
+/// Replaces the set of emulator IDs that have a playable `.wasm` core available from the server.
+#[cfg(target_family = "wasm")]
+pub fn set_wasm_available(ids: impl IntoIterator<Item = String>) {
+    let mut guard = wasm_cores().write().unwrap_or_else(PoisonError::into_inner);
+    guard.clear();
+    guard.extend(ids);
+}
+
+/// Returns whether a `.wasm` core is currently available for `emulator_id`.
+#[cfg(target_family = "wasm")]
+#[must_use]
+pub fn wasm_available(emulator_id: &str) -> bool {
+    wasm_cores().read().unwrap_or_else(PoisonError::into_inner).contains(emulator_id)
 }
 
 fn core_status_map() -> &'static RwLock<HashMap<String, String>> {
@@ -444,6 +469,7 @@ pub fn unavailable_reason(emulator_id: &str) -> String {
 }
 
 /// Returns the loaded `forge-c` core for `emulator_id`, if installed and probed.
+#[cfg(not(target_family = "wasm"))]
 #[must_use]
 pub fn loaded(emulator_id: &str) -> Option<&'static Found> {
     registry().read().unwrap_or_else(PoisonError::into_inner).get(emulator_id).copied()
@@ -452,10 +478,18 @@ pub fn loaded(emulator_id: &str) -> Option<&'static Found> {
 /// Count of currently loaded `forge-c` cores (O(1), zero allocation).
 #[must_use]
 pub fn loaded_count() -> usize {
-    registry().read().unwrap_or_else(PoisonError::into_inner).len()
+    #[cfg(not(target_family = "wasm"))]
+    {
+        registry().read().unwrap_or_else(PoisonError::into_inner).len()
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        wasm_cores().read().unwrap_or_else(PoisonError::into_inner).len()
+    }
 }
 
 /// Lists all currently loaded `forge-c` cores.
+#[cfg(not(target_family = "wasm"))]
 #[must_use]
 pub fn all_loaded() -> Vec<&'static Found> {
     let guard = registry().read().unwrap_or_else(PoisonError::into_inner);
@@ -465,6 +499,7 @@ pub fn all_loaded() -> Vec<&'static Found> {
 }
 
 /// Registers (or hot-swaps) a probed `forge-c` core into the global registry.
+#[cfg(not(target_family = "wasm"))]
 pub fn register(found: Found) -> &'static Found {
     let name = found.name.clone();
     let leaked: &'static Found = Box::leak(Box::new(found));
@@ -480,6 +515,7 @@ pub fn cores_dir(data_dir: &Path) -> PathBuf {
 
 /// Loads all already-installed `forge-c` cores from `<data_dir>/cores/` (and optional extra
 /// directories such as a local dev build dir or Android's `nativeLibraryDir`).
+#[cfg(not(target_family = "wasm"))]
 pub fn load_installed(data_dir: &Path) -> usize {
     let mut count = 0;
     let dir = cores_dir(data_dir);
@@ -744,6 +780,7 @@ pub fn resolve_channel<'a>(
 }
 
 /// Background worker implementing Chromium-style automatic core downloads and updates.
+#[cfg(not(target_family = "wasm"))]
 pub struct CoreUpdater {
     #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
     data_dir: PathBuf,
@@ -754,6 +791,7 @@ pub struct CoreUpdater {
     manifest_url: String,
 }
 
+#[cfg(not(target_family = "wasm"))]
 impl CoreUpdater {
     /// Creates an updater for `data_dir` and seeds initial state from installed `installed.json` files.
     #[must_use]
@@ -856,7 +894,7 @@ fn wake(version: &std::sync::atomic::AtomicU64, waker: &Arc<Mutex<Option<Waker>>
     }
 }
 
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
 fn run_sync(
     data_dir: &Path,
     manifest_url: &str,
@@ -1017,7 +1055,7 @@ fn run_sync(
     wake(version, waker);
 }
 
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
 fn fetch_manifest(url: &str) -> Result<Manifest, String> {
     let agent = ureq::Agent::config_builder()
         .timeout_global(Some(std::time::Duration::from_secs(15)))
@@ -1032,7 +1070,7 @@ fn fetch_manifest(url: &str) -> Result<Manifest, String> {
     serde_json::from_str(&body).map_err(|e| format!("invalid manifest JSON: {e}"))
 }
 
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
 fn download_and_install(
     data_dir: &Path,
     emulator_id: &str,

@@ -46,6 +46,7 @@ pub fn set_id(parent: &str) -> String {
 /// Until the core is there, the file's name stands in, without a label
 /// ([`crate::library::Library::waits_for_arcade`] asks again then).
 fn identify_arcade(entry: &crate::cores::CatalogEntry, path: &Path) -> Result<Identity, String> {
+    #[cfg(not(target_family = "wasm"))]
     if let Some(core) = crate::cores::loaded(entry.emulator_id) {
         let found = core.identify(path).map_err(|why| {
             log::info!(target: "library", "{}: {why}", path.display());
@@ -60,11 +61,14 @@ fn identify_arcade(entry: &crate::cores::CatalogEntry, path: &Path) -> Result<Id
             ..Identity::default()
         });
     }
+    #[cfg(target_family = "wasm")]
+    let _ = entry;
     let name = path.file_stem().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
     Ok(Identity { id: set_id(&name), serial: Some(name), ..Identity::default() })
 }
 
 /// Why a set is not known, with the core's build: a newer one may know it, and is asked again.
+#[cfg(not(target_family = "wasm"))]
 pub fn arcade_refusal(core: &forge_c::host::Found) -> String {
     let build = core.commit.as_deref().unwrap_or(&core.version);
     format!("{} {build} does not know this set", core.name)
@@ -126,6 +130,13 @@ fn identify_catalog(entry: &crate::cores::CatalogEntry, path: &Path) -> Result<I
     if entry.folder == ARCADE_FOLDER {
         return identify_arcade(entry, path);
     }
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = path;
+        return Err("ROM identification runs on emuserver in the browser".into());
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
     // 1. Ask the dynamically loaded `forge-c` core first for canonical game id + metadata.
     let core_id =
         crate::cores::loaded(entry.emulator_id).and_then(|found| found.identify(path).ok());
@@ -186,6 +197,7 @@ fn identify_catalog(entry: &crate::cores::CatalogEntry, path: &Path) -> Result<I
     }
 
     Ok(identity)
+    }
 }
 
 fn is_disc(path: &Path) -> bool {

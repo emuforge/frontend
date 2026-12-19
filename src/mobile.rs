@@ -4,9 +4,11 @@
 //! avoid notches, camera punch-holes, status bars, and bottom gesture pills, and responsive
 //! portrait/landscape form-factor decisions while keeping desktop layouts untouched.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+use forge_app::clock::Instant;
 use forge_app::shell::DisplayMetrics;
+#[cfg(not(target_family = "wasm"))]
 use forge_app::touch_controls::{ScreenPlacement, ViewportLayout};
 
 use crate::draw::{Canvas, Rect, Rgba};
@@ -415,6 +417,7 @@ pub fn hit_screen_corner(
 }
 
 /// Computes an aspect-locked [`ScreenPlacement`] while dragging `corner` with opposite `anchor`.
+#[cfg(not(target_family = "wasm"))]
 #[must_use]
 pub fn resize_screen_from_corner(
     vp: &ViewportLayout,

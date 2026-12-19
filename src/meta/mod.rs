@@ -8,22 +8,35 @@
 //! player triggers a per-title scrape, per-system scrape, interactive re-search, or credential
 //! test.
 
+#[cfg(not(target_family = "wasm"))]
 pub mod arcade;
+#[cfg(not(target_family = "wasm"))]
 pub mod creds;
+#[cfg(not(target_family = "wasm"))]
 pub mod hasheous;
+#[cfg(not(target_family = "wasm"))]
 pub mod hub;
+#[cfg(not(target_family = "wasm"))]
 pub mod igdb;
+#[cfg(not(target_family = "wasm"))]
 pub mod net;
 pub mod pictures;
 pub mod record;
+#[cfg(not(target_family = "wasm"))]
 pub mod regvault;
+#[cfg(not(target_family = "wasm"))]
 pub mod steamgriddb;
+#[cfg(not(target_family = "wasm"))]
 pub mod store;
+#[cfg(not(target_family = "wasm"))]
 mod worker;
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+#[cfg(not(target_family = "wasm"))]
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(not(target_family = "wasm"))]
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -70,7 +83,10 @@ impl ProviderChoice {
         match self {
             Self::RegVault => "regvault",
             Self::Igdb => "igdb",
+            #[cfg(not(target_family = "wasm"))]
             Self::ArcadeDb => arcade::NAME,
+            #[cfg(target_family = "wasm")]
+            Self::ArcadeDb => "arcadedb",
         }
     }
 
@@ -110,7 +126,10 @@ impl ProviderChoice {
         match s.trim().to_ascii_lowercase().as_str() {
             "regvault" => Some(Self::RegVault),
             "igdb" => Some(Self::Igdb),
+            #[cfg(not(target_family = "wasm"))]
             arcade::NAME => Some(Self::ArcadeDb),
+            #[cfg(target_family = "wasm")]
+            "arcadedb" => Some(Self::ArcadeDb),
             _ => None,
         }
     }
@@ -254,6 +273,7 @@ impl Game {
 }
 
 /// What a provider is asked with: the network and the store.
+#[cfg(not(target_family = "wasm"))]
 pub struct Ask<'a> {
     /// The network.
     pub net: &'a mut net::Net,
@@ -262,9 +282,11 @@ pub struct Ask<'a> {
 }
 
 /// A record that a provider found, and the version of the game that it is of.
+#[cfg(not(target_family = "wasm"))]
 pub type Found = (Record, usize);
 
 /// **A provider**: it turns what is known of a game into a record in [the one format](record).
+#[cfg(not(target_family = "wasm"))]
 pub trait Provider: Send {
     /// Its name, in the table of matches.
     fn name(&self) -> &'static str;
@@ -356,9 +378,14 @@ const BLURS: usize = 24;
 
 /// **The metadata of the library**, for the home screen and settings screen.
 pub struct Meta {
+    #[cfg(not(target_family = "wasm"))]
     to_worker: Sender<worker::Job>,
+    #[cfg(not(target_family = "wasm"))]
     back: Receiver<Back>,
+    #[cfg(not(target_family = "wasm"))]
     to_pictures: Sender<(String, PathBuf)>,
+    #[cfg(target_family = "wasm")]
+    pending_images: Vec<String>,
     facts: HashMap<usize, HashMap<String, Arc<Facts>>>,
     /// The small copy of each game's artwork files, by its system and id.
     picture_files: HashMap<usize, HashMap<String, PictureFiles>>,
@@ -386,10 +413,76 @@ pub struct Meta {
 }
 
 impl Meta {
+    /// Creates an in-memory metadata store populated externally (e.g. from `emuserver` on wasm).
+    #[cfg(target_family = "wasm")]
+    #[must_use]
+    pub fn in_memory() -> Self {
+        Self {
+            pending_images: Vec::new(),
+            facts: HashMap::new(),
+            picture_files: HashMap::new(),
+            groups: HashMap::new(),
+            asked: HashMap::new(),
+            images: HashMap::new(),
+            blurs: HashMap::new(),
+            frame: 0,
+            online: Arc::new(AtomicBool::new(false)),
+            paused: Arc::new(AtomicBool::new(false)),
+            cancel: Arc::new(AtomicBool::new(false)),
+            waker: Arc::new(Mutex::new(Waker::none())),
+            folder: PathBuf::new(),
+            regvault_today: 0,
+            regvault_limit: 1000,
+            progress: None,
+            last_search: None,
+            last_igdb_test: None,
+            last_sgdb_test: None,
+            last_art_browse: None,
+            art_thumbs: Vec::new(),
+            last_notice: None,
+        }
+    }
+
+    /// Inserts or updates a game's metadata facts and artwork keys (wasm host bridge).
+    #[cfg(target_family = "wasm")]
+    pub fn set_entry_meta(
+        &mut self,
+        system: usize,
+        id: String,
+        facts: Facts,
+        box_art: Option<String>,
+        grid: Option<String>,
+        hero: Option<String>,
+        logo: Option<String>,
+    ) {
+        if let Some(group) = &facts.group {
+            self.groups.entry(system).or_default().insert(id.clone(), group.clone());
+        }
+        self.facts.entry(system).or_default().insert(id.clone(), Arc::new(facts));
+        self.picture_files.entry(system).or_default().insert(
+            id.clone(),
+            PictureFiles { box_art, grid, hero, logo },
+        );
+        self.asked.entry(system).or_default().insert(id);
+    }
+
+    /// Stores a decoded image under `key` (or `None` to mark it unavailable).
+    #[cfg(target_family = "wasm")]
+    pub fn set_image(&mut self, key: String, image: Option<Image>) {
+        self.images.insert(key, (image.map(Arc::new), self.frame));
+    }
+
+    /// Drains artwork keys requested by visible frames since the last call.
+    #[cfg(target_family = "wasm")]
+    pub fn take_wanted_images(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.pending_images)
+    }
+
     /// **Opens the metadata** of the library in `file`, with the data folder `data`.
     ///
     /// # Errors
     /// The library's file cannot be opened.
+    #[cfg(not(target_family = "wasm"))]
     pub fn open(data: &Path, file: &Path, online: bool) -> Result<Self, String> {
         let store = store::Store::open(file)?;
         let regvault_today = store.requests(net::REGVAULT.name, net::today());
@@ -470,16 +563,21 @@ impl Meta {
 
     /// Loads only locally cached metadata and local pictures for these games (zero network calls).
     pub fn want(&mut self, games: Vec<Game>) {
-        let new: Vec<Game> = games
-            .into_iter()
-            .filter(|g| {
-                let (sys, id) = g.key();
-                self.asked.entry(sys).or_default().insert(id)
-            })
-            .collect();
-        if !new.is_empty() {
-            let _ = self.to_worker.send(worker::Job::LoadCached(new));
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let new: Vec<Game> = games
+                .into_iter()
+                .filter(|g| {
+                    let (sys, id) = g.key();
+                    self.asked.entry(sys).or_default().insert(id)
+                })
+                .collect();
+            if !new.is_empty() {
+                let _ = self.to_worker.send(worker::Job::LoadCached(new));
+            }
         }
+        #[cfg(target_family = "wasm")]
+        let _ = games;
     }
 
     /// Explicitly scrapes one or more games online using `provider`.
@@ -491,42 +589,58 @@ impl Meta {
         label: impl Into<String>,
     ) {
         self.cancel.store(false, Ordering::Release);
+        #[cfg(not(target_family = "wasm"))]
         let _ = self.to_worker.send(worker::Job::Scrape {
             games,
             provider,
             missing_only,
             label: label.into(),
         });
+        #[cfg(target_family = "wasm")]
+        let _ = (games, provider, missing_only, label.into());
     }
 
     /// Cancels an in-progress batch scrape.
     pub fn cancel_scrape(&mut self) {
         self.cancel.store(true, Ordering::Release);
         self.progress = None;
+        #[cfg(not(target_family = "wasm"))]
         let _ = self.to_worker.send(worker::Job::CancelScrape);
     }
 
     /// Runs an interactive metadata search for a game.
     pub fn search(&mut self, game: Game, query: String, provider: ProviderChoice) {
         self.last_search = None;
+        #[cfg(not(target_family = "wasm"))]
         let _ = self.to_worker.send(worker::Job::Search { game, query, provider });
+        #[cfg(target_family = "wasm")]
+        let _ = (game, query, provider);
     }
 
     /// Applies a chosen candidate match from interactive search.
     pub fn apply_candidate(&mut self, game: Game, candidate: Candidate) {
+        #[cfg(not(target_family = "wasm"))]
         let _ = self
             .to_worker
             .send(worker::Job::ApplyCandidate { game, candidate: Box::new(candidate) });
+        #[cfg(target_family = "wasm")]
+        let _ = (game, candidate);
     }
 
     /// Saves manual metadata edits for a game into `meta_player`.
     pub fn save_player_edit(&mut self, game: Game, edit: PlayerEdit) {
+        #[cfg(not(target_family = "wasm"))]
         let _ = self.to_worker.send(worker::Job::SavePlayerEdit { game, edit });
+        #[cfg(target_family = "wasm")]
+        let _ = (game, edit);
     }
 
     /// Resets manual metadata edits for a game.
     pub fn reset_player_edit(&mut self, game: Game) {
+        #[cfg(not(target_family = "wasm"))]
         let _ = self.to_worker.send(worker::Job::ResetPlayerEdit { game });
+        #[cfg(target_family = "wasm")]
+        let _ = game;
     }
 
     /// Queries available artwork candidates (local cached providers + SteamGridDB) for one slot.
@@ -539,27 +653,40 @@ impl Meta {
     ) {
         self.last_art_browse = None;
         self.art_thumbs.clear();
+        #[cfg(not(target_family = "wasm"))]
         let _ = self.to_worker.send(worker::Job::BrowseArtwork { game, slot, sgdb_id, query });
+        #[cfg(target_family = "wasm")]
+        let _ = (game, slot, sgdb_id, query);
     }
 
     /// Pins, imports, hides, or resets a single artwork slot in `meta_player` and refreshes live.
     pub fn set_player_artwork(&mut self, game: Game, slot: ArtSlot, choice: ArtChoice) {
+        #[cfg(not(target_family = "wasm"))]
         let _ = self.to_worker.send(worker::Job::SetPlayerArtwork { game, slot, choice });
+        #[cfg(target_family = "wasm")]
+        let _ = (game, slot, choice);
     }
 
     /// Runs a live IGDB credential verification test.
     pub fn test_igdb(&mut self, client_id: String, client_secret: String) {
         self.last_igdb_test = None;
+        #[cfg(not(target_family = "wasm"))]
         let _ = self.to_worker.send(worker::Job::TestIgdb { client_id, client_secret });
+        #[cfg(target_family = "wasm")]
+        let _ = (client_id, client_secret);
     }
 
     /// Runs a live SteamGridDB API v2 personal key verification test and persists on success.
     pub fn test_steamgriddb(&mut self, api_key: String) {
         self.last_sgdb_test = None;
+        #[cfg(not(target_family = "wasm"))]
         let _ = self.to_worker.send(worker::Job::TestSteamGridDb { api_key });
+        #[cfg(target_family = "wasm")]
+        let _ = api_key;
     }
 
     /// Updates which SteamGridDB artwork classes (Heroes, Logos, Grids) are fetched on scrape.
+    #[cfg(not(target_family = "wasm"))]
     pub fn set_sgdb_options(&self, options: steamgriddb::Options) {
         let _ = self.to_worker.send(worker::Job::SetSgdbOptions(options));
     }
@@ -567,7 +694,10 @@ impl Meta {
     /// Which provider arcade games are asked of from now on, whatever the other systems' is, and
     /// which pictures stand for one: the games of `system` are shown again.
     pub fn set_arcade(&mut self, system: Option<usize>, provider: ProviderChoice, art: ArcadeArt) {
+        #[cfg(not(target_family = "wasm"))]
         let _ = self.to_worker.send(worker::Job::SetArcade(provider, art));
+        #[cfg(target_family = "wasm")]
+        let _ = (provider, art);
         if let Some(system) = system {
             self.asked.remove(&system);
         }
@@ -575,6 +705,7 @@ impl Meta {
 
     /// Reloads `credentials.toml` in the worker thread.
     pub fn reload_credentials(&self) {
+        #[cfg(not(target_family = "wasm"))]
         let _ = self.to_worker.send(worker::Job::ReloadCredentials);
     }
 
@@ -646,6 +777,13 @@ impl Meta {
     }
 
     /// Takes what was found, and says whether anything changed, and whether a group did.
+    #[cfg(target_family = "wasm")]
+    pub fn take_found(&mut self) -> (bool, bool) {
+        (false, false)
+    }
+
+    /// Takes what was found, and says whether anything changed, and whether a group did.
+    #[cfg(not(target_family = "wasm"))]
     pub fn take_found(&mut self) -> (bool, bool) {
         let (mut changed, mut grouped) = (false, false);
         for back in self.back.try_iter() {
@@ -721,7 +859,10 @@ impl Meta {
         }
         let owned = file.to_owned();
         self.images.insert(owned.clone(), (None, self.frame));
+        #[cfg(not(target_family = "wasm"))]
         let _ = self.to_pictures.send((owned, self.folder.join(file)));
+        #[cfg(target_family = "wasm")]
+        self.pending_images.push(owned);
         None
     }
 
@@ -808,6 +949,7 @@ impl Meta {
 }
 
 /// The thread that reads small copies of pictures from the data folder.
+#[cfg(not(target_family = "wasm"))]
 fn start_pictures(send: Sender<Back>, waker: Arc<Mutex<Waker>>) -> Sender<(String, PathBuf)> {
     let (to, files): (Sender<(String, PathBuf)>, _) = channel();
     let spawned = std::thread::Builder::new().name("pictures".into()).spawn(move || {

@@ -37,7 +37,7 @@ pub enum Player {
     /// `nativeLibraryDir` (Android) and updated automatically from the hub manifest.
     Dynamic(&'static crate::cores::CatalogEntry),
     /// A libretro core from the player's folder of cores, loaded when a game is played.
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
     Libretro(&'static crate::libretro::Loadable),
 }
 
@@ -46,7 +46,7 @@ impl Player {
     pub fn name(&self) -> String {
         match self {
             Self::Dynamic(entry) => entry.emulator_id.to_owned(),
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            #[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
             Self::Libretro(loadable) => format!("{}_libretro", loadable.found.name()),
         }
     }
@@ -55,7 +55,7 @@ impl Player {
     pub fn emulator_id(&self) -> Option<&'static str> {
         match self {
             Self::Dynamic(entry) => Some(entry.emulator_id),
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            #[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
             Self::Libretro(_) => None,
         }
     }
@@ -63,8 +63,11 @@ impl Player {
     /// Whether this core is currently loaded and ready to play on this machine.
     pub fn is_installed(&self) -> bool {
         match self {
+            #[cfg(not(target_family = "wasm"))]
             Self::Dynamic(entry) => crate::cores::loaded(entry.emulator_id).is_some(),
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            #[cfg(target_family = "wasm")]
+            Self::Dynamic(entry) => crate::cores::wasm_available(entry.emulator_id),
+            #[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
             Self::Libretro(_) => true,
         }
     }
@@ -73,7 +76,7 @@ impl Player {
     pub fn kinds(&self) -> Vec<&'static str> {
         match self {
             Self::Dynamic(entry) => entry.extensions.to_vec(),
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            #[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
             Self::Libretro(loadable) => loadable.kinds.clone(),
         }
     }
@@ -84,12 +87,18 @@ impl Player {
     /// A dynamic core is not installed yet or cannot be loaded, in words for the player.
     pub fn core(&self) -> Result<Core, String> {
         match self {
+            #[cfg(not(target_family = "wasm"))]
             Self::Dynamic(entry) => {
                 let found = crate::cores::loaded(entry.emulator_id)
                     .ok_or_else(|| crate::cores::unavailable_reason(entry.emulator_id))?;
                 found.core()
             }
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            #[cfg(target_family = "wasm")]
+            Self::Dynamic(entry) => Err(format!(
+                "{} runs in the browser worker on WebAssembly",
+                entry.emulator_id
+            )),
+            #[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
             Self::Libretro(loadable) => loadable.found.core(),
         }
     }
@@ -100,7 +109,7 @@ impl Player {
             Self::Dynamic(entry) => {
                 (!self.is_installed()).then(|| crate::cores::unavailable_reason(entry.emulator_id))
             }
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            #[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
             Self::Libretro(loadable) => loadable.note(),
         }
     }
@@ -113,7 +122,7 @@ impl Player {
     pub fn data_dir(&self) -> Option<std::path::PathBuf> {
         match self {
             Self::Dynamic(_) => None,
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            #[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
             Self::Libretro(_) => crate::libretro::data_of(&self.name()),
         }
     }
@@ -123,7 +132,7 @@ impl Player {
 /// the system's cores that plays its kind of file, ours first.
 pub fn player_for(system: usize, game: &Path) -> Player {
     let system = &crate::SYSTEMS[system];
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
     if let Some(name) = crate::libretro::choice_of(system.folder, game)
         && let Some(player) = system.cores.iter().find(|core| core.name() == name)
     {
@@ -137,7 +146,7 @@ pub fn player_for(system: usize, game: &Path) -> Player {
 /// **Chooses a core** for a game, or for all of its system's games (and then none for the game
 /// itself). It is kept. On mobile there is only one core for each system.
 pub fn choose(system: usize, game: &Path, core: Option<&str>, for_system: bool) {
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
     crate::libretro::change(|choices| {
         if for_system {
             choices.choose_system(crate::SYSTEMS[system].folder, core);
@@ -146,7 +155,7 @@ pub fn choose(system: usize, game: &Path, core: Option<&str>, for_system: bool) 
             choices.choose_game(game, core);
         }
     });
-    #[cfg(any(target_os = "android", target_os = "ios"))]
+    #[cfg(any(target_os = "android", target_os = "ios", target_family = "wasm"))]
     let _ = (system, game, core, for_system);
 }
 
@@ -169,6 +178,7 @@ impl System {
 
     /// PNG icon bytes from the dynamically loaded `forge-c` core, or the static fallback.
     pub fn icon_png(&self) -> Option<Vec<u8>> {
+        #[cfg(not(target_family = "wasm"))]
         if let Some(id) = self.emulator_id()
             && let Some(found) = crate::cores::loaded(id)
             && let Some(bytes) = found.icon_png.as_deref()

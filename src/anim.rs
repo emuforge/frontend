@@ -10,7 +10,9 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use forge_app::clock::Instant;
 
 use crate::draw::{Image, Rect};
 

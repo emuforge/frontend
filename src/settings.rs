@@ -522,6 +522,7 @@ impl Settings {
     }
 
     /// Active SteamGridDB artwork fetch preferences.
+    #[cfg(not(target_family = "wasm"))]
     #[must_use]
     pub const fn sgdb_options(&self) -> crate::meta::steamgriddb::Options {
         crate::meta::steamgriddb::Options {

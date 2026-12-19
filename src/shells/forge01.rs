@@ -2351,7 +2351,7 @@ fn draw_hero_stage(
             .facts
             .as_ref()
             .and_then(|f| f.hero.as_ref())
-            .is_some_and(|p| crate::meta::steamgriddb::is_cdn_url(&p.url));
+            .is_some_and(|p| p.url.contains("steamgriddb.com"));
         let credit =
             format!("{}{}", d.credit(), if sgdb_hero { " + SteamGridDB API v2" } else { "" });
         let cf = home.text.fit(&credit, 9.5 * u, Face::Mono, tr.w - 22.0 * u);
@@ -3228,7 +3228,7 @@ fn draw_palette(
             room,
         );
         home.text.draw(canvas, (ix, mid(ir, 12.5 * u)), &ph, 12.5 * u, Face::Mono, p.muted);
-        if crate::draw::caret_visible(std::time::Instant::now()) && !osk {
+        if crate::draw::caret_visible(forge_app::clock::Instant::now()) && !osk {
             canvas.fill(
                 Rect::new(ix - 3.0 * u, ir.y + 9.0 * u, (2.0 * u).max(1.5), ir.h - 18.0 * u),
                 p.accent,
@@ -3237,7 +3237,7 @@ fn draw_palette(
     } else {
         let qf = home.text.fit_tail(&home.search.query, 13.0 * u, Face::Mono, room).to_owned();
         let qw = home.text.draw(canvas, (ix, mid(ir, 13.0 * u)), &qf, 13.0 * u, Face::Mono, p.ink);
-        if crate::draw::caret_visible(std::time::Instant::now()) || osk {
+        if crate::draw::caret_visible(forge_app::clock::Instant::now()) || osk {
             canvas.fill(
                 Rect::new(ix + qw + 2.0 * u, ir.y + 9.0 * u, (2.0 * u).max(1.5), ir.h - 18.0 * u),
                 p.accent,

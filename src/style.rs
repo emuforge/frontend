@@ -1336,7 +1336,33 @@ fn rasterize_wordmark(svg: &str) -> Option<Arc<Image>> {
     let th = 96u32;
     let tw =
         ((th as f32) * (size.width() / size.height().max(1.0))).round().clamp(96.0, 512.0) as u32;
-    crate::controllers_view::rasterize_svg(svg.as_bytes(), tw, th).map(Arc::new)
+    #[cfg(not(target_family = "wasm"))]
+    {
+        crate::controllers_view::rasterize_svg(svg.as_bytes(), tw, th).map(Arc::new)
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        let mut pixmap = resvg::tiny_skia::Pixmap::new(tw, th)?;
+        let sx = tw as f32 / size.width().max(1.0);
+        let sy = th as f32 / size.height().max(1.0);
+        let scale = sx.min(sy);
+        let dx = (tw as f32 - size.width() * scale) * 0.5;
+        let dy = (th as f32 - size.height() * scale) * 0.5;
+        let ts = resvg::tiny_skia::Transform::from_scale(scale, scale).post_translate(dx, dy);
+        resvg::render(&tree, ts, &mut pixmap.as_mut());
+        let mut rgba = pixmap.take();
+        // Unpremultiply alpha for straight-alpha Image::new.
+        for px in rgba.chunks_exact_mut(4) {
+            let a = px[3];
+            if a > 0 && a < 255 {
+                let inv = 255.0 / f32::from(a);
+                px[0] = (f32::from(px[0]) * inv).min(255.0) as u8;
+                px[1] = (f32::from(px[1]) * inv).min(255.0) as u8;
+                px[2] = (f32::from(px[2]) * inv).min(255.0) as u8;
+            }
+        }
+        Some(Arc::new(Image::new(rgba, (tw, th))))
+    }
 }
 
 /// Returns the lazily rasterized emulator text wordmark (`<id>-text.svg`) for an

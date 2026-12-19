@@ -5,7 +5,9 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use forge_app::clock::Instant;
 
 use ab_glyph::{Font, FontRef, GlyphId, PxScale, ScaleFont};
 use forge_app::ui_gpu::{UiCmd, UiFrame, UiGrad, UiTextureFormat, UiTextureUpload};
@@ -1636,7 +1638,47 @@ impl Image {
 
     /// A PNG's picture.
     pub fn png(bytes: &[u8]) -> Option<Self> {
-        forge_app::desktop::decode_png(bytes).map(|(rgba, size)| Self::new(rgba, size))
+        #[cfg(not(target_family = "wasm"))]
+        {
+            forge_app::desktop::decode_png(bytes).map(|(rgba, size)| Self::new(rgba, size))
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+            decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+            let mut reader = decoder.read_info().ok()?;
+            let buf_len = reader.output_buffer_size()?;
+            let mut buf = vec![0u8; buf_len];
+            let info = reader.next_frame(&mut buf).ok()?;
+            let raw = &buf[..info.buffer_size()];
+            let pixels = (info.width as usize).checked_mul(info.height as usize)?;
+            let rgba = match info.color_type {
+                png::ColorType::Rgba => raw.to_vec(),
+                png::ColorType::Rgb => {
+                    let mut out = Vec::with_capacity(pixels * 4);
+                    for px in raw.chunks_exact(3) {
+                        out.extend_from_slice(&[px[0], px[1], px[2], 255]);
+                    }
+                    out
+                }
+                png::ColorType::GrayscaleAlpha => {
+                    let mut out = Vec::with_capacity(pixels * 4);
+                    for px in raw.chunks_exact(2) {
+                        out.extend_from_slice(&[px[0], px[0], px[0], px[1]]);
+                    }
+                    out
+                }
+                png::ColorType::Grayscale => {
+                    let mut out = Vec::with_capacity(pixels * 4);
+                    for &g in raw {
+                        out.extend_from_slice(&[g, g, g, 255]);
+                    }
+                    out
+                }
+                png::ColorType::Indexed => return None,
+            };
+            Some(Self::new(rgba, (info.width, info.height)))
+        }
     }
 
     /// Its width for its height.

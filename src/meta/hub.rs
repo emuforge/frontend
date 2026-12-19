@@ -145,7 +145,10 @@ impl Provider for Hub {
                 (0, Some(game.first().identity.id.clone()), How::SharedId)
             }
             None => {
+                #[cfg(not(target_family = "wasm"))]
                 let slug = crate::report::slugify_title(&game.first().name);
+                #[cfg(target_family = "wasm")]
+                let slug = String::new();
                 (0, (!slug.is_empty()).then_some(slug), How::Name)
             }
         };
