@@ -360,6 +360,39 @@ impl ServerClient {
         self.put_text_kv("/api/hotkeys", text)
     }
 
+    /// Fetches persisted per-emulator core setting overrides for the active profile.
+    pub fn get_core_settings(&self, emulator_id: &str) -> Result<serde_json::Value, String> {
+        #[derive(Deserialize)]
+        struct Body {
+            #[serde(default)]
+            values: serde_json::Value,
+        }
+        Ok(self.get_json::<Body>(&format!("/api/core-settings/{emulator_id}"))?.values)
+    }
+
+    /// Saves per-emulator core setting overrides for the active profile.
+    pub fn put_core_settings(
+        &self,
+        emulator_id: &str,
+        values: &serde_json::Value,
+    ) -> Result<(), String> {
+        let path = format!("/api/core-settings/{emulator_id}");
+        let body = serde_json::json!({ "values": values });
+        let payload = serde_json::to_vec(&body).map_err(|e| format!("encode {path}: {e}"))?;
+        let resp = self
+            .agent
+            .put(&self.url(&path))
+            .header("Authorization", &self.auth_header())
+            .header("Content-Type", "application/json")
+            .send(payload.as_slice())
+            .map_err(|e| format!("PUT {path}: {e}"))?;
+        let status = resp.status().as_u16();
+        if status >= 400 {
+            return Err(format!("PUT {path} returned HTTP {status}"));
+        }
+        Ok(())
+    }
+
     /// Downloads artwork bytes for `key`.
     pub fn fetch_art(&self, key: &str) -> Result<Vec<u8>, String> {
         let mut resp = self
