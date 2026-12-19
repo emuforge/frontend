@@ -60,7 +60,7 @@ fn dir_stats(dir: &Path) -> (usize, u64) {
         if let Ok(meta) = entry.metadata() {
             if meta.is_file() {
                 entries += 1;
-                bytes += meta.len();
+                bytes += on_disk(&meta);
             } else if meta.is_dir() {
                 let (e, b) = dir_stats(&p);
                 entries += e;
@@ -156,6 +156,55 @@ pub fn ensure_cached_rom(
     Ok(dest)
 }
 
+/// The most that games of servers take on the disk, in bytes.
+pub const MOST_CACHED: u64 = 64 << 30;
+
+/// Makes room in the cache: the games that were not played for longest go first, until what is left
+/// is no more than [`MOST_CACHED`]. The one in `keep` stays.
+pub fn make_room(data_dir: &Path, keep: &Path) {
+    trim(&cache_root(data_dir, None), keep, MOST_CACHED);
+}
+
+fn trim(root: &Path, keep: &Path, most: u64) {
+    let folders = |of: &Path| {
+        std::fs::read_dir(of).into_iter().flatten().flatten().map(|entry| entry.path())
+    };
+    let mut games: Vec<(std::time::SystemTime, u64, PathBuf)> = folders(root)
+        .flat_map(|server| folders(&server.join("roms")).collect::<Vec<_>>())
+        .filter(|game| game.is_dir())
+        .map(|game| {
+            let files: Vec<std::fs::Metadata> =
+                folders(&game).filter_map(|file| file.metadata().ok()).collect();
+            let used = files.iter().map(on_disk).sum();
+            let last = files.iter().flat_map(|m| [m.accessed(), m.modified()]).flatten();
+            (last.max().unwrap_or(std::time::UNIX_EPOCH), used, game)
+        })
+        .collect();
+    games.sort();
+    let mut all: u64 = games.iter().map(|(_, used, _)| used).sum();
+    for (_, used, game) in games {
+        if all <= most {
+            return;
+        }
+        if game != keep && std::fs::remove_dir_all(&game).is_ok() {
+            log::info!(target: "server", "{} made room", game.display());
+            all -= used;
+        }
+    }
+}
+
+/// What a file takes: one that did not come whole is as long as the whole one, with holes in it.
+fn on_disk(file: &std::fs::Metadata) -> u64 {
+    #[cfg(unix)]
+    {
+        file.len().min(std::os::unix::fs::MetadataExt::blocks(file) * 512)
+    }
+    #[cfg(not(unix))]
+    {
+        file.len()
+    }
+}
+
 /// Clears cached cores, ROMs, and artwork for one server (or all servers when `None`).
 pub fn clear_disk_cache(data_dir: &Path, server_id: Option<&str>) -> Result<(), String> {
     let root = cache_root(data_dir, server_id);
@@ -240,6 +289,24 @@ mod tests {
         clear_disk_cache(&tmp, Some("home-nas")).unwrap();
         assert_eq!(disk_cache_stats(&tmp, Some("home-nas")), DiskCacheStats::default());
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn the_games_that_were_not_played_for_longest_make_room() {
+        let data = tempfile::tempdir().expect("a folder");
+        let root = cache_root(data.path(), None);
+        let game = |server: &str, name: &str| root.join(server).join("roms").join(name);
+        for (server, name) in [("a", "old"), ("b", "middle"), ("a", "new")] {
+            let folder = game(server, name);
+            std::fs::create_dir_all(&folder).expect("a folder");
+            std::fs::write(folder.join("disc.chd"), vec![7; 100_000]).expect("a file");
+            std::thread::sleep(std::time::Duration::from_millis(15));
+        }
+        trim(&root, Path::new(""), 1 << 20);
+        assert!(game("a", "old").exists());
+        trim(&root, &game("b", "middle"), 150_000);
+        let left = [("a", "old"), ("b", "middle"), ("a", "new")].map(|(s, n)| game(s, n).exists());
+        assert_eq!(left, [false, true, false], "the one that is played stays");
     }
 
     #[test]

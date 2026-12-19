@@ -200,6 +200,16 @@ fn identify_catalog(entry: &crate::cores::CatalogEntry, path: &Path) -> Result<I
     }
 }
 
+/// Whether the game in `path` is a disc, whose own id only its core can read.
+#[cfg(not(target_family = "wasm"))]
+pub fn is_disc_of(folder: &str, path: &Path) -> bool {
+    let end = path.extension().unwrap_or_default();
+    folder == "xbox"
+        || ["cue", "chd", "iso", "xiso", "m3u"].iter().any(|kind| end.eq_ignore_ascii_case(kind))
+        // A cartridge is in a ZIP as well, where a disc's system has some.
+        || (["psx", "ps2"].contains(&folder) && end.eq_ignore_ascii_case("zip"))
+}
+
 fn is_disc(path: &Path) -> bool {
     let end = path.extension().unwrap_or_default();
     ["cue", "chd", "iso", "xiso", "xbe", "m3u"].iter().any(|kind| end.eq_ignore_ascii_case(kind))

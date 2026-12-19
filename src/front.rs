@@ -1468,7 +1468,7 @@ impl View for Front {
             self.view.clear_art();
             self.view.clear_core_summaries();
             self.changed = true;
-            if self.home.library.waits_for_arcade() {
+            if self.home.library.waits_for_core() {
                 self.rescan_own();
             }
         }
@@ -1560,6 +1560,8 @@ impl View for Front {
     }
 
     fn ended(&mut self, ended: Ended) {
+        #[cfg(not(target_family = "wasm"))]
+        self.server_game_ended();
         self.home.ended(ended);
         self.home.pending_reports = crate::report::load_pending(&self.data).len();
         self.changed = true;

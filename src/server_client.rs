@@ -516,6 +516,53 @@ impl ServerClient {
             .map_err(|e| format!("read range {game_id}: {e}"))
     }
 
+    /// How large a file is that is beside a game on the server, or the game's own; `None` when
+    /// there is none.
+    pub fn file_size(&self, game_id: &str, name: &str) -> Result<Option<u64>, String> {
+        let answer = self
+            .agent
+            .head(&self.url(&format!("/api/games/{game_id}/files/{}", urlencode(name))))
+            .header("Authorization", &self.auth_header())
+            .call()
+            .map_err(|e| e.to_string())?;
+        match answer.status().as_u16() {
+            200 => answer
+                .headers()
+                .get("content-length")
+                .and_then(|l| l.to_str().ok()?.parse().ok())
+                .map(Some)
+                .ok_or_else(|| "the server does not say how large it is".into()),
+            404 => Ok(None),
+            status => Err(format!("{name}: HTTP {status}")),
+        }
+    }
+
+    /// A part of such a file.
+    pub fn file_part(
+        &self,
+        game_id: &str,
+        name: &str,
+        from: u64,
+        length: u64,
+    ) -> Result<Vec<u8>, String> {
+        let mut answer = self
+            .agent
+            .get(&self.url(&format!("/api/games/{game_id}/files/{}", urlencode(name))))
+            .header("Authorization", &self.auth_header())
+            .header("Range", &format!("bytes={from}-{}", from + length - 1))
+            .call()
+            .map_err(|e| e.to_string())?;
+        match answer.status().as_u16() {
+            206 => answer
+                .body_mut()
+                .with_config()
+                .limit(length + 1)
+                .read_to_vec()
+                .map_err(|e| e.to_string()),
+            status => Err(format!("{name}: HTTP {status}")),
+        }
+    }
+
     /// Lists immutable save versions for `game_id` belonging to the active profile.
     pub fn list_saves(&self, game_id: &str) -> Result<Vec<RemoteSave>, String> {
         self.get_json(&format!("/api/games/{game_id}/saves"))

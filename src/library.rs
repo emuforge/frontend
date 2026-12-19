@@ -32,7 +32,7 @@ use crate::SYSTEMS;
 /// The version of the file's tables.
 const SCHEMA: i64 = 1;
 
-type CachedFileRow = (i64, i64, Option<Identity>, Option<String>);
+type CachedFileRow = (i64, i64, Option<Identity>, Option<String>, bool);
 
 /// A game in the library.
 #[derive(Clone, Debug)]
@@ -153,6 +153,20 @@ struct Found {
     size: u64,
     modified: i64,
     result: Result<Identity, String>,
+    /// Whether its core was there to be asked.
+    by_core: bool,
+}
+
+/// Whether the core that knows a system's games is there.
+#[cfg(not(target_family = "wasm"))]
+fn core_is_there(system: usize) -> bool {
+    crate::cores::loaded(SYSTEMS[system].desktop.id).is_some()
+}
+
+/// Whether a disc was made out without its core, which is there now and knows its own id.
+#[cfg(not(target_family = "wasm"))]
+fn disc_stale(system: usize, path: &Path, by_core: bool) -> bool {
+    !by_core && crate::identify::is_disc_of(SYSTEMS[system].folder, path) && core_is_there(system)
 }
 
 /// The library.
@@ -163,6 +177,9 @@ pub struct Library {
     pub games: Vec<Entry>,
     /// The games that are still to be identified.
     queue: Vec<(usize, PathBuf, u64, i64)>,
+    /// The discs that were made out without their core, which says their own ids.
+    #[cfg(not(target_family = "wasm"))]
+    unsure: std::collections::HashSet<(usize, PathBuf)>,
     results: Option<Receiver<Found>>,
     /// How many games are being identified, and how many of them are done.
     pub working: (usize, usize),
@@ -192,6 +209,8 @@ impl Library {
             db: Connection::open_in_memory().expect("in-memory sqlite"),
             games,
             queue: Vec::new(),
+            #[cfg(not(target_family = "wasm"))]
+            unsure: Default::default(),
             results: None,
             working: (0, 0),
             waker: Arc::new(Mutex::new(Waker::none())),
@@ -250,7 +269,8 @@ impl Library {
                  crc32 TEXT, md5 TEXT, sha1 TEXT, sha256 TEXT,
                  data_crc32 TEXT, data_md5 TEXT, data_sha1 TEXT, data_sha256 TEXT,
                  label TEXT, serial TEXT, region TEXT, version TEXT,
-                 found INTEGER NOT NULL
+                 found INTEGER NOT NULL,
+                 by_core INTEGER NOT NULL DEFAULT 0
              );
              CREATE TABLE IF NOT EXISTS played (
                  path TEXT PRIMARY KEY,
@@ -259,12 +279,17 @@ impl Library {
              );",
         )
         .map_err(|e| e.to_string())?;
+        // A library from before has no such column.
+        let _ =
+            db.execute("ALTER TABLE files ADD COLUMN by_core INTEGER NOT NULL DEFAULT 0", []);
         db.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('schema', ?1)", [SCHEMA])
             .map_err(|e| e.to_string())?;
         let mut library = Self {
             db,
             games: Vec::new(),
             queue: Vec::new(),
+            #[cfg(not(target_family = "wasm"))]
+            unsure: Default::default(),
             results: None,
             working: (0, 0),
             waker: Arc::new(Mutex::new(Waker::none())),
@@ -307,6 +332,7 @@ impl Library {
         let cached_played = self.load_cached_played().map_err(|e| e.to_string())?;
         let mut games = Vec::new();
         let mut seen = std::collections::HashSet::new();
+        self.unsure.clear();
         for (system, folder) in folders {
             let kinds = SYSTEMS[*system].kinds();
             for item in games::find_items(folder, &kinds) {
@@ -327,7 +353,9 @@ impl Library {
                     plays: 0,
                     played: None,
                 };
-                if let Some((c_size, c_mod, identity, failed)) = cached_files.remove(key.as_ref())
+                let mut again = false;
+                if let Some((c_size, c_mod, identity, failed, by_core)) =
+                    cached_files.remove(key.as_ref())
                     && c_size as u64 == size
                     && c_mod == modified
                 {
@@ -336,6 +364,10 @@ impl Library {
                         .and_then(|i| titles::find(SYSTEMS[*system].folder, &i.id));
                     entry.identity = identity;
                     entry.failed = failed;
+                    again = disc_stale(*system, &path, by_core);
+                    if !by_core && !again && crate::identify::is_disc_of(SYSTEMS[*system].folder, &path) {
+                        self.unsure.insert((*system, path.clone()));
+                    }
                 }
                 if let Some(&(plays, last)) = cached_played.get(key.as_ref()) {
                     entry.plays = plays;
@@ -343,7 +375,7 @@ impl Library {
                 }
                 drop(key);
                 entry.path = path;
-                let stale = entry.arcade_stale();
+                let stale = entry.arcade_stale() || again;
                 if stale {
                     entry.failed = None;
                 }
@@ -363,7 +395,7 @@ impl Library {
         let mut stmt = self.db.prepare(
             "SELECT path, size, modified, id, failed, crc32, md5, sha1, sha256,
                     data_crc32, data_md5, data_sha1, data_sha256,
-                    label, serial, region, version
+                    label, serial, region, version, by_core
              FROM files",
         )?;
         let rows = stmt.query_map([], |row| {
@@ -394,7 +426,10 @@ impl Library {
                 None => None,
             };
             let failed: Option<String> = row.get(4)?;
-            Ok((path, (row.get::<_, i64>(1)?, row.get::<_, i64>(2)?, identity, failed)))
+            Ok((
+                path,
+                (row.get(1)?, row.get(2)?, identity, failed, row.get::<_, i64>(17)? != 0),
+            ))
         })?;
         let mut map = HashMap::new();
         for row in rows {
@@ -430,8 +465,12 @@ impl Library {
         *self.waker.lock().unwrap_or_else(PoisonError::into_inner) = waker;
     }
 
-    /// Whether arcade sets wait for the core that knows them, which is there now: list them again.
-    pub fn waits_for_arcade(&self) -> bool {
+    /// Whether games wait for the core that knows them, which is there now: list them again.
+    pub fn waits_for_core(&self) -> bool {
+        #[cfg(not(target_family = "wasm"))]
+        if self.unsure.iter().any(|(system, _)| core_is_there(*system)) {
+            return true;
+        }
         crate::system(ARCADE_FOLDER).is_some() && self.games.iter().any(Entry::arcade_stale)
     }
 
@@ -462,8 +501,12 @@ impl Library {
                 while paused.load(Ordering::Acquire) {
                     std::thread::sleep(Duration::from_millis(200));
                 }
+                #[cfg(not(target_family = "wasm"))]
+                let by_core = core_is_there(system);
+                #[cfg(target_family = "wasm")]
+                let by_core = true;
                 let result = crate::identify::identify(SYSTEMS[system].kind, &path);
-                if send.send(Found { path, size, modified, result }).is_err() {
+                if send.send(Found { path, size, modified, result, by_core }).is_err() {
                     return;
                 }
                 sent += 1;
@@ -542,9 +585,9 @@ impl Library {
             let mut insert = transaction.prepare(
                 "INSERT OR REPLACE INTO files (path, system, size, modified, id, failed,
                      crc32, md5, sha1, sha256, data_crc32, data_md5, data_sha1, data_sha256,
-                     label, serial, region, version, found)
+                     label, serial, region, version, found, by_core)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
-                     ?15, ?16, ?17, ?18, ?19)",
+                     ?15, ?16, ?17, ?18, ?19, ?20)",
             )?;
             for found in found {
                 let system = if let Some(ref map) = index {
@@ -585,7 +628,13 @@ impl Library {
                     identity.and_then(|i| i.region.clone()),
                     identity.and_then(|i| i.version.clone()),
                     now(),
+                    found.by_core,
                 ])?;
+                if let (false, Some(at)) = (found.by_core, crate::system(system))
+                    && crate::identify::is_disc_of(system, &found.path)
+                {
+                    self.unsure.insert((at, found.path.clone()));
+                }
             }
         }
         transaction.commit()

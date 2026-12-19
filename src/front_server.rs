@@ -13,6 +13,7 @@ use super::Front;
 use crate::meta::Meta;
 use crate::places;
 use crate::server_client::ServerClient;
+use crate::server_files::GameFiles;
 use crate::server_link::ServerLink;
 use crate::server_sync::{self, ServerSyncSnapshot};
 use crate::settings::ServerProfile;
@@ -25,11 +26,12 @@ enum Done {
     Paired(Result<ServerProfile, String>),
     Synced(Box<Result<ServerSyncSnapshot, String>>),
     Said(String),
-    Got { game: PathBuf, here: Result<PathBuf, String> },
+    Got { game: PathBuf, here: Result<PathBuf, String>, files: Option<GameFiles> },
 }
 
 /// A game that is coming from the server.
 struct Coming {
+    path: PathBuf,
     name: String,
     size: u64,
     there: Arc<AtomicU64>,
@@ -44,6 +46,21 @@ pub(super) struct Server {
     jobs: Vec<Receiver<Done>>,
     syncing: bool,
     coming: Option<Coming>,
+    /// The files of the game that is played, while they are read on the server.
+    files: Option<GameFiles>,
+}
+
+/// Whether a game's file is read on the server as it is needed. Others are small, or have to be
+/// read whole before they start.
+fn streams(file: &str) -> bool {
+    let end = file.rsplit_once('.').map_or("", |(_, end)| end);
+    ["chd", "iso", "cci", "xiso", "cue", "m3u"].iter().any(|kind| end.eq_ignore_ascii_case(kind))
+}
+
+/// Whether the file only names those that have the game.
+fn is_of_several_files(file: &str) -> bool {
+    let end = file.rsplit_once('.').map_or("", |(_, end)| end);
+    ["cue", "m3u"].iter().any(|kind| end.eq_ignore_ascii_case(kind))
 }
 
 impl Front {
@@ -181,8 +198,14 @@ impl Front {
                     self.say_anywhere(what);
                     self.sync_server();
                 }
-                Done::Got { game, here } => {
+                Done::Got { game, here, files } => {
+                    // The player chose another game while this one was coming.
+                    if self.server.coming.as_ref().is_none_or(|coming| coming.path != game) {
+                        continue;
+                    }
                     self.server.coming = None;
+                    // What was played before has ended.
+                    self.server.files = files;
                     match here {
                         Ok(here) => {
                             if let Some(id) = crate::remote::id_of(&game).map(str::to_owned) {
@@ -202,9 +225,19 @@ impl Front {
             && coming.told.elapsed() >= TELL
         {
             coming.told = Instant::now();
-            let share = coming.there.load(Ordering::Relaxed) * 100 / coming.size.max(1);
-            let what = format!("Getting {}... {share}%", coming.name);
+            let what = match coming.there.load(Ordering::Relaxed) * 100 / coming.size.max(1) {
+                0 => format!("Getting {}...", coming.name),
+                share => format!("Getting {}... {share}%", coming.name),
+            };
             self.home.say(what);
+        }
+    }
+
+    /// The game that was played ended.
+    pub(super) fn server_game_ended(&mut self) {
+        // Its files are closed on another thread: it notes there what came.
+        if let Some(files) = self.server.files.take() {
+            std::thread::spawn(move || drop(files));
         }
     }
 
@@ -294,6 +327,9 @@ impl Front {
     }
 
     fn get_game(&mut self, path: PathBuf) {
+        if self.server.coming.as_ref().is_some_and(|coming| coming.path == path) {
+            return;
+        }
         self.cancel_coming();
         let Some(server) = self.server() else { return };
         let id = crate::remote::id_of(&path).unwrap_or_default();
@@ -301,14 +337,18 @@ impl Front {
             self.say_anywhere("The server does not have this game any more");
             return;
         };
-        if game.file.rsplit_once('.').is_some_and(|(_, end)| {
-            end.eq_ignore_ascii_case("cue") || end.eq_ignore_ascii_case("m3u")
-        }) {
-            self.say_anywhere("A game of several files cannot come from a server yet");
+        let system = crate::system(&game.system);
+        let core = system
+            .and_then(|at| crate::SYSTEMS[at].emulator_id())
+            .and_then(crate::cores::loaded);
+        let streams = streams(&game.file) && core.is_some_and(|core| core.reads_sources());
+        if !streams && is_of_several_files(&game.file) {
+            self.say_anywhere("This game is of several files, which needs a newer build of its core");
             return;
         }
         let (there, stop) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicBool::new(false)));
         self.server.coming = Some(Coming {
+            path: path.clone(),
             name: self.home.name_at(&path).unwrap_or_else(|| game.file.clone()),
             size: game.size,
             there: there.clone(),
@@ -316,13 +356,26 @@ impl Front {
             told: Instant::now(),
         });
         let data = self.data.clone();
+        if streams {
+            let cache = server_sync::cached_rom(&data, &server.id, &game);
+            let cache = cache.parent().map(std::path::Path::to_owned).unwrap_or_default();
+            self.in_background(move || {
+                server_sync::make_room(&data, &cache);
+                let client = ServerClient::new(&server.url, &server.key);
+                let files = GameFiles::open(client, game.id, &path, cache);
+                let here = crate::server_files::warm(&path).map(|()| path.clone());
+                Done::Got { game: path, here, files: Some(files) }
+            });
+            return;
+        }
         self.in_background(move || {
+            server_sync::make_room(&data, std::path::Path::new(""));
             let client = ServerClient::new(&server.url, &server.key);
             let here = server_sync::ensure_cached_rom(&client, &data, &server.id, &game, &mut |n| {
                 there.store(n, Ordering::Relaxed);
                 !stop.load(Ordering::Relaxed)
             });
-            Done::Got { game: path, here }
+            Done::Got { game: path, here, files: None }
         });
     }
 }
