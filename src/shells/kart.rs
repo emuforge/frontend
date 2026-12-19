@@ -810,8 +810,8 @@ fn draw_pvm_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, u: f32) {
     canvas.rounded(well, 8.0 * u, pvm_inner);
     if crate::style::draw_blended_hero(
         canvas,
-        well,
-        8.0 * u,
+        well.inset(crate::draw::UNDER_SHADES),
+        8.0 * u - crate::draw::UNDER_SHADES,
         hero_img.as_deref(),
         home.anim.prev_hero.as_deref(),
         &home.anim,
@@ -1261,8 +1261,8 @@ fn draw_kart_marquee(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f3
         canvas.rounded(lightbox, r, Rgba::hex(0x0d0b12));
         let drew_marquee_hero = crate::style::draw_blended_hero(
             canvas,
-            lightbox,
-            r,
+            lightbox.inset(crate::draw::UNDER_SHADES),
+            r - crate::draw::UNDER_SHADES,
             hero_img.as_deref(),
             home.anim.prev_hero.as_deref(),
             &home.anim,
@@ -2970,7 +2970,8 @@ fn draw_mobile_content(
                 let r = 9.0 * u;
                 canvas.rounded(lb, r, Rgba::hex(0x0d0b12));
                 if let Some(himg) = hero_img.as_deref() {
-                    canvas.image_rounded(lb, r, himg, 1.0, true);
+                    let (under, under_r) = (lb.inset(crate::draw::UNDER_SHADES), r - crate::draw::UNDER_SHADES);
+                    canvas.image_rounded(under, under_r, himg, 1.0, true);
                     canvas.rounded_grad_v(lb, r, Rgba(13, 10, 17, 36), Rgba(13, 10, 17, 232));
                 } else {
                     canvas.rounded_grad_v(lb, r, Rgba::hex(0x1f1a29), Rgba::hex(0x0e0c14));

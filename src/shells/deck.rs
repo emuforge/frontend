@@ -556,18 +556,19 @@ pub(crate) fn draw_deck_hero_stage(
                 canvas.shadow(card_r, rad, 18.0 * u, 8.0 * u, Rgba(0, 0, 0, 115));
             }
             canvas.rounded(card_r, rad, Rgba::hex(0x0b1020));
+            let (under, under_r) = (card_r.inset(crate::draw::UNDER_SHADES), rad - crate::draw::UNDER_SHADES);
             if gpu
                 && let Some(prev) = home.anim.prev_hero.as_deref()
                 && hero_out > 0.01
             {
-                canvas.image_rounded(card_r, rad, prev, hero_out, true);
+                canvas.image_rounded(under, under_r, prev, hero_out, true);
             }
             if let Some(himg) = hero_img.as_deref() {
                 let arrive = home.anim.art_alpha(himg.tex_id(), gpu);
-                canvas.image_rounded(card_r, rad, himg, hero_t * arrive, true);
+                canvas.image_rounded(under, under_r, himg, hero_t * arrive, true);
             } else if let Some(bimg) = blur_img.as_deref().or(box_img.as_deref()) {
                 let arrive = home.anim.art_alpha(bimg.tex_id(), gpu);
-                canvas.image_rounded(card_r, rad, bimg, 0.78 * hero_t * arrive, true);
+                canvas.image_rounded(under, under_r, bimg, 0.78 * hero_t * arrive, true);
             } else {
                 canvas.rounded_grad_h(card_r, rad, sys_col.darken(0.28), c.accent.darken(0.42));
             }

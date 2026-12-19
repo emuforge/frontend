@@ -2045,6 +2045,7 @@ fn draw_hero_stage(
     canvas.fill(Rect::new(card.x, card.y, card.w, 3.0 * u), p.accent);
     canvas.push_region(UiRegionKind::Details, "hero_stage", "Hero Command Stage", card);
     let inner = Rect::new(card.x + 1.0, card.y + 3.0 * u, card.w - 2.0, card.h - 3.0 * u - 1.0);
+    let inner = inner.snapped();
     canvas.push_clip(inner);
     // Background layer: SteamGridDB hero with GPU crossfade/fade-in, or the schematic fallback.
     let drew_hero = crate::style::draw_blended_hero(
@@ -2062,13 +2063,14 @@ fn draw_hero_stage(
     }
     // Legibility scrims.
     let scrim = if p.light { Rgba::hex(0xeceae2) } else { Rgba::hex(0x0a0c11) };
+    let half = (inner.w * 0.5).round();
     canvas.fill_grad_h(
-        Rect::new(inner.x, inner.y, inner.w * 0.5, inner.h),
+        Rect::new(inner.x, inner.y, half, inner.h),
         scrim.alpha(235),
         scrim.alpha(158),
     );
     canvas.fill_grad_h(
-        Rect::new(inner.x + inner.w * 0.5, inner.y, inner.w * 0.5, inner.h),
+        Rect::new(inner.x + half, inner.y, inner.w - half, inner.h),
         scrim.alpha(158),
         scrim.alpha(56),
     );

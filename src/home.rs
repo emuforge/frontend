@@ -4898,7 +4898,8 @@ impl Home {
             let (hero_img, logo_img, _box_img, _blur_img) = self.artwork_of(&game);
             if let Some(hero) = hero_img.as_deref() {
                 let banner = Rect::new(0.0, sheet_y, fm.size.0, 152.0 * u);
-                canvas.image_rounded(banner, 22.0 * u, hero, 0.52, true);
+                let under = Rect { h: banner.h - crate::draw::UNDER_SHADES, ..banner };
+                canvas.image_rounded(under, 22.0 * u, hero, 0.52, true);
                 canvas.fade_v(banner, c.panel, false);
                 if let Some(logo) = logo_img.as_deref() {
                     let lw = (safe.w * 0.44).min(170.0 * u);

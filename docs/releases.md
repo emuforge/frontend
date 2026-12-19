@@ -21,6 +21,7 @@ Versioned release notes for the emuforge frontend.
   on its own page.
 - What is coming from a server has its progress on the screen, and a **Cancel** button.
 - **Android:** the code scanner reads a QR code from a picture too.
+- The edge of a hero banner no longer shines through its shade.
 - **Neo Geo** games have their facts and pictures: cartridge sets from Arcade Italia, discs from IGDB
   and from Arcade Italia, and both can be searched by hand.
 

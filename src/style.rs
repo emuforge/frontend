@@ -1121,7 +1121,9 @@ pub fn draw_hero_header(
 
     if let Some(hero_img) = hero {
         // Tier 1: Full-bleed widescreen SteamGridDB Hero + smooth rounded scrim + transparent Logo!
-        canvas.image_rounded(rect, r, hero_img, 1.0, true);
+        canvas.rounded(rect, r, Rgba(8, 10, 16, 255));
+        let under = crate::draw::UNDER_SHADES;
+        canvas.image_rounded(rect.inset(under), r - under, hero_img, 1.0, true);
         canvas.rounded_grad_v(rect, r, Rgba(8, 10, 16, 0), Rgba(8, 10, 16, 225));
         if let Some(logo_img) = logo {
             let max_w = (rect.w * 0.56).min(360.0 * u);

@@ -1306,8 +1306,8 @@ fn draw_folio_hero_exhibition(home: &mut Home, canvas: &mut Canvas<'_>, area: Re
             canvas.rounded(banner, r, Rgba::hex(0x0a0b0f));
             let _ = crate::style::draw_blended_hero(
                 canvas,
-                banner,
-                r,
+                banner.inset(crate::draw::UNDER_SHADES),
+                r - crate::draw::UNDER_SHADES,
                 hero_img.as_deref(),
                 home.anim.prev_hero.as_deref(),
                 &home.anim,
@@ -2761,8 +2761,10 @@ fn draw_mobile_content(
                 let r = 10.0 * u;
 
                 if let Some(himg) = hero_img.as_deref() {
-                    canvas.image_rounded(banner, r, himg, 1.0, true);
                     let scrim = Rgba::hex(0x0a0b0f);
+                    canvas.rounded(banner, r, scrim);
+                    let (under, under_r) = (banner.inset(crate::draw::UNDER_SHADES), r - crate::draw::UNDER_SHADES);
+                    canvas.image_rounded(under, under_r, himg, 1.0, true);
                     canvas.rounded_grad_v(banner, r, scrim.alpha(24), scrim.alpha(236));
                     canvas.outline(
                         banner,

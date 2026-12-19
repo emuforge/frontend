@@ -160,6 +160,12 @@ impl Rect {
         x >= self.x && y >= self.y && x < self.x + self.w && y < self.y + self.h
     }
 
+    /// It, with its edges on whole pixels.
+    pub fn snapped(&self) -> Self {
+        let (x, y) = (self.x.round(), self.y.round());
+        Self::new(x, y, (self.x + self.w).round() - x, (self.y + self.h).round() - y)
+    }
+
     /// It, smaller by `by` on each side.
     pub fn inset(&self, by: f32) -> Self {
         Self::new(
@@ -170,6 +176,11 @@ impl Rect {
         )
     }
 }
+
+/// How much smaller than its frame a picture is that has shades over it, on each side. A pixel that
+/// the frame only partly covers is partly covered by each shade too, so the picture would shine
+/// through there.
+pub const UNDER_SHADES: f32 = 1.0;
 
 /// Exact division by 255 for `v` in `0..=65025` (avoids hardware divide in inner pixel loops).
 #[inline(always)]
