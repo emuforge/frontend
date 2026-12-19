@@ -29,7 +29,7 @@ use forge_app::shell::{
 };
 use forge_app::touch_controls::{
     ScreenPlacement, TouchLayout, TouchMode, TouchOrientation, ViewportLayout, canonical_system,
-    compute_viewport_for, console_theme, render_rgba, render_rgba_over,
+    compute_viewport_for, console_theme, render_rgba,
 };
 use forge_menu::{SLOTS, Values};
 
@@ -339,6 +339,7 @@ enum MenuHit {
     Ask(Ask),
     MobileCtrlTab(MobileCtrlTab),
     TouchEnabled,
+    TouchPad,
     TouchMode(TouchMode),
     TouchOpacity(i32),
     TouchScale(i32),
@@ -711,8 +712,10 @@ impl InGame {
         if self.touch_layout.as_ref().is_none_or(|l| l.system != sys) {
             let store = self.load_store(game);
             let resolved = store.resolve_for_game(&self.active_game_id);
-            self.touch_layout =
-                Some(core_settings::resolve_launch_touch(&resolved, &self.ctx.frontend_data, sys));
+            let mut layout =
+                core_settings::resolve_launch_touch(&resolved, &self.ctx.frontend_data, sys);
+            layout.follow(game.session().console_ref().controller().as_deref());
+            self.touch_layout = Some(layout);
         }
     }
 
@@ -809,7 +812,9 @@ impl InGame {
             ed.apply_controls_text(ctrl_text.as_deref());
         }
         let sys = canonical_system(game.session().emulator().name);
-        let layout = core_settings::resolve_launch_touch(resolved, &self.ctx.frontend_data, sys);
+        let mut layout =
+            core_settings::resolve_launch_touch(resolved, &self.ctx.frontend_data, sys);
+        layout.follow(game.session().console_ref().controller().as_deref());
         game.set_touch_layout(Some(layout.clone()));
         self.touch_layout = Some(layout);
         if needs_restart {
@@ -3075,7 +3080,7 @@ impl InGame {
 
         // Split into preview + controls stack (top/bottom in Portrait, left/right in Landscape).
         let (prev_space, ctrl_space) = if fm.portrait {
-            let ctrl_h = 218.0 * u;
+            let ctrl_h = if layout.pad().is_some() { 263.0 * u } else { 218.0 * u };
             let ph = (area.h - ctrl_h - 10.0 * u).max(110.0 * u);
             (
                 Rect::new(area.x, area.y, area.w, ph),
@@ -3180,6 +3185,12 @@ impl InGame {
             self.hits.push((r, MenuHit::TouchMode(*mode)));
         }
         cy += bh + 7.0 * u;
+        if layout.pad().is_some() {
+            let r = Rect::new(ctrl_space.x, cy, ctrl_space.w, bh);
+            crate::mobile::draw_touch_pad_choice(canvas, &mut self.text, theme, r, &layout, u);
+            self.hits.push((r, MenuHit::TouchPad));
+            cy += bh + 7.0 * u;
+        }
 
         let stepper = |this: &mut Self,
                        canvas: &mut Canvas<'_>,
@@ -3307,17 +3318,13 @@ impl InGame {
         let ct = console_theme(&layout.system);
         let vp = compute_viewport_for(size, self.display.insets, ct.aspect, &layout);
 
-        // Render live 1:1 touch layout directly into the already-zeroed canvas buffer (no second
-        // buffer copy, no double 10MB zero-fill, so dragging runs at crisp 60 fps!).
-        if !canvas.is_inspecting() {
-            render_rgba_over(
-                canvas.pixels_mut(),
-                &layout,
-                &vp,
-                None,
-                self.touch_selected.as_deref(),
-            );
-        }
+        crate::mobile::draw_touch_controls(
+            canvas,
+            &mut self.touch_rgba,
+            &layout,
+            &vp,
+            self.touch_selected.as_deref(),
+        );
 
         // Highlight game screen bounds & corner resize handles so the player sees it can be moved and resized.
         let gr = Rect::new(vp.game_rect[0], vp.game_rect[1], vp.game_rect[2], vp.game_rect[3]);
@@ -5701,6 +5708,18 @@ impl GameMenu for InGame {
                 self.save_touch_layout_live(game);
                 MenuFlow::Stay
             }
+            MenuHit::TouchPad => {
+                self.cached_store.borrow_mut().take();
+                self.ensure_touch_layout(game);
+                if let Some(layout) = &mut self.touch_layout {
+                    layout.choose_next();
+                    layout.follow(game.session().console_ref().controller().as_deref());
+                    self.said = format!("Touch controller: {}", layout.choice_label());
+                }
+                self.touch_selected = None;
+                self.save_touch_layout_live(game);
+                MenuFlow::Stay
+            }
             MenuHit::TouchMode(mode) => {
                 self.cached_store.borrow_mut().take();
                 self.ensure_touch_layout(game);
@@ -5790,8 +5809,9 @@ impl GameMenu for InGame {
                 store.set_game_touch_override(&key, &title, None);
                 let _ = self.save_store(emu, &store);
                 let resolved = store.resolve_for_game(&key);
-                let layout =
+                let mut layout =
                     core_settings::resolve_launch_touch(&resolved, &self.ctx.frontend_data, sys);
+                layout.follow(game.session().console_ref().controller().as_deref());
                 game.set_touch_layout(Some(layout.clone()));
                 self.touch_layout = Some(layout);
                 self.touch_selected = None;
@@ -7298,6 +7318,48 @@ mod tests {
             ..MenuContext::default()
         });
         assert_eq!(launch(&menu), [(index, 1)]);
+    }
+
+    #[test]
+    fn the_touch_controls_of_a_system_with_several_controllers_are_chosen_and_drawn() {
+        let home = tempfile::tempdir().expect("a folder");
+        let hello = serde_json::json!({"emulator": {"name": "ps1emu", "version": "1"}});
+        let game = forge_app::mirror::Game { id: "0123456789".into(), ..Default::default() };
+        let mut game = Far(forge_app::mirror::open(&hello, &game, &[]).expect("a session"));
+        let mut menu = InGame::new();
+        let context = || MenuContext {
+            frontend_data: home.path().into(),
+            game_name: Some("A Game".into()),
+            android: true,
+            ..MenuContext::default()
+        };
+        menu.set_context(context());
+        menu.open(&mut game);
+        menu.open_page(Page::Controls, &game);
+        menu.mobile_ctrl_tab = MobileCtrlTab::Touch;
+        let mut frame = forge_app::ui_gpu::UiFrame::default();
+        frame.begin((1080, 2400), 1);
+        assert!(menu.draw_gpu(&mut frame, &game));
+        let (choice, _) = (menu.hits.iter())
+            .find(|(_, hit)| matches!(hit, MenuHit::TouchPad))
+            .expect("the choice is on the page");
+        let middle = (choice.x + choice.w / 2.0, choice.y + choice.h / 2.0);
+        for says in ["Digital Pad", "DualShock"] {
+            menu.point((middle.0.into(), middle.1.into()), Point::Click, &mut game);
+            let layout = menu.touch_layout.as_ref().expect("a layout");
+            assert_eq!(layout.choice_label(), says);
+        }
+
+        // Over the game, on a GPU too.
+        menu.touch_fullscreen = true;
+        frame.begin((1080, 2400), 1);
+        assert!(menu.draw_gpu(&mut frame, &game));
+
+        let mut menu = InGame::new();
+        menu.set_context(context());
+        let profile = menu.profile_of(&game);
+        let kept = core_settings::resolve_launch_touch(&profile, home.path(), "psx");
+        assert_eq!(kept.choice_label(), "DualShock");
     }
 
     #[test]

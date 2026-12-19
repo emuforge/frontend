@@ -341,6 +341,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn each_system_has_touch_controls_of_its_own() {
+        use forge_app::touch_controls::canonical_system;
+        for system in crate::SYSTEMS.iter() {
+            assert_eq!(canonical_system(system.folder), system.folder);
+            if let Some(emulator) = system.emulator_id() {
+                assert_eq!(canonical_system(emulator), system.folder, "{emulator}");
+            }
+        }
+    }
+
+    #[test]
     fn games_are_found_in_folders_and_a_cue_hides_its_tracks() {
         let home = tempfile::tempdir().expect("a folder");
         let games = home.path();

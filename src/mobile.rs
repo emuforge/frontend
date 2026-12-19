@@ -444,6 +444,45 @@ pub fn resize_screen_from_corner(
     ScreenPlacement { x: nx, y: ny, scale }
 }
 
+/// Draws a whole window's touch controls over what is there. `scratch` is a picture for the GPU, which
+/// is kept from one time to the next.
+pub fn draw_touch_controls(
+    canvas: &mut Canvas<'_>,
+    scratch: &mut Vec<u8>,
+    layout: &forge_app::touch_controls::TouchLayout,
+    vp: &forge_app::touch_controls::ViewportLayout,
+    selected: Option<&str>,
+) {
+    let draw = forge_app::touch_controls::render_rgba_over;
+    if canvas.is_gpu() {
+        let (width, height) = vp.window;
+        scratch.clear();
+        scratch.resize(width as usize * height as usize * 4, 0);
+        draw(scratch, layout, vp, None, selected);
+        canvas.blit_rgba((0, 0), scratch, (width, height));
+    } else if !canvas.is_inspecting() {
+        draw(canvas.pixels_mut(), layout, vp, None, selected);
+    }
+}
+
+/// The button that says which of a system's controllers is on the screen, and goes to the next one
+/// ([`forge_app::touch_controls::TouchLayout::choose_next`]).
+pub fn draw_touch_pad_choice(
+    canvas: &mut Canvas<'_>,
+    text: &mut crate::draw::Text,
+    theme: &crate::theme::Theme,
+    area: Rect,
+    layout: &forge_app::touch_controls::TouchLayout,
+    u: f32,
+) {
+    let c = &theme.colours;
+    canvas.rounded(area, 9.0 * u, c.raised);
+    let says = format!("Controller: {}  <>", layout.choice_label());
+    let says = text.fit(&says, 12.0 * u, crate::draw::Face::Bold, area.w - 12.0 * u);
+    let at = (area.x + area.w * 0.5, area.y + area.h * 0.5 + 4.5 * u);
+    text.draw_centred(canvas, at, &says, 12.0 * u, crate::draw::Face::Bold, c.text);
+}
+
 /// Draws four crisp corner L-bracket resize handles on the game screen box inside touch editors.
 pub fn draw_screen_handles(canvas: &mut Canvas<'_>, rect: Rect, u: f32, selected: bool) {
     let arm = (14.0 * u).min(rect.w * 0.24).min(rect.h * 0.24).max(5.0);

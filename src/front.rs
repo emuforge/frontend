@@ -1178,6 +1178,10 @@ impl View for Front {
                 setup.set_touch_mode(mode);
                 Effect::None
             }
+            Hit::TouchPad => {
+                setup.next_touch_pad();
+                Effect::None
+            }
             Hit::TouchEnabled => {
                 setup.touch_layout.enabled = !setup.touch_layout.enabled;
                 setup.save_touch_layout();

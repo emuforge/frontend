@@ -1283,6 +1283,13 @@ impl Setup {
         self.save_touch_layout();
     }
 
+    /// Goes to the next of the system's controllers, or to the one that the game reads.
+    pub fn next_touch_pad(&mut self) {
+        self.touch_layout.choose_next();
+        self.touch_selected = None;
+        self.save_touch_layout();
+    }
+
     /// Steps the size scale of the currently selected touch control, screen, or bezel and saves.
     pub fn step_touch_selected_scale(&mut self, delta: f32) {
         let Some(sel) = self.touch_selected.clone() else {
@@ -3358,6 +3365,7 @@ impl Setup {
                     let next = (self.touch_system + 1) % SYSTEMS.len();
                     self.set_touch_system(next);
                 }
+                Button::North => self.next_touch_pad(),
                 Button::South => {
                     let next = match self.touch_layout.mode {
                         TouchMode::Overlay => TouchMode::Bezel,
@@ -3722,6 +3730,7 @@ impl Setup {
                                 (self.core_settings.touch_row + 1) % TOUCH_ROWS;
                         }
                         Button::North => self.ask_reset_profile_target(),
+                        Button::West => self.next_touch_pad(),
                         Button::Left => match self.core_settings.touch_row {
                             2 => self.step_touch_opacity(-0.05),
                             0 => {

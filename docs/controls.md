@@ -34,5 +34,8 @@ On Android, iOS, and desktop Mobile Mode, emuforge renders an interactive touch 
 - Automatic portrait and landscape layouts adapt to console aspect ratios (including vertical
   placement for dual-screen handhelds such as Nintendo DS so the game stays clear of thumbs).
 - Multi-touch D-pad diagonals and simultaneous button presses work natively.
+- A PlayStation has two controllers here, the Digital Pad and the DualShock, each with its own
+  layout. **Auto** shows the one that the game reads, and goes over to the DualShock when the game
+  turns the sticks on. **Controller** on the Touch page chooses one by hand, for one game or for all.
 - Fullscreen 1:1 touch layout editing inside the pause menu lets you drag, resize, and reposition
   controls directly over the paused game and persists changes per system and orientation.

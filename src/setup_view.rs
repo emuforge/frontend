@@ -6,7 +6,7 @@
 use forge_app::shell::{DisplayMetrics, DragPhase};
 use forge_app::touch_controls::{
     ScreenPlacement, TouchLayout, TouchMode, TouchOrientation, ViewportLayout,
-    compute_viewport_for, console_theme, render_rgba, render_rgba_over,
+    compute_viewport_for, console_theme, render_rgba,
 };
 
 use crate::SYSTEMS;
@@ -70,6 +70,8 @@ pub enum Hit {
     TouchSystem(usize),
     /// Mobile Touch Controls -> switch between `Overlay` and `Bezel`.
     TouchMode(TouchMode),
+    /// The next of the system's controllers, or the one that the game reads.
+    TouchPad,
     /// Mobile Touch Controls -> hard toggle On/Off for the selected system.
     TouchEnabled,
     /// Mobile Touch Controls -> switch preview/edit orientation (`Portrait` vs `Landscape`).
@@ -2044,6 +2046,15 @@ impl SetupView {
             cy += bh + 6.0 * u;
         }
 
+        // Which controller, for a system that has several.
+        if setup.touch_layout.pad().is_some() && cy + bh <= ctrl_bot {
+            let r = Rect::new(ctrl_area.x, cy, ctrl_area.w, bh);
+            let layout = &setup.touch_layout;
+            crate::mobile::draw_touch_pad_choice(canvas, text, theme, r, layout, u);
+            self.hits.push((r, Hit::TouchPad));
+            cy += bh + 6.0 * u;
+        }
+
         // 3. Orientation 50/50
         if cy + bh <= ctrl_bot {
             for (i, (orient, lbl)) in [
@@ -2612,6 +2623,15 @@ impl SetupView {
         }
         y += pill_h + 10.0 * u;
 
+        // Which controller, for a system that has several.
+        if setup.touch_layout.pad().is_some() {
+            let r = Rect::new(area.x, y - 4.0 * u, area.w, pill_h);
+            let layout = &setup.touch_layout;
+            crate::mobile::draw_touch_pad_choice(canvas, text, theme, r, layout, u);
+            self.hits.push((r, Hit::TouchPad));
+            y += pill_h + 6.0 * u;
+        }
+
         // 3. Bottom controls bar (Size -/+, Opacity -/+, Fullscreen, Reset).
         let bottom_h = 84.0 * u;
         let bottom_y = area.y + area.h - bottom_h;
@@ -2855,28 +2875,13 @@ impl SetupView {
             c.dim,
         );
 
-        if canvas.is_gpu() {
-            let sz = canvas.size();
-            let (bw, bh) = (sz.0 as u32, sz.1 as u32);
-            self.touch_rgba.resize((bw * bh * 4) as usize, 0);
-            self.touch_rgba.fill(0);
-            render_rgba_over(
-                &mut self.touch_rgba,
-                &setup.touch_layout,
-                &vp,
-                None,
-                setup.touch_selected.as_deref(),
-            );
-            canvas.blit_rgba((0, 0), &self.touch_rgba, (bw, bh));
-        } else if !canvas.is_inspecting() {
-            render_rgba_over(
-                canvas.pixels_mut(),
-                &setup.touch_layout,
-                &vp,
-                None,
-                setup.touch_selected.as_deref(),
-            );
-        }
+        crate::mobile::draw_touch_controls(
+            canvas,
+            &mut self.touch_rgba,
+            &setup.touch_layout,
+            &vp,
+            setup.touch_selected.as_deref(),
+        );
         crate::mobile::draw_screen_handles(
             canvas,
             gr,
