@@ -738,6 +738,8 @@ pub enum ConfirmAction {
         /// Slot index `0..10`.
         slot: usize,
     },
+    /// Accept a server's certificate, and pair with this text.
+    AcceptCertificate(String),
     /// Clear every savestate slot for a game.
     ClearAllSaveStates {
         /// Core data dir.
@@ -859,6 +861,8 @@ pub enum Effect {
     ServerSignOut,
     /// Server / profile: prompt to pair a new `emuserver` using a QR pairing string.
     ServerPairServer,
+    /// Pair with the server that this pairing text is of.
+    ServerPairWith(String),
     /// Server / profile: switch active source (`None` = Local Library, `Some(id)` = saved server).
     ServerSelectSource(Option<String>),
     /// Server / profile: remove a saved `emuserver` connection by ID.
@@ -4896,6 +4900,7 @@ impl Setup {
                 }
                 Effect::None
             }
+            ConfirmAction::AcceptCertificate(pairing) => Effect::ServerPairWith(pairing),
             ConfirmAction::ClearAllSaveStates { core_dir, emulator, game_id, title } => {
                 match crate::saves::clear_all_game_states(&core_dir, emulator, &game_id) {
                     Ok(n) => self.said = Some(format!("Cleared {n} savestates for \"{title}\"")),
@@ -4942,6 +4947,25 @@ impl Setup {
         self.holding = None;
         self.igdb_focus = None;
         self.chosen = first_choosable(&self.rows(settings));
+    }
+
+    /// Asks if a server's certificate, which nobody vouches for, is accepted.
+    pub fn ask_certificate(&mut self, url: &str, sha256: &str, changed: bool, pairing: String) {
+        let why = if changed {
+            "It has another certificate than the one you accepted, and nobody vouches for it."
+        } else {
+            "Nobody vouches for its certificate: servers at home mostly make their own."
+        };
+        let groups: Vec<String> =
+            sha256.as_bytes().chunks(4).map(|c| String::from_utf8_lossy(c).into_owned()).collect();
+        self.confirm = Some(Confirm {
+            question: format!("Trust {}?", url.trim_start_matches("https://")),
+            detail: format!("{why} SHA-256: {}", groups.join(" ")),
+            no_label: "Cancel",
+            yes_label: "Accept",
+            yes: !changed,
+            action: ConfirmAction::AcceptCertificate(pairing),
+        });
     }
 
     fn ask_remove(&mut self, system: usize, place: Place) {

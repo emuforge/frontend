@@ -222,6 +222,8 @@ fn normalize_url(raw: &str) -> String {
     }
     if t.starts_with("http://") || t.starts_with("https://") {
         t.to_owned()
+    } else if t.ends_with(":8443") || t.ends_with(":443") {
+        format!("https://{t}")
     } else if t.contains("localhost") || t.starts_with("127.") || t.starts_with("10.") || t.starts_with("192.168.") || t.starts_with("172.") || t.contains(':') {
         format!("http://{t}")
     } else {

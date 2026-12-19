@@ -18,6 +18,8 @@ mouse-to-touch testing support, in-game pause menu stability fixes, and `xbemu` 
 
 ### Highlights
 
+- **A server with its own certificate** is asked about, with the certificate's SHA-256, as a browser
+  does. What you accept is kept, and you are asked again when the server has another one.
 - **Kinetic touch scrolling and mobile UX:** added inertial touch fling scrolling with touch-down
   catch across mobile lists, carousels, tabs, sheets, Settings, and pause menus; fixed horizontal
   touch scrolling on FOLIO's bottom strip; hid the unused Cores settings tab on bundled mobile

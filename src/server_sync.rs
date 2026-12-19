@@ -245,24 +245,62 @@ pub fn to_entries(games: &[RemoteGame]) -> Vec<Entry> {
     games.iter().filter_map(RemoteGame::entry).collect()
 }
 
+/// Why a server was not reached.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Failed {
+    /// Nobody vouches for its certificate, and the player did not accept it yet.
+    Certificate {
+        /// Its SHA-256.
+        sha256: String,
+        /// The server's address.
+        url: String,
+        /// The key that it is for.
+        key: String,
+        /// Whether another one was accepted before.
+        changed: bool,
+    },
+    /// Anything else.
+    Other(String),
+}
+
+impl From<String> for Failed {
+    fn from(e: String) -> Self {
+        Self::Other(e)
+    }
+}
+
+impl Failed {
+    fn of(client: &ServerClient, url: &str, key: &str, error: String) -> Self {
+        let Some(sha256) = client.unknown_certificate() else { return Self::Other(error) };
+        let (url, accepted) = crate::server_tls::split(url);
+        Self::Certificate {
+            sha256,
+            url: url.to_owned(),
+            key: key.to_owned(),
+            changed: accepted.is_some(),
+        }
+    }
+}
+
 /// The server's library, and what its settings page shows.
-pub fn sync(data_dir: &Path, server: &ServerProfile) -> Result<ServerSyncSnapshot, String> {
+pub fn sync(data_dir: &Path, server: &ServerProfile) -> Result<ServerSyncSnapshot, Failed> {
     let client = ServerClient::new(&server.url, &server.key);
-    let mut info = client.server_info()?;
+    let mut info = (client.server_info())
+        .map_err(|e| Failed::of(&client, &server.url, &server.key, e))?;
     let games = client.list_games()?;
     apply_cache_stats(&mut info, disk_cache_stats(data_dir, Some(&server.id)));
     Ok(ServerSyncSnapshot { server_id: server.id.clone(), info, games })
 }
 
 /// The server that a pairing text is for, once it took the key. Its id is still to be given.
-pub fn pair(text: &str) -> Result<ServerProfile, String> {
+pub fn pair(text: &str) -> Result<ServerProfile, Failed> {
     let (client, spec) = ServerClient::from_pairing(text)?;
-    let me = client.me()?;
+    let me = client.me().map_err(|e| Failed::of(&client, &spec.url, &spec.key, e))?;
     if !me.authenticated {
-        return Err("the server does not take this key".into());
+        return Err(Failed::Other("the server does not take this key".into()));
     }
-    let name = spec
-        .url
+    let name = crate::server_tls::split(&spec.url)
+        .0
         .trim_start_matches("https://")
         .trim_start_matches("http://")
         .trim_end_matches('/')

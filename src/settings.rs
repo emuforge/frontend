@@ -223,6 +223,11 @@ impl ServerProfile {
         )
     }
 
+    /// Its address, without the certificate that was accepted for it.
+    pub fn address(&self) -> &str {
+        self.url.split('#').next().unwrap_or_default()
+    }
+
     /// Parses a `server = ...` line from `settings.txt`.
     pub fn parse(raw: &str) -> Option<Self> {
         let mut parts = raw.splitn(5, '|');

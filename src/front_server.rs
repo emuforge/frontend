@@ -19,7 +19,7 @@ use crate::server_client::ServerClient;
 use crate::server_files::GameFiles;
 use crate::server_link::ServerLink;
 use crate::server_saves::GameSaves;
-use crate::server_sync::{self, ServerSyncSnapshot};
+use crate::server_sync::{self, Failed, ServerSyncSnapshot};
 use crate::settings::ServerProfile;
 use crate::setup::Category;
 
@@ -28,8 +28,8 @@ const TELL: Duration = Duration::from_millis(250);
 
 /// What was done on another thread.
 enum Done {
-    Paired(Result<ServerProfile, String>),
-    Synced(Box<Result<ServerSyncSnapshot, String>>),
+    Paired(Result<ServerProfile, Failed>),
+    Synced(Box<Result<ServerSyncSnapshot, Failed>>),
     Said(String),
     Told(String),
     Saves(String, Result<Vec<Save>, String>),
@@ -209,7 +209,8 @@ impl Front {
         for done in all {
             match done {
                 Done::Paired(Ok(found)) => self.paired(found),
-                Done::Paired(Err(e)) => self.say_anywhere(format!("Not paired: {e}")),
+                Done::Paired(Err(Failed::Other(e))) => self.say_anywhere(format!("Not paired: {e}")),
+                Done::Paired(Err(unknown)) => self.ask_certificate(unknown),
                 Done::Synced(result) => {
                     self.server.syncing = false;
                     self.synced(*result);
@@ -418,9 +419,12 @@ impl Front {
 
     fn paired(&mut self, found: ServerProfile) {
         let servers = &mut self.settings.servers;
-        let id = match servers.iter_mut().find(|s| s.url == found.url && s.profile == found.profile)
-        {
+        let same = |s: &&mut ServerProfile| {
+            s.address() == found.address() && s.profile == found.profile
+        };
+        let id = match servers.iter_mut().find(same) {
             Some(known) => {
+                known.url = found.url;
                 known.key = found.key;
                 known.id.clone()
             }
@@ -440,10 +444,27 @@ impl Front {
         self.sync_server();
     }
 
-    fn synced(&mut self, result: Result<ServerSyncSnapshot, String>) {
+    /// Asks the player if they accept a server's certificate. They pair with it when they do.
+    fn ask_certificate(&mut self, unknown: Failed) {
+        let Failed::Certificate { sha256, url, key, changed } = unknown else { return };
+        if self.setup.as_ref().is_none_or(|s| s.category != Category::Server) {
+            self.open_settings(Some(Category::Server));
+        }
+        let pairing = crate::qr::build_sealskin_pairing(
+            &key,
+            &crate::server_tls::with_certificate(&url, &sha256),
+        );
+        if let Some(setup) = &mut self.setup {
+            setup.ask_certificate(&url, &sha256, changed, pairing);
+        }
+        self.changed = true;
+    }
+
+    fn synced(&mut self, result: Result<ServerSyncSnapshot, Failed>) {
         let found = match result {
             Ok(found) => found,
-            Err(e) => {
+            Err(unknown @ Failed::Certificate { .. }) => return self.ask_certificate(unknown),
+            Err(Failed::Other(e)) => {
                 let name = self.server().map_or_else(|| "The server".into(), |s| s.name);
                 self.say_anywhere(format!("{name} cannot be reached: {e}"));
                 return;

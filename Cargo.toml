@@ -49,6 +49,8 @@ forge-zip = { git = "https://github.com/emuforge/forge", rev = "e2be8399845ab7cb
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 rusqlite = { version = "0.37", features = ["bundled"] }
 ureq = { version = "3.1", default-features = false, features = ["rustls", "gzip"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1"
 forge-c = { git = "https://github.com/emuforge/forge", rev = "e2be8399845ab7cbabb05351dcfe68b58c7e99e3" }
 
 # MPL-2.0: optional third-party libretro cores from the player's folder on desktop.

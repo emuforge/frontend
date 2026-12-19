@@ -59,6 +59,8 @@ pub mod server_link;
 pub mod server_saves;
 #[cfg(not(target_family = "wasm"))]
 pub mod server_sync;
+#[cfg(not(target_family = "wasm"))]
+pub mod server_tls;
 pub mod settings;
 pub mod setup;
 pub mod setup_view;

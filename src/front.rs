@@ -774,6 +774,13 @@ impl Front {
                 self.pending_actions.push(r#"{"action":"server_signout"}"#.into());
                 return;
             }
+            Effect::ServerPairWith(text) => {
+                #[cfg(not(target_family = "wasm"))]
+                self.pair(&text);
+                #[cfg(target_family = "wasm")]
+                let _ = text;
+                return;
+            }
             Effect::ServerPairServer => {
                 #[cfg(not(target_family = "wasm"))]
                 {

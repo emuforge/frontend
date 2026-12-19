@@ -709,6 +709,7 @@ checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
 [[package]]
 name = "forge-app"
 version = "0.1.0"
+source = "git+https://github.com/emuforge/forge?rev=e2be8399845ab7cbabb05351dcfe68b58c7e99e3#e2be8399845ab7cbabb05351dcfe68b58c7e99e3"
 dependencies = [
  "android-activity",
  "block2 0.6.2",
@@ -760,6 +761,7 @@ dependencies = [
 [[package]]
 name = "forge-disc"
 version = "0.1.0"
+source = "git+https://github.com/emuforge/forge?rev=e2be8399845ab7cbabb05351dcfe68b58c7e99e3#e2be8399845ab7cbabb05351dcfe68b58c7e99e3"
 dependencies = [
  "chd",
  "crc32fast",
@@ -783,10 +785,12 @@ dependencies = [
 [[package]]
 name = "forge-menu"
 version = "0.1.0"
+source = "git+https://github.com/emuforge/forge?rev=e2be8399845ab7cbabb05351dcfe68b58c7e99e3#e2be8399845ab7cbabb05351dcfe68b58c7e99e3"
 
 [[package]]
 name = "forge-pulse"
 version = "0.1.0"
+source = "git+https://github.com/emuforge/forge?rev=e2be8399845ab7cbabb05351dcfe68b58c7e99e3#e2be8399845ab7cbabb05351dcfe68b58c7e99e3"
 dependencies = [
  "log",
  "pulseaudio",
@@ -795,14 +799,17 @@ dependencies = [
 [[package]]
 name = "forge-state"
 version = "0.1.0"
+source = "git+https://github.com/emuforge/forge?rev=e2be8399845ab7cbabb05351dcfe68b58c7e99e3#e2be8399845ab7cbabb05351dcfe68b58c7e99e3"
 
 [[package]]
 name = "forge-theme"
 version = "0.1.0"
+source = "git+https://github.com/emuforge/forge?rev=e2be8399845ab7cbabb05351dcfe68b58c7e99e3#e2be8399845ab7cbabb05351dcfe68b58c7e99e3"
 
 [[package]]
 name = "forge-zip"
 version = "0.1.0"
+source = "git+https://github.com/emuforge/forge?rev=e2be8399845ab7cbabb05351dcfe68b58c7e99e3#e2be8399845ab7cbabb05351dcfe68b58c7e99e3"
 dependencies = [
  "crc32fast",
  "flate2",
@@ -827,6 +834,7 @@ dependencies = [
  "png 0.18.1",
  "resvg",
  "rusqlite",
+ "rustls",
  "serde",
  "serde_json",
  "sha1",
@@ -834,6 +842,7 @@ dependencies = [
  "tempfile",
  "toml",
  "ureq",
+ "webpki-roots",
  "zune-jpeg",
 ]
 

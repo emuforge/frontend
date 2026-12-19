@@ -142,12 +142,15 @@ pub struct ServerClient {
     base_url: String,
     bearer: String,
     agent: ureq::Agent,
+    unknown: crate::server_tls::Unknown,
 }
 
 impl ServerClient {
     /// Creates a client from a server base URL and key (`efk_...`, `efk_...@host`, or `efr_...`).
     pub fn new(base_url: &str, key: &str) -> Self {
-        let clean_url = base_url.trim().trim_end_matches('/').to_owned();
+        // What the player accepted is after the address.
+        let (url, accepted) = crate::server_tls::split(base_url.trim());
+        let clean_url = url.trim_end_matches('/').to_owned();
         let clean_key = key.trim().split('@').next().unwrap_or(key).trim().to_owned();
         let config = ureq::Agent::config_builder()
             .user_agent(format!("emuforge-frontend/{}", env!("CARGO_PKG_VERSION")))
@@ -155,7 +158,17 @@ impl ServerClient {
             .timeout_connect(Some(Duration::from_secs(8)))
             .timeout_global(Some(Duration::from_secs(60)))
             .build();
-        Self { base_url: clean_url, bearer: clean_key, agent: config.into() }
+        let (agent, unknown) =
+            crate::server_tls::agent(config.clone(), accepted).unwrap_or_else(|e| {
+                log::error!(target: "server", "{e}");
+                (config.into(), Default::default())
+            });
+        Self { base_url: clean_url, bearer: clean_key, agent, unknown }
+    }
+
+    /// The certificate that the server showed and that nobody vouches for: the player is asked.
+    pub fn unknown_certificate(&self) -> Option<String> {
+        self.unknown.lock().ok()?.clone()
     }
 
     /// Creates a client directly from any supported QR pairing string.

@@ -6591,7 +6591,7 @@ impl SetupView {
                     canvas.outline(r, 8.0 * u, 1.0 * u, ok_col);
                 }
                 let p_tag = if srv.profile.is_empty() { String::new() } else { format!(" · {}", srv.profile) };
-                let label = format!("{}{}   ({})", srv.name, p_tag, srv.url);
+                let label = format!("{}{}   ({})", srv.name, p_tag, srv.address());
                 let fit = text.fit(&label, 12.0 * u, Face::Mono, r.w - 188.0 * u);
                 text.draw(canvas, (r.x + 12.0 * u, r.y + 22.0 * u), &fit, 12.0 * u, Face::Mono, c.text);
                 let rm = Rect::new(r.x + r.w - 82.0 * u, r.y + 5.0 * u, 74.0 * u, r.h - 10.0 * u);
@@ -7511,7 +7511,8 @@ impl SetupView {
         canvas.fill(full, c.shade);
         self.hits.push((full, Hit::Outside));
         let w = (460.0 * u).min(size.0 - 32.0 * u);
-        let h = 186.0 * u;
+        let detail = text.wrap(&confirm.detail, 14.5 * u, Face::Regular, w - 44.0 * u, 7);
+        let h = (166.0 + 20.0 * detail.len().max(1) as f32) * u;
         let panel = Rect::new((size.0 - w) / 2.0, (size.1 - h) / 2.0, w, h);
         canvas.rounded(panel, 16.0 * u, c.panel);
         canvas.outline(panel, 16.0 * u, 1.5 * u, c.high);
@@ -7520,8 +7521,10 @@ impl SetupView {
         let pad = 22.0 * u;
         let q = text.fit(&confirm.question, 19.0 * u, Face::Bold, w - pad * 2.0);
         text.draw(canvas, (panel.x + pad, panel.y + 42.0 * u), &q, 19.0 * u, Face::Bold, c.text);
-        let d = text.fit(&confirm.detail, 14.5 * u, Face::Regular, w - pad * 2.0);
-        text.draw(canvas, (panel.x + pad, panel.y + 74.0 * u), &d, 14.5 * u, Face::Regular, c.dim);
+        for (i, line) in detail.iter().enumerate() {
+            let at = (panel.x + pad, panel.y + (74.0 + 20.0 * i as f32) * u);
+            text.draw(canvas, at, line, 14.5 * u, Face::Regular, c.dim);
+        }
 
         let bw = (w - pad * 2.0 - 12.0 * u) / 2.0;
         let by = panel.y + h - 54.0 * u;
