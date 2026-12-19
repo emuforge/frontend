@@ -93,6 +93,41 @@ pub struct RemoteProfile {
     pub is_admin: bool,
 }
 
+/// Phase 4 remote streaming capability matrix from `GET /api/stream/capabilities`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct StreamCapabilities {
+    pub backend: String,
+    pub available: bool,
+    #[serde(default)]
+    pub video_codecs: Vec<String>,
+    #[serde(default)]
+    pub audio_codecs: Vec<String>,
+    #[serde(default)]
+    pub native_cores: Vec<String>,
+    #[serde(default)]
+    pub wasm_fallback_blocked: Vec<String>,
+    #[serde(default)]
+    pub has_ice_servers: bool,
+}
+
+/// One active remote streaming session lease from `/api/stream/sessions`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct StreamSession {
+    pub id: String,
+    pub profile_id: String,
+    pub game_id: String,
+    pub emulator_id: String,
+    pub video_codec: String,
+    pub audio_codec: String,
+    pub max_width: u32,
+    pub max_height: u32,
+    pub fps: u32,
+    pub signaling_path: String,
+    pub state: String,
+    pub created_at: i64,
+    pub expires_at: i64,
+}
+
 #[derive(Deserialize)]
 struct ApiKeyRow {
     id: String,
@@ -617,6 +652,50 @@ impl ServerClient {
         }
         let body = serde_json::json!({ "system": system, "missing_only": missing_only });
         let _: Ack = self.post_json("/api/meta/scrape", &body)?;
+        Ok(())
+    }
+
+    /// Queries server native-core remote streaming capabilities (`selkies-rtc`).
+    pub fn stream_capabilities(&self) -> Result<StreamCapabilities, String> {
+        self.get_json("/api/stream/capabilities")
+    }
+
+    /// Requests a remote streaming session lease for `game_id`.
+    pub fn create_stream_session(
+        &self,
+        game_id: &str,
+        video_codec: Option<&str>,
+        max_width: Option<u32>,
+        max_height: Option<u32>,
+        fps: Option<u32>,
+    ) -> Result<StreamSession, String> {
+        let body = serde_json::json!({
+            "game_id": game_id,
+            "video_codec": video_codec,
+            "max_width": max_width,
+            "max_height": max_height,
+            "fps": fps,
+        });
+        self.post_json("/api/stream/sessions", &body)
+    }
+
+    /// Lists active streaming sessions visible to the current profile (all for admin).
+    pub fn list_stream_sessions(&self) -> Result<Vec<StreamSession>, String> {
+        self.get_json("/api/stream/sessions")
+    }
+
+    /// Closes a streaming session lease belonging to the active profile (or any for admin).
+    pub fn close_stream_session(&self, id: &str) -> Result<(), String> {
+        let path = format!("/api/stream/sessions/{id}");
+        let resp = self
+            .agent
+            .delete(&self.url(&path))
+            .header("Authorization", &self.auth_header())
+            .call()
+            .map_err(|e| format!("DELETE {path}: {e}"))?;
+        if resp.status().as_u16() >= 400 {
+            return Err(format!("DELETE {path} returned HTTP {}", resp.status().as_u16()));
+        }
         Ok(())
     }
 }
