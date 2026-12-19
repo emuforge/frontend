@@ -16,46 +16,38 @@ use sha1::{Digest, Sha1};
 use super::creds::Credentials;
 use super::net::{self, ARCADE, Answer, HUB, IGDB, Later, Net, REGVAULT, STEAMGRIDDB, Service};
 use super::record::{
-    self, ArcadeArt, ArtBrowseOutcome, ArtCandidate, ArtChoice, ArtGameMatch, ArtSlot, Candidate,
-    HIDE_ART_URL, How, Kind, LOCAL_ART_PREFIX, Picture, PlayerEdit, Record,
+    self, ArcadeArt, ArtBrowseOutcome, ArtCandidate, ArtChoice, ArtGameMatch, ArtSlot,
+    HIDE_ART_URL, How, Kind, LOCAL_ART_PREFIX, Picture, Record,
 };
 use super::store::{ASK_AGAIN, Fetched, Match, Store};
 use super::{
-    Ask, Back, Game, PictureFiles, Provider, ProviderChoice, ScrapeProgress, arcade, hasheous, hub,
-    igdb, lists_record, pictures, regvault, steamgriddb,
+    Ask, Back, Game, Job, PictureFiles, Provider, ProviderChoice, ScrapeProgress, SgdbOptions,
+    arcade, hasheous, hub, igdb, lists_record, pictures, regvault, steamgriddb,
 };
 
-/// What the UI asks the metadata thread to do.
-pub(super) enum Job {
-    /// Load only what is already cached locally in SQLite and `pictures/` (never touches network).
-    LoadCached(Vec<Game>),
-    /// Explicitly scrape one or more games using the selected primary provider.
-    Scrape { games: Vec<Game>, provider: ProviderChoice, missing_only: bool, label: String },
-    /// Cancel any running batch scrape.
-    CancelScrape,
-    /// Interactive search returning candidate matches for one game.
-    Search { game: Game, query: String, provider: ProviderChoice },
-    /// Apply a user-selected candidate match to a game and fetch its artwork.
-    ApplyCandidate { game: Game, candidate: Box<Candidate> },
-    /// Persist manual metadata edits into `meta_player` and refresh facts immediately.
-    SavePlayerEdit { game: Game, edit: PlayerEdit },
-    /// Clear manual `meta_player` edits for a game and refresh facts immediately.
-    ResetPlayerEdit { game: Game },
-    /// Collect cached + SteamGridDB artwork candidates for one slot and stream thumbnails.
-    BrowseArtwork { game: Game, slot: ArtSlot, sgdb_id: Option<u64>, query: Option<String> },
-    /// Persist one artwork slot override (`Url`, `LocalFile`, `Hide`, or `Reset`) and refresh.
-    SetPlayerArtwork { game: Game, slot: ArtSlot, choice: ArtChoice },
-    /// Live-test IGDB Twitch OAuth2 credentials and persist token on success.
-    TestIgdb { client_id: String, client_secret: String },
-    /// Live-test a personal SteamGridDB API v2 key and persist on success.
-    TestSteamGridDb { api_key: String },
-    /// Update active SteamGridDB artwork options (Heroes, Logos, Grids).
-    SetSgdbOptions(steamgriddb::Options),
-    /// Update which provider arcade games are asked of, and which pictures stand for one.
-    SetArcade(ProviderChoice, ArcadeArt),
-    /// Reload `credentials.toml` after user changes.
-    ReloadCredentials,
+/// Whom a message of the worker is for: a number of one who asked, or [`ALL`].
+pub(super) type Who = u64;
+
+/// Everybody.
+pub(super) const ALL: Who = u64::MAX;
+
+/// Where the worker's messages go.
+struct Out {
+    send: Sender<(Who, Back)>,
+    waker: Arc<Mutex<Waker>>,
 }
+
+impl Out {
+    /// Sends `back` to `who`, and wakes the app.
+    fn send(&self, who: Who, back: Back) {
+        if self.send.send((who, back)).is_ok() {
+            self.waker.lock().unwrap_or_else(PoisonError::into_inner).wake();
+        }
+    }
+}
+
+/// What each one was last told of a game, so that nobody is told the same twice.
+type Sent = HashMap<(usize, String), HashMap<Who, u64>>;
 
 /// Shared state between the UI and the metadata thread.
 pub(super) struct Shared {
@@ -69,10 +61,16 @@ pub(super) struct Shared {
     pub folder: PathBuf,
 }
 
-pub(super) fn start(store: Store, jobs: Receiver<Job>, send: Sender<Back>, shared: Shared) {
+pub(super) fn start(
+    store: Store,
+    jobs: Receiver<(Who, Job)>,
+    send: Sender<(Who, Back)>,
+    shared: Shared,
+) {
+    let out = Out { send, waker: shared.waker.clone() };
     let spawned = std::thread::Builder::new()
         .name("meta".into())
-        .spawn(move || run(&store, &jobs, &send, &shared));
+        .spawn(move || run(&store, &jobs, &out, &shared));
     if let Err(e) = spawned {
         log::error!(target: "meta", "cannot start metadata worker: {e}");
     }
@@ -152,26 +150,22 @@ impl ActiveBatch {
     }
 }
 
-fn run(store: &Store, jobs: &Receiver<Job>, send: &Sender<Back>, shared: &Shared) {
+fn run(store: &Store, jobs: &Receiver<(Who, Job)>, out: &Out, shared: &Shared) {
     let mut net = Net::new(shared.online.clone());
     let mut creds = Credentials::read(&shared.data);
     let mut hasheous = hasheous::Hasheous;
     let mut hub = hub::Hub::default();
     let mut regvault = regvault::RegVault;
-    let mut sgdb_opts = steamgriddb::Options::default();
+    let mut sgdb_opts = SgdbOptions::default();
     let mut art = ArcadeArt::default();
     let mut arcade_provider = ProviderChoice::ArcadeDb;
-    let mut cached_queue: VecDeque<Game> = VecDeque::new();
-    let mut thumb_queue: VecDeque<(String, ArtSlot)> = VecDeque::new();
+    let mut cached_queue: VecDeque<(Who, Game)> = VecDeque::new();
+    let mut thumb_queue: VecDeque<(Who, String, ArtSlot)> = VecDeque::new();
     let mut batch: Option<ActiveBatch> = None;
-    let mut sent: HashMap<(usize, String), u64> = HashMap::new();
+    let mut sent = Sent::new();
 
     // Send initial daily quota reading immediately.
-    let _ = send.send(Back::Quota {
-        regvault_today: store.requests(REGVAULT.name, net::today()),
-        regvault_limit: REGVAULT.per_day,
-    });
-    wake(shared);
+    send_quota(store, out, ALL);
 
     loop {
         let shown_first = !cached_queue.is_empty() || !thumb_queue.is_empty();
@@ -191,23 +185,31 @@ fn run(store: &Store, jobs: &Receiver<Job>, send: &Sender<Back>, shared: &Shared
             }
         };
 
-        for job in next_job.into_iter().chain(jobs.try_iter()) {
+        for (who, job) in next_job.into_iter().chain(jobs.try_iter()) {
             match job {
+                Job::Hello => send_quota(store, out, who),
+                Job::Leave => {
+                    cached_queue.retain(|(w, _)| *w != who);
+                    thumb_queue.retain(|(w, _, _)| *w != who);
+                    sent.retain(|_, told| {
+                        told.remove(&who);
+                        !told.is_empty()
+                    });
+                }
                 Job::LoadCached(games) => {
                     for game in games.into_iter().rev() {
-                        cached_queue.push_front(game);
+                        cached_queue.push_front((who, game));
                     }
                 }
                 Job::Scrape { games, provider, missing_only, label } => {
                     shared.cancel.store(false, Ordering::Release);
                     let total = games.len();
                     if total == 0 {
-                        let _ = send.send(Back::Progress(ScrapeProgress {
+                        out.send(ALL, Back::Progress(ScrapeProgress {
                             label,
                             note: Some("Nothing to scrape".into()),
                             ..ScrapeProgress::default()
                         }));
-                        wake(shared);
                         continue;
                     }
                     let started = ActiveBatch {
@@ -224,19 +226,17 @@ fn run(store: &Store, jobs: &Receiver<Job>, send: &Sender<Back>, shared: &Shared
                         tries: 0,
                         not_before: None,
                     };
-                    let _ = send.send(Back::Progress(started.progress()));
+                    out.send(ALL, Back::Progress(started.progress()));
                     batch = Some(started);
-                    wake(shared);
                 }
                 Job::CancelScrape => {
                     shared.cancel.store(true, Ordering::Release);
                     if let Some(b) = batch.take() {
-                        let _ = send.send(Back::Progress(ScrapeProgress {
+                        out.send(ALL, Back::Progress(ScrapeProgress {
                             active: false,
                             note: Some("Cancelled".into()),
                             ..b.progress()
                         }));
-                        wake(shared);
                     }
                 }
                 Job::Search { game, query, provider } => {
@@ -257,9 +257,8 @@ fn run(store: &Store, jobs: &Receiver<Job>, send: &Sender<Back>, shared: &Shared
                             store,
                         ),
                     };
-                    send_quota(store, send);
-                    let _ = send.send(Back::SearchResults { query, provider, result });
-                    wake(shared);
+                    send_quota(store, out, ALL);
+                    out.send(who, Back::SearchResults { query, provider, result });
                 }
                 Job::ApplyCandidate { game, candidate } => {
                     let first = game.first();
@@ -298,14 +297,13 @@ fn run(store: &Store, jobs: &Receiver<Job>, send: &Sender<Back>, shared: &Shared
                             art,
                             true,
                         );
-                        send_quota(store, send);
-                        emit_facts(&game, facts, file, &mut sent, send, shared, true);
+                        send_quota(store, out, ALL);
+                        emit_facts(&game, facts, file, &mut sent, out, ALL);
                     } else {
-                        let _ = send.send(Back::Notice(format!(
+                        out.send(who, Back::Notice(format!(
                             "Could not fetch details for {}",
                             candidate.title
                         )));
-                        wake(shared);
                     }
                     let _ = (system, id);
                 }
@@ -335,7 +333,7 @@ fn run(store: &Store, jobs: &Receiver<Job>, send: &Sender<Back>, shared: &Shared
                     let _ = (system, id);
                     let (facts, file) =
                         load_and_fetch_picture(&game, store, &mut net, &shared.folder, art, false);
-                    emit_facts(&game, facts, file, &mut sent, send, shared, true);
+                    emit_facts(&game, facts, file, &mut sent, out, ALL);
                 }
                 Job::ResetPlayerEdit { game } => {
                     for version in &game.versions {
@@ -343,10 +341,10 @@ fn run(store: &Store, jobs: &Receiver<Job>, send: &Sender<Back>, shared: &Shared
                     }
                     let (facts, file) =
                         load_and_fetch_picture(&game, store, &mut net, &shared.folder, art, false);
-                    emit_facts(&game, facts, file, &mut sent, send, shared, true);
+                    emit_facts(&game, facts, file, &mut sent, out, ALL);
                 }
                 Job::BrowseArtwork { game, slot, sgdb_id, query } => {
-                    thumb_queue.clear();
+                    thumb_queue.retain(|(w, _, _)| *w != who);
                     let outcome = browse_artwork_candidates(
                         &game,
                         slot,
@@ -358,13 +356,12 @@ fn run(store: &Store, jobs: &Receiver<Job>, send: &Sender<Back>, shared: &Shared
                         art,
                     );
                     for cand in &outcome.candidates {
-                        thumb_queue.push_back((cand.thumb_url.clone(), slot));
+                        thumb_queue.push_back((who, cand.thumb_url.clone(), slot));
                     }
-                    let _ = send.send(Back::ArtBrowse(outcome));
-                    wake(shared);
+                    out.send(who, Back::ArtBrowse(outcome));
                 }
                 Job::SetPlayerArtwork { game, slot, choice } => {
-                    thumb_queue.clear();
+                    thumb_queue.retain(|(w, _, _)| *w != who);
                     let field = slot.player_field();
                     let mut fetch_now = false;
                     let notice: Option<String> = match choice {
@@ -402,46 +399,13 @@ fn run(store: &Store, jobs: &Receiver<Job>, send: &Sender<Back>, shared: &Shared
                             fetch_now = !url.starts_with(LOCAL_ART_PREFIX);
                             Some(format!("Updated {} artwork", slot.label()))
                         }
-                        ArtChoice::LocalFile(path) => match std::fs::read(&path) {
-                            Ok(bytes) => {
-                                if bytes.len() as u64 > pictures::MOST_BYTES {
-                                    Some("Image file is too large (max 6 MB)".into())
-                                } else {
-                                    let max_side = match slot {
-                                        ArtSlot::Hero => pictures::SMALL_HERO,
-                                        ArtSlot::Logo => pictures::SMALL_LOGO,
-                                        ArtSlot::Cover => pictures::SMALL_GRID,
-                                    };
-                                    let hash: String = Sha1::digest(&bytes)
-                                        .iter()
-                                        .take(10)
-                                        .map(|b| format!("{b:02x}"))
-                                        .collect();
-                                    let name = format!("local_{hash}");
-                                    match pictures::keep_sized(
-                                        &bytes,
-                                        &shared.folder,
-                                        &name,
-                                        max_side,
-                                    ) {
-                                        Ok(file) => {
-                                            let val = format!("{LOCAL_ART_PREFIX}{file}");
-                                            for version in &game.versions {
-                                                let _ = store.set_player(
-                                                    version.folder(),
-                                                    &version.identity.id,
-                                                    field,
-                                                    Some(&val),
-                                                );
-                                            }
-                                            Some(format!("Applied local {} image", slot.label()))
-                                        }
-                                        Err(e) => Some(format!("Could not read image: {e}")),
-                                    }
-                                }
-                            }
-                            Err(e) => Some(format!("Could not open image file: {e}")),
-                        },
+                        ArtChoice::LocalFile(path) => Some(match std::fs::read(&path) {
+                            Ok(bytes) => keep_own_art(&bytes, slot, &game, store, &shared.folder),
+                            Err(e) => format!("Could not open image file: {e}"),
+                        }),
+                        ArtChoice::Image(bytes) => {
+                            Some(keep_own_art(&bytes, slot, &game, store, &shared.folder))
+                        }
                     };
                     let (facts, file) = load_and_fetch_picture(
                         &game,
@@ -451,10 +415,9 @@ fn run(store: &Store, jobs: &Receiver<Job>, send: &Sender<Back>, shared: &Shared
                         art,
                         fetch_now,
                     );
-                    emit_facts(&game, facts, file, &mut sent, send, shared, true);
+                    emit_facts(&game, facts, file, &mut sent, out, ALL);
                     if let Some(msg) = notice {
-                        let _ = send.send(Back::Notice(msg));
-                        wake(shared);
+                        out.send(who, Back::Notice(msg));
                     }
                 }
                 Job::TestIgdb { client_id, client_secret } => {
@@ -475,8 +438,7 @@ fn run(store: &Store, jobs: &Receiver<Job>, send: &Sender<Back>, shared: &Shared
                         }
                         Err(e) => Err(e),
                     };
-                    let _ = send.send(Back::IgdbTest(msg));
-                    wake(shared);
+                    out.send(who, Back::IgdbTest(msg));
                 }
                 Job::TestSteamGridDb { api_key } => {
                     let prev_online = shared.online.swap(true, Ordering::Relaxed);
@@ -490,8 +452,7 @@ fn run(store: &Store, jobs: &Receiver<Job>, send: &Sender<Back>, shared: &Shared
                         }
                         Err(e) => Err(e),
                     };
-                    let _ = send.send(Back::SgdbTest(msg));
-                    wake(shared);
+                    out.send(who, Back::SgdbTest(msg));
                 }
                 Job::SetSgdbOptions(opts) => {
                     sgdb_opts = opts;
@@ -508,19 +469,18 @@ fn run(store: &Store, jobs: &Receiver<Job>, send: &Sender<Back>, shared: &Shared
         }
 
         // Priority 1: instant local SQLite/disk reads for visible games (zero network!).
-        if let Some(game) = cached_queue.pop_front() {
+        if let Some((who, game)) = cached_queue.pop_front() {
             let (facts, file) =
                 load_and_fetch_picture(&game, store, &mut net, &shared.folder, art, false);
-            emit_facts(&game, facts, file, &mut sent, send, shared, false);
+            emit_facts(&game, facts, file, &mut sent, out, who);
             continue;
         }
 
         // Priority 1b: stream lightweight thumbnails for the open Change Artwork picker one at a
         // time so switching tabs or clicking Apply stays instantaneous.
-        if let Some((thumb_url, slot)) = thumb_queue.pop_front() {
+        if let Some((who, thumb_url, slot)) = thumb_queue.pop_front() {
             if let Some(img) = load_art_thumb(&thumb_url, slot, &mut net, store, &shared.folder) {
-                let _ = send.send(Back::ArtThumb { url: thumb_url, image: img });
-                wake(shared);
+                out.send(who, Back::ArtThumb { url: thumb_url, image: img });
             }
             continue;
         }
@@ -528,12 +488,11 @@ fn run(store: &Store, jobs: &Receiver<Job>, send: &Sender<Back>, shared: &Shared
         // Priority 2: active manual scrape batch, one game per loop iteration so UI stays snappy.
         if let Some(mut active) = batch.take() {
             if shared.cancel.load(Ordering::Acquire) {
-                let _ = send.send(Back::Progress(ScrapeProgress {
+                out.send(ALL, Back::Progress(ScrapeProgress {
                     active: false,
                     note: Some("Cancelled".into()),
                     ..active.progress()
                 }));
-                wake(shared);
                 continue;
             }
             if active.wait().is_some() {
@@ -549,8 +508,7 @@ fn run(store: &Store, jobs: &Receiver<Job>, send: &Sender<Back>, shared: &Shared
                     provider => provider,
                 };
                 active.asked = provider;
-                let _ = send.send(Back::Progress(active.progress()));
-                wake(shared);
+                out.send(ALL, Back::Progress(active.progress()));
                 let outcome = scrape_one(
                     &game,
                     provider,
@@ -567,7 +525,7 @@ fn run(store: &Store, jobs: &Receiver<Job>, send: &Sender<Back>, shared: &Shared
                     store,
                     &shared.folder,
                 );
-                send_quota(store, send);
+                send_quota(store, out, ALL);
                 match outcome {
                     ScrapeOutcome::Done { facts, file, matched } => {
                         active.queue.pop_front();
@@ -577,29 +535,26 @@ fn run(store: &Store, jobs: &Receiver<Job>, send: &Sender<Back>, shared: &Shared
                         } else {
                             active.missed += 1;
                         }
-                        emit_facts(&game, *facts, file, &mut sent, send, shared, true);
+                        emit_facts(&game, *facts, file, &mut sent, out, ALL);
                     }
                     ScrapeOutcome::PutOff { wait, why, facts, file } => {
                         // What is known of it by now is shown already.
-                        emit_facts(&game, *facts, file, &mut sent, send, shared, true);
+                        emit_facts(&game, *facts, file, &mut sent, out, ALL);
                         if !active.put_off(wait) {
-                            let _ = send.send(Back::Progress(stopped(&active, why)));
-                            wake(shared);
+                            out.send(ALL, Back::Progress(stopped(&active, why)));
                             continue;
                         }
                     }
                     ScrapeOutcome::Stopped(reason) => {
-                        let _ = send.send(Back::Progress(stopped(&active, reason)));
-                        wake(shared);
+                        out.send(ALL, Back::Progress(stopped(&active, reason)));
                         continue;
                     }
                 }
                 let more = !active.queue.is_empty();
-                let _ = send.send(Back::Progress(ScrapeProgress {
+                out.send(ALL, Back::Progress(ScrapeProgress {
                     note: (!more).then(|| active.summary()),
                     ..active.progress()
                 }));
-                wake(shared);
                 if more {
                     batch = Some(active);
                 }
@@ -613,15 +568,38 @@ fn stopped(active: &ActiveBatch, why: String) -> ScrapeProgress {
     ScrapeProgress { active: false, stopped: true, note: Some(why), ..active.progress() }
 }
 
-fn wake(shared: &Shared) {
-    shared.waker.lock().unwrap_or_else(PoisonError::into_inner).wake();
+fn send_quota(store: &Store, out: &Out, who: Who) {
+    out.send(
+        who,
+        Back::Quota {
+            regvault_today: store.requests(REGVAULT.name, net::today()),
+            regvault_limit: REGVAULT.per_day,
+        },
+    );
 }
 
-fn send_quota(store: &Store, send: &Sender<Back>) {
-    let _ = send.send(Back::Quota {
-        regvault_today: store.requests(REGVAULT.name, net::today()),
-        regvault_limit: REGVAULT.per_day,
-    });
+/// Keeps the player's own picture for a slot of a game, and says how that went.
+fn keep_own_art(bytes: &[u8], slot: ArtSlot, game: &Game, store: &Store, folder: &Path) -> String {
+    if bytes.len() as u64 > pictures::MOST_BYTES {
+        return format!("Image file is too large (max {} MB)", pictures::MOST_BYTES >> 20);
+    }
+    let max_side = match slot {
+        ArtSlot::Hero => pictures::SMALL_HERO,
+        ArtSlot::Logo => pictures::SMALL_LOGO,
+        ArtSlot::Cover => pictures::SMALL_GRID,
+    };
+    let hash: String = Sha1::digest(bytes).iter().take(10).map(|b| format!("{b:02x}")).collect();
+    match pictures::keep_sized(bytes, folder, &format!("local_{hash}"), max_side) {
+        Ok(file) => {
+            let url = format!("{LOCAL_ART_PREFIX}{file}");
+            for version in &game.versions {
+                let (folder, id) = (version.folder(), &version.identity.id);
+                let _ = store.set_player(folder, id, slot.player_field(), Some(&url));
+            }
+            format!("Applied local {} image", slot.label())
+        }
+        Err(e) => format!("Could not read image: {e}"),
+    }
 }
 
 fn facts_fingerprint(facts: &record::Facts, files: &PictureFiles) -> u64 {
@@ -632,26 +610,26 @@ fn facts_fingerprint(facts: &record::Facts, files: &PictureFiles) -> u64 {
     hasher.finish()
 }
 
+/// Tells `who` what is known of a game, unless they were told the same last. [`ALL`] are told
+/// always, as it changed.
 fn emit_facts(
     game: &Game,
     facts: record::Facts,
     files: PictureFiles,
-    sent: &mut HashMap<(usize, String), u64>,
-    send: &Sender<Back>,
-    shared: &Shared,
-    force: bool,
+    sent: &mut Sent,
+    out: &Out,
+    who: Who,
 ) {
-    let key = game.key();
+    let told = sent.entry(game.key()).or_default();
     let fp = facts_fingerprint(&facts, &files);
-    if !force && sent.get(&key) == Some(&fp) {
+    if who == ALL {
+        told.clear();
+    } else if told.insert(who, fp) == Some(fp) {
         return;
     }
-    sent.insert(key, fp);
     let system = game.first().system;
     let ids = game.versions.iter().map(|v| v.identity.id.clone()).collect();
-    if send.send(Back::Facts(system, ids, Arc::new(facts), files)).is_ok() {
-        wake(shared);
-    }
+    out.send(who, Back::Facts(system, ids, Arc::new(facts), files));
 }
 
 /// Loads all locally cached records for a game (bundled lists, `meta_player`, cached provider
@@ -785,7 +763,7 @@ fn scrape_one(
     game: &Game,
     provider: ProviderChoice,
     missing_only: bool,
-    sgdb_opts: steamgriddb::Options,
+    sgdb_opts: SgdbOptions,
     art: ArcadeArt,
     hasheous: &mut hasheous::Hasheous,
     hub: &mut hub::Hub,

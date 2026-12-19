@@ -883,7 +883,7 @@ impl SetupView {
         text.draw(canvas, (gap * 1.3 + 30.0 * u, by), &setup.title(), 22.0 * u, head_face, c.text);
 
         // Client-side window buttons (hidden in fullscreen and on Android).
-        let right_edge = if !setup.facts.is_fullscreen && !setup.facts.android {
+        let right_edge = if !setup.facts.is_fullscreen && !setup.facts.android && crate::OWN_WINDOW {
             let ([min_r, max_r, close_r], next_right) = crate::draw::draw_window_controls(
                 canvas,
                 text,
@@ -1323,7 +1323,7 @@ impl SetupView {
             };
             canvas.fill(Rect::new(0.0, 0.0, size.0, header_bottom), hdr_fill);
             canvas.fill(Rect::new(0.0, header_bottom - 1.0, size.0, 1.0), c.high);
-            if !setup.facts.is_fullscreen && !setup.facts.android {
+            if !setup.facts.is_fullscreen && !setup.facts.android && crate::OWN_WINDOW {
                 self.hits.push((Rect::new(0.0, 0.0, size.0, header_bottom), Hit::TitleBarDrag));
             }
             let back_s = 40.0 * u;
@@ -1340,7 +1340,7 @@ impl SetupView {
             );
             self.hits.push((back_r, Hit::Back));
 
-            let title_right = if !fm.portrait && !setup.facts.is_fullscreen && !setup.facts.android
+            let title_right = if !fm.portrait && !setup.facts.is_fullscreen && !setup.facts.android && crate::OWN_WINDOW
             {
                 let ([min_r, max_r, close_r], next_right) = crate::draw::draw_window_controls(
                     canvas,
@@ -7934,7 +7934,7 @@ impl SetupView {
         f01_button(canvas, text, &f, back_r, back_label, false, false, u);
         self.hits.push((back_r, Hit::Back));
 
-        let right_edge = if !setup.facts.is_fullscreen && !setup.facts.android {
+        let right_edge = if !setup.facts.is_fullscreen && !setup.facts.android && crate::OWN_WINDOW {
             let ([min_r, max_r, close_r], next_right) = crate::draw::draw_window_controls(
                 canvas,
                 text,
@@ -8562,7 +8562,7 @@ impl SetupView {
         canvas.fill(Rect::new(0.0, 0.0, size.0, header_bottom), f.surface);
         canvas.fill(Rect::new(0.0, header_bottom - 1.0, size.0, 1.0), f.border);
         canvas.fill(Rect::new(0.0, 0.0, size.0, (2.0 * u).max(2.0)), f.accent);
-        if !setup.facts.is_fullscreen && !setup.facts.android {
+        if !setup.facts.is_fullscreen && !setup.facts.android && crate::OWN_WINDOW {
             self.hits.push((Rect::new(0.0, 0.0, size.0, header_bottom), Hit::TitleBarDrag));
         }
         let back_s = 44.0 * u;
@@ -8579,7 +8579,7 @@ impl SetupView {
         );
         self.hits.push((back_r, Hit::Back));
 
-        let title_right = if !fm.portrait && !setup.facts.is_fullscreen && !setup.facts.android {
+        let title_right = if !fm.portrait && !setup.facts.is_fullscreen && !setup.facts.android && crate::OWN_WINDOW {
             let ([min_r, max_r, close_r], next_right) = crate::draw::draw_window_controls(
                 canvas,
                 text,

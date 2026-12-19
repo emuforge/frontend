@@ -382,7 +382,7 @@ pub(crate) fn draw_csd_if_windowed(
     bar: Rect,
     u: f32,
 ) -> f32 {
-    if !home.is_fullscreen && !cfg!(target_os = "android") {
+    if !home.is_fullscreen && crate::OWN_WINDOW {
         let c = home.theme.colours;
         let ([min_r, max_r, close_r], next_right) = crate::draw::draw_window_controls(
             canvas,

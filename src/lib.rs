@@ -43,6 +43,7 @@ pub mod mobile;
 pub mod places;
 pub mod qr;
 pub mod range_reader;
+pub mod remote;
 pub mod report;
 pub mod saves;
 pub mod saves_view;
@@ -126,6 +127,9 @@ pub const DESKTOP: forge_app::desktop::App = forge_app::desktop::App {
 
 /// emuforge's name, drawn (`tools/logos.sh`), for the top of the home screen.
 pub const NAME_LOGO: &[u8] = include_bytes!("../assets/logo/emuforge-text.png");
+
+/// Whether the app has a window that it can close and size: not in a browser or on Android.
+pub(crate) const OWN_WINDOW: bool = !cfg!(any(target_os = "android", target_family = "wasm"));
 
 /// A system's place in [`SYSTEMS`], by its folder's name.
 pub fn system(folder: &str) -> Option<usize> {

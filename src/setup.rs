@@ -2752,6 +2752,17 @@ impl Setup {
         }
     }
 
+    /// Says which accounts a server has, as it does not give them away.
+    pub fn note_server_accounts(&mut self) {
+        let info = &self.facts.server_info;
+        if info.has_igdb && self.igdb_status.is_none() {
+            self.igdb_status = Some((true, "The server has IGDB credentials".into()));
+        }
+        if info.has_sgdb && self.sgdb_status.is_none() {
+            self.sgdb_status = Some((true, "The server has a SteamGridDB key".into()));
+        }
+    }
+
     /// Applies the outcome of a live IGDB test.
     pub fn apply_igdb_test(&mut self, res: Result<String, String>) {
         self.igdb_testing = false;

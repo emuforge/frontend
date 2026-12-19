@@ -509,6 +509,7 @@ pub struct Home {
     pub(crate) edit_modal: Option<EditModal>,
     pub(crate) research_modal: Option<ResearchModal>,
     pub(crate) art_modal: Option<ArtModal>,
+    wants_art_file: bool,
     /// What the bottom bar says for a while, such as why a game did not start.
     pub said: Option<(String, Instant)>,
     /// A game that is being played: nothing else is done in the meantime.
@@ -638,12 +639,6 @@ impl Home {
         self.changed = true;
     }
 
-    /// Mutable access to the metadata store so the WebAssembly host can inject fetched facts/art.
-    #[cfg(target_family = "wasm")]
-    pub fn meta_mut(&mut self) -> Option<&mut Meta> {
-        self.meta.as_mut()
-    }
-
     /// Takes a pending WebAssembly game launch request `(system_idx, emulator_id, path, title)`.
     #[cfg(target_family = "wasm")]
     pub fn take_pending_launch(&mut self) -> Option<(usize, String, String, String)> {
@@ -700,6 +695,7 @@ impl Home {
             edit_modal: None,
             research_modal: None,
             art_modal: None,
+            wants_art_file: false,
             said: None,
             playing: None,
             game: None,
@@ -1612,7 +1608,7 @@ impl Home {
                             Some(Flow::Stay)
                         }
                         Button::East => {
-                            self.quit_confirm = Some(false);
+                            self.ask_to_quit();
                             Some(Flow::Stay)
                         }
                         _ => Some(Flow::Stay),
@@ -1654,7 +1650,7 @@ impl Home {
                         Button::East if self.search.open || !self.search.query.is_empty() => {
                             self.close_search(true);
                         }
-                        Button::East => self.quit_confirm = Some(false),
+                        Button::East => self.ask_to_quit(),
                         _ => {}
                     }
                 } else if matches!(self.layout, Layout::List | Layout::Compact) {
@@ -1679,7 +1675,7 @@ impl Home {
                         Button::East if self.search.open || !self.search.query.is_empty() => {
                             self.close_search(true);
                         }
-                        Button::East => self.quit_confirm = Some(false),
+                        Button::East => self.ask_to_quit(),
                         _ => {}
                     }
                 } else {
@@ -1718,7 +1714,7 @@ impl Home {
                         Button::East if self.search.open || !self.search.query.is_empty() => {
                             self.close_search(true);
                         }
-                        Button::East => self.quit_confirm = Some(false),
+                        Button::East => self.ask_to_quit(),
                         _ => {}
                     }
                 }
@@ -1931,7 +1927,7 @@ impl Home {
                             Some(Flow::Stay)
                         }
                         Button::East => {
-                            self.quit_confirm = Some(false);
+                            self.ask_to_quit();
                             Some(Flow::Stay)
                         }
                         _ => Some(Flow::Stay),
@@ -1958,7 +1954,7 @@ impl Home {
                         Button::East if self.search.open || !self.search.query.is_empty() => {
                             self.close_search(true);
                         }
-                        Button::East => self.quit_confirm = Some(false),
+                        Button::East => self.ask_to_quit(),
                         _ => {}
                     }
                 } else if matches!(self.layout, Layout::List | Layout::Compact) {
@@ -1978,7 +1974,7 @@ impl Home {
                         Button::East if self.search.open || !self.search.query.is_empty() => {
                             self.close_search(true);
                         }
-                        Button::East => self.quit_confirm = Some(false),
+                        Button::East => self.ask_to_quit(),
                         _ => {}
                     }
                 } else {
@@ -2004,7 +2000,7 @@ impl Home {
                         Button::East if self.search.open || !self.search.query.is_empty() => {
                             self.close_search(true);
                         }
-                        Button::East => self.quit_confirm = Some(false),
+                        Button::East => self.ask_to_quit(),
                         _ => {}
                     }
                 }
@@ -2198,7 +2194,7 @@ impl Home {
                         Button::East if self.search.open || !self.search.query.is_empty() => {
                             self.close_search(true);
                         }
-                        Button::East => self.quit_confirm = Some(false),
+                        Button::East => self.ask_to_quit(),
                         _ => {}
                     },
                     Layout::Tiles => match button {
@@ -2219,7 +2215,7 @@ impl Home {
                         Button::East if self.search.open || !self.search.query.is_empty() => {
                             self.close_search(true);
                         }
-                        Button::East => self.quit_confirm = Some(false),
+                        Button::East => self.ask_to_quit(),
                         _ => {}
                     },
                     Layout::List => match button {
@@ -2232,7 +2228,7 @@ impl Home {
                         Button::East if self.search.open || !self.search.query.is_empty() => {
                             self.close_search(true);
                         }
-                        Button::East => self.quit_confirm = Some(false),
+                        Button::East => self.ask_to_quit(),
                         _ => {}
                     },
                 }
@@ -2688,7 +2684,7 @@ impl Home {
                     modal.has_player_override = false;
                     modal.is_hidden = false;
                 }
-                ArtChoice::LocalFile(_) => {
+                ArtChoice::LocalFile(_) | ArtChoice::Image(_) => {
                     modal.local_path = None;
                     modal.has_player_override = true;
                     modal.is_hidden = false;
@@ -2696,6 +2692,27 @@ impl Home {
             }
         }
         self.changed = true;
+    }
+
+    /// Lets the player give a picture of their own: by its path, or in a browser, which has no
+    /// paths, with its file picker.
+    fn open_own_art(&mut self) {
+        if cfg!(target_family = "wasm") {
+            self.wants_art_file = self.art_modal.is_some();
+        } else if let Some(modal) = &mut self.art_modal {
+            modal.local_path = Some(String::new());
+        }
+    }
+
+    /// Whether the player wants to give a picture of their own, which the host asks for and
+    /// brings to [`Home::own_art`].
+    pub fn take_wants_art_file(&mut self) -> bool {
+        std::mem::take(&mut self.wants_art_file)
+    }
+
+    /// The picture that the player gave for the slot that is open: the bytes of its file.
+    pub fn own_art(&mut self, bytes: Vec<u8>) {
+        self.apply_art_choice(ArtChoice::Image(bytes));
     }
 
     fn apply_art_local_path(&mut self) {
@@ -5174,8 +5191,17 @@ impl Home {
             "F11".into(),
             StartAction::Fullscreen,
         ));
-        items.push((ui::CLOSE, "Quit emuforge".into(), String::new(), StartAction::Quit));
+        // A browser closes its tabs itself.
+        if !cfg!(target_family = "wasm") {
+            items.push((ui::CLOSE, "Quit emuforge".into(), String::new(), StartAction::Quit));
+        }
         items
+    }
+
+    fn ask_to_quit(&mut self) {
+        if !cfg!(target_family = "wasm") {
+            self.quit_confirm = Some(false);
+        }
     }
 
     fn run_start_action(&mut self, action: StartAction) -> Flow {
@@ -5222,7 +5248,7 @@ impl Home {
             }
             StartAction::Quit => {
                 self.start_menu = None;
-                self.quit_confirm = Some(false);
+                self.ask_to_quit();
             }
         }
         self.changed = true;
@@ -6409,7 +6435,7 @@ impl View for Home {
                         modal.footer_btn = Some(next);
                     }
                     Button::South => match fb {
-                        0 => modal.local_path = Some(String::new()),
+                        0 => self.open_own_art(),
                         1 => {
                             self.apply_art_choice(ArtChoice::Hide);
                             return Flow::Stay;
@@ -6834,7 +6860,7 @@ impl View for Home {
                     self.start_menu = Some(0);
                     self.anim.on_overlay_open(self.gpu_accelerated);
                 }
-                Button::East => self.quit_confirm = Some(false),
+                Button::East => self.ask_to_quit(),
                 _ => {}
             }
             self.changed = true;
@@ -6905,7 +6931,7 @@ impl View for Home {
             Button::South => return self.play_version(None),
             Button::East if self.search.open => self.delete(),
             Button::East if !self.search.query.is_empty() => self.close_search(true),
-            Button::East => self.quit_confirm = Some(false),
+            Button::East => self.ask_to_quit(),
         }
         self.changed = true;
         Flow::Stay
@@ -7024,19 +7050,14 @@ impl View for Home {
                         }
                     }
                     ArtHit::LocalToggle => {
-                        if let Some(m) = &mut self.art_modal {
-                            if m.local_path.is_some() {
-                                m.local_path = None;
-                            } else {
-                                m.local_path = Some(String::new());
-                            }
+                        match &mut self.art_modal {
+                            Some(m) if m.local_path.is_some() => m.local_path = None,
+                            _ => self.open_own_art(),
                         }
                     }
                     ArtHit::LocalInput => {
-                        if let Some(m) = &mut self.art_modal
-                            && m.local_path.is_none()
-                        {
-                            m.local_path = Some(String::new());
+                        if self.art_modal.as_ref().is_some_and(|m| m.local_path.is_none()) {
+                            self.open_own_art();
                         }
                     }
                     ArtHit::LocalApply => self.apply_art_local_path(),

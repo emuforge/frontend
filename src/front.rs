@@ -77,7 +77,7 @@ pub struct Front {
     >,
     /// Games cached from the active native `emuserver` session.
     #[cfg(not(target_family = "wasm"))]
-    pub server_games: Vec<crate::server_client::RemoteGame>,
+    pub server_games: Vec<crate::remote::RemoteGame>,
     /// Cores advertised by the active native `emuserver` session.
     #[cfg(not(target_family = "wasm"))]
     pub server_cores: Vec<crate::server_client::RemoteCore>,
@@ -89,7 +89,6 @@ impl Front {
         home.set_layout(settings.view);
         home.set_theme_spec(settings.theme.clone());
         home.set_provider(settings.provider);
-        #[cfg(not(target_family = "wasm"))]
         if let Some(meta) = &home.meta {
             meta.set_sgdb_options(settings.sgdb_options());
         }
@@ -278,6 +277,7 @@ impl Front {
         if let Some(setup) = &mut self.setup {
             setup.facts.server_mode = self.server_mode;
             setup.facts.server_info = info;
+            setup.note_server_accounts();
         }
         self.changed = true;
     }
@@ -677,17 +677,6 @@ impl Front {
             }
             Effect::SaveCredentials => {
                 if let Some(setup) = &self.setup {
-                    if self.server_mode {
-                        let json = serde_json::json!({
-                            "action": "save_creds",
-                            "igdb_id": setup.igdb_client_id.trim(),
-                            "igdb_secret": setup.igdb_client_secret.trim(),
-                            "sgdb_key": setup.sgdb_api_key.trim(),
-                        })
-                        .to_string();
-                        self.pending_actions.push(json);
-                        return;
-                    }
                     let mut creds = Credentials::read(&self.data);
                     creds.igdb_client_id = setup.igdb_client_id.trim().to_owned();
                     creds.igdb_client_secret = setup.igdb_client_secret.trim().to_owned();
@@ -700,16 +689,6 @@ impl Front {
                 return;
             }
             Effect::TestIgdb { client_id, client_secret } => {
-                if self.server_mode {
-                    let json = serde_json::json!({
-                        "action": "test_igdb",
-                        "client_id": client_id,
-                        "client_secret": client_secret,
-                    })
-                    .to_string();
-                    self.pending_actions.push(json);
-                    return;
-                }
                 if let Some(meta) = &mut self.home.meta {
                     meta.test_igdb(client_id, client_secret);
                 } else if let Some(setup) = &mut self.setup {
@@ -718,15 +697,6 @@ impl Front {
                 return;
             }
             Effect::TestSteamGridDb { api_key } => {
-                if self.server_mode {
-                    let json = serde_json::json!({
-                        "action": "test_sgdb",
-                        "api_key": api_key,
-                    })
-                    .to_string();
-                    self.pending_actions.push(json);
-                    return;
-                }
                 if let Some(meta) = &mut self.home.meta {
                     meta.test_steamgriddb(api_key);
                 } else if let Some(setup) = &mut self.setup {
@@ -735,7 +705,6 @@ impl Front {
                 return;
             }
             Effect::SgdbOptions => {
-                #[cfg(not(target_family = "wasm"))]
                 if let Some(meta) = &self.home.meta {
                     meta.set_sgdb_options(self.settings.sgdb_options());
                 }
@@ -748,19 +717,6 @@ impl Front {
                 self.home.fetch_arcade_art();
             }
             Effect::ScrapeSystem(sys) => {
-                if self.server_mode {
-                    let folder = sys.and_then(|i| SYSTEMS.get(i)).map(|s| s.folder);
-                    let json = serde_json::json!({
-                        "action": "scrape",
-                        "system": folder,
-                    })
-                    .to_string();
-                    self.pending_actions.push(json);
-                    if let Some(setup) = &mut self.setup {
-                        setup.said = Some("Started server-side metadata scrape...".into());
-                    }
-                    return;
-                }
                 self.home.scrape_system(sys, true);
                 self.setup = None;
                 return;
@@ -795,7 +751,8 @@ impl Front {
                 return;
             }
             Effect::ServerScrapeMissing => {
-                self.pending_actions.push(r#"{"action":"scrape","system":null}"#.into());
+                self.home.scrape_system(None, true);
+                self.setup = None;
                 return;
             }
             Effect::ServerOpenMetadata => {

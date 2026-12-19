@@ -91,7 +91,8 @@ pub enum Kind {
 }
 
 /// Which picture is an arcade game's banner.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum ArcadeBanner {
     /// Wide art that was made for it, where a provider has some, or else its marquee.
     #[default]
@@ -105,7 +106,8 @@ pub enum ArcadeBanner {
 }
 
 /// Which picture is an arcade game's cover.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum ArcadeCover {
     /// Its flyer.
     #[default]
@@ -164,7 +166,7 @@ choices! { ArcadeCover,
 }
 
 /// Which pictures stand for an arcade game, which has no box.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArcadeArt {
     /// Its banner.
     pub banner: ArcadeBanner,
@@ -178,8 +180,34 @@ pub const HIDE_ART_URL: &str = "emuforge:none";
 /// Prefix for locally imported artwork files stored inside `data/pictures/`.
 pub const LOCAL_ART_PREFIX: &str = "local:";
 
+/// Which classes of SteamGridDB's artwork are fetched.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SgdbOptions {
+    /// Fetch widescreen Hero banners (`Kind::Hero`).
+    pub heroes: bool,
+    /// Fetch transparent game title wordmarks (`Kind::Logo`).
+    pub logos: bool,
+    /// Fetch uniform 2:3 vertical Grids (`Kind::Grid`).
+    pub grids: bool,
+}
+
+impl Default for SgdbOptions {
+    fn default() -> Self {
+        Self { heroes: true, logos: true, grids: false }
+    }
+}
+
+impl SgdbOptions {
+    /// Whether any artwork class is enabled.
+    #[must_use]
+    pub const fn any(self) -> bool {
+        self.heroes || self.logos || self.grids
+    }
+}
+
 /// Which visual artwork slot the player is browsing or overriding for a game.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum ArtSlot {
     /// Portrait box cover / 2:3 grid poster.
     Cover,
@@ -231,6 +259,8 @@ pub enum ArtChoice {
     Url(String),
     /// Import a local image file from disk into `data/pictures/` and pin it.
     LocalFile(std::path::PathBuf),
+    /// Import an image whose bytes are at hand, as from a browser's file picker, and pin it.
+    Image(Vec<u8>),
     /// Explicitly hide this artwork slot (falls back to cartridge art or title text).
     Hide,
     /// Remove the player override for this slot and restore auto-scraped art.
@@ -238,7 +268,7 @@ pub enum ArtChoice {
 }
 
 /// One SteamGridDB game match selectable inside the artwork picker.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArtGameMatch {
     /// SteamGridDB numeric game ID.
     pub id: u64,
@@ -249,7 +279,7 @@ pub struct ArtGameMatch {
 }
 
 /// One candidate image shown in the Change Artwork thumbnail gallery.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArtCandidate {
     /// Short provider badge (`SGDB`, `REG-Vault`, `IGDB`, `Hub`, `Local`).
     pub source: String,
@@ -385,7 +415,7 @@ impl Record {
 }
 
 /// A value, and whom it is from.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Sourced<T> {
     /// The value.
     pub value: T,
@@ -399,7 +429,8 @@ pub struct Sourced<T> {
 
 /// **What is shown of a game**: the surest value of each field, from all its records. It is data,
 /// apart from how it is drawn.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Facts {
     /// A custom or provider-supplied display title (only overrides the list/file name when the
     /// player edited it).
@@ -590,7 +621,7 @@ pub fn join_arcade(records: &[Record], art: ArcadeArt) -> Facts {
 }
 
 /// One search result candidate returned by a provider for interactive re-search.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Candidate {
     /// The provider name (`regvault` or `igdb`).
     pub provider: String,
@@ -609,7 +640,8 @@ pub struct Candidate {
 }
 
 /// Editable fields written to the `meta_player` table (always wins over every provider).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct PlayerEdit {
     /// Display title.
     pub title: String,

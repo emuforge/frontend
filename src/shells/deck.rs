@@ -2567,7 +2567,7 @@ fn draw_deck_mobile_topbar(
     let glass = if light { Rgba(255, 255, 255, 232) } else { Rgba(13, 20, 34, 224) };
     let border = if light { c.high } else { Rgba(255, 255, 255, 36) };
 
-    if !cfg!(target_os = "android") && !home.is_fullscreen {
+    if crate::OWN_WINDOW && !home.is_fullscreen {
         home.hits.push((bar, Hit::TitleBarDrag));
     }
 
@@ -2608,7 +2608,7 @@ fn draw_deck_mobile_topbar(
     home.hits.push((brand_r, Hit::StartMenu));
 
     // Right edge (keep desktop CSD buttons accessible when windowed on wide desktop in Mobile Mode)
-    let mut right = if wide_mobile && !home.is_fullscreen && !cfg!(target_os = "android") {
+    let mut right = if wide_mobile && !home.is_fullscreen && crate::OWN_WINDOW {
         draw_csd_if_windowed(home, canvas, bar, u)
     } else {
         bar.x + bar.w - pad

@@ -1600,6 +1600,11 @@ impl Drop for Image {
 }
 
 impl Image {
+    /// Its pixels, four bytes each, and its size.
+    pub fn pixels(&self) -> (&[u8], u32, u32) {
+        (&self.top.2, self.top.0, self.top.1)
+    }
+
     /// A picture of `size`, with four bytes for each pixel.
     pub fn new(rgba: Vec<u8>, (width, height): (u32, u32)) -> Self {
         let opaque = rgba.as_chunks::<4>().0.iter().all(|px| px[3] == 255);

@@ -13,7 +13,7 @@
 use serde_json::Value;
 
 use super::net::{Answer, Later, Net, STEAMGRIDDB};
-use super::record::{ArtCandidate, ArtGameMatch, ArtSlot, Credit, How, Kind, Picture, Record};
+use super::record::{ArtCandidate, ArtGameMatch, ArtSlot, Credit, How, Kind, Picture, Record, SgdbOptions};
 use super::regvault::bare;
 use super::store::Store;
 use super::{Ask, Found, Game};
@@ -28,31 +28,6 @@ pub const CDN_PREFIXES: [&str; 2] =
 
 /// Maximum JSON response size read from SteamGridDB API v2 (512 KiB).
 const MOST_BYTES: u64 = 512 << 10;
-
-/// User preferences controlling which SteamGridDB artwork classes are fetched.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Options {
-    /// Fetch widescreen Hero banners (`Kind::Hero`).
-    pub heroes: bool,
-    /// Fetch transparent game title wordmarks (`Kind::Logo`).
-    pub logos: bool,
-    /// Fetch uniform 2:3 vertical Grids (`Kind::Grid`).
-    pub grids: bool,
-}
-
-impl Default for Options {
-    fn default() -> Self {
-        Self { heroes: true, logos: true, grids: false }
-    }
-}
-
-impl Options {
-    /// Whether any artwork class is enabled.
-    #[must_use]
-    pub const fn any(self) -> bool {
-        self.heroes || self.logos || self.grids
-    }
-}
 
 /// Whether `url` belongs to SteamGridDB's image CDN.
 #[must_use]
@@ -375,7 +350,7 @@ pub fn look_up(
     game: &Game,
     known: &[Record],
     api_key: &str,
-    opts: Options,
+    opts: SgdbOptions,
     ask: &mut Ask<'_>,
 ) -> Result<Option<Found>, Later> {
     let key = api_key.trim();

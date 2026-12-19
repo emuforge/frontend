@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::remote::RemoteGame;
 use crate::setup::{ServerInfo, ServerKeyInfo, ServerProfileSummary};
 
 /// Result of `GET /api/me`.
@@ -34,43 +35,6 @@ pub struct RemoteCore {
     pub size: u64,
 }
 
-/// One remote game entry from `GET /api/games`.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
-pub struct RemoteGame {
-    pub id: String,
-    #[serde(default)]
-    pub meta_id: String,
-    pub system: String,
-    pub emulator_id: String,
-    pub title: String,
-    #[serde(default)]
-    pub tags: String,
-    pub filename: String,
-    pub size: u64,
-    pub modified: i64,
-    #[serde(default)]
-    pub has_core: bool,
-    pub rom_url: String,
-    #[serde(default)]
-    pub description: Option<String>,
-    #[serde(default)]
-    pub year: Option<String>,
-    #[serde(default)]
-    pub developer: Option<String>,
-    #[serde(default)]
-    pub genre: Option<String>,
-    #[serde(default)]
-    pub box_art: Option<String>,
-    #[serde(default)]
-    pub hero: Option<String>,
-    #[serde(default)]
-    pub logo: Option<String>,
-    #[serde(default)]
-    pub plays: u32,
-    #[serde(default)]
-    pub played: Option<i64>,
-}
-
 /// One immutable save version from `GET /api/games/{id}/saves`.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct RemoteSave {
@@ -82,6 +46,11 @@ pub struct RemoteSave {
     pub size: u64,
     pub sha256: String,
     pub created_at: i64,
+    /// The core that wrote it, and its build, where that is known.
+    #[serde(default)]
+    pub core: String,
+    #[serde(default)]
+    pub build: String,
 }
 
 /// One profile row from `GET /api/server/profiles`.
@@ -91,41 +60,6 @@ pub struct RemoteProfile {
     pub name: String,
     #[serde(default)]
     pub is_admin: bool,
-}
-
-/// Phase 4 remote streaming capability matrix from `GET /api/stream/capabilities`.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
-pub struct StreamCapabilities {
-    pub backend: String,
-    pub available: bool,
-    #[serde(default)]
-    pub video_codecs: Vec<String>,
-    #[serde(default)]
-    pub audio_codecs: Vec<String>,
-    #[serde(default)]
-    pub native_cores: Vec<String>,
-    #[serde(default)]
-    pub wasm_fallback_blocked: Vec<String>,
-    #[serde(default)]
-    pub has_ice_servers: bool,
-}
-
-/// One active remote streaming session lease from `/api/stream/sessions`.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
-pub struct StreamSession {
-    pub id: String,
-    pub profile_id: String,
-    pub game_id: String,
-    pub emulator_id: String,
-    pub video_codec: String,
-    pub audio_codec: String,
-    pub max_width: u32,
-    pub max_height: u32,
-    pub fps: u32,
-    pub signaling_path: String,
-    pub state: String,
-    pub created_at: i64,
-    pub expires_at: i64,
 }
 
 #[derive(Deserialize)]
@@ -168,8 +102,6 @@ struct ApiServerInfo {
     profiles: Vec<RemoteProfile>,
     #[serde(default)]
     keys: Vec<ApiKeyRow>,
-    #[serde(default)]
-    scrape_status: Option<String>,
     #[serde(default)]
     has_igdb: bool,
     #[serde(default)]
@@ -354,7 +286,7 @@ impl ServerClient {
             last_created_browser_url: None,
             last_created_key_name: None,
             last_created_key_profile: None,
-            scrape_status: raw.scrape_status,
+            scrape_status: None,
             has_igdb: raw.has_igdb,
             has_sgdb: raw.has_sgdb,
             cache_entries: 0,
@@ -643,61 +575,6 @@ impl ServerClient {
         Ok(())
     }
 
-    /// Triggers server-side metadata scraping (admin only).
-    pub fn trigger_scrape(&self, system: Option<&str>, missing_only: bool) -> Result<(), String> {
-        #[derive(Deserialize)]
-        struct Ack {
-            #[allow(dead_code)]
-            ok: bool,
-        }
-        let body = serde_json::json!({ "system": system, "missing_only": missing_only });
-        let _: Ack = self.post_json("/api/meta/scrape", &body)?;
-        Ok(())
-    }
-
-    /// Queries server native-core remote streaming capabilities (`selkies-rtc`).
-    pub fn stream_capabilities(&self) -> Result<StreamCapabilities, String> {
-        self.get_json("/api/stream/capabilities")
-    }
-
-    /// Requests a remote streaming session lease for `game_id`.
-    pub fn create_stream_session(
-        &self,
-        game_id: &str,
-        video_codec: Option<&str>,
-        max_width: Option<u32>,
-        max_height: Option<u32>,
-        fps: Option<u32>,
-    ) -> Result<StreamSession, String> {
-        let body = serde_json::json!({
-            "game_id": game_id,
-            "video_codec": video_codec,
-            "max_width": max_width,
-            "max_height": max_height,
-            "fps": fps,
-        });
-        self.post_json("/api/stream/sessions", &body)
-    }
-
-    /// Lists active streaming sessions visible to the current profile (all for admin).
-    pub fn list_stream_sessions(&self) -> Result<Vec<StreamSession>, String> {
-        self.get_json("/api/stream/sessions")
-    }
-
-    /// Closes a streaming session lease belonging to the active profile (or any for admin).
-    pub fn close_stream_session(&self, id: &str) -> Result<(), String> {
-        let path = format!("/api/stream/sessions/{id}");
-        let resp = self
-            .agent
-            .delete(&self.url(&path))
-            .header("Authorization", &self.auth_header())
-            .call()
-            .map_err(|e| format!("DELETE {path}: {e}"))?;
-        if resp.status().as_u16() >= 400 {
-            return Err(format!("DELETE {path} returned HTTP {}", resp.status().as_u16()));
-        }
-        Ok(())
-    }
 }
 
 fn urlencode(text: &str) -> String {
