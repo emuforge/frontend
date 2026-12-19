@@ -41,6 +41,7 @@ pub mod meta;
 pub mod meta_ui;
 pub mod mobile;
 pub mod places;
+pub mod qr;
 pub mod report;
 pub mod saves;
 pub mod saves_view;

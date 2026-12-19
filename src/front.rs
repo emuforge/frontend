@@ -658,6 +658,83 @@ impl Front {
                 self.pending_actions.push(r#"{"action":"server_signout"}"#.into());
                 return;
             }
+            Effect::ServerPairServer => {
+                self.pending_actions.push(r#"{"action":"server_pair"}"#.into());
+                return;
+            }
+            Effect::ServerSelectSource(id) => {
+                self.settings.active_server = id.clone();
+                #[cfg(not(target_family = "wasm"))]
+                let _ = self.settings.write(&self.data);
+                #[cfg(target_family = "wasm")]
+                {
+                    self.settings_dirty = true;
+                }
+                self.pending_actions.push(
+                    serde_json::json!({ "action": "server_select_source", "id": id }).to_string(),
+                );
+                if let Some(setup) = &mut self.setup {
+                    setup.said = Some(match id {
+                        None => "Switched to Local Library mode.".into(),
+                        Some(sid) => format!("Switched active server to {sid}."),
+                    });
+                }
+                return;
+            }
+            Effect::ServerRemoveSaved(id) => {
+                self.settings.servers.retain(|s| s.id != id);
+                if self.settings.active_server.as_deref() == Some(id.as_str()) {
+                    self.settings.active_server = None;
+                }
+                #[cfg(not(target_family = "wasm"))]
+                let _ = self.settings.write(&self.data);
+                #[cfg(target_family = "wasm")]
+                {
+                    self.settings_dirty = true;
+                }
+                self.pending_actions.push(
+                    serde_json::json!({ "action": "server_remove_saved", "id": id }).to_string(),
+                );
+                return;
+            }
+            Effect::ServerCreateProfile => {
+                self.pending_actions.push(r#"{"action":"server_create_profile"}"#.into());
+                return;
+            }
+            Effect::ServerSwitchProfile(id) => {
+                self.pending_actions.push(
+                    serde_json::json!({ "action": "server_switch_profile", "id": id }).to_string(),
+                );
+                return;
+            }
+            Effect::ServerDeleteProfile(id) => {
+                self.pending_actions.push(
+                    serde_json::json!({ "action": "server_delete_profile", "id": id }).to_string(),
+                );
+                return;
+            }
+            Effect::ServerCopy(text) => {
+                self.pending_actions.push(
+                    serde_json::json!({ "action": "server_copy", "text": text }).to_string(),
+                );
+                if let Some(setup) = &mut self.setup {
+                    setup.said = Some("Copied pairing string.".into());
+                }
+                return;
+            }
+            Effect::ServerDismissKey => {
+                self.server_info.last_created_key = None;
+                self.server_info.last_created_qr = None;
+                self.server_info.last_created_browser_url = None;
+                self.server_info.last_created_key_name = None;
+                self.server_info.last_created_key_profile = None;
+                if let Some(setup) = &mut self.setup {
+                    setup.qr_open = false;
+                    setup.facts.server_info = self.server_info.clone();
+                }
+                self.pending_actions.push(r#"{"action":"server_dismiss_key"}"#.into());
+                return;
+            }
         }
         self.keep();
     }
@@ -1091,6 +1168,72 @@ impl View for Front {
             Hit::ServerScrapeMissing => Effect::ServerScrapeMissing,
             Hit::ServerOpenMetadata => Effect::ServerOpenMetadata,
             Hit::ServerSignOut => Effect::ServerSignOut,
+            Hit::ServerPairServer => Effect::ServerPairServer,
+            Hit::ServerUseLocal => Effect::ServerSelectSource(None),
+            Hit::ServerSelectSaved(i) => {
+                if let Some(srv) = self.settings.servers.get(i) {
+                    Effect::ServerSelectSource(Some(srv.id.clone()))
+                } else {
+                    Effect::None
+                }
+            }
+            Hit::ServerRemoveSaved(i) => {
+                if let Some(srv) = self.settings.servers.get(i) {
+                    Effect::ServerRemoveSaved(srv.id.clone())
+                } else {
+                    Effect::None
+                }
+            }
+            Hit::ServerCreateProfile => Effect::ServerCreateProfile,
+            Hit::ServerSwitchProfile(i) => {
+                if let Some(p) = self.server_info.profiles.get(i) {
+                    Effect::ServerSwitchProfile(p.id.clone())
+                } else {
+                    Effect::None
+                }
+            }
+            Hit::ServerDeleteProfile(i) => {
+                if let Some(p) = self.server_info.profiles.get(i) {
+                    Effect::ServerDeleteProfile(p.id.clone())
+                } else {
+                    Effect::None
+                }
+            }
+            Hit::ServerOpenQr => {
+                if let Some(setup) = &mut self.setup {
+                    setup.qr_open = true;
+                }
+                Effect::None
+            }
+            Hit::ServerCloseQr => {
+                if let Some(setup) = &mut self.setup {
+                    setup.qr_open = false;
+                }
+                Effect::None
+            }
+            Hit::ServerQrMode(browser) => {
+                if let Some(setup) = &mut self.setup {
+                    setup.qr_browser_mode = browser;
+                }
+                Effect::None
+            }
+            Hit::ServerCopyQr => {
+                let use_browser = self.setup.as_ref().is_some_and(|s| s.qr_browser_mode);
+                let text = if use_browser {
+                    self.server_info
+                        .last_created_browser_url
+                        .clone()
+                        .or_else(|| self.server_info.last_created_qr.clone())
+                        .or_else(|| self.server_info.last_created_key.clone())
+                } else {
+                    self.server_info
+                        .last_created_qr
+                        .clone()
+                        .or_else(|| self.server_info.last_created_key.clone())
+                };
+                text.map_or(Effect::None, Effect::ServerCopy)
+            }
+            Hit::ServerDismissKey => Effect::ServerDismissKey,
         };
         if !matches!(hit, Hit::Row(_, Part::Row)) {
             self.view.follow();

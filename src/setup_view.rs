@@ -164,6 +164,30 @@ pub enum Hit {
     ServerOpenMetadata,
     /// Server admin -> sign out of the current session.
     ServerSignOut,
+    /// Server / profile -> pair a new `emuserver` using a QR pairing string.
+    ServerPairServer,
+    /// Server / profile -> switch to Local Library mode (native only).
+    ServerUseLocal,
+    /// Server / profile -> switch to saved server at index.
+    ServerSelectSaved(usize),
+    /// Server / profile -> remove saved server at index.
+    ServerRemoveSaved(usize),
+    /// Server / profile -> create a new profile on the active server.
+    ServerCreateProfile,
+    /// Server / profile -> switch active profile on the server to index.
+    ServerSwitchProfile(usize),
+    /// Server / profile -> delete profile at index on the server.
+    ServerDeleteProfile(usize),
+    /// Server admin -> open enlarged Pair Device QR modal.
+    ServerOpenQr,
+    /// Server admin -> close Pair Device QR modal.
+    ServerCloseQr,
+    /// Server admin -> toggle QR modal between sealskin app key and browser link.
+    ServerQrMode(bool),
+    /// Server admin -> copy current pairing string to clipboard.
+    ServerCopyQr,
+    /// Server admin -> dismiss the one-time newly created key/QR banner.
+    ServerDismissKey,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1013,7 +1037,7 @@ impl SetupView {
                 Category::Saves => {
                     self.draw_saves(canvas, text, theme, u, main, false, setup);
                 }
-                Category::Server => self.draw_server(canvas, text, theme, u, main, setup),
+                Category::Server => self.draw_server(canvas, text, theme, u, main, setup, settings),
                 Category::About => self.draw_about(canvas, text, theme, u, main, setup),
             }
         } else {
@@ -1060,6 +1084,8 @@ impl SetupView {
 
         if let Some(confirm) = &setup.confirm {
             self.draw_confirm(canvas, text, theme, u, size, confirm);
+        } else if setup.qr_open {
+            self.draw_qr_modal(canvas, text, theme, u, size, setup);
         } else if let Some(hr) = self.hover_rect {
             let mut hi = theme.colours.accent;
             hi.3 = 36;
@@ -1255,7 +1281,7 @@ impl SetupView {
                 Category::Saves => {
                     self.draw_saves(canvas, text, theme, u, main, true, setup);
                 }
-                Category::Server => self.draw_server(canvas, text, theme, u, main, setup),
+                Category::Server => self.draw_server(canvas, text, theme, u, main, setup, settings),
                 Category::About => {
                     self.draw_mobile_about(canvas, text, theme, u, main, setup);
                 }
@@ -1481,7 +1507,7 @@ impl SetupView {
                 Category::Saves => {
                     self.draw_saves(canvas, text, theme, u, main, true, setup);
                 }
-                Category::Server => self.draw_server(canvas, text, theme, u, main, setup),
+                Category::Server => self.draw_server(canvas, text, theme, u, main, setup, settings),
                 Category::About => {
                     self.draw_mobile_about(canvas, text, theme, u, main, setup);
                 }
@@ -6387,129 +6413,179 @@ impl SetupView {
         u: f32,
         area: Rect,
         setup: &Setup,
+        settings: &Settings,
     ) {
         let c = &theme.colours;
         let info = &setup.facts.server_info;
+        let connected = setup.facts.server_mode || settings.active_server.is_some();
+        let is_admin = !setup.facts.server_mode || info.is_admin;
         let ok_col = Rgba(74, 212, 134, 255);
         let warn_col = Rgba(235, 168, 66, 255);
         let pad = 18.0 * u;
         let gap = 12.0 * u;
-        let row_h = 34.0 * u;
+        let row_h = 36.0 * u;
+
         let ov_h = 84.0 * u;
+        // Saved sources card: Local Library (native only) + saved servers
+        let show_local = !cfg!(target_family = "wasm");
+        let src_rows = (usize::from(show_local) + settings.servers.len()).max(1);
+        let src_h = 54.0 * u + src_rows as f32 * (row_h + 6.0 * u) + 12.0 * u;
+
+        let prof_rows = info.profiles.len().max(1);
+        let prof_h = if connected {
+            54.0 * u + prof_rows as f32 * (row_h + 6.0 * u) + 12.0 * u
+        } else {
+            0.0
+        };
+
         let f_rows = info.folders.len().max(1);
-        let f_h = 54.0 * u + f_rows as f32 * (row_h + 6.0 * u) + 12.0 * u;
-        let sc_h = 84.0 * u;
+        let f_h = if connected && is_admin {
+            54.0 * u + f_rows as f32 * (row_h + 6.0 * u) + 12.0 * u
+        } else {
+            0.0
+        };
+        let sc_h = if connected && is_admin { 84.0 * u } else { 0.0 };
+
         let has_new = info.last_created_key.is_some();
         let k_rows = info.keys.len().max(1);
-        let k_h = 54.0 * u
-            + if has_new { 40.0 * u } else { 0.0 }
-            + k_rows as f32 * (row_h + 6.0 * u)
-            + 12.0 * u;
-        let total_h = ov_h + gap + f_h + gap + sc_h + gap + k_h + 8.0 * u;
+        let qr_banner_h = if has_new { 126.0 * u } else { 0.0 };
+        let k_h = if connected && is_admin {
+            54.0 * u + qr_banner_h + k_rows as f32 * (row_h + 6.0 * u) + 12.0 * u
+        } else {
+            0.0
+        };
+
+        let mut total_h = ov_h + gap + src_h + 8.0 * u;
+        if prof_h > 0.0 {
+            total_h += gap + prof_h;
+        }
+        if k_h > 0.0 {
+            total_h += gap + k_h;
+        }
+        if f_h > 0.0 {
+            total_h += gap + f_h;
+        }
+        if sc_h > 0.0 {
+            total_h += gap + sc_h;
+        }
         self.max_scroll = (total_h - area.h).max(0.0);
         self.scrolled = self.scrolled.clamp(0.0, self.max_scroll);
         let mut y = area.y - self.scrolled;
         let hits_start = self.hits.len();
         canvas.clip(area);
 
-        // 1. Server Overview Card
+        // 1. Connection & Overview Card
         let ov = Rect::new(area.x, y, area.w, ov_h);
         canvas.rounded(ov, 12.0 * u, c.panel);
         canvas.outline(ov, 12.0 * u, 1.0 * u, c.high);
-        canvas.circle((ov.x + pad + 5.0 * u, ov.y + 27.0 * u), 5.0 * u, ok_col);
-        text.draw(
-            canvas,
-            (ov.x + pad + 18.0 * u, ov.y + 32.0 * u),
-            &format!(
-                "emuserver {}  -  connected (read-only game folders)",
-                if info.version.is_empty() { "0.1.0" } else { &info.version }
-            ),
-            15.0 * u,
-            Face::Bold,
-            c.text,
-        );
-        text.draw(
-            canvas,
-            (ov.x + pad, ov.y + 60.0 * u),
-            &format!(
-                "{} games indexed   |   {} wasm cores ready   |   {} pairing keys",
+        canvas.circle((ov.x + pad + 5.0 * u, ov.y + 27.0 * u), 5.0 * u, if connected { ok_col } else { c.accent });
+        let header_line = if connected {
+            let prof = if info.current_profile_name.is_empty() {
+                "Admin"
+            } else {
+                &info.current_profile_name
+            };
+            let ver = if info.version.is_empty() { "0.1.0" } else { &info.version };
+            format!("emuserver {ver}  -  signed in as {prof}")
+        } else {
+            "Local Library Mode  -  pair with emuserver to stream & sync".into()
+        };
+        let hfit = text.fit(&header_line, 15.0 * u, Face::Bold, ov.w - 170.0 * u);
+        text.draw(canvas, (ov.x + pad + 18.0 * u, ov.y + 32.0 * u), &hfit, 15.0 * u, Face::Bold, c.text);
+        let sub_line = if connected {
+            let url_part = if info.public_url.is_empty() { "connected" } else { &info.public_url };
+            format!(
+                "{url_part}   |   {} games   |   {} cores   |   {} keys",
                 info.games,
                 info.cores,
                 info.keys.len()
-            ),
-            12.5 * u,
-            Face::Regular,
-            c.dim,
-        );
-        let btn_w = 112.0 * u;
-        let btn_h = 34.0 * u;
-        let sign_out = Rect::new(ov.x + ov.w - pad - btn_w, ov.y + 25.0 * u, btn_w, btn_h);
-        canvas.rounded(sign_out, 8.0 * u, c.raised);
-        canvas.outline(sign_out, 8.0 * u, 1.0 * u, c.high);
-        text.draw_centred(
-            canvas,
-            (sign_out.x + sign_out.w * 0.5, sign_out.y + sign_out.h * 0.5 + 4.5 * u),
-            "Sign Out",
-            12.5 * u,
-            Face::Bold,
-            c.text,
-        );
-        self.hits.push((sign_out, Hit::ServerSignOut));
+            )
+        } else {
+            "Scan or paste a server QR pairing string (efk_...@host or emuforge://pair?...).".into()
+        };
+        let subfit = text.fit(&sub_line, 12.0 * u, Face::Regular, ov.w - 170.0 * u);
+        text.draw(canvas, (ov.x + pad, ov.y + 59.0 * u), &subfit, 12.0 * u, Face::Regular, c.dim);
+        if connected {
+            let btn_w = 104.0 * u;
+            let btn_h = 34.0 * u;
+            let sign_out = Rect::new(ov.x + ov.w - pad - btn_w, ov.y + 25.0 * u, btn_w, btn_h);
+            canvas.rounded(sign_out, 8.0 * u, c.raised);
+            canvas.outline(sign_out, 8.0 * u, 1.0 * u, c.high);
+            text.draw_centred(
+                canvas,
+                (sign_out.x + sign_out.w * 0.5, sign_out.y + sign_out.h * 0.5 + 4.5 * u),
+                "Sign Out",
+                12.0 * u,
+                Face::Bold,
+                c.text,
+            );
+            self.hits.push((sign_out, Hit::ServerSignOut));
+        }
         y += ov_h + gap;
 
-        // 2. Read-Only ROM Folders Card
-        let fc = Rect::new(area.x, y, area.w, f_h);
-        canvas.rounded(fc, 12.0 * u, c.panel);
-        canvas.outline(fc, 12.0 * u, 1.0 * u, c.high);
-        text.draw(
-            canvas,
-            (fc.x + pad, fc.y + 30.0 * u),
-            "Read-Only ROM Folders",
-            15.0 * u,
-            Face::Bold,
-            c.text,
-        );
-        let rescan_r = Rect::new(fc.x + fc.w - pad - 104.0 * u, fc.y + 12.0 * u, 104.0 * u, 30.0 * u);
-        canvas.rounded(rescan_r, 8.0 * u, c.accent);
+        // 2. Active Source & Saved Servers Card
+        let src_c = Rect::new(area.x, y, area.w, src_h);
+        canvas.rounded(src_c, 12.0 * u, c.panel);
+        canvas.outline(src_c, 12.0 * u, 1.0 * u, c.high);
+        text.draw(canvas, (src_c.x + pad, src_c.y + 30.0 * u), "Library Source & Servers", 15.0 * u, Face::Bold, c.text);
+        let pair_btn = Rect::new(src_c.x + src_c.w - pad - 124.0 * u, src_c.y + 12.0 * u, 124.0 * u, 30.0 * u);
+        canvas.rounded(pair_btn, 8.0 * u, c.accent);
         text.draw_centred(
             canvas,
-            (rescan_r.x + rescan_r.w * 0.5, rescan_r.y + rescan_r.h * 0.5 + 4.0 * u),
-            "Rescan",
+            (pair_btn.x + pair_btn.w * 0.5, pair_btn.y + pair_btn.h * 0.5 + 4.0 * u),
+            "+ Pair Server",
             12.0 * u,
             Face::Bold,
             c.on_accent,
         );
-        self.hits.push((rescan_r, Hit::ServerRescan));
-        let add_f = Rect::new(rescan_r.x - 114.0 * u, fc.y + 12.0 * u, 106.0 * u, 30.0 * u);
-        canvas.rounded(add_f, 8.0 * u, c.raised);
-        canvas.outline(add_f, 8.0 * u, 1.0 * u, c.high);
-        text.draw_centred(
-            canvas,
-            (add_f.x + add_f.w * 0.5, add_f.y + add_f.h * 0.5 + 4.0 * u),
-            "+ Add Folder",
-            12.0 * u,
-            Face::Bold,
-            c.text,
-        );
-        self.hits.push((add_f, Hit::ServerAddFolder));
+        self.hits.push((pair_btn, Hit::ServerPairServer));
 
-        let mut fy = fc.y + 52.0 * u;
-        if info.folders.is_empty() {
+        let mut sy = src_c.y + 52.0 * u;
+        if show_local {
+            let r = Rect::new(src_c.x + pad, sy, src_c.w - pad * 2.0, row_h);
+            let active = settings.active_server.is_none() && !setup.facts.server_mode;
+            canvas.rounded(r, 8.0 * u, c.raised);
+            if active {
+                canvas.outline(r, 8.0 * u, 1.0 * u, ok_col);
+            }
+            text.draw(canvas, (r.x + 12.0 * u, r.y + 22.0 * u), "Local Library  (this device)", 12.5 * u, Face::Bold, c.text);
+            let badge = Rect::new(r.x + r.w - 88.0 * u, r.y + 5.0 * u, 80.0 * u, r.h - 10.0 * u);
+            canvas.rounded(badge, 6.0 * u, if active { ok_col } else { c.panel });
+            text.draw_centred(
+                canvas,
+                (badge.x + badge.w * 0.5, badge.y + badge.h * 0.5 + 4.0 * u),
+                if active { "Active" } else { "Switch" },
+                11.5 * u,
+                Face::Bold,
+                if active { Rgba(12, 20, 16, 255) } else { c.text },
+            );
+            if !active {
+                self.hits.push((badge, Hit::ServerUseLocal));
+            }
+            sy += row_h + 6.0 * u;
+        }
+        if settings.servers.is_empty() && !show_local {
             text.draw(
                 canvas,
-                (fc.x + pad, fy + 20.0 * u),
-                "No ROM folders configured yet.",
-                12.5 * u,
+                (src_c.x + pad, sy + 20.0 * u),
+                "Connected to this emuserver origin. Add another server anytime with + Pair Server.",
+                12.0 * u,
                 Face::Regular,
                 c.dim,
             );
         } else {
-            for (i, folder) in info.folders.iter().enumerate() {
-                let r = Rect::new(fc.x + pad, fy, fc.w - pad * 2.0, row_h);
+            for (i, srv) in settings.servers.iter().enumerate() {
+                let r = Rect::new(src_c.x + pad, sy, src_c.w - pad * 2.0, row_h);
+                let active = settings.active_server.as_deref() == Some(srv.id.as_str());
                 canvas.rounded(r, 8.0 * u, c.raised);
-                let fit = text.fit(folder, 12.5 * u, Face::Mono, r.w - 102.0 * u);
-                text.draw(canvas, (r.x + 12.0 * u, r.y + 21.0 * u), &fit, 12.5 * u, Face::Mono, c.text);
-                let rm = Rect::new(r.x + r.w - 82.0 * u, r.y + 4.0 * u, 74.0 * u, r.h - 8.0 * u);
+                if active {
+                    canvas.outline(r, 8.0 * u, 1.0 * u, ok_col);
+                }
+                let p_tag = if srv.profile.is_empty() { String::new() } else { format!(" · {}", srv.profile) };
+                let label = format!("{}{}   ({})", srv.name, p_tag, srv.url);
+                let fit = text.fit(&label, 12.0 * u, Face::Mono, r.w - 188.0 * u);
+                text.draw(canvas, (r.x + 12.0 * u, r.y + 22.0 * u), &fit, 12.0 * u, Face::Mono, c.text);
+                let rm = Rect::new(r.x + r.w - 82.0 * u, r.y + 5.0 * u, 74.0 * u, r.h - 10.0 * u);
                 canvas.rounded(rm, 6.0 * u, c.panel);
                 text.draw_centred(
                     canvas,
@@ -6519,124 +6595,322 @@ impl SetupView {
                     Face::Bold,
                     c.dim,
                 );
-                self.hits.push((rm, Hit::ServerRemoveFolder(i)));
-                fy += row_h + 6.0 * u;
-            }
-        }
-        y += f_h + gap;
-
-        // 3. Metadata & Scraping Card
-        let sc = Rect::new(area.x, y, area.w, sc_h);
-        canvas.rounded(sc, 12.0 * u, c.panel);
-        canvas.outline(sc, 12.0 * u, 1.0 * u, c.high);
-        text.draw(
-            canvas,
-            (sc.x + pad, sc.y + 30.0 * u),
-            "Metadata & Artwork Scraper",
-            15.0 * u,
-            Face::Bold,
-            c.text,
-        );
-        let scrape_txt = info.scrape_status.clone().unwrap_or_else(|| {
-            format!(
-                "IGDB: {}   |   SteamGridDB: {}   |   REG-Vault: built-in",
-                if info.has_igdb { "configured" } else { "not set" },
-                if info.has_sgdb { "configured" } else { "not set" },
-            )
-        });
-        let sfit = text.fit(&scrape_txt, 12.5 * u, Face::Regular, sc.w - pad * 2.0 - 270.0 * u);
-        text.draw(canvas, (sc.x + pad, sc.y + 58.0 * u), &sfit, 12.5 * u, Face::Regular, if info.scrape_status.is_some() { warn_col } else { c.dim });
-
-        let scrape_btn = Rect::new(sc.x + sc.w - pad - 132.0 * u, sc.y + 24.0 * u, 132.0 * u, 34.0 * u);
-        canvas.rounded(scrape_btn, 8.0 * u, c.accent);
-        text.draw_centred(
-            canvas,
-            (scrape_btn.x + scrape_btn.w * 0.5, scrape_btn.y + scrape_btn.h * 0.5 + 4.5 * u),
-            "Scrape Missing",
-            12.0 * u,
-            Face::Bold,
-            c.on_accent,
-        );
-        self.hits.push((scrape_btn, Hit::ServerScrapeMissing));
-        let meta_btn = Rect::new(scrape_btn.x - 130.0 * u, sc.y + 24.0 * u, 120.0 * u, 34.0 * u);
-        canvas.rounded(meta_btn, 8.0 * u, c.raised);
-        canvas.outline(meta_btn, 8.0 * u, 1.0 * u, c.high);
-        text.draw_centred(
-            canvas,
-            (meta_btn.x + meta_btn.w * 0.5, meta_btn.y + meta_btn.h * 0.5 + 4.5 * u),
-            "Providers",
-            12.0 * u,
-            Face::Bold,
-            c.text,
-        );
-        self.hits.push((meta_btn, Hit::ServerOpenMetadata));
-        y += sc_h + gap;
-
-        // 4. Pairing / Application Keys Card
-        let kc = Rect::new(area.x, y, area.w, k_h);
-        canvas.rounded(kc, 12.0 * u, c.panel);
-        canvas.outline(kc, 12.0 * u, 1.0 * u, c.high);
-        text.draw(
-            canvas,
-            (kc.x + pad, kc.y + 30.0 * u),
-            "Application & Pairing Keys",
-            15.0 * u,
-            Face::Bold,
-            c.text,
-        );
-        let new_k = Rect::new(kc.x + kc.w - pad - 118.0 * u, kc.y + 12.0 * u, 118.0 * u, 30.0 * u);
-        canvas.rounded(new_k, 8.0 * u, c.accent);
-        text.draw_centred(
-            canvas,
-            (new_k.x + new_k.w * 0.5, new_k.y + new_k.h * 0.5 + 4.0 * u),
-            "+ Create Key",
-            12.0 * u,
-            Face::Bold,
-            c.on_accent,
-        );
-        self.hits.push((new_k, Hit::ServerCreateKey));
-        let mut ky = kc.y + 52.0 * u;
-        if let Some(secret) = &info.last_created_key {
-            let banner = Rect::new(kc.x + pad, ky, kc.w - pad * 2.0, 32.0 * u);
-            let mut bg = ok_col;
-            bg.3 = 36;
-            canvas.rounded(banner, 8.0 * u, bg);
-            canvas.outline(banner, 8.0 * u, 1.0 * u, ok_col);
-            let key_msg = format!("New key (copy now, shown once): {secret}");
-            let fit = text.fit(&key_msg, 11.5 * u, Face::Mono, banner.w - 20.0 * u);
-            text.draw(canvas, (banner.x + 10.0 * u, banner.y + 20.0 * u), &fit, 11.5 * u, Face::Mono, ok_col);
-            ky += 40.0 * u;
-        }
-        if info.keys.is_empty() {
-            text.draw(
-                canvas,
-                (kc.x + pad, ky + 20.0 * u),
-                "No pairing keys created yet.",
-                12.5 * u,
-                Face::Regular,
-                c.dim,
-            );
-        } else {
-            for (i, k) in info.keys.iter().enumerate() {
-                let r = Rect::new(kc.x + pad, ky, kc.w - pad * 2.0, row_h);
-                canvas.rounded(r, 8.0 * u, c.raised);
-                let label = format!("{}   ({})", k.name, k.prefix);
-                let fit = text.fit(&label, 12.5 * u, Face::Mono, r.w - 102.0 * u);
-                text.draw(canvas, (r.x + 12.0 * u, r.y + 21.0 * u), &fit, 12.5 * u, Face::Mono, c.text);
-                let rv = Rect::new(r.x + r.w - 82.0 * u, r.y + 4.0 * u, 74.0 * u, r.h - 8.0 * u);
-                canvas.rounded(rv, 6.0 * u, c.panel);
+                self.hits.push((rm, Hit::ServerRemoveSaved(i)));
+                let sw = Rect::new(rm.x - 84.0 * u, r.y + 5.0 * u, 76.0 * u, r.h - 10.0 * u);
+                canvas.rounded(sw, 6.0 * u, if active { ok_col } else { c.accent });
                 text.draw_centred(
                     canvas,
-                    (rv.x + rv.w * 0.5, rv.y + rv.h * 0.5 + 4.0 * u),
-                    "Revoke",
+                    (sw.x + sw.w * 0.5, sw.y + sw.h * 0.5 + 4.0 * u),
+                    if active { "Active" } else { "Switch" },
+                    11.5 * u,
+                    Face::Bold,
+                    if active { Rgba(12, 20, 16, 255) } else { c.on_accent },
+                );
+                if !active {
+                    self.hits.push((sw, Hit::ServerSelectSaved(i)));
+                }
+                sy += row_h + 6.0 * u;
+            }
+        }
+        y += src_h + gap;
+
+        // 3. Household / Player Profiles Card
+        if connected {
+            let pc = Rect::new(area.x, y, area.w, prof_h);
+            canvas.rounded(pc, 12.0 * u, c.panel);
+            canvas.outline(pc, 12.0 * u, 1.0 * u, c.high);
+            text.draw(canvas, (pc.x + pad, pc.y + 30.0 * u), "Profiles  (isolated saves & settings)", 15.0 * u, Face::Bold, c.text);
+            if is_admin {
+                let add_p = Rect::new(pc.x + pc.w - pad - 122.0 * u, pc.y + 12.0 * u, 122.0 * u, 30.0 * u);
+                canvas.rounded(add_p, 8.0 * u, c.accent);
+                text.draw_centred(
+                    canvas,
+                    (add_p.x + add_p.w * 0.5, add_p.y + add_p.h * 0.5 + 4.0 * u),
+                    "+ New Profile",
+                    12.0 * u,
+                    Face::Bold,
+                    c.on_accent,
+                );
+                self.hits.push((add_p, Hit::ServerCreateProfile));
+            }
+            let mut py = pc.y + 52.0 * u;
+            if info.profiles.is_empty() {
+                text.draw(canvas, (pc.x + pad, py + 20.0 * u), "Default Admin profile active.", 12.5 * u, Face::Regular, c.dim);
+            } else {
+                for (i, prof) in info.profiles.iter().enumerate() {
+                    let r = Rect::new(pc.x + pad, py, pc.w - pad * 2.0, row_h);
+                    let active = prof.id == info.current_profile
+                        || (info.current_profile.is_empty() && prof.id == "admin");
+                    canvas.rounded(r, 8.0 * u, c.raised);
+                    if active {
+                        canvas.outline(r, 8.0 * u, 1.0 * u, ok_col);
+                    }
+                    let role = if prof.is_admin { "admin" } else { "player" };
+                    let label = format!("{}   [{}]", prof.name, role);
+                    text.draw(canvas, (r.x + 12.0 * u, r.y + 22.0 * u), &label, 12.5 * u, Face::Bold, c.text);
+                    if is_admin && !prof.is_admin {
+                        let del = Rect::new(r.x + r.w - 82.0 * u, r.y + 5.0 * u, 74.0 * u, r.h - 10.0 * u);
+                        canvas.rounded(del, 6.0 * u, c.panel);
+                        text.draw_centred(
+                            canvas,
+                            (del.x + del.w * 0.5, del.y + del.h * 0.5 + 4.0 * u),
+                            "Delete",
+                            11.5 * u,
+                            Face::Bold,
+                            c.dim,
+                        );
+                        self.hits.push((del, Hit::ServerDeleteProfile(i)));
+                    }
+                    let sw_x = if is_admin && !prof.is_admin { r.x + r.w - 166.0 * u } else { r.x + r.w - 86.0 * u };
+                    let sw = Rect::new(sw_x, r.y + 5.0 * u, 76.0 * u, r.h - 10.0 * u);
+                    canvas.rounded(sw, 6.0 * u, if active { ok_col } else { c.panel });
+                    text.draw_centred(
+                        canvas,
+                        (sw.x + sw.w * 0.5, sw.y + sw.h * 0.5 + 4.0 * u),
+                        if active { "Active" } else { "Switch" },
+                        11.5 * u,
+                        Face::Bold,
+                        if active { Rgba(12, 20, 16, 255) } else { c.text },
+                    );
+                    if !active && is_admin {
+                        self.hits.push((sw, Hit::ServerSwitchProfile(i)));
+                    }
+                    py += row_h + 6.0 * u;
+                }
+            }
+            y += prof_h + gap;
+        }
+
+        // 4. Application & Pairing Keys Card (with real scannable inline QR!)
+        if connected && is_admin {
+            let kc = Rect::new(area.x, y, area.w, k_h);
+            canvas.rounded(kc, 12.0 * u, c.panel);
+            canvas.outline(kc, 12.0 * u, 1.0 * u, c.high);
+            text.draw(canvas, (kc.x + pad, kc.y + 30.0 * u), "Application & Pairing Keys (QR)", 15.0 * u, Face::Bold, c.text);
+            let new_k = Rect::new(kc.x + kc.w - pad - 122.0 * u, kc.y + 12.0 * u, 122.0 * u, 30.0 * u);
+            canvas.rounded(new_k, 8.0 * u, c.accent);
+            text.draw_centred(
+                canvas,
+                (new_k.x + new_k.w * 0.5, new_k.y + new_k.h * 0.5 + 4.0 * u),
+                "+ Create Key",
+                12.0 * u,
+                Face::Bold,
+                c.on_accent,
+            );
+            self.hits.push((new_k, Hit::ServerCreateKey));
+            let mut ky = kc.y + 52.0 * u;
+            if let Some(secret) = &info.last_created_key {
+                let banner = Rect::new(kc.x + pad, ky, kc.w - pad * 2.0, 114.0 * u);
+                let mut bg = ok_col;
+                bg.3 = 28;
+                canvas.rounded(banner, 10.0 * u, bg);
+                canvas.outline(banner, 10.0 * u, 1.0 * u, ok_col);
+
+                let qr_payload = info
+                    .last_created_qr
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(secret);
+                let qr_box = Rect::new(banner.x + 10.0 * u, banner.y + 9.0 * u, 96.0 * u, 96.0 * u);
+                if let Some(qr) = crate::qr::QrCode::encode(qr_payload, crate::qr::Ecc::M) {
+                    crate::qr::draw_qr(canvas, qr_box, &qr, 2);
+                    self.hits.push((qr_box, Hit::ServerOpenQr));
+                }
+
+                let tx = qr_box.x + qr_box.w + 14.0 * u;
+                let tw = banner.x + banner.w - tx - 14.0 * u;
+                let klabel = info.last_created_key_name.as_deref().unwrap_or("New Device Key");
+                let kprof = info.last_created_key_profile.as_deref().unwrap_or("Admin");
+                let head = format!("Scan to sign in:  {klabel}  ({kprof})");
+                text.draw(canvas, (tx, banner.y + 24.0 * u), &text.fit(&head, 13.0 * u, Face::Bold, tw), 13.0 * u, Face::Bold, ok_col);
+                let key_msg = text.fit(qr_payload, 11.0 * u, Face::Mono, tw);
+                text.draw(canvas, (tx, banner.y + 46.0 * u), &key_msg, 11.0 * u, Face::Mono, c.text);
+                text.draw(
+                    canvas,
+                    (tx, banner.y + 64.0 * u),
+                    "Shown once (sealskin-style key@url). Store or scan now.",
+                    11.0 * u,
+                    Face::Regular,
+                    c.dim,
+                );
+
+                let enlarge = Rect::new(tx, banner.y + 76.0 * u, 112.0 * u, 28.0 * u);
+                canvas.rounded(enlarge, 6.0 * u, ok_col);
+                text.draw_centred(
+                    canvas,
+                    (enlarge.x + enlarge.w * 0.5, enlarge.y + enlarge.h * 0.5 + 4.0 * u),
+                    "Enlarge QR",
+                    11.5 * u,
+                    Face::Bold,
+                    Rgba(12, 20, 16, 255),
+                );
+                self.hits.push((enlarge, Hit::ServerOpenQr));
+
+                let copy = Rect::new(enlarge.x + enlarge.w + 8.0 * u, banner.y + 76.0 * u, 92.0 * u, 28.0 * u);
+                canvas.rounded(copy, 6.0 * u, c.panel);
+                canvas.outline(copy, 6.0 * u, 1.0 * u, ok_col);
+                text.draw_centred(
+                    canvas,
+                    (copy.x + copy.w * 0.5, copy.y + copy.h * 0.5 + 4.0 * u),
+                    "Copy",
+                    11.5 * u,
+                    Face::Bold,
+                    c.text,
+                );
+                self.hits.push((copy, Hit::ServerCopyQr));
+
+                let dismiss = Rect::new(copy.x + copy.w + 8.0 * u, banner.y + 76.0 * u, 88.0 * u, 28.0 * u);
+                canvas.rounded(dismiss, 6.0 * u, c.panel);
+                text.draw_centred(
+                    canvas,
+                    (dismiss.x + dismiss.w * 0.5, dismiss.y + dismiss.h * 0.5 + 4.0 * u),
+                    "Dismiss",
                     11.5 * u,
                     Face::Bold,
                     c.dim,
                 );
-                self.hits.push((rv, Hit::ServerRevokeKey(i)));
-                ky += row_h + 6.0 * u;
+                self.hits.push((dismiss, Hit::ServerDismissKey));
+
+                ky += qr_banner_h;
             }
+            if info.keys.is_empty() {
+                text.draw(canvas, (kc.x + pad, ky + 20.0 * u), "No pairing keys created yet.", 12.5 * u, Face::Regular, c.dim);
+            } else {
+                for (i, k) in info.keys.iter().enumerate() {
+                    let r = Rect::new(kc.x + pad, ky, kc.w - pad * 2.0, row_h);
+                    canvas.rounded(r, 8.0 * u, c.raised);
+                    let prof = if k.profile.is_empty() { "Admin" } else { &k.profile };
+                    let state_tag = if k.state == "expired" { " · EXPIRED" } else { "" };
+                    let label = format!("{}  [{}]  ({}){}", k.name, prof, k.prefix, state_tag);
+                    let fit = text.fit(&label, 12.0 * u, Face::Mono, r.w - 102.0 * u);
+                    text.draw(
+                        canvas,
+                        (r.x + 12.0 * u, r.y + 22.0 * u),
+                        &fit,
+                        12.0 * u,
+                        Face::Mono,
+                        if k.state == "expired" { warn_col } else { c.text },
+                    );
+                    let rv = Rect::new(r.x + r.w - 82.0 * u, r.y + 5.0 * u, 74.0 * u, r.h - 10.0 * u);
+                    canvas.rounded(rv, 6.0 * u, c.panel);
+                    text.draw_centred(
+                        canvas,
+                        (rv.x + rv.w * 0.5, rv.y + rv.h * 0.5 + 4.0 * u),
+                        "Revoke",
+                        11.5 * u,
+                        Face::Bold,
+                        c.dim,
+                    );
+                    self.hits.push((rv, Hit::ServerRevokeKey(i)));
+                    ky += row_h + 6.0 * u;
+                }
+            }
+            y += k_h + gap;
         }
+
+        // 5. Read-Only ROM Folders Card (admin only)
+        if connected && is_admin {
+            let fc = Rect::new(area.x, y, area.w, f_h);
+            canvas.rounded(fc, 12.0 * u, c.panel);
+            canvas.outline(fc, 12.0 * u, 1.0 * u, c.high);
+            text.draw(canvas, (fc.x + pad, fc.y + 30.0 * u), "Read-Only ROM Folders", 15.0 * u, Face::Bold, c.text);
+            let rescan_r = Rect::new(fc.x + fc.w - pad - 104.0 * u, fc.y + 12.0 * u, 104.0 * u, 30.0 * u);
+            canvas.rounded(rescan_r, 8.0 * u, c.accent);
+            text.draw_centred(
+                canvas,
+                (rescan_r.x + rescan_r.w * 0.5, rescan_r.y + rescan_r.h * 0.5 + 4.0 * u),
+                "Rescan",
+                12.0 * u,
+                Face::Bold,
+                c.on_accent,
+            );
+            self.hits.push((rescan_r, Hit::ServerRescan));
+            let add_f = Rect::new(rescan_r.x - 114.0 * u, fc.y + 12.0 * u, 106.0 * u, 30.0 * u);
+            canvas.rounded(add_f, 8.0 * u, c.raised);
+            canvas.outline(add_f, 8.0 * u, 1.0 * u, c.high);
+            text.draw_centred(
+                canvas,
+                (add_f.x + add_f.w * 0.5, add_f.y + add_f.h * 0.5 + 4.0 * u),
+                "+ Add Folder",
+                12.0 * u,
+                Face::Bold,
+                c.text,
+            );
+            self.hits.push((add_f, Hit::ServerAddFolder));
+
+            let mut fy = fc.y + 52.0 * u;
+            if info.folders.is_empty() {
+                text.draw(canvas, (fc.x + pad, fy + 20.0 * u), "No ROM folders configured yet.", 12.5 * u, Face::Regular, c.dim);
+            } else {
+                for (i, folder) in info.folders.iter().enumerate() {
+                    let r = Rect::new(fc.x + pad, fy, fc.w - pad * 2.0, row_h);
+                    canvas.rounded(r, 8.0 * u, c.raised);
+                    let fit = text.fit(folder, 12.5 * u, Face::Mono, r.w - 102.0 * u);
+                    text.draw(canvas, (r.x + 12.0 * u, r.y + 22.0 * u), &fit, 12.5 * u, Face::Mono, c.text);
+                    let rm = Rect::new(r.x + r.w - 82.0 * u, r.y + 5.0 * u, 74.0 * u, r.h - 10.0 * u);
+                    canvas.rounded(rm, 6.0 * u, c.panel);
+                    text.draw_centred(
+                        canvas,
+                        (rm.x + rm.w * 0.5, rm.y + rm.h * 0.5 + 4.0 * u),
+                        "Remove",
+                        11.5 * u,
+                        Face::Bold,
+                        c.dim,
+                    );
+                    self.hits.push((rm, Hit::ServerRemoveFolder(i)));
+                    fy += row_h + 6.0 * u;
+                }
+            }
+            y += f_h + gap;
+        }
+
+        // 6. Metadata & Artwork Scraper Card (admin only)
+        if connected && is_admin {
+            let sc = Rect::new(area.x, y, area.w, sc_h);
+            canvas.rounded(sc, 12.0 * u, c.panel);
+            canvas.outline(sc, 12.0 * u, 1.0 * u, c.high);
+            text.draw(canvas, (sc.x + pad, sc.y + 30.0 * u), "Metadata & Artwork Scraper", 15.0 * u, Face::Bold, c.text);
+            let scrape_txt = info.scrape_status.clone().unwrap_or_else(|| {
+                format!(
+                    "IGDB: {}   |   SteamGridDB: {}   |   REG-Vault: built-in",
+                    if info.has_igdb { "configured" } else { "not set" },
+                    if info.has_sgdb { "configured" } else { "not set" },
+                )
+            });
+            let sfit = text.fit(&scrape_txt, 12.5 * u, Face::Regular, sc.w - pad * 2.0 - 270.0 * u);
+            text.draw(
+                canvas,
+                (sc.x + pad, sc.y + 58.0 * u),
+                &sfit,
+                12.5 * u,
+                Face::Regular,
+                if info.scrape_status.is_some() { warn_col } else { c.dim },
+            );
+            let scrape_btn = Rect::new(sc.x + sc.w - pad - 132.0 * u, sc.y + 24.0 * u, 132.0 * u, 34.0 * u);
+            canvas.rounded(scrape_btn, 8.0 * u, c.accent);
+            text.draw_centred(
+                canvas,
+                (scrape_btn.x + scrape_btn.w * 0.5, scrape_btn.y + scrape_btn.h * 0.5 + 4.5 * u),
+                "Scrape Missing",
+                12.0 * u,
+                Face::Bold,
+                c.on_accent,
+            );
+            self.hits.push((scrape_btn, Hit::ServerScrapeMissing));
+            let meta_btn = Rect::new(scrape_btn.x - 130.0 * u, sc.y + 24.0 * u, 120.0 * u, 34.0 * u);
+            canvas.rounded(meta_btn, 8.0 * u, c.raised);
+            canvas.outline(meta_btn, 8.0 * u, 1.0 * u, c.high);
+            text.draw_centred(
+                canvas,
+                (meta_btn.x + meta_btn.w * 0.5, meta_btn.y + meta_btn.h * 0.5 + 4.5 * u),
+                "Providers",
+                12.0 * u,
+                Face::Bold,
+                c.text,
+            );
+            self.hits.push((meta_btn, Hit::ServerOpenMetadata));
+        }
+
         canvas.unclip();
         let top = area.y;
         let bot = area.y + area.h;
@@ -6653,6 +6927,129 @@ impl SetupView {
                 idx += 1;
             }
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_qr_modal(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        text: &mut Text,
+        theme: &Theme,
+        u: f32,
+        size: (f32, f32),
+        setup: &Setup,
+    ) {
+        self.hits.clear();
+        let c = &theme.colours;
+        let info = &setup.facts.server_info;
+        let (w, h) = size;
+        canvas.fill(Rect::new(0.0, 0.0, w, h), Rgba(c.background.0, c.background.1, c.background.2, 224));
+
+        let mw = (w * 0.72).clamp(340.0 * u, 500.0 * u);
+        let mh = (h * 0.84).clamp(430.0 * u, 560.0 * u);
+        let card = Rect::new((w - mw) * 0.5, (h - mh) * 0.5, mw, mh);
+        canvas.rounded(card, 18.0 * u, c.panel);
+        canvas.outline(card, 18.0 * u, 1.5 * u, c.accent);
+
+        let kname = info.last_created_key_name.as_deref().unwrap_or("New Device");
+        let kprof = info.last_created_key_profile.as_deref().unwrap_or("Admin");
+        text.draw_centred(
+            canvas,
+            (card.x + card.w * 0.5, card.y + 34.0 * u),
+            &format!("Pair {kname}"),
+            20.0 * u,
+            Face::Bold,
+            c.text,
+        );
+        text.draw_centred(
+            canvas,
+            (card.x + card.w * 0.5, card.y + 56.0 * u),
+            &format!("Profile: {kprof}   ·   Shown once (key is hashed on server)"),
+            12.0 * u,
+            Face::Regular,
+            c.dim,
+        );
+
+        // Mode toggle: App Key (efk_...@url) | Browser Auto-Sign-In (url/#key=...)
+        let tog = Rect::new(card.x + 28.0 * u, card.y + 72.0 * u, card.w - 56.0 * u, 34.0 * u);
+        canvas.rounded(tog, 8.0 * u, c.raised);
+        let half = (tog.w - 4.0 * u) * 0.5;
+        let app_btn = Rect::new(tog.x + 2.0 * u, tog.y + 2.0 * u, half, tog.h - 4.0 * u);
+        let web_btn = Rect::new(app_btn.x + half, tog.y + 2.0 * u, half, tog.h - 4.0 * u);
+        canvas.rounded(app_btn, 7.0 * u, if !setup.qr_browser_mode { c.accent } else { Rgba(0, 0, 0, 0) });
+        canvas.rounded(web_btn, 7.0 * u, if setup.qr_browser_mode { c.accent } else { Rgba(0, 0, 0, 0) });
+        text.draw_centred(
+            canvas,
+            (app_btn.x + app_btn.w * 0.5, app_btn.y + app_btn.h * 0.5 + 4.0 * u),
+            "App Key (efk_@url)",
+            11.5 * u,
+            Face::Bold,
+            if !setup.qr_browser_mode { c.on_accent } else { c.dim },
+        );
+        text.draw_centred(
+            canvas,
+            (web_btn.x + web_btn.w * 0.5, web_btn.y + web_btn.h * 0.5 + 4.0 * u),
+            "Browser Link (#key=)",
+            11.5 * u,
+            Face::Bold,
+            if setup.qr_browser_mode { c.on_accent } else { c.dim },
+        );
+        self.hits.push((app_btn, Hit::ServerQrMode(false)));
+        self.hits.push((web_btn, Hit::ServerQrMode(true)));
+
+        let payload = if setup.qr_browser_mode {
+            info.last_created_browser_url
+                .as_deref()
+                .or(info.last_created_qr.as_deref())
+                .or(info.last_created_key.as_deref())
+                .unwrap_or("")
+        } else {
+            info.last_created_qr
+                .as_deref()
+                .or(info.last_created_key.as_deref())
+                .unwrap_or("")
+        };
+
+        let qr_side = (mw - 104.0 * u).min(mh - 230.0 * u).max(160.0 * u);
+        let qr_box = Rect::new(card.x + (card.w - qr_side) * 0.5, card.y + 122.0 * u, qr_side, qr_side);
+        if let Some(qr) = crate::qr::QrCode::encode(payload, crate::qr::Ecc::M) {
+            crate::qr::draw_qr(canvas, qr_box, &qr, 3);
+        }
+
+        let pfit = text.fit(payload, 11.0 * u, Face::Mono, card.w - 48.0 * u);
+        text.draw_centred(
+            canvas,
+            (card.x + card.w * 0.5, qr_box.y + qr_box.h + 26.0 * u),
+            &pfit,
+            11.0 * u,
+            Face::Mono,
+            c.dim,
+        );
+
+        let by = card.y + card.h - 56.0 * u;
+        let copy = Rect::new(card.x + 28.0 * u, by, (card.w - 68.0 * u) * 0.5, 38.0 * u);
+        let close = Rect::new(copy.x + copy.w + 12.0 * u, by, copy.w, 38.0 * u);
+        canvas.rounded(copy, 9.0 * u, c.accent);
+        text.draw_centred(
+            canvas,
+            (copy.x + copy.w * 0.5, copy.y + copy.h * 0.5 + 4.5 * u),
+            "Copy Pairing String",
+            12.5 * u,
+            Face::Bold,
+            c.on_accent,
+        );
+        canvas.rounded(close, 9.0 * u, c.raised);
+        canvas.outline(close, 9.0 * u, 1.0 * u, c.high);
+        text.draw_centred(
+            canvas,
+            (close.x + close.w * 0.5, close.y + close.h * 0.5 + 4.5 * u),
+            "Done",
+            12.5 * u,
+            Face::Bold,
+            c.text,
+        );
+        self.hits.push((copy, Hit::ServerCopyQr));
+        self.hits.push((close, Hit::ServerCloseQr));
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -7636,7 +8033,7 @@ impl SetupView {
                 Category::Saves => {
                     self.draw_saves(canvas, text, theme, u, main, false, setup);
                 }
-                Category::Server => self.draw_server(canvas, text, theme, u, main, setup),
+                Category::Server => self.draw_server(canvas, text, theme, u, main, setup, settings),
                 Category::About => self.draw_about(canvas, text, theme, u, main, setup),
             }
         } else {
@@ -7663,6 +8060,8 @@ impl SetupView {
 
         if let Some(confirm) = &setup.confirm {
             self.draw_confirm(canvas, text, theme, u, size, confirm);
+        } else if setup.qr_open {
+            self.draw_qr_modal(canvas, text, theme, u, size, setup);
         } else if let Some(hr) = self.hover_rect {
             let mut hi = theme.colours.accent;
             hi.3 = 36;

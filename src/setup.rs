@@ -50,19 +50,7 @@ pub enum Category {
 
 impl Category {
     /// All categories in sidebar order on desktop.
-    pub const ALL: [Self; 8] = [
-        Self::Library,
-        Self::Cores,
-        Self::CoreSettings,
-        Self::Saves,
-        Self::Metadata,
-        Self::Controllers,
-        Self::Appearance,
-        Self::About,
-    ];
-
-    /// All categories in sidebar order when connected to `emuserver`.
-    pub const SERVER_ALL: [Self; 9] = [
+    pub const ALL: [Self; 9] = [
         Self::Library,
         Self::Cores,
         Self::CoreSettings,
@@ -74,15 +62,19 @@ impl Category {
         Self::About,
     ];
 
+    /// All categories in sidebar order when connected to `emuserver`.
+    pub const SERVER_ALL: [Self; 9] = Self::ALL;
+
     /// Categories shown on mobile platforms (Android and iOS), where cores are bundled in the app
     /// package and cannot be downloaded or switched separately.
-    pub const MOBILE_ALL: [Self; 7] = [
+    pub const MOBILE_ALL: [Self; 8] = [
         Self::Library,
         Self::CoreSettings,
         Self::Saves,
         Self::Metadata,
         Self::Controllers,
         Self::Appearance,
+        Self::Server,
         Self::About,
     ];
 
@@ -849,6 +841,33 @@ pub enum Effect {
     ServerOpenMetadata,
     /// Server admin: sign out of the current session.
     ServerSignOut,
+    /// Server / profile: prompt to pair a new `emuserver` using a QR pairing string.
+    ServerPairServer,
+    /// Server / profile: switch active source (`None` = Local Library, `Some(id)` = saved server).
+    ServerSelectSource(Option<String>),
+    /// Server / profile: remove a saved `emuserver` connection by ID.
+    ServerRemoveSaved(String),
+    /// Server / profile: create a household/player profile.
+    ServerCreateProfile,
+    /// Server / profile: switch active profile on the current server.
+    ServerSwitchProfile(String),
+    /// Server / profile: delete a non-admin profile on the current server.
+    ServerDeleteProfile(String),
+    /// Server admin: copy pairing string or key to clipboard.
+    ServerCopy(String),
+    /// Server admin: dismiss the one-time newly created key/QR banner.
+    ServerDismissKey,
+}
+
+/// Summary of one household/player profile on an `emuserver`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ServerProfileSummary {
+    /// Profile identifier (e.g. `"admin"` or generated hex).
+    pub id: String,
+    /// Display name (e.g. `"Admin"`, `"Kids"`).
+    pub name: String,
+    /// Whether this profile can manage folders, scraper credentials, and pairing keys.
+    pub is_admin: bool,
 }
 
 /// Summary of one `emuserver` pairing/application key shown inside Settings -> Server.
@@ -860,10 +879,18 @@ pub struct ServerKeyInfo {
     pub name: String,
     /// Safe non-secret prefix (e.g. `efk_ab12...`).
     pub prefix: String,
+    /// Owning profile display name.
+    pub profile: String,
+    /// Optional client scope label (e.g. `"desktop"`, `"mobile"`, `"web"`).
+    pub client: String,
     /// Creation timestamp (Unix seconds).
     pub created_at: i64,
     /// Last-used timestamp (Unix seconds), if any.
     pub last_used: Option<i64>,
+    /// Optional expiration timestamp (Unix seconds).
+    pub expires_at: Option<i64>,
+    /// `"active"` or `"expired"`.
+    pub state: String,
 }
 
 /// Live `emuserver` status displayed inside Settings -> Server.
@@ -871,16 +898,34 @@ pub struct ServerKeyInfo {
 pub struct ServerInfo {
     /// Server version string.
     pub version: String,
+    /// Reachable server base URL (e.g. `"http://192.168.1.50:8080"`).
+    pub public_url: String,
+    /// Active profile ID on this server.
+    pub current_profile: String,
+    /// Active profile display name.
+    pub current_profile_name: String,
+    /// Whether the active session/key has admin privileges.
+    pub is_admin: bool,
     /// Number of games indexed across read-only folders.
     pub games: usize,
     /// Number of available `.wasm` cores.
     pub cores: usize,
     /// Configured read-only ROM directories on the server.
     pub folders: Vec<String>,
+    /// Household/player profiles configured on the server.
+    pub profiles: Vec<ServerProfileSummary>,
     /// Active pairing/application keys.
     pub keys: Vec<ServerKeyInfo>,
     /// Newly minted key shown once after creation.
     pub last_created_key: Option<String>,
+    /// Sealskin-style pairing string (`efk_<id>_<secret>@<url>`) for QR pairing.
+    pub last_created_qr: Option<String>,
+    /// Browser auto-sign-in link (`<url>/#key=efk_...`) for camera QR scanning.
+    pub last_created_browser_url: Option<String>,
+    /// Label of the newly minted key.
+    pub last_created_key_name: Option<String>,
+    /// Profile name bound to the newly minted key.
+    pub last_created_key_profile: Option<String>,
     /// Live scraper status summary (e.g. `"Scraping 4/20..."`).
     pub scrape_status: Option<String>,
     /// Whether IGDB credentials are configured on the server.
@@ -971,6 +1016,10 @@ pub struct Setup {
     pub chosen: usize,
     /// Active confirmation dialog, if any.
     pub confirm: Option<Confirm>,
+    /// Whether the enlarged Pair Device QR modal is open over Settings -> Server.
+    pub qr_open: bool,
+    /// `false` = sealskin-style app key (`efk_...@url`), `true` = browser link (`url/#key=...`).
+    pub qr_browser_mode: bool,
     /// Status message displayed at the bottom.
     pub said: Option<String>,
     /// App facts (folder counts, REG-Vault daily quota).
@@ -1083,6 +1132,8 @@ impl Setup {
             about_selected: 0,
             chosen: 1,
             confirm: None,
+            qr_open: false,
+            qr_browser_mode: false,
             said: None,
             facts,
             igdb_client_id: creds.igdb_client_id,
@@ -3116,6 +3167,14 @@ impl Setup {
                     Category::Cores => return self.press_cores(button),
                     Category::Appearance => return self.press_appearance(button, settings),
                     Category::Server => {
+                        if self.qr_open {
+                            if matches!(button, Button::East | Button::South) {
+                                self.qr_open = false;
+                            } else if matches!(button, Button::Left | Button::Right | Button::L1 | Button::R1) {
+                                self.qr_browser_mode = !self.qr_browser_mode;
+                            }
+                            return Effect::None;
+                        }
                         if button == Button::Left || button == Button::East {
                             self.sidebar_focus = true;
                         }

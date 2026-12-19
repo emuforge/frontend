@@ -194,6 +194,50 @@ impl PortConfig {
     }
 }
 
+/// Saved `emuserver` connection profile (allows swapping between local mode and multiple servers).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ServerProfile {
+    /// Stable short identifier (e.g. `"srv-1"` or generated hex).
+    pub id: String,
+    /// Friendly label (e.g. `"Home NAS"`).
+    pub name: String,
+    /// Normalized server base URL (e.g. `"http://192.168.1.50:8080"`).
+    pub url: String,
+    /// Profile name reported by the server (e.g. `"Admin"` or `"Kids"`).
+    pub profile: String,
+    /// Scoped application key (`efk_<id>_<secret>`) or root key.
+    pub key: String,
+}
+
+impl ServerProfile {
+    /// Formats for `settings.txt` (`id|name|url|profile|key`).
+    pub fn text(&self) -> String {
+        let clean = |s: &str| s.replace(['|', '\n', '\r'], " ").trim().to_owned();
+        format!(
+            "{}|{}|{}|{}|{}",
+            clean(&self.id),
+            clean(&self.name),
+            clean(&self.url),
+            clean(&self.profile),
+            clean(&self.key),
+        )
+    }
+
+    /// Parses a `server = ...` line from `settings.txt`.
+    pub fn parse(raw: &str) -> Option<Self> {
+        let mut parts = raw.splitn(5, '|');
+        let id = parts.next()?.trim().to_owned();
+        let name = parts.next()?.trim().to_owned();
+        let url = parts.next()?.trim().trim_end_matches('/').to_owned();
+        let profile = parts.next().unwrap_or("").trim().to_owned();
+        let key = parts.next().unwrap_or("").trim().to_owned();
+        if id.is_empty() || url.is_empty() {
+            return None;
+        }
+        Some(Self { id, name: if name.is_empty() { url.clone() } else { name }, url, profile, key })
+    }
+}
+
 /// **The settings.**
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
@@ -237,6 +281,10 @@ pub struct Settings {
     pub favorites: Vec<String>,
     /// Whether Search filters only the active tab (`true`) or searches all systems (`false`, default).
     pub search_limit_to_tab: bool,
+    /// Saved `emuserver` connections (local mode is active when `active_server` is `None`).
+    pub servers: Vec<ServerProfile>,
+    /// ID of the active `ServerProfile` (`None` = Local Library mode).
+    pub active_server: Option<String>,
     /// The lines that this version does not know, kept as they are.
     other: Vec<String>,
 }
@@ -268,6 +316,8 @@ impl Default for Settings {
             core_channels: HashMap::new(),
             favorites: Vec::new(),
             search_limit_to_tab: false,
+            servers: Vec::new(),
+            active_server: None,
             other: Vec::new(),
         }
     }
@@ -405,6 +455,21 @@ impl Settings {
                             settings.rom_roots.push(place);
                         }
                     }
+                    "active_server" => {
+                        settings.active_server = if value.is_empty() || value.eq_ignore_ascii_case("local") {
+                            None
+                        } else {
+                            Some(value.to_owned())
+                        };
+                    }
+                    "server" => {
+                        if let Some(srv) = ServerProfile::parse(value) {
+                            settings.servers.retain(|s| s.id != srv.id);
+                            settings.servers.push(srv);
+                        } else {
+                            return false;
+                        }
+                    }
                     "folder" => {
                         let Some((system, place)) = value.split_once([' ', '\t']) else {
                             return false;
@@ -491,6 +556,12 @@ impl Settings {
         channels.sort_by(|a, b| a.0.cmp(b.0));
         for (emu, ch) in channels {
             text.push_str(&format!("core_channel = {emu} {}\n", ch.as_str()));
+        }
+        for srv in &self.servers {
+            text.push_str(&format!("server = {}\n", srv.text()));
+        }
+        if let Some(active) = &self.active_server {
+            text.push_str(&format!("active_server = {active}\n"));
         }
         for line in &self.other {
             text.push_str(line);
