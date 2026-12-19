@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use forge_app::shell::{Button, PadSnapshot};
 use forge_app::touch_controls::{
-    ScreenPlacement, TouchLayout, TouchMode, TouchOrientation, default_bezel_ratio,
+    ScreenPlacement, TouchLayout, TouchMode, TouchOrientation,
 };
 
 use crate::SYSTEMS;
@@ -1283,9 +1283,9 @@ impl Setup {
         self.save_touch_layout();
     }
 
-    /// Goes to the next of the system's controllers, or to the one that the game reads.
-    pub fn next_touch_pad(&mut self) {
-        self.touch_layout.choose_next();
+    /// Goes to the next of the system's controllers, or of what else its layout has.
+    pub fn next_touch_pad(&mut self, what: crate::mobile::TouchChoice) {
+        what.turn(&mut self.touch_layout);
         self.touch_selected = None;
         self.save_touch_layout();
     }
@@ -1312,7 +1312,7 @@ impl Setup {
             return;
         }
         if sel == "bezel" {
-            let default_r = default_bezel_ratio(&self.touch_layout.system, self.touch_orient);
+            let default_r = self.touch_layout.usual_bezel(self.touch_orient);
             let cur = self.touch_layout.bezel_ratio(self.touch_orient).unwrap_or(default_r);
             let next = cur + delta * 0.25;
             self.touch_layout.set_bezel_ratio(self.touch_orient, Some(next));
@@ -3365,7 +3365,7 @@ impl Setup {
                     let next = (self.touch_system + 1) % SYSTEMS.len();
                     self.set_touch_system(next);
                 }
-                Button::North => self.next_touch_pad(),
+                Button::North => self.next_touch_pad(crate::mobile::TouchChoice::Controller),
                 Button::South => {
                     let next = match self.touch_layout.mode {
                         TouchMode::Overlay => TouchMode::Bezel,
@@ -3730,7 +3730,9 @@ impl Setup {
                                 (self.core_settings.touch_row + 1) % TOUCH_ROWS;
                         }
                         Button::North => self.ask_reset_profile_target(),
-                        Button::West => self.next_touch_pad(),
+                        Button::West => {
+                            self.next_touch_pad(crate::mobile::TouchChoice::Controller);
+                        }
                         Button::Left => match self.core_settings.touch_row {
                             2 => self.step_touch_opacity(-0.05),
                             0 => {

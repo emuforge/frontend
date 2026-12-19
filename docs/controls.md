@@ -37,5 +37,8 @@ On Android, iOS, and desktop Mobile Mode, emuforge renders an interactive touch 
 - A PlayStation has two controllers here, the Digital Pad and the DualShock, each with its own
   layout. **Auto** shows the one that the game reads, and goes over to the DualShock when the game
   turns the sticks on. **Controller** on the Touch page chooses one by hand, for one game or for all.
+- An arcade game has the buttons that its panel had, from none to six, and a joystick that comes to
+  wherever your left thumb goes down. A vertical game has its controls in the strip below its picture.
+  The Touch page changes the number of buttons, or puts a D-pad in place of the joystick.
 - Fullscreen 1:1 touch layout editing inside the pause menu lets you drag, resize, and reposition
   controls directly over the paused game and persists changes per system and orientation.

@@ -23,6 +23,8 @@ Versioned release notes for the emuforge frontend.
 - **Android:** the code scanner reads a QR code from a picture too.
 - **Touch controls for PlayStation games:** the Digital Pad and the DualShock, each with its own
   layout. The game decides which is shown, and **Controller** on the Touch page chooses by hand.
+- **Touch controls for arcade games:** each game's own number of buttons, a joystick under your thumb,
+  and a low layout for vertical games.
 - **Edit 1:1 Over Game** no longer closes the app.
 - The ring around what is selected is whole, also beside other options and at the top of a list.
 - The edge of a hero banner no longer shines through its shade.

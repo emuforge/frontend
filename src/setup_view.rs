@@ -70,8 +70,8 @@ pub enum Hit {
     TouchSystem(usize),
     /// Mobile Touch Controls -> switch between `Overlay` and `Bezel`.
     TouchMode(TouchMode),
-    /// The next of the system's controllers, or the one that the game reads.
-    TouchPad,
+    /// The next of the system's controllers, or of what else its layout has.
+    TouchPad(crate::mobile::TouchChoice),
     /// Mobile Touch Controls -> hard toggle On/Off for the selected system.
     TouchEnabled,
     /// Mobile Touch Controls -> switch preview/edit orientation (`Portrait` vs `Landscape`).
@@ -1870,7 +1870,7 @@ impl SetupView {
         canvas.outline(frame, 14.0 * u, 1.5 * u, c.high);
 
         let ct = console_theme(&setup.touch_layout.system);
-        let vp = compute_viewport_for((pw_u, ph_u), [0.0; 4], ct.aspect, &setup.touch_layout);
+        let vp = compute_viewport_for((pw_u, ph_u), [0.0; 4], setup.touch_layout.shape(), &setup.touch_layout);
         let gr = Rect::new(
             prect.x + vp.game_rect[0],
             prect.y + vp.game_rect[1],
@@ -2050,8 +2050,8 @@ impl SetupView {
         if setup.touch_layout.pad().is_some() && cy + bh <= ctrl_bot {
             let r = Rect::new(ctrl_area.x, cy, ctrl_area.w, bh);
             let layout = &setup.touch_layout;
-            crate::mobile::draw_touch_pad_choice(canvas, text, theme, r, layout, u);
-            self.hits.push((r, Hit::TouchPad));
+            let places = crate::mobile::draw_touch_choices(canvas, text, theme, r, layout, u, false);
+            self.hits.extend(places.into_iter().map(|(r, what)| (r, Hit::TouchPad(what))));
             cy += bh + 6.0 * u;
         }
 
@@ -2627,8 +2627,8 @@ impl SetupView {
         if setup.touch_layout.pad().is_some() {
             let r = Rect::new(area.x, y - 4.0 * u, area.w, pill_h);
             let layout = &setup.touch_layout;
-            crate::mobile::draw_touch_pad_choice(canvas, text, theme, r, layout, u);
-            self.hits.push((r, Hit::TouchPad));
+            let places = crate::mobile::draw_touch_choices(canvas, text, theme, r, layout, u, false);
+            self.hits.extend(places.into_iter().map(|(r, what)| (r, Hit::TouchPad(what))));
             y += pill_h + 6.0 * u;
         }
 
@@ -2664,7 +2664,7 @@ impl SetupView {
 
         // Simulated game screen behind the touch layout so Overlay vs Bezel is crystal clear.
         let ct = console_theme(&setup.touch_layout.system);
-        let vp = compute_viewport_for((pw_u, ph_u), [0.0; 4], ct.aspect, &setup.touch_layout);
+        let vp = compute_viewport_for((pw_u, ph_u), [0.0; 4], setup.touch_layout.shape(), &setup.touch_layout);
         let gr = Rect::new(
             prect.x + vp.game_rect[0],
             prect.y + vp.game_rect[1],
@@ -2857,7 +2857,7 @@ impl SetupView {
         let (w, h) = (wf.round().max(1.0) as u32, hf.round().max(1.0) as u32);
         let full = Rect::new(0.0, 0.0, wf, hf);
         let ct = console_theme(&setup.touch_layout.system);
-        let vp = compute_viewport_for((w, h), self.display.insets, ct.aspect, &setup.touch_layout);
+        let vp = compute_viewport_for((w, h), self.display.insets, setup.touch_layout.shape(), &setup.touch_layout);
         let gr = Rect::new(vp.game_rect[0], vp.game_rect[1], vp.game_rect[2], vp.game_rect[3]);
 
         canvas.fill(full, Rgba::hex(0x07090d));

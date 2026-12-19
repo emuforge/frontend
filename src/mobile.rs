@@ -465,22 +465,65 @@ pub fn draw_touch_controls(
     }
 }
 
-/// The button that says which of a system's controllers is on the screen, and goes to the next one
-/// ([`forge_app::touch_controls::TouchLayout::choose_next`]).
-pub fn draw_touch_pad_choice(
+/// What the buttons beside each other say of a layout's controllers, and change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TouchChoice {
+    /// Which of the system's controllers, or the one that the game reads.
+    Controller,
+    /// What an arcade game is steered with.
+    Steering,
+    /// For which shape of picture, where no game runs.
+    Shape,
+}
+
+impl TouchChoice {
+    /// Goes to the next one.
+    pub fn turn(self, layout: &mut forge_app::touch_controls::TouchLayout) {
+        match self {
+            Self::Controller => layout.choose_next(),
+            Self::Steering => layout.turn_steering(),
+            Self::Shape => layout.turn_shape(),
+        }
+    }
+}
+
+/// Draws the choices that a system has in one row, and says where each is. A running game decides the
+/// shape of its picture, so there is no choice `in_game`.
+pub fn draw_touch_choices(
     canvas: &mut Canvas<'_>,
     text: &mut crate::draw::Text,
     theme: &crate::theme::Theme,
     area: Rect,
     layout: &forge_app::touch_controls::TouchLayout,
     u: f32,
-) {
+    in_game: bool,
+) -> Vec<(Rect, TouchChoice)> {
     let c = &theme.colours;
-    canvas.rounded(area, 9.0 * u, c.raised);
-    let says = format!("Controller: {}  <>", layout.choice_label());
-    let says = text.fit(&says, 12.0 * u, crate::draw::Face::Bold, area.w - 12.0 * u);
-    let at = (area.x + area.w * 0.5, area.y + area.h * 0.5 + 4.5 * u);
-    text.draw_centred(canvas, at, &says, 12.0 * u, crate::draw::Face::Bold, c.text);
+    let mut choices = vec![(TouchChoice::Controller, layout.choice_label(), 1.9)];
+    let steers = layout.steers_label().map(|says| (TouchChoice::Steering, says.to_owned(), 1.0));
+    let shape = layout.shape_label().filter(|_| !in_game);
+    let shape = shape.map(|says| (TouchChoice::Shape, says.to_owned(), 0.9));
+    choices.extend(steers.into_iter().chain(shape));
+    if let [(_, says, _)] = choices.as_mut_slice() {
+        *says = format!("Controller: {says}");
+    }
+    let gap = 5.0 * u;
+    let parts: f32 = choices.iter().map(|(.., part)| part).sum();
+    let room = area.w - gap * (choices.len() - 1) as f32;
+    let mut x = area.x;
+    let mut places = Vec::new();
+    for (choice, says, part) in choices {
+        let r = Rect::new(x, area.y, room * part / parts, area.h);
+        canvas.rounded(r, 9.0 * u, c.raised);
+        let face = crate::draw::Face::Bold;
+        let says = format!("{says}  <>");
+        let says = text.fit(&says, 12.0 * u, face, r.w - 10.0 * u);
+        let at = (r.x + r.w * 0.5, r.y + r.h * 0.5 + 4.5 * u);
+        text.draw_centred(canvas, at, &says, 12.0 * u, face, c.text);
+        places.push((r, choice));
+        x += r.w + gap;
+    }
+    places
 }
 
 /// Draws four crisp corner L-bracket resize handles on the game screen box inside touch editors.
