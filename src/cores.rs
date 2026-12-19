@@ -575,6 +575,10 @@ pub fn register(found: Found) -> &'static Found {
     leaked
 }
 
+/// The emulators whose cores are a developer's own (`EMUFORGE_CORES_DIR`). No update replaces them.
+#[cfg(not(target_family = "wasm"))]
+static OWN_CORES: RwLock<Vec<String>> = RwLock::new(Vec::new());
+
 /// Folder where dynamic cores live inside `data_dir`.
 #[must_use]
 pub fn cores_dir(data_dir: &Path) -> PathBuf {
@@ -609,6 +613,10 @@ pub fn load_installed(data_dir: &Path) -> usize {
                     found.version,
                     found.library.display()
                 );
+                OWN_CORES
+                    .write()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(found.name.clone());
                 register(found);
                 count += 1;
             }
@@ -981,6 +989,8 @@ fn run_sync(
             targets.push(id.to_owned());
         }
     }
+    let own = OWN_CORES.read().unwrap_or_else(PoisonError::into_inner).clone();
+    targets.retain(|id| !own.contains(id));
     targets.sort();
     targets.dedup();
     if targets.is_empty() {

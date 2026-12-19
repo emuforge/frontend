@@ -6382,7 +6382,7 @@ impl SetupView {
             if let Some(ic) = badge_icon {
                 text.draw(canvas, (bx, by), ic, 14.0 * u, Face::Icons, badge_col);
             }
-            let bfit = text.fit(&badge_txt, 13.0 * u, Face::Regular, (rx - bx - iw).max(40.0 * u));
+            let bfit = text.fit(&badge_txt, 13.0 * u, Face::Regular, (rx - bx - iw + u).max(40.0 * u));
             text.draw(canvas, (bx + iw, by), &bfit, 13.0 * u, Face::Regular, badge_col);
         }
         canvas.unclip();

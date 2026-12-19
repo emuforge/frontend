@@ -401,10 +401,6 @@ impl Front {
         self.home.wants_settings = false;
         self.home.wants_meta_settings = false;
         self.home.wants_add_rom_folder = false;
-        if self.server_mode {
-            self.apply(Effect::ServerAddFolder(String::new()));
-            return;
-        }
         let mode = match self.last_input {
             InputSource::Gamepad => ControlUiMode::Gamepad,
             InputSource::MouseKeyboard => ControlUiMode::Gui,
@@ -426,6 +422,10 @@ impl Front {
 
     fn open_add_rom_root(&mut self) {
         self.home.wants_add_rom_folder = false;
+        if self.server_mode {
+            self.apply(Effect::ServerAddFolder(String::new()));
+            return;
+        }
         if self.android {
             self.pick = Some(PickTarget::RomRoot);
             self.changed = true;
@@ -1820,6 +1820,24 @@ fn open_local_folder(path: &std::path::Path) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::library::Library;
+
+    #[test]
+    fn the_settings_open_with_a_servers_library_too() {
+        let data = tempfile::tempdir().expect("a folder");
+        let home = Home::new(Library::from_entries(Vec::new()), Vec::new(), false, None);
+        let mut front = Front::new(home, Settings::default(), data.path().into(), true);
+        front.server_mode = true;
+        front.toggle_settings();
+        let setup = front.setup.as_mut().expect("the settings");
+        setup.set_category(Category::Saves, &Settings::default());
+        assert_eq!(front.take_save_asks(), [SaveAsk::All], "its saves are asked for");
+        front.toggle_settings();
+        // To add a folder is for the server, and not to choose one here.
+        front.home.wants_add_rom_folder = true;
+        front.after_home(Flow::Stay);
+        assert!(front.setup.is_none());
+        assert!(front.pending_actions.iter().any(|ask| ask.contains("server_add_folder")));
+    }
 
     #[test]
     fn a_folder_added_in_the_settings_is_listed_at_once_and_kept() {
