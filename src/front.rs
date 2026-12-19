@@ -65,6 +65,10 @@ pub struct Front {
     pub server_info: crate::setup::ServerInfo,
     /// JSON actions queued by Settings -> Server / Metadata for the browser host to dispatch.
     pub pending_actions: Vec<String>,
+    /// Shared serialized `hotkeys.txt` synced with `emuserver` (so Settings -> Controllers -> Hotkeys persists).
+    pub hotkeys_text: String,
+    /// Set when the user modifies a hotkey inside Settings -> Controllers -> Hotkeys.
+    pub hotkeys_dirty: bool,
 }
 
 impl Front {
@@ -123,7 +127,38 @@ impl Front {
             server_mode: false,
             server_info: crate::setup::ServerInfo::default(),
             pending_actions: Vec::new(),
+            hotkeys_text: forge_app::hotkeys::Hotkeys::default().text(),
+            hotkeys_dirty: false,
         }
+    }
+
+    /// Loads persisted `hotkeys.txt` text from `emuserver` into `Front` and any open Settings view.
+    pub fn set_hotkeys_text(&mut self, text: &str) {
+        if text.trim().is_empty() {
+            return;
+        }
+        let parsed = forge_app::hotkeys::Hotkeys::parse(text);
+        self.hotkeys_text = parsed.text();
+        if let Some(setup) = &mut self.setup {
+            setup.controller_editor.hotkeys = parsed;
+            setup.controller_editor.hotkeys_dirty = false;
+        }
+        self.changed = true;
+    }
+
+    /// Returns updated `hotkeys.txt` text whenever a hotkey changed in Settings -> Controllers -> Hotkeys.
+    pub fn take_hotkeys_text(&mut self) -> Option<String> {
+        if let Some(setup) = &mut self.setup
+            && setup.controller_editor.hotkeys_dirty
+        {
+            setup.controller_editor.hotkeys_dirty = false;
+            self.hotkeys_text = setup.controller_editor.hotkeys.text();
+            self.hotkeys_dirty = true;
+        }
+        self.hotkeys_dirty.then(|| {
+            self.hotkeys_dirty = false;
+            self.hotkeys_text.clone()
+        })
     }
 
     /// Updates live `emuserver` status inside the open Settings view (if open) and cache.
@@ -310,6 +345,10 @@ impl Front {
             InputSource::MouseKeyboard => ControlUiMode::Gui,
         };
         let mut setup = Setup::with_mode(self.facts(), mode);
+        if self.server_mode && !self.hotkeys_text.is_empty() {
+            setup.controller_editor.hotkeys = forge_app::hotkeys::Hotkeys::parse(&self.hotkeys_text);
+            setup.controller_editor.hotkeys_dirty = false;
+        }
         if let Some(cat) = category {
             setup.set_category(cat, &self.settings);
         }

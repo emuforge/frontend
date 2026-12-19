@@ -1143,6 +1143,8 @@ pub struct ControllerEditor {
     profile_core: Option<(&'static str, &'static [forge_app::standalone::Button])>,
     /// Shared hotkeys configuration (`hotkeys.txt`).
     pub hotkeys: Hotkeys,
+    /// Set whenever `hotkeys` is modified (used by `emuserver` browser host to persist remotely).
+    pub hotkeys_dirty: bool,
     /// Selected row index inside the Hotkeys tab (0..=16).
     pub hotkey_row: usize,
     /// Status feedback banner inside the controller editor.
@@ -1179,6 +1181,7 @@ impl ControllerEditor {
             controls_dirty: false,
             profile_core: None,
             hotkeys,
+            hotkeys_dirty: false,
             hotkey_row: 0,
             note: None,
             data_dir,
@@ -1380,8 +1383,10 @@ impl ControllerEditor {
         }
     }
 
-    /// Saves `hotkeys.txt` into the frontend's data folder.
+    /// Saves `hotkeys.txt` into the frontend's data folder (marks dirty for remote hosts on wasm).
     pub fn save_hotkeys(&mut self) {
+        self.hotkeys_dirty = true;
+        #[cfg(not(target_family = "wasm"))]
         if let Err(e) = self.hotkeys.write(&self.data_dir) {
             self.note = Some(format!("Could not save hotkeys: {e}"));
         }
