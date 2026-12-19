@@ -138,6 +138,9 @@ pub struct Play {
     pub name: String,
 }
 
+/// How many games have their pictures read ahead at most.
+const NEAR: usize = 48;
+
 /// Which focus zone currently holds gamepad / keyboard navigation on the Home screen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum FocusZone {
@@ -625,6 +628,9 @@ pub struct Home {
     meta_gen: u64,
     /// Cached tabs, per-system counts, and filtered/sorted visible game list.
     lib_cache: std::cell::RefCell<LibraryCache>,
+    /// The games near those that are shown, by their systems and ids: their pictures are read ahead,
+    /// and those beside the chosen one with their banners.
+    near: Vec<(usize, String, bool)>,
     /// Last viewport key passed to `want_seen()` so unchanged frames skip rebuilding `meta::Game`s.
     last_want_seen: Option<(u64, u64, usize, usize, usize, i32)>,
     /// Dirty flag read by `Front` to persist updated favorites to `settings.txt`.
@@ -802,6 +808,7 @@ impl Home {
             favorites_gen: 1,
             meta_gen: 1,
             lib_cache: std::cell::RefCell::new(LibraryCache::default()),
+            near: Vec::new(),
             last_want_seen: None,
             favorites_changed: false,
             landed_favorites: false,
@@ -3017,7 +3024,7 @@ impl Home {
     }
 
     fn back_from(&mut self, failed: Option<String>) {
-        self.playing = None;
+        let playing = self.playing.take();
         // The game goes on with the disc that was in the drive, where its states are.
         #[cfg(not(target_family = "wasm"))]
         if let Some(disc) = self.in_game.disc_put_in() {
@@ -3027,9 +3034,11 @@ impl Home {
         if let Some(meta) = &self.meta {
             meta.pause(false);
         }
-        if let (Some(play), Some(why)) = (self.play.take(), failed) {
-            log::warn!(target: "app", "{}: {why}", play.path.display());
-            self.say(format!("{}: {why}", play.name));
+        // In a browser the page plays it, and only its name is known here.
+        let name = self.play.take().map(|play| play.name).or(playing);
+        if let (Some(name), Some(why)) = (name, failed) {
+            log::warn!(target: "app", "{name}: {why}");
+            self.say(format!("{name}: {why}"));
         }
         self.regroup();
     }
@@ -5925,6 +5934,16 @@ impl Home {
         under
     }
 
+    /// Has the pictures near what is shown read. This is before that is drawn, as what is asked for
+    /// last is read first.
+    fn read_ahead(&mut self) {
+        if let Some(meta) = &mut self.meta {
+            for (system, id, whole) in &self.near {
+                meta.read_ahead(*system, id, *whole);
+            }
+        }
+    }
+
     /// Loads ONLY locally cached SQLite metadata and local picture files for visible games
     /// (zero automatic online API calls).
     fn want_seen(&mut self) {
@@ -5963,6 +5982,21 @@ impl Home {
             let first = (self.top.floor() as usize).saturating_sub(1) * columns;
             seen.extend(shown.iter().skip(first).take((rows + 3) * columns).copied());
         }
+        let beside = self.chosen.saturating_sub(1)..self.chosen + 2;
+        let mut near = Vec::new();
+        for (at, whole) in (beside.filter_map(|at| shown.get(at)).map(|&at| (at, true)))
+            .chain(seen.iter().map(|&at| (at, false)))
+        {
+            let entry = &self.library.games[self.groups[at].chosen()];
+            if let Some(identity) = &entry.identity {
+                let (system, id) = (entry.system, identity.id.clone());
+                if !near.iter().any(|(s, i, _)| *s == system && *i == id) {
+                    near.push((system, id, whole));
+                }
+            }
+        }
+        near.truncate(NEAR);
+        self.near = near;
         let mut asked_here = std::collections::HashSet::with_capacity(seen.len());
         let mut games = Vec::new();
         for at in seen {
@@ -6478,6 +6512,7 @@ impl View for Home {
         if self.said.as_ref().is_some_and(|(_, at)| at.elapsed() >= SAID) {
             self.said = None;
         }
+        self.read_ahead();
         let mut canvas = Canvas::recording(frame);
         self.draw_all(&mut canvas);
         self.changed = false;
@@ -6489,6 +6524,7 @@ impl View for Home {
         if self.said.as_ref().is_some_and(|(_, at)| at.elapsed() >= SAID) {
             self.said = None;
         }
+        self.read_ahead();
         let mut canvas = Canvas::new(rgba, size);
         self.draw_all(&mut canvas);
         self.changed = false;
@@ -8450,6 +8486,15 @@ mod tests {
             m_game_bottom <= m_key_y,
             "mobile DECK results ({m_game_bottom}) must not overlap OSK ({m_key_y})"
         );
+    }
+
+    #[test]
+    fn a_game_that_did_not_start_says_why() {
+        let mut screen = Home::new(Library::from_entries(Vec::new()), Vec::new(), false, None);
+        screen.playing = Some("Some Game".into());
+        screen.back_from(Some("there is no disc".into()));
+        assert_eq!(screen.said.as_ref().map(|s| s.0.as_str()), Some("Some Game: there is no disc"));
+        assert!(screen.playing.is_none());
     }
 
     #[test]

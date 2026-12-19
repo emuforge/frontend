@@ -31,7 +31,9 @@ pub struct MeReply {
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct RemoteCore {
     pub id: String,
-    pub url: String,
+    /// What it is, for its address: another one has another version.
+    pub version: String,
+    /// Its size, as it runs.
     pub size: u64,
 }
 

@@ -261,7 +261,7 @@ impl Tell {
     #[cfg_attr(target_family = "wasm", allow(dead_code))]
     fn of(back: Back) -> Option<Self> {
         Some(match back {
-            Back::Image(..) | Back::Again => return None,
+            Back::Image(..) | Back::NotNow(..) | Back::Again => return None,
             Back::Facts(system, ids, facts, files) => Self::Facts {
                 game: GameRef { system: SYSTEMS[system].folder.into(), ids },
                 facts: Box::new(Arc::unwrap_or_clone(facts)),
@@ -360,7 +360,7 @@ impl Remote {
         back: Sender<(u64, Back)>,
         waker: Arc<Mutex<Waker>>,
     ) -> Self {
-        let (asks, pictures) = (Asks(jobs), Pictures(files));
+        let (asks, pictures) = (Asks(jobs), Pictures::new(files));
         Self { asks, pictures, teller: Teller { back, waker } }
     }
 }
@@ -384,17 +384,36 @@ impl Asks {
 }
 
 /// See [`Remote::pictures`].
-pub struct Pictures(Receiver<String>);
+pub struct Pictures {
+    asked: Receiver<String>,
+    waiting: Vec<String>,
+}
+
+/// How many pictures wait at most. What was asked for before those is not on the screen any more.
+const WAITING: usize = 64;
 
 impl Pictures {
-    /// The files that were asked for since the last time.
-    pub fn take(&self) -> Vec<String> {
-        self.0.try_iter().collect()
+    pub(super) fn new(asked: Receiver<String>) -> Self {
+        Self { asked, waiting: Vec::new() }
     }
 
-    /// The next one, after waiting for it. `None`: nobody asks any more.
-    pub fn wait(&self) -> Option<String> {
-        self.0.recv().ok()
+    /// The files that were asked for since the last time.
+    pub fn take(&self) -> Vec<String> {
+        self.asked.try_iter().collect()
+    }
+
+    /// **The one to bring next**, after waiting for it: what was asked for last is what the player
+    /// looks at now. `left` is told of one that is not brought any more ([`Teller::not_now`]).
+    /// `None`: nobody asks any more.
+    pub fn wait(&mut self, left: impl Fn(String)) -> Option<String> {
+        if self.waiting.is_empty() {
+            self.waiting.push(self.asked.recv().ok()?);
+        }
+        self.waiting.extend(self.asked.try_iter());
+        if self.waiting.len() > WAITING {
+            self.waiting.drain(..self.waiting.len() - WAITING).for_each(left);
+        }
+        self.waiting.pop()
     }
 }
 
@@ -422,6 +441,17 @@ impl Teller {
         if let Some(back) = tell.back() {
             self.send(back);
         }
+    }
+
+    /// A picture that was unpacked already: four bytes for each dot.
+    pub fn pixels(&self, file: String, rgba: Vec<u8>, size: (u32, u32)) {
+        let whole = rgba.len() == size.0 as usize * size.1 as usize * 4;
+        self.send(Back::Image(file, whole.then(|| Image::new(rgba, size))));
+    }
+
+    /// A picture that was asked for is not brought: the player went on before it came.
+    pub fn not_now(&self, file: String) {
+        self.send(Back::NotNow(file));
     }
 
     /// A picture, from the bytes of its file; or that there is none.

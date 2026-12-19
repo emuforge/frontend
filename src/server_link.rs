@@ -57,7 +57,12 @@ impl ServerLink {
         let (with, of, to) = (client.clone(), state.clone(), teller.clone());
         start("server-asks", Box::new(move || ask(&with, &of, &asks, &to)));
         let id = server.clone();
-        start("server-art", Box::new(move || fetch(&client, &data, &id, &pictures, &teller)));
+        let pictures = Arc::new(Mutex::new(pictures));
+        for _ in 0..PICTURES {
+            let (with, data, id) = (client.clone(), data.clone(), id.clone());
+            let (pictures, to) = (pictures.clone(), teller.clone());
+            start("server-art", Box::new(move || fetch(&with, &data, &id, &pictures, &to)));
+        }
         Self { server, state }
     }
 
@@ -139,8 +144,22 @@ fn ask(client: &ServerClient, state: &State, asks: &Asks, teller: &Teller) {
     }
 }
 
-fn fetch(client: &ServerClient, data: &std::path::Path, server: &str, files: &Pictures, to: &Teller) {
-    while let Some(file) = files.wait() {
+/// How many pictures come at once.
+const PICTURES: usize = 4;
+
+fn fetch(
+    client: &ServerClient,
+    data: &std::path::Path,
+    server: &str,
+    files: &Mutex<Pictures>,
+    to: &Teller,
+) {
+    loop {
+        let next = {
+            let mut files = files.lock().unwrap_or_else(PoisonError::into_inner);
+            files.wait(|left| to.not_now(left))
+        };
+        let Some(file) = next else { return };
         let bytes = server_sync::ensure_cached_art(client, data, server, &file)
             .and_then(|path| std::fs::read(path).map_err(|e| e.to_string()));
         if let Err(why) = &bytes {

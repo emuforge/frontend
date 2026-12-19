@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 #[cfg(not(target_family = "wasm"))]
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -84,6 +84,20 @@ impl Entry {
         SYSTEMS[self.system].folder == ARCADE_FOLDER
     }
 
+    /// The name of a Neo Geo's set, whose file has only its short one ("mslug.zip").
+    fn neogeo_label(&self) -> Option<&'static str> {
+        static SETS: OnceLock<HashMap<&str, &str>> = OnceLock::new();
+        if SYSTEMS[self.system].folder != "neogeo" {
+            return None;
+        }
+        let sets = SETS.get_or_init(|| {
+            let all = include_str!("../assets/titles/neogeo-sets.tsv").lines();
+            all.filter(|line| !line.starts_with('#')).filter_map(|l| l.split_once('\t')).collect()
+        });
+        let file = self.path.file_stem()?.to_str()?.to_ascii_lowercase();
+        sets.get(file.as_str()).copied()
+    }
+
     /// The name that the core has for an arcade set ("Galaga (Namco rev. B)"), as its file's is
     /// only the set's short one.
     fn arcade_label(&self) -> Option<&str> {
@@ -91,6 +105,7 @@ impl Entry {
             .as_ref()
             .and_then(|i| i.label.as_deref())
             .filter(|label| !label.is_empty() && self.is_arcade())
+            .or_else(|| self.neogeo_label())
     }
 
     /// Whether an arcade set is to be asked about again, as the core that knows the sets was not
@@ -762,6 +777,25 @@ mod tests {
         assert_eq!(game.identity.as_ref().map(|i| i.id.clone()), Some(id));
         assert_eq!(game.plays, 1);
         assert!(again.queue.is_empty(), "nothing is read again");
+    }
+
+    #[test]
+    fn a_neo_geo_set_has_its_games_name() {
+        let entry = |system: &str, file: &str| Entry {
+            system: crate::system(system).expect("a system"),
+            path: PathBuf::from("/roms").join(file),
+            size: 1,
+            modified: 1,
+            identity: None,
+            failed: None,
+            title: None,
+            plays: 0,
+            played: None,
+        };
+        let name = |system, file| entry(system, file).name();
+        assert_eq!(name("neogeo", "KOF2000.zip"), "The King of Fighters 2000");
+        assert_eq!(name("neogeo", "Sonic Wings 3 (Japan).cue"), "Sonic Wings 3");
+        assert_eq!(name("snes", "kof2000.zip"), "kof2000");
     }
 
     #[test]

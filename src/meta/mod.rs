@@ -387,6 +387,9 @@ enum Back {
     Facts(usize, Vec<String>, Arc<Facts>, PictureFiles),
     /// A small copy of a picture, read, or not.
     Image(String, Option<Image>),
+    /// A picture that was asked for is not brought, as the player went on: it is asked for again
+    /// when it is shown again.
+    NotNow(String),
     /// Updated daily REG-Vault quota counter.
     Quota { regvault_today: u32, regvault_limit: u32 },
     /// Progress of a manual scrape batch.
@@ -411,8 +414,10 @@ enum Back {
     Again,
 }
 
-/// The most small copies of pictures that are kept in memory: about 24 MB.
-const IMAGES: usize = 64;
+/// How much the small copies of pictures in memory take at most, in bytes of their pixels.
+///
+/// What is on the screen is never among those that go.
+const IMAGE_BYTES: usize = if cfg!(target_family = "wasm") { 128 << 20 } else { 192 << 20 };
 
 /// Maximum cached 64x36 smooth-blurred ambient backdrops kept in memory.
 const BLURS: usize = 24;
@@ -768,6 +773,11 @@ impl Meta {
                         sys_facts.insert(id, facts.clone());
                     }
                 }
+                Back::NotNow(file) => {
+                    if self.images.get(&file).is_some_and(|(image, _)| image.is_none()) {
+                        self.images.remove(&file);
+                    }
+                }
                 Back::Image(file, image) => {
                     self.images.insert(file, (image.map(Arc::new), self.frame));
                 }
@@ -913,14 +923,33 @@ impl Meta {
     /// there are too many.
     pub fn drawn(&mut self) {
         self.frame += 1;
-        if self.images.len() > IMAGES {
-            let mut ages: Vec<(u64, String)> =
-                self.images.iter().map(|(file, (_, used))| (*used, file.clone())).collect();
+        let bytes = |image: &Option<Arc<Image>>| image.as_ref().map_or(0, |image| image.bytes());
+        let mut all: usize = self.images.values().map(|(image, _)| bytes(image)).sum();
+        if all > IMAGE_BYTES {
+            let mut ages: Vec<(u64, usize, String)> = (self.images.iter())
+                .filter(|(_, (image, used))| image.is_some() && *used + 2 < self.frame)
+                .map(|(file, (image, used))| (*used, bytes(image), file.clone()))
+                .collect();
             ages.sort();
-            for (_, file) in ages.into_iter().take(self.images.len() - IMAGES) {
+            for (_, size, file) in ages {
+                if all <= IMAGE_BYTES {
+                    break;
+                }
+                all -= size;
                 self.images.remove(&file);
                 self.blurs.remove(&file);
             }
+        }
+    }
+
+    /// **Has the pictures of a game read that is not shown yet**, but near what is: its cover, and
+    /// with `whole` its banner and logo too. Asked for before what is shown, they come after it.
+    pub fn read_ahead(&mut self, system: usize, id: &str, whole: bool) {
+        if self.grid(system, id).is_none() {
+            let _ = self.picture(system, id);
+        }
+        if whole {
+            let _ = (self.hero(system, id), self.logo(system, id));
         }
     }
 }
@@ -960,7 +989,8 @@ fn start_pictures(
     waker: Arc<Mutex<Waker>>,
 ) {
     let spawned = std::thread::Builder::new().name("pictures".into()).spawn(move || {
-        for name in files {
+        let mut files = link::Pictures::new(files);
+        while let Some(name) = files.wait(|_| {}) {
             let image = pictures::load(&folder.join(&name));
             if send.send((0, Back::Image(name, image))).is_err() {
                 return;

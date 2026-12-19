@@ -1691,6 +1691,11 @@ impl Image {
         self.top.0 as f32 / self.top.1.max(1) as f32
     }
 
+    /// How much memory its pixels take.
+    pub fn bytes(&self) -> usize {
+        self.top.2.len()
+    }
+
     /// Its top-level dimensions in pixels.
     pub fn dimensions(&self) -> (u32, u32) {
         (self.top.0, self.top.1)

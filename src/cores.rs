@@ -1128,7 +1128,7 @@ fn run_sync(
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
-fn fetch_manifest(url: &str) -> Result<Manifest, String> {
+pub fn fetch_manifest(url: &str) -> Result<Manifest, String> {
     let agent = ureq::Agent::config_builder()
         .timeout_global(Some(std::time::Duration::from_secs(15)))
         .build()
@@ -1140,6 +1140,36 @@ fn fetch_manifest(url: &str) -> Result<Manifest, String> {
         .map_err(|e| format!("GET {url}: {e}"))?;
     let body = resp.body_mut().read_to_string().map_err(|e| e.to_string())?;
     serde_json::from_str(&body).map_err(|e| format!("invalid manifest JSON: {e}"))
+}
+
+/// **Downloads a file of a release**, and checks that it is the one that the manifest means.
+///
+/// # Errors
+/// It cannot be downloaded, or it is another file.
+#[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
+pub fn download_asset(asset: &ManifestAsset) -> Result<Vec<u8>, String> {
+    let agent = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(120)))
+        .build()
+        .new_agent();
+    let mut resp = agent
+        .get(&asset.url)
+        .header("User-Agent", "emuforge-frontend/0.1")
+        .call()
+        .map_err(|e| format!("download failed: {e}"))?;
+    let bytes = resp
+        .body_mut()
+        .with_config()
+        .limit(128 * 1024 * 1024)
+        .read_to_vec()
+        .map_err(|e| format!("read failed: {e}"))?;
+    let actual = sha256_hex(&bytes);
+    match &asset.sha256 {
+        Some(expected) if !expected.eq_ignore_ascii_case(&actual) => {
+            Err(format!("SHA-256 mismatch for {} (expected {expected}, got {actual})", asset.file))
+        }
+        _ => Ok(bytes),
+    }
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
@@ -1158,32 +1188,8 @@ fn download_and_install(
         release.tag,
         asset.url
     );
-    let agent = ureq::Agent::config_builder()
-        .timeout_global(Some(std::time::Duration::from_secs(120)))
-        .build()
-        .new_agent();
-    let mut resp = agent
-        .get(&asset.url)
-        .header("User-Agent", "emuforge-frontend/0.1")
-        .call()
-        .map_err(|e| format!("download failed: {e}"))?;
-    let bytes = resp
-        .body_mut()
-        .with_config()
-        .limit(128 * 1024 * 1024)
-        .read_to_vec()
-        .map_err(|e| format!("read failed: {e}"))?;
-
+    let bytes = download_asset(asset)?;
     let actual_sha = sha256_hex(&bytes);
-    if let Some(expected) = &asset.sha256
-        && !expected.eq_ignore_ascii_case(&actual_sha)
-    {
-        return Err(format!(
-            "SHA-256 mismatch for {} (expected {expected}, got {actual_sha})",
-            asset.file
-        ));
-    }
-
     let archive = forge_zip::Archive::open(&bytes)
         .map_err(|e| format!("invalid zip archive {}: {e}", asset.file))?;
     let ext = std::env::consts::DLL_EXTENSION;
