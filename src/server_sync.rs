@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
+use crate::identify::Identity;
+use crate::library::Entry;
 use crate::server_client::{RemoteCore, RemoteGame, ServerClient};
 use crate::setup::ServerInfo;
 
@@ -124,6 +126,38 @@ pub fn apply_cache_stats(info: &mut ServerInfo, stats: DiskCacheStats) {
     info.cache_art_bytes = stats.art_bytes;
 }
 
+/// Converts remote `emuserver` game entries into [`Entry`] rows displayed directly by `Home`.
+pub fn to_entries(games: &[RemoteGame]) -> Vec<Entry> {
+    let mut entries = Vec::with_capacity(games.len());
+    for g in games {
+        let Some(sys_idx) = crate::system(&g.system) else {
+            continue;
+        };
+        let virtual_path = format!("/server/{}/{}", g.id, g.filename);
+        let mut label = g.title.clone();
+        if !g.tags.is_empty() {
+            label.push(' ');
+            label.push_str(&g.tags);
+        }
+        entries.push(Entry {
+            system: sys_idx,
+            path: PathBuf::from(virtual_path),
+            size: g.size,
+            modified: g.modified,
+            identity: Some(Identity {
+                id: g.id.clone(),
+                label: Some(label),
+                ..Identity::default()
+            }),
+            failed: None,
+            title: None,
+            plays: g.plays,
+            played: g.played,
+        });
+    }
+    entries
+}
+
 /// Spawns a non-blocking sync thread pulling server info, cores, games, settings, and hotkeys.
 pub fn spawn_sync(
     data_dir: PathBuf,
@@ -187,5 +221,37 @@ mod tests {
         clear_disk_cache(&tmp, Some("home-nas")).unwrap();
         assert_eq!(disk_cache_stats(&tmp, Some("home-nas")), DiskCacheStats::default());
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn remote_games_convert_to_home_entries() {
+        let games = vec![RemoteGame {
+            id: "g42".into(),
+            meta_id: "m42".into(),
+            system: "gb".into(),
+            emulator_id: "gbemu".into(),
+            title: "Aevilia".into(),
+            tags: "(World)".into(),
+            filename: "Aevilia.gb".into(),
+            size: 65536,
+            modified: 12345,
+            has_core: true,
+            rom_url: "/api/games/g42/rom".into(),
+            description: None,
+            year: None,
+            developer: None,
+            genre: None,
+            box_art: None,
+            hero: None,
+            logo: None,
+            plays: 3,
+            played: Some(999),
+        }];
+        let entries = to_entries(&games);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].path, PathBuf::from("/server/g42/Aevilia.gb"));
+        assert_eq!(entries[0].plays, 3);
+        assert_eq!(entries[0].played, Some(999));
+        assert_eq!(entries[0].identity.as_ref().unwrap().id, "g42");
     }
 }

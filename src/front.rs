@@ -796,7 +796,10 @@ impl Front {
                         self.server_cores.clear();
                         self.server_info = crate::setup::ServerInfo::default();
                         self.server_mode = false;
+                        let folders = places::folders(&self.settings, &self.data);
+                        self.home.rescan(&folders);
                         if let Some(setup) = &mut self.setup {
+                            setup.facts.server_mode = false;
                             setup.facts.server_info = self.server_info.clone();
                         }
                     }
@@ -1508,6 +1511,8 @@ impl View for Front {
             self.server_sync_rx = None;
             match res {
                 Ok(snap) => {
+                    let entries = crate::server_sync::to_entries(&snap.games);
+                    self.home.set_remote_entries(entries);
                     self.server_games = snap.games;
                     self.server_cores = snap.cores;
                     self.server_info = snap.info;

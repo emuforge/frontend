@@ -631,8 +631,7 @@ pub struct Home {
 }
 
 impl Home {
-    /// Replaces the displayed library entries on WebAssembly and refreshes cached views.
-    #[cfg(target_family = "wasm")]
+    /// Replaces the displayed library entries with remote server entries and refreshes cached views.
     pub fn set_remote_entries(&mut self, games: Vec<Entry>) {
         self.library.set_entries(games);
         self.regroup();
