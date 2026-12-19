@@ -32,10 +32,14 @@ jobs:
       release: ${{ steps.name.outputs.release }}
       stable: ${{ steps.name.outputs.stable }}
       title: ${{ steps.name.outputs.title }}
+      skip_nightly: ${{ steps.name.outputs.skip_nightly }}
     steps:
       - id: name
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           sha=${GITHUB_SHA::7}
+          skip_nightly=false
           if [[ "${GITHUB_REF}" =~ ^refs/tags/(v?[0-9]+\.[0-9]+(\.[0-9]+)*(-[A-Za-z0-9._-]+)?)$ ]]; then
             tag=${BASH_REMATCH[1]}
             echo "label=$tag" >> "$GITHUB_OUTPUT"
@@ -54,7 +58,25 @@ jobs:
             echo "release=false" >> "$GITHUB_OUTPUT"
             echo "stable=false" >> "$GITHUB_OUTPUT"
             echo "title=$sha" >> "$GITHUB_OUTPUT"
+            # main and a version tag that were pushed together are built once, by the tag's run.
+            if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF" = "refs/heads/main" ]; then
+              tags=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags" \
+                --jq '.[] | [.ref, .object.type, .object.sha] | @tsv' 2>/dev/null || true)
+              while IFS=$'\t' read -r ref type target; do
+                name=${ref#refs/tags/}
+                [[ "$name" =~ ^v?[0-9]+\.[0-9]+(\.[0-9]+)*(-[A-Za-z0-9._-]+)?$ ]] || continue
+                if [ "$type" = "tag" ]; then
+                  target=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$target" --jq '.object.sha // ""' 2>/dev/null || true)
+                fi
+                if [ "$target" = "$GITHUB_SHA" ]; then
+                  echo "Version tag '$name' points at $sha: its run builds the packages."
+                  skip_nightly=true
+                  break
+                fi
+              done <<<"$tags"
+            fi
           fi
+          echo "skip_nightly=$skip_nightly" >> "$GITHUB_OUTPUT"
 
   linux:
     name: Linux / tests
@@ -77,6 +99,7 @@ jobs:
   linux-package:
     name: Linux / x86_64, glibc
     needs: label
+    if: needs.label.outputs.skip_nightly != 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -113,6 +136,7 @@ jobs:
   linux-arm64-package:
     name: Linux / arm64, glibc
     needs: label
+    if: needs.label.outputs.skip_nightly != 'true'
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -151,6 +175,7 @@ jobs:
   linux-musl-package:
     name: Linux / x86_64, musl
     needs: label
+    if: needs.label.outputs.skip_nightly != 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -189,6 +214,7 @@ jobs:
   linux-arm64-musl-package:
     name: Linux / arm64, musl
     needs: label
+    if: needs.label.outputs.skip_nightly != 'true'
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -227,6 +253,7 @@ jobs:
   apple-package:
     name: macOS universal & iOS arm64
     needs: label
+    if: needs.label.outputs.skip_nightly != 'true'
     runs-on: macos-26
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/frontend/target/release-apple
@@ -288,6 +315,7 @@ jobs:
   windows-package:
     name: Windows / x86_64
     needs: label
+    if: needs.label.outputs.skip_nightly != 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -318,6 +346,7 @@ jobs:
   android:
     name: Android / arm64
     needs: label
+    if: needs.label.outputs.skip_nightly != 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -366,7 +395,9 @@ jobs:
         windows-package,
         android,
       ]
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || needs.label.outputs.release == 'true')
+    if: >-
+      github.event_name == 'push' && needs.label.outputs.skip_nightly != 'true' &&
+      (github.ref == 'refs/heads/main' || needs.label.outputs.release == 'true')
     runs-on: ubuntu-latest
     permissions:
       contents: write
