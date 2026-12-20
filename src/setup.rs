@@ -3172,6 +3172,18 @@ impl Setup {
             };
         }
 
+        // A QR code that is shown large, wherever the focus was when it was opened.
+        if self.qr_open {
+            match button {
+                Button::East | Button::South => self.qr_open = false,
+                Button::Left | Button::Right | Button::L1 | Button::R1 => {
+                    self.qr_browser_mode = !self.qr_browser_mode;
+                }
+                _ => {}
+            }
+            return Effect::None;
+        }
+
         // Typing / gamepad OSK navigation inside inline Core Profile name prompt
         if self.core_settings.prompt.is_some() {
             self.press_prompt(button);
@@ -3304,17 +3316,6 @@ impl Setup {
                     Category::Cores => return self.press_cores(button),
                     Category::Appearance => return self.press_appearance(button, settings),
                     Category::Server => {
-                        if self.qr_open {
-                            if matches!(button, Button::East | Button::South) {
-                                self.qr_open = false;
-                            } else if matches!(
-                                button,
-                                Button::Left | Button::Right | Button::L1 | Button::R1
-                            ) {
-                                self.qr_browser_mode = !self.qr_browser_mode;
-                            }
-                            return Effect::None;
-                        }
                         if button == Button::Left || button == Button::East {
                             self.sidebar_focus = true;
                         }
@@ -5332,6 +5333,16 @@ mod tests {
             regvault_limit: 1000,
             ..Facts::default()
         }
+    }
+
+    #[test]
+    fn back_closes_a_qr_code_and_not_the_settings() {
+        let mut settings = Settings::default();
+        let mut setup = Setup::new(facts());
+        setup.category = Category::Server;
+        (setup.sidebar_focus, setup.qr_open) = (true, true);
+        assert!(matches!(setup.press(Button::East, &mut settings), Effect::None));
+        assert!(!setup.qr_open && setup.sidebar_focus);
     }
 
     #[test]
