@@ -46,8 +46,9 @@ const APP_SETTINGS: [(&str, &str, Values, i32); 6] = [
 
 /// Streaming settings persisted per-core and per-game inside [`CoreProfileStore`], driving
 /// `emuserver-session` on launch and `selkies-web-core` live via its `window.postMessage` bus.
-pub const STREAM_SETTINGS: [(&str, &str, Values, i32); 12] = [
+pub const STREAM_SETTINGS: [(&str, &str, Values, i32); 13] = [
     ("stream_stats_overlay", "Stats overlay", Values::Choice(&["Off", "Compact", "Detailed"]), 0),
+    ("stream_antialiasing", "Anti-aliasing", Values::Toggle, 0),
     ("stream_encoder", "Video encoder", Values::Choice(&["H.264", "H.265", "VP9", "AV1"]), 0),
     ("stream_fullcolor", "Full color (4:4:4)", Values::Toggle, 0),
     ("stream_rate_control", "Rate control", Values::Choice(&["CBR", "CRF"]), 0),
@@ -1269,6 +1270,7 @@ pub fn classify(
         "volume" => SettingCategory::Audio,
         "rumble" => SettingCategory::Input,
         "stream_stats_overlay"
+        | "stream_antialiasing"
         | "stream_encoder"
         | "stream_fullcolor"
         | "stream_rate_control"
@@ -1451,6 +1453,9 @@ fn description_for(_emulator: &str, id: &str) -> &'static str {
         }
         "stream_audio_bitrate" => "Opus stereo audio bitrate for the live stream.",
         "stream_volume" => "Playback volume of the live audio stream.",
+        "stream_antialiasing" => {
+            "Smooth scaled pixels with bilinear filtering. Turn off for crisp retro pixels."
+        }
         _ => "",
     }
 }

@@ -892,6 +892,8 @@ pub(crate) fn draw_deck_hero_stage(
         let gap = 8.0 * u;
         let fav_w = (home.text.width(fav_lbl, 12.5 * u, Face::Bold) + 40.0 * u).min(info_w * 0.42);
         let play_w = (info_w - fav_w - gap).max(110.0 * u);
+        let (primary_hit, _) = home.primary_launch();
+        let play_lbl = if primary_hit == Hit::DetailStream { "Stream" } else { play_lbl };
         let play_r = Rect::new(left_x, cta_y, play_w, cta_h);
         if gpu {
             canvas.shadow(play_r, cta_h * 0.5, 10.0 * u, 3.0 * u, c.accent.alpha(85));
@@ -925,7 +927,7 @@ pub(crate) fn draw_deck_hero_stage(
             Face::Bold,
             c.on_accent,
         );
-        home.hits.push((play_r, Hit::DetailPlay));
+        home.hits.push((play_r, primary_hit));
 
         let fav_r = Rect::new(play_r.x + play_r.w + gap, cta_y, fav_w, cta_h);
         let fav_foc = home.focus == FocusZone::Details(1);
@@ -1007,10 +1009,14 @@ pub(crate) fn draw_deck_hero_stage(
         let bold = |label: &str, size: f32, more: f32| {
             home.text.width(label, size * u, Face::Bold) + more * u
         };
+        let (primary_hit, _) = home.primary_launch();
+        let play_lbl = if primary_hit == Hit::DetailStream { "STREAM" } else { play_lbl };
+        let extra_btns = home.extra_launch_buttons();
         let play_w = bold(play_lbl, 15.0, 82.0);
-        let stream_w = if home.server_streaming { bold("Stream", 13.5, 28.0) } else { 0.0 };
-        let coop_w = if home.server_streaming { bold("Co-op", 13.5, 28.0) } else { 0.0 };
-        let extra_launch = if home.server_streaming { stream_w + coop_w + 20.0 * u } else { 0.0 };
+        let extra_widths: Vec<f32> =
+            extra_btns.iter().map(|(lbl, _, _)| bold(lbl, 13.5, 28.0)).collect();
+        let extra_launch: f32 =
+            extra_widths.iter().sum::<f32>() + (extra_widths.len() as f32) * 10.0 * u;
         // All buttons are always there: where the row is short, with shorter labels, and then with icons.
         let sizes = [
             [bold(fav_lbl, 13.5, 46.0), bold(v_lbl, 13.5, 48.0), 104.0 * u],
@@ -1066,33 +1072,28 @@ pub(crate) fn draw_deck_hero_stage(
             Face::Bold,
             c.on_accent,
         );
-        home.hits.push((play_r, Hit::DetailPlay));
+        home.hits.push((play_r, primary_hit));
         cx += play_r.w + 10.0 * u;
 
-        if home.server_streaming {
-            for (lbl, hit, slot, w) in [
-                ("Stream", Hit::DetailStream, 1usize, stream_w),
-                ("Co-op", Hit::DetailMultiStream, 2usize, coop_w),
-            ] {
-                let r = Rect::new(cx, cta_y, w, cta_h);
-                let foc = home.focus == FocusZone::Launch(slot);
-                canvas.rounded(r, cta_h * 0.5, glass);
-                if foc {
-                    crate::style::draw_focus_ring(canvas, r, cta_h * 0.5, c.accent, &theme, u);
-                } else {
-                    canvas.outline(r, cta_h * 0.5, 1.2, glass_border);
-                }
-                home.text.draw_centred(
-                    canvas,
-                    (r.x + r.w * 0.5, r.y + cta_h * 0.5 + 5.0 * u),
-                    lbl,
-                    13.5 * u,
-                    Face::Bold,
-                    ink_main,
-                );
-                home.hits.push((r, hit));
-                cx += w + 10.0 * u;
+        for ((lbl, hit, slot), w) in extra_btns.into_iter().zip(extra_widths) {
+            let r = Rect::new(cx, cta_y, w, cta_h);
+            let foc = home.focus == FocusZone::Launch(slot);
+            canvas.rounded(r, cta_h * 0.5, glass);
+            if foc {
+                crate::style::draw_focus_ring(canvas, r, cta_h * 0.5, c.accent, &theme, u);
+            } else {
+                canvas.outline(r, cta_h * 0.5, 1.2, glass_border);
             }
+            home.text.draw_centred(
+                canvas,
+                (r.x + r.w * 0.5, r.y + cta_h * 0.5 + 5.0 * u),
+                lbl,
+                13.5 * u,
+                Face::Bold,
+                ink_main,
+            );
+            home.hits.push((r, hit));
+            cx += w + 10.0 * u;
         }
 
         {
@@ -1609,37 +1610,32 @@ fn draw_deck_slim_inspector(
         right = fr.x - 6.0 * u;
     }
 
-    let play_lbl = "Play";
+    let (primary_hit, play_lbl) = home.primary_launch();
     let play_w = (home.text.width(play_lbl, 12.5 * u, Face::Bold) + 34.0 * u).max(if mobile {
         76.0 * u
     } else {
         64.0 * u
     });
-    if home.server_streaming {
-        for (lbl, hit, slot) in [
-            ("Co-op", Hit::DetailMultiStream, 2usize),
-            ("Stream", Hit::DetailStream, 1usize),
-        ] {
-            let sw = (home.text.width(lbl, 12.0 * u, Face::Bold) + 22.0 * u).max(58.0 * u);
-            let sr = Rect::new(right - sw, btn_y, sw, btn_h);
-            let foc = home.focus == FocusZone::Launch(slot);
-            canvas.rounded(sr, btn_h * 0.5, c.raised);
-            if foc {
-                crate::style::draw_focus_ring(canvas, sr, btn_h * 0.5, c.accent, &theme, u);
-            } else {
-                canvas.outline(sr, btn_h * 0.5, 1.0, c.high);
-            }
-            home.text.draw_centred(
-                canvas,
-                (sr.x + sr.w * 0.5, cy + 4.5 * u),
-                lbl,
-                12.0 * u,
-                Face::Bold,
-                c.text,
-            );
-            home.hits.push((sr, hit));
-            right = sr.x - 6.0 * u;
+    for (lbl, hit, slot) in home.extra_launch_buttons().into_iter().rev() {
+        let sw = (home.text.width(lbl, 12.0 * u, Face::Bold) + 22.0 * u).max(58.0 * u);
+        let sr = Rect::new(right - sw, btn_y, sw, btn_h);
+        let foc = home.focus == FocusZone::Launch(slot);
+        canvas.rounded(sr, btn_h * 0.5, c.raised);
+        if foc {
+            crate::style::draw_focus_ring(canvas, sr, btn_h * 0.5, c.accent, &theme, u);
+        } else {
+            canvas.outline(sr, btn_h * 0.5, 1.0, c.high);
         }
+        home.text.draw_centred(
+            canvas,
+            (sr.x + sr.w * 0.5, cy + 4.5 * u),
+            lbl,
+            12.0 * u,
+            Face::Bold,
+            c.text,
+        );
+        home.hits.push((sr, hit));
+        right = sr.x - 6.0 * u;
     }
     let pr = Rect::new(right - play_w, btn_y, play_w, btn_h);
     let play_foc = home.focus == FocusZone::Details(0);
@@ -1657,7 +1653,7 @@ fn draw_deck_slim_inspector(
         Face::Bold,
         c.on_accent,
     );
-    home.hits.push((pr, Hit::DetailPlay));
+    home.hits.push((pr, primary_hit));
     right = pr.x - 10.0 * u;
 
     // Left side: console badge + title + compact metadata + collection count chip

@@ -1027,47 +1027,46 @@ fn draw_pvm_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, u: f32) {
     let ver_w = (108.0 * u).min((inner.w - fav_w - gap * 2.0) * 0.42);
     let play_w = (inner.w - ver_w - fav_w - gap * 2.0).max(80.0 * u);
 
-    if home.server_streaming {
-        let tri_w = ((inner.w - gap * 2.0) / 3.0).max(60.0 * u);
-        let p_r = Rect::new(inner.x, y, tri_w, act_h);
-        let s_r = Rect::new(p_r.x + tri_w + gap, y, tri_w, act_h);
-        let c_r = Rect::new(s_r.x + tri_w + gap, y, inner.w - (tri_w + gap) * 2.0, act_h);
+    let (primary_hit, primary_lbl) = home.primary_launch();
+    let extra_btns = home.extra_launch_buttons();
+    if !extra_btns.is_empty() {
+        let n = (1 + extra_btns.len()) as f32;
+        let each_w = ((inner.w - gap * (n - 1.0)) / n).max(60.0 * u);
+        let p_r = Rect::new(inner.x, y, each_w, act_h);
         crate::style::draw_button(
             canvas,
             &mut home.text,
             p_r,
             Some(ui::PLAY),
-            "Play",
+            primary_lbl,
             true,
             home.focus == FocusZone::Details(0),
             &theme,
             u,
         );
-        home.hits.push((p_r, Hit::DetailPlay));
-        crate::style::draw_button(
-            canvas,
-            &mut home.text,
-            s_r,
-            None,
-            "Stream",
-            false,
-            home.focus == FocusZone::Launch(1),
-            &theme,
-            u,
-        );
-        home.hits.push((s_r, Hit::DetailStream));
-        crate::style::draw_button(
-            canvas,
-            &mut home.text,
-            c_r,
-            None,
-            "Co-op",
-            false,
-            home.focus == FocusZone::Launch(2),
-            &theme,
-            u,
-        );
-        home.hits.push((c_r, Hit::DetailMultiStream));
+        home.hits.push((p_r, primary_hit));
+        let mut bx = p_r.x + each_w + gap;
+        for (i, (lbl, hit, slot)) in extra_btns.iter().enumerate() {
+            let w = if i + 1 == extra_btns.len() {
+                (inner.x + inner.w - bx).max(60.0 * u)
+            } else {
+                each_w
+            };
+            let br = Rect::new(bx, y, w, act_h);
+            crate::style::draw_button(
+                canvas,
+                &mut home.text,
+                br,
+                None,
+                lbl,
+                false,
+                home.focus == FocusZone::Launch(*slot),
+                &theme,
+                u,
+            );
+            home.hits.push((br, *hit));
+            bx += w + gap;
+        }
         y += act_h + gap;
         let ver_r = Rect::new(inner.x, y, (inner.w - fav_w - gap).max(80.0 * u), act_h * 0.88);
         let ver_lbl = if group.versions.len() > 1 {
@@ -1522,67 +1521,61 @@ fn draw_kart_marquee(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f3
         }
 
         // Action row: Play (0), Stream/Co-op (when streaming), Versions (1), Fav (2), More (3).
+        let (primary_hit, primary_lbl) = home.primary_launch();
+        let extra_btns = home.extra_launch_buttons();
         let play_r = acts[0];
-        if home.server_streaming {
+        if !extra_btns.is_empty() {
             let sub_gap = 5.0 * u;
-            let each_w = ((play_r.w - sub_gap * 2.0) / 3.0).max(46.0 * u);
+            let n = (1 + extra_btns.len()) as f32;
+            let each_w = ((play_r.w - sub_gap * (n - 1.0)) / n).max(46.0 * u);
             let p_r = Rect::new(play_r.x, play_r.y, each_w, play_r.h);
-            let s_r = Rect::new(p_r.x + each_w + sub_gap, play_r.y, each_w, play_r.h);
-            let c_r = Rect::new(
-                s_r.x + each_w + sub_gap,
-                play_r.y,
-                (play_r.w - (each_w + sub_gap) * 2.0).max(46.0 * u),
-                play_r.h,
-            );
             crate::style::draw_button(
                 canvas,
                 &mut home.text,
                 p_r,
                 Some(ui::PLAY),
-                "Play",
+                primary_lbl,
                 true,
                 home.focus == FocusZone::Details(0),
                 &theme,
                 u,
             );
-            home.hits.push((p_r, Hit::DetailPlay));
-            crate::style::draw_button(
-                canvas,
-                &mut home.text,
-                s_r,
-                None,
-                "Stream",
-                false,
-                home.focus == FocusZone::Launch(1),
-                &theme,
-                u,
-            );
-            home.hits.push((s_r, Hit::DetailStream));
-            crate::style::draw_button(
-                canvas,
-                &mut home.text,
-                c_r,
-                None,
-                "Co-op",
-                false,
-                home.focus == FocusZone::Launch(2),
-                &theme,
-                u,
-            );
-            home.hits.push((c_r, Hit::DetailMultiStream));
+            home.hits.push((p_r, primary_hit));
+            let mut bx = p_r.x + each_w + sub_gap;
+            for (i, (lbl, hit, slot)) in extra_btns.iter().enumerate() {
+                let w = if i + 1 == extra_btns.len() {
+                    (play_r.x + play_r.w - bx).max(46.0 * u)
+                } else {
+                    each_w
+                };
+                let br = Rect::new(bx, play_r.y, w, play_r.h);
+                crate::style::draw_button(
+                    canvas,
+                    &mut home.text,
+                    br,
+                    None,
+                    lbl,
+                    false,
+                    home.focus == FocusZone::Launch(*slot),
+                    &theme,
+                    u,
+                );
+                home.hits.push((br, *hit));
+                bx += w + sub_gap;
+            }
         } else {
             crate::style::draw_button(
                 canvas,
                 &mut home.text,
                 play_r,
                 Some(ui::PLAY),
-                "Play",
+                primary_lbl,
                 true,
                 home.focus == FocusZone::Details(0),
                 &theme,
                 u,
             );
-            home.hits.push((play_r, Hit::DetailPlay));
+            home.hits.push((play_r, primary_hit));
         }
 
         let ver_r = acts[1];
@@ -2043,39 +2036,26 @@ fn draw_kart_catalog(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f3
         let play_w = 102.0 * u;
         let right_end = dock.x + dock.w - 16.0 * u;
 
+        let (primary_hit, primary_lbl) = home.primary_launch();
         let fav_r = Rect::new(right_end - fav_w, by, fav_w, btn_h);
         let ver_r = Rect::new(fav_r.x - bgap - ver_w, by, ver_w, btn_h);
         let mut left_x = ver_r.x;
-        if home.server_streaming {
-            let sw = 74.0 * u;
-            let cw = 68.0 * u;
-            let coop_r = Rect::new(left_x - bgap - cw, by, cw, btn_h);
-            let stream_r = Rect::new(coop_r.x - bgap - sw, by, sw, btn_h);
+        for (lbl, hit, slot) in home.extra_launch_buttons().into_iter().rev() {
+            let bw = if lbl == "Stream" { 74.0 * u } else { 68.0 * u };
+            let br = Rect::new(left_x - bgap - bw, by, bw, btn_h);
             crate::style::draw_button(
                 canvas,
                 &mut home.text,
-                stream_r,
+                br,
                 None,
-                "Stream",
+                lbl,
                 false,
-                home.focus == FocusZone::Launch(1),
+                home.focus == FocusZone::Launch(slot),
                 &theme,
                 u,
             );
-            home.hits.push((stream_r, Hit::DetailStream));
-            crate::style::draw_button(
-                canvas,
-                &mut home.text,
-                coop_r,
-                None,
-                "Co-op",
-                false,
-                home.focus == FocusZone::Launch(2),
-                &theme,
-                u,
-            );
-            home.hits.push((coop_r, Hit::DetailMultiStream));
-            left_x = stream_r.x;
+            home.hits.push((br, hit));
+            left_x = br.x;
         }
         let play_r = Rect::new(left_x - bgap - play_w, by, play_w, btn_h);
 
@@ -2084,13 +2064,13 @@ fn draw_kart_catalog(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f3
             &mut home.text,
             play_r,
             Some(ui::PLAY),
-            "Play",
+            primary_lbl,
             true,
             home.focus == FocusZone::Details(0),
             &theme,
             u,
         );
-        home.hits.push((play_r, Hit::DetailPlay));
+        home.hits.push((play_r, primary_hit));
 
         crate::style::draw_button(
             canvas,
@@ -2959,23 +2939,22 @@ fn draw_launch_dock(
     canvas.push_region(UiRegionKind::Details, "kart_mobile_launch_dock", "Launch Bar", dock);
 
     let gap = 6.0 * u;
-    let items: Vec<(Option<&str>, &str, bool, Hit, bool)> = if home.server_streaming {
-        vec![
-            (Some(ui::PLAY), "Play", true, Hit::DetailPlay, home.focus == FocusZone::Details(0)),
-            (None, "Stream", false, Hit::DetailStream, home.focus == FocusZone::Launch(1)),
-            (None, "Co-op", false, Hit::DetailMultiStream, home.focus == FocusZone::Launch(2)),
-            (None, "Ver", false, Hit::Versions, home.focus == FocusZone::Details(1)),
-            (Some(ui::STAR), "", is_fav, Hit::DetailFavorite, home.focus == FocusZone::Details(2)),
-            (Some(ui::DOTS), "", false, Hit::DetailActions, home.focus == FocusZone::Details(3)),
-        ]
-    } else {
-        vec![
-            (Some(ui::PLAY), "Play", true, Hit::DetailPlay, home.focus == FocusZone::Details(0)),
-            (None, "Ver", false, Hit::Versions, home.focus == FocusZone::Details(1)),
-            (Some(ui::STAR), "", is_fav, Hit::DetailFavorite, home.focus == FocusZone::Details(2)),
-            (Some(ui::DOTS), "", false, Hit::DetailActions, home.focus == FocusZone::Details(3)),
-        ]
-    };
+    let (primary_hit, primary_lbl) = home.primary_launch();
+    let mut items: Vec<(Option<&str>, &str, bool, Hit, bool)> = vec![(
+        Some(ui::PLAY),
+        primary_lbl,
+        true,
+        primary_hit,
+        home.focus == FocusZone::Details(0),
+    )];
+    for (lbl, hit, slot) in home.extra_launch_buttons() {
+        items.push((None, lbl, false, hit, home.focus == FocusZone::Launch(slot)));
+    }
+    items.extend([
+        (None, "Ver", false, Hit::Versions, home.focus == FocusZone::Details(1)),
+        (Some(ui::STAR), "", is_fav, Hit::DetailFavorite, home.focus == FocusZone::Details(2)),
+        (Some(ui::DOTS), "", false, Hit::DetailActions, home.focus == FocusZone::Details(3)),
+    ]);
     let widths: Vec<f32> = items
         .iter()
         .map(|(_, lbl, _, hit, _)| match *hit {

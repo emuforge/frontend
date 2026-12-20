@@ -786,14 +786,16 @@ fn draw_folio_action_row(
 
     let btn_fs = (btn_h * 0.41).clamp(12.0 * u, 15.0 * u);
 
-    // 0: Primary warm brass Play button.
+    // 0: Primary warm brass Play / Stream button.
+    let (primary_hit, _) = home.primary_launch();
+    let play_lbl = if primary_hit == Hit::DetailStream { "Stream" } else { play_lbl };
+    let extra_btns = home.extra_launch_buttons();
     let fav_lbl = if is_fav { "Favorited" } else { "Favorite" };
     let long_v = format!("Versions ({versions_count}) & Core");
     let bold = |label: &str, more: f32| home.text.width(label, btn_fs, Face::Bold) + more * u;
     let pw = bold(play_lbl, 46.0).min(max_w);
-    let sw = if home.server_streaming { bold("Stream", 26.0) } else { 0.0 };
-    let cw = if home.server_streaming { bold("Co-op", 26.0) } else { 0.0 };
-    let extra_w = if home.server_streaming { sw + cw + gap * 2.0 } else { 0.0 };
+    let extra_widths: Vec<f32> = extra_btns.iter().map(|(lbl, _, _)| bold(lbl, 26.0)).collect();
+    let extra_w: f32 = extra_widths.iter().sum::<f32>() + (extra_widths.len() as f32) * gap;
     // All buttons are always there: where the row is short, with shorter labels, and then with icons.
     let icon_w = btn_h.max(34.0 * u);
     let sizes = [
@@ -817,39 +819,24 @@ fn draw_folio_action_row(
         &theme,
         u,
     );
-    home.hits.push((pr, Hit::DetailPlay));
+    home.hits.push((pr, primary_hit));
     bx += pw + gap;
 
-    if home.server_streaming {
-        let sr = Rect::new(bx, y, sw, btn_h);
+    for ((lbl, hit, slot), w) in extra_btns.into_iter().zip(extra_widths) {
+        let sr = Rect::new(bx, y, w, btn_h);
         crate::style::draw_button(
             canvas,
             &mut home.text,
             sr,
             None,
-            "Stream",
+            lbl,
             false,
-            home.focus == FocusZone::Launch(1),
+            home.focus == FocusZone::Launch(slot),
             &theme,
             u,
         );
-        home.hits.push((sr, Hit::DetailStream));
-        bx += sw + gap;
-
-        let cr = Rect::new(bx, y, cw, btn_h);
-        crate::style::draw_button(
-            canvas,
-            &mut home.text,
-            cr,
-            None,
-            "Co-op",
-            false,
-            home.focus == FocusZone::Launch(2),
-            &theme,
-            u,
-        );
-        home.hits.push((cr, Hit::DetailMultiStream));
-        bx += cw + gap;
+        home.hits.push((sr, hit));
+        bx += w + gap;
     }
 
     // 1: Favorite toggle button.

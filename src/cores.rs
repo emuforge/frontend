@@ -449,6 +449,13 @@ pub struct Found {
 
 #[cfg(target_family = "wasm")]
 impl Found {
+    /// Whether a real browser `.wasm` core is loaded and ready to run (false for `"coming"`
+    /// placeholders that have no `hello` payload yet).
+    #[must_use]
+    pub fn is_playable(&self) -> bool {
+        self.emulator.is_some()
+    }
+
     /// What can be chosen: a build of the admin's own (nothing), and the channels that have one.
     #[must_use]
     pub fn choices(&self) -> Vec<Option<Channel>> {

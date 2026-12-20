@@ -333,7 +333,7 @@ fn hdr_w(text: &Text, label: &str, u: f32) -> f32 {
     text.width(label, 10.5 * u, Face::MonoBold) + 20.0 * u
 }
 
-/// The chamfered amber `PLAY` trigger.
+/// The chamfered amber primary launch trigger (`PLAY` or `STREAM`).
 pub(crate) fn btn_play(
     canvas: &mut Canvas<'_>,
     text: &mut Text,
@@ -342,15 +342,27 @@ pub(crate) fn btn_play(
     p: &Pal,
     u: f32,
 ) {
+    btn_play_label(canvas, text, r, "PLAY", focused, p, u);
+}
+
+pub(crate) fn btn_play_label(
+    canvas: &mut Canvas<'_>,
+    text: &mut Text,
+    r: Rect,
+    label: &str,
+    focused: bool,
+    p: &Pal,
+    u: f32,
+) {
     notch_fill(canvas, r, 8.0 * u, 8.0 * u, p.accent);
     canvas.fill(Rect::new(r.x + 1.0, r.y, r.w - 9.0 * u, 1.0), p.accent.lighten(0.35));
     let sz = 13.0 * u;
-    let tw = text.width("PLAY", sz, Face::Bold);
+    let tw = text.width(label, sz, Face::Bold);
     let isz = 12.0 * u;
     let total = tw + isz + 6.0 * u;
     let x = r.x + (r.w - total) * 0.5;
     text.draw(canvas, (x, mid(r, isz) + 0.5 * u), ui::PLAY, isz, Face::Icons, p.on_accent);
-    text.draw(canvas, (x + isz + 6.0 * u, mid(r, sz)), "PLAY", sz, Face::Bold, p.on_accent);
+    text.draw(canvas, (x + isz + 6.0 * u, mid(r, sz)), label, sz, Face::Bold, p.on_accent);
     if focused {
         focus_ring(canvas, r, p.ink, u);
     }
@@ -2137,23 +2149,29 @@ fn draw_hero_stage(
     // Actions pinned to the bottom.
     let ah = if phone { 40.0 * u } else { 34.0 * u };
     let ay = left.y + left.h - ah;
-    let mut labels: Vec<(Hit, String)> = Vec::with_capacity(6);
-    if home.server_streaming {
-        labels.push((Hit::DetailStream, "STREAM".to_owned()));
-        labels.push((Hit::DetailMultiStream, "CO-OP".to_owned()));
+    let (primary_hit, primary_lbl) = home.primary_launch();
+    let extra_btns = home.extra_launch_buttons();
+    let mut labels: Vec<(Hit, String, Option<usize>)> = Vec::with_capacity(6);
+    for (lbl, hit, slot) in extra_btns {
+        labels.push((hit, lbl.to_ascii_uppercase(), Some(slot)));
     }
     labels.extend([
         (
             Hit::Versions,
             if phone { format!("VER {}", d.versions) } else { format!("VERSIONS ({})", d.versions) },
+            None,
         ),
-        (Hit::DetailScrape, "SCRAPE".to_owned()),
-        (Hit::DetailEdit, "EDIT".to_owned()),
-        (Hit::DetailFavorite, if d.favorite { "FAVORITE".to_owned() } else { "FAV".to_owned() }),
+        (Hit::DetailScrape, "SCRAPE".to_owned(), None),
+        (Hit::DetailEdit, "EDIT".to_owned(), None),
+        (
+            Hit::DetailFavorite,
+            if d.favorite { "FAVORITE".to_owned() } else { "FAV".to_owned() },
+            None,
+        ),
     ]);
     let play_w = if phone { 96.0 * u } else { 126.0 * u };
     let mut widths = vec![play_w];
-    widths.extend(labels.iter().map(|(hit, label)| {
+    widths.extend(labels.iter().map(|(hit, label, _)| {
         let star = if *hit == Hit::DetailFavorite { 16.0 * u } else { 0.0 };
         (hdr_w(&home.text, label, u) + star).max(if phone { 52.0 * u } else { 0.0 })
     }));
@@ -2162,22 +2180,28 @@ fn draw_hero_stage(
     let ay = ay + ah - rows_h;
     let (places, _) = crate::style::flow(&widths, (left.x, ay), left.w, ah, 6.0 * u);
     let pr = places[0];
-    btn_play(canvas, &mut home.text, pr, home.focus == FocusZone::Details(0), p, u);
-    home.hits.push((pr, Hit::DetailPlay));
+    btn_play_label(
+        canvas,
+        &mut home.text,
+        pr,
+        &primary_lbl.to_ascii_uppercase(),
+        home.focus == FocusZone::Details(0),
+        p,
+        u,
+    );
+    home.hits.push((pr, primary_hit));
     let mut max_slot = 0;
     let mut detail_slot = 1usize;
-    for (i, (hit, label)) in labels.iter().enumerate() {
+    for (i, (hit, label, launch_slot)) in labels.iter().enumerate() {
         let is_fav = *hit == Hit::DetailFavorite;
         let r = places[i + 1];
-        let focused = match *hit {
-            Hit::DetailStream => home.focus == FocusZone::Launch(1),
-            Hit::DetailMultiStream => home.focus == FocusZone::Launch(2),
-            _ => {
-                let s = detail_slot;
-                detail_slot += 1;
-                max_slot = s;
-                home.focus == FocusZone::Details(s)
-            }
+        let focused = if let Some(slot) = launch_slot {
+            home.focus == FocusZone::Launch(*slot)
+        } else {
+            let s = detail_slot;
+            detail_slot += 1;
+            max_slot = s;
+            home.focus == FocusZone::Details(s)
         };
         let lit = is_fav && d.favorite;
         if is_fav {
@@ -2992,10 +3016,11 @@ fn draw_dock(home: &mut Home, canvas: &mut Canvas<'_>, r: Rect, p: &Pal, u: f32,
     // Actions from the right, with a shorter label and no title beside them in a narrow dock.
     let narrow = r.w < 520.0 * u;
     let bh = if phone { 38.0 } else { 30.0 } * u;
-    let mut labels = vec![(Hit::DetailPlay, "\u{25b6} PLAY".to_owned())];
-    if home.server_streaming {
-        labels.push((Hit::DetailStream, "STREAM".to_owned()));
-        labels.push((Hit::DetailMultiStream, "CO-OP".to_owned()));
+    let (primary_hit, primary_lbl) = home.primary_launch();
+    let mut labels: Vec<(Hit, String, Option<usize>, bool)> =
+        vec![(primary_hit, format!("\u{25b6} {}", primary_lbl.to_ascii_uppercase()), None, true)];
+    for (lbl, hit, slot) in home.extra_launch_buttons() {
+        labels.push((hit, lbl.to_ascii_uppercase(), Some(slot), false));
     }
     labels.extend([
         (
@@ -3005,34 +3030,35 @@ fn draw_dock(home: &mut Home, canvas: &mut Canvas<'_>, r: Rect, p: &Pal, u: f32,
             } else {
                 format!("VERSIONS ({})", d.versions)
             },
+            None,
+            false,
         ),
-        (Hit::DetailScrape, "SCRAPE".to_owned()),
-        (Hit::DetailEdit, "EDIT".to_owned()),
-        (Hit::DetailFavorite, if d.favorite { "UNFAV" } else { "FAV" }.to_owned()),
+        (Hit::DetailScrape, "SCRAPE".to_owned(), None, false),
+        (Hit::DetailEdit, "EDIT".to_owned(), None, false),
+        (Hit::DetailFavorite, if d.favorite { "UNFAV" } else { "FAV" }.to_owned(), None, false),
     ]);
     let least = if phone { 40.0 * u } else { 0.0 };
-    let widths: Vec<f32> = labels.iter().map(|(_, l)| hdr_w(&home.text, l, u).max(least)).collect();
+    let widths: Vec<f32> =
+        labels.iter().map(|(_, l, _, _)| hdr_w(&home.text, l, u).max(least)).collect();
     let total: f32 = widths.iter().sum::<f32>() + 6.0 * u * (labels.len().saturating_sub(1)) as f32;
     let mut x = (r.x + r.w - 14.0 * u - total).max(r.x + 8.0 * u);
     let actions_x = x;
     let mut detail_slot = 0usize;
-    for ((hit, label), w) in labels.iter().zip(&widths) {
+    for ((hit, label, launch_slot, is_primary), w) in labels.iter().zip(&widths) {
         let br = Rect::new(x, cy - bh * 0.5, *w, bh);
-        let focused = match *hit {
-            Hit::DetailStream => home.focus == FocusZone::Launch(1),
-            Hit::DetailMultiStream => home.focus == FocusZone::Launch(2),
-            _ => {
-                let s = detail_slot;
-                detail_slot += 1;
-                home.focus == FocusZone::Details(s)
-            }
+        let focused = if let Some(slot) = launch_slot {
+            home.focus == FocusZone::Launch(*slot)
+        } else {
+            let s = detail_slot;
+            detail_slot += 1;
+            home.focus == FocusZone::Details(s)
         };
         hdr_btn(
             canvas,
             &mut home.text,
             br,
             label,
-            *hit == Hit::DetailPlay,
+            *is_primary,
             focused && home.search.keys.is_none(),
             p,
             u,
