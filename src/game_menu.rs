@@ -644,13 +644,37 @@ impl InGame {
         self.changed = true;
     }
 
-    /// Active settings categories for the running session (includes `Streaming` when streamed).
+    /// Cycles the persisted MangoHud stats overlay (`Off` -> `Compact` -> `Detailed` -> `Off`)
+    /// for the running game using the same profile key and store as `InGame -> Streaming`.
+    pub fn cycle_stream_stats(&mut self, game: &dyn Control) -> String {
+        let emu = game.session().emulator().name.to_owned();
+        let key = self.game_id_key(game);
+        let title = self.clean_game_title(game);
+        let mut store = self.load_store(game);
+        let profile = store.resolve_for_game(&key);
+        let resolved = core_settings::resolve_stream_settings(&emu, &profile);
+        let cur = resolved.get("stream_stats_overlay").map(String::as_str).unwrap_or("Off");
+        let next = match cur {
+            "Off" => "Compact",
+            "Compact" => "Detailed",
+            _ => "Off",
+        };
+        store.set_game_setting_override(&key, &title, "stream_stats_overlay", next);
+        let defs = core_settings::stream_settings_for_emulator(&emu);
+        let target = core_settings::ProfileTarget::Game { game_id: key, title: String::new() };
+        store.settle(&target, core_settings::defaults_of(&defs));
+        let _ = self.save_store(&emu, &store);
+        self.changed = true;
+        next.to_owned()
+    }
+
+    /// Active settings categories for the running session (includes `Streaming` first when streamed).
     fn active_categories(&self, game: &dyn Control) -> Vec<SettingCategory> {
         let settings = forge_app::control::settings_of(game);
         let emu_name = game.session().emulator().name;
         let mut cats = core_settings::present_categories(emu_name, &settings);
         if self.ctx.streamed && !cats.contains(&SettingCategory::Streaming) {
-            cats.push(SettingCategory::Streaming);
+            cats.insert(0, SettingCategory::Streaming);
         }
         cats
     }
@@ -1277,9 +1301,19 @@ impl InGame {
                 if self.has_discs(game) {
                     rows.insert(rows.len() - 1, self.disc_row());
                 }
-                let cats = core_settings::present_categories(emu_name, &settings);
+                let cats = self.active_categories(game);
                 for cat in cats {
-                    let count = core_settings::in_category(emu_name, &settings, cat).len();
+                    let count = if cat == SettingCategory::Streaming {
+                        let store = self.load_store(game);
+                        let profile = store.resolve_for_game(&self.game_id_key(game));
+                        let resolved = core_settings::resolve_stream_settings(emu_name, &profile);
+                        core_settings::stream_settings_for_emulator(emu_name)
+                            .iter()
+                            .filter(|s| core_settings::stream_setting_active(&s.name, &resolved))
+                            .count()
+                    } else {
+                        core_settings::in_category(emu_name, &settings, cat).len()
+                    };
                     rows.push(
                         Row::new(cat.label(), Does::Open(Page::Settings(cat)))
                             .value(format!("{count}"))
@@ -4363,8 +4397,7 @@ impl InGame {
         if matches!(button, Button::L2 | Button::R2)
             && let Page::Settings(cat) = self.page
         {
-            let settings = forge_app::control::settings_of(game);
-            let cats = core_settings::present_categories(game.session().emulator().name, &settings);
+            let cats = self.active_categories(game);
             if !cats.is_empty() {
                 let cur = cats.iter().position(|&c| c == cat).unwrap_or(0);
                 let len = cats.len();
