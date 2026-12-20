@@ -6408,7 +6408,9 @@ impl SetupView {
                     (Some(ui::CLOUD_DOWN), "Downloading...".into(), c.accent)
                 } else if let Some(err) = core_state.and_then(|s| s.error.as_deref()) {
                     (Some(ui::WARNING), err.to_owned(), warn_col)
-                } else if let Some(id) = emu_id.filter(|_| cfg!(target_family = "wasm")) {
+                } else if let Some(id) = emu_id.filter(|id| {
+                    cfg!(target_family = "wasm") && !crate::cores::plays_in_browsers(id)
+                }) {
                     (None, format!("{id} plays in the app, and not in a browser"), c.dim)
                 } else if let Some(id) = emu_id {
                     let owned = setup.facts.owned_systems.contains(&i);

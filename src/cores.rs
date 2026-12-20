@@ -135,6 +135,11 @@ pub fn bundled_icon(emulator_id: &str) -> Option<&'static [u8]> {
     })
 }
 
+/// Whether an emulator has a build for browsers.
+pub fn plays_in_browsers(id: &str) -> bool {
+    !matches!(id, "n64emu" | "xbemu")
+}
+
 /// Complete catalog of all emuforge systems that this build has.
 pub const CATALOG: &[CatalogEntry] = &[
     CatalogEntry {
