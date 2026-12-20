@@ -2,7 +2,7 @@
 
 Versioned release notes for the emuforge frontend.
 
-## 0.2.0
+## 0.2.1
 
 Arcade games, your own server, and touch controls that fit the game.
 
@@ -44,6 +44,7 @@ Arcade games, your own server, and touch controls that fit the game.
 ### Fixed
 
 - **Edit 1:1 Over Game** no longer closes the app.
+- The app could close on its first start, when the same core was downloaded twice at once.
 
 ### Documentation
 

@@ -1027,7 +1027,14 @@ impl CoreUpdater {
             let version = Arc::clone(&self.version);
             let waker = Arc::clone(&self.waker);
             let url = self.manifest_url.clone();
+            // The tests open the whole interface, and none of them is about what is online.
+            if cfg!(test) {
+                return;
+            }
             std::thread::spawn(move || {
+                // One at a time: the next one then finds what this one brought, and asks for no more.
+                static SYNCS: Mutex<()> = Mutex::new(());
+                let _one = SYNCS.lock().unwrap_or_else(PoisonError::into_inner);
                 run_sync(
                     &data_dir,
                     &url,
@@ -1305,10 +1312,8 @@ fn download_and_install(
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let lib_name =
         format!("{emulator_id}_{}_{}.{ext}", channel.as_str(), sanitize_tag(&release.tag));
-    let tmp_path = dir.join(format!("{lib_name}.tmp"));
     let final_path = dir.join(&lib_name);
-    std::fs::write(&tmp_path, &lib_bytes).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp_path, &final_path).map_err(|e| e.to_string())?;
+    put_library(&final_path, &lib_bytes).map_err(|e| e.to_string())?;
 
     // Probe the freshly extracted library to guarantee it is valid `forge-c` before activating it.
     // Remove the file if probing fails so broken or legacy libraries are not left on disk.
@@ -1352,6 +1357,22 @@ fn download_and_install(
     Ok(meta)
 }
 
+/// Puts a library in its place, whole: through a file that only this call writes. One that another
+/// program or thread still wrote to would be cut short under whoever has loaded it.
+#[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
+fn put_library(at: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut name = at.as_os_str().to_owned();
+    name.push(format!(".{}-{call}.tmp", std::process::id()));
+    let own = PathBuf::from(name);
+    let put = std::fs::write(&own, bytes).and_then(|()| std::fs::rename(&own, at));
+    if put.is_err() {
+        let _ = std::fs::remove_file(&own);
+    }
+    put
+}
+
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn sanitize_tag(tag: &str) -> String {
     tag.chars()
@@ -1372,6 +1393,34 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_library_in_its_place_is_never_cut_short() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let at = dir.path().join("core.so");
+        let bytes = vec![7u8; 3 << 20];
+        std::thread::scope(|all| {
+            for _ in 0..4 {
+                all.spawn(|| {
+                    for _ in 0..25 {
+                        put_library(&at, &bytes).expect("it is written");
+                        // As a program has it that loaded it: this file, whatever is put there next.
+                        let loaded = std::fs::File::open(&at).expect("it is there");
+                        for _ in 0..20 {
+                            let now = loaded.metadata().expect("it is open").len();
+                            assert_eq!(now, bytes.len() as u64);
+                            std::thread::yield_now();
+                        }
+                    }
+                });
+            }
+        });
+        assert_eq!(
+            std::fs::read_dir(dir.path()).expect("the folder").count(),
+            1,
+            "nothing is left"
+        );
+    }
 
     #[test]
     fn catalog_covers_all_emuforge_systems_uniquely() {
