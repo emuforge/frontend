@@ -1020,59 +1020,134 @@ fn draw_pvm_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, u: f32) {
 
     y = pvm_r.y + pvm_r.h + 10.0 * u;
 
-    // 2. Tactile Action Row: [Play] (Details 0), [Versions] (Details 1), [★] (Details 2).
+    // 2. Tactile Action Row: [Play] (Details 0), [Stream] [Co-op] (when streaming), [Versions] (Details 1), [★] (Details 2).
     let act_h = 38.0 * u;
     let gap = 7.0 * u;
     let fav_w = 40.0 * u;
     let ver_w = (108.0 * u).min((inner.w - fav_w - gap * 2.0) * 0.42);
     let play_w = (inner.w - ver_w - fav_w - gap * 2.0).max(80.0 * u);
 
-    let play_r = Rect::new(inner.x, y, play_w, act_h);
-    crate::style::draw_button(
-        canvas,
-        &mut home.text,
-        play_r,
-        Some(ui::PLAY),
-        "Play",
-        true,
-        home.focus == FocusZone::Details(0),
-        &theme,
-        u,
-    );
-    home.hits.push((play_r, Hit::DetailPlay));
-
-    let ver_r = Rect::new(play_r.x + play_r.w + gap, y, ver_w, act_h);
-    let ver_lbl = if group.versions.len() > 1 {
-        format!("Ver ({})", group.versions.len())
+    if home.server_streaming {
+        let tri_w = ((inner.w - gap * 2.0) / 3.0).max(60.0 * u);
+        let p_r = Rect::new(inner.x, y, tri_w, act_h);
+        let s_r = Rect::new(p_r.x + tri_w + gap, y, tri_w, act_h);
+        let c_r = Rect::new(s_r.x + tri_w + gap, y, inner.w - (tri_w + gap) * 2.0, act_h);
+        crate::style::draw_button(
+            canvas,
+            &mut home.text,
+            p_r,
+            Some(ui::PLAY),
+            "Play",
+            true,
+            home.focus == FocusZone::Details(0),
+            &theme,
+            u,
+        );
+        home.hits.push((p_r, Hit::DetailPlay));
+        crate::style::draw_button(
+            canvas,
+            &mut home.text,
+            s_r,
+            None,
+            "Stream",
+            false,
+            home.focus == FocusZone::Launch(1),
+            &theme,
+            u,
+        );
+        home.hits.push((s_r, Hit::DetailStream));
+        crate::style::draw_button(
+            canvas,
+            &mut home.text,
+            c_r,
+            None,
+            "Co-op",
+            false,
+            home.focus == FocusZone::Launch(2),
+            &theme,
+            u,
+        );
+        home.hits.push((c_r, Hit::DetailMultiStream));
+        y += act_h + gap;
+        let ver_r = Rect::new(inner.x, y, (inner.w - fav_w - gap).max(80.0 * u), act_h * 0.88);
+        let ver_lbl = if group.versions.len() > 1 {
+            format!("Versions ({})", group.versions.len())
+        } else {
+            "Options".to_owned()
+        };
+        crate::style::draw_button(
+            canvas,
+            &mut home.text,
+            ver_r,
+            None,
+            &ver_lbl,
+            false,
+            home.focus == FocusZone::Details(1),
+            &theme,
+            u,
+        );
+        home.hits.push((ver_r, Hit::Versions));
+        let fav_r = Rect::new(ver_r.x + ver_r.w + gap, y, fav_w, act_h * 0.88);
+        draw_cab_btn(
+            canvas,
+            &mut home.text,
+            fav_r,
+            Some(ui::STAR),
+            "",
+            is_fav,
+            home.focus == FocusZone::Details(2),
+            &theme,
+            u,
+        );
+        home.hits.push((fav_r, Hit::DetailFavorite));
     } else {
-        "Options".to_owned()
-    };
-    crate::style::draw_button(
-        canvas,
-        &mut home.text,
-        ver_r,
-        None,
-        &ver_lbl,
-        false,
-        home.focus == FocusZone::Details(1),
-        &theme,
-        u,
-    );
-    home.hits.push((ver_r, Hit::Versions));
+        let play_r = Rect::new(inner.x, y, play_w, act_h);
+        crate::style::draw_button(
+            canvas,
+            &mut home.text,
+            play_r,
+            Some(ui::PLAY),
+            "Play",
+            true,
+            home.focus == FocusZone::Details(0),
+            &theme,
+            u,
+        );
+        home.hits.push((play_r, Hit::DetailPlay));
 
-    let fav_r = Rect::new(ver_r.x + ver_r.w + gap, y, fav_w, act_h);
-    draw_cab_btn(
-        canvas,
-        &mut home.text,
-        fav_r,
-        Some(ui::STAR),
-        "",
-        is_fav,
-        home.focus == FocusZone::Details(2),
-        &theme,
-        u,
-    );
-    home.hits.push((fav_r, Hit::DetailFavorite));
+        let ver_r = Rect::new(play_r.x + play_r.w + gap, y, ver_w, act_h);
+        let ver_lbl = if group.versions.len() > 1 {
+            format!("Ver ({})", group.versions.len())
+        } else {
+            "Options".to_owned()
+        };
+        crate::style::draw_button(
+            canvas,
+            &mut home.text,
+            ver_r,
+            None,
+            &ver_lbl,
+            false,
+            home.focus == FocusZone::Details(1),
+            &theme,
+            u,
+        );
+        home.hits.push((ver_r, Hit::Versions));
+
+        let fav_r = Rect::new(ver_r.x + ver_r.w + gap, y, fav_w, act_h);
+        draw_cab_btn(
+            canvas,
+            &mut home.text,
+            fav_r,
+            Some(ui::STAR),
+            "",
+            is_fav,
+            home.focus == FocusZone::Details(2),
+            &theme,
+            u,
+        );
+        home.hits.push((fav_r, Hit::DetailFavorite));
+    }
 
     home.kart_nav.has_details = true;
     home.kart_nav.details_right = true;
@@ -1446,20 +1521,69 @@ fn draw_kart_marquee(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f3
             }
         }
 
-        // Action row: Play (0), Versions (1), Fav (2), More (3).
+        // Action row: Play (0), Stream/Co-op (when streaming), Versions (1), Fav (2), More (3).
         let play_r = acts[0];
-        crate::style::draw_button(
-            canvas,
-            &mut home.text,
-            play_r,
-            Some(ui::PLAY),
-            "Play",
-            true,
-            home.focus == FocusZone::Details(0),
-            &theme,
-            u,
-        );
-        home.hits.push((play_r, Hit::DetailPlay));
+        if home.server_streaming {
+            let sub_gap = 5.0 * u;
+            let each_w = ((play_r.w - sub_gap * 2.0) / 3.0).max(46.0 * u);
+            let p_r = Rect::new(play_r.x, play_r.y, each_w, play_r.h);
+            let s_r = Rect::new(p_r.x + each_w + sub_gap, play_r.y, each_w, play_r.h);
+            let c_r = Rect::new(
+                s_r.x + each_w + sub_gap,
+                play_r.y,
+                (play_r.w - (each_w + sub_gap) * 2.0).max(46.0 * u),
+                play_r.h,
+            );
+            crate::style::draw_button(
+                canvas,
+                &mut home.text,
+                p_r,
+                Some(ui::PLAY),
+                "Play",
+                true,
+                home.focus == FocusZone::Details(0),
+                &theme,
+                u,
+            );
+            home.hits.push((p_r, Hit::DetailPlay));
+            crate::style::draw_button(
+                canvas,
+                &mut home.text,
+                s_r,
+                None,
+                "Stream",
+                false,
+                home.focus == FocusZone::Launch(1),
+                &theme,
+                u,
+            );
+            home.hits.push((s_r, Hit::DetailStream));
+            crate::style::draw_button(
+                canvas,
+                &mut home.text,
+                c_r,
+                None,
+                "Co-op",
+                false,
+                home.focus == FocusZone::Launch(2),
+                &theme,
+                u,
+            );
+            home.hits.push((c_r, Hit::DetailMultiStream));
+        } else {
+            crate::style::draw_button(
+                canvas,
+                &mut home.text,
+                play_r,
+                Some(ui::PLAY),
+                "Play",
+                true,
+                home.focus == FocusZone::Details(0),
+                &theme,
+                u,
+            );
+            home.hits.push((play_r, Hit::DetailPlay));
+        }
 
         let ver_r = acts[1];
         crate::style::draw_button(
@@ -1921,7 +2045,39 @@ fn draw_kart_catalog(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f3
 
         let fav_r = Rect::new(right_end - fav_w, by, fav_w, btn_h);
         let ver_r = Rect::new(fav_r.x - bgap - ver_w, by, ver_w, btn_h);
-        let play_r = Rect::new(ver_r.x - bgap - play_w, by, play_w, btn_h);
+        let mut left_x = ver_r.x;
+        if home.server_streaming {
+            let sw = 74.0 * u;
+            let cw = 68.0 * u;
+            let coop_r = Rect::new(left_x - bgap - cw, by, cw, btn_h);
+            let stream_r = Rect::new(coop_r.x - bgap - sw, by, sw, btn_h);
+            crate::style::draw_button(
+                canvas,
+                &mut home.text,
+                stream_r,
+                None,
+                "Stream",
+                false,
+                home.focus == FocusZone::Launch(1),
+                &theme,
+                u,
+            );
+            home.hits.push((stream_r, Hit::DetailStream));
+            crate::style::draw_button(
+                canvas,
+                &mut home.text,
+                coop_r,
+                None,
+                "Co-op",
+                false,
+                home.focus == FocusZone::Launch(2),
+                &theme,
+                u,
+            );
+            home.hits.push((coop_r, Hit::DetailMultiStream));
+            left_x = stream_r.x;
+        }
+        let play_r = Rect::new(left_x - bgap - play_w, by, play_w, btn_h);
 
         crate::style::draw_button(
             canvas,
@@ -2803,21 +2959,38 @@ fn draw_launch_dock(
     canvas.push_region(UiRegionKind::Details, "kart_mobile_launch_dock", "Launch Bar", dock);
 
     let gap = 6.0 * u;
-    let widths = [(82.0 * u).max(min_touch * 1.8), (48.0 * u).max(min_touch), min_touch, min_touch];
-    let actions_w = widths.iter().sum::<f32>() + gap * 3.0;
+    let items: Vec<(Option<&str>, &str, bool, Hit, bool)> = if home.server_streaming {
+        vec![
+            (Some(ui::PLAY), "Play", true, Hit::DetailPlay, home.focus == FocusZone::Details(0)),
+            (None, "Stream", false, Hit::DetailStream, home.focus == FocusZone::Launch(1)),
+            (None, "Co-op", false, Hit::DetailMultiStream, home.focus == FocusZone::Launch(2)),
+            (None, "Ver", false, Hit::Versions, home.focus == FocusZone::Details(1)),
+            (Some(ui::STAR), "", is_fav, Hit::DetailFavorite, home.focus == FocusZone::Details(2)),
+            (Some(ui::DOTS), "", false, Hit::DetailActions, home.focus == FocusZone::Details(3)),
+        ]
+    } else {
+        vec![
+            (Some(ui::PLAY), "Play", true, Hit::DetailPlay, home.focus == FocusZone::Details(0)),
+            (None, "Ver", false, Hit::Versions, home.focus == FocusZone::Details(1)),
+            (Some(ui::STAR), "", is_fav, Hit::DetailFavorite, home.focus == FocusZone::Details(2)),
+            (Some(ui::DOTS), "", false, Hit::DetailActions, home.focus == FocusZone::Details(3)),
+        ]
+    };
+    let widths: Vec<f32> = items
+        .iter()
+        .map(|(_, lbl, _, hit, _)| match *hit {
+            Hit::DetailPlay => (68.0 * u).max(min_touch * 1.4),
+            Hit::DetailStream | Hit::DetailMultiStream => (62.0 * u).max(min_touch * 1.25),
+            Hit::Versions => (44.0 * u).max(min_touch),
+            _ if lbl.is_empty() => min_touch,
+            _ => (48.0 * u).max(min_touch),
+        })
+        .collect();
+    let actions_w = widths.iter().sum::<f32>() + gap * (widths.len().saturating_sub(1)) as f32;
     let right = dock.x + dock.w - pad;
     let at = ((right - actions_w).max(dock.x + pad), dock.y + (dock.h - min_touch) * 0.5);
     let (places, _) = crate::style::flow(&widths, at, actions_w + 1.0, min_touch, gap);
-    for (i, (icon, label, lit, hit)) in [
-        (Some(ui::PLAY), "Play", true, Hit::DetailPlay),
-        (None, "Ver", false, Hit::Versions),
-        (Some(ui::STAR), "", is_fav, Hit::DetailFavorite),
-        (Some(ui::DOTS), "", false, Hit::DetailActions),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let focused = home.focus == FocusZone::Details(i);
+    for (i, (icon, label, lit, hit, focused)) in items.into_iter().enumerate() {
         crate::style::draw_button(
             canvas,
             &mut home.text,

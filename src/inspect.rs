@@ -58,7 +58,7 @@ pub(crate) fn inspect_home(home: &mut Home, size: (u32, u32), out: &mut UiRecord
     let focus_zone = match home.focus {
         FocusZone::Games => "games",
         FocusZone::TopBar(_) => "top_bar",
-        FocusZone::Details(_) => "details",
+        FocusZone::Details(_) | FocusZone::Launch(_) => "details",
         FocusZone::Filter(_) => "filters",
         FocusZone::Row(_) => "row_actions",
         FocusZone::Sidebar(_) => "sidebar",
@@ -137,6 +137,8 @@ pub(crate) fn inspect_home(home: &mut Home, size: (u32, u32), out: &mut UiRecord
             HomeHit::Hint(_) => expand(&mut bot_hull, ir),
             HomeHit::PaletteJump(_) | HomeHit::PaletteCmd(_) => expand(&mut modal_hull, ir),
             HomeHit::DetailPlay
+            | HomeHit::DetailStream
+            | HomeHit::DetailMultiStream
             | HomeHit::DetailFavorite
             | HomeHit::DetailActions
             | HomeHit::DetailScrape
@@ -496,6 +498,18 @@ fn describe_home_hit(
             m.role = UiRole::Button;
             m.label = "Play".into();
             m.focused = !modal_open && matches!(home.focus, FocusZone::Details(0));
+            m.pad_focusable = true;
+        }
+        HomeHit::DetailStream => {
+            m.role = UiRole::Button;
+            m.label = "Stream".into();
+            m.focused = !modal_open && matches!(home.focus, FocusZone::Launch(1));
+            m.pad_focusable = true;
+        }
+        HomeHit::DetailMultiStream => {
+            m.role = UiRole::Button;
+            m.label = "Co-op".into();
+            m.focused = !modal_open && matches!(home.focus, FocusZone::Launch(2));
             m.pad_focusable = true;
         }
         HomeHit::DetailFavorite => {

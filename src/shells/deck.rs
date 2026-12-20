@@ -1008,7 +1008,10 @@ pub(crate) fn draw_deck_hero_stage(
             home.text.width(label, size * u, Face::Bold) + more * u
         };
         let play_w = bold(play_lbl, 15.0, 82.0);
-        // All four are always there: where the row is short, with shorter labels, and then with icons.
+        let stream_w = if home.server_streaming { bold("Stream", 13.5, 28.0) } else { 0.0 };
+        let coop_w = if home.server_streaming { bold("Co-op", 13.5, 28.0) } else { 0.0 };
+        let extra_launch = if home.server_streaming { stream_w + coop_w + 20.0 * u } else { 0.0 };
+        // All buttons are always there: where the row is short, with shorter labels, and then with icons.
         let sizes = [
             [bold(fav_lbl, 13.5, 46.0), bold(v_lbl, 13.5, 48.0), 104.0 * u],
             [cta_h, bold("Versions", 13.5, 48.0), cta_h],
@@ -1017,10 +1020,10 @@ pub(crate) fn draw_deck_hero_stage(
         let room = cta_right - cx - 30.0 * u;
         let size = sizes
             .iter()
-            .position(|s| play_w + s.iter().sum::<f32>() <= room)
+            .position(|s| play_w + extra_launch + s.iter().sum::<f32>() <= room)
             .unwrap_or(sizes.len() - 1);
         let [fw, vw, act_w] = sizes[size];
-        let play_w = play_w.min(room - (fw + vw + act_w)).max(64.0 * u);
+        let play_w = play_w.min(room - extra_launch - (fw + vw + act_w)).max(64.0 * u);
         let play_r = Rect::new(cx, cta_y, play_w, cta_h);
         let play_foc = home.focus == FocusZone::Details(0);
         if gpu {
@@ -1065,6 +1068,32 @@ pub(crate) fn draw_deck_hero_stage(
         );
         home.hits.push((play_r, Hit::DetailPlay));
         cx += play_r.w + 10.0 * u;
+
+        if home.server_streaming {
+            for (lbl, hit, slot, w) in [
+                ("Stream", Hit::DetailStream, 1usize, stream_w),
+                ("Co-op", Hit::DetailMultiStream, 2usize, coop_w),
+            ] {
+                let r = Rect::new(cx, cta_y, w, cta_h);
+                let foc = home.focus == FocusZone::Launch(slot);
+                canvas.rounded(r, cta_h * 0.5, glass);
+                if foc {
+                    crate::style::draw_focus_ring(canvas, r, cta_h * 0.5, c.accent, &theme, u);
+                } else {
+                    canvas.outline(r, cta_h * 0.5, 1.2, glass_border);
+                }
+                home.text.draw_centred(
+                    canvas,
+                    (r.x + r.w * 0.5, r.y + cta_h * 0.5 + 5.0 * u),
+                    lbl,
+                    13.5 * u,
+                    Face::Bold,
+                    ink_main,
+                );
+                home.hits.push((r, hit));
+                cx += w + 10.0 * u;
+            }
+        }
 
         {
             let fr = Rect::new(cx, cta_y, fw, cta_h);
@@ -1586,6 +1615,32 @@ fn draw_deck_slim_inspector(
     } else {
         64.0 * u
     });
+    if home.server_streaming {
+        for (lbl, hit, slot) in [
+            ("Co-op", Hit::DetailMultiStream, 2usize),
+            ("Stream", Hit::DetailStream, 1usize),
+        ] {
+            let sw = (home.text.width(lbl, 12.0 * u, Face::Bold) + 22.0 * u).max(58.0 * u);
+            let sr = Rect::new(right - sw, btn_y, sw, btn_h);
+            let foc = home.focus == FocusZone::Launch(slot);
+            canvas.rounded(sr, btn_h * 0.5, c.raised);
+            if foc {
+                crate::style::draw_focus_ring(canvas, sr, btn_h * 0.5, c.accent, &theme, u);
+            } else {
+                canvas.outline(sr, btn_h * 0.5, 1.0, c.high);
+            }
+            home.text.draw_centred(
+                canvas,
+                (sr.x + sr.w * 0.5, cy + 4.5 * u),
+                lbl,
+                12.0 * u,
+                Face::Bold,
+                c.text,
+            );
+            home.hits.push((sr, hit));
+            right = sr.x - 6.0 * u;
+        }
+    }
     let pr = Rect::new(right - play_w, btn_y, play_w, btn_h);
     let play_foc = home.focus == FocusZone::Details(0);
     canvas.rounded(pr, btn_h * 0.5, c.accent);

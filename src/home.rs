@@ -135,6 +135,32 @@ pub struct Play {
 /// How many games have their pictures read ahead at most.
 const NEAR: usize = 48;
 
+/// How a game should be launched when started from the Home screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LaunchMode {
+    /// Local native / browser WASM core (falls back to solo stream if no browser core exists and
+    /// server streaming is enabled).
+    #[default]
+    Local,
+    /// Single-player server-side video stream.
+    Stream,
+    /// Multiplayer co-op server-side stream room (rendered and focusable; non-op stub until rooms
+    /// land).
+    MultiStream,
+}
+
+impl LaunchMode {
+    /// Canonical lowercase wire string for WASM / JS launch payloads.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Local => "local",
+            Self::Stream => "stream",
+            Self::MultiStream => "multi",
+        }
+    }
+}
+
 /// Which focus zone currently holds gamepad / keyboard navigation on the Home screen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum FocusZone {
@@ -146,6 +172,9 @@ pub(crate) enum FocusZone {
     /// Navigating the Game Info / Details buttons: Play (0), Scrape (1), Re-search (2), Edit (3).
     /// FORGE-01 uses its own order, see [`Home::forge_detail_hit`].
     Details(usize),
+    /// Streaming launch buttons beside Play when connected to a streaming-capable server:
+    /// `1` = Solo Stream (`DetailStream`), `2` = Co-op Multiplayer Stream (`DetailMultiStream`).
+    Launch(usize),
     /// FORGE-01 library filter strip: stage chips All (0), Playable (1), In-Game+ (2),
     /// Unscraped (3), and the Sort chip (4).
     Filter(usize),
@@ -301,6 +330,8 @@ pub(crate) enum Hit {
     FullscreenToggle,
     Settings,
     DetailPlay,
+    DetailStream,
+    DetailMultiStream,
     DetailFavorite,
     DetailScrape,
     DetailResearch,
@@ -567,9 +598,12 @@ pub struct Home {
     pub playing: Option<String>,
     game: Option<Game>,
     in_game: InGame,
-    /// Pending browser launch request populated when Play is pressed on WebAssembly.
+    /// Pending browser launch request populated when Play/Stream is pressed on WebAssembly.
     #[cfg(target_family = "wasm")]
-    pub pending_launch: Option<(usize, String, String, String)>,
+    pub pending_launch: Option<(usize, String, String, String, LaunchMode)>,
+    /// Whether the connected `emuserver` supports server-side game streaming (renders the Stream
+    /// and Co-op launch buttons beside Play across all UI themes).
+    pub server_streaming: bool,
     /// The discs of the server's game that is started next ([`Home::play_fetched`]).
     #[cfg(not(target_family = "wasm"))]
     discs_here: Vec<crate::game_menu::DiscChoice>,
@@ -739,9 +773,9 @@ impl Home {
         }
     }
 
-    /// Takes a pending WebAssembly game launch request `(system_idx, emulator_id, path, title)`.
+    /// Takes a pending WebAssembly game launch request `(system_idx, emulator_id, path, title, mode)`.
     #[cfg(target_family = "wasm")]
-    pub fn take_pending_launch(&mut self) -> Option<(usize, String, String, String)> {
+    pub fn take_pending_launch(&mut self) -> Option<(usize, String, String, String, LaunchMode)> {
         self.pending_launch.take()
     }
 
@@ -809,6 +843,7 @@ impl Home {
             in_game: InGame::new(),
             #[cfg(target_family = "wasm")]
             pending_launch: None,
+            server_streaming: false,
             #[cfg(not(target_family = "wasm"))]
             discs_here: Vec::new(),
             control: false,
@@ -1402,6 +1437,8 @@ impl Home {
             Hit::RowFavorite(line) => f == FocusZone::Row(0) && line == self.chosen,
             Hit::RowMore(line) => f == FocusZone::Row(1) && line == self.chosen,
             Hit::DetailPlay => f == FocusZone::Details(0),
+            Hit::DetailStream => f == FocusZone::Launch(1),
+            Hit::DetailMultiStream => f == FocusZone::Launch(2),
             Hit::Versions => f == FocusZone::Details(1),
             Hit::DetailScrape => f == FocusZone::Details(2),
             Hit::DetailEdit => f == FocusZone::Details(3),
@@ -1414,7 +1451,9 @@ impl Home {
     /// Runs the FORGE-01 action behind a [`FocusZone::Details`] slot.
     fn forge_detail_action(&mut self, slot: usize) -> Flow {
         match Self::forge_detail_hit(slot) {
-            Hit::DetailPlay => return self.play_version(None),
+            Hit::DetailPlay => return self.launch_version(None, LaunchMode::Local),
+            Hit::DetailStream => return self.launch_version(None, LaunchMode::Stream),
+            Hit::DetailMultiStream => return self.launch_version(None, LaunchMode::MultiStream),
             Hit::Versions => self.forge_versions_or_actions(),
             Hit::DetailScrape => self.scrape_chosen(),
             Hit::DetailEdit => self.open_edit_modal(),
@@ -1575,6 +1614,8 @@ impl Home {
             }
             Hit::Settings => nav.topbar_count >= 4 && f == FocusZone::TopBar(tools_base + 2),
             Hit::DetailPlay => f == FocusZone::Details(0),
+            Hit::DetailStream => f == FocusZone::Launch(1),
+            Hit::DetailMultiStream => f == FocusZone::Launch(2),
             Hit::Versions => f == FocusZone::Details(1),
             Hit::DetailFavorite => nav.details_max >= 2 && f == FocusZone::Details(2),
             Hit::DetailActions => {
@@ -1719,6 +1760,40 @@ impl Home {
                 }
                 Some(Flow::Stay)
             }
+            FocusZone::Launch(slot) => {
+                match button {
+                    Button::Left => {
+                        self.focus = if slot <= 1 { FocusZone::Details(0) } else { FocusZone::Launch(1) };
+                    }
+                    Button::Right => {
+                        if slot <= 1 {
+                            self.focus = FocusZone::Launch(2);
+                        } else if nav.details_max >= 1 {
+                            self.focus = FocusZone::Details(1);
+                        }
+                    }
+                    Button::Up => {
+                        self.focus = if nav.details_below { FocusZone::Games } else { FocusZone::TopBar(0) };
+                    }
+                    Button::Down => {
+                        if nav.details_two_rows && nav.details_max >= 3 {
+                            self.focus = FocusZone::Details(3);
+                        } else if nav.details_above {
+                            self.focus = FocusZone::Games;
+                        } else if nav.has_deck && !nav.deck_vertical && !nav.has_mobile_dock {
+                            self.focus = FocusZone::Sidebar(active_deck_slot);
+                        }
+                    }
+                    Button::East => self.focus = FocusZone::Games,
+                    Button::South => {
+                        self.focus = FocusZone::Games;
+                        let mode = if slot <= 1 { LaunchMode::Stream } else { LaunchMode::MultiStream };
+                        return Some(self.launch_version(None, mode));
+                    }
+                    _ => {}
+                }
+                Some(Flow::Stay)
+            }
             FocusZone::Details(idx) => {
                 let max = nav.details_max.min(5);
                 let cur = idx.min(max);
@@ -1726,6 +1801,8 @@ impl Home {
                     Button::Left => {
                         if nav.details_two_rows && cur == 3 {
                             self.focus = FocusZone::Games;
+                        } else if cur == 1 && self.server_streaming {
+                            self.focus = FocusZone::Launch(2);
                         } else if cur > 0 {
                             self.focus = FocusZone::Details(cur - 1);
                         } else if nav.details_right {
@@ -1735,7 +1812,9 @@ impl Home {
                         }
                     }
                     Button::Right => {
-                        if nav.details_two_rows {
+                        if cur == 0 && self.server_streaming {
+                            self.focus = FocusZone::Launch(1);
+                        } else if nav.details_two_rows {
                             if cur < 2 || (cur >= 3 && cur < max) {
                                 self.focus = FocusZone::Details(cur + 1);
                             }
@@ -1948,6 +2027,8 @@ impl Home {
                 f == FocusZone::TopBar(slot)
             }
             Hit::DetailPlay => f == FocusZone::Details(0),
+            Hit::DetailStream => f == FocusZone::Launch(1),
+            Hit::DetailMultiStream => f == FocusZone::Launch(2),
             Hit::DetailFavorite => f == FocusZone::Details(1),
             Hit::Versions => f == FocusZone::Details(2),
             Hit::DetailActions => f == FocusZone::Details(3),
@@ -2071,14 +2152,44 @@ impl Home {
                 }
                 Some(Flow::Stay)
             }
+            FocusZone::Launch(slot) => {
+                match button {
+                    Button::Left => {
+                        self.focus = if slot <= 1 { FocusZone::Details(0) } else { FocusZone::Launch(1) };
+                    }
+                    Button::Right => {
+                        if slot <= 1 {
+                            self.focus = FocusZone::Launch(2);
+                        } else if nav.details_max >= 1 {
+                            self.focus = FocusZone::Details(1);
+                        }
+                    }
+                    Button::Up => self.focus = FocusZone::TopBar(0),
+                    Button::Down if nav.details_above => self.focus = FocusZone::Games,
+                    Button::East => self.focus = FocusZone::Games,
+                    Button::South => {
+                        self.focus = FocusZone::Games;
+                        let mode = if slot <= 1 { LaunchMode::Stream } else { LaunchMode::MultiStream };
+                        return Some(self.launch_version(None, mode));
+                    }
+                    _ => {}
+                }
+                Some(Flow::Stay)
+            }
             FocusZone::Details(idx) => {
                 let max = nav.details_max.min(3);
                 let cur = idx.min(max);
                 match button {
+                    Button::Left if cur == 1 && self.server_streaming => {
+                        self.focus = FocusZone::Launch(2);
+                    }
                     Button::Left if cur > 0 => self.focus = FocusZone::Details(cur - 1),
                     Button::Left if nav.details_right => self.focus = FocusZone::Games,
                     Button::Left if nav.has_rail => {
                         self.focus = FocusZone::Sidebar(active_rail_slot);
+                    }
+                    Button::Right if cur == 0 && self.server_streaming => {
+                        self.focus = FocusZone::Launch(1);
                     }
                     Button::Right if cur < max => self.focus = FocusZone::Details(cur + 1),
                     Button::Up => self.focus = FocusZone::TopBar(0),
@@ -2202,6 +2313,8 @@ impl Home {
             Hit::Settings => f == FocusZone::TopBar(2),
             Hit::FullscreenToggle => f == FocusZone::TopBar(3),
             Hit::DetailPlay => f == FocusZone::Details(0),
+            Hit::DetailStream => f == FocusZone::Launch(1),
+            Hit::DetailMultiStream => f == FocusZone::Launch(2),
             Hit::DetailFavorite => f == FocusZone::Details(1),
             Hit::Versions => !slim && f == FocusZone::Details(2),
             Hit::DetailActions => {
@@ -2282,6 +2395,40 @@ impl Home {
                 }
                 Some(Flow::Stay)
             }
+            FocusZone::Launch(slot) => {
+                if !has_game || !nav.has_details {
+                    self.focus = FocusZone::Games;
+                    return Some(Flow::Stay);
+                }
+                match button {
+                    Button::East => self.focus = FocusZone::Games,
+                    Button::South => {
+                        self.focus = FocusZone::Games;
+                        let mode = if slot <= 1 { LaunchMode::Stream } else { LaunchMode::MultiStream };
+                        return Some(self.launch_version(None, mode));
+                    }
+                    Button::Left => {
+                        self.focus = if slot <= 1 { FocusZone::Details(0) } else { FocusZone::Launch(1) };
+                    }
+                    Button::Right => {
+                        if slot <= 1 {
+                            self.focus = FocusZone::Launch(2);
+                        } else if nav.details_max >= 1 {
+                            self.focus = FocusZone::Details(1);
+                        }
+                    }
+                    Button::Up => self.focus = FocusZone::TopBar(0),
+                    Button::Down => {
+                        self.focus = if nav.details_two_rows && nav.details_max >= 2 {
+                            FocusZone::Details(2)
+                        } else {
+                            FocusZone::Games
+                        };
+                    }
+                    _ => {}
+                }
+                Some(Flow::Stay)
+            }
             FocusZone::Details(idx) => {
                 if !has_game || !nav.has_details {
                     self.focus = FocusZone::Games;
@@ -2309,8 +2456,14 @@ impl Home {
                         }
                     }
                     _ if nav.details_two_rows => match button {
+                        Button::Left if idx == 1 && self.server_streaming => {
+                            self.focus = FocusZone::Launch(2);
+                        }
                         Button::Left if idx == 1 => self.focus = FocusZone::Details(0),
                         Button::Left if idx == 3 => self.focus = FocusZone::Details(2),
+                        Button::Right if idx == 0 && self.server_streaming => {
+                            self.focus = FocusZone::Launch(1);
+                        }
                         Button::Right if idx == 0 && max >= 1 => {
                             self.focus = FocusZone::Details(1);
                         }
@@ -2329,7 +2482,13 @@ impl Home {
                         Button::Down => self.focus = FocusZone::Games,
                         _ => {}
                     },
+                    Button::Left if idx == 1 && self.server_streaming => {
+                        self.focus = FocusZone::Launch(2);
+                    }
                     Button::Left if idx > 0 => self.focus = FocusZone::Details(idx - 1),
+                    Button::Right if idx == 0 && self.server_streaming => {
+                        self.focus = FocusZone::Launch(1);
+                    }
                     Button::Right if idx < max => self.focus = FocusZone::Details(idx + 1),
                     Button::Up => self.focus = FocusZone::TopBar(0),
                     Button::Down => self.focus = FocusZone::Games,
@@ -2555,6 +2714,43 @@ impl Home {
                 }
                 Some(Flow::Stay)
             }
+            FocusZone::Launch(slot) => {
+                if !has_game || nav.details_max == 0 {
+                    self.focus = FocusZone::Games;
+                    return Some(Flow::Stay);
+                }
+                let max = nav.details_max;
+                match button {
+                    Button::South => {
+                        let mode = if slot <= 1 { LaunchMode::Stream } else { LaunchMode::MultiStream };
+                        return Some(self.launch_version(None, mode));
+                    }
+                    Button::East => self.focus = FocusZone::Games,
+                    Button::Left => {
+                        self.focus = if slot <= 1 { FocusZone::Details(0) } else { FocusZone::Launch(1) };
+                    }
+                    Button::Right => {
+                        if slot <= 1 {
+                            self.focus = FocusZone::Launch(2);
+                        } else if !nav.details_two_rows && max >= 1 {
+                            self.focus = FocusZone::Details(1);
+                        }
+                    }
+                    Button::Down if nav.details_two_rows && max >= 1 => {
+                        self.focus = FocusZone::Details(1);
+                    }
+                    Button::Down if max >= 5 => self.focus = FocusZone::Details(5),
+                    Button::Down if nav.shelf => self.focus = FocusZone::Games,
+                    Button::Up if nav.details_two_rows || nav.details_below => {
+                        self.focus = FocusZone::Games;
+                    }
+                    Button::Up if nav.shelf => {
+                        self.focus = FocusZone::TopBar(0);
+                    }
+                    _ => {}
+                }
+                Some(Flow::Stay)
+            }
             FocusZone::Details(idx) => {
                 if !has_game || nav.details_max == 0 {
                     self.focus = FocusZone::Games;
@@ -2575,6 +2771,9 @@ impl Home {
                         Button::Down if (1..=4).contains(&idx) && max >= 5 => {
                             self.focus = FocusZone::Details(5);
                         }
+                        Button::Right if idx == 0 && self.server_streaming => {
+                            self.focus = FocusZone::Launch(1);
+                        }
                         Button::Left if (2..=4).contains(&idx) => {
                             self.focus = FocusZone::Details(idx - 1);
                         }
@@ -2589,7 +2788,13 @@ impl Home {
                                 if nav.row_actions { FocusZone::Row(1) } else { FocusZone::Games };
                         }
                     }
+                    Button::Left if idx == 1 && self.server_streaming => {
+                        self.focus = FocusZone::Launch(2);
+                    }
                     Button::Left => self.focus = FocusZone::Details(idx - 1),
+                    Button::Right if idx == 0 && self.server_streaming => {
+                        self.focus = FocusZone::Launch(1);
+                    }
                     Button::Right if idx < row_last => self.focus = FocusZone::Details(idx + 1),
                     Button::Down if idx <= 4 && max >= 5 => self.focus = FocusZone::Details(5),
                     Button::Down if nav.shelf => self.focus = FocusZone::Games,
@@ -3265,6 +3470,14 @@ impl Home {
     }
 
     fn play_version(&mut self, version: Option<usize>) -> Flow {
+        self.launch_version(version, LaunchMode::Local)
+    }
+
+    fn launch_version(&mut self, version: Option<usize>, mode: LaunchMode) -> Flow {
+        if mode == LaunchMode::MultiStream {
+            self.say("Multiplayer streaming rooms coming soon");
+            return Flow::Stay;
+        }
         let Some(group) = self.chosen_group() else { return Flow::Stay };
         let at = version.and_then(|v| group.versions.get(v).copied()).unwrap_or(group.chosen());
         let entry_snapshot = self.entry(at).clone();
@@ -3277,11 +3490,19 @@ impl Home {
         #[cfg(target_family = "wasm")]
         {
             let _ = fallback_id;
-            if !player.is_installed() {
-                self.versions = None;
-                self.say(format!("{} has no browser core available yet", player.name()));
-                return Flow::Stay;
-            }
+            let effective_mode = if mode == LaunchMode::Stream {
+                LaunchMode::Stream
+            } else if !player.is_installed() {
+                if self.server_streaming {
+                    LaunchMode::Stream
+                } else {
+                    self.versions = None;
+                    self.say(format!("{} has no browser core available yet", player.name()));
+                    return Flow::Stay;
+                }
+            } else {
+                LaunchMode::Local
+            };
             self.versions = None;
             self.context = None;
             self.search.open = false;
@@ -3317,13 +3538,14 @@ impl Home {
                 cover,
                 discs,
                 disc,
-                streamed: false,
+                streamed: effective_mode == LaunchMode::Stream,
             });
             self.pending_launch = Some((
                 play.system,
                 player.name(),
                 play.path.to_string_lossy().into_owned(),
                 play.name,
+                effective_mode,
             ));
             self.changed = true;
             return Flow::Stay;
@@ -7683,7 +7905,9 @@ impl View for Home {
             }
             Hit::DetailFavorite => self.toggle_favorite_chosen(),
             _ if self.info_overlay.is_some() => {}
-            Hit::DetailPlay => return self.play_version(None),
+            Hit::DetailPlay => return self.launch_version(None, LaunchMode::Local),
+            Hit::DetailStream => return self.launch_version(None, LaunchMode::Stream),
+            Hit::DetailMultiStream => return self.launch_version(None, LaunchMode::MultiStream),
             Hit::DetailScrape => self.scrape_chosen(),
             Hit::DetailResearch => self.open_research_modal(),
             Hit::DetailEdit => self.open_edit_modal(),

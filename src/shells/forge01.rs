@@ -2137,17 +2137,21 @@ fn draw_hero_stage(
     // Actions pinned to the bottom.
     let ah = if phone { 40.0 * u } else { 34.0 * u };
     let ay = left.y + left.h - ah;
-    let labels = [
-        (Hit::Versions, format!("VERSIONS ({})", d.versions)),
+    let mut labels: Vec<(Hit, String)> = Vec::with_capacity(6);
+    if home.server_streaming {
+        labels.push((Hit::DetailStream, "STREAM".to_owned()));
+        labels.push((Hit::DetailMultiStream, "CO-OP".to_owned()));
+    }
+    labels.extend([
+        (
+            Hit::Versions,
+            if phone { format!("VER {}", d.versions) } else { format!("VERSIONS ({})", d.versions) },
+        ),
         (Hit::DetailScrape, "SCRAPE".to_owned()),
         (Hit::DetailEdit, "EDIT".to_owned()),
         (Hit::DetailFavorite, if d.favorite { "FAVORITE".to_owned() } else { "FAV".to_owned() }),
-    ];
-    let play_w = if phone { 110.0 * u } else { 136.0 * u };
-    let labels = labels.map(|(hit, label)| {
-        let short = phone && hit == Hit::Versions;
-        (hit, if short { format!("VER {}", d.versions) } else { label })
-    });
+    ]);
+    let play_w = if phone { 96.0 * u } else { 126.0 * u };
     let mut widths = vec![play_w];
     widths.extend(labels.iter().map(|(hit, label)| {
         let star = if *hit == Hit::DetailFavorite { 16.0 * u } else { 0.0 };
@@ -2161,21 +2165,23 @@ fn draw_hero_stage(
     btn_play(canvas, &mut home.text, pr, home.focus == FocusZone::Details(0), p, u);
     home.hits.push((pr, Hit::DetailPlay));
     let mut max_slot = 0;
+    let mut detail_slot = 1usize;
     for (i, (hit, label)) in labels.iter().enumerate() {
         let is_fav = *hit == Hit::DetailFavorite;
         let r = places[i + 1];
+        let focused = match *hit {
+            Hit::DetailStream => home.focus == FocusZone::Launch(1),
+            Hit::DetailMultiStream => home.focus == FocusZone::Launch(2),
+            _ => {
+                let s = detail_slot;
+                detail_slot += 1;
+                max_slot = s;
+                home.focus == FocusZone::Details(s)
+            }
+        };
         let lit = is_fav && d.favorite;
         if is_fav {
-            hdr_btn(
-                canvas,
-                &mut home.text,
-                r,
-                "",
-                false,
-                home.focus == FocusZone::Details(i + 1),
-                p,
-                u,
-            );
+            hdr_btn(canvas, &mut home.text, r, "", false, focused, p, u);
             if lit {
                 stroke(canvas, r, 1.0, p.accent);
             }
@@ -2200,19 +2206,9 @@ fn draw_hero_stage(
                 if lit { p.accent } else { p.ink },
             );
         } else {
-            hdr_btn(
-                canvas,
-                &mut home.text,
-                r,
-                label,
-                false,
-                home.focus == FocusZone::Details(i + 1),
-                p,
-                u,
-            );
+            hdr_btn(canvas, &mut home.text, r, label, false, focused, p, u);
         }
         home.hits.push((r, *hit));
-        max_slot = i + 1;
     }
     home.forge_nav.details_max = max_slot;
     let mut y = ay - 11.0 * u;
@@ -2996,8 +2992,12 @@ fn draw_dock(home: &mut Home, canvas: &mut Canvas<'_>, r: Rect, p: &Pal, u: f32,
     // Actions from the right, with a shorter label and no title beside them in a narrow dock.
     let narrow = r.w < 520.0 * u;
     let bh = if phone { 38.0 } else { 30.0 } * u;
-    let labels = [
-        (Hit::DetailPlay, "\u{25b6} PLAY".to_owned()),
+    let mut labels = vec![(Hit::DetailPlay, "\u{25b6} PLAY".to_owned())];
+    if home.server_streaming {
+        labels.push((Hit::DetailStream, "STREAM".to_owned()));
+        labels.push((Hit::DetailMultiStream, "CO-OP".to_owned()));
+    }
+    labels.extend([
         (
             Hit::Versions,
             if narrow {
@@ -3009,21 +3009,31 @@ fn draw_dock(home: &mut Home, canvas: &mut Canvas<'_>, r: Rect, p: &Pal, u: f32,
         (Hit::DetailScrape, "SCRAPE".to_owned()),
         (Hit::DetailEdit, "EDIT".to_owned()),
         (Hit::DetailFavorite, if d.favorite { "UNFAV" } else { "FAV" }.to_owned()),
-    ];
+    ]);
     let least = if phone { 40.0 * u } else { 0.0 };
     let widths: Vec<f32> = labels.iter().map(|(_, l)| hdr_w(&home.text, l, u).max(least)).collect();
-    let total: f32 = widths.iter().sum::<f32>() + 6.0 * u * 4.0;
+    let total: f32 = widths.iter().sum::<f32>() + 6.0 * u * (labels.len().saturating_sub(1)) as f32;
     let mut x = (r.x + r.w - 14.0 * u - total).max(r.x + 8.0 * u);
     let actions_x = x;
-    for (i, ((hit, label), w)) in labels.iter().zip(&widths).enumerate() {
+    let mut detail_slot = 0usize;
+    for ((hit, label), w) in labels.iter().zip(&widths) {
         let br = Rect::new(x, cy - bh * 0.5, *w, bh);
+        let focused = match *hit {
+            Hit::DetailStream => home.focus == FocusZone::Launch(1),
+            Hit::DetailMultiStream => home.focus == FocusZone::Launch(2),
+            _ => {
+                let s = detail_slot;
+                detail_slot += 1;
+                home.focus == FocusZone::Details(s)
+            }
+        };
         hdr_btn(
             canvas,
             &mut home.text,
             br,
             label,
-            i == 0,
-            home.focus == FocusZone::Details(i) && home.search.keys.is_none(),
+            *hit == Hit::DetailPlay,
+            focused && home.search.keys.is_none(),
             p,
             u,
         );
