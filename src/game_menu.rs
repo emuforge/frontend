@@ -140,6 +140,8 @@ pub enum Does {
     Ask(Ask),
     /// A setting, by its place in the session's list: choosing it goes to its next value.
     Setting(usize),
+    /// A streaming setting, by its index in [`core_settings::STREAM_SETTINGS`].
+    StreamSetting(usize),
     /// Cycle the active core profile for this game (`Default` or any named profile).
     CycleProfile(isize),
     /// Puts the disc at this place of [`MenuContext::discs`] in.
@@ -325,6 +327,9 @@ pub struct MenuContext {
     pub discs: Vec<DiscChoice>,
     /// The place of the one in the drive.
     pub disc: usize,
+    /// Whether this game runs as a live server-side video stream (enables the Streaming settings
+    /// tab and stream volume slider inside the InGame menu).
+    pub streamed: bool,
 }
 
 /// Resolves the lazily rasterized emulator text wordmark (`<id>-text.svg`) for the active session.
@@ -429,6 +434,12 @@ enum InGameTouchDrag {
     Bezel { edge: InGameBezelEdge, grab_offset: f32 },
 }
 
+#[derive(Clone, Copy, Debug)]
+enum SlideTarget {
+    Core(usize),
+    Stream(usize),
+}
+
 /// The menu over a game.
 pub struct InGame {
     ctx: MenuContext,
@@ -438,7 +449,7 @@ pub struct InGame {
     page: Page,
     chosen: usize,
     /// The slider that a pointer holds: its setting, its track and where it was.
-    sliding: Option<(usize, Rect, Slide)>,
+    sliding: Option<(SlideTarget, Rect, Slide)>,
     sidebar_focus: bool,
     asking: Option<(Ask, bool)>,
     said: String,
@@ -503,6 +514,8 @@ pub struct InGame {
     /// Cached `CoreProfileStore` for the active emulator so `rows()` / `draw()` do not re-read
     /// TOML from disk on every redraw.
     cached_store: std::cell::RefCell<Option<(String, core_settings::CoreProfileStore)>>,
+    /// Live streaming setting updates waiting to be forwarded to `selkies-web-core` / server.
+    pending_stream_changes: Vec<(String, String)>,
 }
 
 impl Default for InGame {
@@ -608,7 +621,32 @@ impl InGame {
             engine: String::new(),
             hot_keys: Default::default(),
             cached_store: std::cell::RefCell::new(None),
+            pending_stream_changes: Vec::new(),
         }
+    }
+
+    /// Drains live streaming setting changes `(id, value)` produced since the last turn.
+    pub fn take_stream_changes(&mut self) -> Vec<(String, String)> {
+        std::mem::take(&mut self.pending_stream_changes)
+    }
+
+    /// Sets whether the currently running game is a server-side streamed session.
+    pub fn set_streamed(&mut self, streamed: bool) {
+        if self.ctx.streamed != streamed {
+            self.ctx.streamed = streamed;
+            self.changed = true;
+        }
+    }
+
+    /// Active settings categories for the running session (includes `Streaming` when streamed).
+    fn active_categories(&self, game: &dyn Control) -> Vec<SettingCategory> {
+        let settings = forge_app::control::settings_of(game);
+        let emu_name = game.session().emulator().name;
+        let mut cats = core_settings::present_categories(emu_name, &settings);
+        if self.ctx.streamed && !cats.contains(&SettingCategory::Streaming) {
+            cats.push(SettingCategory::Streaming);
+        }
+        cats
     }
 
     /// Whether the FORGE-01 pause HUD is drawn.
@@ -634,14 +672,12 @@ impl InGame {
     }
 
     fn sidebar_pages(&self, game: &dyn Control) -> Vec<Page> {
-        let settings = forge_app::control::settings_of(game);
-        let emu_name = game.session().emulator().name;
         let mut pages = vec![Page::Main, Page::SaveStates, Page::GameSaves];
         if self.has_discs(game) {
             pages.push(Page::Discs);
         }
         pages.push(Page::Controls);
-        for cat in core_settings::present_categories(emu_name, &settings) {
+        for cat in self.active_categories(game) {
             pages.push(Page::Settings(cat));
         }
         pages.push(Page::Report);
@@ -1177,9 +1213,20 @@ impl InGame {
                     if self.has_discs(game) {
                         rows.push(self.disc_row());
                     }
-                    let cats = core_settings::present_categories(emu_name, &settings);
+                    let cats = self.active_categories(game);
                     for cat in cats {
-                        let count = core_settings::in_category(emu_name, &settings, cat).len();
+                        let count = if cat == SettingCategory::Streaming {
+                            let store = self.load_store(game);
+                            let key = self.game_id_key(game);
+                            let profile = store.resolve_for_game(&key);
+                            let resolved = core_settings::resolve_stream_settings(emu_name, &profile);
+                            core_settings::STREAM_SETTINGS
+                                .iter()
+                                .filter(|(id, ..)| core_settings::stream_setting_active(id, &resolved))
+                                .count()
+                        } else {
+                            core_settings::in_category(emu_name, &settings, cat).len()
+                        };
                         rows.push(
                             Row::new(cat.label(), Does::Open(Page::Settings(cat)))
                                 .value(format!("{count}"))
@@ -1258,6 +1305,40 @@ impl InGame {
                         .detail("Close the game and return to your library"),
                 );
                 rows
+            }
+            Page::Settings(SettingCategory::Streaming) => {
+                let store = self.load_store(game);
+                let key = self.game_id_key(game);
+                let profile = store.resolve_for_game(&key);
+                let resolved = core_settings::resolve_stream_settings(emu_name, &profile);
+                let defs = core_settings::stream_settings_for_emulator(emu_name);
+                defs.into_iter()
+                    .filter(|item| core_settings::stream_setting_active(&item.name, &resolved))
+                    .map(|item| {
+                        let cur = resolved
+                            .get(&item.name)
+                            .and_then(|raw| item.values.parse(raw))
+                            .unwrap_or(item.default);
+                        let overridden = store.is_game_setting_overridden(&key, &item.name);
+                        let mut row = Row::new(item.label, Does::StreamSetting(item.index));
+                        let disp = item.values.format_display(cur);
+                        row.value = if overridden { format!("* {disp}") } else { disp };
+                        if let core_settings::SettingValues::Range { min, max, step, .. } =
+                            &item.values
+                        {
+                            let by = if item.name == "stream_volume" { 1 } else { (*step).max(1) };
+                            row.slide = Some(Slide { value: cur, ends: (*min, *max), by });
+                            row.value = item.values.format_display(cur);
+                        }
+                        row.detail = match (item.description.is_empty(), overridden) {
+                            (false, true) => format!("{} (per-game override)", item.description),
+                            (false, false) => item.description.to_owned(),
+                            (true, true) => "Per-game override".into(),
+                            (true, false) => String::new(),
+                        };
+                        row
+                    })
+                    .collect()
             }
             Page::Settings(cat) => {
                 let store = self.load_store(game);
@@ -1355,6 +1436,25 @@ impl InGame {
 
     /// The volume, on the first page: a game that is too loud is the first thing to put right.
     fn volume_row(&self, game: &dyn Control) -> Option<Row> {
+        if self.ctx.streamed {
+            let emu = game.session().emulator().name;
+            let store = self.load_store(game);
+            let key = self.game_id_key(game);
+            let profile = store.resolve_for_game(&key);
+            let resolved = core_settings::resolve_stream_settings(emu, &profile);
+            let defs = core_settings::stream_settings_for_emulator(emu);
+            let item = defs.into_iter().find(|s| s.name == "stream_volume")?;
+            let cur = resolved
+                .get(&item.name)
+                .and_then(|raw| item.values.parse(raw))
+                .unwrap_or(item.default);
+            let mut row = Row::new("Volume", Does::StreamSetting(item.index));
+            row.value = item.values.format_display(cur);
+            row.slide = Some(Slide { value: cur, ends: (0, 100), by: 1 });
+            let own = store.is_game_setting_overridden(&key, "stream_volume");
+            row.detail = if own { "For this game" } else { "From its profile" }.into();
+            return Some(row);
+        }
         let settings = forge_app::control::settings_of(game);
         let volume = settings.iter().find(|s| s.id == VOLUME)?;
         let mut row = setting_row(volume, false);
@@ -1566,6 +1666,50 @@ impl InGame {
         }
     }
 
+    /// Steps one streaming setting (`core_settings::STREAM_SETTINGS[index]`) for this game.
+    fn step_stream(&mut self, game: &mut dyn Control, index: usize, up: bool, wrap: bool) {
+        let emu = game.session().emulator().name;
+        let defs = core_settings::stream_settings_for_emulator(emu);
+        let Some(item) = defs.get(index) else { return };
+        let key = self.game_id_key(game);
+        let store = self.load_store(game);
+        let profile = store.resolve_for_game(&key);
+        let resolved = core_settings::resolve_stream_settings(emu, &profile);
+        let cur = resolved
+            .get(&item.name)
+            .and_then(|raw| item.values.parse(raw))
+            .unwrap_or(item.default);
+        let next = item.values.step(cur, up, wrap);
+        self.put_stream(game, index, next, true);
+    }
+
+    /// Sets one streaming setting to `value`, persisting when `keep` is true and queueing a live
+    /// update for `selkies-web-core` / `emuserver-session`.
+    fn put_stream(&mut self, game: &mut dyn Control, index: usize, value: i32, keep: bool) {
+        let emu = game.session().emulator().name;
+        let defs = core_settings::stream_settings_for_emulator(emu);
+        let Some(item) = defs.get(index) else { return };
+        let persisted = item.values.format_persisted(value);
+        self.pending_stream_changes.push((item.name.clone(), persisted.clone()));
+        let key = self.game_id_key(game);
+        let title = self.clean_game_title(game);
+        let mut store = self.load_store(game);
+        store.set_game_setting_override(&key, &title, &item.name, &persisted);
+        if keep {
+            let target =
+                core_settings::ProfileTarget::Game { game_id: key.clone(), title: String::new() };
+            store.settle(&target, core_settings::defaults_of(&defs));
+            let _ = self.save_store(emu, &store);
+        } else {
+            *self.cached_store.borrow_mut() = Some((emu.to_owned(), store));
+        }
+        // Clamp selection if toggling CBR<->CRF or CPU Encoding changed visible row count.
+        let count = self.rows(self.page, game).len();
+        if count > 0 && self.chosen >= count {
+            self.chosen = count - 1;
+        }
+    }
+
     fn apply_restart(&mut self, game: &mut dyn Control) -> MenuFlow {
         match game.reset(true) {
             Ok(_) => {
@@ -1629,9 +1773,13 @@ impl InGame {
                 self.asking = Some((ask, false));
                 MenuFlow::Stay
             }
-            Does::Setting(_) if row.slide.is_some() => MenuFlow::Stay,
+            Does::Setting(_) | Does::StreamSetting(_) if row.slide.is_some() => MenuFlow::Stay,
             Does::Setting(index) => {
                 self.step(game, index, true, true);
+                MenuFlow::Stay
+            }
+            Does::StreamSetting(index) => {
+                self.step_stream(game, index, true, true);
                 MenuFlow::Stay
             }
             Does::Disc(at) => self.choose_disc(at, game),
@@ -1969,6 +2117,7 @@ impl InGame {
             Page::Settings(SettingCategory::System) => ui::CPU,
             Page::Settings(SettingCategory::Enhancements) => ui::SPARKLE,
             Page::Settings(SettingCategory::Input) => ui::CONTROLLER,
+            Page::Settings(SettingCategory::Streaming) => ui::GLOBE,
             Page::Report => ui::INFO,
         }
     }
@@ -1992,7 +2141,7 @@ impl InGame {
             | Does::RestoreSaveBackup(_)
             | Does::ExportSave
             | Does::ImportSave(_) => ui::FOLDER,
-            Does::Setting(_) | Does::CycleProfile(_) => ui::SLIDERS,
+            Does::Setting(_) | Does::StreamSetting(_) | Does::CycleProfile(_) => ui::SLIDERS,
             Does::ReportStage(_) | Does::ReportBug => ui::INFO,
             Does::OpenHelp => ui::LINK,
             Does::Ask(Ask::Quit) => ui::CLOSE,
@@ -3985,7 +4134,9 @@ fn forge_action(does: Does) -> Option<(&'static str, bool)> {
         Does::Ask(Ask::HardReset) => ("POWER CYCLE", true),
         Does::Ask(Ask::Quit) => ("QUIT", true),
         Does::Ask(_) => ("RESET", true),
-        Does::Setting(_) | Does::CycleProfile(_) | Does::Nothing => return None,
+        Does::Setting(_) | Does::StreamSetting(_) | Does::CycleProfile(_) | Does::Nothing => {
+            return None;
+        }
     })
 }
 
@@ -4007,7 +4158,7 @@ impl InGame {
     /// and Quit pinned last.
     fn forge_rail(&self, game: &dyn Control) -> Vec<RailItem> {
         let settings = forge_app::control::settings_of(game);
-        let cats = core_settings::present_categories(game.session().emulator().name, &settings);
+        let cats = self.active_categories(game);
         let mut rail = vec![
             RailItem::Resume,
             RailItem::Page(Page::SaveStates),
@@ -4031,7 +4182,7 @@ impl InGame {
             RailItem::Page(Page::Main),
             RailItem::Quit,
         ]);
-        if settings.iter().any(|s| s.id == VOLUME) {
+        if self.ctx.streamed || settings.iter().any(|s| s.id == VOLUME) {
             // In columns it has a whole row, as Quit does.
             let at = if self.forge_rail_cols() == 1 { 1 } else { rail.len() - 1 };
             rail.insert(at, RailItem::Volume);
@@ -4042,12 +4193,31 @@ impl InGame {
     fn forge_ctx(&self, game: &dyn Control, shown: &Shown) -> ForgeCtx {
         let settings = forge_app::control::settings_of(game);
         let emu = game.session().emulator().name;
+        let stream_defs = core_settings::stream_settings_for_emulator(emu);
+        let stream_resolved = if self.ctx.streamed {
+            let store = self.load_store(game);
+            let profile = store.resolve_for_game(&self.game_id_key(game));
+            Some(core_settings::resolve_stream_settings(emu, &profile))
+        } else {
+            None
+        };
         let toggles = (shown.rows.iter())
             .map(|r| match r.does {
                 Does::Setting(i) => settings
                     .iter()
                     .find(|s| s.index == i)
                     .and_then(|s| matches!(s.values, Values::Toggle).then_some(s.value != 0)),
+                Does::StreamSetting(i) => stream_defs.get(i).and_then(|item| {
+                    if !matches!(item.values, core_settings::SettingValues::Toggle) {
+                        return None;
+                    }
+                    let v = stream_resolved
+                        .as_ref()
+                        .and_then(|m| m.get(&item.name))
+                        .and_then(|raw| item.values.parse(raw))
+                        .unwrap_or(item.default);
+                    Some(v != 0)
+                }),
                 _ => None,
             })
             .collect();
@@ -4062,7 +4232,7 @@ impl InGame {
         };
         ForgeCtx {
             rail: self.forge_rail(game),
-            cats: core_settings::present_categories(emu, &settings),
+            cats: self.active_categories(game),
             toggles,
             volume: self.volume_row(game).and_then(|row| row.slide),
             sub,
@@ -4261,7 +4431,7 @@ impl InGame {
             } else {
                 !matches!(
                     self.rows(self.page, game).get(self.chosen).map(|r| r.does),
-                    Some(Does::Setting(_) | Does::CycleProfile(_))
+                    Some(Does::Setting(_) | Does::StreamSetting(_) | Does::CycleProfile(_))
                 )
             };
             if edge {
@@ -4907,20 +5077,32 @@ impl InGame {
                 _ => None,
             };
             if let (Some((track, _)), Some(row)) = (hit, row)
-                && let (Does::Setting(index), Some(slide)) = (row.does, row.slide)
+                && let Some(slide) = row.slide
             {
-                self.sliding = Some((index, track, slide));
+                match row.does {
+                    Does::Setting(index) => self.sliding = Some((SlideTarget::Core(index), track, slide)),
+                    Does::StreamSetting(index) => {
+                        self.sliding = Some((SlideTarget::Stream(index), track, slide))
+                    }
+                    _ => {}
+                }
             }
         }
-        let Some((index, track, mut slide)) = self.sliding else { return false };
+        let Some((target, track, mut slide)) = self.sliding else { return false };
         self.changed = true;
         if phase == DragPhase::End {
             self.sliding = None;
-            self.put(game, index, slide.value, true);
+            match target {
+                SlideTarget::Core(index) => self.put(game, index, slide.value, true),
+                SlideTarget::Stream(index) => self.put_stream(game, index, slide.value, true),
+            }
         } else {
             slide.value = slide.value_at(track, at.0);
-            self.sliding = Some((index, track, slide));
-            self.put(game, index, slide.value, false);
+            self.sliding = Some((target, track, slide));
+            match target {
+                SlideTarget::Core(index) => self.put(game, index, slide.value, false),
+                SlideTarget::Stream(index) => self.put_stream(game, index, slide.value, false),
+            }
         }
         true
     }
@@ -5051,7 +5233,7 @@ impl InGame {
                     );
                     left_edge = sw.x;
                 }
-                (None, Does::Setting(_) | Does::CycleProfile(_)) => {
+                (None, Does::Setting(_) | Does::StreamSetting(_) | Does::CycleProfile(_)) => {
                     let fs = 11.0 * u;
                     let max_w = (r.w * 0.42).max(80.0 * u);
                     let vfit = self.text.fit(value, fs, Face::MonoBold, max_w - 40.0 * u);
@@ -5900,6 +6082,9 @@ impl GameMenu for InGame {
                 match self.rows(self.page, game).get(self.chosen).map(|r| r.does) {
                     Some(Does::Setting(index)) => {
                         self.step(game, index, button == Button::Right, false);
+                    }
+                    Some(Does::StreamSetting(index)) => {
+                        self.step_stream(game, index, button == Button::Right, false);
                     }
                     Some(Does::CycleProfile(_)) => {
                         self.cycle_game_profile(game, if button == Button::Right { 1 } else { -1 });
@@ -7293,7 +7478,10 @@ fn draw_rows(
         if !row.value.is_empty() {
             let value = text.fit(&row.value, t.row.size * u, t.button.face, r.w * 0.42);
             let w = text.width(&value, t.row.size * u, t.button.face);
-            let colour = if matches!(row.does, Does::Setting(_) | Does::CycleProfile(_)) {
+            let colour = if matches!(
+                row.does,
+                Does::Setting(_) | Does::StreamSetting(_) | Does::CycleProfile(_)
+            ) {
                 c.accent
             } else {
                 c.dim

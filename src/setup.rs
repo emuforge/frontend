@@ -187,6 +187,8 @@ pub enum ProfileEditorTab {
     Enhancements,
     /// Input & accessories settings.
     Input,
+    /// Server-side streaming codec, bitrate/CRF, audio bitrate, and stats HUD.
+    Streaming,
     /// Console controller button bindings (`controls.txt` inside the profile).
     Controls,
     /// Mobile touch layout (`TouchLayout` inside the profile).
@@ -195,12 +197,13 @@ pub enum ProfileEditorTab {
 
 impl ProfileEditorTab {
     /// All sub-tabs in display order.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Video,
         Self::Audio,
         Self::System,
         Self::Enhancements,
         Self::Input,
+        Self::Streaming,
         Self::Controls,
         Self::Touch,
     ];
@@ -219,12 +222,13 @@ impl ProfileEditorTab {
             Self::System => "System",
             Self::Enhancements => "Enhancements",
             Self::Input => "Input",
+            Self::Streaming => "Streaming",
             Self::Controls => "Controls",
             Self::Touch => "Touch",
         }
     }
 
-    /// Matching [`SettingCategory`] for the 5 setting tabs, or `None` for Controls/Touch.
+    /// Matching [`SettingCategory`] for the setting tabs, or `None` for Controls/Touch.
     #[must_use]
     pub const fn setting_category(self) -> Option<SettingCategory> {
         match self {
@@ -233,6 +237,7 @@ impl ProfileEditorTab {
             Self::System => Some(SettingCategory::System),
             Self::Enhancements => Some(SettingCategory::Enhancements),
             Self::Input => Some(SettingCategory::Input),
+            Self::Streaming => Some(SettingCategory::Streaming),
             Self::Controls | Self::Touch => None,
         }
     }
@@ -1548,8 +1553,10 @@ impl Setup {
         let Ok(core) = found.core() else { return };
         let dir = core_settings::core_data_dir(&self.facts.data, self.facts.android, &emulator);
         let defs = core_settings::settings_for_emulator(core.emulator, Some(&dir));
-        let mut of_tab = defs.iter().filter(|d| Some(d.category) == tab.setting_category());
-        let Some(item) = of_tab.nth(idx) else { return };
+        let Some(cat) = tab.setting_category() else { return };
+        let resolved = self.core_settings.store.resolve_for_target(&target);
+        let visible = core_settings::visible_items_for_category(&emulator, &defs, cat, &resolved);
+        let Some(item) = visible.get(idx) else { return };
         let Some(value) = item.values.slid(&item.name, at) else { return };
         self.core_settings.selected = idx;
         self.sidebar_focus = false;
@@ -2283,7 +2290,7 @@ impl Setup {
             CoreSettingsHit::EditorTab(tab) => self.set_profile_editor_tab(tab),
             CoreSettingsHit::SlideSetting(_) => {}
             CoreSettingsHit::StepSetting(idx, up) => {
-                if let CoreSettingsPage::Edit { emulator, tab, .. } =
+                if let CoreSettingsPage::Edit { emulator, target, tab, .. } =
                     self.core_settings.page.clone()
                     && let Some(cat) = tab.setting_category()
                     && let Some(found) = crate::cores::loaded(&emulator)
@@ -2294,20 +2301,18 @@ impl Setup {
                         self.facts.android,
                         &emulator,
                     );
-                    let items: Vec<String> =
-                        core_settings::settings_for_emulator(core.emulator, Some(&core_dir))
-                            .into_iter()
-                            .filter(|s| s.category == cat)
-                            .map(|s| s.name)
-                            .collect();
-                    if let Some(name) = items.get(idx) {
+                    let defs = core_settings::settings_for_emulator(core.emulator, Some(&core_dir));
+                    let resolved = self.core_settings.store.resolve_for_target(&target);
+                    let items =
+                        core_settings::visible_items_for_category(&emulator, &defs, cat, &resolved);
+                    if let Some(item) = items.get(idx) {
                         self.core_settings.selected = idx;
-                        self.step_profile_setting(name, up);
+                        self.step_profile_setting(&item.name, up);
                     }
                 }
             }
             CoreSettingsHit::ResetSetting(idx) => {
-                if let CoreSettingsPage::Edit { emulator, tab, .. } =
+                if let CoreSettingsPage::Edit { emulator, target, tab, .. } =
                     self.core_settings.page.clone()
                     && let Some(cat) = tab.setting_category()
                     && let Some(found) = crate::cores::loaded(&emulator)
@@ -2318,15 +2323,13 @@ impl Setup {
                         self.facts.android,
                         &emulator,
                     );
-                    let items: Vec<String> =
-                        core_settings::settings_for_emulator(core.emulator, Some(&core_dir))
-                            .into_iter()
-                            .filter(|s| s.category == cat)
-                            .map(|s| s.name)
-                            .collect();
-                    if let Some(name) = items.get(idx) {
+                    let defs = core_settings::settings_for_emulator(core.emulator, Some(&core_dir));
+                    let resolved = self.core_settings.store.resolve_for_target(&target);
+                    let items =
+                        core_settings::visible_items_for_category(&emulator, &defs, cat, &resolved);
+                    if let Some(item) = items.get(idx) {
                         self.core_settings.selected = idx;
-                        self.reset_profile_setting(name);
+                        self.reset_profile_setting(&item.name);
                     }
                 }
             }
@@ -3832,10 +3835,11 @@ impl Setup {
                         self.facts.android,
                         &emulator,
                     );
+                    let defs = core_settings::settings_for_emulator(core.emulator, Some(&core_dir));
+                    let resolved = self.core_settings.store.resolve_for_target(&target);
                     let items: Vec<String> =
-                        core_settings::settings_for_emulator(core.emulator, Some(&core_dir))
+                        core_settings::visible_items_for_category(&emulator, &defs, cat, &resolved)
                             .into_iter()
-                            .filter(|s| s.category == cat)
                             .map(|s| s.name)
                             .collect();
                     if items.is_empty() {

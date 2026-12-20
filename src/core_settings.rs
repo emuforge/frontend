@@ -44,6 +44,137 @@ const APP_SETTINGS: [(&str, &str, Values, i32); 6] = [
     ("volume", "Volume", Values::Range(0, 100, 5, "%"), 100),
 ];
 
+/// Streaming settings persisted per-core and per-game inside [`CoreProfileStore`], driving
+/// `emuserver-session` on launch and `selkies-web-core` live via its `window.postMessage` bus.
+pub const STREAM_SETTINGS: [(&str, &str, Values, i32); 12] = [
+    ("stream_stats_overlay", "Stats overlay", Values::Choice(&["Off", "Compact", "Detailed"]), 0),
+    ("stream_encoder", "Video encoder", Values::Choice(&["H.264", "H.265", "VP9", "AV1"]), 0),
+    ("stream_fullcolor", "Full color (4:4:4)", Values::Toggle, 0),
+    ("stream_rate_control", "Rate control", Values::Choice(&["CBR", "CRF"]), 0),
+    (
+        "stream_bitrate",
+        "Video bitrate",
+        Values::Choice(&[
+            "2 Mbps", "4 Mbps", "6 Mbps", "8 Mbps", "10 Mbps", "12 Mbps", "16 Mbps", "20 Mbps",
+            "25 Mbps", "32 Mbps", "40 Mbps",
+        ]),
+        3,
+    ),
+    ("stream_crf", "Video quality (CRF)", Values::Range(14, 36, 1, ""), 22),
+    ("stream_paint_over", "Paint-over quality", Values::Toggle, 0),
+    ("stream_turbo", "Turbo mode", Values::Toggle, 0),
+    ("stream_use_cpu", "CPU encoding", Values::Toggle, 0),
+    ("stream_cpu_threads", "Multithreaded CPU encoding", Values::Toggle, 1),
+    (
+        "stream_audio_bitrate",
+        "Audio bitrate",
+        Values::Choice(&["64 kbps", "96 kbps", "128 kbps", "192 kbps", "256 kbps", "320 kbps"]),
+        2,
+    ),
+    ("stream_volume", "Stream volume", Values::Range(0, 100, 5, "%"), 100),
+];
+
+/// Console-appropriate default index into `stream_bitrate` choices.
+#[must_use]
+pub fn default_stream_bitrate_index(emulator: &str) -> i32 {
+    match emulator {
+        "xbemu" => 6,                                    // 16 Mbps
+        "n64emu" | "psxemu" | "ndsemu" | "cabemu" => 3, // 8 Mbps
+        _ => 1,                                          // 4 Mbps
+    }
+}
+
+/// Streaming setting definitions for `emulator` with console-appropriate defaults.
+#[must_use]
+pub fn stream_settings_for_emulator(emulator: &str) -> Vec<CoreSettingItem> {
+    STREAM_SETTINGS
+        .iter()
+        .enumerate()
+        .map(|(i, &(name, label, values, base_default))| {
+            let default = if name == "stream_bitrate" {
+                default_stream_bitrate_index(emulator)
+            } else {
+                base_default
+            };
+            CoreSettingItem {
+                index: i,
+                name: name.to_owned(),
+                label: label.to_owned(),
+                values: SettingValues::from_menu(values, None),
+                default,
+                at_reset: false,
+                on_controls: false,
+                category: SettingCategory::Streaming,
+                description: description_for(emulator, name),
+            }
+        })
+        .collect()
+}
+
+/// Resolves every streaming setting for `emulator` by layering `profile` over console defaults.
+#[must_use]
+pub fn resolve_stream_settings(
+    emulator: &str,
+    profile: &ProfileData,
+) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    for item in stream_settings_for_emulator(emulator) {
+        let val = profile
+            .settings
+            .get(&item.name)
+            .and_then(|raw| item.values.parse(raw))
+            .unwrap_or(item.default);
+        out.insert(item.name, item.values.format_persisted(val));
+    }
+    out
+}
+
+/// Whether a streaming setting is active given the currently resolved streaming values.
+///
+/// Conditional dependencies keep the Streaming menu clean:
+/// - `stream_bitrate` is active only in `CBR` mode.
+/// - `stream_crf` and `stream_paint_over` are active only in `CRF` mode.
+/// - `stream_cpu_threads` is active only when `stream_use_cpu` is enabled.
+/// - `stream_fullcolor` is active for `H.265`, `VP9`, or software `H.264` (`stream_use_cpu` on).
+#[must_use]
+pub fn stream_setting_active(id: &str, resolved: &BTreeMap<String, String>) -> bool {
+    let is_on = |key: &str| {
+        resolved
+            .get(key)
+            .is_some_and(|v| matches!(v.as_str(), "1" | "on" | "On" | "true" | "True"))
+    };
+    let rate = resolved.get("stream_rate_control").map(String::as_str).unwrap_or("CBR");
+    let encoder = resolved.get("stream_encoder").map(String::as_str).unwrap_or("H.264");
+    match id {
+        "stream_bitrate" => rate.eq_ignore_ascii_case("CBR"),
+        "stream_crf" | "stream_paint_over" => rate.eq_ignore_ascii_case("CRF"),
+        "stream_cpu_threads" => is_on("stream_use_cpu"),
+        "stream_fullcolor" => {
+            matches!(encoder, "H.265" | "VP9") || (encoder == "H.264" && is_on("stream_use_cpu"))
+        }
+        _ => true,
+    }
+}
+
+/// Filters `defs` to items visible in `category` for `emulator` given `profile`.
+#[must_use]
+pub fn visible_items_for_category(
+    emulator: &str,
+    defs: &[CoreSettingItem],
+    category: SettingCategory,
+    profile: &ProfileData,
+) -> Vec<CoreSettingItem> {
+    if category == SettingCategory::Streaming {
+        let resolved = resolve_stream_settings(emulator, profile);
+        return defs
+            .iter()
+            .filter(|s| s.category == category && stream_setting_active(&s.name, &resolved))
+            .cloned()
+            .collect();
+    }
+    defs.iter().filter(|s| s.category == category).cloned().collect()
+}
+
 /// One profile payload: setting overrides, optional `controls.txt` text, and optional mobile
 /// `TouchLayout` text.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -895,6 +1026,13 @@ pub fn settings_for_emulator(
     // A page cannot start with its whole screen taken: a browser wants a press for that.
     let page = cfg!(target_family = "wasm");
     out.retain(|setting| is_here(&setting.name) && !(page && setting.name == "fullscreen"));
+    // Append per-core streaming settings so players can tune codec, bitrate/CRF, audio bitrate,
+    // and stats HUD per console or per game in Core Settings.
+    let stream_offset = out.len() + 1000;
+    for mut item in stream_settings_for_emulator(emulator.name) {
+        item.index += stream_offset;
+        out.push(item);
+    }
     out
 }
 
@@ -928,6 +1066,9 @@ pub fn resolve_launch_settings(
     let defs = settings_for_emulator(emulator, core_data_dir);
     let mut out = Vec::new();
     for item in &defs {
+        if item.category == SettingCategory::Streaming {
+            continue;
+        }
         // The menu over a game once kept them by their labels.
         let chosen = profile.settings.get(&item.name).or_else(|| profile.settings.get(&item.label));
         if let Some(raw) = chosen
@@ -1017,12 +1158,20 @@ pub enum SettingCategory {
     Enhancements,
     /// Controller ports, accessories, deadzones, rumble, lightgun crosshair, touch/keypad opacity.
     Input,
+    /// Server-side video streaming codec, rate control, bitrate/CRF, audio bitrate, and stats HUD.
+    Streaming,
 }
 
 impl SettingCategory {
     /// All categories in menu display order.
-    pub const ALL: [Self; 5] =
-        [Self::Video, Self::Audio, Self::System, Self::Enhancements, Self::Input];
+    pub const ALL: [Self; 6] = [
+        Self::Video,
+        Self::Audio,
+        Self::System,
+        Self::Enhancements,
+        Self::Input,
+        Self::Streaming,
+    ];
 
     /// Short title shown in category list and breadcrumb headers.
     #[must_use]
@@ -1033,6 +1182,7 @@ impl SettingCategory {
             Self::System => "System",
             Self::Enhancements => "Enhancements",
             Self::Input => "Input & Accessories",
+            Self::Streaming => "Streaming",
         }
     }
 
@@ -1045,6 +1195,7 @@ impl SettingCategory {
             Self::System => "Console model, region, and hardware options",
             Self::Enhancements => "Overclocking, sprite limits, and visual extras",
             Self::Input => "Controller ports, rumble, and accessories",
+            Self::Streaming => "Codec, bitrate/CRF, audio bitrate, and stats HUD",
         }
     }
 
@@ -1117,6 +1268,18 @@ pub fn classify(
         "fullscreen" | "aspect" | "integer_scale" | "vsync" | "show_fps" => SettingCategory::Video,
         "volume" => SettingCategory::Audio,
         "rumble" => SettingCategory::Input,
+        "stream_stats_overlay"
+        | "stream_encoder"
+        | "stream_fullcolor"
+        | "stream_rate_control"
+        | "stream_bitrate"
+        | "stream_crf"
+        | "stream_paint_over"
+        | "stream_turbo"
+        | "stream_use_cpu"
+        | "stream_cpu_threads"
+        | "stream_audio_bitrate"
+        | "stream_volume" => SettingCategory::Streaming,
 
         // Video & display settings across all 21 cores
         "render_scale" | "widescreen" | "fxaa" | "anti_aliasing" | "anisotropy" | "tex_filter"
@@ -1266,6 +1429,28 @@ fn description_for(_emulator: &str, id: &str) -> &'static str {
         }
         "turbo_cross" | "turbo_circle" => "Autofire rate for holding the Cross or Circle button.",
         "cache_shaders" => "Store compiled shaders on disk to reduce stuttering.",
+        "stream_stats_overlay" => {
+            "MangoHud-style stream overlay: Off, Compact (FPS & latency), or Detailed (with frametime graph)."
+        }
+        "stream_encoder" => "Video codec used to compress the live server stream.",
+        "stream_fullcolor" => {
+            "Encode 4:4:4 chroma for sharper pixel edges and text (uses more bandwidth)."
+        }
+        "stream_rate_control" => {
+            "Constant Bitrate (CBR) for steady network usage, or Constant Quality (CRF) for adaptive quality."
+        }
+        "stream_bitrate" => "Target video bitrate in megabits per second (CBR mode).",
+        "stream_crf" => "Constant quality factor (lower values are sharper, higher values save bandwidth).",
+        "stream_paint_over" => {
+            "Refine still scenes to a crisper quality pass when the picture stops moving (CRF mode)."
+        }
+        "stream_turbo" => "Push every frame immediately without waiting for idle refinement.",
+        "stream_use_cpu" => "Encode video on the server CPU instead of hardware GPU acceleration.",
+        "stream_cpu_threads" => {
+            "Allow multithreaded software encoding (automatically capped at retro resolutions)."
+        }
+        "stream_audio_bitrate" => "Opus stereo audio bitrate for the live stream.",
+        "stream_volume" => "Playback volume of the live audio stream.",
         _ => "",
     }
 }

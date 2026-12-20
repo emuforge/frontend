@@ -3317,6 +3317,7 @@ impl Home {
                 cover,
                 discs,
                 disc,
+                streamed: false,
             });
             self.pending_launch = Some((
                 play.system,
@@ -3453,6 +3454,7 @@ impl Home {
                 cover: art_cover,
                 discs,
                 disc,
+                streamed: false,
             });
             self.game = Some(
                 Game::new(core, args)

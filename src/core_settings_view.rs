@@ -886,11 +886,9 @@ fn draw_profile_editor(
         let Ok(core) = found.core() else { return None };
         let core_dir =
             core_settings::core_data_dir(&setup.facts.data, setup.facts.android, emulator);
-        let items: Vec<core_settings::CoreSettingItem> =
-            core_settings::settings_for_emulator(core.emulator, Some(&core_dir))
-                .into_iter()
-                .filter(|s| s.category == cat)
-                .collect();
+        let defs = core_settings::settings_for_emulator(core.emulator, Some(&core_dir));
+        let resolved = setup.core_settings.store.resolve_for_target(target);
+        let items = core_settings::visible_items_for_category(emulator, &defs, cat, &resolved);
 
         if items.is_empty() {
             let card = Rect::new(body.x, body.y, body.w, 54.0 * u);
@@ -906,8 +904,6 @@ fn draw_profile_editor(
             *max_scroll = 0.0;
             return None;
         }
-
-        let resolved = setup.core_settings.store.resolve_for_target(target);
         let row_h = 60.0 * u;
         let gap = 8.0 * u;
         let content_h = items.len() as f32 * (row_h + gap);
