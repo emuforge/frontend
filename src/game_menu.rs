@@ -1693,6 +1693,18 @@ impl InGame {
         self.load_store(game).resolve_for_game(&self.game_id_key(game))
     }
 
+    /// Canonical per-game profile key for the game set in [`Self::set_context`], matching
+    /// [`Self::profile_of`] so launch-time streaming settings resolve the exact same overrides.
+    #[must_use]
+    pub fn active_profile_key(&self) -> Option<String> {
+        if let Some(id) = &self.ctx.title_id
+            && !id.is_empty()
+        {
+            return Some(id.clone());
+        }
+        self.ctx.game_name.as_deref().map(report::slugify_title)
+    }
+
     /// Back: from a page to the first, and from the first to the game.
     fn back(&mut self, game: &dyn Control) -> MenuFlow {
         if self.page == Page::Main {
