@@ -46,9 +46,15 @@ const APP_SETTINGS: [(&str, &str, Values, i32); 6] = [
 
 /// Streaming settings persisted per-core and per-game inside [`CoreProfileStore`], driving
 /// `emuserver-session` on launch and `selkies-web-core` live via its `window.postMessage` bus.
-pub const STREAM_SETTINGS: [(&str, &str, Values, i32); 13] = [
+pub const STREAM_SETTINGS: [(&str, &str, Values, i32); 14] = [
     ("stream_stats_overlay", "Stats overlay", Values::Choice(&["Off", "Compact", "Detailed"]), 0),
     ("stream_antialiasing", "Anti-aliasing", Values::Toggle, 0),
+    (
+        "stream_prescale",
+        "Stream prescale",
+        Values::Choice(&["Off", "Auto (720p+)", "2x", "3x", "4x"]),
+        0,
+    ),
     ("stream_encoder", "Video encoder", Values::Choice(&["H.264", "H.265", "VP9", "AV1"]), 0),
     ("stream_fullcolor", "Full color (4:4:4)", Values::Toggle, 0),
     ("stream_rate_control", "Rate control", Values::Choice(&["CBR", "CRF"]), 0),
@@ -74,6 +80,38 @@ pub const STREAM_SETTINGS: [(&str, &str, Values, i32); 13] = [
     ),
     ("stream_volume", "Stream volume", Values::Range(0, 100, 5, "%"), 100),
 ];
+
+/// Computes the target encoded resolution `(enc_w, enc_h, factor, capped)` for a given base
+/// square-pixel game frame size and `stream_prescale` setting value (`"Off"`, `"Auto (720p+)"`,
+/// `"2x"`, `"3x"`, `"4x"`). Enforces a 4096px encoder dimension ceiling so high internal 3D
+/// render scales (such as 4x Xbox) stay safely within hardware encoder limits.
+#[must_use]
+pub fn compute_prescaled_size(base_w: u32, base_h: u32, mode: &str) -> (u32, u32, u32, bool) {
+    if base_w == 0 || base_h == 0 {
+        return (base_w, base_h, 1, false);
+    }
+    const MAX_DIM: u32 = 4096;
+    let desired: u32 = match mode.trim().to_ascii_lowercase().as_str() {
+        "auto" | "auto (720p+)" => {
+            if base_h < 720 {
+                720u32.div_ceil(base_h).clamp(1, 4)
+            } else {
+                1
+            }
+        }
+        "2x" | "2" => 2,
+        "3x" | "3" => 3,
+        "4x" | "4" => 4,
+        _ => 1,
+    };
+    let mut factor = desired;
+    while factor > 1 && (base_w.saturating_mul(factor) > MAX_DIM || base_h.saturating_mul(factor) > MAX_DIM) {
+        factor -= 1;
+    }
+    let capped = factor < desired;
+    let even = |v: u32| (v.max(2)) & !1;
+    (even(base_w.saturating_mul(factor)), even(base_h.saturating_mul(factor)), factor, capped)
+}
 
 /// Console-appropriate default index into `stream_bitrate` choices.
 #[must_use]
@@ -1271,6 +1309,7 @@ pub fn classify(
         "rumble" => SettingCategory::Input,
         "stream_stats_overlay"
         | "stream_antialiasing"
+        | "stream_prescale"
         | "stream_encoder"
         | "stream_fullcolor"
         | "stream_rate_control"
@@ -1455,6 +1494,9 @@ fn description_for(_emulator: &str, id: &str) -> &'static str {
         "stream_volume" => "Playback volume of the live audio stream.",
         "stream_antialiasing" => {
             "Smooth scaled pixels with bilinear filtering. Turn off for crisp retro pixels."
+        }
+        "stream_prescale" => {
+            "Integer-upscale low-res frames before encoding to avoid 4:2:0 softness."
         }
         _ => "",
     }

@@ -668,9 +668,23 @@ impl InGame {
         next.to_owned()
     }
 
+    /// Settings visible in `InGame` menus. On streamed sessions, local-only app settings that
+    /// have no effect (`vsync`, `show_fps`, `volume`) are hidden while `fullscreen`, `aspect`,
+    /// and `integer_scale` stay enabled to drive the streamed video viewport.
+    fn visible_session_settings(&self, game: &dyn Control) -> Vec<forge_app::session::SettingNow> {
+        let mut settings = forge_app::control::settings_of(game);
+        if self.ctx.streamed {
+            settings.retain(|s| {
+                !(s.owner == forge_app::session::Owner::App
+                    && matches!(s.id, "vsync" | "show_fps" | "volume"))
+            });
+        }
+        settings
+    }
+
     /// Active settings categories for the running session (includes `Streaming` first when streamed).
     fn active_categories(&self, game: &dyn Control) -> Vec<SettingCategory> {
-        let settings = forge_app::control::settings_of(game);
+        let settings = self.visible_session_settings(game);
         let emu_name = game.session().emulator().name;
         let mut cats = core_settings::present_categories(emu_name, &settings);
         if self.ctx.streamed && !cats.contains(&SettingCategory::Streaming) {
@@ -1301,6 +1315,7 @@ impl InGame {
                 if self.has_discs(game) {
                     rows.insert(rows.len() - 1, self.disc_row());
                 }
+                let visible_settings = self.visible_session_settings(game);
                 let cats = self.active_categories(game);
                 for cat in cats {
                     let count = if cat == SettingCategory::Streaming {
@@ -1312,7 +1327,7 @@ impl InGame {
                             .filter(|s| core_settings::stream_setting_active(&s.name, &resolved))
                             .count()
                     } else {
-                        core_settings::in_category(emu_name, &settings, cat).len()
+                        core_settings::in_category(emu_name, &visible_settings, cat).len()
                     };
                     rows.push(
                         Row::new(cat.label(), Does::Open(Page::Settings(cat)))
@@ -1362,7 +1377,7 @@ impl InGame {
                         let overridden = store.is_game_setting_overridden(&key, &item.name);
                         let mut row = Row::new(item.label, Does::StreamSetting(item.index));
                         let disp = item.values.format_display(cur);
-                        row.value = if overridden { format!("* {disp}") } else { disp };
+                        row.value = if overridden { format!("* {disp}") } else { disp.clone() };
                         if let core_settings::SettingValues::Range { min, max, step, .. } =
                             &item.values
                         {
@@ -1370,12 +1385,45 @@ impl InGame {
                             row.slide = Some(Slide { value: cur, ends: (*min, *max), by });
                             row.value = item.values.format_display(cur);
                         }
-                        row.detail = match (item.description.is_empty(), overridden) {
-                            (false, true) => format!("{} (per-game override)", item.description),
-                            (false, false) => item.description.to_owned(),
-                            (true, true) => "Per-game override".into(),
-                            (true, false) => String::new(),
-                        };
+                        if item.name == "stream_prescale" {
+                            let ((bw, bh), _) = game.picture();
+                            if bw > 0 && bh > 0 {
+                                let (ew, eh, factor, capped) =
+                                    core_settings::compute_prescaled_size(bw, bh, &disp);
+                                let note = if capped {
+                                    format!("Current {bw}x{bh} -> encodes {ew}x{eh} ({factor}x, capped at 4096px max)")
+                                } else if factor > 1 && (ew >= 2560 || eh >= 1440) {
+                                    format!("Current {bw}x{bh} -> encodes {ew}x{eh} ({factor}x, high GPU/bitrate)")
+                                } else if factor > 1 {
+                                    format!("Current {bw}x{bh} -> encodes {ew}x{eh} ({factor}x integer)")
+                                } else {
+                                    format!("Current {bw}x{bh} -> encodes {ew}x{eh} (1x). Integer upscale low-res frames.")
+                                };
+                                row.detail = if overridden {
+                                    format!("{note} (per-game override)")
+                                } else {
+                                    note
+                                };
+                            } else {
+                                row.detail = match (item.description.is_empty(), overridden) {
+                                    (false, true) => {
+                                        format!("{} (per-game override)", item.description)
+                                    }
+                                    (false, false) => item.description.to_owned(),
+                                    (true, true) => "Per-game override".into(),
+                                    (true, false) => String::new(),
+                                };
+                            }
+                        } else {
+                            row.detail = match (item.description.is_empty(), overridden) {
+                                (false, true) => {
+                                    format!("{} (per-game override)", item.description)
+                                }
+                                (false, false) => item.description.to_owned(),
+                                (true, true) => "Per-game override".into(),
+                                (true, false) => String::new(),
+                            };
+                        }
                         row
                     })
                     .collect()
@@ -1394,8 +1442,9 @@ impl InGame {
                             )),
                     );
                 }
+                let visible_settings = self.visible_session_settings(game);
                 rows.extend(
-                    core_settings::in_category(emu_name, &settings, cat)
+                    core_settings::in_category(emu_name, &visible_settings, cat)
                         .into_iter()
                         .map(|s| setting_row(s, store.is_game_setting_overridden(&key, s.id))),
                 );
