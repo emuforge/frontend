@@ -638,6 +638,12 @@ impl InGame {
         }
     }
 
+    /// Clears the cached `CoreProfileStore` so external hotkey updates reflect immediately.
+    pub fn invalidate_profile_cache(&mut self) {
+        self.cached_store.borrow_mut().take();
+        self.changed = true;
+    }
+
     /// Active settings categories for the running session (includes `Streaming` when streamed).
     fn active_categories(&self, game: &dyn Control) -> Vec<SettingCategory> {
         let settings = forge_app::control::settings_of(game);
