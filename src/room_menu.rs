@@ -81,7 +81,7 @@ impl RoomView {
             }
             FromRoom::Notice { text } => Some(text),
             FromRoom::Ended { reason } => Some(reason),
-            FromRoom::Welcome { .. } => None,
+            FromRoom::Welcome { .. } | FromRoom::Waiting { .. } | FromRoom::Knocks { .. } => None,
         }
     }
 

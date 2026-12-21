@@ -514,6 +514,7 @@ impl RoomUi {
                 self.chat_lines = chat.clone();
                 false
             }
+            FromRoom::Waiting { .. } | FromRoom::Knocks { .. } => false,
         }
     }
 

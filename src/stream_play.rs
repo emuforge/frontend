@@ -486,7 +486,10 @@ impl Playing {
                     self.people.store(room.members.len(), Ordering::Relaxed);
                 }
                 FromRoom::Ended { reason } => self.end(reason.clone()),
-                FromRoom::Chat(_) | FromRoom::Notice { .. } => {}
+                FromRoom::Chat(_)
+                | FromRoom::Notice { .. }
+                | FromRoom::Waiting { .. }
+                | FromRoom::Knocks { .. } => {}
             }
             let words = lock(&self.room).as_mut().and_then(|room| room.hear(message.clone()));
             lock(&self.bar_told).push((message.clone(), words));
