@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use forge_app::clock::Instant;
 use forge_app::shell::{Button, Pointer};
-use forge_stream::room::{FromRoom, Line, Member, Role, ToRoom};
+use forge_stream::room::{FromRoom, Knock, Line, Member, Role, ToRoom};
 
 use crate::draw::{Canvas, Face, Image, Rect, Rgba, Text};
 use crate::icons::ui;
@@ -38,6 +38,8 @@ mod icon {
 
 /// How long a line peeks over the game while the chat is closed.
 const PEEK_FOR: Duration = Duration::from_secs(6);
+/// How often the host is reminded while someone is waiting to join.
+const KNOCK_NAG_EVERY: Duration = Duration::from_secs(15);
 /// How many lines peek at once.
 const PEEKS: usize = 3;
 /// How many lines of chat a reply quotes.
@@ -132,6 +134,8 @@ enum Hit {
     Reply(u64),
     CancelReply,
     Peek,
+    /// Host answers a pending join request (`knocks` index, role or `None` to deny).
+    Admit(usize, Option<Role>),
 
     NameJoin,
     NameInput,
@@ -233,6 +237,8 @@ pub struct RoomUi {
     chat_scroll: f32,
     chat_lines: Vec<Line>,
     peeks: Vec<Peek>,
+    knocks: Vec<Knock>,
+    knock_nag_at: Option<Instant>,
     unread: bool,
     name: Option<String>,
     input: Option<Input>,
@@ -293,6 +299,8 @@ impl RoomUi {
             chat_scroll: 0.0,
             chat_lines: Vec::new(),
             peeks: Vec::new(),
+            knocks: Vec::new(),
+            knock_nag_at: None,
             unread: false,
             name: None,
             input: None,
@@ -407,9 +415,25 @@ impl RoomUi {
         let now = Instant::now();
         let animating = self.turning().then(|| now + Duration::from_millis(16));
         let peek = self.peeks.iter().map(|p| p.until).min();
+        let nag = self.knock_nag_at.filter(|_| !self.knocks.is_empty());
         let flash = self.flash.as_ref().map(|(_, at)| *at + FLASH);
         let caret = self.input.is_some().then(|| crate::draw::next_caret_blink(now));
-        [animating, peek, flash, caret].into_iter().flatten().min()
+        [animating, peek, nag, flash, caret].into_iter().flatten().min()
+    }
+
+    /// Returns `true` when the repeat nag interval elapsed while at least one knock is pending,
+    /// and schedules the next reminder.
+    pub fn take_nag(&mut self) -> bool {
+        if self.knocks.is_empty() {
+            self.knock_nag_at = None;
+            return false;
+        }
+        let now = Instant::now();
+        if self.knock_nag_at.is_some_and(|at| now >= at) {
+            self.knock_nag_at = Some(now + KNOCK_NAG_EVERY);
+            return true;
+        }
+        false
     }
 
     /// Whether the bar shows (it can be hidden by its handle).
@@ -507,6 +531,8 @@ impl RoomUi {
             }
             FromRoom::Ended { reason } => {
                 self.ended = Some(reason.clone());
+                self.knocks.clear();
+                self.knock_nag_at = None;
                 self.close_all();
                 false
             }
@@ -514,7 +540,20 @@ impl RoomUi {
                 self.chat_lines = chat.clone();
                 false
             }
-            FromRoom::Waiting { .. } | FromRoom::Knocks { .. } => false,
+            FromRoom::Knocks { knocks } => {
+                let has_new = knocks.iter().any(|k| !self.knocks.iter().any(|old| old.id == k.id));
+                self.knocks = knocks.clone();
+                if self.knocks.is_empty() {
+                    self.knock_nag_at = None;
+                    false
+                } else if has_new || self.knock_nag_at.is_none() {
+                    self.knock_nag_at = Some(Instant::now() + KNOCK_NAG_EVERY);
+                    true
+                } else {
+                    false
+                }
+            }
+            FromRoom::Waiting { .. } => false,
         }
     }
 
@@ -704,6 +743,16 @@ impl RoomUi {
                 self.input = Some(Input::Chat);
             }
             Hit::CancelReply => self.reply_to = None,
+            Hit::Admit(index, role) => {
+                if let Some(knock) = self.knocks.get(index).cloned() {
+                    does.push(UiDoes::Room(ToRoom::Admit { knock: knock.id, role }));
+                    self.knocks.remove(index);
+                    if self.knocks.is_empty() {
+                        self.knock_nag_at = None;
+                    }
+                    self.changed = true;
+                }
+            }
 
             Hit::NameInput => self.input = Some(Input::Name),
             Hit::NameJoin => does.extend(self.join()),
@@ -905,12 +954,14 @@ impl RoomUi {
         }
         let top = h - bar;
         if self.shown {
-            self.draw_peeks(canvas, &mut text, &p, (w, top));
+            let y = self.draw_knocks(canvas, &mut text, &p, (w, top));
+            self.draw_peeks(canvas, &mut text, &p, (w, y));
             self.draw_bar_back(canvas, Rect::new(0.0, top, w, bar));
             self.draw_strip(canvas, &mut text, &p, theme, room, (w, h), small);
             self.draw_chat(canvas, &mut text, &p, room, (w, h), small);
         } else {
-            self.draw_peeks(canvas, &mut text, &p, (w, h));
+            let y = self.draw_knocks(canvas, &mut text, &p, (w, h));
+            self.draw_peeks(canvas, &mut text, &p, (w, y));
         }
         // The handle at the bottom, over everything of the bar.
         let handle = Rect::new(w / 2.0 - 30.0 * s, h - 15.0 * s, 60.0 * s, 15.0 * s);
@@ -1866,6 +1917,76 @@ impl RoomUi {
         canvas.pop_clip();
     }
 
+    fn draw_knocks(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        text: &mut Text,
+        p: &Palette,
+        (w, bottom): (f32, f32),
+    ) -> f32 {
+        if self.knocks.is_empty() {
+            return bottom;
+        }
+        let s = self.scale;
+        let width = (320.0 * s).min(w - 20.0 * s);
+        let x = w - 10.0 * s - width;
+        let mut y = bottom - 10.0 * s;
+        let btn_h = 28.0 * s;
+        let gap = 6.0 * s;
+        let btn_w = (width - 24.0 * s - 2.0 * gap) / 3.0;
+        let height = 12.0 * s + 20.0 * s + 8.0 * s + btn_h + 12.0 * s;
+        for (i, knock) in self.knocks.clone().iter().enumerate().rev() {
+            let r = Rect::new(x, y - height, width, height);
+            crate::style::draw_surface(canvas, r, &self.theme, s, p.surface_alt, true);
+            let want = match knock.wants {
+                Role::Player => "wants to play",
+                _ => "wants to watch",
+            };
+            let title = format!("{} {want}", knock.name);
+            let fitted = text.fit(&title, 13.6 * s, self.face_b, width - 24.0 * s).into_owned();
+            text.draw(
+                canvas,
+                (r.x + 12.0 * s, r.y + 24.0 * s),
+                &fitted,
+                13.6 * s,
+                self.face_b,
+                p.accent_text,
+            );
+            let by = r.y + r.h - 12.0 * s - btn_h;
+            let choices = [
+                ("Play", Some(Role::Player), p.accent),
+                ("Watch", Some(Role::Viewer), p.surface),
+                ("Deny", None, p.danger),
+            ];
+            for (c, (label, role, fill)) in choices.into_iter().enumerate() {
+                let br = Rect::new(r.x + 12.0 * s + c as f32 * (btn_w + gap), by, btn_w, btn_h);
+                let hit = Hit::Admit(i, role);
+                let lit = self.pointer.is_some_and(|at| br.contains(at));
+                crate::style::draw_surface(
+                    canvas,
+                    br,
+                    &self.theme,
+                    s,
+                    if lit { fill.alpha(220) } else { fill },
+                    false,
+                );
+                let ink =
+                    if role == Some(Role::Viewer) { p.text } else { Rgba(255, 255, 255, 255) };
+                text.draw_centred(
+                    canvas,
+                    (br.x + br.w / 2.0, br.y + br.h / 2.0 + 4.5 * s),
+                    label,
+                    12.4 * s,
+                    self.face_b,
+                    ink,
+                );
+                self.hits.push((br, hit));
+            }
+            y -= height + 8.0 * s;
+        }
+        y + 10.0 * s
+    }
+
     fn draw_peeks(
         &mut self,
         canvas: &mut Canvas<'_>,
@@ -2425,6 +2546,49 @@ mod tests {
         drawn(&mut ui, &r);
         let watch = centre(&ui, Hit::InviteLink(false));
         assert_eq!(click(&mut ui, &r, watch), [UiDoes::Copy("W".into())]);
+    }
+
+    #[test]
+    fn knocks_show_approval_buttons_and_repeat_nag() {
+        let mut ui = RoomUi::new();
+        let r = room(1);
+        let knock =
+            Knock { id: "k1".into(), name: "Alex".into(), wants: Role::Player, since: 1000 };
+        assert!(ui.hear(&FromRoom::Knocks { knocks: vec![knock.clone()] }, 1));
+        assert!(
+            !ui.hear(&FromRoom::Knocks { knocks: vec![knock] }, 1),
+            "same knock does not re-ring"
+        );
+        assert!(ui.next().is_some());
+        assert!(!ui.take_nag(), "not due yet");
+        ui.knock_nag_at = Some(Instant::now() - Duration::from_secs(1));
+        assert!(ui.take_nag(), "repeat nag fires once elapsed");
+        assert!(!ui.take_nag(), "rescheduled after firing");
+
+        drawn(&mut ui, &r);
+        let play = centre(&ui, Hit::Admit(0, Some(Role::Player)));
+        let watch = centre(&ui, Hit::Admit(0, Some(Role::Viewer)));
+        let deny = centre(&ui, Hit::Admit(0, None));
+        assert!(watch.0 > play.0 && deny.0 > watch.0);
+
+        let does = click(&mut ui, &r, play);
+        assert_eq!(
+            does,
+            [UiDoes::Room(ToRoom::Admit { knock: "k1".into(), role: Some(Role::Player) })]
+        );
+        assert!(ui.knocks.is_empty());
+        assert!(ui.knock_nag_at.is_none());
+
+        // Also check Watch and Deny paths.
+        let k2 = Knock { id: "k2".into(), name: "Bo".into(), wants: Role::Viewer, since: 2000 };
+        assert!(ui.hear(&FromRoom::Knocks { knocks: vec![k2] }, 1));
+        drawn(&mut ui, &r);
+        let deny = centre(&ui, Hit::Admit(0, None));
+        assert_eq!(
+            click(&mut ui, &r, deny),
+            [UiDoes::Room(ToRoom::Admit { knock: "k2".into(), role: None })]
+        );
+        assert!(ui.knocks.is_empty());
     }
 
     #[test]

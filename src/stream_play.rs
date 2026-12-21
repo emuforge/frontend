@@ -300,8 +300,30 @@ pub fn join(
 ) -> Result<Prepared, String> {
     let invite = invite.map_or_else(String::new, |token| format!("&invite={token}"));
     let mut socket = socket(address, &format!("/api/rooms/{room}/ws?client=app{invite}"))?;
-    let welcome =
-        FromRoom::parse(&first_text(&mut socket)?).ok_or("the room did not let you in")?;
+    let mut waiting = false;
+    let deadline = Instant::now() + ANSWER;
+    let welcome = loop {
+        let text = match socket.read() {
+            Ok(Message::Text(text)) => text.as_str().to_owned(),
+            Ok(Message::Close(_)) => return Err("the server closed it".into()),
+            Ok(_) => continue,
+            Err(e) if timed_out(&e) => {
+                if !waiting && Instant::now() >= deadline {
+                    return Err("the server did not answer".into());
+                }
+                continue;
+            }
+            Err(e) => return Err(e.to_string()),
+        };
+        let msg = FromRoom::parse(&text).ok_or("the room did not let you in")?;
+        match msg {
+            FromRoom::Waiting { .. } => {
+                waiting = true;
+            }
+            FromRoom::Ended { reason } => return Err(reason),
+            other => break other,
+        }
+    };
     let FromRoom::Welcome { ticket, room: state, .. } = &welcome else {
         return Err("the room did not let you in".into());
     };
@@ -1125,6 +1147,9 @@ impl forge_app::shell::GameBar for NativeBar {
             if self.bar.hear(&said, you) {
                 self.playing.chime();
             }
+        }
+        if self.bar.take_nag() {
+            self.playing.chime();
         }
         self.count();
         std::mem::take(&mut self.stats_changed) | self.bar.changed()
