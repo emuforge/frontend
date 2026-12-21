@@ -1042,14 +1042,10 @@ impl RoomUi {
         let top = h - bar + pad;
         let host = room.hosting();
         let me = room.me().cloned();
-        let viewer = me.as_ref().is_some_and(|m| m.role == Role::Viewer);
-        let others: Vec<Member> = room
-            .state
-            .members
-            .iter()
-            .filter(|m| m.id != room.you && m.role != Role::Viewer)
-            .cloned()
-            .collect();
+        // Everyone has a tile: the people who play, then those who watch, whom the host can give
+        // a controller.
+        let mut others: Vec<Member> = room.state.members.iter().filter(|m| m.id != room.you).cloned().collect();
+        others.sort_by_key(|m| u8::from(m.role == Role::Viewer));
         let invites = room.links.is_some();
         // The strip's own width, then the chat's place at its right.
         let mut content = 0.0;
@@ -1062,7 +1058,7 @@ impl RoomUi {
         if host {
             add(tile_w);
         }
-        if !viewer {
+        if me.is_some() {
             add(tile_w);
         }
         for _ in &others {
@@ -1201,11 +1197,14 @@ impl RoomUi {
             canvas.circle((cx, cy), rad, p.accent_soft);
             canvas.ring((cx, cy), rad, 1.0 * s, p.accent_border);
             text.draw_centred(canvas, (cx, cy + rad * 0.3), &initial, rad * 0.8, ui.face_b, p.accent_text);
-            let label = if mine {
+            let mut label = if mine {
                 if member.role == Role::Host { "Host".to_owned() } else { "You".to_owned() }
             } else {
                 member.name.clone()
             };
+            if member.role == Role::Viewer {
+                label.push_str("  \u{b7}  watching");
+            }
             let name_bar = Rect::new(r.x, r.y + r.h - 24.0 * s, r.w, 24.0 * s);
             canvas.push_clip(r);
             ui.name_strip(canvas, name_bar);
@@ -1234,7 +1233,7 @@ impl RoomUi {
             }
         };
 
-        if let Some(me) = me.as_ref().filter(|_| !viewer) {
+        if let Some(me) = me.as_ref() {
             tile(self, canvas, text, me, true, x);
             x += tile_w + gap;
         }
