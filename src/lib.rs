@@ -68,6 +68,8 @@ pub mod settings;
 pub mod setup;
 pub mod setup_view;
 pub mod shells;
+#[cfg(not(target_family = "wasm"))]
+pub mod stream_play;
 pub mod style;
 pub mod theme;
 pub mod titles;

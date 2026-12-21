@@ -49,6 +49,8 @@ enum Done {
         /// What the player has to know of the saves.
         warning: Option<String>,
     },
+    /// A game opened on the server, to play from there.
+    Streaming(Box<Result<crate::stream_play::Prepared, String>>),
 }
 
 /// A game that is coming from the server.
@@ -276,6 +278,10 @@ impl Front {
                     }
                 }
                 Done::AllSaves(saves) => self.all_saves_came(saves),
+                Done::Streaming(opened) => match *opened {
+                    Ok(prepared) => self.play_stream(prepared),
+                    Err(e) => self.say_anywhere(format!("The game did not start on the server: {e}")),
+                },
                 Done::Got { game, here, files, saves, warning } => {
                     // The player chose another game while this one was coming.
                     if self.server.coming.as_ref().is_none_or(|coming| coming.path != game) {
@@ -310,6 +316,9 @@ impl Front {
         }
         if let Some(game) = self.home.wants_game.take() {
             self.get_game(game);
+        }
+        if let Some(ask) = self.home.wants_stream.take() {
+            self.open_stream(ask);
         }
         if let Some(game) = self.home.wants_download.take() {
             self.download_game(&game);
@@ -589,6 +598,7 @@ impl Front {
     pub(super) fn server_next(&self) -> Option<Instant> {
         // What a press asked for is looked at right after it.
         let asked = self.home.wants_game.is_some()
+            || self.home.wants_stream.is_some()
             || !self.home.save_asks.is_empty()
             || self.home.wants_download.is_some()
             || self.home.wants_cancel
@@ -704,6 +714,10 @@ impl Front {
         self.server_games = found.games;
         self.server_info = found.info;
         self.server_mode = true;
+        if let Some((streams, cores)) = found.streams {
+            self.home.server_streaming = streams;
+            self.home.server_stream_cores = cores.into_iter().collect();
+        }
         if let Some(setup) = &mut self.setup {
             setup.facts.server_mode = true;
             setup.facts.server_info = self.server_info.clone();
@@ -711,6 +725,52 @@ impl Front {
         }
         self.trigger_core_sync();
         self.changed = true;
+    }
+
+    /// Opens a game on the server, in a room that this device hosts, off the window's thread.
+    fn open_stream(&mut self, ask: crate::stream_play::Ask) {
+        let Some(server) = self.server() else {
+            self.say_anywhere("Pair with a server first");
+            return;
+        };
+        let waker = self.waker.clone();
+        self.in_background(move || {
+            let client = ServerClient::new(&server.url, &server.key);
+            let opened = crate::stream_play::open(&client, &ask, waker);
+            if let Err(e) = &opened {
+                log::warn!(target: "server", "{}: did not open on the server: {e}", ask.title);
+            }
+            Done::Streaming(Box::new(opened))
+        });
+    }
+
+    /// A game that was opened on the server plays, with its room in the menu.
+    fn play_stream(&mut self, prepared: crate::stream_play::Prepared) {
+        log::info!(target: "server", "{}: plays from the server, room {}", prepared.title, prepared.link.id);
+        let Some(server) = self.server() else { return };
+        let hosting = crate::stream_play::hosting(&prepared.welcome);
+        let hello = prepared.opened.hello.clone();
+        let base = crate::server_tls::split(&server.url).0.trim_end_matches('/').to_owned();
+        let room = prepared.link.id.clone();
+        let address = |token: &str| format!("{base}/#room={room}&invite={token}");
+        let view = crate::room_menu::RoomView::welcome(prepared.welcome, address).map(|(mut view, _)| {
+            let name = |file: &str| file.rsplit_once('.').map_or(file, |(name, _)| name).to_owned();
+            view.games = self.server_games.iter().map(|g| (g.id.clone(), name(&g.file))).collect();
+            view
+        });
+        let title = prepared.title.clone();
+        let file = prepared.file.clone();
+        let playing = crate::stream_play::Playing::new(
+            prepared.opened,
+            prepared.link,
+            prepared.title,
+            room.clone(),
+            hosting,
+        );
+        match playing.core(&hello) {
+            Ok(core) => self.home.play_stream(title, file, core, view, playing),
+            Err(e) => self.say_anywhere(format!("The game on the server cannot be played here: {e}")),
+        }
     }
 
     fn cancel_coming(&mut self) {

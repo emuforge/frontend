@@ -150,6 +150,8 @@ const MOST_SAVED: u64 = 64 << 20;
 pub struct ServerClient {
     base_url: String,
     bearer: String,
+    /// The certificate that the player accepted for it, if any.
+    accepted: Option<String>,
     agent: ureq::Agent,
     unknown: crate::server_tls::Unknown,
 }
@@ -172,7 +174,8 @@ impl ServerClient {
                 log::error!(target: "server", "{e}");
                 (config.into(), Default::default())
             });
-        Self { base_url: clean_url, bearer: clean_key, agent, unknown }
+        let accepted = accepted.map(str::to_owned);
+        Self { base_url: clean_url, bearer: clean_key, accepted, agent, unknown }
     }
 
     /// The certificate that the server showed and that nobody vouches for: the player is asked.
@@ -196,7 +199,42 @@ impl ServerClient {
         format!("{}{path}", self.base_url)
     }
 
-    fn auth_header(&self) -> String {
+    /// Starts a game on the server in a room that this device hosts: `{"room": id, "stream": ...}`.
+    ///
+    /// # Errors
+    /// The server refused, or could not start it.
+    pub fn open_room(
+        &self,
+        game_id: &str,
+        listed: bool,
+        stream_settings: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<serde_json::Value, String> {
+        let body = serde_json::json!({
+            "game_id": game_id,
+            "listed": listed,
+            "stream_settings": stream_settings,
+        });
+        self.post_json("/api/rooms", &body)
+    }
+
+    /// Whether the server streams games, and the emulators that it streams.
+    ///
+    /// # Errors
+    /// The server did not say.
+    pub fn stream_capabilities(&self) -> Result<(bool, Vec<String>), String> {
+        let caps: serde_json::Value = self.get_json("/api/streams/capabilities")?;
+        let cores = caps["native_cores"].as_array().into_iter().flatten();
+        let cores = cores.filter_map(serde_json::Value::as_str).map(str::to_owned).collect();
+        Ok((caps["streaming_available"].as_bool().unwrap_or(false), cores))
+    }
+
+    /// The certificate that the player accepted for the server, if any.
+    pub fn accepted(&self) -> Option<&str> {
+        self.accepted.as_deref()
+    }
+
+    /// The `Authorization` header that the server knows this device by.
+    pub fn auth_header(&self) -> String {
         format!("Bearer {}", self.bearer)
     }
 

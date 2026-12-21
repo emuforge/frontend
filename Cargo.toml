@@ -53,6 +53,8 @@ rusqlite = { version = "0.37", features = ["bundled"] }
 ureq = { version = "3.1", default-features = false, features = ["rustls", "gzip"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 webpki-roots = "1"
+# MIT OR Apache-2.0: the sockets of a game that plays from the server.
+tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
 forge-c = { git = "https://github.com/emuforge/forge", rev = "c497c2772d0b7a790c8fd58c9fef7521ab16284d" }
 forge-stream = { git = "https://github.com/emuforge/forge", rev = "c497c2772d0b7a790c8fd58c9fef7521ab16284d", features = ["native"] }
 

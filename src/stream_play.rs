@@ -1,0 +1,595 @@
+//! **A game that runs on the server, played in the app**: Stream and Co-op on a paired server, in
+//! the app's own window, with its own menu, as a game of its own library is played.
+//!
+//! The work that needs the network is done before the game starts, off the window's thread
+//! ([`open`]): the room is opened on the server, its socket gives this device its ticket, and with it
+//! the game's socket says what the core is (its `hello`) and the stream's socket opens. The game is
+//! then a core like the others ([`Playing::core`]): its emulator is made from the `hello`
+//! (`forge_app::mirror::emulator`), and its console ([`StreamConsole`]) runs by itself, as a core
+//! on its own threads does: forge-stream's threads decode the stream, and the console hands each
+//! picture to the window and each controller to the game. The room stays open beside it
+//! ([`RoomLink`]): the menu's Room pages are fed what it says, and what is chosen there goes back.
+//! When the host changes the game, the room's next game is opened on the same sockets' addresses
+//! and the console plays it ([`Playing::swap`]).
+
+use std::io::ErrorKind;
+use std::net::{TcpStream, ToSocketAddrs};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use forge_app::standalone::{
+    Console, Core, Input, LoadPaths, Opens, PLAYERS, Pace, SoundFeed, Start, Waker,
+};
+use forge_app::screen::Screen;
+use forge_stream::game::{FromGame, ToGame};
+use forge_stream::native::{Hooks, OpenH264, READ_TIMEOUT, Socket, Stream};
+use forge_stream::room::{FromRoom, Role, ToRoom};
+use serde_json::Value;
+use tungstenite::Message;
+use tungstenite::client::IntoClientRequest;
+
+use crate::server_client::ServerClient;
+
+/// How long the server has to answer while a game is opened.
+const ANSWER: Duration = Duration::from_secs(20);
+
+/// Where the server is, and how this device is known to it.
+#[derive(Clone, Debug)]
+pub struct Address {
+    base: String,
+    accepted: Option<String>,
+    auth: String,
+}
+
+impl Address {
+    /// The server of a client.
+    #[must_use]
+    pub fn of(client: &ServerClient) -> Self {
+        Self {
+            base: client.base_url().to_owned(),
+            accepted: client.accepted().map(str::to_owned),
+            auth: client.auth_header(),
+        }
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A WebSocket of the server at `path`, over TLS where the server is `https`, with the same trust
+/// as the rest of the app (`server_tls`). Its reads time out ([`READ_TIMEOUT`]), as forge-stream's
+/// threads need.
+///
+/// # Errors
+/// It could not connect, or the server refused.
+pub fn socket(address: &Address, path: &str) -> Result<Socket, String> {
+    let url = format!("{}{path}", address.base);
+    let secure = url.starts_with("https://");
+    let ws_url = url.replacen("https://", "wss://", 1).replacen("http://", "ws://", 1);
+    let mut request = ws_url.as_str().into_client_request().map_err(|e| e.to_string())?;
+    let host = request.uri().host().unwrap_or_default().trim_matches(['[', ']']).to_owned();
+    let port = request.uri().port_u16().unwrap_or(if secure { 443 } else { 80 });
+    let at = (host.as_str(), port)
+        .to_socket_addrs()
+        .map_err(|e| format!("{host}: {e}"))?
+        .next()
+        .ok_or_else(|| format!("{host} has no address"))?;
+    let tcp = TcpStream::connect_timeout(&at, Duration::from_secs(8)).map_err(|e| e.to_string())?;
+    let _ = tcp.set_nodelay(true);
+    let handle = tcp.try_clone().map_err(|e| e.to_string())?;
+    let _ = handle.set_read_timeout(Some(ANSWER));
+    let stream: Box<dyn forge_stream::native::Duplex> = if secure {
+        let (config, _) = crate::server_tls::client_config(address.accepted.as_deref())?;
+        let name = rustls::pki_types::ServerName::try_from(host).map_err(|e| e.to_string())?;
+        let conn = rustls::ClientConnection::new(config, name).map_err(|e| e.to_string())?;
+        Box::new(rustls::StreamOwned::new(conn, tcp))
+    } else {
+        Box::new(tcp)
+    };
+    if let Ok(value) = address.auth.parse() {
+        request.headers_mut().insert("Authorization", value);
+    }
+    let (socket, _) = tungstenite::client(request, stream).map_err(|e| format!("{path}: {e}"))?;
+    let _ = handle.set_read_timeout(Some(READ_TIMEOUT));
+    Ok(socket)
+}
+
+fn timed_out(error: &tungstenite::Error) -> bool {
+    matches!(error, tungstenite::Error::Io(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut))
+}
+
+/// The first text that a socket says, within [`ANSWER`].
+fn first_text(socket: &mut Socket) -> Result<String, String> {
+    let until = Instant::now() + ANSWER;
+    while Instant::now() < until {
+        match socket.read() {
+            Ok(Message::Text(text)) => return Ok(text.as_str().to_owned()),
+            Ok(Message::Close(_)) => return Err("the server closed it".into()),
+            Ok(_) => {}
+            Err(e) if timed_out(&e) => {}
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    Err("the server did not answer".into())
+}
+
+/// **A room as the app has it**: its socket on a thread of its own.
+pub struct RoomLink {
+    /// The room's id.
+    pub id: String,
+    ticket: String,
+    address: Address,
+    asks: Sender<ToRoom>,
+    heard: Receiver<FromRoom>,
+    open: Arc<AtomicBool>,
+}
+
+/// What opens a room's game again, on another thread.
+#[derive(Clone)]
+struct Opener {
+    id: String,
+    ticket: String,
+    address: Address,
+}
+
+impl RoomLink {
+    fn opener(&self) -> Opener {
+        Opener { id: self.id.clone(), ticket: self.ticket.clone(), address: self.address.clone() }
+    }
+
+    fn start(id: String, ticket: String, address: Address, mut socket: Socket, wake: Waker) -> Self {
+        let (asks, to_send) = channel::<ToRoom>();
+        let (tell, heard) = channel();
+        let open = Arc::new(AtomicBool::new(true));
+        let still = Arc::clone(&open);
+        let _ = std::thread::Builder::new().name("room".into()).spawn(move || {
+            while still.load(Ordering::Acquire) {
+                for ask in to_send.try_iter() {
+                    let _ = socket.send(Message::text(ask.to_text()));
+                }
+                match socket.read() {
+                    Ok(Message::Text(text)) => {
+                        if let Some(said) = FromRoom::parse(text.as_str()) {
+                            let _ = tell.send(said);
+                            wake.wake();
+                        }
+                    }
+                    Ok(Message::Close(_)) => break,
+                    Ok(_) => {}
+                    Err(e) if timed_out(&e) => {}
+                    Err(_) => break,
+                }
+            }
+            still.store(false, Ordering::Release);
+            let _ = tell.send(FromRoom::Ended { reason: "The room's connection closed".into() });
+            wake.wake();
+            let _ = socket.close(None);
+        });
+        Self { id, ticket, address, asks, heard, open }
+    }
+
+    /// What the room said since the last call.
+    #[must_use]
+    pub fn heard(&self) -> Vec<FromRoom> {
+        self.heard.try_iter().collect()
+    }
+
+    /// Asks something of the room.
+    pub fn ask(&self, ask: ToRoom) {
+        let _ = self.asks.send(ask);
+    }
+
+    /// Opens the room's game as it is now: the game's socket, what it said first, and the stream's.
+    ///
+    /// # Errors
+    /// A socket could not be opened, or the game said nothing.
+    pub fn open_game(&self) -> Result<Opened, String> {
+        self.opener().open_game()
+    }
+}
+
+impl Opener {
+    fn open_game(&self) -> Result<Opened, String> {
+        let (room, ticket) = (&self.id, &self.ticket);
+        let mut game = socket(&self.address, &format!("/api/rooms/{room}/game?ticket={ticket}"))?;
+        let hello = first_text(&mut game)?;
+        let Some(FromGame::Hello { hello, info, shape, .. }) = FromGame::parse(&hello) else {
+            return Err("the game did not say what it is".into());
+        };
+        let media = socket(&self.address, &format!("/api/rooms/{room}/media?ticket={ticket}"))?;
+        Ok(Opened { media, game, hello, info, shape: shape.shape })
+    }
+}
+
+impl Drop for RoomLink {
+    fn drop(&mut self) {
+        self.open.store(false, Ordering::Release);
+    }
+}
+
+/// A room's game, opened.
+pub struct Opened {
+    media: Socket,
+    game: Socket,
+    /// The core's `hello`.
+    pub hello: Value,
+    /// The game's `info`.
+    pub info: Value,
+    /// The picture's width for its height.
+    pub shape: f64,
+}
+
+/// What [`open`] made ready, for the window's thread.
+pub struct Prepared {
+    /// The room.
+    pub link: RoomLink,
+    /// What the room said first.
+    pub welcome: FromRoom,
+    /// The game.
+    pub opened: Opened,
+    /// The game's name.
+    pub title: String,
+    /// Its file's name on the server, which says what kind of game it is.
+    pub file: String,
+}
+
+/// What a player chose to play on the server.
+#[derive(Clone, Debug)]
+pub struct Ask {
+    /// The game's id on the server.
+    pub game_id: String,
+    /// Its name.
+    pub title: String,
+    /// Its file's name on the server.
+    pub file: String,
+    /// Whether every profile of the server sees the room (Co-op).
+    pub listed: bool,
+    /// The stream's settings, by their ids.
+    pub stream_settings: serde_json::Map<String, Value>,
+}
+
+/// **Opens a game on the server**, in a room that this device hosts: the room, its socket, and the
+/// game's sockets. It is run off the window's thread; `wake` wakes the window when the room says
+/// something later.
+///
+/// # Errors
+/// What went wrong, in words for the player.
+pub fn open(client: &ServerClient, ask: &Ask, wake: Waker) -> Result<Prepared, String> {
+    let opened = client.open_room(&ask.game_id, ask.listed, &ask.stream_settings)?;
+    let room = opened["room"].as_str().ok_or("the server opened no room")?.to_owned();
+    let mut prepared = join(&Address::of(client), &room, None, &ask.title, wake)?;
+    prepared.file.clone_from(&ask.file);
+    Ok(prepared)
+}
+
+/// **Comes into a room**: by a link's invitation, or as its host or a profile of the server.
+///
+/// # Errors
+/// What went wrong, in words for the player.
+pub fn join(
+    address: &Address,
+    room: &str,
+    invite: Option<&str>,
+    title: &str,
+    wake: Waker,
+) -> Result<Prepared, String> {
+    let invite = invite.map_or_else(String::new, |token| format!("&invite={token}"));
+    let mut socket = socket(address, &format!("/api/rooms/{room}/ws?client=app{invite}"))?;
+    let welcome = FromRoom::parse(&first_text(&mut socket)?).ok_or("the room did not let you in")?;
+    let FromRoom::Welcome { ticket, room: state, .. } = &welcome else {
+        return Err("the room did not let you in".into());
+    };
+    let title = if state.game.title.is_empty() { title.to_owned() } else { state.game.title.clone() };
+    let link = RoomLink::start(room.to_owned(), ticket.clone(), address.clone(), socket, wake);
+    let opened = link.open_game()?;
+    let file = title.clone();
+    Ok(Prepared { link, welcome, opened, title, file })
+}
+
+/// **The game that plays from the server**, as both the app's library and its console have it.
+pub struct Playing {
+    stream: Mutex<Option<Stream>>,
+    sound: Arc<Mutex<Option<SoundFeed>>>,
+    waker: Arc<Mutex<Option<Waker>>>,
+    /// Whether this device hosts the room.
+    pub hosting: bool,
+    /// How many people are in the room, for whether the menu holds the game.
+    pub people: AtomicUsize,
+    /// Why it cannot go on, once that is so.
+    ended: Mutex<Option<String>>,
+    shape: Mutex<f64>,
+    title: String,
+    id: String,
+    /// The room, which the console watches as it runs.
+    link: Mutex<Option<RoomLink>>,
+    /// What the room said, for the menu.
+    told: Mutex<Vec<FromRoom>>,
+    /// The room's game that plays now.
+    generation: std::sync::atomic::AtomicU32,
+    /// Itself, for the threads that open the room's next game.
+    me: std::sync::Weak<Playing>,
+}
+
+impl Playing {
+    /// A game that a room plays, ready to start.
+    #[must_use]
+    pub fn new(prepared: Opened, link: RoomLink, title: String, id: String, hosting: bool) -> Arc<Self> {
+        let playing = Arc::new_cyclic(|me| Self {
+            stream: Mutex::new(None),
+            sound: Arc::default(),
+            waker: Arc::default(),
+            hosting,
+            people: AtomicUsize::new(1),
+            ended: Mutex::new(None),
+            shape: Mutex::new(prepared.shape),
+            title,
+            id,
+            link: Mutex::new(Some(link)),
+            told: Mutex::new(Vec::new()),
+            generation: std::sync::atomic::AtomicU32::new(1),
+            me: me.clone(),
+        });
+        playing.swap(prepared);
+        playing
+    }
+
+    /// Plays the room's next game on the same window, in place of the last.
+    pub fn swap(&self, opened: Opened) {
+        let sound = Arc::clone(&self.sound);
+        let waker = Arc::clone(&self.waker);
+        let decoder = match OpenH264::new() {
+            Ok(decoder) => decoder,
+            Err(e) => return self.end(format!("No video decoder: {e}")),
+        };
+        let hooks = Hooks {
+            picture: Box::new(move || {
+                if let Some(waker) = lock(&waker).as_ref() {
+                    waker.wake();
+                }
+            }),
+            sound: Box::new(move |pcm| {
+                if let Some(feed) = lock(&sound).as_ref() {
+                    feed.push(pcm);
+                }
+            }),
+            decoder: Box::new(decoder),
+        };
+        if opened.shape > 0.0 {
+            *lock(&self.shape) = opened.shape;
+        }
+        let stream = Stream::start(opened.media, opened.game, hooks);
+        *lock(&self.stream) = Some(stream);
+    }
+
+    /// What the room said since the last look: the people, a new game to open in place of this one,
+    /// or its end. All of it goes on to the menu ([`crate::room_menu::RoomPort`]).
+    fn watch_room(&self) {
+        let heard = match lock(&self.link).as_ref() {
+            Some(link) => link.heard(),
+            None => return,
+        };
+        for message in heard {
+            match &message {
+                FromRoom::State { room } => {
+                    self.people.store(room.members.len(), Ordering::Relaxed);
+                    let now = room.game.generation;
+                    if self.generation.swap(now, Ordering::AcqRel) != now
+                        && let Some(opener) = lock(&self.link).as_ref().map(RoomLink::opener)
+                    {
+                        let Some(playing) = self.me.upgrade() else { continue };
+                        let title = room.game.title.clone();
+                        let _ = std::thread::Builder::new().name("room-game".into()).spawn(move || {
+                            match opener.open_game() {
+                                Ok(opened) => {
+                                    log::info!(target: "server", "the room plays {title} (game {now})");
+                                    playing.swap(opened);
+                                }
+                                Err(e) => playing.end(format!("The next game did not open: {e}")),
+                            }
+                        });
+                    }
+                }
+                FromRoom::Welcome { room, .. } => {
+                    self.people.store(room.members.len(), Ordering::Relaxed);
+                }
+                FromRoom::Ended { reason } => self.end(reason.clone()),
+                FromRoom::Chat(_) | FromRoom::Notice { .. } => {}
+            }
+            lock(&self.told).push(message);
+        }
+    }
+
+    /// The game cannot go on, and why: the menu says so.
+    pub fn end(&self, why: impl Into<String>) {
+        lock(&self.ended).get_or_insert_with(|| why.into());
+    }
+
+    fn send(&self, message: &ToGame) {
+        if let Some(stream) = lock(&self.stream).as_ref() {
+            stream.send(message);
+        }
+    }
+
+    /// The core that plays it, from the `hello` of its game.
+    ///
+    /// # Errors
+    /// The `hello` is not a core's.
+    pub fn core(self: &Arc<Self>, hello: &Value) -> Result<Core, String> {
+        let emulator = forge_app::mirror::emulator(hello)?;
+        // A core is kept for as long as the program runs; its game is not.
+        let loader: &'static Loader = Box::leak(Box::new(Loader(Arc::downgrade(self))));
+        Ok(Core { emulator, opens: Opens::Loaded(loader) })
+    }
+}
+
+impl crate::room_menu::RoomPort for Playing {
+    fn heard(&self) -> Vec<FromRoom> {
+        // The game is held while the menu is open, and its console does not look then.
+        self.watch_room();
+        std::mem::take(&mut *lock(&self.told))
+    }
+
+    fn ask(&self, ask: ToRoom) {
+        if let Some(link) = lock(&self.link).as_ref() {
+            link.ask(ask);
+        }
+    }
+}
+
+impl Drop for Playing {
+    fn drop(&mut self) {
+        if self.hosting {
+            self.send(&ToGame::Quit);
+        }
+    }
+}
+
+struct Loader(std::sync::Weak<Playing>);
+
+impl LoadPaths for Loader {
+    fn elsewhere(&self) -> bool {
+        true
+    }
+
+    fn load(&self, _path: &Path, start: &Start) -> Result<Box<dyn Console>, String> {
+        let playing = self.0.upgrade().ok_or("the game on the server ended")?;
+        *lock(&playing.waker) = Some(start.waker());
+        Ok(Box::new(StreamConsole {
+            playing,
+            held: [None; PLAYERS],
+            view: None,
+            held_game: false,
+        }))
+    }
+}
+
+/// **The console of a game that plays from the server.** It runs by itself: its pictures come
+/// from the stream, and what each player holds goes to the game.
+struct StreamConsole {
+    playing: Arc<Playing>,
+    held: [Option<Input>; PLAYERS],
+    view: Option<(u32, u32)>,
+    held_game: bool,
+}
+
+impl Console for StreamConsole {
+    fn data(&self) -> Vec<u8> {
+        Vec::new()
+    }
+
+    fn game_id(&self) -> Option<String> {
+        Some(self.playing.id.clone())
+    }
+
+    fn about(&self) -> (&'static str, String) {
+        ("STREAM", format!("{}, from the server", self.playing.title))
+    }
+
+    fn title(&self) -> Option<String> {
+        Some(self.playing.title.clone())
+    }
+
+    fn pace(&self) -> Pace {
+        Pace::Own
+    }
+
+    fn step(&mut self, input: &[Input; PLAYERS]) -> Result<(), String> {
+        self.playing.watch_room();
+        if let Some(why) = lock(&self.playing.ended).clone() {
+            return Err(why);
+        }
+        if let Some(stream) = lock(&self.playing.stream).as_ref() {
+            for event in stream.events() {
+                if let FromGame::Shape(shape) = event
+                    && shape.shape > 0.0
+                {
+                    *lock(&self.playing.shape) = shape.shape;
+                }
+            }
+            for (player, now) in input.iter().enumerate() {
+                if self.held[player].is_some_and(|before| before == *now) {
+                    continue;
+                }
+                self.held[player] = Some(*now);
+                stream.send(&ToGame::Input {
+                    player,
+                    buttons: now.buttons,
+                    axes: now.axes,
+                    pressure: now.pressure.to_vec(),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn run(&mut self, running: bool) {
+        let alone = self.playing.people.load(Ordering::Relaxed) <= 1;
+        if !self.playing.hosting || (!running && !alone) || (running && !self.held_game) {
+            return;
+        }
+        self.held_game = !running;
+        let call = serde_json::json!({ "call": if running { "resume" } else { "pause" } });
+        self.playing.send(&ToGame::Control { id: Value::from(0), call });
+    }
+
+    fn sound_feed(&mut self, feed: SoundFeed) {
+        *lock(&self.playing.sound) = Some(feed);
+    }
+
+    fn present(&mut self, screen: &mut Screen<'_>) -> Result<(), String> {
+        if let Some(view) = screen.viewport()
+            && self.view != Some(view)
+            && self.playing.hosting
+        {
+            self.view = Some(view);
+            self.playing.send(&ToGame::View { width: view.0, height: view.1, pixel_ratio: 1.0 });
+        }
+        let picture = lock(&self.playing.stream).as_ref().and_then(Stream::picture);
+        if let Some(picture) = picture {
+            let into = screen.pixels(picture.width, picture.height);
+            picture.to_rgba(into);
+        }
+        Ok(())
+    }
+
+    fn square(&self) -> f64 {
+        *lock(&self.playing.shape)
+    }
+
+    fn sound(&self) -> &[i16] {
+        &[]
+    }
+
+    fn sound_rate(&self) -> f64 {
+        f64::from(forge_stream::native::SOUND_RATE)
+    }
+
+    fn frame_rate(&self) -> f64 {
+        60.0
+    }
+
+    fn set(&mut self, _setting: usize, _value: i32) {}
+
+    fn save(&mut self) -> Result<Vec<u8>, String> {
+        Err("A streamed game's states are kept on the server".into())
+    }
+
+    fn load_state(&mut self, _state: &[u8]) -> Result<(), String> {
+        Err("A streamed game's states are kept on the server".into())
+    }
+
+    fn battery(&self) -> Option<&[u8]> {
+        None
+    }
+}
+
+/// Whether someone is the host in a room's welcome.
+#[must_use]
+pub fn hosting(welcome: &FromRoom) -> bool {
+    matches!(welcome, FromRoom::Welcome { links: Some(_), .. })
+        || matches!(welcome, FromRoom::Welcome { you, room, .. } if room.member(*you).is_some_and(|m| m.role == Role::Host))
+}

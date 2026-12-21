@@ -542,6 +542,8 @@ pub struct InGame {
     room_asks: Vec<ToRoom>,
     /// Text to put on the clipboard, which the app or the page does.
     copy: Option<String>,
+    /// Where the room is reached, in an app whose menu talks to it itself.
+    room_port: Option<Arc<dyn crate::room_menu::RoomPort>>,
 }
 
 impl Default for InGame {
@@ -652,6 +654,7 @@ impl InGame {
             room: None,
             room_asks: Vec::new(),
             copy: None,
+            room_port: None,
         }
     }
 
@@ -663,6 +666,30 @@ impl InGame {
     /// The room of the game, when several play it, or none.
     pub fn set_room(&mut self, room: Option<RoomView>) {
         self.room = room;
+        self.changed = true;
+    }
+
+    /// The room and where it is reached, for an app whose menu talks to the room itself.
+    pub fn set_room_port(&mut self, room: Option<RoomView>, port: Option<Arc<dyn crate::room_menu::RoomPort>>) {
+        self.room_port = port;
+        self.set_room(room);
+    }
+
+    /// What the room asked and said, through the port, while the menu is open.
+    fn pump_room(&mut self) {
+        let Some(port) = self.room_port.clone() else { return };
+        for ask in self.take_room_asks() {
+            port.ask(ask);
+        }
+        let heard = port.heard();
+        if heard.is_empty() {
+            return;
+        }
+        for message in heard {
+            if let Some(said) = self.room.as_mut().and_then(|room| room.hear(message)) {
+                self.said = said;
+            }
+        }
         self.changed = true;
     }
 
@@ -2199,6 +2226,7 @@ impl InGame {
                 {
                     self.said = said;
                 }
+                self.pump_room();
                 if matches!(does, RoomDoes::Change(_)) {
                     return MenuFlow::Resume;
                 }
@@ -6203,6 +6231,7 @@ impl GameMenu for InGame {
     }
 
     fn turn(&mut self, game: &mut dyn Control) -> MenuFlow {
+        self.pump_room();
         self.disc_came(game)
     }
 

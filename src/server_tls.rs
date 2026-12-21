@@ -146,10 +146,8 @@ fn public_key(certificate: &[u8]) -> Option<(&[u8], &[u8])> {
 }
 
 /// An agent that trusts those certificates, and says which other one it was shown.
-pub fn agent(
-    config: ureq::config::Config,
-    accepted: Option<&str>,
-) -> Result<(ureq::Agent, Unknown), String> {
+/// The TLS of a connection that trusts those certificates, and says which other one it was shown.
+pub fn client_config(accepted: Option<&str>) -> Result<(Arc<ClientConfig>, Unknown), String> {
     // The one that the HTTP library has.
     #[expect(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
@@ -170,10 +168,19 @@ pub fn agent(
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(verifier))
         .with_no_client_auth();
+    Ok((Arc::new(tls), unknown))
+}
+
+/// An agent that trusts those certificates, and says which other one it was shown.
+pub fn agent(
+    config: ureq::config::Config,
+    accepted: Option<&str>,
+) -> Result<(ureq::Agent, Unknown), String> {
+    let (tls, unknown) = client_config(accepted)?;
     let connector =
         ().chain(ConnectProxyConnector::default())
             .chain(TcpConnector::default())
-            .chain(Tls(Arc::new(tls)));
+            .chain(Tls(tls));
     Ok((ureq::Agent::with_parts(config, connector, DefaultResolver::default()), unknown))
 }
 

@@ -588,6 +588,12 @@ pub struct Home {
     pub(crate) save_asks: Vec<SaveAsk>,
     /// A server's game that was started and is not on this computer, for the host to get.
     pub(crate) wants_game: Option<PathBuf>,
+    /// A game that the player chose to play on the server, for the app to open there.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) wants_stream: Option<crate::stream_play::Ask>,
+    /// The game that plays from the server now.
+    #[cfg(not(target_family = "wasm"))]
+    streaming: Option<std::sync::Arc<crate::stream_play::Playing>>,
     /// The file here of the server's game that is started now.
     #[cfg(not(target_family = "wasm"))]
     game_here: Option<PathBuf>,
@@ -837,6 +843,10 @@ impl Home {
             save_picker: None,
             save_asks: Vec::new(),
             wants_game: None,
+            #[cfg(not(target_family = "wasm"))]
+            wants_stream: None,
+            #[cfg(not(target_family = "wasm"))]
+            streaming: None,
             #[cfg(not(target_family = "wasm"))]
             game_here: None,
             waker: Waker::none(),
@@ -3442,7 +3452,45 @@ impl Home {
         self.changed = true;
     }
 
+    /// **Plays a game from the server**, in the window, with the room that it is in.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn play_stream(
+        &mut self,
+        title: String,
+        file: String,
+        core: forge_app::standalone::Core,
+        room: Option<crate::room_menu::RoomView>,
+        playing: std::sync::Arc<crate::stream_play::Playing>,
+    ) {
+        self.in_game.set_context(crate::game_menu::MenuContext {
+            frontend_data: self.frontend_data.clone(),
+            android: self.data.is_some(),
+            mobile_mode: self.mobile_mode,
+            game_name: Some(title.clone()),
+            started_at: Some(Instant::now()),
+            streamed: true,
+            ..Default::default()
+        });
+        let port: std::sync::Arc<dyn crate::room_menu::RoomPort> = playing.clone();
+        self.in_game.set_room_port(room, Some(port));
+        self.library.pause(true);
+        if let Some(meta) = &self.meta {
+            meta.pause(true);
+        }
+        self.playing = Some(title.clone());
+        self.streaming = Some(playing);
+        self.game = Some(
+            Game::new(core, vec![OsString::from(format!("server/{file}"))])
+                .with_ports(self.ports.clone()),
+        );
+        self.changed = true;
+    }
+
     fn back_from(&mut self, failed: Option<String>) {
+        #[cfg(not(target_family = "wasm"))]
+        if self.streaming.take().is_some() {
+            self.in_game.set_room_port(None, None);
+        }
         let playing = self.playing.take();
         // The game goes on with the disc that was in the drive, where its states are.
         #[cfg(not(target_family = "wasm"))]
@@ -3674,6 +3722,23 @@ impl Home {
         }
         #[cfg(not(target_family = "wasm"))]
         {
+            if matches!(mode, LaunchMode::Stream | LaunchMode::MultiStream) {
+                self.versions = None;
+                let Some(id) = crate::remote::id_of(&play.path).map(str::to_owned) else {
+                    self.say("Only a server's games play from the server");
+                    return Flow::Stay;
+                };
+                self.context = None;
+                self.say(format!("Starting {} on the server...", play.name));
+                self.wants_stream = Some(crate::stream_play::Ask {
+                    game_id: id,
+                    file: play.path.file_name().map_or_else(String::new, |f| f.to_string_lossy().into_owned()),
+                    title: play.name,
+                    listed: mode == LaunchMode::MultiStream,
+                    stream_settings: serde_json::Map::new(),
+                });
+                return Flow::Stay;
+            }
             let core = match player.core() {
                 Ok(core) => core,
                 Err(why) => {

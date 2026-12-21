@@ -17,6 +17,16 @@ pub const PHRASES: [&str; 6] =
 /// How many lines of chat the menu keeps.
 const KEPT: usize = 100;
 
+/// **Where the menu reaches its room**, in an app whose menu sends and hears on its own: what is
+/// chosen goes there, and what the room said comes from there, each time the menu turns. A page
+/// that has the room's socket itself has none, and takes the asks out ([`crate::game_menu::InGame::take_room_asks`]).
+pub trait RoomPort: Send + Sync {
+    /// What the room said since the last call.
+    fn heard(&self) -> Vec<FromRoom>;
+    /// Asks something of the room.
+    fn ask(&self, ask: ToRoom);
+}
+
 /// A page of the room.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RoomPage {

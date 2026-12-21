@@ -30,6 +30,8 @@ pub struct ServerSyncSnapshot {
     pub info: ServerInfo,
     /// Its games.
     pub games: Vec<RemoteGame>,
+    /// Whether it streams games, and for which emulators (empty: every one it has).
+    pub streams: Option<(bool, Vec<String>)>,
 }
 
 /// Returns `<data_dir>/server_cache/<server_id>` (creating nothing on read).
@@ -287,7 +289,8 @@ pub fn sync(data_dir: &Path, server: &ServerProfile) -> Result<ServerSyncSnapsho
         (client.server_info()).map_err(|e| Failed::of(&client, &server.url, &server.key, e))?;
     let games = client.list_games()?;
     apply_cache_stats(&mut info, disk_cache_stats(data_dir, Some(&server.id)));
-    Ok(ServerSyncSnapshot { server_id: server.id.clone(), info, games })
+    let streams = client.stream_capabilities().ok();
+    Ok(ServerSyncSnapshot { server_id: server.id.clone(), info, games, streams })
 }
 
 /// The server that a pairing text is for, once it took the key. Its id is still to be given.
