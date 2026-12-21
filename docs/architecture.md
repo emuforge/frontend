@@ -20,6 +20,10 @@ games), and near-zero idle CPU in both GPU-accelerated and pure-software renderi
   background ROM hashing, region/version grouping, and rate-limited metadata/artwork workers.
 - **`src/game_menu.rs` and `src/controllers*.rs`:** theme-matched in-game pause overlays, savestate
   grid, live core settings, visual SVG controller remapping, and mobile touch layout editor.
+- **`src/stream_play.rs` and `src/room_menu.rs`:** a game that plays from a paired server, in the app's own window:
+  its room and sockets are opened off the window's thread, and it is a core like the others (`Opens::Loaded`) whose
+  console runs by itself on `forge-stream`'s threads and decoder. `room_menu` is the menu's Room page (seats in the
+  theme's player colours, the links to play and to watch, chat, the next game), the same in the app and the page.
 - **`src/inspect.rs`:** zero-rasterization semantic UI inspector powering `emuforge --agent`.
 
 ## Permanent performance invariants
