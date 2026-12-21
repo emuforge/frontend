@@ -1,0 +1,18 @@
+//! The C++ runtime of openh264 (the streamed picture's decoder) where the system may not have one
+//! (`.cargo/config.toml` keeps `cc` from asking for the shared one there).
+
+fn main() {
+    println!("cargo:rerun-if-changed=build.rs");
+    let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    let env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
+    let args: &[&str] = match (os.as_str(), env.as_str()) {
+        // A bare Alpine has no libstdc++: it goes into the program.
+        ("linux", "musl") => &["-Wl,--push-state,-Bstatic", "-lstdc++", "-Wl,--pop-state"],
+        // The NDK's static libc++ leaves its ABI library to the program.
+        ("android", _) => &["-lc++abi"],
+        _ => &[],
+    };
+    for arg in args {
+        println!("cargo:rustc-link-arg={arg}");
+    }
+}

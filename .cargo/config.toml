@@ -1,0 +1,8 @@
+[env]
+# openh264, which decodes a streamed game's picture, is C++. Its runtime goes into the program
+# where a player's system may not have it: on Alpine, build.rs links libstdc++ statically, and
+# Android takes the NDK's static libc++.
+CXXSTDLIB_x86_64_unknown_linux_musl = ""
+CXXSTDLIB_aarch64_unknown_linux_musl = ""
+CXXSTDLIB_aarch64_linux_android = "c++_static"
+CXXSTDLIB_x86_64_linux_android = "c++_static"
