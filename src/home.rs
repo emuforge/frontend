@@ -514,6 +514,8 @@ struct LibraryCache {
     vis_limit_to_tab: bool,
     vis_stage_filter: usize,
     vis_sort_mode: usize,
+    /// Whether the list was made for the room's games menu.
+    vis_picker: bool,
     visible: std::sync::Arc<[usize]>,
     visible_gen: u64,
     telemetry_gen: (u64, u64),
@@ -1069,10 +1071,11 @@ impl Home {
         self.changed = true;
     }
 
-    /// Whether the room's games menu is open.
+    /// **Whether the room's games menu is open**: only ever while a game plays, so that the
+    /// home screen is never left in the menu's ways when the game or the room ends.
     #[must_use]
     pub fn picker_open(&self) -> bool {
-        self.picker.is_some()
+        self.picker.is_some() && self.playing.is_some()
     }
 
     /// The game chosen in the room's games menu since the last call, by its id on the server.
@@ -1441,6 +1444,7 @@ impl Home {
                 && cache.vis_stage_filter == self.stage_filter
                 && cache.vis_sort_mode == self.sort_mode
                 && cache.vis_query == self.search.query
+                && cache.vis_picker == self.picker_open()
             {
                 return std::sync::Arc::clone(&cache.visible);
             }
@@ -1462,7 +1466,7 @@ impl Home {
             })
             .filter(|&at| !searching || groups::matches_plain(&self.groups[at].plain, &plain_query))
             .filter(|&at| self.stage_filter == 0 || self.passes_stage_filter(at))
-            .filter(|&at| self.picker.is_none() || self.group_on_server(at).is_some())
+            .filter(|&at| !self.picker_open() || self.group_on_server(at).is_some())
             .collect();
         if searching {
             shown.sort_by_key(|&at| groups::closeness_plain(&self.groups[at].plain, &plain_query));
@@ -1483,6 +1487,7 @@ impl Home {
         cache.vis_limit_to_tab = self.search_limit_to_tab;
         cache.vis_stage_filter = self.stage_filter;
         cache.vis_sort_mode = self.sort_mode;
+        cache.vis_picker = self.picker_open();
         cache.visible = std::sync::Arc::clone(&arc);
         cache.visible_gen = cache.visible_gen.wrapping_add(1);
         arc
@@ -1621,7 +1626,7 @@ impl Home {
     /// switches the game, so settings, the quick menu, the window's controls, the other launches
     /// and a game's actions are not offered.
     pub(crate) fn picker_hides(&self, hit: Hit) -> bool {
-        self.picker.is_some()
+        self.picker_open()
             && matches!(
                 hit,
                 Hit::Settings
@@ -1647,7 +1652,7 @@ impl Home {
 
     /// Primary launch button `(Hit, label)` rendered in the `Details(0)` hero slot.
     pub(crate) fn primary_launch(&self) -> (Hit, &'static str) {
-        if self.picker.is_some() {
+        if self.picker_open() {
             return (Hit::DetailStream, "Switch Game");
         }
         match self.chosen_launch_caps() {
@@ -1658,7 +1663,7 @@ impl Home {
 
     /// Secondary launch buttons `(label, Hit, FocusZone::Launch slot)` rendered beside primary.
     pub(crate) fn extra_launch_buttons(&self) -> Vec<(&'static str, Hit, usize)> {
-        if self.picker.is_some() {
+        if self.picker_open() {
             return Vec::new();
         }
         match self.chosen_launch_caps() {
@@ -3679,6 +3684,10 @@ impl Home {
     }
 
     fn back_from(&mut self, failed: Option<String>) {
+        // The room's games menu goes with the game it was over.
+        if self.picker.take().is_some() {
+            self.lib_cache.borrow_mut().vis_valid = false;
+        }
         #[cfg(not(target_family = "wasm"))]
         if self.streaming.take().is_some() {
             self.in_game.set_room_port(None, None);
@@ -3841,14 +3850,14 @@ impl Home {
 
     fn launch_version(&mut self, version: Option<usize>, mode: LaunchMode) -> Flow {
         let Some(group) = self.chosen_group() else { return Flow::Stay };
-        if self.picker.is_some() {
+        if self.picker_open() {
             // The room's games menu: the game chosen is the room's next, on the server.
             let at = version.and_then(|v| group.versions.get(v).copied()).unwrap_or(group.chosen());
             let id = crate::remote::id_of(&self.entry(at).path).map(str::to_owned).or_else(|| {
                 let group = self.chosen_group()?.clone();
                 group.versions.iter().find_map(|&v| crate::remote::id_of(&self.entry(v).path).map(str::to_owned))
             });
-            match id.filter(|id| self.picker.as_ref().is_some_and(|p| p.ids.contains(id))) {
+            match id.filter(|id| self.picker.as_ref().is_some_and(|p| p.ids.contains(id)) && self.picker_open()) {
                 Some(id) => {
                     if let Some(picker) = &mut self.picker {
                         picker.picked = Some(id);
@@ -7441,7 +7450,7 @@ impl View for Home {
     }
 
     fn hover(&mut self, at: Option<(f64, f64)>) -> bool {
-        if self.playing.is_some() && self.picker.is_none() {
+        if self.playing.is_some() && !self.picker_open() {
             return false;
         }
         let next = at.and_then(|(x, y)| {
@@ -7461,7 +7470,7 @@ impl View for Home {
     }
 
     fn press(&mut self, button: Button) -> Flow {
-        if self.playing.is_some() && self.picker.is_none() {
+        if self.playing.is_some() && !self.picker_open() {
             return Flow::Stay;
         }
         self.stop_flings();
@@ -8072,7 +8081,7 @@ impl View for Home {
     }
 
     fn point(&mut self, at: (f64, f64), how: Point) -> Flow {
-        if self.playing.is_some() && self.picker.is_none() {
+        if self.playing.is_some() && !self.picker_open() {
             return Flow::Stay;
         }
         // What the room's games menu leaves out is not there to be pointed at.
@@ -8791,7 +8800,7 @@ impl View for Home {
     }
 
     fn typing(&self) -> bool {
-        if self.playing.is_some() && self.picker.is_none() {
+        if self.playing.is_some() && !self.picker_open() {
             return false;
         }
         if self.edit_modal.is_some() {
@@ -8943,6 +8952,25 @@ mod tests {
         file.resize(16 + 32, name.len() as u8);
         file.extend(name.bytes());
         std::fs::write(folder.join(format!("{name}.nes")), file).expect("a game");
+    }
+
+    #[test]
+    fn the_rooms_games_menu_never_outlives_its_game() {
+        let library = Library::in_memory(&[]).expect("a library");
+        let mut screen = Home::new(library, Vec::new(), false, None);
+        screen.playing = Some("A game".into());
+        screen.open_picker(&["g1".to_owned()]);
+        assert!(screen.picker_open());
+        assert_eq!(screen.primary_launch().1, "Switch Game");
+        // The game ends with the menu open: the home screen is its own again.
+        screen.back_from(None);
+        assert!(!screen.picker_open());
+        assert!(screen.picker.is_none());
+        assert_ne!(screen.primary_launch().1, "Switch Game");
+        // A menu left behind with no game is not the home screen's either.
+        screen.picker = Some(Picker { ids: std::collections::HashSet::new(), picked: None });
+        assert!(!screen.picker_open());
+        assert!(!screen.picker_hides(Hit::Settings));
     }
 
     #[test]
@@ -9999,6 +10027,10 @@ impl forge_app::shell::GameBar for Home {
 
     fn wants_menu(&mut self) -> bool {
         self.stream_bar.as_mut().is_some_and(forge_app::shell::GameBar::wants_menu)
+    }
+
+    fn keeps_view_awake(&self) -> bool {
+        self.picker_open()
     }
 
     fn targets(&self) -> Vec<([f32; 4], String)> {

@@ -1078,7 +1078,8 @@ impl RoomUi {
         let strip = Rect::new(pad, top, w - 3.0 * pad - slot, tile_h);
         self.strip_max = (content - gap - strip.w).max(0.0);
         self.strip_scroll = self.strip_scroll.min(self.strip_max);
-        canvas.push_clip(strip);
+        // Wide enough for the style's focus ring around a tile at the strip's edges.
+        canvas.push_clip(Rect::new(strip.x - pad, strip.y - pad, strip.w + 2.0 * pad, strip.h + 2.0 * pad));
         let mut x = strip.x - self.strip_scroll;
         let y = top;
 
