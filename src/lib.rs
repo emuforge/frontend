@@ -20,6 +20,7 @@
 pub mod anim;
 pub mod browse;
 pub mod cards;
+pub mod chime;
 pub mod controllers;
 pub mod controllers_view;
 pub mod core_settings;

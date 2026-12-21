@@ -317,6 +317,9 @@ pub fn join(
 pub struct Playing {
     stream: Mutex<Option<Stream>>,
     sound: Arc<Mutex<Option<SoundFeed>>>,
+    /// The room's chime for a line of chat, mixed into the stream's sound after its volume, so
+    /// that a stream turned off still chimes ([`Playing::chime`]).
+    chimes: Arc<Mutex<crate::chime::Chimes>>,
     waker: Arc<Mutex<Option<Waker>>>,
     /// Whether this device hosts the room.
     pub hosting: bool,
@@ -369,6 +372,9 @@ impl Playing {
         let playing = Arc::new_cyclic(|me| Self {
             stream: Mutex::new(None),
             sound: Arc::default(),
+            chimes: Arc::new(Mutex::new(crate::chime::Chimes::new(
+                forge_stream::native::SOUND_RATE,
+            ))),
             waker: Arc::default(),
             hosting,
             people: AtomicUsize::new(1),
@@ -398,6 +404,7 @@ impl Playing {
     /// Plays the room's next game on the same window, in place of the last.
     pub fn swap(&self, opened: Opened) {
         let sound = Arc::clone(&self.sound);
+        let chimes = Arc::clone(&self.chimes);
         // Weak: the stream lives in this game, which a strong one would never let go.
         let volume = self.me.clone();
         let mut cushion = Cushion::default();
@@ -417,13 +424,17 @@ impl Playing {
                 let gain = volume
                     .upgrade()
                     .map_or(1.0, |p| f32::from_bits(p.volume.load(Ordering::Relaxed)));
+                let mut chimes = lock(&chimes);
                 if let Some(feed) = lock(&sound).as_ref() {
-                    if (gain - 1.0).abs() < f32::EPSILON {
+                    if (gain - 1.0).abs() < f32::EPSILON && !chimes.ringing() {
+                        // Nothing to mix in, but the chimes hear that the stream's sound goes out.
+                        chimes.mix(&mut []);
                         cushion.push(feed, pcm);
                     } else {
-                        let quieter: Vec<i16> =
+                        let mut out: Vec<i16> =
                             pcm.iter().map(|&s| (f32::from(s) * gain) as i16).collect();
-                        cushion.push(feed, &quieter);
+                        chimes.mix(&mut out);
+                        cushion.push(feed, &out);
                     }
                 }
             }),
@@ -493,6 +504,20 @@ impl Playing {
                 Err(e) => log::warn!(target: "server", "the stream did not open again: {e}"),
             }
         });
+    }
+
+    /// **Rings the room's chime** (a line of chat from someone else): it is mixed into the
+    /// stream's sound as that goes out, or, when no sound comes from the stream, played alone.
+    /// With no sound output open it is not heard.
+    pub fn chime(&self) {
+        let mut chimes = lock(&self.chimes);
+        chimes.ring();
+        if chimes.quiet(forge_app::clock::Instant::now()) {
+            let rest = chimes.take();
+            if let Some(feed) = lock(&self.sound).as_ref() {
+                feed.push(&rest);
+            }
+        }
     }
 
     /// The room as its welcome had it.
@@ -1094,7 +1119,9 @@ impl forge_app::shell::GameBar for NativeBar {
                 self.swapped = room.game.generation;
                 self.bar.swapped(&room.game.title);
             }
-            self.bar.hear(&said, you);
+            if self.bar.hear(&said, you) {
+                self.playing.chime();
+            }
         }
         self.count();
         std::mem::take(&mut self.stats_changed) | self.bar.changed()
