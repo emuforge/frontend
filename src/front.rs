@@ -952,6 +952,91 @@ impl Front {
                 self.pending_actions.push(r#"{"action":"server_dismiss_key"}"#.into());
                 return;
             }
+            Effect::ServerRefreshSignIn => {
+                #[cfg(not(target_family = "wasm"))]
+                self.refresh_signin();
+                self.pending_actions.push(r#"{"action":"server_refresh_signin"}"#.into());
+                return;
+            }
+            Effect::ServerEditSignIn(key) => {
+                self.pending_actions.push(
+                    serde_json::json!({ "action": "server_edit_signin", "key": key }).to_string(),
+                );
+                if let Some(setup) = &mut self.setup {
+                    setup.said =
+                        Some(format!("Edit {key} in the web UI or PUT /api/server/signin"));
+                }
+                return;
+            }
+            Effect::ServerToggleSignIn(key) => {
+                let next = self
+                    .server_info
+                    .signin
+                    .as_ref()
+                    .and_then(|s| s.settings.iter().find(|r| r.key == key))
+                    .is_some_and(|r| !r.bool_val);
+                let val = serde_json::Value::Bool(next);
+                #[cfg(not(target_family = "wasm"))]
+                self.save_signin(key.clone(), val.clone());
+                self.pending_actions.push(
+                    serde_json::json!({ "action": "server_save_signin", "key": key, "value": val })
+                        .to_string(),
+                );
+                return;
+            }
+            Effect::ServerTestSignIn(mode) => {
+                #[cfg(not(target_family = "wasm"))]
+                self.test_signin(mode.clone());
+                self.pending_actions.push(
+                    serde_json::json!({ "action": "server_test_signin", "mode": mode }).to_string(),
+                );
+                return;
+            }
+            Effect::ServerPatchProfile { id, action } => {
+                let mut patch = crate::server_client::ProfilePatch::default();
+                let (done, payload) = match action.as_str() {
+                    "approve" => {
+                        patch.approve = true;
+                        ("Login approved", serde_json::json!({ "approve": true }))
+                    }
+                    "unbind" => {
+                        patch.unbind = true;
+                        ("Account binding cleared", serde_json::json!({ "unbind": true }))
+                    }
+                    "disable" => {
+                        let currently = self
+                            .server_info
+                            .signin
+                            .as_ref()
+                            .and_then(|s| s.logins.iter().find(|l| l.profile_id == id))
+                            .is_some_and(|l| l.disabled);
+                        let next = !currently;
+                        patch.disabled = Some(next);
+                        let msg = if next { "Login disabled" } else { "Login enabled" };
+                        (msg, serde_json::json!({ "disabled": next }))
+                    }
+                    "admin" => {
+                        let currently = self
+                            .server_info
+                            .profiles
+                            .iter()
+                            .find(|p| p.id == id)
+                            .is_some_and(|p| p.is_admin);
+                        let next = !currently;
+                        patch.is_admin = Some(next);
+                        let msg = if next { "Granted admin" } else { "Removed admin" };
+                        (msg, serde_json::json!({ "is_admin": next }))
+                    }
+                    _ => return,
+                };
+                #[cfg(not(target_family = "wasm"))]
+                self.patch_profile_login(id.clone(), patch, done);
+                self.pending_actions.push(
+                    serde_json::json!({ "action": "server_patch_profile", "id": id, "patch": payload })
+                        .to_string(),
+                );
+                return;
+            }
         }
         self.keep();
     }
@@ -1447,6 +1532,36 @@ impl View for Front {
             Hit::ServerDeleteProfile(i) => {
                 if let Some(p) = self.server_info.profiles.get(i) {
                     Effect::ServerDeleteProfile(p.id.clone())
+                } else {
+                    Effect::None
+                }
+            }
+            Hit::ServerRefreshSignIn => Effect::ServerRefreshSignIn,
+            Hit::ServerTestSignIn(mode) => Effect::ServerTestSignIn(mode.to_owned()),
+            Hit::ServerEditSignIn(i) => {
+                if let Some(s) = self.server_info.signin.as_ref().and_then(|si| si.settings.get(i))
+                {
+                    Effect::ServerEditSignIn(s.key.clone())
+                } else {
+                    Effect::None
+                }
+            }
+            Hit::ServerToggleSignIn(i) => {
+                if let Some(s) = self.server_info.signin.as_ref().and_then(|si| si.settings.get(i))
+                {
+                    Effect::ServerToggleSignIn(s.key.clone())
+                } else {
+                    Effect::None
+                }
+            }
+            Hit::ServerPatchProfile { index, action } => {
+                if let Some(login) =
+                    self.server_info.signin.as_ref().and_then(|s| s.logins.get(index))
+                {
+                    Effect::ServerPatchProfile {
+                        id: login.profile_id.clone(),
+                        action: action.to_owned(),
+                    }
                 } else {
                     Effect::None
                 }

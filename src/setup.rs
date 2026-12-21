@@ -887,6 +887,100 @@ pub enum Effect {
     ServerCopy(String),
     /// Server admin: dismiss the one-time newly created key/QR banner.
     ServerDismissKey,
+    /// Server admin: fetch `GET /api/server/signin`.
+    ServerRefreshSignIn,
+    /// Server admin: prompt to edit one writable sign-in setting by key.
+    ServerEditSignIn(String),
+    /// Server admin: toggle one boolean sign-in setting by key.
+    ServerToggleSignIn(String),
+    /// Server admin: run `POST /api/server/signin/test` (`"oidc"` or `"proxy"`).
+    ServerTestSignIn(String),
+    /// Server admin: update a profile/login (`PATCH /api/server/profiles/{id}`).
+    ServerPatchProfile {
+        /// Target profile ID.
+        id: String,
+        /// Action name (`"approve"`, `"admin"`, `"disable"`, `"unbind"`).
+        action: String,
+    },
+}
+
+/// One sign-in setting shown in Settings -> Server -> Sign-in.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ServerSignInSetting {
+    /// Setting key (e.g. `"oidc_issuer"`).
+    pub key: String,
+    /// Display label.
+    pub label: String,
+    /// Current effective value (for secrets, `"set"` or `"not set"`).
+    pub value: String,
+    /// Whether this setting is a boolean toggle.
+    pub is_bool: bool,
+    /// Current boolean value when `is_bool`.
+    pub bool_val: bool,
+    /// `"page"` or `"environment"`.
+    pub from: String,
+    /// Whether editable through `PUT /api/server/signin`.
+    pub writable: bool,
+    /// Whether write-only secret.
+    pub secret: bool,
+}
+
+/// One provider/proxy login shown in Settings -> Server -> Sign-in.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ServerSignInLogin {
+    /// Profile identifier.
+    pub profile_id: String,
+    /// Login name from the provider or proxy.
+    pub login: String,
+    /// `"oidc"`, `"proxy"`, or `""`.
+    pub via: String,
+    /// Whether an OIDC subject is bound.
+    pub bound: bool,
+    /// Whether waiting for admin approval.
+    pub held: bool,
+    /// Whether switched off by an admin.
+    pub disabled: bool,
+    /// Whether the provider granted admin on the last sign-in.
+    pub provider_admin: bool,
+    /// Whether the underlying profile is an admin.
+    pub is_admin: bool,
+}
+
+/// Sign-in configuration, arrival diagnostics, proxy check, and logins on `emuserver`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ServerSignInInfo {
+    /// Whether root key sign-in is enabled.
+    pub root_sign_in: bool,
+    /// Whether an admin group is configured.
+    pub admins_from_provider: bool,
+    /// Normalized `EMUSERVER_TRUSTED_PROXIES`.
+    pub trusted_proxies: String,
+    /// Peer address seen by the listener.
+    pub peer: String,
+    /// Whether the peer is trusted.
+    pub trusted: bool,
+    /// Resolved client IP.
+    pub client: String,
+    /// Whether the request arrived over HTTPS.
+    pub https: bool,
+    /// Effective public URL.
+    pub public_url: String,
+    /// OIDC redirect URI to register.
+    pub oidc_redirect: String,
+    /// Proxy check URL.
+    pub proxy_check_url: String,
+    /// Proxy check state (`"off"`, `"guarded"`, `"open"`, `"unreachable"`).
+    pub proxy_state: String,
+    /// Proxy check explanation.
+    pub proxy_detail: String,
+    /// Whether `EMUSERVER_PROXY_AUTH_UNCHECKED` is on.
+    pub proxy_unchecked: bool,
+    /// Optional status line from the last test or save.
+    pub status: Option<String>,
+    /// Ordered settings rows.
+    pub settings: Vec<ServerSignInSetting>,
+    /// Logins table.
+    pub logins: Vec<ServerSignInLogin>,
 }
 
 /// Summary of one household/player profile on an `emuserver`.
@@ -972,6 +1066,8 @@ pub struct ServerInfo {
     pub cache_roms_bytes: u64,
     /// Cached artwork bytes.
     pub cache_art_bytes: u64,
+    /// Sign-in configuration, diagnostics, and logins (admin only).
+    pub signin: Option<ServerSignInInfo>,
 }
 
 /// Clickable sub-part of a row.

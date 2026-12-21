@@ -194,6 +194,21 @@ pub enum Hit {
     ServerDismissKey,
     /// Server / client -> clear local cached cores, ROMs, and artwork.
     ServerClearCache,
+    /// Server admin -> refresh sign-in settings, diagnostics, and logins.
+    ServerRefreshSignIn,
+    /// Server admin -> test `"oidc"` or `"proxy"`.
+    ServerTestSignIn(&'static str),
+    /// Server admin -> edit a text/number/secret sign-in setting at index.
+    ServerEditSignIn(usize),
+    /// Server admin -> toggle a boolean sign-in setting at index.
+    ServerToggleSignIn(usize),
+    /// Server admin -> patch login at index (`"approve"`, `"admin"`, `"disable"`, `"unbind"`).
+    ServerPatchProfile {
+        /// Login index inside `ServerSignInInfo::logins`.
+        index: usize,
+        /// Action name.
+        action: &'static str,
+    },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -6503,6 +6518,24 @@ impl SetupView {
         };
         let sc_h = if connected && is_admin { 84.0 * u } else { 0.0 };
         let cache_h = if connected { 84.0 * u } else { 0.0 };
+        let signin_h = if connected && is_admin {
+            if let Some(si) = &info.signin {
+                let diag_lines = 6.0;
+                let s_rows = si.settings.len() as f32;
+                let l_rows = si.logins.len().max(1) as f32;
+                54.0 * u
+                    + diag_lines * 20.0 * u
+                    + 26.0 * u
+                    + s_rows * (row_h + 4.0 * u)
+                    + 26.0 * u
+                    + l_rows * (row_h + 4.0 * u)
+                    + 18.0 * u
+            } else {
+                84.0 * u
+            }
+        } else {
+            0.0
+        };
 
         let has_new = info.last_created_key.is_some();
         let k_rows = info.keys.len().max(1);
@@ -6528,6 +6561,9 @@ impl SetupView {
         }
         if cache_h > 0.0 {
             total_h += gap + cache_h;
+        }
+        if signin_h > 0.0 {
+            total_h += gap + signin_h;
         }
         self.max_scroll = (total_h - area.h).max(0.0);
         self.scrolled = self.scrolled.clamp(0.0, self.max_scroll);
@@ -7157,6 +7193,229 @@ impl SetupView {
                 c.text,
             );
             self.hits.push((clr_btn, Hit::ServerClearCache));
+            y += cache_h + gap;
+        }
+
+        // 8. Sign-in & Reverse Proxy Card (admin only)
+        if connected && is_admin {
+            let sc = Rect::new(area.x, y, area.w, signin_h);
+            canvas.rounded(sc, 12.0 * u, c.panel);
+            canvas.outline(sc, 12.0 * u, 1.0 * u, c.high);
+            text.draw(
+                canvas,
+                (sc.x + pad, sc.y + 30.0 * u),
+                "Sign-in  (OIDC & Reverse Proxy)",
+                15.0 * u,
+                Face::Bold,
+                c.text,
+            );
+            let mut bx = sc.x + sc.w - pad;
+            let btn = |canvas: &mut Canvas<'_>,
+                       text: &mut Text,
+                       bx: &mut f32,
+                       y: f32,
+                       w: f32,
+                       label: &str| {
+                *bx -= w;
+                let r = Rect::new(*bx, y, w, 28.0 * u);
+                *bx -= 6.0 * u;
+                canvas.rounded(r, 7.0 * u, c.raised);
+                canvas.outline(r, 7.0 * u, 1.0 * u, c.high);
+                text.draw_centred(
+                    canvas,
+                    (r.x + r.w * 0.5, r.y + r.h * 0.5 + 4.0 * u),
+                    label,
+                    11.0 * u,
+                    Face::Bold,
+                    c.text,
+                );
+                r
+            };
+            let ref_btn = btn(canvas, text, &mut bx, sc.y + 14.0 * u, 76.0 * u, "Refresh");
+            self.hits.push((ref_btn, Hit::ServerRefreshSignIn));
+            if let Some(si) = &info.signin {
+                let tp_btn = btn(canvas, text, &mut bx, sc.y + 14.0 * u, 86.0 * u, "Test Proxy");
+                self.hits.push((tp_btn, Hit::ServerTestSignIn("proxy")));
+                let to_btn = btn(canvas, text, &mut bx, sc.y + 14.0 * u, 82.0 * u, "Test OIDC");
+                self.hits.push((to_btn, Hit::ServerTestSignIn("oidc")));
+
+                let mut sy = sc.y + 58.0 * u;
+                let diag = [
+                    format!(
+                        "Reaching this server: peer={} ({})  client={}  https={}",
+                        if si.peer.is_empty() { "-" } else { &si.peer },
+                        if si.trusted { "trusted" } else { "untrusted" },
+                        if si.client.is_empty() { "-" } else { &si.client },
+                        if si.https { "yes" } else { "no" },
+                    ),
+                    format!(
+                        "Public URL: {}   |   Trusted proxies: {}",
+                        if si.public_url.is_empty() { "-" } else { &si.public_url },
+                        if si.trusted_proxies.is_empty() { "none" } else { &si.trusted_proxies },
+                    ),
+                    format!(
+                        "Root sign-in: {}   |   Admins from provider: {}   |   Proxy check: {}{}",
+                        if si.root_sign_in { "on" } else { "off (env)" },
+                        if si.admins_from_provider { "yes" } else { "no" },
+                        si.proxy_state,
+                        if si.proxy_unchecked { " (unchecked)" } else { "" },
+                    ),
+                    format!("OIDC redirect: {}", si.oidc_redirect),
+                    format!("Proxy check URL: {}", si.proxy_check_url),
+                    si.status.clone().unwrap_or_else(|| si.proxy_detail.clone()),
+                ];
+                for line in &diag {
+                    let fit = text.fit(line, 11.5 * u, Face::Regular, sc.w - pad * 2.0);
+                    text.draw(canvas, (sc.x + pad, sy), &fit, 11.5 * u, Face::Regular, c.dim);
+                    sy += 20.0 * u;
+                }
+
+                sy += 6.0 * u;
+                text.draw(
+                    canvas,
+                    (sc.x + pad, sy + 10.0 * u),
+                    "SETTINGS",
+                    11.0 * u,
+                    Face::Bold,
+                    c.dim,
+                );
+                sy += 20.0 * u;
+                for (s_idx, item) in si.settings.iter().enumerate() {
+                    let row = Rect::new(sc.x + pad, sy, sc.w - pad * 2.0, row_h);
+                    canvas.rounded(row, 8.0 * u, c.raised);
+                    let src_tag = if item.from == "page" { "page" } else { "env" };
+                    let shown = if item.value.is_empty() { "-" } else { &item.value };
+                    let line = format!("{}: {}  [{}]", item.label, shown, src_tag);
+                    let fit = text.fit(&line, 11.5 * u, Face::Regular, row.w - 92.0 * u);
+                    text.draw(
+                        canvas,
+                        (row.x + 10.0 * u, row.y + row.h * 0.5 + 4.0 * u),
+                        &fit,
+                        11.5 * u,
+                        Face::Regular,
+                        c.text,
+                    );
+                    if item.writable {
+                        let act_btn = Rect::new(
+                            row.x + row.w - 76.0 * u,
+                            row.y + 4.0 * u,
+                            70.0 * u,
+                            row.h - 8.0 * u,
+                        );
+                        canvas.rounded(act_btn, 6.0 * u, c.panel);
+                        canvas.outline(act_btn, 6.0 * u, 1.0 * u, c.high);
+                        let lbl = if item.is_bool {
+                            if item.bool_val { "Turn Off" } else { "Turn On" }
+                        } else {
+                            "Edit"
+                        };
+                        text.draw_centred(
+                            canvas,
+                            (act_btn.x + act_btn.w * 0.5, act_btn.y + act_btn.h * 0.5 + 3.5 * u),
+                            lbl,
+                            10.5 * u,
+                            Face::Bold,
+                            c.text,
+                        );
+                        if item.is_bool {
+                            self.hits.push((act_btn, Hit::ServerToggleSignIn(s_idx)));
+                        } else {
+                            self.hits.push((act_btn, Hit::ServerEditSignIn(s_idx)));
+                        }
+                    }
+                    sy += row_h + 4.0 * u;
+                }
+
+                sy += 6.0 * u;
+                text.draw(
+                    canvas,
+                    (sc.x + pad, sy + 10.0 * u),
+                    "LOGINS",
+                    11.0 * u,
+                    Face::Bold,
+                    c.dim,
+                );
+                sy += 20.0 * u;
+                if si.logins.is_empty() {
+                    text.draw(
+                        canvas,
+                        (sc.x + pad, sy + 22.0 * u),
+                        "No provider or proxy logins yet.",
+                        11.5 * u,
+                        Face::Regular,
+                        c.dim,
+                    );
+                } else {
+                    for (idx, login) in si.logins.iter().enumerate() {
+                        let row = Rect::new(sc.x + pad, sy, sc.w - pad * 2.0, row_h);
+                        canvas.rounded(row, 8.0 * u, c.raised);
+                        let mut tags = Vec::new();
+                        if !login.via.is_empty() {
+                            tags.push(login.via.as_str());
+                        }
+                        if login.bound {
+                            tags.push("bound");
+                        }
+                        if login.held {
+                            tags.push("held");
+                        }
+                        if login.disabled {
+                            tags.push("disabled");
+                        }
+                        if login.is_admin || login.provider_admin {
+                            tags.push("admin");
+                        }
+                        let desc = if tags.is_empty() {
+                            login.login.clone()
+                        } else {
+                            format!("{}  ({})", login.login, tags.join(", "))
+                        };
+                        let fit = text.fit(&desc, 11.5 * u, Face::Regular, row.w - 280.0 * u);
+                        text.draw(
+                            canvas,
+                            (row.x + 10.0 * u, row.y + row.h * 0.5 + 4.0 * u),
+                            &fit,
+                            11.5 * u,
+                            Face::Regular,
+                            c.text,
+                        );
+                        let mut lx = row.x + row.w - 6.0 * u;
+                        let dis_lbl = if login.disabled { "Enable" } else { "Disable" };
+                        let db = btn(canvas, text, &mut lx, row.y + 4.0 * u, 60.0 * u, dis_lbl);
+                        self.hits
+                            .push((db, Hit::ServerPatchProfile { index: idx, action: "disable" }));
+                        let ab = btn(canvas, text, &mut lx, row.y + 4.0 * u, 56.0 * u, "Admin");
+                        self.hits
+                            .push((ab, Hit::ServerPatchProfile { index: idx, action: "admin" }));
+                        if login.bound {
+                            let ub =
+                                btn(canvas, text, &mut lx, row.y + 4.0 * u, 58.0 * u, "Unbind");
+                            self.hits.push((
+                                ub,
+                                Hit::ServerPatchProfile { index: idx, action: "unbind" },
+                            ));
+                        }
+                        if login.held {
+                            let ap =
+                                btn(canvas, text, &mut lx, row.y + 4.0 * u, 64.0 * u, "Approve");
+                            self.hits.push((
+                                ap,
+                                Hit::ServerPatchProfile { index: idx, action: "approve" },
+                            ));
+                        }
+                        sy += row_h + 4.0 * u;
+                    }
+                }
+            } else {
+                text.draw(
+                    canvas,
+                    (sc.x + pad, sc.y + 58.0 * u),
+                    "Click Refresh to load sign-in settings, arrival diagnostics, and logins.",
+                    12.0 * u,
+                    Face::Regular,
+                    c.dim,
+                );
+            }
         }
 
         canvas.unclip();

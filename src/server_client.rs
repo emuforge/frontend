@@ -317,6 +317,58 @@ impl ServerClient {
         serde_json::from_slice::<T>(&bytes).map_err(|e| format!("decode {path}: {e}"))
     }
 
+    fn put_json<B: Serialize, T: for<'de> Deserialize<'de>>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<T, String> {
+        let payload = serde_json::to_vec(body).map_err(|e| format!("encode {path}: {e}"))?;
+        let mut resp = self
+            .agent
+            .put(&self.url(path))
+            .header("Authorization", &self.auth_header())
+            .header("Content-Type", "application/json")
+            .send(payload.as_slice())
+            .map_err(|e| format!("PUT {path}: {e}"))?;
+        let status = resp.status().as_u16();
+        if status >= 400 {
+            return Err(format!("PUT {path} returned HTTP {status}"));
+        }
+        let bytes = resp
+            .body_mut()
+            .with_config()
+            .limit(16 * 1024 * 1024)
+            .read_to_vec()
+            .map_err(|e| format!("read {path}: {e}"))?;
+        serde_json::from_slice::<T>(&bytes).map_err(|e| format!("decode {path}: {e}"))
+    }
+
+    fn patch_json<B: Serialize, T: for<'de> Deserialize<'de>>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<T, String> {
+        let payload = serde_json::to_vec(body).map_err(|e| format!("encode {path}: {e}"))?;
+        let mut resp = self
+            .agent
+            .patch(&self.url(path))
+            .header("Authorization", &self.auth_header())
+            .header("Content-Type", "application/json")
+            .send(payload.as_slice())
+            .map_err(|e| format!("PATCH {path}: {e}"))?;
+        let status = resp.status().as_u16();
+        if status >= 400 {
+            return Err(format!("PATCH {path} returned HTTP {status}"));
+        }
+        let bytes = resp
+            .body_mut()
+            .with_config()
+            .limit(16 * 1024 * 1024)
+            .read_to_vec()
+            .map_err(|e| format!("read {path}: {e}"))?;
+        serde_json::from_slice::<T>(&bytes).map_err(|e| format!("decode {path}: {e}"))
+    }
+
     fn put_text_kv(&self, path: &str, text: &str) -> Result<(), String> {
         #[derive(Serialize)]
         struct Body<'a> {
@@ -446,6 +498,7 @@ impl ServerClient {
             cache_cores_bytes: 0,
             cache_roms_bytes: 0,
             cache_art_bytes: 0,
+            signin: None,
         })
     }
 
@@ -851,6 +904,214 @@ impl ServerClient {
         }
         Ok(())
     }
+
+    /// Reads the server's sign-in settings, arrival diagnostics, proxy check, and logins.
+    pub fn signin(&self) -> Result<SignInView, String> {
+        self.get_json("/api/server/signin")
+    }
+
+    /// Writes editable sign-in overrides (omit keys to keep, send `""` or `null` to revert to env).
+    pub fn save_signin(
+        &self,
+        changes: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<SignInView, String> {
+        self.put_json("/api/server/signin", changes)
+    }
+
+    /// Tests `"oidc"` discovery or runs a fresh `"proxy"` header check.
+    pub fn test_signin(&self, mode: &str) -> Result<serde_json::Value, String> {
+        self.post_json("/api/server/signin/test", &serde_json::json!({ "mode": mode }))
+    }
+
+    /// Updates a profile's login/admin state (`PATCH /api/server/profiles/{id}`).
+    pub fn patch_profile(
+        &self,
+        id: &str,
+        patch: &ProfilePatch,
+    ) -> Result<serde_json::Value, String> {
+        self.patch_json(&format!("/api/server/profiles/{id}"), patch)
+    }
+}
+
+/// One setting entry from `GET /api/server/signin`.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct SignInSetting {
+    /// Effective value (boolean only for secrets).
+    #[serde(default)]
+    pub value: serde_json::Value,
+    /// Value from environment (boolean only for secrets).
+    #[serde(default)]
+    pub environment: serde_json::Value,
+    /// `"page"` or `"environment"`.
+    #[serde(default)]
+    pub from: String,
+    /// Whether this setting can be written via `PUT /api/server/signin`.
+    #[serde(default)]
+    pub writable: bool,
+    /// Whether this setting is a write-only secret.
+    #[serde(default)]
+    pub secret: bool,
+    /// Environment variable name (`EMUSERVER_...`).
+    #[serde(default)]
+    pub variable: String,
+}
+
+/// One provider/proxy login entry from `GET /api/server/signin`.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct SignInLogin {
+    /// Profile identifier.
+    #[serde(default)]
+    pub profile_id: String,
+    /// Login name from the provider or proxy.
+    #[serde(default)]
+    pub login: String,
+    /// `"oidc"`, `"proxy"`, or `""`.
+    #[serde(default)]
+    pub via: String,
+    /// Whether an OIDC subject is bound.
+    #[serde(default)]
+    pub bound: bool,
+    /// Provider groups from the last sign-in.
+    #[serde(default)]
+    pub groups: Vec<String>,
+    /// Whether the provider granted admin at the last sign-in.
+    #[serde(default)]
+    pub provider_admin: bool,
+    /// Whether waiting for admin approval.
+    #[serde(default)]
+    pub held: bool,
+    /// Whether disabled by an admin.
+    #[serde(default)]
+    pub disabled: bool,
+    /// Creation timestamp (Unix seconds).
+    #[serde(default)]
+    pub created_at: i64,
+    /// Last sign-in timestamp (Unix seconds).
+    #[serde(default)]
+    pub last_sign_in: Option<i64>,
+    /// Sign-in expiry timestamp (Unix seconds).
+    #[serde(default)]
+    pub sign_in_until: Option<i64>,
+}
+
+/// Arrival diagnostics from `GET /api/server/signin`.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct SignInArrival {
+    /// Peer socket IP as seen by the listener.
+    #[serde(default)]
+    pub peer: Option<String>,
+    /// Whether the peer is in `EMUSERVER_TRUSTED_PROXIES`.
+    #[serde(default)]
+    pub trusted: bool,
+    /// Resolved client IP.
+    #[serde(default)]
+    pub client: Option<String>,
+    /// Whether the request arrived over HTTPS.
+    #[serde(default)]
+    pub https: bool,
+    /// Request URL derived from host/proto/prefix.
+    #[serde(default)]
+    pub request_url: String,
+    /// Effective public URL.
+    #[serde(default)]
+    pub public_url: String,
+    /// Whether `EMUSERVER_PUBLIC_URL` is explicitly set.
+    #[serde(default)]
+    pub public_url_set: bool,
+}
+
+/// Last proxy header check outcome.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct SignInProxyResult {
+    /// `"guarded"`, `"open"`, or `"unreachable"`.
+    #[serde(default)]
+    pub state: String,
+    /// Human-readable explanation.
+    #[serde(default)]
+    pub detail: String,
+    /// Timestamp (Unix seconds).
+    #[serde(default)]
+    pub at: i64,
+}
+
+/// Proxy auth check state from `GET /api/server/signin`.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct SignInProxy {
+    /// Whether a proxy user header is configured.
+    #[serde(default)]
+    pub enabled: bool,
+    /// Normalized `EMUSERVER_TRUSTED_PROXIES`.
+    #[serde(default)]
+    pub trusted_proxies: String,
+    /// Whether `EMUSERVER_PROXY_AUTH_UNCHECKED` is enabled.
+    #[serde(default)]
+    pub unchecked: bool,
+    /// Latest probe result, if any.
+    #[serde(default)]
+    pub result: Option<SignInProxyResult>,
+    /// Headers that arrived forged from a browser.
+    #[serde(default)]
+    pub forged_from_browser: Vec<String>,
+}
+
+/// Callback and check URLs from `GET /api/server/signin`.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct SignInUrls {
+    /// OIDC redirect URI to register with the provider.
+    #[serde(default)]
+    pub oidc_redirect: String,
+    /// Proxy check URL.
+    #[serde(default)]
+    pub proxy_check: String,
+}
+
+/// Full response of `GET /api/server/signin` and `PUT /api/server/signin`.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct SignInView {
+    /// Settings map keyed by setting name.
+    #[serde(default)]
+    pub settings: std::collections::BTreeMap<String, SignInSetting>,
+    /// Configured logins.
+    #[serde(default)]
+    pub logins: Vec<SignInLogin>,
+    /// Whether root key sign-in is enabled.
+    #[serde(default)]
+    pub root_sign_in: bool,
+    /// Whether an admin group is configured.
+    #[serde(default)]
+    pub admins_from_provider: bool,
+    /// Normalized trusted proxy list.
+    #[serde(default)]
+    pub trusted_proxies: String,
+    /// Arrival diagnostics for this request.
+    #[serde(default)]
+    pub arrival: SignInArrival,
+    /// Proxy auth self-check state.
+    #[serde(default)]
+    pub proxy: SignInProxy,
+    /// Provider callback and check URLs.
+    #[serde(default)]
+    pub urls: SignInUrls,
+}
+
+/// Request body for `PATCH /api/server/profiles/{id}`.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct ProfilePatch {
+    /// Optional login name update (`Some(None)` removes login).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub login: Option<Option<String>>,
+    /// Approve a held login.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub approve: bool,
+    /// Disable or enable the login.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disabled: Option<bool>,
+    /// Clear the bound OIDC subject.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unbind: bool,
+    /// Toggle admin privilege on the profile.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_admin: Option<bool>,
 }
 
 fn urlencode(text: &str) -> String {
