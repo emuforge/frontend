@@ -55,6 +55,8 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 webpki-roots = "1"
 # MIT OR Apache-2.0: the sockets of a game that plays from the server.
 tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
+# MIT OR Apache-2.0 over BSD-3-Clause libopus (already in Cargo.lock via forge-stream): co-op voice decode.
+opus = "0.4"
 forge-c = { git = "https://github.com/emuforge/forge", rev = "f1a617f4c2aa5f5108780eafe27c910d6c269729" }
 forge-stream = { git = "https://github.com/emuforge/forge", rev = "f1a617f4c2aa5f5108780eafe27c910d6c269729", features = ["native"] }
 

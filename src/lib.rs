@@ -47,6 +47,8 @@ pub mod qr;
 pub mod range_reader;
 pub mod remote;
 pub mod report;
+#[cfg(not(target_family = "wasm"))]
+pub mod room_media;
 pub mod room_menu;
 pub mod room_ui;
 pub mod save_picker;

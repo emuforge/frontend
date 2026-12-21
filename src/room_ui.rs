@@ -113,6 +113,10 @@ pub enum UiDoes {
     Fullscreen,
     /// The game's own menu, for someone with a mouse.
     Menu,
+    /// Toggle local microphone capture (`true` = on, `false` = muted).
+    Mic(bool),
+    /// Toggle local camera capture (`true` = on, `false` = off).
+    Camera(bool),
 }
 
 /// What a place of the UI is, as it was drawn last.
@@ -136,6 +140,10 @@ enum Hit {
     Peek,
     /// Host answers a pending join request (`knocks` index, role or `None` to deny).
     Admit(usize, Option<Role>),
+    /// Local member tile mic toggle.
+    MicToggle,
+    /// Local member tile camera toggle.
+    CamToggle,
 
     NameJoin,
     NameInput,
@@ -270,6 +278,14 @@ pub struct RoomUi {
     art: HashMap<String, GameArt>,
     /// Where the games menu has the library drawn, as it was drawn last ([`RoomUi::picker`]).
     picker: Option<Rect>,
+    /// Live decoded camera frames per member id.
+    faces: HashMap<u32, Arc<Image>>,
+    /// Speaking indicator per member id.
+    speaking: HashMap<u32, bool>,
+    /// Local desired mic state.
+    local_mic: bool,
+    /// Local desired camera state.
+    local_cam: bool,
 }
 
 impl Default for RoomUi {
@@ -327,6 +343,10 @@ impl RoomUi {
             face_b: Face::Bold,
             art: HashMap::new(),
             picker: None,
+            faces: HashMap::new(),
+            speaking: HashMap::new(),
+            local_mic: false,
+            local_cam: false,
         }
     }
 
@@ -385,6 +405,51 @@ impl RoomUi {
     #[must_use]
     pub fn wants_art(&self) -> bool {
         self.games
+    }
+
+    /// Sets or clears a member's decoded camera image for their tile.
+    pub fn set_face(&mut self, member: u32, image: Option<Arc<Image>>) {
+        match image {
+            Some(img) => {
+                self.faces.insert(member, img);
+            }
+            None => {
+                self.faces.remove(&member);
+            }
+        }
+        self.changed = true;
+    }
+
+    /// Updates whether a member is currently speaking (highlights their tile).
+    pub fn set_speaking(&mut self, member: u32, speaking: bool) {
+        let prev = self.speaking.get(&member).copied().unwrap_or(false);
+        if prev != speaking {
+            if speaking {
+                self.speaking.insert(member, true);
+            } else {
+                self.speaking.remove(&member);
+            }
+            self.changed = true;
+        }
+    }
+
+    /// Sets the local mic/camera toggle states shown on this player's tile.
+    pub fn set_local_media(&mut self, camera: bool, mic: bool) {
+        if self.local_cam != camera || self.local_mic != mic {
+            self.local_cam = camera;
+            self.local_mic = mic;
+            self.changed = true;
+        }
+    }
+
+    /// Removes faces and speaking indicators for members who left or turned off their camera.
+    pub fn retain_members(&mut self, room: &forge_stream::room::RoomState) {
+        let before = self.faces.len() + self.speaking.len();
+        self.faces.retain(|id, _| room.member(*id).is_some_and(|m| m.camera));
+        self.speaking.retain(|id, _| room.member(*id).is_some());
+        if self.faces.len() + self.speaking.len() != before {
+            self.changed = true;
+        }
     }
 
     /// The games' art, by their ids on the server. Pictures that came since are drawn.
@@ -524,6 +589,7 @@ impl RoomUi {
                 false
             }
             FromRoom::State { room } => {
+                self.retain_members(room);
                 if room.changing.is_none() && self.games && room.game.generation > 1 {
                     self.games = false;
                 }
@@ -752,6 +818,16 @@ impl RoomUi {
                     }
                     self.changed = true;
                 }
+            }
+            Hit::MicToggle => {
+                self.local_mic = !self.local_mic;
+                self.changed = true;
+                does.push(UiDoes::Mic(self.local_mic));
+            }
+            Hit::CamToggle => {
+                self.local_cam = !self.local_cam;
+                self.changed = true;
+                does.push(UiDoes::Camera(self.local_cam));
             }
 
             Hit::NameInput => self.input = Some(Input::Name),
@@ -1448,20 +1524,43 @@ impl RoomUi {
                     x: f32| {
             let r = Rect::new(x, y, tile_w, tile_h);
             crate::style::draw_surface(canvas, r, &ui.theme, s, p.surface, false);
-            let initial: String =
-                member.name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
-            let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0 - 6.0 * s);
-            let rad = if small { 22.0 * s } else { 32.0 * s };
-            canvas.circle((cx, cy), rad, p.accent_soft);
-            canvas.ring((cx, cy), rad, 1.0 * s, p.accent_border);
-            text.draw_centred(
-                canvas,
-                (cx, cy + rad * 0.3),
-                &initial,
-                rad * 0.8,
-                ui.face_b,
-                p.accent_text,
-            );
+            if let Some(face) = ui.faces.get(&member.id) {
+                canvas.push_clip(r);
+                canvas.image_cover(r, face, 1.0);
+                canvas.pop_clip();
+            } else {
+                let initial: String = member
+                    .name
+                    .chars()
+                    .next()
+                    .map(|c| c.to_uppercase().collect())
+                    .unwrap_or_default();
+                let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0 - 6.0 * s);
+                let rad = if small { 22.0 * s } else { 32.0 * s };
+                canvas.circle((cx, cy), rad, p.accent_soft);
+                canvas.ring((cx, cy), rad, 1.0 * s, p.accent_border);
+                text.draw_centred(
+                    canvas,
+                    (cx, cy + rad * 0.3),
+                    &initial,
+                    rad * 0.8,
+                    ui.face_b,
+                    p.accent_text,
+                );
+            }
+            let speaking = ui.speaking.get(&member.id).copied().unwrap_or(false);
+            if speaking {
+                canvas.outline(r, 10.0 * s, 2.5 * s, p.accent);
+            }
+            if !member.mic {
+                let badge = Rect::new(r.x + r.w - 22.0 * s, r.y + 6.0 * s, 16.0 * s, 16.0 * s);
+                canvas.rounded(badge, 8.0 * s, Rgba(0, 0, 0, 170));
+                canvas.circle(
+                    (badge.x + badge.w * 0.5, badge.y + badge.h * 0.5),
+                    3.5 * s,
+                    p.danger,
+                );
+            }
             let label = if mine {
                 if member.role == Role::Host { "Host".to_owned() } else { "You".to_owned() }
             } else {
@@ -1471,7 +1570,8 @@ impl RoomUi {
             canvas.push_clip(r);
             ui.name_strip(canvas, name_bar);
             canvas.pop_clip();
-            let fitted = text.fit(&label, 12.8 * s, ui.face_r, r.w - 16.0 * s).into_owned();
+            let text_max = if mine { r.w - 76.0 * s } else { r.w - 16.0 * s };
+            let fitted = text.fit(&label, 12.8 * s, ui.face_r, text_max.max(24.0 * s)).into_owned();
             let ink = match ui.theme.style {
                 crate::theme::UiStyle::Folio | crate::theme::UiStyle::Forge01 => p.text,
                 _ => Rgba(255, 255, 255, 255),
@@ -1484,6 +1584,28 @@ impl RoomUi {
                 ui.face_r,
                 ink,
             );
+            if mine {
+                let bw = 28.0 * s;
+                let bh = 18.0 * s;
+                let by = name_bar.y + 3.0 * s;
+                let cam_r = Rect::new(r.x + r.w - 6.0 * s - bw, by, bw, bh);
+                let mic_r = Rect::new(cam_r.x - 4.0 * s - bw, by, bw, bh);
+                for (br, lbl, on, hit) in [
+                    (mic_r, "Mic", ui.local_mic, Hit::MicToggle),
+                    (cam_r, "Cam", ui.local_cam, Hit::CamToggle),
+                ] {
+                    canvas.rounded(br, 4.0 * s, if on { p.accent } else { Rgba(0, 0, 0, 150) });
+                    text.draw_centred(
+                        canvas,
+                        (br.x + br.w * 0.5, br.y + br.h * 0.5 + 3.5 * s),
+                        lbl,
+                        9.5 * s,
+                        ui.face_b,
+                        if on { p.on_accent } else { Rgba(255, 255, 255, 230) },
+                    );
+                    ui.hits.push((br, hit));
+                }
+            }
             if let Some(encoder) = room.state.cannot_play(member.id) {
                 ui.cannot_play_tag(canvas, text, p, r, encoder);
             }
@@ -2591,6 +2713,37 @@ mod tests {
             [UiDoes::Room(ToRoom::Admit { knock: "k2".into(), role: None })]
         );
         assert!(ui.knocks.is_empty());
+    }
+
+    #[test]
+    fn faces_speaking_and_local_media_toggles_work() {
+        let mut ui = RoomUi::new();
+        let mut r = room(1);
+        let img = Arc::new(Image::new(vec![255; 4 * 4 * 4], (4, 4)));
+        ui.set_face(2, Some(img));
+        ui.set_speaking(2, true);
+        assert!(ui.faces.contains_key(&2));
+        assert_eq!(ui.speaking.get(&2).copied(), Some(true));
+
+        // When member 2 has camera off in a state update, face is cleared.
+        r.state.members[1].camera = false;
+        ui.hear(&FromRoom::State { room: r.state.clone() }, 1);
+        assert!(!ui.faces.contains_key(&2));
+        assert_eq!(ui.speaking.get(&2).copied(), Some(true));
+
+        // Local tile Mic and Cam toggle buttons emit UiDoes::Mic / Camera.
+        drawn(&mut ui, &r);
+        let mic = centre(&ui, Hit::MicToggle);
+        assert_eq!(click(&mut ui, &r, mic), [UiDoes::Mic(true)]);
+        assert!(ui.local_mic);
+        let cam = centre(&ui, Hit::CamToggle);
+        assert_eq!(click(&mut ui, &r, cam), [UiDoes::Camera(true)]);
+        assert!(ui.local_cam);
+
+        // Removing member 2 clears speaking too.
+        r.state.members.retain(|m| m.id != 2);
+        ui.hear(&FromRoom::State { room: r.state.clone() }, 1);
+        assert!(!ui.speaking.contains_key(&2));
     }
 
     #[test]
