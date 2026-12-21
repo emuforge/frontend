@@ -25,6 +25,10 @@ pub trait RoomPort: Send + Sync {
     fn heard(&self) -> Vec<FromRoom>;
     /// Asks something of the room.
     fn ask(&self, ask: ToRoom);
+    /// One of the stream's settings changed in the menu: by its id, and its value as shown.
+    fn stream_setting(&self, id: &str, value: &str) {
+        let _ = (id, value);
+    }
 }
 
 /// A page of the room.

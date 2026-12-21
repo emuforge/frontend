@@ -681,6 +681,9 @@ impl InGame {
         for ask in self.take_room_asks() {
             port.ask(ask);
         }
+        for (id, value) in self.take_stream_changes() {
+            port.stream_setting(&id, &value);
+        }
         let heard = port.heard();
         if heard.is_empty() {
             return;

@@ -438,6 +438,16 @@ impl crate::room_menu::RoomPort for Playing {
             link.ask(ask);
         }
     }
+
+    fn stream_setting(&self, id: &str, value: &str) {
+        let message = match id {
+            "stream_scale" => ToGame::Scale { value: value.to_owned() },
+            "stream_bitrate" => ToGame::Bitrate { value: value.to_owned() },
+            "stream_volume" | "stream_stats_overlay" | "stream_antialiasing" => return,
+            _ => ToGame::Stream { id: id.to_owned(), value: value.to_owned() },
+        };
+        self.send(&message);
+    }
 }
 
 impl Drop for Playing {
