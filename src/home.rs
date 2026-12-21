@@ -556,6 +556,9 @@ pub struct Home {
     pub(crate) text: Text,
     pub(crate) logos: Logos,
     theme_spec: ThemeSpec,
+    /// The theme of the room this person is a guest in, which stands for their own while they are
+    /// in it, and is never kept.
+    room_theme: Option<ThemeSpec>,
     pub(crate) theme: Theme,
     pub(crate) provider: ProviderChoice,
     /// The provider of arcade games.
@@ -819,6 +822,7 @@ impl Home {
             text: Text::new(),
             logos,
             theme_spec: ThemeSpec::default(),
+            room_theme: None,
             theme: DARK,
             provider: ProviderChoice::RegVault,
             arcade_provider: ProviderChoice::ArcadeDb,
@@ -999,12 +1003,73 @@ impl Home {
             TabKind::System(s) => SYSTEMS.get(s).map(|sys| sys.folder),
             TabKind::All | TabKind::Favorites => None,
         };
-        let next = self.theme_spec.resolve(self.display.dark_mode, active_folder);
+        let next = match &self.room_theme {
+            Some(spec) => spec.resolve(self.display.dark_mode, None),
+            None => self.theme_spec.resolve(self.display.dark_mode, active_folder),
+        };
         if self.theme != next {
             self.theme = next;
             self.in_game.set_theme(next);
             self.changed = true;
         }
+    }
+
+    /// **The art of a room's games**, by their ids on the server, as the main window's cards
+    /// have it: the library's entry of each, and what the providers gave for it so far.
+    pub fn room_art(&mut self, ids: &[String]) -> std::collections::HashMap<String, crate::room_ui::GameArt> {
+        let wanted: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
+        let mut found: Vec<(String, usize)> = Vec::new();
+        for (at, game) in self.library.games.iter().enumerate() {
+            if let Some(id) = crate::remote::id_of(&game.path)
+                && wanted.contains(id)
+                && !found.iter().any(|(known, _)| known == id)
+            {
+                found.push((id.to_owned(), at));
+            }
+        }
+        let mut art = std::collections::HashMap::new();
+        for (id, at) in found {
+            let game = self.library.games[at].clone();
+            let (hero, logo, cover, blur) = self.artwork_of(&game);
+            let facts = self.facts_only_of(&game);
+            art.insert(
+                id,
+                crate::room_ui::GameArt {
+                    name: self.display_name(&game),
+                    system: game.system,
+                    cover,
+                    hero,
+                    logo,
+                    blur,
+                    year: facts.as_ref().and_then(|f| f.year.as_ref()).map(|y| y.value),
+                    stage: facts.as_ref().and_then(|f| f.stage.as_ref()).map(|(stage, _)| *stage),
+                },
+            );
+        }
+        art
+    }
+
+    /// **The theme of a room this person is a guest in**, as its host's lines give it; `None`
+    /// when they leave it.
+    pub fn set_room_theme(&mut self, lines: Option<&str>) {
+        let spec = lines.map(ThemeSpec::from_lines);
+        if self.room_theme != spec {
+            self.room_theme = spec;
+            self.refresh_theme();
+        }
+    }
+
+    /// **This person's theme as a room's guests see it**: its lines, with the dark or light
+    /// that it shows now rather than the guest's own system's.
+    #[must_use]
+    pub fn theme_lines(&self) -> String {
+        let mut spec = self.theme_spec.clone();
+        if spec.mode.is_none() {
+            let light = crate::style::is_light(self.theme.colours.background);
+            spec.mode = Some(if light { crate::theme::ThemeMode::Light } else { crate::theme::ThemeMode::Dark });
+        }
+        spec.dynamic_emulator = false;
+        spec.lines()
     }
 
     /// The currently resolved theme for drawing Home and Settings.
@@ -3480,6 +3545,10 @@ impl Home {
         playing.set_room(room.clone());
         self.in_game.set_room_port(room, Some(port));
         self.stream_bar = Some(crate::stream_play::NativeBar::new(playing.clone(), self.active_theme()));
+        if playing.hosting {
+            use crate::room_menu::RoomPort;
+            playing.ask(forge_stream::room::ToRoom::Theme { lines: self.theme_lines() });
+        }
         self.library.pause(true);
         if let Some(meta) = &self.meta {
             meta.pause(true);
@@ -8667,6 +8736,13 @@ impl View for Home {
 
     #[cfg(not(target_family = "wasm"))]
     fn game_bar(&mut self) -> Option<&mut dyn forge_app::shell::GameBar> {
+        // The games menu draws the games' art, which comes in as the providers give it.
+        if let Some(ids) = self.stream_bar.as_ref().and_then(crate::stream_play::NativeBar::art_wanted) {
+            let art = self.room_art(&ids);
+            if let Some(bar) = self.stream_bar.as_mut() {
+                bar.set_art(art);
+            }
+        }
         self.stream_bar.as_mut().map(|bar| bar as &mut dyn forge_app::shell::GameBar)
     }
 

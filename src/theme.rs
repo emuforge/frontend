@@ -614,6 +614,81 @@ impl Default for ThemeSpec {
 }
 
 impl ThemeSpec {
+    /// **Its lines, as `settings.txt` has them**: the mode, the emulator's theme, the custom
+    /// colours, the style and the ambient hero.
+    #[must_use]
+    pub fn lines(&self) -> String {
+        let on_off = |on: bool| if on { "on" } else { "off" };
+        let mut text = String::new();
+        if let Some(mode) = self.mode {
+            text.push_str(&format!("theme_mode = {}\n", mode.key()));
+        }
+        if let Some(emu) = &self.emulator {
+            text.push_str(&format!("emulator_theme = {emu}\n"));
+        }
+        if self.dynamic_emulator {
+            text.push_str("dynamic_emulator_theme = on\n");
+        }
+        if self.custom != CustomTheme::default() || self.mode == Some(ThemeMode::Custom) {
+            for slot in CustomSlot::ALL {
+                text.push_str(&format!("custom_theme.{} = {}\n", slot.key(), format_hex(self.custom.get(slot))));
+            }
+        }
+        text.push_str(&format!("style = {}\n", self.style.key()));
+        text.push_str(&format!("ambient_hero = {}\n", on_off(self.ambient_hero)));
+        text
+    }
+
+    /// One of its lines, by its key and value: `None` for a key that is not the theme's, and
+    /// `Some(false)` for a value it does not take.
+    pub fn read_line(&mut self, key: &str, value: &str) -> Option<bool> {
+        let ok = match key {
+            "style" => UiStyle::parse(value).map(|style| self.style = style).is_some(),
+            "ambient_hero" => {
+                self.ambient_hero = value != "off" && value != "false";
+                true
+            }
+            "scheme" | "theme_mode" => ThemeMode::parse(value).map(|mode| self.mode = Some(mode)).is_some(),
+            "emulator_theme" => {
+                if value.is_empty() || value.eq_ignore_ascii_case("none") {
+                    self.emulator = None;
+                    true
+                } else if let Some(pal) = emulator_theme_by_id(value) {
+                    self.emulator = Some(pal.id.to_owned());
+                    true
+                } else {
+                    false
+                }
+            }
+            "dynamic_emulator_theme" => {
+                self.dynamic_emulator = value == "on" || value == "true";
+                true
+            }
+            k if k.starts_with("custom_theme.") => {
+                match (CustomSlot::parse(&k["custom_theme.".len()..]), parse_hex(value)) {
+                    (Some(slot), Some(color)) => {
+                        self.custom.set_raw(slot, color);
+                        true
+                    }
+                    _ => false,
+                }
+            }
+            _ => return None,
+        };
+        Some(ok)
+    }
+
+    /// A theme from its lines ([`ThemeSpec::lines`]); what it does not know is left as the
+    /// default's.
+    #[must_use]
+    pub fn from_lines(text: &str) -> Self {
+        let mut spec = Self::default();
+        for (key, value) in text.lines().filter_map(|line| line.split_once('=')) {
+            let _ = spec.read_line(key.trim(), value.trim());
+        }
+        spec
+    }
+
     /// Resolves the active base mode (`Dark`, `Light`, or `Custom`), falling back to OS dark/light
     /// preference when the user has not explicitly overridden it.
     #[must_use]

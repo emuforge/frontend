@@ -113,6 +113,7 @@ mod tests {
                 members: vec![member(1, Role::Host), member(2, Role::Player), member(3, Role::Viewer)],
                 changing: None,
                 listed: true,
+                theme: None,
             },
             you,
             links: None,

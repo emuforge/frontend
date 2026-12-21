@@ -341,6 +341,8 @@ pub struct Playing {
     stats: Mutex<(crate::stream_hud::Mode, Option<forge_stream::game::Stats>, Option<f64>)>,
     /// How the server encodes the stream.
     encoding: Mutex<Encoding>,
+    /// The sticks the game reads, from its `info`: its controls have their directions.
+    axes: Mutex<&'static [forge_app::standalone::Axis]>,
     /// The times between the last pictures shown, in milliseconds, and when the last came.
     frametimes: Mutex<(std::collections::VecDeque<f32>, Option<Instant>)>,
 }
@@ -371,6 +373,7 @@ impl Playing {
             server: Mutex::new(None),
             stats: Mutex::new((crate::stream_hud::Mode::Off, None, None)),
             encoding: Mutex::new(Encoding::default()),
+            axes: Mutex::new(&[]),
             frametimes: Mutex::new((std::collections::VecDeque::new(), None)),
         });
         playing.swap(prepared);
@@ -411,6 +414,9 @@ impl Playing {
             *lock(&self.shape) = opened.shape;
         }
         *lock(&self.encoding) = opened.encoding;
+        if let Some(axes) = forge_app::mirror::axes(&opened.info) {
+            *lock(&self.axes) = axes;
+        }
         let stream = Stream::start(opened.media, opened.game, hooks);
         if lock(&self.stats).0 != crate::stream_hud::Mode::Off {
             stream.send(&ToGame::Stats { on: true });
@@ -733,6 +739,10 @@ impl Console for StreamConsole {
         *lock(&self.playing.shape)
     }
 
+    fn axes(&self) -> &'static [forge_app::standalone::Axis] {
+        *lock(&self.playing.axes)
+    }
+
     fn sound(&self) -> &[i16] {
         &[]
     }
@@ -844,6 +854,8 @@ pub struct NativeBar {
     welcomed: bool,
     /// Whether the UI asked for the whole screen.
     fullscreen: bool,
+    /// When the games' art was given last.
+    art_at: Option<Instant>,
     /// The room's game that the UI last said was swapped in.
     swapped: u32,
     /// The stats overlay's figures, made once a second, and what they were made from.
@@ -870,6 +882,7 @@ impl NativeBar {
             theme,
             welcomed: false,
             fullscreen: false,
+            art_at: None,
             swapped: 1,
             readings: None,
             counted: None,
@@ -934,6 +947,25 @@ impl NativeBar {
         let frametimes = lock(&self.playing.frametimes).0.clone();
         let mut text = crate::draw::Text::new();
         crate::stream_hud::draw(canvas, &mut text, *mode, readings, &frametimes, (10.0 * u, top), u);
+    }
+
+    /// The room's games whose art the games menu wants now, at most a few times a second: the
+    /// providers' pictures come in while it is open.
+    #[must_use]
+    pub fn art_wanted(&self) -> Option<Vec<String>> {
+        if !self.bar.wants_art() || self.art_at.is_some_and(|at| at.elapsed() < Duration::from_millis(400)) {
+            return None;
+        }
+        let room = self.playing.room()?;
+        let mut ids: Vec<String> = room.games.iter().map(|(id, _)| id.clone()).collect();
+        ids.push(room.state.game.id.clone());
+        Some(ids)
+    }
+
+    /// The art of the room's games ([`crate::home::Home::room_art`]).
+    pub fn set_art(&mut self, art: std::collections::HashMap<String, crate::room_ui::GameArt>) {
+        self.art_at = Some(Instant::now());
+        self.bar.set_art(art);
     }
 
     fn run(&mut self, does: Vec<crate::room_ui::UiDoes>) {

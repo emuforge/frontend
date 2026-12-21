@@ -12,13 +12,16 @@
 //! pointer, the wheel, typed text and a controller's buttons; it says nothing to the room itself.
 //! What is chosen comes out as [`UiDoes`], which the app or the page carries out.
 
+use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use forge_app::clock::Instant;
 use forge_app::shell::{Button, Pointer};
 use forge_stream::room::{FromRoom, Line, Member, Role, ToRoom};
 
-use crate::draw::{Canvas, Face, Rect, Rgba, Text};
+use crate::draw::{Canvas, Face, Image, Rect, Rgba, Text};
+use crate::meta::Stage;
 use crate::icons::ui;
 use crate::room_menu::RoomView;
 use crate::theme::{Colours, Theme};
@@ -47,6 +50,55 @@ const FLASH: Duration = Duration::from_millis(1200);
 const DRAG_FROM: f32 = 5.0;
 /// The longest name.
 const NAME_MAX: usize = 25;
+
+/// **What the games menu shows of a game**: its name and art, from the library's providers, as
+/// the main window's cards have them ([`crate::home::Home::room_art`]).
+#[derive(Clone, Default)]
+pub struct GameArt {
+    /// Its name.
+    pub name: String,
+    /// Its system, by its place in [`crate::SYSTEMS`].
+    pub system: usize,
+    /// Its cover or grid picture.
+    pub cover: Option<Arc<Image>>,
+    /// Its wide banner.
+    pub hero: Option<Arc<Image>>,
+    /// Its title logo.
+    pub logo: Option<Arc<Image>>,
+    /// Its banner or cover, blurred, for a backdrop.
+    pub blur: Option<Arc<Image>>,
+    /// The year it came out.
+    pub year: Option<u16>,
+    /// How far it gets in our core.
+    pub stage: Option<Stage>,
+}
+
+impl GameArt {
+    fn same(&self, other: &Self) -> bool {
+        let same = |a: &Option<Arc<Image>>, b: &Option<Arc<Image>>| match (a, b) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        self.name == other.name
+            && self.system == other.system
+            && same(&self.cover, &other.cover)
+            && same(&self.hero, &other.hero)
+            && same(&self.logo, &other.logo)
+            && same(&self.blur, &other.blur)
+    }
+}
+
+/// Each system's logo, for a card with no art.
+fn system_logos() -> &'static [Option<Image>] {
+    static LOGOS: OnceLock<Vec<Option<Image>>> = OnceLock::new();
+    LOGOS.get_or_init(|| crate::SYSTEMS.iter().map(|s| s.icon_png().and_then(|b| Image::png(&b))).collect())
+}
+
+/// A system's place in [`crate::SYSTEMS`] by its folder's name.
+fn system_at(folder: &str) -> Option<usize> {
+    crate::SYSTEMS.iter().position(|s| s.folder == folder)
+}
 
 /// What the room's UI asks of the app or the page.
 #[derive(Clone, Debug, PartialEq)]
@@ -84,6 +136,7 @@ enum Hit {
     CancelReply,
     Peek,
     Search,
+    Tab(Option<usize>),
     Game(usize),
     NameJoin,
     NameInput,
@@ -208,6 +261,14 @@ pub struct RoomUi {
     focus: Option<usize>,
     text: Option<Text>,
     changed: bool,
+    /// The theme it was drawn in last, and its faces of text.
+    theme: Theme,
+    face_r: Face,
+    face_b: Face,
+    /// The games' art, by their ids on the server.
+    art: HashMap<String, GameArt>,
+    /// The games menu's tab: a system, or all of them.
+    games_tab: Option<usize>,
 }
 
 impl Default for RoomUi {
@@ -258,6 +319,11 @@ impl RoomUi {
             focus: None,
             text: None,
             changed: true,
+            theme: crate::theme::ThemeSpec::default().resolve(Some(true), None),
+            face_r: Face::Regular,
+            face_b: Face::Bold,
+            art: HashMap::new(),
+            games_tab: None,
         }
     }
 
@@ -288,6 +354,22 @@ impl RoomUi {
         self.name = Some(suggested.chars().take(NAME_MAX).collect());
         self.input = Some(Input::Name);
         self.changed = true;
+    }
+
+    /// Whether the games menu is open, and so wants the games' art ([`RoomUi::set_art`]).
+    #[must_use]
+    pub fn wants_art(&self) -> bool {
+        self.games
+    }
+
+    /// The games' art, by their ids on the server. Pictures that came since are drawn.
+    pub fn set_art(&mut self, art: HashMap<String, GameArt>) {
+        let same = art.len() == self.art.len()
+            && art.iter().all(|(id, a)| self.art.get(id).is_some_and(|b| a.same(b)));
+        if !same {
+            self.art = art;
+            self.changed = true;
+        }
     }
 
     /// Whether it has to be drawn again: something changed, or the time came for an animation's
@@ -586,6 +668,10 @@ impl RoomUi {
             }
             Hit::CancelReply => self.reply_to = None,
             Hit::Search => self.input = Some(Input::Search),
+            Hit::Tab(tab) => {
+                self.games_tab = tab;
+                self.games_scroll = 0.0;
+            }
             Hit::Game(at) => {
                 let shown = self.games_shown(room);
                 if let Some((id, _)) = shown.get(at)
@@ -761,8 +847,9 @@ impl RoomUi {
         let search = self.search.trim().to_lowercase();
         room.games
             .iter()
+            .map(|(id, title)| (id.clone(), self.art.get(id).map_or_else(|| title.clone(), |a| a.name.clone())))
+            .filter(|(id, _)| self.games_tab.is_none() || self.art.get(id).map(|a| a.system) == self.games_tab)
             .filter(|(_, title)| search.is_empty() || title.to_lowercase().contains(&search))
-            .cloned()
             .collect()
     }
 
@@ -777,6 +864,9 @@ impl RoomUi {
         self.changed = false;
         self.hits.clear();
         self.drops.clear();
+        self.theme = *theme;
+        self.face_r = theme.types.row.face;
+        self.face_b = theme.types.button.face;
         let mut text = self.text.take().unwrap_or_default();
         let p = Palette::of(&theme.colours);
         let (w, h) = canvas.size();
@@ -831,7 +921,7 @@ impl RoomUi {
         if self.keyed
             && let Some(&(rect, _)) = self.focus.and_then(|f| self.hits.get(f))
         {
-            canvas.outline(rect.inset(-2.0 * s), 10.0 * s, 2.0 * s, p.accent);
+            crate::style::draw_focus_ring(canvas, rect, self.theme.sizes.radius * s, p.accent, &self.theme, s);
         }
         self.text = Some(text);
     }
@@ -849,13 +939,11 @@ impl RoomUi {
             Some(_) if dragging => (p.accent, Some(p.accent_border)),
             _ => (p.border_soft, None),
         };
-        if let Some(glow) = glow {
-            canvas.focus_glow(r, 10.0 * s, 10.0 * s, glow.alpha(110));
-        }
-        if dashed && glow.is_none() {
-            dashes(canvas, r, 10.0 * s, 2.0 * s, colour);
-        } else {
-            canvas.outline(r, 10.0 * s, 2.0 * s, colour);
+        let radius = self.theme.sizes.panel_radius * s;
+        if glow.is_some() {
+            crate::style::draw_focus_ring(canvas, r, radius, colour, &self.theme, s);
+        } else if dashed {
+            dashes(canvas, r, radius, 2.0 * s, p.border_strong);
         }
     }
 
@@ -863,15 +951,14 @@ impl RoomUi {
     fn pad_icon(&self, canvas: &mut Canvas<'_>, text: &mut Text, p: &Palette, theme: &Theme, r: Rect, seat: usize, alpha: u8) {
         let s = self.scale;
         let small = r.w < 50.0 * s;
-        canvas.rounded(r, 6.0 * s, p.surface.alpha(alpha));
-        canvas.outline(r, 6.0 * s, 1.0 * s, p.border_soft);
+        crate::style::draw_surface(canvas, r, &self.theme, s * if small { 0.5 } else { 1.0 }, p.surface.alpha(alpha), false);
         let size = if small { 16.0 * s } else { 24.0 * s };
         text.draw_centred(canvas, (r.x + r.w / 2.0, r.y + r.h / 2.0 + size * 0.35), ui::CONTROLLER, size, Face::Icons, p.text.alpha(alpha));
         let n = format!("{}", seat + 1);
         let ns = if small { 9.6 * s } else { 16.0 * s };
-        let nw = text.width(&n, ns, Face::Bold);
+        let nw = text.width(&n, ns, self.face_b);
         let (rx, by) = if small { (2.0 * s, 1.0 * s) } else { (6.0 * s, 4.0 * s) };
-        text.draw(canvas, (r.x + r.w - rx - nw, r.y + r.h - by - ns * 0.15), &n, ns, Face::Bold, theme.colours.player(seat));
+        text.draw(canvas, (r.x + r.w - rx - nw, r.y + r.h - by - ns * 0.15), &n, ns, self.face_b, theme.colours.player(seat));
     }
 
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
@@ -938,15 +1025,17 @@ impl RoomUi {
         if host {
             let r = Rect::new(x, y, narrow, tile_h);
             let lit = self.hovered(r) || self.games;
-            canvas.rounded(r, 10.0 * s, if lit { p.surface_alt } else { p.surface });
-            canvas.outline(r, 10.0 * s, 2.0 * s, if lit { p.accent_border } else { p.border_soft });
+            crate::style::draw_surface(canvas, r, &self.theme, s, if lit { p.surface_alt } else { p.surface }, lit);
+            if lit {
+                crate::style::draw_focus_ring(canvas, r, self.theme.sizes.panel_radius * s, p.accent, &self.theme, s);
+            }
             let cy = r.y + r.h / 2.0;
             text.draw_centred(canvas, (r.x + r.w / 2.0, cy - if small { -8.0 * s } else { 22.0 * s }), ui::GRID, 24.0 * s, Face::Icons, p.accent_text);
             if !small {
                 let mut ly = cy + 2.0 * s;
                 for letter in "GAMES".chars() {
                     let l = letter.to_string();
-                    text.draw_centred(canvas, (r.x + r.w / 2.0, ly + 9.0 * s), &l, 11.2 * s, Face::Bold, p.accent_text);
+                    text.draw_centred(canvas, (r.x + r.w / 2.0, ly + 9.0 * s), &l, 11.2 * s, self.face_b, p.accent_text);
                     ly += 12.0 * s;
                 }
             }
@@ -957,16 +1046,18 @@ impl RoomUi {
         {
             let r = Rect::new(x, y, narrow, tile_h);
             let lit = self.hovered(r) || self.people;
-            canvas.rounded(r, 10.0 * s, if lit { p.surface_alt } else { p.surface });
-            canvas.outline(r, 10.0 * s, 2.0 * s, if lit { p.accent_border } else { p.border_soft });
+            crate::style::draw_surface(canvas, r, &self.theme, s, if lit { p.surface_alt } else { p.surface }, lit);
+            if lit {
+                crate::style::draw_focus_ring(canvas, r, self.theme.sizes.panel_radius * s, p.accent, &self.theme, s);
+            }
             let cy = r.y + r.h / 2.0;
             text.draw_centred(canvas, (r.x + r.w / 2.0, cy - 4.0 * s), icon::USERS, 22.4 * s, Face::Icons, p.accent_text);
             let n = room.state.members.len().to_string();
-            let nw = text.width(&n, 12.0 * s, Face::Bold).max(8.0 * s) + 14.0 * s;
+            let nw = text.width(&n, 12.0 * s, self.face_b).max(8.0 * s) + 14.0 * s;
             let pill = Rect::new(r.x + (r.w - nw) / 2.0, cy + 8.0 * s, nw, 18.0 * s);
             canvas.rounded(pill, 9.0 * s, p.accent_soft);
             canvas.outline(pill, 9.0 * s, 1.0 * s, p.accent_border);
-            text.draw_centred(canvas, (pill.x + pill.w / 2.0, pill.y + 13.5 * s), &n, 12.0 * s, Face::Bold, p.accent_text);
+            text.draw_centred(canvas, (pill.x + pill.w / 2.0, pill.y + 13.5 * s), &n, 12.0 * s, self.face_b, p.accent_text);
             self.hits.push((r, Hit::People));
             x += narrow + gap;
         }
@@ -999,9 +1090,8 @@ impl RoomUi {
                 } else {
                     (p.surface_alt, p.muted, p.border_soft)
                 };
-                canvas.circle((r.x + 14.0 * s, r.y + 14.0 * s), 14.0 * s, bg);
-                canvas.ring((r.x + 14.0 * s, r.y + 14.0 * s), 14.0 * s, 1.0 * s, edge);
-                text.draw_centred(canvas, (r.x + 14.0 * s, r.y + 19.0 * s), glyph, 12.8 * s, Face::Icons, ink);
+                let _ = (bg, ink, edge);
+                crate::style::draw_button(canvas, text, r, Some(glyph), "", off, self.hovered(r), &self.theme, s);
                 self.hits.push((r, hit));
                 by += 32.0 * s;
             }
@@ -1011,7 +1101,7 @@ impl RoomUi {
         if host {
             // The controllers no one holds, which the host drags onto someone.
             let r = Rect::new(x, y, tile_w, tile_h);
-            canvas.rounded(r, 10.0 * s, Rgba(0, 0, 0, 255));
+            crate::style::draw_surface(canvas, r, &self.theme, s, p.bg, false);
             self.tile_frame(canvas, p, r, Some(DropTo::Box), true);
             self.drops.push((r, DropTo::Box));
             let inner = r.inset(10.0 * s);
@@ -1032,13 +1122,13 @@ impl RoomUi {
 
         let tile = |ui: &mut Self, canvas: &mut Canvas<'_>, text: &mut Text, member: &Member, mine: bool, x: f32| {
             let r = Rect::new(x, y, tile_w, tile_h);
-            canvas.rounded(r, 10.0 * s, p.surface);
+            crate::style::draw_surface(canvas, r, &ui.theme, s, p.surface, false);
             let initial: String = member.name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
             let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0 - 6.0 * s);
             let rad = if small { 22.0 * s } else { 32.0 * s };
             canvas.circle((cx, cy), rad, p.accent_soft);
             canvas.ring((cx, cy), rad, 1.0 * s, p.accent_border);
-            text.draw_centred(canvas, (cx, cy + rad * 0.3), &initial, rad * 0.8, Face::Bold, p.accent_text);
+            text.draw_centred(canvas, (cx, cy + rad * 0.3), &initial, rad * 0.8, ui.face_b, p.accent_text);
             let label = if mine {
                 if member.role == Role::Host { "Host".to_owned() } else { "You".to_owned() }
             } else {
@@ -1048,8 +1138,8 @@ impl RoomUi {
             canvas.push_clip(r);
             canvas.fill(name_bar, Rgba(0, 0, 0, 153));
             canvas.pop_clip();
-            let fitted = text.fit(&label, 12.8 * s, Face::Regular, r.w - 16.0 * s).into_owned();
-            text.draw(canvas, (r.x + 8.0 * s, name_bar.y + 16.5 * s), &fitted, 12.8 * s, Face::Regular, Rgba(255, 255, 255, 255));
+            let fitted = text.fit(&label, 12.8 * s, ui.face_r, r.w - 16.0 * s).into_owned();
+            text.draw(canvas, (r.x + 8.0 * s, name_bar.y + 16.5 * s), &fitted, 12.8 * s, ui.face_r, Rgba(255, 255, 255, 255));
             let drop = (host).then_some(DropTo::Member(member.id));
             ui.tile_frame(canvas, p, r, drop, false);
             if let Some(drop) = drop {
@@ -1113,11 +1203,8 @@ impl RoomUi {
             for (play, label) in [(true, "Player Invite Link"), (false, "Viewer Invite Link")] {
                 let b = Rect::new(inner.x, by, inner.w, bh);
                 let flash = self.flash.as_ref().filter(|_| self.copied == play).map(|(words, _)| words.clone());
-                canvas.shadow(b, 6.0 * s, 4.0 * s, 2.0 * s, Rgba(0, 0, 0, 102));
-                canvas.rounded(b, 6.0 * s, if self.hovered(b) { p.accent_strong } else { p.accent });
                 let words = flash.unwrap_or_else(|| label.to_owned());
-                let fitted = text.fit(&words, 12.8 * s, Face::Bold, b.w - 12.0 * s).into_owned();
-                text.draw_centred(canvas, (b.x + b.w / 2.0, b.y + b.h / 2.0 + 4.5 * s), &fitted, 12.8 * s, Face::Bold, p.on_accent);
+                crate::style::draw_button(canvas, text, b, Some(ui::LINK), &words, true, self.hovered(b), &self.theme, s);
                 if self.invite && t >= 1.0 {
                     self.hits.push((b, Hit::InviteLink(play)));
                 }
@@ -1159,8 +1246,7 @@ impl RoomUi {
         if self.chat_open {
             canvas.shadow(dock, 14.0 * s, 16.0 * s, -4.0 * s, Rgba(0, 0, 0, 140));
         }
-        canvas.rounded(dock, 14.0 * s, p.surface);
-        canvas.outline(dock, 14.0 * s, 1.0 * s, if self.chat_open { p.accent_border } else { p.border_soft });
+        crate::style::draw_surface(canvas, dock, &self.theme, s, p.surface, self.chat_open);
         if tile_room {
             // Crowded: only the chat's tab, with a dot for what was not read.
             text.draw_centred(canvas, (dock.x + dock.w / 2.0, dock.y + dock.h / 2.0 + 6.0 * s), icon::CHAT, 17.6 * s, Face::Icons, p.accent_text);
@@ -1184,10 +1270,10 @@ impl RoomUi {
         let mut blocks: Vec<(f32, usize)> = Vec::with_capacity(lines.len());
         for (at, line) in lines.iter().enumerate() {
             let height = if line.from == u32::MAX {
-                let wrapped = text.wrap(&line.text, 12.8 * s, Face::Regular, list.w - 48.0 * s, 4);
+                let wrapped = text.wrap(&line.text, 12.8 * s, self.face_r, list.w - 48.0 * s, 4);
                 16.0 * s + wrapped.len() as f32 * 16.0 * s
             } else {
-                let body = text.wrap(&line.text, 14.0 * s, Face::Regular, inner_w, 40);
+                let body = text.wrap(&line.text, 14.0 * s, self.face_r, inner_w, 40);
                 let quote = if line.reply_to.is_some() { 26.0 * s } else { 0.0 };
                 8.0 * s + 20.0 * s + quote + body.len() as f32 * 19.6 * s
             };
@@ -1206,14 +1292,14 @@ impl RoomUi {
                 continue;
             }
             if line.from == u32::MAX {
-                let wrapped = text.wrap(&line.text, 12.8 * s, Face::Regular, list.w - 48.0 * s, 4);
+                let wrapped = text.wrap(&line.text, 12.8 * s, self.face_r, list.w - 48.0 * s, 4);
                 let mid = y + 8.0 * s + 8.0 * s;
                 canvas.fill(Rect::new(list.x + 16.0 * s, mid - 0.5 * s, list.w - 32.0 * s, 1.0 * s), p.border_soft);
                 for (i, l) in wrapped.iter().enumerate() {
-                    let lw = text.width(l, 12.8 * s, Face::Regular);
+                    let lw = text.width(l, 12.8 * s, self.face_r);
                     let ly = y + 8.0 * s + i as f32 * 16.0 * s;
                     canvas.fill(Rect::new(list.x + (list.w - lw) / 2.0 - 8.0 * s, ly, lw + 16.0 * s, 16.0 * s), p.surface);
-                    text.draw_centred(canvas, (list.x + list.w / 2.0, ly + 12.0 * s), l, 12.8 * s, Face::Regular, p.muted);
+                    text.draw_centred(canvas, (list.x + list.w / 2.0, ly + 12.0 * s), l, 12.8 * s, self.face_r, p.muted);
                 }
                 y += height;
                 continue;
@@ -1225,8 +1311,8 @@ impl RoomUi {
             let mine = line.from == me;
             let sender = if mine { "You".to_owned() } else { line.name.clone() };
             let mut ly = y + 4.0 * s + 15.0 * s;
-            let sw = text.draw(canvas, (list.x + 16.0 * s, ly), &sender, 14.4 * s, Face::Bold, if mine { p.accent } else { p.text });
-            text.draw(canvas, (list.x + 16.0 * s + sw + 8.0 * s, ly), &self.time(line.at), 11.2 * s, Face::Regular, p.muted);
+            let sw = text.draw(canvas, (list.x + 16.0 * s, ly), &sender, 14.4 * s, self.face_b, if mine { p.accent } else { p.text });
+            text.draw(canvas, (list.x + 16.0 * s + sw + 8.0 * s, ly), &self.time(line.at), 11.2 * s, self.face_r, p.muted);
             ly += 5.0 * s;
             if let Some(answered) = line.reply_to {
                 let quoted = lines.iter().find(|l| l.id == answered);
@@ -1241,18 +1327,17 @@ impl RoomUi {
                         format!("{}  {cut}{more}", l.name)
                     },
                 );
-                let fitted = text.fit(&words, 13.6 * s, Face::Regular, q.w - 16.0 * s).into_owned();
-                text.draw(canvas, (q.x + 8.0 * s, q.y + 15.5 * s), &fitted, 13.6 * s, Face::Regular, p.muted);
+                let fitted = text.fit(&words, 13.6 * s, self.face_r, q.w - 16.0 * s).into_owned();
+                text.draw(canvas, (q.x + 8.0 * s, q.y + 15.5 * s), &fitted, 13.6 * s, self.face_r, p.muted);
                 ly += 26.0 * s;
             }
-            for body in text.wrap(&line.text, 14.0 * s, Face::Regular, inner_w, 40) {
+            for body in text.wrap(&line.text, 14.0 * s, self.face_r, inner_w, 40) {
                 ly += 19.6 * s;
-                text.draw(canvas, (list.x + 16.0 * s, ly - 5.0 * s), &body, 14.0 * s, Face::Regular, p.text);
+                text.draw(canvas, (list.x + 16.0 * s, ly - 5.0 * s), &body, 14.0 * s, self.face_r, p.text);
             }
             if lit && line.id != 0 {
                 let b = Rect::new(r.x + r.w - 40.0 * s, r.y - 2.0 * s, 32.0 * s, 28.0 * s);
-                canvas.rounded(b, 8.0 * s, p.surface);
-                canvas.outline(b, 8.0 * s, 1.0 * s, p.border_soft);
+                crate::style::draw_surface(canvas, b, &self.theme, s * 0.6, p.surface, false);
                 text.draw_centred(canvas, (b.x + b.w / 2.0, b.y + 19.0 * s), icon::REPLY, 14.4 * s, Face::Icons, if self.hovered(b) { p.text } else { p.muted });
                 self.hits.push((b, Hit::Reply(line.id)));
             }
@@ -1265,9 +1350,9 @@ impl RoomUi {
             canvas.fill(b, p.surface_alt);
             canvas.fill(Rect::new(b.x, b.y, b.w, 1.0 * s), p.border_soft);
             let lead = "Replying to ";
-            let lw = text.draw(canvas, (b.x + 24.0 * s, b.y + 19.5 * s), lead, 12.8 * s, Face::Regular, p.muted);
-            let fitted = text.fit(&to, 12.8 * s, Face::Bold, b.w - 80.0 * s - lw).into_owned();
-            text.draw(canvas, (b.x + 24.0 * s + lw, b.y + 19.5 * s), &fitted, 12.8 * s, Face::Bold, p.text);
+            let lw = text.draw(canvas, (b.x + 24.0 * s, b.y + 19.5 * s), lead, 12.8 * s, self.face_r, p.muted);
+            let fitted = text.fit(&to, 12.8 * s, self.face_b, b.w - 80.0 * s - lw).into_owned();
+            text.draw(canvas, (b.x + 24.0 * s + lw, b.y + 19.5 * s), &fitted, 12.8 * s, self.face_b, p.text);
             let x = Rect::new(b.x + b.w - 34.0 * s, b.y, 30.0 * s, b.h);
             text.draw_centred(canvas, (x.x + x.w / 2.0, b.y + 20.0 * s), ui::CLOSE, 14.0 * s, Face::Icons, p.muted);
             self.hits.push((x, Hit::CancelReply));
@@ -1278,10 +1363,10 @@ impl RoomUi {
         let field = Rect::new(form.x + 8.0 * s + 4.8 * s, form.y, form.w - 70.0 * s, form_h);
         let typing = self.input == Some(Input::Chat);
         if self.typed.is_empty() && !typing {
-            text.draw(canvas, (field.x, field.y + 25.0 * s), "Type a message...", 14.4 * s, Face::Regular, p.muted);
+            text.draw(canvas, (field.x, field.y + 25.0 * s), "Type a message...", 14.4 * s, self.face_r, p.muted);
         } else {
-            let shown = text.fit_tail(&self.typed, 14.4 * s, Face::Regular, field.w).to_owned();
-            let tw = text.draw(canvas, (field.x, field.y + 25.0 * s), &shown, 14.4 * s, Face::Regular, p.text);
+            let shown = text.fit_tail(&self.typed, 14.4 * s, self.face_r, field.w).to_owned();
+            let tw = text.draw(canvas, (field.x, field.y + 25.0 * s), &shown, 14.4 * s, self.face_r, p.text);
             if typing && crate::draw::caret_visible(Instant::now()) {
                 canvas.fill(Rect::new(field.x + tw + 1.0 * s, field.y + 12.0 * s, 1.5 * s, 17.0 * s), p.accent);
             }
@@ -1304,17 +1389,15 @@ impl RoomUi {
         let x = w - 10.0 * s - width;
         let mut y = bottom - 10.0 * s;
         for peek in self.peeks.clone().iter().rev() {
-            let body = text.wrap(&peek.text, 13.6 * s, Face::Regular, width - 24.0 * s, 4);
+            let body = text.wrap(&peek.text, 13.6 * s, self.face_r, width - 24.0 * s, 4);
             let height = 16.0 * s + 17.0 * s + body.len() as f32 * 18.0 * s;
             let r = Rect::new(x, y - height, width, height);
-            canvas.shadow(r, 12.0 * s, 12.0 * s, 4.0 * s, Rgba(0, 0, 0, 102));
-            canvas.rounded(r, 12.0 * s, p.surface_alt);
-            canvas.outline(r, 12.0 * s, 1.0 * s, p.border_strong);
-            text.draw(canvas, (r.x + 12.0 * s, r.y + 20.0 * s), &peek.sender, 13.6 * s, Face::Bold, p.accent_text);
+            crate::style::draw_surface(canvas, r, &self.theme, s, p.surface_alt, true);
+            text.draw(canvas, (r.x + 12.0 * s, r.y + 20.0 * s), &peek.sender, 13.6 * s, self.face_b, p.accent_text);
             let mut ly = r.y + 20.0 * s;
             for l in body {
                 ly += 18.0 * s;
-                text.draw(canvas, (r.x + 12.0 * s, ly), &l, 13.6 * s, Face::Regular, p.text);
+                text.draw(canvas, (r.x + 12.0 * s, ly), &l, 13.6 * s, self.face_r, p.text);
             }
             self.hits.push((r, Hit::Peek));
             y -= height + 8.0 * s;
@@ -1335,20 +1418,18 @@ impl RoomUi {
         let width = (340.0 * s).min(w - 40.0 * s);
         let height = (head + 12.0 * s + row_h * people.len() as f32).min((420.0 * s).min(h - self.bar_height - 30.0 * s));
         let r = Rect::new(20.0 * s, h - self.bar_height - 10.0 * s - height, width, height);
-        canvas.shadow(r, 14.0 * s, 20.0 * s, 5.0 * s, Rgba(0, 0, 0, 140));
-        canvas.rounded(r, 14.0 * s, p.surface);
-        canvas.outline(r, 14.0 * s, 1.0 * s, p.border_soft);
+        crate::style::draw_surface(canvas, r, &self.theme, s, p.surface, true);
         canvas.push_clip(r);
         let header = Rect::new(r.x, r.y, r.w, head);
         canvas.fill(header, p.surface_alt);
         canvas.fill(Rect::new(r.x, r.y + head - 1.0 * s, r.w, 1.0 * s), p.border_soft);
-        text.draw(canvas, (r.x + 14.0 * s, r.y + 27.0 * s), "People", 15.0 * s, Face::Bold, p.text);
+        text.draw(canvas, (r.x + 14.0 * s, r.y + 27.0 * s), "People", 15.0 * s, self.face_b, p.text);
         let n = people.len().to_string();
-        let nw = text.width(&n, 12.0 * s, Face::Bold).max(8.0 * s) + 14.0 * s;
+        let nw = text.width(&n, 12.0 * s, self.face_b).max(8.0 * s) + 14.0 * s;
         let pill = Rect::new(r.x + r.w - 14.0 * s - nw, r.y + 13.0 * s, nw, 18.0 * s);
         canvas.rounded(pill, 9.0 * s, p.accent_soft);
         canvas.outline(pill, 9.0 * s, 1.0 * s, p.accent_border);
-        text.draw_centred(canvas, (pill.x + pill.w / 2.0, pill.y + 13.5 * s), &n, 12.0 * s, Face::Bold, p.accent_text);
+        text.draw_centred(canvas, (pill.x + pill.w / 2.0, pill.y + 13.5 * s), &n, 12.0 * s, self.face_b, p.accent_text);
         let mut y = r.y + head + 6.0 * s;
         for member in people {
             let row = Rect::new(r.x + 6.0 * s, y, r.w - 12.0 * s, row_h - 4.0 * s);
@@ -1359,27 +1440,27 @@ impl RoomUi {
             canvas.circle((cx, cy), 16.0 * s, p.accent_soft);
             canvas.ring((cx, cy), 16.0 * s, 1.0 * s, p.accent_border);
             let initial: String = member.name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
-            text.draw_centred(canvas, (cx, cy + 5.0 * s), &initial, 14.0 * s, Face::Bold, p.accent_text);
+            text.draw_centred(canvas, (cx, cy + 5.0 * s), &initial, 14.0 * s, self.face_b, p.accent_text);
             let tx = cx + 16.0 * s + 10.0 * s;
             let seats = room.state.seats_of(member.id);
             let chips_w = seats.len() as f32 * 34.0 * s;
             let mine = member.id == room.you;
             let name_w = row.x + row.w - tx - chips_w - 8.0 * s;
-            let fitted = text.fit(&member.name, 14.4 * s, Face::Regular, name_w - if mine { 40.0 * s } else { 0.0 }).into_owned();
-            let nw = text.draw(canvas, (tx, row.y + 19.0 * s), &fitted, 14.4 * s, Face::Regular, p.text);
+            let fitted = text.fit(&member.name, 14.4 * s, self.face_r, name_w - if mine { 40.0 * s } else { 0.0 }).into_owned();
+            let nw = text.draw(canvas, (tx, row.y + 19.0 * s), &fitted, 14.4 * s, self.face_r, p.text);
             if mine {
-                text.draw(canvas, (tx + nw, row.y + 19.0 * s), " (you)", 14.4 * s, Face::Regular, p.muted);
+                text.draw(canvas, (tx + nw, row.y + 19.0 * s), " (you)", 14.4 * s, self.face_r, p.muted);
             }
             let role = match member.role {
                 Role::Host => "Runs the session",
                 Role::Player => "Player",
                 Role::Viewer => "Viewer",
             };
-            text.draw(canvas, (tx, row.y + 35.0 * s), role, 12.0 * s, Face::Regular, p.muted);
+            text.draw(canvas, (tx, row.y + 35.0 * s), role, 12.0 * s, self.face_r, p.muted);
             let mut cx = row.x + row.w - 8.0 * s - chips_w;
             for seat in seats {
                 let w0 = text.draw(canvas, (cx, cy + 5.0 * s), ui::CONTROLLER, 13.0 * s, Face::Icons, p.accent_text);
-                text.draw(canvas, (cx + w0 + 3.0 * s, cy + 5.0 * s), &(seat + 1).to_string(), 12.0 * s, Face::Bold, theme.colours.player(seat));
+                text.draw(canvas, (cx + w0 + 3.0 * s, cy + 5.0 * s), &(seat + 1).to_string(), 12.0 * s, self.face_b, theme.colours.player(seat));
                 cx += 34.0 * s;
             }
             y += row_h;
@@ -1391,83 +1472,172 @@ impl RoomUi {
         self.hits.push((r, Hit::Inside));
     }
 
+    /// **The games menu**, the host's start menu: the game that plays on top, as the pause menu
+    /// shows it (its banner and logo), then tabs for the systems and a search, and the games as the
+    /// main window's thumbnail cards. One chosen starts in place of the one that plays.
+    #[allow(clippy::too_many_lines)]
     fn draw_games(&mut self, canvas: &mut Canvas<'_>, text: &mut Text, p: &Palette, room: &RoomView, (w, h): (f32, f32)) {
         let s = self.scale;
-        let width = (380.0 * s).min(w - 40.0 * s);
-        let height = (450.0 * s).min(h - self.bar_height - 40.0 * s);
+        let theme = self.theme;
+        let c = theme.colours;
+        let width = (w - 40.0 * s).min(1240.0 * s);
+        let height = (h - self.bar_height - 40.0 * s).max(240.0 * s);
         let r = Rect::new(20.0 * s, h - self.bar_height - 20.0 * s - height, width, height);
-        canvas.shadow(r, 14.0 * s, 20.0 * s, 5.0 * s, Rgba(0, 0, 0, 140));
-        canvas.rounded(r, 14.0 * s, p.surface);
-        canvas.outline(r, 14.0 * s, 1.0 * s, p.border_soft);
+        crate::style::draw_surface(canvas, r, &theme, s, c.panel, true);
         self.hits.push((r, Hit::Inside));
         canvas.push_clip(r);
-        // One tab, as SealSkin's start menu has two: launching is all a room does yet.
-        let tabs = Rect::new(r.x, r.y, r.w, 44.0 * s);
-        canvas.fill(tabs, p.surface_alt);
-        canvas.fill(Rect::new(r.x, tabs.y + tabs.h - 1.0 * s, r.w, 1.0 * s), p.border_soft);
-        let tab = Rect::new(r.x, r.y, r.w, 44.0 * s);
-        canvas.fill(tab, p.surface);
-        canvas.fill(Rect::new(tab.x, tab.y + tab.h - 3.0 * s, tab.w, 3.0 * s), p.accent);
-        text.draw_centred(canvas, (tab.x + tab.w / 2.0, tab.y + 27.0 * s), "Games", 14.4 * s, Face::Bold, p.accent_text);
+        let pad = 16.0 * s;
 
-        let view = Rect::new(r.x + 15.0 * s, tabs.y + tabs.h + 15.0 * s, r.w - 30.0 * s, r.h - tabs.h - 30.0 * s);
-        let search = Rect::new(view.x, view.y, view.w, 34.0 * s);
+        // The game that plays, as the pause menu has it.
+        let playing = &room.state.game;
+        let art = self.art.get(&playing.id).cloned().unwrap_or_else(|| GameArt {
+            name: playing.title.clone(),
+            system: system_at(&playing.system).unwrap_or(0),
+            ..GameArt::default()
+        });
+        let sys = &crate::SYSTEMS[art.system.min(crate::SYSTEMS.len() - 1)];
+        let hero = Rect::new(r.x + pad, r.y + pad, r.w - 2.0 * pad, (height * 0.3).clamp(110.0 * s, 230.0 * s));
+        crate::style::draw_hero_header(
+            canvas,
+            text,
+            hero,
+            art.hero.as_deref(),
+            art.logo.as_deref(),
+            art.cover.as_deref(),
+            art.blur.as_deref(),
+            &art.name,
+            sys.label,
+            crate::home::short_system_code(sys.folder),
+            art.year,
+            system_logos().get(art.system).and_then(Option::as_ref),
+            c.system(art.system),
+            art.stage,
+            &theme,
+            s,
+        );
+        let chip = if room.state.changing.is_some() { "STARTING THE NEXT GAME" } else { "NOW PLAYING" };
+        let cw = text.width(chip, 11.0 * s, self.face_b) + 20.0 * s;
+        let chip_r = Rect::new(hero.x + 12.0 * s, hero.y + 12.0 * s, cw, 24.0 * s);
+        canvas.rounded(chip_r, 12.0 * s, c.accent);
+        text.draw_centred(canvas, (chip_r.x + cw / 2.0, chip_r.y + 16.5 * s), chip, 11.0 * s, self.face_b, c.on_accent);
+
+        // The systems' tabs, and the search.
+        let mut systems: Vec<usize> = room.games.iter().filter_map(|(id, _)| self.art.get(id).map(|a| a.system)).collect();
+        systems.sort_unstable();
+        systems.dedup();
+        let tabs_y = hero.y + hero.h + 12.0 * s;
+        let tab_h = 34.0 * s;
+        let search_w = (r.w * 0.28).clamp(160.0 * s, 300.0 * s);
+        let mut x = r.x + pad;
+        let tabs: Vec<(Option<usize>, &str)> =
+            std::iter::once((None, "All")).chain(systems.iter().map(|&i| (Some(i), crate::SYSTEMS[i].label))).collect();
+        for (tab, label) in tabs {
+            let lw = text.width(label, theme.types.button.size * s, self.face_b) + 28.0 * s;
+            if x + lw > r.x + r.w - pad - search_w - 12.0 * s {
+                break;
+            }
+            let t = Rect::new(x, tabs_y, lw, tab_h);
+            let on = self.games_tab == tab;
+            crate::style::draw_button(canvas, text, t, None, label, on, self.hovered(t) && !on, &theme, s);
+            self.hits.push((t, Hit::Tab(tab)));
+            x += lw + 8.0 * s;
+        }
+        let search = Rect::new(r.x + r.w - pad - search_w, tabs_y, search_w, tab_h);
         let focused = self.input == Some(Input::Search);
-        canvas.rounded(search, 10.0 * s, p.bg);
-        canvas.outline(search, 10.0 * s, 1.0 * s, if focused { p.accent } else if self.hovered(search) { p.accent_border } else { p.border_strong });
-        text.draw(canvas, (search.x + 10.0 * s, search.y + 23.0 * s), ui::SEARCH, 14.0 * s, Face::Icons, p.muted);
-        if self.search.is_empty() {
-            text.draw(canvas, (search.x + 30.0 * s, search.y + 22.0 * s), "Search games...", 13.3 * s, Face::Regular, p.muted);
-        } else {
-            let shown = text.fit_tail(&self.search, 13.3 * s, Face::Regular, search.w - 40.0 * s).to_owned();
-            text.draw(canvas, (search.x + 30.0 * s, search.y + 22.0 * s), &shown, 13.3 * s, Face::Regular, p.text);
+        crate::style::draw_surface(canvas, search, &theme, s * 0.6, c.background, false);
+        if focused {
+            crate::style::draw_focus_ring(canvas, search, theme.sizes.radius * s, c.accent, &theme, s);
+        }
+        text.draw(canvas, (search.x + 10.0 * s, search.y + 23.0 * s), ui::SEARCH, 14.0 * s, Face::Icons, c.dim);
+        let shown = if self.search.is_empty() { "Search games..." } else { self.search.as_str() };
+        let shown = text.fit_tail(shown, 13.5 * s, self.face_r, search.w - 44.0 * s).to_owned();
+        let tw = text.draw(canvas, (search.x + 32.0 * s, search.y + 22.0 * s), &shown, 13.5 * s, self.face_r, if self.search.is_empty() { c.dim } else { c.text });
+        if focused && !self.search.is_empty() && crate::draw::caret_visible(Instant::now()) {
+            canvas.fill(Rect::new(search.x + 33.0 * s + tw, search.y + 9.0 * s, 1.5 * s, 16.0 * s), c.accent);
         }
         self.hits.push((search, Hit::Search));
 
-        let grid = Rect::new(view.x, search.y + search.h + 15.0 * s, view.w, view.y + view.h - (search.y + search.h + 15.0 * s));
+        // The games, as the main window's tiles.
+        let grid = Rect::new(r.x + pad, tabs_y + tab_h + 12.0 * s, r.w - 2.0 * pad, r.y + r.h - pad - (tabs_y + tab_h + 12.0 * s));
         let games = self.games_shown(room);
-        let gap = 15.0 * s;
-        let cols = (((grid.w + gap) / (80.0 * s + gap)).floor() as usize).max(1);
-        let card_w = (grid.w - gap * (cols - 1) as f32) / cols as f32;
-        let card_h = 104.0 * s;
-        let rows = games.len().div_ceil(cols);
-        let total = rows as f32 * (card_h + gap);
+        let gap = 14.0 * s;
+        let least = theme.cards.tile_width * s * 0.8;
+        let columns = (((grid.w + gap) / (least + gap)).floor() as usize).max(1);
+        let tile_w = (grid.w - gap * (columns as f32 - 1.0)) / columns as f32;
+        let tile_h = tile_w * theme.cards.tile_shape;
+        let rows = games.len().div_ceil(columns);
+        let total = rows as f32 * (tile_h + gap);
         self.games_scroll = self.games_scroll.min((total - grid.h).max(0.0));
         canvas.push_clip(grid);
         for (at, (id, title)) in games.iter().enumerate() {
-            let (col, row) = (at % cols, at / cols);
-            let c = Rect::new(grid.x + col as f32 * (card_w + gap), grid.y + row as f32 * (card_h + gap) - self.games_scroll, card_w, card_h);
-            if c.y + c.h < grid.y || c.y > grid.y + grid.h {
+            let (row, col) = (at / columns, at % columns);
+            let tile = Rect::new(grid.x + col as f32 * (tile_w + gap), grid.y + row as f32 * (tile_h + gap) - self.games_scroll, tile_w, tile_h);
+            if tile.y + tile.h < grid.y || tile.y > grid.y + grid.h {
                 continue;
             }
-            let active = *id == room.state.game.id;
+            let current = *id == playing.id;
             let pending = room.state.changing.as_deref() == Some(id.as_str());
-            if active {
-                canvas.focus_glow(c, 6.0 * s, 12.0 * s, p.accent_border);
-                canvas.rounded(c, 6.0 * s, p.accent_soft);
-                canvas.outline(c, 6.0 * s, 1.0 * s, p.accent);
-            } else if self.hovered(c) {
-                canvas.rounded(c, 6.0 * s, p.surface_alt);
+            let lit = self.hovered(tile) && !current;
+            crate::style::draw_surface(canvas, tile, &theme, s, c.panel.alpha(236), lit || current);
+            self.draw_card(canvas, text, tile.inset(6.0 * s), id, title, s);
+            if current || pending {
+                let label = if current { "PLAYING" } else { "STARTING..." };
+                let lw = text.width(label, 11.0 * s, self.face_b) + 16.0 * s;
+                let b = Rect::new(tile.x + tile.w - lw - 10.0 * s, tile.y + 10.0 * s, lw, 22.0 * s);
+                canvas.rounded(b, 11.0 * s, c.accent);
+                text.draw_centred(canvas, (b.x + lw / 2.0, b.y + 15.5 * s), label, 11.0 * s, self.face_b, c.on_accent);
             }
-            let alpha = if pending { 153 } else { 255 };
-            let icon = Rect::new(c.x + (c.w - 48.0 * s) / 2.0, c.y + 10.0 * s, 48.0 * s, 48.0 * s);
-            canvas.rounded(icon, 4.0 * s, Rgba(255, 255, 255, 13));
-            if pending {
-                text.draw_centred(canvas, (icon.x + 24.0 * s, icon.y + 30.0 * s), ui::REFRESH, 22.0 * s, Face::Icons, p.accent);
-            } else {
-                text.draw_centred(canvas, (icon.x + 24.0 * s, icon.y + 32.0 * s), ui::CONTROLLER, 24.0 * s, Face::Icons, p.muted.alpha(alpha));
+            if current || lit {
+                let colour = self.art.get(id).map_or(c.accent, |a| c.system(a.system));
+                crate::style::draw_focus_ring(canvas, tile, theme.sizes.panel_radius * s, colour, &theme, s);
             }
-            let label = if pending { "Loading...".to_owned() } else { title.clone() };
-            for (i, l) in text.wrap(&label, 12.8 * s, Face::Regular, c.w - 12.0 * s, 2).iter().enumerate() {
-                text.draw_centred(canvas, (c.x + c.w / 2.0, icon.y + icon.h + 18.0 * s + i as f32 * 15.4 * s), l, 12.8 * s, Face::Regular, p.text.alpha(alpha));
-            }
-            if !active && !pending {
-                let visible = Rect::new(c.x, c.y.max(grid.y), c.w, (c.y + c.h).min(grid.y + grid.h) - c.y.max(grid.y));
+            if !current && !pending {
+                let visible = Rect::new(tile.x, tile.y.max(grid.y), tile.w, (tile.y + tile.h).min(grid.y + grid.h) - tile.y.max(grid.y));
                 self.hits.push((visible, Hit::Game(at)));
             }
         }
+        if games.is_empty() {
+            text.draw_centred(canvas, (grid.x + grid.w / 2.0, grid.y + 40.0 * s), "No games here", 15.0 * s, self.face_r, c.dim);
+        }
         canvas.pop_clip();
         canvas.pop_clip();
+        let _ = p;
+    }
+
+    /// A game's card as the main window's tiles draw it: its picture with its name under it, or
+    /// the style's card for a game with no art.
+    fn draw_card(&self, canvas: &mut Canvas<'_>, text: &mut Text, card: Rect, id: &str, title: &str, s: f32) {
+        let theme = &self.theme;
+        let art = self.art.get(id);
+        if let Some(cover) = art.and_then(|a| a.cover.as_ref()) {
+            let kind = theme.cards.tile_name;
+            let mut area = card;
+            area.h -= kind.size * s * 1.9;
+            let face = if theme.style == crate::theme::UiStyle::Folio { Face::SerifBold } else { kind.face };
+            let name = text.fit(title, kind.size * s, face, card.w - 8.0 * s).into_owned();
+            text.draw_centred(canvas, (card.x + card.w / 2.0, card.y + card.h - kind.size * s * 0.45), &name, kind.size * s, face, theme.colours.text);
+            crate::cards::picture(canvas, area, cover, theme, s);
+            if let Some(stage) = art.and_then(|a| a.stage) {
+                crate::cards::stage(canvas, text, area, stage, theme, s);
+            }
+            return;
+        }
+        let system = art.map_or(0, |a| a.system);
+        let sys = &crate::SYSTEMS[system.min(crate::SYSTEMS.len() - 1)];
+        crate::style::draw_no_art_card(
+            canvas,
+            text,
+            card,
+            title,
+            sys.label,
+            crate::home::short_system_code(sys.folder),
+            art.and_then(|a| a.year),
+            system_logos().get(system).and_then(Option::as_ref),
+            theme.colours.system(system),
+            theme,
+            s,
+            false,
+        );
     }
 
     fn draw_name(&mut self, canvas: &mut Canvas<'_>, text: &mut Text, p: &Palette, name: &str, (w, h): (f32, f32)) {
@@ -1475,27 +1645,25 @@ impl RoomUi {
         canvas.fill(Rect::new(0.0, 0.0, w, h), Rgba(0, 0, 0, 153));
         self.hits.push((Rect::new(0.0, 0.0, w, h), Hit::Inside));
         let r = Rect::new((w - 400.0 * s) / 2.0, (h - 230.0 * s) / 2.0, 400.0 * s, 230.0 * s);
-        canvas.rounded(r, 14.0 * s, p.surface);
-        canvas.outline(r, 14.0 * s, 1.0 * s, p.border_soft);
+        crate::style::draw_surface(canvas, r, &self.theme, s, p.surface, true);
         let x = r.x + 24.0 * s;
-        text.draw(canvas, (x, r.y + 44.0 * s), "Welcome!", 18.7 * s, Face::Bold, p.accent_text);
-        text.draw(canvas, (x, r.y + 76.0 * s), "Please choose a username to join the session.", 14.4 * s, Face::Regular, p.muted);
+        text.draw(canvas, (x, r.y + 44.0 * s), "Welcome!", 18.7 * s, self.face_b, p.accent_text);
+        text.draw(canvas, (x, r.y + 76.0 * s), "Please choose a username to join the session.", 14.4 * s, self.face_r, p.muted);
         let field = Rect::new(x, r.y + 96.0 * s, r.w - 48.0 * s, 44.0 * s);
         let typing = self.input == Some(Input::Name);
         canvas.rounded(field, 10.0 * s, p.bg);
         canvas.outline(field, 10.0 * s, 1.0 * s, if typing { p.accent } else { p.border_strong });
         if name.is_empty() {
-            text.draw(canvas, (field.x + 12.0 * s, field.y + 28.0 * s), "Your Name", 16.0 * s, Face::Regular, p.muted);
+            text.draw(canvas, (field.x + 12.0 * s, field.y + 28.0 * s), "Your Name", 16.0 * s, self.face_r, p.muted);
         } else {
-            let tw = text.draw(canvas, (field.x + 12.0 * s, field.y + 28.0 * s), name, 16.0 * s, Face::Regular, p.text);
+            let tw = text.draw(canvas, (field.x + 12.0 * s, field.y + 28.0 * s), name, 16.0 * s, self.face_r, p.text);
             if typing && crate::draw::caret_visible(Instant::now()) {
                 canvas.fill(Rect::new(field.x + 13.0 * s + tw, field.y + 12.0 * s, 1.5 * s, 20.0 * s), p.accent);
             }
         }
         self.hits.push((field, Hit::NameInput));
         let join = Rect::new(x, field.y + field.h + 16.0 * s, r.w - 48.0 * s, 44.0 * s);
-        canvas.rounded(join, 10.0 * s, if self.hovered(join) { p.accent_strong } else { p.accent });
-        text.draw_centred(canvas, (join.x + join.w / 2.0, join.y + 28.0 * s), "Join", 16.0 * s, Face::Bold, p.on_accent);
+        crate::style::draw_button(canvas, text, join, None, "Join", true, self.hovered(join), &self.theme, s);
         self.hits.push((join, Hit::NameJoin));
     }
 
@@ -1503,10 +1671,10 @@ impl RoomUi {
         let s = self.scale;
         let (w, h) = canvas.size();
         canvas.fill(Rect::new(0.0, 0.0, w, h), Rgba(0, 0, 0, 217));
-        text.draw_centred(canvas, (w / 2.0, h / 2.0 - 10.0 * s), "Disconnected", 32.0 * s, Face::Bold, p.accent_text);
-        text.draw_centred(canvas, (w / 2.0, h / 2.0 + 30.0 * s), "The session has ended.", 17.6 * s, Face::Regular, p.text);
+        text.draw_centred(canvas, (w / 2.0, h / 2.0 - 10.0 * s), "Disconnected", 32.0 * s, self.face_b, p.accent_text);
+        text.draw_centred(canvas, (w / 2.0, h / 2.0 + 30.0 * s), "The session has ended.", 17.6 * s, self.face_r, p.text);
         if !reason.is_empty() {
-            text.draw_centred(canvas, (w / 2.0, h / 2.0 + 58.0 * s), reason, 14.0 * s, Face::Regular, p.muted);
+            text.draw_centred(canvas, (w / 2.0, h / 2.0 + 58.0 * s), reason, 14.0 * s, self.face_r, p.muted);
         }
     }
 }
@@ -1562,6 +1730,7 @@ mod tests {
                 members: vec![member(1, Role::Host), member(2, Role::Player), member(3, Role::Viewer)],
                 changing: None,
                 listed: true,
+                theme: None,
             },
             you,
             links: (you == 1).then(|| Links { play: "P".into(), watch: "W".into() }),
@@ -1701,6 +1870,7 @@ mod pictures {
                 members: vec![member(1, "Ryan", Role::Host), member(2, "Sam", Role::Player), member(3, "Alex", Role::Viewer)],
                 changing: None,
                 listed: true,
+                theme: None,
             },
             you: 1,
             links: Some(Links { play: "P".into(), watch: "W".into() }),
