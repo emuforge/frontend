@@ -197,11 +197,12 @@ impl Opener {
         let (room, ticket) = (&self.id, &self.ticket);
         let mut game = socket(&self.address, &format!("/api/rooms/{room}/game?ticket={ticket}"))?;
         let hello = first_text(&mut game)?;
-        let Some(FromGame::Hello { hello, info, shape, .. }) = FromGame::parse(&hello) else {
+        let Some(FromGame::Hello { hello, info, shape, hardware }) = FromGame::parse(&hello) else {
             return Err("the game did not say what it is".into());
         };
         let media = socket(&self.address, &format!("/api/rooms/{room}/media?ticket={ticket}"))?;
-        Ok(Opened { media, game, hello, info, shape: shape.shape })
+        let encoding = Encoding { encoder: shape.encoder.clone(), hardware, zero_copy: shape.zero_copy };
+        Ok(Opened { media, game, hello, info, shape: shape.shape, encoding })
     }
 }
 
@@ -221,6 +222,19 @@ pub struct Opened {
     pub info: Value,
     /// The picture's width for its height.
     pub shape: f64,
+    /// How the server encodes the stream.
+    pub encoding: Encoding,
+}
+
+/// How the server encodes a stream, as its game said.
+#[derive(Clone, Debug, Default)]
+pub struct Encoding {
+    /// The encoder.
+    pub encoder: String,
+    /// Whether it runs on the GPU.
+    pub hardware: bool,
+    /// Whether frames reach it without a copy.
+    pub zero_copy: bool,
 }
 
 /// What [`open`] made ready, for the window's thread.
@@ -321,8 +335,12 @@ pub struct Playing {
     volume: std::sync::atomic::AtomicU32,
     /// The server, for what goes by its API: the room's states.
     server: Mutex<Option<(String, String)>>,
-    /// Whether the stats overlay is on, and what the server said of the stream last.
-    stats: Mutex<(bool, Option<forge_stream::game::Stats>, Option<f64>)>,
+    /// What the stats overlay shows, and what the server said of the stream last.
+    stats: Mutex<(crate::stream_hud::Mode, Option<forge_stream::game::Stats>, Option<f64>)>,
+    /// How the server encodes the stream.
+    encoding: Mutex<Encoding>,
+    /// The times between the last pictures shown, in milliseconds, and when the last came.
+    frametimes: Mutex<(std::collections::VecDeque<f32>, Option<Instant>)>,
 }
 
 impl Playing {
@@ -348,7 +366,9 @@ impl Playing {
             emulator: Mutex::new(None),
             volume: std::sync::atomic::AtomicU32::new(1.0f32.to_bits()),
             server: Mutex::new(None),
-            stats: Mutex::new((false, None, None)),
+            stats: Mutex::new((crate::stream_hud::Mode::Off, None, None)),
+            encoding: Mutex::new(Encoding::default()),
+            frametimes: Mutex::new((std::collections::VecDeque::new(), None)),
         });
         playing.swap(prepared);
         playing
@@ -385,8 +405,9 @@ impl Playing {
         if opened.shape > 0.0 {
             *lock(&self.shape) = opened.shape;
         }
+        *lock(&self.encoding) = opened.encoding;
         let stream = Stream::start(opened.media, opened.game, hooks);
-        if lock(&self.stats).0 {
+        if lock(&self.stats).0 != crate::stream_hud::Mode::Off {
             stream.send(&ToGame::Stats { on: true });
         }
         *lock(&self.stream) = Some(stream);
@@ -460,12 +481,13 @@ impl Playing {
     /// The stream's figures for an overlay, once a second: the server's, and this device's.
     #[must_use]
     pub fn figures(&self) -> Option<Figures> {
-        let (on, server, rtt) = lock(&self.stats).clone();
-        if !on {
+        let (mode, server, rtt) = lock(&self.stats).clone();
+        if mode == crate::stream_hud::Mode::Off {
             return None;
         }
         let measured = lock(&self.stream).as_ref().map(Stream::measured).unwrap_or_default();
-        Some(Figures { server, rtt_ms: rtt, measured })
+        let encoding = lock(&self.encoding).clone();
+        Some(Figures { mode, server, rtt_ms: rtt, measured, encoding })
     }
 
     /// The game cannot go on, and why: the menu says so.
@@ -495,6 +517,10 @@ impl Playing {
 /// What an overlay shows of a stream.
 #[derive(Clone, Debug, Default)]
 pub struct Figures {
+    /// How much the overlay shows.
+    pub mode: crate::stream_hud::Mode,
+    /// How the server encodes the stream.
+    pub encoding: Encoding,
     /// What the server said of it last.
     pub server: Option<forge_stream::game::Stats>,
     /// The round trip to the game, in milliseconds.
@@ -530,9 +556,9 @@ impl crate::room_menu::RoomPort for Playing {
                 return;
             }
             "stream_stats_overlay" => {
-                let on = value != "Off";
-                lock(&self.stats).0 = on;
-                ToGame::Stats { on }
+                let mode = crate::stream_hud::Mode::parse(value);
+                lock(&self.stats).0 = mode;
+                ToGame::Stats { on: mode != crate::stream_hud::Mode::Off }
             }
             "stream_antialiasing" => return,
             _ => ToGame::Stream { id: id.to_owned(), value: value.to_owned() },
@@ -609,8 +635,15 @@ impl Console for StreamConsole {
         if let Some(stream) = lock(&self.playing.stream).as_ref() {
             for event in stream.events() {
                 match event {
-                    FromGame::Shape(shape) if shape.shape > 0.0 => {
-                        *lock(&self.playing.shape) = shape.shape;
+                    FromGame::Shape(shape) => {
+                        if shape.shape > 0.0 {
+                            *lock(&self.playing.shape) = shape.shape;
+                        }
+                        let mut encoding = lock(&self.playing.encoding);
+                        if !shape.encoder.is_empty() {
+                            encoding.encoder = shape.encoder;
+                        }
+                        encoding.zero_copy = shape.zero_copy;
                     }
                     FromGame::Stats(stats) => lock(&self.playing.stats).1 = Some(stats),
                     FromGame::Pong { .. } => {
@@ -619,7 +652,7 @@ impl Console for StreamConsole {
                     _ => {}
                 }
             }
-            if lock(&self.playing.stats).0 && self.pinged.elapsed() >= Duration::from_secs(1) {
+            if lock(&self.playing.stats).0 != crate::stream_hud::Mode::Off && self.pinged.elapsed() >= Duration::from_secs(1) {
                 self.pinged = Instant::now();
                 stream.send(&ToGame::Ping { at: forge_stream::native::ping_now() });
             }
@@ -663,6 +696,18 @@ impl Console for StreamConsole {
         }
         let picture = lock(&self.playing.stream).as_ref().and_then(Stream::picture);
         if let Some(picture) = picture {
+            let now = Instant::now();
+            let mut frametimes = lock(&self.playing.frametimes);
+            if let Some(last) = frametimes.1.replace(now) {
+                let ms = now.duration_since(last).as_secs_f32() * 1000.0;
+                if ms > 0.5 && ms < 250.0 {
+                    frametimes.0.push_back(ms);
+                    if frametimes.0.len() > crate::stream_hud::SAMPLES {
+                        frametimes.0.pop_front();
+                    }
+                }
+            }
+            drop(frametimes);
             let into = screen.pixels(picture.width, picture.height);
             picture.to_rgba(into);
         }
@@ -720,6 +765,9 @@ pub fn hosting(welcome: &FromRoom) -> bool {
         || matches!(welcome, FromRoom::Welcome { you, room, .. } if room.member(*you).is_some_and(|m| m.role == Role::Host))
 }
 
+/// How often the Detailed overlay's frame time graph is drawn again.
+const GRAPH_EVERY: Duration = Duration::from_millis(250);
+
 /// **The co-op bar in the app**: [`crate::coop_bar::CoopBar`] over a game that plays from the
 /// server, as forge-app's shell draws a view's bar ([`forge_app::shell::GameBar`]).
 pub struct NativeBar {
@@ -727,10 +775,14 @@ pub struct NativeBar {
     playing: Arc<Playing>,
     theme: crate::theme::Theme,
     leave: bool,
-    /// The stats overlay's lines, made once a second, and what they were made from.
-    figures: Vec<String>,
+    /// The stats overlay's figures, made once a second, and what they were made from.
+    readings: Option<(crate::stream_hud::Mode, crate::stream_hud::Readings)>,
     counted: Option<(Instant, u64, u64)>,
+    fps: Option<f64>,
+    mbps: Option<f64>,
     stats_changed: bool,
+    /// When the overlay was drawn last.
+    drawn: Instant,
 }
 
 impl NativeBar {
@@ -742,9 +794,12 @@ impl NativeBar {
             playing,
             theme,
             leave: false,
-            figures: Vec::new(),
+            readings: None,
             counted: None,
+            fps: None,
+            mbps: None,
             stats_changed: false,
+            drawn: Instant::now(),
         }
     }
 
@@ -752,70 +807,56 @@ impl NativeBar {
         self.playing.room().is_some_and(|room| room.state.listed || room.state.members.len() > 1)
     }
 
-    /// The stats overlay's lines, once a second: what the server says of the stream and what this
-    /// device measured of it.
+    /// The stats overlay's figures: what the server says of the stream and what this device
+    /// measured of it, rates once a second as the page counts them.
     fn count(&mut self) {
         let Some(figures) = self.playing.figures() else {
-            if !self.figures.is_empty() {
-                self.figures.clear();
+            if self.readings.take().is_some() {
                 self.stats_changed = true;
             }
+            self.counted = None;
             return;
         };
         let now = Instant::now();
         let (pictures, bytes) = (figures.measured.pictures, figures.measured.client.received_bytes);
-        let Some((at, before_pictures, before_bytes)) = self.counted else {
-            self.counted = Some((now, pictures, bytes));
-            return;
+        match self.counted {
+            Some((at, before_pictures, before_bytes)) if now.duration_since(at).as_secs_f64() >= 1.0 => {
+                let seconds = now.duration_since(at).as_secs_f64();
+                self.fps = Some((pictures - before_pictures) as f64 / seconds);
+                self.mbps = Some((bytes - before_bytes) as f64 * 8.0 / seconds / 1e6);
+                self.counted = Some((now, pictures, bytes));
+            }
+            Some(_) => {}
+            None => self.counted = Some((now, pictures, bytes)),
+        }
+        let server = figures.server.as_ref();
+        let readings = crate::stream_hud::Readings {
+            fps: self.fps.filter(|&f| f > 0.0).or_else(|| server.map(|s| s.encoded_fps)),
+            mbps: self.mbps,
+            rtt_ms: figures.rtt_ms,
+            decode_ms: (figures.measured.pictures > 0).then_some(figures.measured.decode_ms),
+            gpu: server.and_then(|s| s.gpu_percent),
+            cpu: server.map(|s| s.cpu_percent),
+            mem_used: server.map(|s| s.mem_used),
+            encoder: figures.encoding.encoder,
+            hardware: figures.encoding.hardware,
+            zero_copy: figures.encoding.zero_copy,
         };
-        let seconds = now.duration_since(at).as_secs_f64();
-        if seconds < 1.0 {
-            return;
+        let detailed = figures.mode == crate::stream_hud::Mode::Detailed;
+        let next = Some((figures.mode, readings));
+        if self.readings != next || (detailed && self.drawn.elapsed() >= GRAPH_EVERY) {
+            self.readings = next;
+            self.stats_changed = true;
         }
-        self.counted = Some((now, pictures, bytes));
-        let fps = (pictures - before_pictures) as f64 / seconds;
-        let mbps = (bytes - before_bytes) as f64 * 8.0 / seconds / 1e6;
-        let (w, h) = figures.measured.client.size;
-        let mut lines = vec![
-            format!("{fps:.0} FPS  \u{b7}  {w}x{h}"),
-            format!(
-                "{mbps:.2} Mbps  \u{b7}  RTT {}  \u{b7}  decode {:.2} ms",
-                figures.rtt_ms.map_or_else(|| "--".to_owned(), |rtt| format!("{rtt:.1} ms")),
-                figures.measured.decode_ms
-            ),
-        ];
-        if let Some(server) = &figures.server {
-            let gpu = server.gpu_percent.map_or_else(String::new, |g| format!("  \u{b7}  GPU {g:.0}%"));
-            lines.push(format!(
-                "server: {:.0} FPS encoded  \u{b7}  CPU {:.0}%{gpu}  \u{b7}  RAM {:.1} GB",
-                server.encoded_fps,
-                server.cpu_percent,
-                server.mem_used as f64 / 1e9
-            ));
-        }
-        self.figures = lines;
-        self.stats_changed = true;
     }
 
     /// The stats overlay, at the top left, under the bar where there is one.
     fn draw_figures(&self, canvas: &mut crate::draw::Canvas<'_>, top: f32) {
-        if self.figures.is_empty() {
-            return;
-        }
-        let c = &self.theme.colours;
+        let Some((mode, readings)) = &self.readings else { return };
         let u = self.theme.unit(canvas.size()).max(0.75);
+        let frametimes = lock(&self.playing.frametimes).0.clone();
         let mut text = crate::draw::Text::new();
-        let width = self
-            .figures
-            .iter()
-            .map(|line| text.width(line, 12.0 * u, crate::draw::Face::Mono))
-            .fold(0.0, f32::max);
-        let rect = crate::draw::Rect::new(10.0 * u, top, width + 20.0 * u, 12.0 * u + 18.0 * u * self.figures.len() as f32);
-        canvas.rounded(rect, 8.0 * u, crate::draw::Rgba(0, 0, 0, 170));
-        for (at, line) in self.figures.iter().enumerate() {
-            let y = rect.y + 20.0 * u + 18.0 * u * at as f32;
-            text.draw(canvas, (rect.x + 10.0 * u, y), line, 12.0 * u, crate::draw::Face::Mono, c.text);
-        }
+        crate::stream_hud::draw(canvas, &mut text, *mode, readings, &frametimes, (10.0 * u, top), u);
     }
 
     fn run(&mut self, does: Vec<crate::coop_bar::BarDoes>) {
@@ -836,7 +877,7 @@ impl NativeBar {
 
 impl forge_app::shell::GameBar for NativeBar {
     fn shows(&self) -> bool {
-        self.coop() || lock(&self.playing.stats).0
+        self.coop() || lock(&self.playing.stats).0 != crate::stream_hud::Mode::Off
     }
 
     fn changed(&mut self) -> bool {
@@ -849,7 +890,12 @@ impl forge_app::shell::GameBar for NativeBar {
     }
 
     fn next(&self) -> Option<forge_app::clock::Instant> {
-        let figures = lock(&self.playing.stats).0.then(|| forge_app::clock::Instant::now() + Duration::from_millis(500));
+        let every = match lock(&self.playing.stats).0 {
+            crate::stream_hud::Mode::Off => None,
+            crate::stream_hud::Mode::Compact => Some(Duration::from_millis(500)),
+            crate::stream_hud::Mode::Detailed => Some(GRAPH_EVERY),
+        };
+        let figures = every.map(|every| forge_app::clock::Instant::now() + every);
         [self.bar.next(), figures].into_iter().flatten().min()
     }
 
@@ -864,6 +910,7 @@ impl forge_app::shell::GameBar for NativeBar {
             top = if self.bar.is_open() { 80.0 * u } else { 46.0 * u };
         }
         self.draw_figures(&mut canvas, top);
+        self.drawn = Instant::now();
     }
 
     fn point(&mut self, (x, y): (f64, f64)) -> bool {
@@ -905,8 +952,8 @@ impl forge_app::shell::GameBar for NativeBar {
         match action {
             forge_app::hotkeys::HotkeyAction::CoopBar if self.coop() => self.bar.toggle(),
             forge_app::hotkeys::HotkeyAction::StatsOverlay => {
-                let on = !lock(&self.playing.stats).0;
-                self.playing.stream_setting("stream_stats_overlay", if on { "Compact" } else { "Off" });
+                let next = lock(&self.playing.stats).0.next();
+                self.playing.stream_setting("stream_stats_overlay", next.name());
                 self.stats_changed = true;
             }
             _ => {}
