@@ -1115,12 +1115,13 @@ fn draw_pvm_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, u: f32) {
         }
     } else {
         let play_r = Rect::new(inner.x, y, play_w, act_h);
+        let play_lbl = if home.picker_open() { "Switch Game" } else { "Play" };
         crate::style::draw_button(
             canvas,
             &mut home.text,
             play_r,
             Some(ui::PLAY),
-            "Play",
+            play_lbl,
             true,
             home.focus == FocusZone::Details(0),
             &theme,

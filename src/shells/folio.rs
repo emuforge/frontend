@@ -796,7 +796,7 @@ fn draw_folio_action_row(
 
     // 0: Primary warm brass Play / Stream button.
     let (primary_hit, _) = home.primary_launch();
-    let play_lbl = if primary_hit == Hit::DetailStream && !home.picker_open() { "Stream" } else { play_lbl };
+    let play_lbl = if home.picker_open() { "Switch Game" } else if primary_hit == Hit::DetailStream { "Stream" } else { play_lbl };
     let extra_btns = home.extra_launch_buttons();
     let fav_lbl = if is_fav { "Favorited" } else { "Favorite" };
     let long_v = format!("Versions ({versions_count}) & Core");

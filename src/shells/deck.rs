@@ -884,7 +884,7 @@ pub(crate) fn draw_deck_hero_stage(
     };
 
     // 5. Glowing Pill CTA Row(s)
-    let play_lbl = "PLAY";
+    let play_lbl = if home.picker_open() { "SWITCH GAME" } else { "PLAY" };
     let fav_col = Rgba::hex(0xf5b942);
     let fav_lbl = if is_fav { "Favorited" } else { "Favorite" };
     home.deck_nav.has_details = true;
@@ -1027,7 +1027,7 @@ pub(crate) fn draw_deck_hero_stage(
             home.text.width(label, size * u, Face::Bold) + more * u
         };
         let (primary_hit, _) = home.primary_launch();
-        let play_lbl = if primary_hit == Hit::DetailStream { "STREAM" } else { play_lbl };
+        let play_lbl = if primary_hit == Hit::DetailStream && !home.picker_open() { "STREAM" } else { play_lbl };
         let extra_btns = home.extra_launch_buttons();
         let play_w = bold(play_lbl, 15.0, 82.0);
         let extra_widths: Vec<f32> =

@@ -575,6 +575,12 @@ pub struct Home {
     /// The last click in the games menu, for a double click.
     #[cfg(not(target_family = "wasm"))]
     picker_click: Option<(Instant, (f32, f32))>,
+    /// Whether the window's GPU draws the library in the games menu, as a layer of its own.
+    #[cfg(not(target_family = "wasm"))]
+    picker_gpu: bool,
+    /// Whether the library in the games menu moved since it was drawn.
+    #[cfg(not(target_family = "wasm"))]
+    picker_moved: bool,
     /// The theme of the room this person is a guest in, which stands for their own while they are
     /// in it, and is never kept.
     room_theme: Option<ThemeSpec>,
@@ -847,6 +853,10 @@ impl Home {
             picker_pixels: (Vec::new(), (0, 0)),
             #[cfg(not(target_family = "wasm"))]
             picker_click: None,
+            #[cfg(not(target_family = "wasm"))]
+            picker_gpu: false,
+            #[cfg(not(target_family = "wasm"))]
+            picker_moved: false,
             theme: DARK,
             provider: ProviderChoice::RegVault,
             arcade_provider: ProviderChoice::ArcadeDb,
@@ -9893,9 +9903,32 @@ impl forge_app::shell::GameBar for Home {
         }
         if self.picker_open() {
             let _ = View::woken(self);
-            changed |= View::changed(self) || View::next(self).is_some_and(|at| at <= Instant::now());
+            let moved = View::changed(self) || View::next(self).is_some_and(|at| at <= Instant::now());
+            // On the GPU the library is a layer of its own, drawn without the rest of the bar.
+            if self.picker_gpu {
+                self.picker_moved |= moved;
+            } else {
+                changed |= moved;
+            }
         }
         changed
+    }
+
+    fn layer(&self) -> Option<[f32; 4]> {
+        let area = self.stream_bar.as_ref()?.picker()?;
+        self.picker_open().then_some([area.x, area.y, area.w, area.h])
+    }
+
+    fn set_gpu(&mut self, on: bool) {
+        self.picker_gpu = on;
+    }
+
+    fn layer_changed(&mut self) -> bool {
+        std::mem::take(&mut self.picker_moved)
+    }
+
+    fn draw_layer(&mut self, frame: &mut forge_app::ui_gpu::UiFrame) -> bool {
+        self.picker_open() && View::draw_gpu(self, frame)
     }
 
     fn next(&self) -> Option<Instant> {
@@ -9907,6 +9940,9 @@ impl forge_app::shell::GameBar for Home {
     fn draw(&mut self, rgba: &mut [u8], size: (u32, u32)) {
         let Some(bar) = self.stream_bar.as_mut() else { return };
         bar.draw(rgba, size);
+        if self.picker_gpu {
+            return;
+        }
         let Some(area) = bar.picker() else { return };
         let (w, h) = (area.w.max(1.0) as u32, area.h.max(1.0) as u32);
         let mut pixels = std::mem::take(&mut self.picker_pixels.0);
