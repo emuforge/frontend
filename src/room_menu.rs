@@ -1,18 +1,10 @@
-//! **A room in the menu over its game**: who is there and in which seat, the two links, the chat,
-//! and the next game, as pages of the in-game menu ([`crate::game_menu`]). The app and the page
-//! show the same pages, in the theme the person chose; each seat has a colour of that theme
-//! ([`crate::theme::Colours::player`]).
-//!
-//! The menu does not talk to the room itself: what is chosen here is queued as the room's own
-//! messages ([`ToRoom`]), which the app or the page sends on the room's socket, and what the room
-//! says is given back to [`RoomView::hear`].
+//! **A room as a front end has it**: who is there and in which seat, the two links, the chat, and
+//! the games the host can change to. The room's UI ([`crate::room_ui`]) draws it, and the in-game
+//! menu reads who is host from it. Nothing here talks to the room: what the room says is given to
+//! [`RoomView::hear`], and what is asked of it goes out as its own messages ([`ToRoom`]) on the
+//! room's socket, which the app or the page holds.
 
-use forge_stream::game::PLAYERS;
 use forge_stream::room::{FromRoom, Line, Links, Member, Role, RoomState, ToRoom};
-
-/// What can be said in the chat with a controller alone.
-pub const PHRASES: [&str; 6] =
-    ["Ready!", "GG", "One more?", "Nice!", "Be right back", "Pass the controller"];
 
 /// How many lines of chat the menu keeps.
 const KEPT: usize = 100;
@@ -34,47 +26,6 @@ pub trait RoomPort: Send + Sync {
         let _ = text;
         false
     }
-}
-
-/// A page of the room.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RoomPage {
-    /// The seats, the people, and what leads to the other pages.
-    People,
-    /// A link: to play (`true`) or to watch.
-    Link(bool),
-    /// The chat.
-    Chat,
-    /// The next game, for the host.
-    Games,
-}
-
-impl RoomPage {
-    /// Its title.
-    #[must_use]
-    pub fn title(self) -> &'static str {
-        match self {
-            Self::People => "Room",
-            Self::Link(true) => "Invite Players",
-            Self::Link(false) => "Invite Viewers",
-            Self::Chat => "Chat",
-            Self::Games => "Change Game",
-        }
-    }
-}
-
-/// What a row of the room does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RoomDoes {
-    /// A seat: the host puts the next person in it; anyone else sits in it when it is free, or
-    /// leaves it when it is theirs.
-    Seat(usize),
-    /// Says one of the [`PHRASES`].
-    Say(usize),
-    /// Copies a link: to play (`true`) or to watch.
-    Copy(bool),
-    /// The host changes to the game at this place of [`RoomView::games`].
-    Change(usize),
 }
 
 /// The room as the menu shows it.
@@ -140,109 +91,6 @@ impl RoomView {
         self.state.seats_of(self.you)
     }
 
-    fn name_of(&self, id: u32) -> String {
-        self.state.member(id).map_or_else(|| "Someone".to_owned(), |m| m.name.clone())
-    }
-
-    /// Who the host puts in a seat next: the people who play, in turn, then nobody.
-    fn next_in(&self, seat: usize) -> Option<u32> {
-        let players: Vec<u32> =
-            self.state.members.iter().filter(|m| m.role != Role::Viewer).map(|m| m.id).collect();
-        match self.state.seats[seat] {
-            None => players.first().copied(),
-            Some(held) => {
-                let at = players.iter().position(|&p| p == held)?;
-                players.get(at + 1).copied()
-            }
-        }
-    }
-
-    /// What a row asks of the room; words for the menu, if any.
-    pub fn act(&self, does: RoomDoes, asks: &mut Vec<ToRoom>) -> Option<String> {
-        match does {
-            RoomDoes::Seat(seat) if self.hosting() => {
-                let member = self.next_in(seat);
-                match member {
-                    Some(member) => asks.push(ToRoom::Seat { member, seat: Some(seat) }),
-                    None => {
-                        if let Some(held) = self.state.seats[seat] {
-                            asks.push(ToRoom::Seat { member: held, seat: None });
-                        }
-                    }
-                }
-                None
-            }
-            RoomDoes::Seat(seat) => match self.state.seats[seat] {
-                _ if self.me().is_none_or(|m| m.role == Role::Viewer) => {
-                    Some("Viewers watch: ask the host for a seat".into())
-                }
-                None => {
-                    asks.push(ToRoom::Sit { seat: Some(seat) });
-                    None
-                }
-                Some(held) if held == self.you => {
-                    asks.push(ToRoom::Sit { seat: None });
-                    None
-                }
-                Some(held) => Some(format!("{} is in that seat", self.name_of(held))),
-            },
-            RoomDoes::Say(at) => {
-                let text = PHRASES.get(at)?;
-                asks.push(ToRoom::Chat { text: (*text).to_owned() });
-                None
-            }
-            RoomDoes::Change(at) => {
-                let (id, title) = self.games.get(at)?;
-                asks.push(ToRoom::ChangeGame { game_id: id.clone() });
-                Some(format!("Starting {title}..."))
-            }
-            RoomDoes::Copy(_) => None,
-        }
-    }
-
-    /// A link to copy: to play (`true`) or to watch.
-    #[must_use]
-    pub fn link(&self, play: bool) -> Option<&str> {
-        self.links.as_ref().map(|l| if play { l.play.as_str() } else { l.watch.as_str() })
-    }
-
-    /// The seats as they are shown: for each, who is in it.
-    #[must_use]
-    pub fn seat_rows(&self) -> Vec<(usize, String, String)> {
-        (0..PLAYERS)
-            .map(|seat| {
-                let (who, detail) = match self.state.seats[seat] {
-                    None => ("Open".to_owned(), self.open_detail()),
-                    Some(id) => {
-                        let member = self.state.member(id);
-                        let mut detail = match member.map(|m| m.role) {
-                            Some(Role::Host) => "Host".to_owned(),
-                            _ => "Player".to_owned(),
-                        };
-                        if id == self.you {
-                            detail.push_str(" \u{b7} you");
-                        }
-                        if let Some(client) = member.map(|m| m.client.as_str()).filter(|c| !c.is_empty()) {
-                            detail.push_str(&format!(" \u{b7} {client}"));
-                        }
-                        (self.name_of(id), detail)
-                    }
-                };
-                (seat, who, detail)
-            })
-            .collect()
-    }
-
-    fn open_detail(&self) -> String {
-        if self.hosting() {
-            "Choose to put someone in this seat".into()
-        } else if self.me().is_some_and(|m| m.role == Role::Viewer) {
-            "Viewers watch and chat".into()
-        } else {
-            "Choose to sit here".into()
-        }
-    }
-
     /// Those who watch.
     #[must_use]
     pub fn viewers(&self) -> Vec<&Member> {
@@ -274,36 +122,9 @@ mod tests {
     }
 
     #[test]
-    fn the_host_cycles_who_is_in_a_seat() {
-        let host = view(1);
-        let mut asks = Vec::new();
-        host.act(RoomDoes::Seat(1), &mut asks);
-        assert_eq!(asks, [ToRoom::Seat { member: 1, seat: Some(1) }]);
-        asks.clear();
-        host.act(RoomDoes::Seat(2), &mut asks);
-        assert_eq!(asks, [ToRoom::Seat { member: 2, seat: None }], "after the last, nobody");
-        asks.clear();
-        host.act(RoomDoes::Change(0), &mut asks);
-        assert_eq!(asks, [ToRoom::ChangeGame { game_id: "g2".into() }]);
-    }
-
-    #[test]
-    fn a_player_sits_where_it_is_free_and_a_viewer_does_not() {
-        let mut asks = Vec::new();
-        let player = view(2);
-        assert!(player.act(RoomDoes::Seat(0), &mut asks).is_some(), "the host's seat is taken");
-        player.act(RoomDoes::Seat(3), &mut asks);
-        player.act(RoomDoes::Seat(2), &mut asks);
-        assert_eq!(asks, [ToRoom::Sit { seat: Some(3) }, ToRoom::Sit { seat: None }]);
-        asks.clear();
-        assert!(view(3).act(RoomDoes::Seat(3), &mut asks).is_some());
-        assert!(asks.is_empty());
-    }
-
-    #[test]
     fn the_chat_is_kept_and_shown_over_the_game() {
         let mut view = view(3);
-        let line = Line { from: 2, name: "m2".into(), text: "hi".into() };
+        let line = Line { id: 1, at: 0, from: 2, name: "m2".into(), text: "hi".into(), reply_to: None };
         assert_eq!(view.hear(FromRoom::Chat(line)).as_deref(), Some("m2: hi"));
         assert_eq!(view.chat.len(), 1);
         assert_eq!(view.viewers().len(), 1);

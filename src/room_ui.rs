@@ -1,0 +1,1743 @@
+//! **The room over a game that several play**, laid out as SealSkin's collaboration room, in the
+//! theme the person chose, the same in the app and the page.
+//!
+//! A bar along the bottom of the window takes its height from the game, which is fitted above it
+//! ([`RoomUi::inset`]). Its strip has, in order: the games (the host's start menu), the people, the
+//! stream's volume with its buttons, the box of controllers that the host drags onto people (the
+//! host's), this person's own tile, a tile for each other player, and the card that turns over to
+//! the two invite links. The chat is docked at its right and grows when it is written in; what is
+//! said while it is closed peeks above it. A handle at the bottom hides and shows the bar.
+//!
+//! It draws itself into a [`Canvas`] of the window's size that starts transparent, and hears the
+//! pointer, the wheel, typed text and a controller's buttons; it says nothing to the room itself.
+//! What is chosen comes out as [`UiDoes`], which the app or the page carries out.
+
+use std::time::Duration;
+
+use forge_app::clock::Instant;
+use forge_app::shell::{Button, Pointer};
+use forge_stream::room::{FromRoom, Line, Member, Role, ToRoom};
+
+use crate::draw::{Canvas, Face, Rect, Rgba, Text};
+use crate::icons::ui;
+use crate::room_menu::RoomView;
+use crate::theme::{Colours, Theme};
+
+/// Icons of the room that the shared set has not.
+mod icon {
+    pub const USERS: &str = "\u{e4d6}";
+    pub const CHAT: &str = "\u{e168}";
+    pub const SEND: &str = "\u{e396}";
+    pub const REPLY: &str = "\u{e024}";
+    pub const SPEAKER_X: &str = "\u{e45c}";
+    pub const CROSSHAIR: &str = "\u{e1d6}";
+}
+
+/// How long a line peeks over the game while the chat is closed.
+const PEEK_FOR: Duration = Duration::from_secs(6);
+/// How many lines peek at once.
+const PEEKS: usize = 3;
+/// How many lines of chat a reply quotes.
+const QUOTE_CHARS: usize = 70;
+/// How long the invite card takes to turn over.
+const FLIP: Duration = Duration::from_millis(450);
+/// How long "Link copied" shows.
+const FLASH: Duration = Duration::from_millis(1200);
+/// How far the pointer moves before a press on a controller becomes a drag.
+const DRAG_FROM: f32 = 5.0;
+/// The longest name.
+const NAME_MAX: usize = 25;
+
+/// What the room's UI asks of the app or the page.
+#[derive(Clone, Debug, PartialEq)]
+pub enum UiDoes {
+    /// A message for the room's socket.
+    Room(ToRoom),
+    /// Text for the clipboard; the UI says "Link copied" itself.
+    Copy(String),
+    /// The stream's volume, from 0 to 1.
+    Volume(f32),
+    /// The stream's sound off or on again.
+    Mute(bool),
+    /// The stream is opened again.
+    Reload,
+    /// The window to the whole screen and back.
+    Fullscreen,
+}
+
+/// What a place of the UI is, as it was drawn last.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Hit {
+    Handle,
+    Games,
+    People,
+    Slider,
+    Mute,
+    Reload,
+    Fullscreen,
+    Pad(usize),
+    InviteFront,
+    InviteLink(bool),
+    Chat,
+    ChatSend,
+    Reply(u64),
+    CancelReply,
+    Peek,
+    Search,
+    Game(usize),
+    NameJoin,
+    NameInput,
+    /// A panel's own place: the UI's, and does nothing.
+    Inside,
+}
+
+/// Where a controller dragged by the host can be let go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DropTo {
+    /// On someone's tile: they hold it.
+    Member(u32),
+    /// Back in the box: no one holds it.
+    Box,
+}
+
+/// What typed text goes to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Input {
+    Chat,
+    Search,
+    Name,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Drag {
+    seat: usize,
+    from: (f32, f32),
+    started: bool,
+}
+
+#[derive(Clone, Debug)]
+struct Peek {
+    sender: String,
+    text: String,
+    until: Instant,
+}
+
+/// SealSkin's colours, from the theme's.
+struct Palette {
+    bg: Rgba,
+    surface: Rgba,
+    surface_alt: Rgba,
+    hover: Rgba,
+    text: Rgba,
+    muted: Rgba,
+    accent: Rgba,
+    accent_strong: Rgba,
+    accent_text: Rgba,
+    accent_soft: Rgba,
+    accent_border: Rgba,
+    border_soft: Rgba,
+    border_strong: Rgba,
+    success: Rgba,
+    danger: Rgba,
+    on_accent: Rgba,
+}
+
+impl Palette {
+    fn of(c: &Colours) -> Self {
+        Self {
+            bg: c.background,
+            surface: c.panel,
+            surface_alt: c.raised,
+            hover: c.high,
+            text: c.text,
+            muted: c.dim,
+            accent: c.accent,
+            accent_strong: c.accent.lighten(0.12),
+            accent_text: c.accent.lighten(0.35),
+            accent_soft: c.accent.alpha(41),
+            accent_border: c.accent.alpha(128),
+            border_soft: c.dim.alpha(40),
+            border_strong: c.dim.alpha(90),
+            success: Rgba(0x6e, 0xe7, 0xb7, 255),
+            danger: c.danger,
+            on_accent: c.on_accent,
+        }
+    }
+}
+
+/// **The room's UI** ([module docs](self)).
+pub struct RoomUi {
+    shown: bool,
+    people: bool,
+    games: bool,
+    search: String,
+    games_scroll: f32,
+    invite: bool,
+    invite_since: Option<Instant>,
+    /// Whether the invite card was drawn turned all the way.
+    turned: bool,
+    flash: Option<(String, Instant)>,
+    /// Which invite link was copied last: to play, or to watch.
+    copied: bool,
+    chat_open: bool,
+    typed: String,
+    reply_to: Option<(u64, String)>,
+    chat_scroll: f32,
+    chat_lines: Vec<Line>,
+    peeks: Vec<Peek>,
+    unread: bool,
+    name: Option<String>,
+    input: Option<Input>,
+    ended: Option<String>,
+    drag: Option<Drag>,
+    pointer: Option<(f32, f32)>,
+    strip_scroll: f32,
+    strip_max: f32,
+    /// Whether the strip leaves the chat only its tab.
+    crowded: bool,
+    volume: f32,
+    muted: bool,
+    sliding: bool,
+    hits: Vec<(Rect, Hit)>,
+    drops: Vec<(Rect, DropTo)>,
+    bar_height: f32,
+    scale: f32,
+    utc_offset_minutes: i32,
+    /// Whether a controller moves a focus over it ([`RoomUi::toggle`]).
+    keyed: bool,
+    focus: Option<usize>,
+    text: Option<Text>,
+    changed: bool,
+}
+
+impl Default for RoomUi {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl RoomUi {
+    /// The UI with its bar shown and everything closed.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            shown: true,
+            people: false,
+            games: false,
+            search: String::new(),
+            games_scroll: 0.0,
+            invite: false,
+            invite_since: None,
+            turned: true,
+            flash: None,
+            copied: true,
+            chat_open: false,
+            typed: String::new(),
+            reply_to: None,
+            chat_scroll: 0.0,
+            chat_lines: Vec::new(),
+            peeks: Vec::new(),
+            unread: false,
+            name: None,
+            input: None,
+            ended: None,
+            drag: None,
+            pointer: None,
+            strip_scroll: 0.0,
+            strip_max: 0.0,
+            crowded: false,
+            volume: 1.0,
+            muted: false,
+            sliding: false,
+            hits: Vec::new(),
+            drops: Vec::new(),
+            bar_height: 0.0,
+            scale: 1.0,
+            utc_offset_minutes: 0,
+            keyed: false,
+            focus: None,
+            text: None,
+            changed: true,
+        }
+    }
+
+    /// The window's pixels for one of SealSkin's (the page's device pixel ratio, the window's
+    /// scale factor).
+    pub fn set_scale(&mut self, scale: f32) {
+        let scale = scale.clamp(0.5, 4.0);
+        if (scale - self.scale).abs() > f32::EPSILON {
+            self.scale = scale;
+            self.changed = true;
+        }
+    }
+
+    /// The local time's distance from UTC, for the chat's times.
+    pub fn set_utc_offset(&mut self, minutes: i32) {
+        self.utc_offset_minutes = minutes;
+    }
+
+    /// The stream's volume as it is, from 0 to 1, and whether it is off.
+    pub fn set_volume(&mut self, volume: f32, muted: bool) {
+        self.volume = volume.clamp(0.0, 1.0);
+        self.muted = muted;
+        self.changed = true;
+    }
+
+    /// Asks this device's person for their name before they join in (someone who came by a link).
+    pub fn ask_name(&mut self, suggested: &str) {
+        self.name = Some(suggested.chars().take(NAME_MAX).collect());
+        self.input = Some(Input::Name);
+        self.changed = true;
+    }
+
+    /// Whether it has to be drawn again: something changed, or the time came for an animation's
+    /// next step, a peek to go or the caret to blink.
+    #[must_use]
+    pub fn changed(&self) -> bool {
+        self.changed || self.turning() || self.next().is_some_and(|at| at <= Instant::now())
+    }
+
+    /// Whether the invite card is turning over, and is to be drawn at its next step.
+    fn turning(&self) -> bool {
+        self.invite_since.is_some() && !self.turned
+    }
+
+    /// When it changes by itself next: an animation, or a line that stops peeking.
+    #[must_use]
+    pub fn next(&self) -> Option<Instant> {
+        let now = Instant::now();
+        let animating = self.turning().then(|| now + Duration::from_millis(16));
+        let peek = self.peeks.iter().map(|p| p.until).min();
+        let flash = self.flash.as_ref().map(|(_, at)| *at + FLASH);
+        let caret = self.input.is_some().then(|| crate::draw::next_caret_blink(now));
+        [animating, peek, flash, caret].into_iter().flatten().min()
+    }
+
+    /// Whether the bar shows (it can be hidden by its handle).
+    #[must_use]
+    pub fn shown(&self) -> bool {
+        self.shown
+    }
+
+    /// How many of the window's pixels at its bottom the bar takes from the game.
+    #[must_use]
+    pub fn inset(&self) -> u32 {
+        if self.shown && self.ended.is_none() { self.bar_height.round() as u32 } else { 0 }
+    }
+
+    /// Whether a controller's buttons and the keys are the UI's now.
+    #[must_use]
+    pub fn is_open(&self) -> bool {
+        self.keyed || self.people || self.games || self.chat_open || self.name.is_some()
+    }
+
+    /// Whether typed text is the UI's now.
+    #[must_use]
+    pub fn typing(&self) -> bool {
+        self.input.is_some()
+    }
+
+    /// Gives a controller the UI, or the game back (the co-op bar's hotkey). A hidden bar shows.
+    pub fn toggle(&mut self) {
+        self.keyed = !self.keyed;
+        if self.keyed {
+            self.shown = true;
+        } else {
+            self.close_all();
+        }
+        self.changed = true;
+    }
+
+    fn close_all(&mut self) {
+        self.people = false;
+        self.games = false;
+        self.chat_open = false;
+        self.invite_turn(false);
+        if self.input != Some(Input::Name) {
+            self.input = None;
+        }
+    }
+
+    fn invite_turn(&mut self, open: bool) {
+        if self.invite != open {
+            self.invite = open;
+            self.invite_since = Some(Instant::now());
+            self.turned = false;
+        }
+    }
+
+    /// The chat that came with the welcome.
+    pub fn welcome(&mut self, room: &RoomView) {
+        self.chat_lines = room.chat.clone();
+        self.chat_scroll = 0.0;
+        self.changed = true;
+    }
+
+    /// What the room said. Whether a sound is due (a line from someone else).
+    pub fn hear(&mut self, said: &FromRoom, you: u32) -> bool {
+        self.changed = true;
+        match said {
+            FromRoom::Chat(line) => {
+                self.chat_lines.push(line.clone());
+                if self.chat_lines.len() > 200 {
+                    self.chat_lines.remove(0);
+                }
+                let theirs = line.from != you;
+                if theirs && !self.chat_open {
+                    self.peek(&line.name, &line.text);
+                    self.unread = true;
+                }
+                theirs
+            }
+            FromRoom::Notice { text } => {
+                self.chat_lines.push(Line {
+                    id: 0,
+                    at: 0,
+                    from: u32::MAX,
+                    name: String::new(),
+                    text: text.clone(),
+                    reply_to: None,
+                });
+                false
+            }
+            FromRoom::State { room } => {
+                if room.changing.is_none() && self.games && room.game.generation > 1 {
+                    self.games = false;
+                }
+                false
+            }
+            FromRoom::Ended { reason } => {
+                self.ended = Some(reason.clone());
+                self.close_all();
+                false
+            }
+            FromRoom::Welcome { chat, .. } => {
+                self.chat_lines = chat.clone();
+                false
+            }
+        }
+    }
+
+    /// The room changed its game: the peek says so, as SealSkin's swap does.
+    pub fn swapped(&mut self, title: &str) {
+        self.peek("System", &format!("Swapped to game: {title}"));
+    }
+
+    fn peek(&mut self, sender: &str, text: &str) {
+        self.peeks.push(Peek { sender: sender.to_owned(), text: text.to_owned(), until: Instant::now() + PEEK_FOR });
+        while self.peeks.len() > PEEKS {
+            self.peeks.remove(0);
+        }
+        self.changed = true;
+    }
+
+    fn hit_at(&self, (x, y): (f32, f32)) -> Option<(Rect, Hit)> {
+        self.hits.iter().rev().find(|(r, _)| r.contains((x, y))).copied()
+    }
+
+    fn drop_at(&self, at: (f32, f32)) -> Option<DropTo> {
+        self.drops.iter().rev().find(|(r, _)| r.contains(at)).map(|(_, d)| *d)
+    }
+
+    /// The pointer, in the window's pixels: pressed, moved or let go. Whether it was the UI's,
+    /// and what it chose.
+    pub fn pointer(&mut self, at: (f32, f32), what: Pointer, room: &RoomView) -> (bool, Vec<UiDoes>) {
+        let before = self.pointer.replace(at);
+        match what {
+            Pointer::Move => {
+                if let Some(drag) = &mut self.drag {
+                    let (dx, dy) = (at.0 - drag.from.0, at.1 - drag.from.1);
+                    if !drag.started && dx.hypot(dy) > DRAG_FROM * self.scale {
+                        drag.started = true;
+                    }
+                    self.changed = true;
+                    return (true, Vec::new());
+                }
+                if self.sliding {
+                    return (true, self.slide(at.1));
+                }
+                // Hover changes what is lit only where the UI is.
+                let was = before.and_then(|p| self.hit_at(p)).map(|(_, h)| h);
+                let now = self.hit_at(at).map(|(_, h)| h);
+                if was != now || matches!(now, Some(Hit::Chat)) {
+                    self.changed = true;
+                }
+                (now.is_some(), Vec::new())
+            }
+            Pointer::Down => {
+                self.keyed = false;
+                let Some((_, hit)) = self.hit_at(at) else {
+                    let closed = self.people || self.games || self.chat_open || self.invite;
+                    if self.name.is_none() {
+                        self.close_all();
+                    }
+                    self.changed |= closed;
+                    return (closed || self.name.is_some(), Vec::new());
+                };
+                match hit {
+                    Hit::Pad(seat) if room.hosting() => {
+                        self.drag = Some(Drag { seat, from: at, started: false });
+                    }
+                    Hit::Slider => {
+                        self.sliding = true;
+                        return (true, self.slide(at.1));
+                    }
+                    _ => {}
+                }
+                (true, Vec::new())
+            }
+            Pointer::Up => {
+                if self.sliding {
+                    self.sliding = false;
+                    return (true, Vec::new());
+                }
+                if let Some(drag) = self.drag.take() {
+                    self.changed = true;
+                    if drag.started {
+                        let does = match self.drop_at(at) {
+                            Some(DropTo::Member(member)) if room.state.seats[drag.seat] != Some(member) => {
+                                vec![UiDoes::Room(ToRoom::Seat { member, seat: Some(drag.seat) })]
+                            }
+                            Some(DropTo::Box) if room.state.seats[drag.seat].is_some() => {
+                                vec![UiDoes::Room(ToRoom::Release { seat: drag.seat })]
+                            }
+                            _ => Vec::new(),
+                        };
+                        return (true, does);
+                    }
+                }
+                let Some((rect, hit)) = self.hit_at(at) else { return (false, Vec::new()) };
+                let does = self.choose(hit, rect, at, room);
+                (true, does)
+            }
+        }
+    }
+
+    fn slide(&mut self, y: f32) -> Vec<UiDoes> {
+        let Some((rect, _)) = self.hits.iter().find(|(_, h)| *h == Hit::Slider).copied() else {
+            return Vec::new();
+        };
+        let v = (1.0 - (y - rect.y) / rect.h.max(1.0)).clamp(0.0, 1.0);
+        self.volume = v;
+        self.changed = true;
+        let mut does = vec![UiDoes::Volume(v)];
+        if self.muted != (v == 0.0) {
+            self.muted = v == 0.0;
+            does.push(UiDoes::Mute(self.muted));
+        }
+        does
+    }
+
+    /// What a chosen place does.
+    fn choose(&mut self, hit: Hit, _rect: Rect, _at: (f32, f32), room: &RoomView) -> Vec<UiDoes> {
+        self.changed = true;
+        let mut does = Vec::new();
+        if !matches!(hit, Hit::Chat | Hit::ChatSend | Hit::Reply(_) | Hit::CancelReply | Hit::Inside) {
+            self.chat_open = false;
+            if self.input == Some(Input::Chat) {
+                self.input = None;
+            }
+        }
+        if !matches!(hit, Hit::InviteFront | Hit::InviteLink(_)) {
+            self.invite_turn(false);
+        }
+        match hit {
+            Hit::Handle => {
+                self.shown = !self.shown;
+                self.close_all();
+            }
+            Hit::Games => {
+                self.games = !self.games;
+                self.people = false;
+                self.input = self.games.then_some(Input::Search);
+            }
+            Hit::People => {
+                self.people = !self.people;
+                self.games = false;
+                self.input = None;
+            }
+            Hit::Mute => {
+                self.muted = !self.muted;
+                does.push(UiDoes::Mute(self.muted));
+            }
+            Hit::Reload => does.push(UiDoes::Reload),
+            Hit::Fullscreen => does.push(UiDoes::Fullscreen),
+            Hit::InviteFront => self.invite_turn(true),
+            Hit::InviteLink(play) => {
+                if let Some(links) = &room.links {
+                    does.push(UiDoes::Copy(if play { links.play.clone() } else { links.watch.clone() }));
+                }
+                self.copied = play;
+            }
+            Hit::Chat | Hit::Peek => {
+                self.chat_open = true;
+                self.unread = false;
+                self.peeks.clear();
+                self.people = false;
+                self.games = false;
+                self.input = Some(Input::Chat);
+            }
+            Hit::ChatSend => does.extend(self.send()),
+            Hit::Reply(id) => {
+                if let Some(line) = self.chat_lines.iter().find(|l| l.id == id) {
+                    self.reply_to = Some((id, line.name.clone()));
+                }
+                self.input = Some(Input::Chat);
+            }
+            Hit::CancelReply => self.reply_to = None,
+            Hit::Search => self.input = Some(Input::Search),
+            Hit::Game(at) => {
+                let shown = self.games_shown(room);
+                if let Some((id, _)) = shown.get(at)
+                    && *id != room.state.game.id
+                    && room.state.changing.is_none()
+                {
+                    does.push(UiDoes::Room(ToRoom::ChangeGame { game_id: id.clone() }));
+                }
+            }
+            Hit::NameInput => self.input = Some(Input::Name),
+            Hit::NameJoin => does.extend(self.join()),
+            Hit::Pad(_) | Hit::Slider | Hit::Inside => {}
+        }
+        does
+    }
+
+    fn send(&mut self) -> Vec<UiDoes> {
+        let text = self.typed.trim().to_owned();
+        if text.is_empty() {
+            return Vec::new();
+        }
+        self.typed.clear();
+        self.chat_scroll = 0.0;
+        let reply_to = self.reply_to.take().map(|(id, _)| id);
+        vec![UiDoes::Room(ToRoom::Chat { text, reply_to })]
+    }
+
+    fn join(&mut self) -> Vec<UiDoes> {
+        let Some(name) = self.name.as_ref().map(|n| n.trim().to_owned()).filter(|n| !n.is_empty()) else {
+            return Vec::new();
+        };
+        self.name = None;
+        self.input = None;
+        self.changed = true;
+        vec![UiDoes::Room(ToRoom::Name { name })]
+    }
+
+    /// The wheel turned at a point, by lines (down is positive): whether the UI took it.
+    pub fn wheel(&mut self, at: (f32, f32), lines: f32) -> bool {
+        let Some((_, hit)) = self.hit_at(at) else { return false };
+        let by = lines * 40.0 * self.scale;
+        match hit {
+            Hit::Chat | Hit::Reply(_) => self.chat_scroll = (self.chat_scroll - by).max(0.0),
+            Hit::Game(_) | Hit::Search => self.games_scroll = (self.games_scroll + by).max(0.0),
+            Hit::Inside if self.games => self.games_scroll = (self.games_scroll + by).max(0.0),
+            _ if at.1 > self.bar_top() => {
+                self.strip_scroll = (self.strip_scroll + by).clamp(0.0, self.strip_max);
+            }
+            _ => return true,
+        }
+        self.changed = true;
+        true
+    }
+
+    fn bar_top(&self) -> f32 {
+        f32::MAX.min(self.hits.iter().find(|(_, h)| *h == Hit::Handle).map_or(f32::MAX, |(r, _)| r.y))
+            - self.bar_height
+    }
+
+    /// Text that was typed (Enter as `\r`, Backspace as `\u{8}`, Escape as `\u{1b}`).
+    pub fn text(&mut self, typed: &str) -> Vec<UiDoes> {
+        let Some(input) = self.input else { return Vec::new() };
+        let mut does = Vec::new();
+        for c in typed.chars() {
+            match c {
+                '\r' | '\n' => match input {
+                    Input::Chat => does.extend(self.send()),
+                    Input::Name => does.extend(self.join()),
+                    Input::Search => {}
+                },
+                '\u{1b}' => {
+                    if input != Input::Name {
+                        self.close_all();
+                    }
+                    break;
+                }
+                '\u{8}' => {
+                    self.field(input).map(String::pop);
+                }
+                c if !c.is_control() => {
+                    let most = if input == Input::Name { NAME_MAX } else { forge_stream::room::MAX_LINE };
+                    if let Some(field) = self.field(input)
+                        && field.chars().count() < most
+                    {
+                        field.push(c);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if input == Input::Search {
+            self.games_scroll = 0.0;
+        }
+        self.changed = true;
+        does
+    }
+
+    fn field(&mut self, input: Input) -> Option<&mut String> {
+        match input {
+            Input::Chat => Some(&mut self.typed),
+            Input::Search => Some(&mut self.search),
+            Input::Name => self.name.as_mut(),
+        }
+    }
+
+    /// A button of a controller or the keyboard's, while the UI has them: the arrows move a focus
+    /// over what can be chosen, `South` chooses it, `East` closes what is open, then gives the
+    /// game back.
+    pub fn press(&mut self, button: Button, room: &RoomView) -> Vec<UiDoes> {
+        let targets: Vec<usize> =
+            self.hits.iter().enumerate().filter(|(_, (_, h))| *h != Hit::Inside).map(|(i, _)| i).collect();
+        if targets.is_empty() {
+            return Vec::new();
+        }
+        self.keyed = true;
+        self.changed = true;
+        let at = self.focus.and_then(|f| targets.iter().position(|&t| t == f)).unwrap_or(0);
+        match button {
+            Button::Left | Button::Up | Button::L1 => {
+                self.focus = Some(targets[(at + targets.len() - 1) % targets.len()]);
+            }
+            Button::Right | Button::Down | Button::R1 => {
+                self.focus = Some(targets[(at + 1) % targets.len()]);
+            }
+            Button::South => {
+                let (rect, hit) = self.hits[targets[at]];
+                let centre = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+                self.focus = Some(targets[at]);
+                return self.choose(hit, rect, centre, room);
+            }
+            Button::East => {
+                if self.people || self.games || self.chat_open || self.invite {
+                    self.close_all();
+                } else {
+                    self.keyed = false;
+                    self.focus = None;
+                }
+            }
+            _ => {}
+        }
+        Vec::new()
+    }
+
+    /// What can be chosen, as it was drawn last, for checks and inspectors, and where the host can
+    /// let a controller go (`Tile(id)`, `Box`).
+    #[must_use]
+    pub fn targets(&self) -> Vec<(Rect, String)> {
+        let drops = self.drops.iter().map(|(r, d)| match d {
+            DropTo::Member(id) => (*r, format!("Tile({id})")),
+            DropTo::Box => (*r, "Box".to_owned()),
+        });
+        self.hits
+            .iter()
+            .filter(|(_, h)| *h != Hit::Inside)
+            .map(|(r, h)| (*r, format!("{h:?}")))
+            .chain(drops)
+            .collect()
+    }
+
+    /// Says a few words over the game: the chat's peek, from the system.
+    pub fn say(&mut self, words: impl Into<String>) {
+        let words = words.into();
+        if words == "Link copied" || words == "Could not copy the link" {
+            self.flash = Some((words, Instant::now()));
+            self.invite_turn(true);
+            self.changed = true;
+        } else {
+            self.peek("System", &words);
+        }
+    }
+
+    fn games_shown(&self, room: &RoomView) -> Vec<(String, String)> {
+        let search = self.search.trim().to_lowercase();
+        room.games
+            .iter()
+            .filter(|(_, title)| search.is_empty() || title.to_lowercase().contains(&search))
+            .cloned()
+            .collect()
+    }
+
+    /// Draws it, in `theme`, into a canvas of the window's size that starts transparent.
+    pub fn draw(&mut self, canvas: &mut Canvas<'_>, theme: &Theme, room: &RoomView) {
+        let now = Instant::now();
+        self.peeks.retain(|p| p.until > now);
+        if self.flash.as_ref().is_some_and(|(_, at)| now.duration_since(*at) >= FLASH) {
+            self.flash = None;
+            self.invite_turn(false);
+        }
+        self.changed = false;
+        self.hits.clear();
+        self.drops.clear();
+        let mut text = self.text.take().unwrap_or_default();
+        let p = Palette::of(&theme.colours);
+        let (w, h) = canvas.size();
+        let s = self.scale;
+        let small = w < 768.0 * s || h < 500.0 * s;
+        self.bar_height = if small { (h * 0.2).clamp(80.0 * s, 160.0 * s) } else { 200.0 * s };
+        let bar = self.bar_height;
+
+        if let Some(reason) = self.ended.clone() {
+            self.draw_ended(canvas, &mut text, &p, &reason);
+            self.text = Some(text);
+            return;
+        }
+        let top = h - bar;
+        if self.shown {
+            self.draw_peeks(canvas, &mut text, &p, (w, top));
+            canvas.fill(Rect::new(0.0, top, w, bar), p.bg);
+            canvas.fill(Rect::new(0.0, top, w, 1.0 * s), p.border_soft);
+            self.draw_strip(canvas, &mut text, &p, theme, room, (w, h), small);
+            self.draw_chat(canvas, &mut text, &p, room, (w, h), small);
+        } else {
+            self.draw_peeks(canvas, &mut text, &p, (w, h));
+        }
+        // The handle at the bottom, over everything of the bar.
+        let handle = Rect::new(w / 2.0 - 30.0 * s, h - 15.0 * s, 60.0 * s, 15.0 * s);
+        let lit = self.pointer.is_some_and(|at| handle.contains(at));
+        canvas.rounded(
+            Rect::new(w / 2.0 - 20.0 * s, handle.y + 5.0 * s, 40.0 * s, 5.0 * s),
+            2.5 * s,
+            p.accent.alpha(if lit { 255 } else { 217 }),
+        );
+        self.hits.push((handle, Hit::Handle));
+        if self.shown {
+            if self.people {
+                self.draw_people(canvas, &mut text, &p, theme, room, (w, h));
+            }
+            if self.games {
+                self.draw_games(canvas, &mut text, &p, room, (w, h));
+            }
+        }
+        if let Some(drag) = self.drag.filter(|d| d.started)
+            && let Some(at) = self.pointer
+        {
+            let size = 75.0 * s;
+            let r = Rect::new(at.0 - size / 2.0, at.1 - size / 2.0, size, size);
+            canvas.shadow(r, 6.0 * s, 9.0 * s, 6.0 * s, Rgba(0, 0, 0, 140));
+            self.pad_icon(canvas, &mut text, &p, theme, r, drag.seat, 217);
+        }
+        if let Some(name) = self.name.clone() {
+            self.draw_name(canvas, &mut text, &p, &name, (w, h));
+        }
+        if self.keyed
+            && let Some(&(rect, _)) = self.focus.and_then(|f| self.hits.get(f))
+        {
+            canvas.outline(rect.inset(-2.0 * s), 10.0 * s, 2.0 * s, p.accent);
+        }
+        self.text = Some(text);
+    }
+
+    fn hovered(&self, rect: Rect) -> bool {
+        self.pointer.is_some_and(|at| rect.contains(at)) && self.drag.is_none()
+    }
+
+    /// A tile's border: soft, or lit while a controller is dragged over it.
+    fn tile_frame(&self, canvas: &mut Canvas<'_>, p: &Palette, r: Rect, drop: Option<DropTo>, dashed: bool) {
+        let s = self.scale;
+        let dragging = self.drag.is_some_and(|d| d.started);
+        let (colour, glow) = match drop {
+            Some(_) if dragging && self.pointer.is_some_and(|at| r.contains(at)) => (p.success, Some(p.success)),
+            Some(_) if dragging => (p.accent, Some(p.accent_border)),
+            _ => (p.border_soft, None),
+        };
+        if let Some(glow) = glow {
+            canvas.focus_glow(r, 10.0 * s, 10.0 * s, glow.alpha(110));
+        }
+        if dashed && glow.is_none() {
+            dashes(canvas, r, 10.0 * s, 2.0 * s, colour);
+        } else {
+            canvas.outline(r, 10.0 * s, 2.0 * s, colour);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn pad_icon(&self, canvas: &mut Canvas<'_>, text: &mut Text, p: &Palette, theme: &Theme, r: Rect, seat: usize, alpha: u8) {
+        let s = self.scale;
+        let small = r.w < 50.0 * s;
+        canvas.rounded(r, 6.0 * s, p.surface.alpha(alpha));
+        canvas.outline(r, 6.0 * s, 1.0 * s, p.border_soft);
+        let size = if small { 16.0 * s } else { 24.0 * s };
+        text.draw_centred(canvas, (r.x + r.w / 2.0, r.y + r.h / 2.0 + size * 0.35), ui::CONTROLLER, size, Face::Icons, p.text.alpha(alpha));
+        let n = format!("{}", seat + 1);
+        let ns = if small { 9.6 * s } else { 16.0 * s };
+        let nw = text.width(&n, ns, Face::Bold);
+        let (rx, by) = if small { (2.0 * s, 1.0 * s) } else { (6.0 * s, 4.0 * s) };
+        text.draw(canvas, (r.x + r.w - rx - nw, r.y + r.h - by - ns * 0.15), &n, ns, Face::Bold, theme.colours.player(seat));
+    }
+
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    fn draw_strip(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        text: &mut Text,
+        p: &Palette,
+        theme: &Theme,
+        room: &RoomView,
+        (w, h): (f32, f32),
+        small: bool,
+    ) {
+        let s = self.scale;
+        let bar = self.bar_height;
+        let pad = if small { 5.0 * s } else { 10.0 * s };
+        let gap = pad;
+        let tile_h = bar - 2.0 * pad;
+        let tile_w = if small { tile_h * 4.0 / 3.0 } else { 240.0 * s };
+        let narrow = if small { tile_h } else { 60.0 * s };
+        let top = h - bar + pad;
+        let host = room.hosting();
+        let me = room.me().cloned();
+        let viewer = me.as_ref().is_some_and(|m| m.role == Role::Viewer);
+        let others: Vec<Member> = room
+            .state
+            .members
+            .iter()
+            .filter(|m| m.id != room.you && m.role != Role::Viewer)
+            .cloned()
+            .collect();
+        let invites = room.links.is_some();
+        // The strip's own width, then the chat's place at its right.
+        let mut content = 0.0;
+        let mut add = |width: f32| content += width + gap;
+        if host {
+            add(narrow);
+        }
+        add(narrow);
+        add(28.0 * s);
+        if host {
+            add(tile_w);
+        }
+        if !viewer {
+            add(tile_w);
+        }
+        for _ in &others {
+            add(tile_w);
+        }
+        if invites {
+            add(tile_w);
+        }
+        let dock = if small { 170.0 * s } else { 300.0 * s };
+        let crowded = content + dock + 3.0 * pad > w;
+        self.crowded = crowded;
+        let slot = if crowded { 36.0 * s } else { dock };
+        let strip = Rect::new(pad, top, w - 3.0 * pad - slot, tile_h);
+        self.strip_max = (content - gap - strip.w).max(0.0);
+        self.strip_scroll = self.strip_scroll.min(self.strip_max);
+        canvas.push_clip(strip);
+        let mut x = strip.x - self.strip_scroll;
+        let y = top;
+
+        if host {
+            let r = Rect::new(x, y, narrow, tile_h);
+            let lit = self.hovered(r) || self.games;
+            canvas.rounded(r, 10.0 * s, if lit { p.surface_alt } else { p.surface });
+            canvas.outline(r, 10.0 * s, 2.0 * s, if lit { p.accent_border } else { p.border_soft });
+            let cy = r.y + r.h / 2.0;
+            text.draw_centred(canvas, (r.x + r.w / 2.0, cy - if small { -8.0 * s } else { 22.0 * s }), ui::GRID, 24.0 * s, Face::Icons, p.accent_text);
+            if !small {
+                let mut ly = cy + 2.0 * s;
+                for letter in "GAMES".chars() {
+                    let l = letter.to_string();
+                    text.draw_centred(canvas, (r.x + r.w / 2.0, ly + 9.0 * s), &l, 11.2 * s, Face::Bold, p.accent_text);
+                    ly += 12.0 * s;
+                }
+            }
+            self.hits.push((r, Hit::Games));
+            x += narrow + gap;
+        }
+
+        {
+            let r = Rect::new(x, y, narrow, tile_h);
+            let lit = self.hovered(r) || self.people;
+            canvas.rounded(r, 10.0 * s, if lit { p.surface_alt } else { p.surface });
+            canvas.outline(r, 10.0 * s, 2.0 * s, if lit { p.accent_border } else { p.border_soft });
+            let cy = r.y + r.h / 2.0;
+            text.draw_centred(canvas, (r.x + r.w / 2.0, cy - 4.0 * s), icon::USERS, 22.4 * s, Face::Icons, p.accent_text);
+            let n = room.state.members.len().to_string();
+            let nw = text.width(&n, 12.0 * s, Face::Bold).max(8.0 * s) + 14.0 * s;
+            let pill = Rect::new(r.x + (r.w - nw) / 2.0, cy + 8.0 * s, nw, 18.0 * s);
+            canvas.rounded(pill, 9.0 * s, p.accent_soft);
+            canvas.outline(pill, 9.0 * s, 1.0 * s, p.accent_border);
+            text.draw_centred(canvas, (pill.x + pill.w / 2.0, pill.y + 13.5 * s), &n, 12.0 * s, Face::Bold, p.accent_text);
+            self.hits.push((r, Hit::People));
+            x += narrow + gap;
+        }
+
+        {
+            // The stream's volume: a slider standing up, and its buttons under it.
+            let col = Rect::new(x, y + 4.0 * s, 28.0 * s, tile_h - 8.0 * s);
+            let buttons = [(Hit::Mute, if self.muted { icon::SPEAKER_X } else { ui::SPEAKER }), (Hit::Reload, ui::REFRESH), (Hit::Fullscreen, icon::CROSSHAIR)];
+            let buttons_h = buttons.len() as f32 * 28.0 * s + (buttons.len() - 1) as f32 * 4.0 * s;
+            let track = Rect::new(col.x + 10.0 * s, col.y + 4.0 * s, 8.0 * s, (col.h - buttons_h - 6.0 * s - 8.0 * s).max(24.0 * s));
+            canvas.rounded(track, 4.0 * s, p.bg.darken(0.1));
+            canvas.outline(track, 4.0 * s, 1.0 * s, p.border_strong);
+            let v = if self.muted { 0.0 } else { self.volume };
+            let ty = track.y + track.h * (1.0 - v);
+            let lit = self.sliding || self.hovered(track.inset(-8.0 * s));
+            if lit {
+                canvas.circle((track.x + 4.0 * s, ty), 13.0 * s, p.accent_soft);
+            }
+            canvas.circle((track.x + 4.0 * s, ty), 9.0 * s, p.bg);
+            canvas.circle((track.x + 4.0 * s, ty), 7.0 * s, if lit { p.accent_strong } else { p.accent });
+            self.hits.push((Rect::new(col.x, track.y - 4.0 * s, col.w, track.h + 8.0 * s), Hit::Slider));
+            let mut by = track.y + track.h + 6.0 * s + 4.0 * s;
+            for (hit, glyph) in buttons {
+                let r = Rect::new(col.x, by, 28.0 * s, 28.0 * s);
+                let off = hit == Hit::Mute && self.muted;
+                let (bg, ink, edge) = if off {
+                    (p.danger, Rgba(255, 255, 255, 255), p.danger)
+                } else if self.hovered(r) {
+                    (p.hover, p.text, p.accent_border)
+                } else {
+                    (p.surface_alt, p.muted, p.border_soft)
+                };
+                canvas.circle((r.x + 14.0 * s, r.y + 14.0 * s), 14.0 * s, bg);
+                canvas.ring((r.x + 14.0 * s, r.y + 14.0 * s), 14.0 * s, 1.0 * s, edge);
+                text.draw_centred(canvas, (r.x + 14.0 * s, r.y + 19.0 * s), glyph, 12.8 * s, Face::Icons, ink);
+                self.hits.push((r, hit));
+                by += 32.0 * s;
+            }
+            x += 28.0 * s + gap;
+        }
+
+        if host {
+            // The controllers no one holds, which the host drags onto someone.
+            let r = Rect::new(x, y, tile_w, tile_h);
+            canvas.rounded(r, 10.0 * s, Rgba(0, 0, 0, 255));
+            self.tile_frame(canvas, p, r, Some(DropTo::Box), true);
+            self.drops.push((r, DropTo::Box));
+            let inner = r.inset(10.0 * s);
+            let cell_h = (inner.h - 10.0 * s) / 2.0;
+            for (seat, held) in room.state.seats.iter().enumerate() {
+                if held.is_some() || self.drag.is_some_and(|d| d.started && d.seat == seat) {
+                    continue;
+                }
+                let (col, row) = (seat % 2, seat / 2);
+                let cx = inner.x + inner.w * (col as f32 * 2.0 + 1.0) / 4.0;
+                let cy = inner.y + cell_h / 2.0 + row as f32 * (cell_h + 10.0 * s);
+                let icon = Rect::new(cx - cell_h / 2.0, cy - cell_h / 2.0, cell_h, cell_h);
+                self.pad_icon(canvas, text, p, theme, icon, seat, 255);
+                self.hits.push((icon, Hit::Pad(seat)));
+            }
+            x += tile_w + gap;
+        }
+
+        let tile = |ui: &mut Self, canvas: &mut Canvas<'_>, text: &mut Text, member: &Member, mine: bool, x: f32| {
+            let r = Rect::new(x, y, tile_w, tile_h);
+            canvas.rounded(r, 10.0 * s, p.surface);
+            let initial: String = member.name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+            let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0 - 6.0 * s);
+            let rad = if small { 22.0 * s } else { 32.0 * s };
+            canvas.circle((cx, cy), rad, p.accent_soft);
+            canvas.ring((cx, cy), rad, 1.0 * s, p.accent_border);
+            text.draw_centred(canvas, (cx, cy + rad * 0.3), &initial, rad * 0.8, Face::Bold, p.accent_text);
+            let label = if mine {
+                if member.role == Role::Host { "Host".to_owned() } else { "You".to_owned() }
+            } else {
+                member.name.clone()
+            };
+            let name_bar = Rect::new(r.x, r.y + r.h - 24.0 * s, r.w, 24.0 * s);
+            canvas.push_clip(r);
+            canvas.fill(name_bar, Rgba(0, 0, 0, 153));
+            canvas.pop_clip();
+            let fitted = text.fit(&label, 12.8 * s, Face::Regular, r.w - 16.0 * s).into_owned();
+            text.draw(canvas, (r.x + 8.0 * s, name_bar.y + 16.5 * s), &fitted, 12.8 * s, Face::Regular, Rgba(255, 255, 255, 255));
+            let drop = (host).then_some(DropTo::Member(member.id));
+            ui.tile_frame(canvas, p, r, drop, false);
+            if let Some(drop) = drop {
+                ui.drops.push((r, drop));
+            }
+            for (at, seat) in room.state.seats_of(member.id).into_iter().enumerate() {
+                if ui.drag.is_some_and(|d| d.started && d.seat == seat) {
+                    continue;
+                }
+                let icon = Rect::new(r.x + 5.0 * s + at as f32 * 36.0 * s, r.y + 5.0 * s, 32.0 * s, 32.0 * s);
+                canvas.shadow(icon, 6.0 * s, 3.0 * s, 1.0 * s, Rgba(0, 0, 0, 128));
+                ui.pad_icon(canvas, text, p, theme, icon, seat, 255);
+                if host {
+                    ui.hits.push((icon, Hit::Pad(seat)));
+                }
+            }
+        };
+
+        if let Some(me) = me.as_ref().filter(|_| !viewer) {
+            tile(self, canvas, text, me, true, x);
+            x += tile_w + gap;
+        }
+        for member in &others {
+            tile(self, canvas, text, member, false, x);
+            x += tile_w + gap;
+        }
+
+        if invites {
+            self.draw_invite(canvas, text, p, Rect::new(x, y, tile_w, tile_h));
+        }
+        canvas.pop_clip();
+        // The chat's place on the bar's right, behind its dock.
+        let _ = slot;
+    }
+
+    fn draw_invite(&mut self, canvas: &mut Canvas<'_>, text: &mut Text, p: &Palette, r: Rect) {
+        let s = self.scale;
+        dashes(canvas, r, 10.0 * s, 2.0 * s, p.border_soft);
+        // The card turns over: narrower to its middle, then the other side widens.
+        let t = self.invite_since.map_or(1.0, |since| (Instant::now().duration_since(since).as_secs_f32() / FLIP.as_secs_f32()).min(1.0));
+        if t >= 1.0 {
+            self.turned = true;
+        }
+        let eased = 1.0 - (1.0 - t).powi(3);
+        let (back, squash) = if self.invite {
+            (eased >= 0.5, (std::f32::consts::PI * eased).cos().abs())
+        } else {
+            (eased < 0.5, (std::f32::consts::PI * eased).cos().abs())
+        };
+        let face = Rect::new(r.x + r.w * (1.0 - squash) / 2.0, r.y, r.w * squash, r.h);
+        if face.w < 2.0 {
+            return;
+        }
+        canvas.push_clip(face);
+        if back {
+            self.hits.push((r, Hit::Inside));
+            let inner = Rect::new(face.x + 12.0 * s, r.y + 12.0 * s, face.w - 24.0 * s, r.h - 24.0 * s);
+            let bh = 40.0 * s;
+            let total = 2.0 * bh + 8.0 * s;
+            let mut by = inner.y + (inner.h - total) / 2.0;
+            for (play, label) in [(true, "Player Invite Link"), (false, "Viewer Invite Link")] {
+                let b = Rect::new(inner.x, by, inner.w, bh);
+                let flash = self.flash.as_ref().filter(|_| self.copied == play).map(|(words, _)| words.clone());
+                canvas.shadow(b, 6.0 * s, 4.0 * s, 2.0 * s, Rgba(0, 0, 0, 102));
+                canvas.rounded(b, 6.0 * s, if self.hovered(b) { p.accent_strong } else { p.accent });
+                let words = flash.unwrap_or_else(|| label.to_owned());
+                let fitted = text.fit(&words, 12.8 * s, Face::Bold, b.w - 12.0 * s).into_owned();
+                text.draw_centred(canvas, (b.x + b.w / 2.0, b.y + b.h / 2.0 + 4.5 * s), &fitted, 12.8 * s, Face::Bold, p.on_accent);
+                if self.invite && t >= 1.0 {
+                    self.hits.push((b, Hit::InviteLink(play)));
+                }
+                by += bh + 8.0 * s;
+            }
+        } else {
+            let (cx, cy) = (face.x + face.w / 2.0, r.y + r.h / 2.0);
+            let b = Rect::new(r.x + r.w / 2.0 - 28.0 * s, cy - 28.0 * s, 56.0 * s, 56.0 * s);
+            canvas.circle((cx, cy), 30.0 * s * squash.max(0.2), Rgba(0, 0, 0, 60));
+            canvas.circle((cx, cy), 28.0 * s * squash.max(0.2), if self.hovered(b) { p.accent_strong } else { p.accent });
+            text.draw_centred(canvas, (cx, cy + 8.5 * s), ui::PLUS, 24.0 * s, Face::Icons, p.on_accent);
+            if !self.invite {
+                self.hits.push((b, Hit::InviteFront));
+            }
+        }
+        canvas.pop_clip();
+    }
+
+    fn time(&self, at: u64) -> String {
+        if at == 0 {
+            return String::new();
+        }
+        let minutes = (at / 60_000) as i64 + i64::from(self.utc_offset_minutes);
+        let day = minutes.rem_euclid(24 * 60);
+        format!("{:02}:{:02}", day / 60, day % 60)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn draw_chat(&mut self, canvas: &mut Canvas<'_>, text: &mut Text, p: &Palette, room: &RoomView, (w, h): (f32, f32), small: bool) {
+        let s = self.scale;
+        let bar = self.bar_height;
+        let pad = if small { 5.0 * s } else { 10.0 * s };
+        let width = if small { 170.0 * s } else { 300.0 * s };
+        let tile_room = self.crowded && !self.chat_open;
+        let closed_h = bar - 2.0 * pad;
+        let open_h = (h * 0.5 + bar / 2.0 - pad).min(h - 2.0 * pad);
+        let (dw, dh) = if self.chat_open { (width, open_h) } else if tile_room { (36.0 * s, closed_h) } else { (width, closed_h) };
+        let dock = Rect::new(w - pad - dw, h - pad - dh, dw, dh);
+        if self.chat_open {
+            canvas.shadow(dock, 14.0 * s, 16.0 * s, -4.0 * s, Rgba(0, 0, 0, 140));
+        }
+        canvas.rounded(dock, 14.0 * s, p.surface);
+        canvas.outline(dock, 14.0 * s, 1.0 * s, if self.chat_open { p.accent_border } else { p.border_soft });
+        if tile_room {
+            // Crowded: only the chat's tab, with a dot for what was not read.
+            text.draw_centred(canvas, (dock.x + dock.w / 2.0, dock.y + dock.h / 2.0 + 6.0 * s), icon::CHAT, 17.6 * s, Face::Icons, p.accent_text);
+            if self.unread {
+                canvas.circle((dock.x + dock.w - 10.0 * s, dock.y + 12.0 * s), 4.0 * s, p.danger);
+            }
+            self.hits.push((dock, Hit::Chat));
+            return;
+        }
+        canvas.push_clip(dock);
+        let form_h = 40.0 * s;
+        let banner_h = if self.reply_to.is_some() { 30.0 * s } else { 0.0 };
+        let form = Rect::new(dock.x, dock.y + dock.h - form_h, dock.w, form_h);
+        let list = Rect::new(dock.x, dock.y, dock.w, dock.h - form_h - banner_h);
+        self.hits.push((dock, Hit::Chat));
+
+        // The messages, newest at the bottom.
+        canvas.push_clip(list);
+        let lines = self.chat_lines.clone();
+        let inner_w = list.w - 32.0 * s;
+        let mut blocks: Vec<(f32, usize)> = Vec::with_capacity(lines.len());
+        for (at, line) in lines.iter().enumerate() {
+            let height = if line.from == u32::MAX {
+                let wrapped = text.wrap(&line.text, 12.8 * s, Face::Regular, list.w - 48.0 * s, 4);
+                16.0 * s + wrapped.len() as f32 * 16.0 * s
+            } else {
+                let body = text.wrap(&line.text, 14.0 * s, Face::Regular, inner_w, 40);
+                let quote = if line.reply_to.is_some() { 26.0 * s } else { 0.0 };
+                8.0 * s + 20.0 * s + quote + body.len() as f32 * 19.6 * s
+            };
+            blocks.push((height, at));
+        }
+        let total: f32 = blocks.iter().map(|(h, _)| h).sum::<f32>() + 16.0 * s;
+        let max_scroll = (total - list.h).max(0.0);
+        self.chat_scroll = self.chat_scroll.min(max_scroll);
+        let mut y = list.y + list.h - total + self.chat_scroll + 8.0 * s;
+        let me = room.you;
+        for (height, at) in blocks {
+            let line = &lines[at];
+            let r = Rect::new(list.x, y, list.w, height);
+            if r.y + r.h < list.y || r.y > list.y + list.h {
+                y += height;
+                continue;
+            }
+            if line.from == u32::MAX {
+                let wrapped = text.wrap(&line.text, 12.8 * s, Face::Regular, list.w - 48.0 * s, 4);
+                let mid = y + 8.0 * s + 8.0 * s;
+                canvas.fill(Rect::new(list.x + 16.0 * s, mid - 0.5 * s, list.w - 32.0 * s, 1.0 * s), p.border_soft);
+                for (i, l) in wrapped.iter().enumerate() {
+                    let lw = text.width(l, 12.8 * s, Face::Regular);
+                    let ly = y + 8.0 * s + i as f32 * 16.0 * s;
+                    canvas.fill(Rect::new(list.x + (list.w - lw) / 2.0 - 8.0 * s, ly, lw + 16.0 * s, 16.0 * s), p.surface);
+                    text.draw_centred(canvas, (list.x + list.w / 2.0, ly + 12.0 * s), l, 12.8 * s, Face::Regular, p.muted);
+                }
+                y += height;
+                continue;
+            }
+            let lit = self.hovered(r) && self.chat_open;
+            if lit {
+                canvas.fill(r, p.surface_alt);
+            }
+            let mine = line.from == me;
+            let sender = if mine { "You".to_owned() } else { line.name.clone() };
+            let mut ly = y + 4.0 * s + 15.0 * s;
+            let sw = text.draw(canvas, (list.x + 16.0 * s, ly), &sender, 14.4 * s, Face::Bold, if mine { p.accent } else { p.text });
+            text.draw(canvas, (list.x + 16.0 * s + sw + 8.0 * s, ly), &self.time(line.at), 11.2 * s, Face::Regular, p.muted);
+            ly += 5.0 * s;
+            if let Some(answered) = line.reply_to {
+                let quoted = lines.iter().find(|l| l.id == answered);
+                let q = Rect::new(list.x + 16.0 * s, ly, inner_w, 22.0 * s);
+                canvas.rounded(q, 4.0 * s, p.surface_alt);
+                canvas.fill(Rect::new(q.x, q.y, 3.0 * s, q.h), p.accent_border);
+                let words = quoted.map_or_else(
+                    || "...".to_owned(),
+                    |l| {
+                        let cut: String = l.text.chars().take(QUOTE_CHARS).collect();
+                        let more = if l.text.chars().count() > QUOTE_CHARS { "..." } else { "" };
+                        format!("{}  {cut}{more}", l.name)
+                    },
+                );
+                let fitted = text.fit(&words, 13.6 * s, Face::Regular, q.w - 16.0 * s).into_owned();
+                text.draw(canvas, (q.x + 8.0 * s, q.y + 15.5 * s), &fitted, 13.6 * s, Face::Regular, p.muted);
+                ly += 26.0 * s;
+            }
+            for body in text.wrap(&line.text, 14.0 * s, Face::Regular, inner_w, 40) {
+                ly += 19.6 * s;
+                text.draw(canvas, (list.x + 16.0 * s, ly - 5.0 * s), &body, 14.0 * s, Face::Regular, p.text);
+            }
+            if lit && line.id != 0 {
+                let b = Rect::new(r.x + r.w - 40.0 * s, r.y - 2.0 * s, 32.0 * s, 28.0 * s);
+                canvas.rounded(b, 8.0 * s, p.surface);
+                canvas.outline(b, 8.0 * s, 1.0 * s, p.border_soft);
+                text.draw_centred(canvas, (b.x + b.w / 2.0, b.y + 19.0 * s), icon::REPLY, 14.4 * s, Face::Icons, if self.hovered(b) { p.text } else { p.muted });
+                self.hits.push((b, Hit::Reply(line.id)));
+            }
+            y += height;
+        }
+        canvas.pop_clip();
+
+        if let Some((_, to)) = self.reply_to.clone() {
+            let b = Rect::new(dock.x, form.y - banner_h, dock.w, banner_h);
+            canvas.fill(b, p.surface_alt);
+            canvas.fill(Rect::new(b.x, b.y, b.w, 1.0 * s), p.border_soft);
+            let lead = "Replying to ";
+            let lw = text.draw(canvas, (b.x + 24.0 * s, b.y + 19.5 * s), lead, 12.8 * s, Face::Regular, p.muted);
+            let fitted = text.fit(&to, 12.8 * s, Face::Bold, b.w - 80.0 * s - lw).into_owned();
+            text.draw(canvas, (b.x + 24.0 * s + lw, b.y + 19.5 * s), &fitted, 12.8 * s, Face::Bold, p.text);
+            let x = Rect::new(b.x + b.w - 34.0 * s, b.y, 30.0 * s, b.h);
+            text.draw_centred(canvas, (x.x + x.w / 2.0, b.y + 20.0 * s), ui::CLOSE, 14.0 * s, Face::Icons, p.muted);
+            self.hits.push((x, Hit::CancelReply));
+        }
+
+        canvas.fill(form, p.bg);
+        canvas.fill(Rect::new(form.x, form.y, form.w, 1.0 * s), p.border_soft);
+        let field = Rect::new(form.x + 8.0 * s + 4.8 * s, form.y, form.w - 70.0 * s, form_h);
+        let typing = self.input == Some(Input::Chat);
+        if self.typed.is_empty() && !typing {
+            text.draw(canvas, (field.x, field.y + 25.0 * s), "Type a message...", 14.4 * s, Face::Regular, p.muted);
+        } else {
+            let shown = text.fit_tail(&self.typed, 14.4 * s, Face::Regular, field.w).to_owned();
+            let tw = text.draw(canvas, (field.x, field.y + 25.0 * s), &shown, 14.4 * s, Face::Regular, p.text);
+            if typing && crate::draw::caret_visible(Instant::now()) {
+                canvas.fill(Rect::new(field.x + tw + 1.0 * s, field.y + 12.0 * s, 1.5 * s, 17.0 * s), p.accent);
+            }
+        }
+        let send = Rect::new(form.x + form.w - 8.0 * s - 44.0 * s, form.y + 4.0 * s, 44.0 * s, form_h - 8.0 * s);
+        if self.hovered(send) {
+            canvas.rounded(send, 8.0 * s, p.accent_soft);
+        }
+        text.draw_centred(canvas, (send.x + send.w / 2.0, send.y + 23.0 * s), icon::SEND, 19.2 * s, Face::Icons, if self.hovered(send) { p.accent_text.lighten(0.2) } else { p.accent_text });
+        self.hits.push((send, Hit::ChatSend));
+        canvas.pop_clip();
+    }
+
+    fn draw_peeks(&mut self, canvas: &mut Canvas<'_>, text: &mut Text, p: &Palette, (w, bottom): (f32, f32)) {
+        if self.chat_open || self.peeks.is_empty() {
+            return;
+        }
+        let s = self.scale;
+        let width = 300.0 * s;
+        let x = w - 10.0 * s - width;
+        let mut y = bottom - 10.0 * s;
+        for peek in self.peeks.clone().iter().rev() {
+            let body = text.wrap(&peek.text, 13.6 * s, Face::Regular, width - 24.0 * s, 4);
+            let height = 16.0 * s + 17.0 * s + body.len() as f32 * 18.0 * s;
+            let r = Rect::new(x, y - height, width, height);
+            canvas.shadow(r, 12.0 * s, 12.0 * s, 4.0 * s, Rgba(0, 0, 0, 102));
+            canvas.rounded(r, 12.0 * s, p.surface_alt);
+            canvas.outline(r, 12.0 * s, 1.0 * s, p.border_strong);
+            text.draw(canvas, (r.x + 12.0 * s, r.y + 20.0 * s), &peek.sender, 13.6 * s, Face::Bold, p.accent_text);
+            let mut ly = r.y + 20.0 * s;
+            for l in body {
+                ly += 18.0 * s;
+                text.draw(canvas, (r.x + 12.0 * s, ly), &l, 13.6 * s, Face::Regular, p.text);
+            }
+            self.hits.push((r, Hit::Peek));
+            y -= height + 8.0 * s;
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_people(&mut self, canvas: &mut Canvas<'_>, text: &mut Text, p: &Palette, theme: &Theme, room: &RoomView, (w, h): (f32, f32)) {
+        let s = self.scale;
+        let mut people: Vec<&Member> = room.state.members.iter().collect();
+        people.sort_by_key(|m| match m.role {
+            Role::Host => 0,
+            Role::Player => 1,
+            Role::Viewer => 2,
+        });
+        let row_h = 48.0 * s;
+        let head = 44.0 * s;
+        let width = (340.0 * s).min(w - 40.0 * s);
+        let height = (head + 12.0 * s + row_h * people.len() as f32).min((420.0 * s).min(h - self.bar_height - 30.0 * s));
+        let r = Rect::new(20.0 * s, h - self.bar_height - 10.0 * s - height, width, height);
+        canvas.shadow(r, 14.0 * s, 20.0 * s, 5.0 * s, Rgba(0, 0, 0, 140));
+        canvas.rounded(r, 14.0 * s, p.surface);
+        canvas.outline(r, 14.0 * s, 1.0 * s, p.border_soft);
+        canvas.push_clip(r);
+        let header = Rect::new(r.x, r.y, r.w, head);
+        canvas.fill(header, p.surface_alt);
+        canvas.fill(Rect::new(r.x, r.y + head - 1.0 * s, r.w, 1.0 * s), p.border_soft);
+        text.draw(canvas, (r.x + 14.0 * s, r.y + 27.0 * s), "People", 15.0 * s, Face::Bold, p.text);
+        let n = people.len().to_string();
+        let nw = text.width(&n, 12.0 * s, Face::Bold).max(8.0 * s) + 14.0 * s;
+        let pill = Rect::new(r.x + r.w - 14.0 * s - nw, r.y + 13.0 * s, nw, 18.0 * s);
+        canvas.rounded(pill, 9.0 * s, p.accent_soft);
+        canvas.outline(pill, 9.0 * s, 1.0 * s, p.accent_border);
+        text.draw_centred(canvas, (pill.x + pill.w / 2.0, pill.y + 13.5 * s), &n, 12.0 * s, Face::Bold, p.accent_text);
+        let mut y = r.y + head + 6.0 * s;
+        for member in people {
+            let row = Rect::new(r.x + 6.0 * s, y, r.w - 12.0 * s, row_h - 4.0 * s);
+            if self.hovered(row) {
+                canvas.rounded(row, 8.0 * s, p.hover);
+            }
+            let (cx, cy) = (row.x + 8.0 * s + 16.0 * s, row.y + row.h / 2.0);
+            canvas.circle((cx, cy), 16.0 * s, p.accent_soft);
+            canvas.ring((cx, cy), 16.0 * s, 1.0 * s, p.accent_border);
+            let initial: String = member.name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+            text.draw_centred(canvas, (cx, cy + 5.0 * s), &initial, 14.0 * s, Face::Bold, p.accent_text);
+            let tx = cx + 16.0 * s + 10.0 * s;
+            let seats = room.state.seats_of(member.id);
+            let chips_w = seats.len() as f32 * 34.0 * s;
+            let mine = member.id == room.you;
+            let name_w = row.x + row.w - tx - chips_w - 8.0 * s;
+            let fitted = text.fit(&member.name, 14.4 * s, Face::Regular, name_w - if mine { 40.0 * s } else { 0.0 }).into_owned();
+            let nw = text.draw(canvas, (tx, row.y + 19.0 * s), &fitted, 14.4 * s, Face::Regular, p.text);
+            if mine {
+                text.draw(canvas, (tx + nw, row.y + 19.0 * s), " (you)", 14.4 * s, Face::Regular, p.muted);
+            }
+            let role = match member.role {
+                Role::Host => "Runs the session",
+                Role::Player => "Player",
+                Role::Viewer => "Viewer",
+            };
+            text.draw(canvas, (tx, row.y + 35.0 * s), role, 12.0 * s, Face::Regular, p.muted);
+            let mut cx = row.x + row.w - 8.0 * s - chips_w;
+            for seat in seats {
+                let w0 = text.draw(canvas, (cx, cy + 5.0 * s), ui::CONTROLLER, 13.0 * s, Face::Icons, p.accent_text);
+                text.draw(canvas, (cx + w0 + 3.0 * s, cy + 5.0 * s), &(seat + 1).to_string(), 12.0 * s, Face::Bold, theme.colours.player(seat));
+                cx += 34.0 * s;
+            }
+            y += row_h;
+            if y > r.y + r.h {
+                break;
+            }
+        }
+        canvas.pop_clip();
+        self.hits.push((r, Hit::Inside));
+    }
+
+    fn draw_games(&mut self, canvas: &mut Canvas<'_>, text: &mut Text, p: &Palette, room: &RoomView, (w, h): (f32, f32)) {
+        let s = self.scale;
+        let width = (380.0 * s).min(w - 40.0 * s);
+        let height = (450.0 * s).min(h - self.bar_height - 40.0 * s);
+        let r = Rect::new(20.0 * s, h - self.bar_height - 20.0 * s - height, width, height);
+        canvas.shadow(r, 14.0 * s, 20.0 * s, 5.0 * s, Rgba(0, 0, 0, 140));
+        canvas.rounded(r, 14.0 * s, p.surface);
+        canvas.outline(r, 14.0 * s, 1.0 * s, p.border_soft);
+        self.hits.push((r, Hit::Inside));
+        canvas.push_clip(r);
+        // One tab, as SealSkin's start menu has two: launching is all a room does yet.
+        let tabs = Rect::new(r.x, r.y, r.w, 44.0 * s);
+        canvas.fill(tabs, p.surface_alt);
+        canvas.fill(Rect::new(r.x, tabs.y + tabs.h - 1.0 * s, r.w, 1.0 * s), p.border_soft);
+        let tab = Rect::new(r.x, r.y, r.w, 44.0 * s);
+        canvas.fill(tab, p.surface);
+        canvas.fill(Rect::new(tab.x, tab.y + tab.h - 3.0 * s, tab.w, 3.0 * s), p.accent);
+        text.draw_centred(canvas, (tab.x + tab.w / 2.0, tab.y + 27.0 * s), "Games", 14.4 * s, Face::Bold, p.accent_text);
+
+        let view = Rect::new(r.x + 15.0 * s, tabs.y + tabs.h + 15.0 * s, r.w - 30.0 * s, r.h - tabs.h - 30.0 * s);
+        let search = Rect::new(view.x, view.y, view.w, 34.0 * s);
+        let focused = self.input == Some(Input::Search);
+        canvas.rounded(search, 10.0 * s, p.bg);
+        canvas.outline(search, 10.0 * s, 1.0 * s, if focused { p.accent } else if self.hovered(search) { p.accent_border } else { p.border_strong });
+        text.draw(canvas, (search.x + 10.0 * s, search.y + 23.0 * s), ui::SEARCH, 14.0 * s, Face::Icons, p.muted);
+        if self.search.is_empty() {
+            text.draw(canvas, (search.x + 30.0 * s, search.y + 22.0 * s), "Search games...", 13.3 * s, Face::Regular, p.muted);
+        } else {
+            let shown = text.fit_tail(&self.search, 13.3 * s, Face::Regular, search.w - 40.0 * s).to_owned();
+            text.draw(canvas, (search.x + 30.0 * s, search.y + 22.0 * s), &shown, 13.3 * s, Face::Regular, p.text);
+        }
+        self.hits.push((search, Hit::Search));
+
+        let grid = Rect::new(view.x, search.y + search.h + 15.0 * s, view.w, view.y + view.h - (search.y + search.h + 15.0 * s));
+        let games = self.games_shown(room);
+        let gap = 15.0 * s;
+        let cols = (((grid.w + gap) / (80.0 * s + gap)).floor() as usize).max(1);
+        let card_w = (grid.w - gap * (cols - 1) as f32) / cols as f32;
+        let card_h = 104.0 * s;
+        let rows = games.len().div_ceil(cols);
+        let total = rows as f32 * (card_h + gap);
+        self.games_scroll = self.games_scroll.min((total - grid.h).max(0.0));
+        canvas.push_clip(grid);
+        for (at, (id, title)) in games.iter().enumerate() {
+            let (col, row) = (at % cols, at / cols);
+            let c = Rect::new(grid.x + col as f32 * (card_w + gap), grid.y + row as f32 * (card_h + gap) - self.games_scroll, card_w, card_h);
+            if c.y + c.h < grid.y || c.y > grid.y + grid.h {
+                continue;
+            }
+            let active = *id == room.state.game.id;
+            let pending = room.state.changing.as_deref() == Some(id.as_str());
+            if active {
+                canvas.focus_glow(c, 6.0 * s, 12.0 * s, p.accent_border);
+                canvas.rounded(c, 6.0 * s, p.accent_soft);
+                canvas.outline(c, 6.0 * s, 1.0 * s, p.accent);
+            } else if self.hovered(c) {
+                canvas.rounded(c, 6.0 * s, p.surface_alt);
+            }
+            let alpha = if pending { 153 } else { 255 };
+            let icon = Rect::new(c.x + (c.w - 48.0 * s) / 2.0, c.y + 10.0 * s, 48.0 * s, 48.0 * s);
+            canvas.rounded(icon, 4.0 * s, Rgba(255, 255, 255, 13));
+            if pending {
+                text.draw_centred(canvas, (icon.x + 24.0 * s, icon.y + 30.0 * s), ui::REFRESH, 22.0 * s, Face::Icons, p.accent);
+            } else {
+                text.draw_centred(canvas, (icon.x + 24.0 * s, icon.y + 32.0 * s), ui::CONTROLLER, 24.0 * s, Face::Icons, p.muted.alpha(alpha));
+            }
+            let label = if pending { "Loading...".to_owned() } else { title.clone() };
+            for (i, l) in text.wrap(&label, 12.8 * s, Face::Regular, c.w - 12.0 * s, 2).iter().enumerate() {
+                text.draw_centred(canvas, (c.x + c.w / 2.0, icon.y + icon.h + 18.0 * s + i as f32 * 15.4 * s), l, 12.8 * s, Face::Regular, p.text.alpha(alpha));
+            }
+            if !active && !pending {
+                let visible = Rect::new(c.x, c.y.max(grid.y), c.w, (c.y + c.h).min(grid.y + grid.h) - c.y.max(grid.y));
+                self.hits.push((visible, Hit::Game(at)));
+            }
+        }
+        canvas.pop_clip();
+        canvas.pop_clip();
+    }
+
+    fn draw_name(&mut self, canvas: &mut Canvas<'_>, text: &mut Text, p: &Palette, name: &str, (w, h): (f32, f32)) {
+        let s = self.scale;
+        canvas.fill(Rect::new(0.0, 0.0, w, h), Rgba(0, 0, 0, 153));
+        self.hits.push((Rect::new(0.0, 0.0, w, h), Hit::Inside));
+        let r = Rect::new((w - 400.0 * s) / 2.0, (h - 230.0 * s) / 2.0, 400.0 * s, 230.0 * s);
+        canvas.rounded(r, 14.0 * s, p.surface);
+        canvas.outline(r, 14.0 * s, 1.0 * s, p.border_soft);
+        let x = r.x + 24.0 * s;
+        text.draw(canvas, (x, r.y + 44.0 * s), "Welcome!", 18.7 * s, Face::Bold, p.accent_text);
+        text.draw(canvas, (x, r.y + 76.0 * s), "Please choose a username to join the session.", 14.4 * s, Face::Regular, p.muted);
+        let field = Rect::new(x, r.y + 96.0 * s, r.w - 48.0 * s, 44.0 * s);
+        let typing = self.input == Some(Input::Name);
+        canvas.rounded(field, 10.0 * s, p.bg);
+        canvas.outline(field, 10.0 * s, 1.0 * s, if typing { p.accent } else { p.border_strong });
+        if name.is_empty() {
+            text.draw(canvas, (field.x + 12.0 * s, field.y + 28.0 * s), "Your Name", 16.0 * s, Face::Regular, p.muted);
+        } else {
+            let tw = text.draw(canvas, (field.x + 12.0 * s, field.y + 28.0 * s), name, 16.0 * s, Face::Regular, p.text);
+            if typing && crate::draw::caret_visible(Instant::now()) {
+                canvas.fill(Rect::new(field.x + 13.0 * s + tw, field.y + 12.0 * s, 1.5 * s, 20.0 * s), p.accent);
+            }
+        }
+        self.hits.push((field, Hit::NameInput));
+        let join = Rect::new(x, field.y + field.h + 16.0 * s, r.w - 48.0 * s, 44.0 * s);
+        canvas.rounded(join, 10.0 * s, if self.hovered(join) { p.accent_strong } else { p.accent });
+        text.draw_centred(canvas, (join.x + join.w / 2.0, join.y + 28.0 * s), "Join", 16.0 * s, Face::Bold, p.on_accent);
+        self.hits.push((join, Hit::NameJoin));
+    }
+
+    fn draw_ended(&mut self, canvas: &mut Canvas<'_>, text: &mut Text, p: &Palette, reason: &str) {
+        let s = self.scale;
+        let (w, h) = canvas.size();
+        canvas.fill(Rect::new(0.0, 0.0, w, h), Rgba(0, 0, 0, 217));
+        text.draw_centred(canvas, (w / 2.0, h / 2.0 - 10.0 * s), "Disconnected", 32.0 * s, Face::Bold, p.accent_text);
+        text.draw_centred(canvas, (w / 2.0, h / 2.0 + 30.0 * s), "The session has ended.", 17.6 * s, Face::Regular, p.text);
+        if !reason.is_empty() {
+            text.draw_centred(canvas, (w / 2.0, h / 2.0 + 58.0 * s), reason, 14.0 * s, Face::Regular, p.muted);
+        }
+    }
+}
+
+/// A dashed border around a rectangle, its corners left out.
+fn dashes(canvas: &mut Canvas<'_>, r: Rect, radius: f32, width: f32, colour: Rgba) {
+    let dash = width * 3.0;
+    let gap = width * 2.5;
+    let mut x = r.x + radius;
+    while x < r.x + r.w - radius {
+        let len = dash.min(r.x + r.w - radius - x);
+        canvas.fill(Rect::new(x, r.y, len, width), colour);
+        canvas.fill(Rect::new(x, r.y + r.h - width, len, width), colour);
+        x += dash + gap;
+    }
+    let mut y = r.y + radius;
+    while y < r.y + r.h - radius {
+        let len = dash.min(r.y + r.h - radius - y);
+        canvas.fill(Rect::new(r.x, y, width, len), colour);
+        canvas.fill(Rect::new(r.x + r.w - width, y, width, len), colour);
+        y += dash + gap;
+    }
+    for (cx, cy, sx, sy) in [
+        (r.x + radius, r.y + radius, -1.0f32, -1.0f32),
+        (r.x + r.w - radius, r.y + radius, 1.0, -1.0),
+        (r.x + radius, r.y + r.h - radius, -1.0, 1.0),
+        (r.x + r.w - radius, r.y + r.h - radius, 1.0, 1.0),
+    ] {
+        let steps = 5;
+        for i in 0..=steps {
+            if i % 2 == 1 {
+                continue;
+            }
+            let a = std::f32::consts::FRAC_PI_2 * i as f32 / steps as f32;
+            let (px, py) = (cx + sx * (radius - width / 2.0) * a.cos(), cy + sy * (radius - width / 2.0) * a.sin());
+            canvas.circle((px, py), width / 2.0, colour);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use forge_stream::room::{Game, Links, RoomState};
+
+    fn room(you: u32) -> RoomView {
+        let member = |id, role| Member { id, name: format!("m{id}"), role, client: "web".into() };
+        RoomView {
+            state: RoomState {
+                id: "r".into(),
+                game: Game { id: "g1".into(), title: "One".into(), system: "md".into(), generation: 1 },
+                seats: [Some(1), Some(2), None, None],
+                members: vec![member(1, Role::Host), member(2, Role::Player), member(3, Role::Viewer)],
+                changing: None,
+                listed: true,
+            },
+            you,
+            links: (you == 1).then(|| Links { play: "P".into(), watch: "W".into() }),
+            chat: Vec::new(),
+            games: vec![("g1".into(), "One".into()), ("g2".into(), "Two".into())],
+        }
+    }
+
+    fn drawn(ui: &mut RoomUi, room: &RoomView) -> Vec<u8> {
+        let (w, h) = (1280u32, 720u32);
+        let mut pixels = vec![0u8; (w * h * 4) as usize];
+        let mut canvas = Canvas::new(&mut pixels, (w, h));
+        ui.draw(&mut canvas, &crate::theme::ThemeSpec::default().resolve(Some(true), None), room);
+        pixels
+    }
+
+    fn centre(ui: &RoomUi, hit: Hit) -> (f32, f32) {
+        let (r, _) = ui.hits.iter().find(|(_, h)| *h == hit).copied().expect("drawn");
+        (r.x + r.w / 2.0, r.y + r.h / 2.0)
+    }
+
+    fn click(ui: &mut RoomUi, room: &RoomView, at: (f32, f32)) -> Vec<UiDoes> {
+        ui.pointer(at, Pointer::Down, room);
+        ui.pointer(at, Pointer::Up, room).1
+    }
+
+    #[test]
+    fn the_bar_takes_its_height_from_the_game() {
+        let mut ui = RoomUi::new();
+        let r = room(1);
+        drawn(&mut ui, &r);
+        assert_eq!(ui.inset(), 200);
+        let handle = centre(&ui, Hit::Handle);
+        click(&mut ui, &r, handle);
+        assert_eq!(ui.inset(), 0);
+    }
+
+    #[test]
+    fn the_host_drags_a_controller_onto_a_tile_and_back() {
+        let mut ui = RoomUi::new();
+        let r = room(1);
+        drawn(&mut ui, &r);
+        let pad = centre(&ui, Hit::Pad(2));
+        let tile = ui.drops.iter().find(|(_, d)| *d == DropTo::Member(2)).map(|(r, _)| (r.x + r.w / 2.0, r.y + r.h - 40.0)).unwrap();
+        ui.pointer(pad, Pointer::Down, &r);
+        ui.pointer(tile, Pointer::Move, &r);
+        let (_, does) = ui.pointer(tile, Pointer::Up, &r);
+        assert_eq!(does, [UiDoes::Room(ToRoom::Seat { member: 2, seat: Some(2) })]);
+        drawn(&mut ui, &r);
+        let held = centre(&ui, Hit::Pad(1));
+        let into = ui.drops.iter().find(|(_, d)| *d == DropTo::Box).map(|(r, _)| (r.x + r.w / 2.0, r.y + r.h / 2.0)).unwrap();
+        ui.pointer(held, Pointer::Down, &r);
+        ui.pointer(into, Pointer::Move, &r);
+        assert_eq!(ui.pointer(into, Pointer::Up, &r).1, [UiDoes::Room(ToRoom::Release { seat: 1 })]);
+    }
+
+    #[test]
+    fn a_player_cannot_drag_controllers_and_has_no_box() {
+        let mut ui = RoomUi::new();
+        let r = room(2);
+        drawn(&mut ui, &r);
+        assert!(!ui.drops.iter().any(|(_, d)| *d == DropTo::Box));
+        assert!(!ui.hits.iter().any(|(_, h)| matches!(h, Hit::Pad(_) | Hit::Games | Hit::InviteFront)));
+    }
+
+    #[test]
+    fn the_invite_card_turns_over_to_its_two_links() {
+        let mut ui = RoomUi::new();
+        let r = room(1);
+        drawn(&mut ui, &r);
+        let front = centre(&ui, Hit::InviteFront);
+        click(&mut ui, &r, front);
+        ui.invite_since = Some(Instant::now() - FLIP);
+        drawn(&mut ui, &r);
+        let watch = centre(&ui, Hit::InviteLink(false));
+        assert_eq!(click(&mut ui, &r, watch), [UiDoes::Copy("W".into())]);
+    }
+
+    #[test]
+    fn the_chat_sends_a_reply_and_peeks_while_closed() {
+        let mut ui = RoomUi::new();
+        let r = room(1);
+        let line = Line { id: 7, at: 0, from: 2, name: "m2".into(), text: "hi".into(), reply_to: None };
+        assert!(ui.hear(&FromRoom::Chat(line), 1));
+        assert_eq!(ui.peeks.len(), 1);
+        drawn(&mut ui, &r);
+        let dock = centre(&ui, Hit::Chat);
+        click(&mut ui, &r, dock);
+        assert!(ui.peeks.is_empty() && ui.typing());
+        drawn(&mut ui, &r);
+        ui.reply_to = Some((7, "m2".into()));
+        assert_eq!(ui.text("yo\r"), [UiDoes::Room(ToRoom::Chat { text: "yo".into(), reply_to: Some(7) })]);
+    }
+
+    #[test]
+    fn the_host_changes_the_game_from_the_games_menu() {
+        let mut ui = RoomUi::new();
+        let r = room(1);
+        drawn(&mut ui, &r);
+        let games = centre(&ui, Hit::Games);
+        click(&mut ui, &r, games);
+        drawn(&mut ui, &r);
+        assert!(!ui.hits.iter().any(|(_, h)| *h == Hit::Game(0)), "the game that plays is not chosen again");
+        let two = centre(&ui, Hit::Game(1));
+        assert_eq!(click(&mut ui, &r, two), [UiDoes::Room(ToRoom::ChangeGame { game_id: "g2".into() })]);
+    }
+
+    #[test]
+    fn a_guest_is_asked_their_name() {
+        let mut ui = RoomUi::new();
+        ui.ask_name("User-1");
+        assert!(ui.typing());
+        for _ in 0..6 {
+            ui.text("\u{8}");
+        }
+        assert_eq!(ui.text("Sam\r"), [UiDoes::Room(ToRoom::Name { name: "Sam".into() })]);
+        assert!(!ui.typing());
+    }
+}
+
+#[cfg(test)]
+mod pictures {
+    use super::*;
+    use forge_stream::room::{Game, Links, RoomState};
+
+    /// Writes pictures of the room to look at: `ROOM_UI_PICTURES=folder`.
+    #[test]
+    #[ignore = "writes pictures to look at: ROOM_UI_PICTURES=folder"]
+    fn draws_the_room() {
+        let Ok(folder) = std::env::var("ROOM_UI_PICTURES") else { return };
+        let member = |id, name: &str, role| Member { id, name: name.into(), role, client: "web".into() };
+        let room = RoomView {
+            state: RoomState {
+                id: "r".into(),
+                game: Game { id: "g1".into(), title: "Lunch Break".into(), system: "nes".into(), generation: 1 },
+                seats: [Some(1), Some(2), None, None],
+                members: vec![member(1, "Ryan", Role::Host), member(2, "Sam", Role::Player), member(3, "Alex", Role::Viewer)],
+                changing: None,
+                listed: true,
+            },
+            you: 1,
+            links: Some(Links { play: "P".into(), watch: "W".into() }),
+            chat: Vec::new(),
+            games: (1..=14).map(|i| (format!("g{i}"), format!("Game number {i}"))).collect(),
+        };
+        let theme = crate::theme::ThemeSpec::default().resolve(Some(true), None);
+        let (w, h) = (1600u32, 900u32);
+        let mut shoot = |ui: &mut RoomUi, name: &str| {
+            let mut pixels = vec![0u8; (w * h * 4) as usize];
+            for (i, px) in pixels.chunks_mut(4).enumerate() {
+                let y = (i as u32) / w;
+                px.copy_from_slice(&[30, (40 + y / 8) as u8, 80, 255]);
+            }
+            let mut canvas = Canvas::new(&mut pixels, (w, h));
+            ui.draw(&mut canvas, &theme, &room);
+            std::fs::write(format!("{folder}/{name}.rgba"), &pixels).unwrap();
+        };
+        let mut ui = RoomUi::new();
+        let line = |id, from, name: &str, text: &str, reply_to| Line { id, at: 1_766_300_000_000 + id * 60_000, from, name: name.into(), text: text.into(), reply_to };
+        ui.hear(&FromRoom::Notice { text: "Sam has joined the room.".into() }, 1);
+        ui.hear(&FromRoom::Notice { text: "Gamepad 2 was assigned to Sam.".into() }, 1);
+        ui.hear(&FromRoom::Chat(line(1, 2, "Sam", "Ready when you are, this one is a long line to see how it wraps in the dock", None)), 1);
+        ui.hear(&FromRoom::Chat(line(2, 1, "Ryan", "Go!", Some(1))), 1);
+        shoot(&mut ui, "room-bar");
+        ui.chat_open = true;
+        ui.input = Some(Input::Chat);
+        ui.typed = "gg".into();
+        shoot(&mut ui, "room-chat");
+        ui.chat_open = false;
+        ui.people = true;
+        shoot(&mut ui, "room-people");
+        ui.people = false;
+        ui.games = true;
+        shoot(&mut ui, "room-games");
+        ui.games = false;
+        ui.invite = true;
+        shoot(&mut ui, "room-invite");
+    }
+}

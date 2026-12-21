@@ -333,6 +333,8 @@ pub struct Playing {
     emulator: Mutex<Option<&'static forge_app::standalone::Emulator>>,
     /// The stream's volume, from 0 to 1, as `f32` bits.
     volume: std::sync::atomic::AtomicU32,
+    /// The volume before the sound was turned off, as `f32` bits.
+    volume_before: std::sync::atomic::AtomicU32,
     /// The server, for what goes by its API: the room's states.
     server: Mutex<Option<(String, String)>>,
     /// What the stats overlay shows, and what the server said of the stream last.
@@ -365,6 +367,7 @@ impl Playing {
             me: me.clone(),
             emulator: Mutex::new(None),
             volume: std::sync::atomic::AtomicU32::new(1.0f32.to_bits()),
+            volume_before: std::sync::atomic::AtomicU32::new(1.0f32.to_bits()),
             server: Mutex::new(None),
             stats: Mutex::new((crate::stream_hud::Mode::Off, None, None)),
             encoding: Mutex::new(Encoding::default()),
@@ -451,6 +454,16 @@ impl Playing {
             lock(&self.bar_told).push((message.clone(), words));
             lock(&self.told).push(message);
         }
+    }
+
+    /// Opens the room's game again, in place of the stream that plays.
+    pub fn reload(&self) {
+        let Some(opener) = lock(&self.link).as_ref().map(RoomLink::opener) else { return };
+        let Some(playing) = self.me.upgrade() else { return };
+        let _ = std::thread::Builder::new().name("room-game".into()).spawn(move || match opener.open_game() {
+            Ok(opened) => playing.swap(opened),
+            Err(e) => log::warn!(target: "server", "the stream did not open again: {e}"),
+        });
     }
 
     /// The room as its welcome had it.
@@ -768,13 +781,17 @@ pub fn hosting(welcome: &FromRoom) -> bool {
 /// How often the Detailed overlay's frame time graph is drawn again.
 const GRAPH_EVERY: Duration = Duration::from_millis(250);
 
-/// **The co-op bar in the app**: [`crate::coop_bar::CoopBar`] over a game that plays from the
-/// server, as forge-app's shell draws a view's bar ([`forge_app::shell::GameBar`]).
+/// **The room in the app**: [`crate::room_ui::RoomUi`] over a game that plays from the server, as
+/// forge-app's shell draws a view's bar ([`forge_app::shell::GameBar`]).
 pub struct NativeBar {
-    bar: crate::coop_bar::CoopBar,
+    bar: crate::room_ui::RoomUi,
     playing: Arc<Playing>,
     theme: crate::theme::Theme,
-    leave: bool,
+    welcomed: bool,
+    /// Whether the UI asked for the whole screen.
+    fullscreen: bool,
+    /// The room's game that the UI last said was swapped in.
+    swapped: u32,
     /// The stats overlay's figures, made once a second, and what they were made from.
     readings: Option<(crate::stream_hud::Mode, crate::stream_hud::Readings)>,
     counted: Option<(Instant, u64, u64)>,
@@ -790,10 +807,16 @@ impl NativeBar {
     #[must_use]
     pub fn new(playing: Arc<Playing>, theme: crate::theme::Theme) -> Self {
         Self {
-            bar: crate::coop_bar::CoopBar::new(),
+            bar: {
+                let mut bar = crate::room_ui::RoomUi::new();
+                bar.set_utc_offset(utc_offset_minutes());
+                bar
+            },
             playing,
             theme,
-            leave: false,
+            welcomed: false,
+            fullscreen: false,
+            swapped: 1,
             readings: None,
             counted: None,
             fps: None,
@@ -859,17 +882,28 @@ impl NativeBar {
         crate::stream_hud::draw(canvas, &mut text, *mode, readings, &frametimes, (10.0 * u, top), u);
     }
 
-    fn run(&mut self, does: Vec<crate::coop_bar::BarDoes>) {
-        use crate::coop_bar::BarDoes;
+    fn run(&mut self, does: Vec<crate::room_ui::UiDoes>) {
         use crate::room_menu::RoomPort;
+        use crate::room_ui::UiDoes;
         for does in does {
             match does {
-                BarDoes::Room(ask) => self.playing.ask(ask),
-                BarDoes::Copy(text) => {
+                UiDoes::Room(ask) => self.playing.ask(ask),
+                UiDoes::Copy(text) => {
                     let copied = forge_app::shell::write_clipboard(&text);
-                    self.bar.say(if copied { "Link copied".to_owned() } else { text });
+                    self.bar.say(if copied { "Link copied" } else { "Could not copy the link" });
                 }
-                BarDoes::Leave => self.leave = true,
+                UiDoes::Volume(v) => {
+                    self.playing.stream_setting("stream_volume", &format!("{:.0}%", v * 100.0));
+                }
+                UiDoes::Mute(off) => {
+                    let v = if off { 0.0 } else { f32::from_bits(self.playing.volume_before.load(Ordering::Relaxed)) };
+                    if off {
+                        self.playing.volume_before.store(self.playing.volume.load(Ordering::Relaxed), Ordering::Relaxed);
+                    }
+                    self.playing.volume.store(v.to_bits(), Ordering::Relaxed);
+                }
+                UiDoes::Reload => self.playing.reload(),
+                UiDoes::Fullscreen => self.fullscreen = true,
             }
         }
     }
@@ -882,8 +916,23 @@ impl forge_app::shell::GameBar for NativeBar {
 
     fn changed(&mut self) -> bool {
         self.playing.watch_room();
-        for (said, words) in std::mem::take(&mut *lock(&self.playing.bar_told)) {
-            self.bar.hear(&said, words);
+        if !self.welcomed
+            && let Some(room) = self.playing.room()
+        {
+            self.welcomed = true;
+            self.bar.welcome(&room);
+        }
+        let you = self.playing.room().map_or(0, |room| room.you);
+        for (said, _) in std::mem::take(&mut *lock(&self.playing.bar_told)) {
+            if let FromRoom::State { room } = &said
+                && room.changing.is_none()
+                && room.game.generation > 1
+                && self.swapped != room.game.generation
+            {
+                self.swapped = room.game.generation;
+                self.bar.swapped(&room.game.title);
+            }
+            self.bar.hear(&said, you);
         }
         self.count();
         std::mem::take(&mut self.stats_changed) | self.bar.changed()
@@ -902,26 +951,35 @@ impl forge_app::shell::GameBar for NativeBar {
     fn draw(&mut self, rgba: &mut [u8], size: (u32, u32)) {
         let mut canvas = crate::draw::Canvas::new(rgba, size);
         let u = self.theme.unit(canvas.size()).max(0.75);
-        let mut top = 10.0 * u;
         if self.coop()
             && let Some(room) = self.playing.room()
         {
             self.bar.draw(&mut canvas, &self.theme, &room);
-            top = if self.bar.is_open() { 80.0 * u } else { 46.0 * u };
         }
-        self.draw_figures(&mut canvas, top);
+        self.draw_figures(&mut canvas, 10.0 * u);
         self.drawn = Instant::now();
     }
 
-    fn point(&mut self, (x, y): (f64, f64)) -> bool {
-        let Some(room) = self.playing.room() else { return false };
-        match self.bar.point((x as f32, y as f32), &room) {
-            Some(does) => {
-                self.run(does);
-                true
-            }
-            None => false,
+    fn pointer(&mut self, (x, y): (f64, f64), what: forge_app::shell::Pointer) -> bool {
+        if !self.coop() {
+            return false;
         }
+        let Some(room) = self.playing.room() else { return false };
+        let (taken, does) = self.bar.pointer((x as f32, y as f32), what, &room);
+        self.run(does);
+        taken
+    }
+
+    fn wheel(&mut self, (x, y): (f64, f64), lines: f32) -> bool {
+        self.coop() && self.bar.wheel((x as f32, y as f32), lines)
+    }
+
+    fn inset(&self) -> u32 {
+        if self.coop() { self.bar.inset() } else { 0 }
+    }
+
+    fn set_scale(&mut self, scale: f32) {
+        self.bar.set_scale(scale);
     }
 
     fn is_open(&self) -> bool {
@@ -960,11 +1018,26 @@ impl forge_app::shell::GameBar for NativeBar {
         }
     }
 
-    fn leaves(&mut self) -> bool {
-        std::mem::take(&mut self.leave)
+    fn wants_fullscreen(&mut self) -> bool {
+        std::mem::take(&mut self.fullscreen)
     }
 
     fn targets(&self) -> Vec<([f32; 4], String)> {
         self.bar.targets().into_iter().map(|(r, name)| ([r.x, r.y, r.w, r.h], name)).collect()
     }
+}
+
+/// The local time's distance from UTC, in minutes, for the chat's times.
+fn utc_offset_minutes() -> i32 {
+    #[cfg(unix)]
+    if let Ok(out) = std::process::Command::new("date").arg("+%z").output() {
+        let z = String::from_utf8_lossy(&out.stdout);
+        let z = z.trim();
+        if z.len() == 5 {
+            let sign = if z.starts_with('-') { -1 } else { 1 };
+            let (h, m) = (z[1..3].parse::<i32>().unwrap_or(0), z[3..5].parse::<i32>().unwrap_or(0));
+            return sign * (h * 60 + m);
+        }
+    }
+    0
 }

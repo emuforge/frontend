@@ -20,11 +20,13 @@ games), and near-zero idle CPU in both GPU-accelerated and pure-software renderi
   background ROM hashing, region/version grouping, and rate-limited metadata/artwork workers.
 - **`src/game_menu.rs` and `src/controllers*.rs`:** theme-matched in-game pause overlays, savestate
   grid, live core settings, visual SVG controller remapping, and mobile touch layout editor.
-- **`src/stream_play.rs` and `src/room_menu.rs`:** a game that plays from a paired server, in the app's own window:
-  its room and sockets are opened off the window's thread, and it is a core like the others (`Opens::Loaded`) whose
-  console runs by itself on `forge-stream`'s threads and decoder. `coop_bar` is the bar over a co-op game (seats in the
-  theme's player colours, the links to play and to watch with their QR codes, chat, the next game), the same in the
-  app (forge-app's `shell::GameBar`) and the page.
+- **`src/stream_play.rs`, `src/room_menu.rs` and `src/room_ui.rs`:** a game that plays from a paired server, in the
+  app's own window: its room and sockets are opened off the window's thread, and it is a core like the others
+  (`Opens::Loaded`) whose console runs by itself on `forge-stream`'s threads and decoder. `room_ui` is the room over a
+  co-op game, laid out as SealSkin's collaboration room in the selected theme: a bar under the game with the games
+  menu, the people, the stream's volume, the controllers the host drags onto people, everyone's tiles and the invite
+  card, the chat docked at its right. It is the same in the app (forge-app's `shell::GameBar`) and the page.
+  `stream_hud` is the app's stats overlay, drawn as the page's.
 - **`src/inspect.rs`:** zero-rasterization semantic UI inspector powering `emuforge --agent`.
 
 ## Permanent performance invariants
