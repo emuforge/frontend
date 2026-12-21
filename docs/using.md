@@ -74,8 +74,10 @@ wordmark, cached game artwork, and quick access to:
 - **Streaming** (a game streamed from an emuserver, first in the list): the stream's own settings,
   each applied live. **Stream scaling** (Auto by default) draws the game at the size it takes on
   your screen, with sharp pixels, and its line says what the stream runs at; **Video bitrate**
-  (Auto by default) follows the stream's size and frame rate. The encoder, rate control, full
-  color, the stats overlay (`F3`, or Select and Down on a gamepad), and the stream's volume are
+  (Auto by default) follows the stream's size and frame rate. The encoder (only those this player
+  decodes: the app decodes H.264, a browser what its decoder says it takes; an encoder chosen
+  elsewhere that it cannot decode falls back to H.264, AV1, H.265 or VP9 in turn), rate control,
+  full color (where the decoder takes 4:4:4), the stats overlay (`F3`, or Select and Down on a gamepad), and the stream's volume are
   here too, and **Powered by Selkies** opens [selkies.io](https://selkies.io/), the open-source
   streaming the server carries the game with
 
