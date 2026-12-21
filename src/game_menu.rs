@@ -427,6 +427,17 @@ fn whole_rows(rail: &[RailItem]) -> usize {
     if over == Some(&RailItem::Volume) { 2 } else { 1 }
 }
 
+/// How many rows at the head of a page are its pinned button group: Resume and Quit (End Room or
+/// Leave Room in a room), which the first page keeps above its list so that neither is ever
+/// scrolled away. They are the first two rows, Resume on the left and Quit on the right.
+fn pinned(page: Page, rows: &[Row]) -> usize {
+    let pair = matches!(
+        rows,
+        [resume, quit, ..] if resume.does == Does::Resume && quit.does == Does::Ask(Ask::Quit)
+    );
+    if page == Page::Main && pair { 2 } else { 0 }
+}
+
 /// Where a page is on FORGE-01's rail.
 fn rail_index_of(rail: &[RailItem], page: Page) -> Option<usize> {
     rail.iter().position(|it| matches!(it, RailItem::Page(p) if same_rail_page(*p, page)))
@@ -1267,9 +1278,10 @@ impl InGame {
             && !self.is_forge01()
             && let Some(volume) = self.volume_row(game)
         {
-            // On a phone held upright, Resume and the four tiles are above the list.
+            // Resume and Quit are pinned above the list, and on a phone held upright the four
+            // tiles are too.
             let above = |r: &Row| match r.does {
-                Does::Resume => true,
+                Does::Resume | Does::Ask(Ask::Quit) => true,
                 Does::Screenshot => self.is_mobile() && !self.is_mobile_landscape(),
                 _ => false,
             };
@@ -1340,9 +1352,12 @@ impl InGame {
                 }
                 if self.is_mobile_landscape() {
                     // Landscape Quick Menu: settings categories & Report are in the left sidebar,
-                    // so keep the right pane strictly focused on quick actions in exact visual order.
+                    // so keep the right pane strictly focused on quick actions in exact visual order:
+                    // Resume and Quit pinned over the list, then the list.
                     return vec![
                         Row::new("Resume", Does::Resume).detail("Return to the game"),
+                        Row::new("Quit Game", Does::Ask(Ask::Quit))
+                            .detail("Close the game and return to your library"),
                         Row::new("Game Profile", Does::CycleProfile(1))
                             .value(prof_label)
                             .detail(prof_detail),
@@ -1359,16 +1374,16 @@ impl InGame {
                             .detail("Restart the game as if pressing Reset on the console"),
                         Row::new("Power Cycle", Does::Ask(Ask::HardReset))
                             .detail("Turn the console off and back on"),
-                        Row::new("Quit Game", Does::Ask(Ask::Quit))
-                            .detail("Close the game and return to your library"),
                     ];
                 }
                 if self.is_mobile() {
-                    // Portrait Main page: exact top-to-bottom visual order matching Header (Resume)
-                    // -> 2x2 Quick Action grid (Save States, Controls, Game Saves, Screenshot)
-                    // -> scrollable settings & system actions list below (zero gamepad jumps!).
+                    // Portrait Main page: exact top-to-bottom visual order matching Header (Resume
+                    // and Quit) -> 2x2 Quick Action grid (Save States, Controls, Game Saves,
+                    // Screenshot) -> scrollable settings & system actions list below.
                     let mut rows = vec![
                         Row::new("Resume", Does::Resume).detail("Return to the game"),
+                        Row::new("Quit Game", Does::Ask(Ask::Quit))
+                            .detail("Close the game and return to your library"),
                         Row::new("Save States", Does::Open(Page::SaveStates))
                             .value(slot_badge)
                             .detail("Save your place or load a saved slot"),
@@ -1424,14 +1439,13 @@ impl InGame {
                         Row::new("Power Cycle", Does::Ask(Ask::HardReset))
                             .detail("Turn the console off and back on"),
                     );
-                    rows.push(
-                        Row::new("Quit Game", Does::Ask(Ask::Quit))
-                            .detail("Close the game and return to your library"),
-                    );
                     return rows;
                 }
+                // Resume and Quit are pinned as a button group over the list.
                 let mut rows = vec![
                     Row::new("Resume", Does::Resume).detail("Return to the game"),
+                    Row::new("Quit Game", Does::Ask(Ask::Quit))
+                        .detail("Close the game and return to your library"),
                     Row::new("Game Profile", Does::CycleProfile(1))
                         .value(prof_label)
                         .detail(prof_detail),
@@ -1485,10 +1499,6 @@ impl InGame {
                 rows.push(
                     Row::new("Power Cycle", Does::Ask(Ask::HardReset))
                         .detail("Turn the console off and back on"),
-                );
-                rows.push(
-                    Row::new("Quit Game", Does::Ask(Ask::Quit))
-                        .detail("Close the game and return to your library"),
                 );
                 rows
             }
@@ -1688,6 +1698,9 @@ impl InGame {
             }
             (None, Page::Main) if rows.get(self.chosen).is_some_and(|r| r.slide.is_some()) => {
                 format!("Left/Right  Change      {east_lbl} / Start  Resume")
+            }
+            (None, Page::Main) if self.chosen < pinned(Page::Main, &rows) => {
+                format!("Left/Right  Pick      {south_lbl}  Choose      {east_lbl} / Start  Resume")
             }
             (None, Page::Main) => format!("{south_lbl}  Choose      {east_lbl} / Start  Resume"),
             (None, Page::SaveStates) => {
@@ -2304,6 +2317,39 @@ impl InGame {
         self.chosen = (self.chosen as isize + by).rem_euclid(count as isize) as usize;
     }
 
+    /// The 4-way moves on and off the first page's pinned Resume and Quit buttons: Left and Right
+    /// go between them, Down goes from either to the list under them, and Up from the top of the
+    /// list comes back to Resume. `None` leaves the press to the list.
+    fn press_pinned(
+        &mut self,
+        button: Button,
+        mobile_land: bool,
+        game: &dyn Control,
+    ) -> Option<MenuFlow> {
+        if !matches!(button, Button::Up | Button::Down | Button::Left | Button::Right) {
+            return None;
+        }
+        let rows = self.rows(Page::Main, game);
+        let pins = pinned(Page::Main, &rows);
+        let at = self.chosen;
+        if pins == 0 || at > pins {
+            return None;
+        }
+        let last = rows.len().saturating_sub(1);
+        match button {
+            Button::Up if at == pins => self.chosen = 0,
+            Button::Up => self.chosen = last,
+            Button::Down if at < pins && last >= pins => self.chosen = pins,
+            Button::Left if at > 0 && at < pins => self.chosen = at - 1,
+            Button::Left if at == 0 && mobile_land => self.sidebar_focus = true,
+            Button::Right if at + 1 < pins => self.chosen = at + 1,
+            _ if at < pins => {}
+            // The first row of the list keeps its own Left and Right (a slider, a profile).
+            _ => return None,
+        }
+        Some(MenuFlow::Stay)
+    }
+
     fn apply_ctrl_hit(&mut self, hit: CtrlHit, right_click: bool, game: &mut dyn Control) {
         let Some(ed) = &mut self.ctrl_editor else { return };
         let mut changed_bindings = false;
@@ -2612,12 +2658,35 @@ impl InGame {
 
         let resume_w = if shown.page == Page::Main { 104.0 * u } else { 42.0 * u };
         let resume_h = 40.0 * u;
+        // On the first page Quit is pinned at the header's right end, with Resume beside it.
+        let pins = pinned(shown.page, &shown.rows);
+        let quit_w = if pins > 0 { 40.0 * u + 8.0 * u } else { 0.0 };
         let resume_r = Rect::new(
-            hdr.x + hdr.w - pad - resume_w,
+            hdr.x + hdr.w - pad - quit_w - resume_w,
             hdr.y + (hdr.h - resume_h) * 0.5,
             resume_w,
             resume_h,
         );
+        if pins > 0 {
+            let quit_r = Rect::new(resume_r.x + resume_w + 8.0 * u, resume_r.y, 40.0 * u, resume_h);
+            let focused = shown.chosen == 1;
+            canvas.rounded(quit_r, 12.0 * u, c.danger.alpha(if focused { 62 } else { 30 }));
+            canvas.outline(
+                quit_r,
+                12.0 * u,
+                if focused { 2.0 * u } else { 1.0 * u },
+                if focused { c.danger } else { c.danger.alpha(120) },
+            );
+            self.text.draw_centred(
+                canvas,
+                (quit_r.x + quit_r.w * 0.5, quit_r.y + quit_r.h * 0.5 + 5.5 * u),
+                ui::CLOSE,
+                16.0 * u,
+                Face::Icons,
+                c.danger,
+            );
+            self.hits.push((quit_r, MenuHit::Item(1)));
+        }
         // Highlight header Resume button when gamepad focus is on the Resume row (Main portrait).
         let resume_focused = shown.page == Page::Main
             && shown.rows.get(shown.chosen).is_some_and(|r| r.does == Does::Resume);
@@ -3004,10 +3073,70 @@ impl InGame {
         }
 
         let body = Rect::new(cx, cy, cw, (pane.y + pane.h - pad - cy).max(80.0 * u));
+        let pins = pinned(shown.page, &shown.rows);
         match shown.page {
             Page::SaveStates => self.draw_mobile_slots(canvas, theme, u, body, shown, 3),
             Page::Controls => self.draw_mobile_controls(canvas, theme, fm, body),
+            Page::Main if pins > 0 && body.h >= 160.0 * u => {
+                // Resume and Quit stay over the quick actions, whichever is chosen.
+                let group_h = 48.0 * u;
+                let group = Rect::new(body.x, body.y, body.w, group_h);
+                self.draw_mobile_pinned(canvas, theme, u, group, shown, !self.sidebar_focus);
+                let below = group_h + 8.0 * u;
+                let list = Rect::new(body.x, body.y + below, body.w, body.h - below);
+                let keep = |d: Does| !matches!(d, Does::Resume | Does::Ask(Ask::Quit));
+                let focus = !self.sidebar_focus;
+                self.draw_mobile_rows_filtered(canvas, theme, u, list, shown, focus, keep);
+            }
             _ => self.draw_mobile_rows(canvas, theme, u, body, shown, !self.sidebar_focus),
+        }
+    }
+
+    /// The first page's pinned Resume and Quit buttons, side by side, on a phone held sideways.
+    fn draw_mobile_pinned(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        theme: &Theme,
+        u: f32,
+        group: Rect,
+        shown: &Shown,
+        show_focus: bool,
+    ) {
+        let c = &theme.colours;
+        let gap = 8.0 * u;
+        let resume_w = ((group.w - gap) * 0.58).round();
+        let places = [
+            Rect::new(group.x, group.y, resume_w, group.h),
+            Rect::new(group.x + resume_w + gap, group.y, group.w - resume_w - gap, group.h),
+        ];
+        for (at, r) in places.into_iter().enumerate() {
+            let Some(row) = shown.rows.get(at) else { continue };
+            let focused = show_focus && shown.chosen == at;
+            let (icon, ink) = if row.does == Does::Resume {
+                canvas.rounded(r, 12.0 * u, c.accent);
+                if focused {
+                    crate::style::draw_focus_ring(canvas, r, 12.0 * u, c.accent, theme, u);
+                }
+                (ui::PLAY, c.on_accent)
+            } else {
+                canvas.rounded(r, 12.0 * u, c.danger.alpha(if focused { 62 } else { 30 }));
+                canvas.outline(
+                    r,
+                    12.0 * u,
+                    if focused { 2.0 * u } else { 1.0 * u },
+                    if focused { c.danger } else { c.danger.alpha(120) },
+                );
+                (ui::CLOSE, c.danger)
+            };
+            let icon_w = self.text.width(icon, 15.0 * u, Face::Icons);
+            let max_w = (r.w - icon_w - 28.0 * u).max(40.0 * u);
+            let label = self.text.fit(&row.label, 14.5 * u, Face::Bold, max_w);
+            let label_w = self.text.width(&label, 14.5 * u, Face::Bold);
+            let x = r.x + (r.w - icon_w - 8.0 * u - label_w) * 0.5;
+            let y = r.y + r.h * 0.5 + 5.0 * u;
+            self.text.draw(canvas, (x, y + 0.5 * u), icon, 15.0 * u, Face::Icons, ink);
+            self.text.draw(canvas, (x + icon_w + 8.0 * u, y), &label, 14.5 * u, Face::Bold, ink);
+            self.hits.push((r, MenuHit::Item(at)));
         }
     }
 
@@ -3137,11 +3266,13 @@ impl InGame {
 
         let list_y = area.y + qh * 2.0 + qgap + 12.0 * u;
         let list_area = Rect::new(area.x, list_y, area.w, (area.y + area.h - list_y).max(60.0 * u));
-        // Skip rows already represented by the header Resume pill and 2x2 Quick Action hero tiles.
+        // Skip rows already represented by the header Resume and Quit buttons and 2x2 Quick Action
+        // hero tiles.
         let keep = |d: Does| {
             !matches!(
                 d,
                 Does::Resume
+                    | Does::Ask(Ask::Quit)
                     | Does::Open(Page::SaveStates | Page::Controls | Page::GameSaves)
                     | Does::Screenshot
             )
@@ -6300,6 +6431,13 @@ impl GameMenu for InGame {
             return MenuFlow::Stay;
         }
 
+        if !forge
+            && self.page == Page::Main
+            && let Some(flow) = self.press_pinned(button, mobile_land, game)
+        {
+            return flow;
+        }
+
         let columns = if forge {
             self.forge_slot_cols() as isize
         } else if mobile {
@@ -6960,6 +7098,7 @@ impl GameMenu for InGame {
             out.push_region(UiRegionKind::GameMenu, "in_game_menu", self.page.title(), vp);
         }
         let rail = if forge { self.forge_rail(game) } else { Vec::new() };
+        let pins = if forge { 0 } else { pinned(self.page, &shown.rows) };
         for &(rect, hit) in &self.hits {
             let ir = crate::draw::to_inspect_rect(rect);
             let mut m = UiElementMeta { pad_focusable: true, ..UiElementMeta::default() };
@@ -6981,6 +7120,11 @@ impl GameMenu for InGame {
                             .get(i)
                             .and_then(|r| (!r.value.is_empty()).then(|| r.value.clone()));
                         m.focused = self.chosen == i && !(forge && self.sidebar_focus);
+                        if i < pins {
+                            // Resume and Quit are a group of buttons pinned over the list.
+                            m.role = UiRole::Button;
+                            m.focused &= !(self.is_mobile_landscape() && self.sidebar_focus);
+                        }
                         if forge && self.page.has_slots() {
                             m.role = UiRole::Card;
                             m.label = format!("Slot {i}");
@@ -7013,6 +7157,12 @@ impl GameMenu for InGame {
                 MenuHit::Resume => {
                     m.role = UiRole::Button;
                     m.label = "Resume".into();
+                    // On a phone held upright the header's Resume is the first page's first row.
+                    m.focused = fm.mobile
+                        && fm.portrait
+                        && self.asking.is_none()
+                        && self.page == Page::Main
+                        && shown.rows.get(self.chosen).is_some_and(|r| r.does == Does::Resume);
                 }
                 MenuHit::Back => {
                     m.role = UiRole::Button;
@@ -7634,15 +7784,28 @@ fn draw_rows(
     let (c, t, s) = (&theme.colours, &theme.types, &theme.sizes);
     let u = theme.unit(canvas.size());
     let row_h = s.row * u;
+    let pins = pinned(shown.page, &shown.rows);
+    let pins = if pins > 0 && area.h >= row_h * 2.0 { pins } else { 0 };
+    let area = if pins > 0 {
+        // Resume and Quit stay above the rows, whichever of them is chosen.
+        let group = Rect::new(area.x, area.y, area.w, row_h - 4.0 * u);
+        draw_pinned(canvas, theme, text, shown, group, hits);
+        let below = row_h + 6.0 * u;
+        Rect::new(area.x, area.y + below, area.w, area.h - below)
+    } else {
+        area
+    };
     let fits = ((area.h / row_h).floor() as usize).max(1);
-    let first = shown.chosen.saturating_sub(fits - 1).min(shown.rows.len().saturating_sub(fits));
+    let listed = shown.rows.len() - pins;
+    let first =
+        shown.chosen.saturating_sub(pins).saturating_sub(fits - 1).min(listed.saturating_sub(fits));
     canvas.clip(Rect::new(area.x - 4.0 * u, area.y - 4.0 * u, area.w + 8.0 * u, area.h + 8.0 * u));
     let is_deck = theme.style == crate::theme::UiStyle::Deck;
     let is_folio = theme.style == crate::theme::UiStyle::Folio;
     let is_kart = theme.style == crate::theme::UiStyle::Kart;
     let styled_rows = is_deck || is_folio || is_kart;
-    for (line, row) in shown.rows.iter().enumerate().skip(first).take(fits) {
-        let place = Rect::new(area.x, area.y + (line - first) as f32 * row_h, area.w, row_h);
+    for (line, row) in shown.rows.iter().enumerate().skip(pins + first).take(fits) {
+        let place = Rect::new(area.x, area.y + (line - pins - first) as f32 * row_h, area.w, row_h);
         let r = Rect::new(place.x, place.y, place.w, place.h - 4.0 * u);
         let chosen = line == shown.chosen;
         let is_resume = styled_rows && row.does == Does::Resume;
@@ -7769,6 +7932,61 @@ fn draw_rows(
         }
     }
     canvas.unclip();
+}
+
+/// The first page's pinned button group: Resume, filled with the accent, and Quit (End Room or
+/// Leave Room in a room) beside it in the danger colour, each pointing at its row.
+fn draw_pinned(
+    canvas: &mut Canvas<'_>,
+    theme: &Theme,
+    text: &mut Text,
+    shown: &Shown,
+    group: Rect,
+    hits: &mut Vec<(Rect, MenuHit)>,
+) {
+    let (c, t, s) = (&theme.colours, &theme.types, &theme.sizes);
+    let u = theme.unit(canvas.size());
+    let radius = match theme.style {
+        crate::theme::UiStyle::Kart => 6.0 * u,
+        crate::theme::UiStyle::Folio => 8.0 * u,
+        crate::theme::UiStyle::Deck => 12.0 * u,
+        crate::theme::UiStyle::Forge01 => s.radius * u,
+    };
+    let gap = 8.0 * u;
+    let resume_w = ((group.w - gap) * 0.58).round();
+    let places = [
+        Rect::new(group.x, group.y, resume_w, group.h),
+        Rect::new(group.x + resume_w + gap, group.y, group.w - resume_w - gap, group.h),
+    ];
+    let size = t.row.size * u;
+    for (at, r) in places.into_iter().enumerate() {
+        let Some(row) = shown.rows.get(at) else { continue };
+        let chosen = shown.chosen == at;
+        let (icon, ink) = if row.does == Does::Resume {
+            canvas.rounded(r, radius, c.accent);
+            if chosen {
+                crate::style::draw_focus_ring(canvas, r, radius, c.accent, theme, u);
+            }
+            (ui::PLAY, c.on_accent)
+        } else {
+            canvas.rounded(r, radius, if chosen { c.danger.alpha(64) } else { c.danger.alpha(28) });
+            canvas.outline(
+                r,
+                radius,
+                if chosen { 2.0 * u } else { 1.0 * u },
+                if chosen { c.danger } else { c.danger.alpha(110) },
+            );
+            (ui::CLOSE, c.danger)
+        };
+        let icon_w = text.width(icon, size, Face::Icons);
+        let label = text.fit(&row.label, size, t.row.face, (r.w - icon_w - 32.0 * u).max(40.0 * u));
+        let label_w = text.width(&label, size, t.row.face);
+        let x = r.x + (r.w - icon_w - 8.0 * u - label_w) / 2.0;
+        let y = r.y + r.h / 2.0 + size / 3.0;
+        text.draw(canvas, (x, y + 1.0 * u), icon, size, Face::Icons, ink);
+        text.draw(canvas, (x + icon_w + 8.0 * u, y), &label, size, t.row.face, ink);
+        hits.push((r, MenuHit::Item(at)));
+    }
 }
 
 /// Returns face button names (`south`, `north`, `west`, `east`) tailored to the plugged-in gamepad.
@@ -8361,6 +8579,125 @@ mod tests {
             "min": 0, "max": 200, "step": 10, "unit": "%", "default": 100,
         }]);
         assert!(pages(&far_with(more)).contains(&audio));
+    }
+
+    #[test]
+    fn resume_and_quit_are_pinned_over_the_first_page_and_resume_is_chosen() {
+        let many = serde_json::json!([
+            {"id": "filter", "name": "Filter", "owner": "core", "kind": "choice",
+             "choices": ["Off", "Soft"], "default": "Off"},
+            {"id": "fm_volume", "name": "FM volume", "owner": "core", "kind": "range",
+             "min": 0, "max": 200, "step": 10, "unit": "%", "default": 100},
+        ]);
+        for style in crate::theme::UiStyle::ALL {
+            for (size, phone) in [
+                ((1280, 720), false),
+                ((960, 540), false),
+                ((1920, 1080), false),
+                ((412, 915), true),
+                ((360, 640), true),
+                ((915, 412), true),
+            ] {
+                let what = format!("{style:?} {size:?}");
+                let home = tempfile::tempdir().expect("a folder");
+                let mut game = far_with(many.clone());
+                let mut menu = InGame::new();
+                let spec = crate::theme::ThemeSpec { style, ..Default::default() };
+                menu.set_theme(spec.resolve(Some(true), None));
+                menu.set_context(MenuContext {
+                    frontend_data: home.path().into(),
+                    mobile_mode: phone,
+                    ..MenuContext::default()
+                });
+                menu.open(&mut game);
+                let mut pixels = vec![0u8; (size.0 * size.1 * 4) as usize];
+                menu.draw(&mut pixels, size, &game);
+                let on_screen = |r: Rect| {
+                    r.x >= 0.0
+                        && r.y >= 0.0
+                        && r.x + r.w <= size.0 as f32
+                        && r.y + r.h <= size.1 as f32
+                };
+                if style == crate::theme::UiStyle::Forge01 {
+                    // FORGE-01 pins them on its rail: Resume first and chosen, Quit last.
+                    let rail = menu.forge_rail(&game);
+                    assert_eq!(rail.first(), Some(&RailItem::Resume), "{what}");
+                    assert_eq!(rail.last(), Some(&RailItem::Quit), "{what}");
+                    assert!(menu.sidebar_focus && menu.rail == 0, "{what}");
+                    for at in [0, rail.len() - 1] {
+                        let hit = menu
+                            .hits
+                            .iter()
+                            .find(|(_, h)| matches!(h, MenuHit::Rail(i) if *i == at));
+                        let (r, _) = hit.unwrap_or_else(|| panic!("{what}: rail {at}"));
+                        assert!(on_screen(*r), "{what}: rail {at} {r:?}");
+                    }
+                    continue;
+                }
+                let rows = menu.rows(Page::Main, &game);
+                assert_eq!(pinned(Page::Main, &rows), 2, "{what}");
+                assert_eq!(menu.chosen, 0, "{what}: Resume is chosen when the menu opens");
+                let item = |menu: &InGame, at: usize| {
+                    menu.hits.iter().find_map(|&(r, h)| match h {
+                        MenuHit::Item(i) if i == at => Some(r),
+                        _ => None,
+                    })
+                };
+                let resume = item(&menu, 0)
+                    .or_else(|| {
+                        menu.hits
+                            .iter()
+                            .find_map(|&(r, h)| matches!(h, MenuHit::Resume).then_some(r))
+                    })
+                    .unwrap_or_else(|| panic!("{what}: no Resume"));
+                let quit = item(&menu, 1).unwrap_or_else(|| panic!("{what}: no Quit"));
+                assert!(on_screen(resume) && on_screen(quit), "{what}: {resume:?} {quit:?}");
+                assert!(resume.x + resume.w <= quit.x + 0.5, "{what}: Resume is left of Quit");
+                for &(r, h) in &menu.hits {
+                    if let MenuHit::Item(i) = h
+                        && i >= 2
+                    {
+                        assert!(r.y >= quit.y + quit.h - 0.5, "{what}: row {i} is over them");
+                    }
+                }
+                // The 4-way moves between them, into the list and back.
+                menu.press(Button::Left, &mut game);
+                assert_eq!(menu.chosen, 0, "{what}");
+                if menu.is_mobile_landscape() {
+                    // Left of Resume is the list of pages, and Right comes back.
+                    assert!(menu.sidebar_focus, "{what}: Left goes to the pages");
+                    menu.press(Button::Right, &mut game);
+                    assert!(!menu.sidebar_focus && menu.chosen == 0, "{what}");
+                }
+                menu.press(Button::Right, &mut game);
+                assert_eq!(menu.chosen, 1, "{what}: Right goes to Quit");
+                menu.press(Button::Right, &mut game);
+                assert_eq!(menu.chosen, 1, "{what}");
+                menu.press(Button::Down, &mut game);
+                assert_eq!(menu.chosen, 2, "{what}: Down goes into the list");
+                menu.press(Button::Up, &mut game);
+                assert_eq!(menu.chosen, 0, "{what}: Up comes back to Resume");
+                menu.press(Button::Right, &mut game);
+                menu.press(Button::South, &mut game);
+                assert_eq!(menu.asking, Some((Ask::Quit, false)), "{what}: Quit asks first");
+                menu.press(Button::East, &mut game);
+                menu.press(Button::Left, &mut game);
+                assert_eq!(menu.press(Button::South, &mut game), MenuFlow::Resume, "{what}");
+                // A click on Quit asks too.
+                let at = (f64::from(quit.x + quit.w / 2.0), f64::from(quit.y + quit.h / 2.0));
+                menu.point(at, Point::Click, &mut game);
+                assert_eq!(menu.asking, Some((Ask::Quit, false)), "{what}: a click on Quit");
+                if let Some(to) = std::env::var_os("PAUSE_PICTURES") {
+                    menu.asking = None;
+                    menu.chosen = 0;
+                    pixels.fill(0);
+                    menu.draw(&mut pixels, size, &game);
+                    let name = format!("pinned-{style:?}-{}x{}.png", size.0, size.1);
+                    let to = std::path::Path::new(&to).join(name);
+                    forge_app::files::write_png(&to, size, &pixels).expect("it is written");
+                }
+            }
+        }
     }
 
     #[test]

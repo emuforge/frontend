@@ -62,7 +62,11 @@ While playing, pressing the gamepad Home/Guide button (or `F1` / `Escape`) pause
 the live game frame and opens a theme-matched pause overlay showing the running emulator's text
 wordmark, cached game artwork, and quick access to:
 
-- **Resume**, **Reset**, and **Quit to Library**
+- **Resume** and **Quit to Library** (End Room or Leave Room in a co-op room), pinned where they
+  are never scrolled away: side by side at the top of the first page (Resume chosen when the menu
+  opens, Left and Right between them, Down into the list and Up from its top back to Resume), in
+  the header on a phone held upright, and as the first and last entries of FORGE-01's rail
+- **Reset:** soft reset or power cycle, further down the first page
 - **Save States:** 10 visual slots with live thumbnails and automatic battery-save backups
 - **Change Disc:** puts another disc of the game in while it runs. The discs are the files whose
   names differ only by `(Disc 1)`, or those in a playlist (`.m3u`). The game starts with the disc
@@ -77,9 +81,18 @@ wordmark, cached game artwork, and quick access to:
   (Auto by default) follows the stream's size and frame rate. The encoder (only those this player
   decodes: the app decodes H.264, a browser what its decoder says it takes; an encoder chosen
   elsewhere that it cannot decode falls back to H.264, AV1, H.265 or VP9 in turn), rate control,
-  full color (where the decoder takes 4:4:4), the stats overlay (`F3`, or Select and Down on a gamepad), and the stream's volume are
+  full color (where the decoder takes 4:4:4), the stats overlay (`F3`, or Select and Down on a gamepad; its
+  Decode line says what decodes, such as `VAAPI`, `NVDEC` or `openh264`), and the stream's volume are
   here too, and **Powered by Selkies** opens [selkies.io](https://selkies.io/), the open-source
   streaming the server carries the game with
+
+**How the app decodes a stream.** On the GPU where it can: the app opens the FFmpeg your system
+has (`libavcodec` 58 to 62, from FFmpeg 4 to 8) when a stream starts and decodes with NVDEC, then
+VAAPI, on Linux; NVDEC, D3D11VA, then DXVA2 on Windows, where FFmpeg's DLLs are on the path; and
+VideoToolbox on macOS, where FFmpeg is installed. Without FFmpeg, or where none of those opens, or
+where the GPU stops decoding, it decodes on the CPU with openh264, as it always could. The
+`EMUFORGE_HWDEC` environment variable chooses: `off` for openh264 alone, or `nvdec`, `vaapi`,
+`d3d11va`, `dxva2` or `videotoolbox` for that one alone. The app neither links FFmpeg nor ships it.
 
 ## Command-line options
 

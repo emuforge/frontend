@@ -17,7 +17,8 @@ A 10-foot handheld and couch interface designed for rapid browsing with a gamepa
   16:9 showcase), **Big Grid** (scaled cover tiles with focus zoom), and **Couch List** (split list
   and details pane with feathered hero art).
 - **Pause menu:** floating top-left frosted HUD pill with cover art and emulator wordmark plus a
-  right-hand Quick Access blade that leaves the paused game visible.
+  right-hand Quick Access blade that leaves the paused game visible, with Resume and Quit pinned
+  side by side at its top.
 
 ### KART
 
@@ -27,7 +28,8 @@ A tactile cartridge-rack and arcade cabinet shell inspired by classic hardware c
   header with quick launch), **Spines** (shelf spines paired with Hero art), and **Catalog** (PVM
   monitor bay and structured metadata sheet).
 - **Pause menu:** right-hand Service Menu blade with racing stripe, gold-framed cover art, and
-  emulator wordmark while keeping the paused gameplay canvas open on the left.
+  emulator wordmark while keeping the paused gameplay canvas open on the left, with Resume and
+  Quit pinned side by side under the header.
 
 ### FOLIO
 
@@ -37,7 +39,8 @@ An editorial archive layout emphasizing typography, clean rules, and museum-grad
   **Folio** (framed artwork plate with editorial synopsis), and **Index** (compact archival table),
   all anchored by a collapsible left Atelier Rail.
 - **Pause menu:** translucent centered theater card framed over the dimmed paused game with serif
-  headings, cover plate, and emulator wordmark.
+  headings, cover plate, and emulator wordmark, with Resume and Quit pinned side by side under the
+  header.
 
 ### FORGE-01
 
@@ -47,7 +50,8 @@ compatibility meters.
 - **Views:** **Console** (primary telemetry deck with live compatibility breakdown, hardware tags,
   and rapid action triggers) plus compact list and grid modes.
 - **Pause menu:** left-hand machined control rail with chamfered focus frames, inline save slots,
-  and emulator wordmark.
+  and emulator wordmark. Resume is the rail's first entry and Quit to Library its last, so both
+  are always on screen.
 
 ## Color modes, dynamic emulator palettes, and Hero backdrops
 
