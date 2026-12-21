@@ -1883,7 +1883,17 @@ impl InGame {
         let resolved = core_settings::resolve_stream_settings(emu, &profile);
         let cur =
             resolved.get(&item.name).and_then(|raw| item.values.parse(raw)).unwrap_or(item.default);
-        let next = item.values.step(cur, up, wrap);
+        let mut next = item.values.step(cur, up, wrap);
+        // An encoder this player cannot decode is not offered: the step goes past it.
+        if item.name == "stream_encoder" {
+            let decodes = core_settings::stream_decodes();
+            for _ in 0..forge_stream::caps::LADDER.len() {
+                if decodes.plays(&item.values.format_persisted(next)) {
+                    break;
+                }
+                next = item.values.step(next, up, true);
+            }
+        }
         self.put_stream(game, index, next, true);
     }
 

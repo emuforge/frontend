@@ -101,7 +101,32 @@ pub fn resolve_stream_settings(emulator: &str, profile: &ProfileData) -> BTreeMa
             .unwrap_or(item.default);
         out.insert(item.name, item.values.format_persisted(val));
     }
+    // What this player cannot decode is not asked of the server: the encoder falls back down the
+    // ladder, and full color is off where the decoder has no 4:4:4.
+    let decodes = stream_decodes();
+    if let Some(chosen) = out.get("stream_encoder").cloned() {
+        let encoder = decodes.encoder(&chosen);
+        if !decodes.full_color(encoder) {
+            out.insert("stream_fullcolor".to_owned(), "0".to_owned());
+        }
+        out.insert("stream_encoder".to_owned(), encoder.to_owned());
+    }
     out
+}
+
+/// What this player's video decoder takes ([`forge_stream::caps`]): the app's decoder, or what a
+/// page's `VideoDecoder` answered. Everything until it is said.
+static STREAM_DECODES: std::sync::RwLock<Option<forge_stream::caps::Decodes>> = std::sync::RwLock::new(None);
+
+/// **Says what this player's video decoder takes**, which the stream's settings are held to.
+pub fn set_stream_decodes(decodes: forge_stream::caps::Decodes) {
+    *STREAM_DECODES.write().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(decodes);
+}
+
+/// What this player's video decoder takes ([`set_stream_decodes`]).
+#[must_use]
+pub fn stream_decodes() -> forge_stream::caps::Decodes {
+    STREAM_DECODES.read().unwrap_or_else(std::sync::PoisonError::into_inner).unwrap_or_default()
 }
 
 /// Whether a streaming setting is active given the currently resolved streaming values.
@@ -110,7 +135,8 @@ pub fn resolve_stream_settings(emulator: &str, profile: &ProfileData) -> BTreeMa
 /// - `stream_bitrate` is active only in `CBR` mode.
 /// - `stream_crf` and `stream_paint_over` are active only in `CRF` mode.
 /// - `stream_cpu_threads` is active only when `stream_use_cpu` is enabled.
-/// - `stream_fullcolor` is active for `H.265`, `VP9`, or software `H.264` (`stream_use_cpu` on).
+/// - `stream_fullcolor` is active for `H.265`, `VP9`, or software `H.264` (`stream_use_cpu` on),
+///   where this player decodes that encoder's 4:4:4 ([`stream_decodes`]).
 #[must_use]
 pub fn stream_setting_active(id: &str, resolved: &BTreeMap<String, String>) -> bool {
     let is_on = |key: &str| {
@@ -123,7 +149,8 @@ pub fn stream_setting_active(id: &str, resolved: &BTreeMap<String, String>) -> b
         "stream_crf" | "stream_paint_over" => rate.eq_ignore_ascii_case("CRF"),
         "stream_cpu_threads" => is_on("stream_use_cpu"),
         "stream_fullcolor" => {
-            matches!(encoder, "H.265" | "VP9") || (encoder == "H.264" && is_on("stream_use_cpu"))
+            (matches!(encoder, "H.265" | "VP9") || (encoder == "H.264" && is_on("stream_use_cpu")))
+                && stream_decodes().full_color(encoder)
         }
         _ => true,
     }

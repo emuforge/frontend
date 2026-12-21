@@ -91,6 +91,9 @@ pub struct Front {
 impl Front {
     /// Creates the combined view with persisted settings applied to the home screen.
     pub fn new(mut home: Home, settings: Settings, data: PathBuf, android: bool) -> Self {
+        // The app decodes a server's stream with openh264, on the CPU.
+        #[cfg(not(target_family = "wasm"))]
+        crate::core_settings::set_stream_decodes(forge_stream::caps::Decodes::openh264());
         home.set_layout(settings.view);
         home.set_theme_spec(settings.theme.clone());
         home.set_provider(settings.provider);
