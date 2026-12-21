@@ -21,6 +21,7 @@ pub mod anim;
 pub mod browse;
 pub mod cards;
 pub mod controllers;
+pub mod coop_bar;
 pub mod controllers_view;
 pub mod core_settings;
 pub mod core_settings_view;

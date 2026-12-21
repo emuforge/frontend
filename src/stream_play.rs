@@ -312,6 +312,14 @@ pub struct Playing {
     generation: std::sync::atomic::AtomicU32,
     /// Itself, for the threads that open the room's next game.
     me: std::sync::Weak<Playing>,
+    /// The emulator of the game, whose settings a setting's place names.
+    emulator: Mutex<Option<&'static forge_app::standalone::Emulator>>,
+    /// The stream's volume, from 0 to 1, as `f32` bits.
+    volume: std::sync::atomic::AtomicU32,
+    /// The server, for what goes by its API: the room's states.
+    server: Mutex<Option<(String, String)>>,
+    /// Whether the stats overlay is on, and what the server said of the stream last.
+    stats: Mutex<(bool, Option<forge_stream::game::Stats>, Option<f64>)>,
 }
 
 impl Playing {
@@ -332,6 +340,10 @@ impl Playing {
             told: Mutex::new(Vec::new()),
             generation: std::sync::atomic::AtomicU32::new(1),
             me: me.clone(),
+            emulator: Mutex::new(None),
+            volume: std::sync::atomic::AtomicU32::new(1.0f32.to_bits()),
+            server: Mutex::new(None),
+            stats: Mutex::new((false, None, None)),
         });
         playing.swap(prepared);
         playing
@@ -340,6 +352,7 @@ impl Playing {
     /// Plays the room's next game on the same window, in place of the last.
     pub fn swap(&self, opened: Opened) {
         let sound = Arc::clone(&self.sound);
+        let volume = self.me.upgrade();
         let waker = Arc::clone(&self.waker);
         let decoder = match OpenH264::new() {
             Ok(decoder) => decoder,
@@ -352,8 +365,14 @@ impl Playing {
                 }
             }),
             sound: Box::new(move |pcm| {
+                let gain = volume.as_ref().map_or(1.0, |p| f32::from_bits(p.volume.load(Ordering::Relaxed)));
                 if let Some(feed) = lock(&sound).as_ref() {
-                    feed.push(pcm);
+                    if (gain - 1.0).abs() < f32::EPSILON {
+                        feed.push(pcm);
+                    } else {
+                        let quieter: Vec<i16> = pcm.iter().map(|&s| (f32::from(s) * gain) as i16).collect();
+                        feed.push(&quieter);
+                    }
                 }
             }),
             decoder: Box::new(decoder),
@@ -362,6 +381,9 @@ impl Playing {
             *lock(&self.shape) = opened.shape;
         }
         let stream = Stream::start(opened.media, opened.game, hooks);
+        if lock(&self.stats).0 {
+            stream.send(&ToGame::Stats { on: true });
+        }
         *lock(&self.stream) = Some(stream);
     }
 
@@ -403,6 +425,31 @@ impl Playing {
         }
     }
 
+    /// The server that the room is on, by its address and this device's key, for its states.
+    pub fn set_server(&self, url: &str, key: &str) {
+        *lock(&self.server) = Some((url.to_owned(), key.to_owned()));
+    }
+
+    fn client(&self) -> Result<ServerClient, String> {
+        let (url, key) = lock(&self.server).clone().ok_or("no server")?;
+        Ok(ServerClient::new(&url, &key))
+    }
+
+    fn room_id(&self) -> Option<String> {
+        lock(&self.link).as_ref().map(|link| link.id.clone())
+    }
+
+    /// The stream's figures for an overlay, once a second: the server's, and this device's.
+    #[must_use]
+    pub fn figures(&self) -> Option<Figures> {
+        let (on, server, rtt) = lock(&self.stats).clone();
+        if !on {
+            return None;
+        }
+        let measured = lock(&self.stream).as_ref().map(Stream::measured).unwrap_or_default();
+        Some(Figures { server, rtt_ms: rtt, measured })
+    }
+
     /// The game cannot go on, and why: the menu says so.
     pub fn end(&self, why: impl Into<String>) {
         lock(&self.ended).get_or_insert_with(|| why.into());
@@ -420,10 +467,22 @@ impl Playing {
     /// The `hello` is not a core's.
     pub fn core(self: &Arc<Self>, hello: &Value) -> Result<Core, String> {
         let emulator = forge_app::mirror::emulator(hello)?;
+        *lock(&self.emulator) = Some(emulator);
         // A core is kept for as long as the program runs; its game is not.
         let loader: &'static Loader = Box::leak(Box::new(Loader(Arc::downgrade(self))));
         Ok(Core { emulator, opens: Opens::Loaded(loader) })
     }
+}
+
+/// What an overlay shows of a stream.
+#[derive(Clone, Debug, Default)]
+pub struct Figures {
+    /// What the server said of it last.
+    pub server: Option<forge_stream::game::Stats>,
+    /// The round trip to the game, in milliseconds.
+    pub rtt_ms: Option<f64>,
+    /// What this device measured.
+    pub measured: forge_stream::native::Measured,
 }
 
 impl crate::room_menu::RoomPort for Playing {
@@ -439,11 +498,25 @@ impl crate::room_menu::RoomPort for Playing {
         }
     }
 
+    fn copy(&self, text: &str) -> bool {
+        forge_app::shell::write_clipboard(text)
+    }
+
     fn stream_setting(&self, id: &str, value: &str) {
         let message = match id {
             "stream_scale" => ToGame::Scale { value: value.to_owned() },
             "stream_bitrate" => ToGame::Bitrate { value: value.to_owned() },
-            "stream_volume" | "stream_stats_overlay" | "stream_antialiasing" => return,
+            "stream_volume" => {
+                let percent = value.trim_end_matches('%').trim().parse::<f32>().unwrap_or(100.0);
+                self.volume.store((percent / 100.0).clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+                return;
+            }
+            "stream_stats_overlay" => {
+                let on = value != "Off";
+                lock(&self.stats).0 = on;
+                ToGame::Stats { on }
+            }
+            "stream_antialiasing" => return,
             _ => ToGame::Stream { id: id.to_owned(), value: value.to_owned() },
         };
         self.send(&message);
@@ -473,6 +546,8 @@ impl LoadPaths for Loader {
             held: [None; PLAYERS],
             view: None,
             held_game: false,
+            started: Instant::now(),
+            pinged: Instant::now(),
         }))
     }
 }
@@ -484,6 +559,9 @@ struct StreamConsole {
     held: [Option<Input>; PLAYERS],
     view: Option<(u32, u32)>,
     held_game: bool,
+    /// The clock that pings are timed by.
+    started: Instant,
+    pinged: Instant,
 }
 
 impl Console for StreamConsole {
@@ -514,11 +592,20 @@ impl Console for StreamConsole {
         }
         if let Some(stream) = lock(&self.playing.stream).as_ref() {
             for event in stream.events() {
-                if let FromGame::Shape(shape) = event
-                    && shape.shape > 0.0
-                {
-                    *lock(&self.playing.shape) = shape.shape;
+                match event {
+                    FromGame::Shape(shape) if shape.shape > 0.0 => {
+                        *lock(&self.playing.shape) = shape.shape;
+                    }
+                    FromGame::Stats(stats) => lock(&self.playing.stats).1 = Some(stats),
+                    FromGame::Pong { at } => {
+                        lock(&self.playing.stats).2 = Some(self.started.elapsed().as_secs_f64() * 1000.0 - at);
+                    }
+                    _ => {}
                 }
+            }
+            if lock(&self.playing.stats).0 && self.pinged.elapsed() >= Duration::from_secs(1) {
+                self.pinged = Instant::now();
+                stream.send(&ToGame::Ping { at: self.started.elapsed().as_secs_f64() * 1000.0 });
             }
             for (player, now) in input.iter().enumerate() {
                 if self.held[player].is_some_and(|before| before == *now) {
@@ -582,14 +669,27 @@ impl Console for StreamConsole {
         60.0
     }
 
-    fn set(&mut self, _setting: usize, _value: i32) {}
-
-    fn save(&mut self) -> Result<Vec<u8>, String> {
-        Err("A streamed game's states are kept on the server".into())
+    fn set(&mut self, setting: usize, value: i32) {
+        let Some(emulator) = *lock(&self.playing.emulator) else { return };
+        let Some(id) = emulator.settings.get(setting).map(|s| s.name) else { return };
+        let call = serde_json::json!({ "call": "set", "setting": id, "value": value });
+        self.playing.send(&ToGame::Control { id: Value::from(setting), call });
     }
 
-    fn load_state(&mut self, _state: &[u8]) -> Result<(), String> {
-        Err("A streamed game's states are kept on the server".into())
+    fn save(&mut self) -> Result<Vec<u8>, String> {
+        if !self.playing.hosting {
+            return Err("The host keeps the game's states".into());
+        }
+        let room = self.playing.room_id().ok_or("the room is gone")?;
+        self.playing.client()?.room_state(&room)
+    }
+
+    fn load_state(&mut self, state: &[u8]) -> Result<(), String> {
+        if !self.playing.hosting {
+            return Err("The host keeps the game's states".into());
+        }
+        let room = self.playing.room_id().ok_or("the room is gone")?;
+        self.playing.client()?.load_room_state(&room, state)
     }
 
     fn battery(&self) -> Option<&[u8]> {

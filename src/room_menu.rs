@@ -29,6 +29,11 @@ pub trait RoomPort: Send + Sync {
     fn stream_setting(&self, id: &str, value: &str) {
         let _ = (id, value);
     }
+    /// Puts text on the clipboard, and says whether it could.
+    fn copy(&self, text: &str) -> bool {
+        let _ = text;
+        false
+    }
 }
 
 /// A page of the room.
@@ -259,6 +264,7 @@ mod tests {
                 seats: [Some(1), None, Some(2), None],
                 members: vec![member(1, Role::Host), member(2, Role::Player), member(3, Role::Viewer)],
                 changing: None,
+                listed: true,
             },
             you,
             links: None,

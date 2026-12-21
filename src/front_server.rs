@@ -767,6 +767,7 @@ impl Front {
             room.clone(),
             hosting,
         );
+        playing.set_server(&server.url, &server.key);
         match playing.core(&hello) {
             Ok(core) => self.home.play_stream(title, file, core, view, playing),
             Err(e) => self.say_anywhere(format!("The game on the server cannot be played here: {e}")),

@@ -228,6 +228,39 @@ impl ServerClient {
         Ok((caps["streaming_available"].as_bool().unwrap_or(false), cores))
     }
 
+    /// The state of a room's game as it is now, for its host.
+    ///
+    /// # Errors
+    /// The server could not save it.
+    pub fn room_state(&self, room: &str) -> Result<Vec<u8>, String> {
+        let path = format!("/api/rooms/{room}/state");
+        let mut resp = (self.agent.get(&self.url(&path)))
+            .header("Authorization", &self.auth_header())
+            .call()
+            .map_err(|e| format!("GET {path}: {e}"))?;
+        if resp.status().as_u16() >= 400 {
+            return Err(format!("the server did not save it (HTTP {})", resp.status().as_u16()));
+        }
+        resp.body_mut().with_config().limit(1 << 30).read_to_vec().map_err(|e| e.to_string())
+    }
+
+    /// A room's game goes on from a state, for its host.
+    ///
+    /// # Errors
+    /// The server could not load it.
+    pub fn load_room_state(&self, room: &str, state: &[u8]) -> Result<(), String> {
+        let path = format!("/api/rooms/{room}/state");
+        let resp = (self.agent.put(&self.url(&path)))
+            .header("Authorization", &self.auth_header())
+            .header("Content-Type", "application/octet-stream")
+            .send(state)
+            .map_err(|e| format!("PUT {path}: {e}"))?;
+        if resp.status().as_u16() >= 400 {
+            return Err(format!("the server did not load it (HTTP {})", resp.status().as_u16()));
+        }
+        Ok(())
+    }
+
     /// The certificate that the player accepted for the server, if any.
     pub fn accepted(&self) -> Option<&str> {
         self.accepted.as_deref()

@@ -684,6 +684,9 @@ impl InGame {
         for (id, value) in self.take_stream_changes() {
             port.stream_setting(&id, &value);
         }
+        if let Some(text) = self.copy.take() {
+            self.said = if port.copy(&text) { "Link copied".into() } else { text };
+        }
         let heard = port.heard();
         if heard.is_empty() {
             return;
@@ -1277,9 +1280,9 @@ impl InGame {
         rows
     }
 
-    /// The first page in a room: the room's own row after Resume; a guest has only what is theirs
-    /// (resume, the room, controls, volume and the stream's settings), and leaves where the host
-    /// ends the room.
+    /// The first page in a room: a guest has only what is theirs (resume, controls, volume and the
+    /// stream's settings), and leaves where the host ends the room. The room itself is run from its
+    /// bar over the game ([`crate::coop_bar`]).
     fn room_main(&self, room: &RoomView, rows: &mut Vec<Row>) {
         let host = room.hosting();
         if !host {
@@ -1303,17 +1306,6 @@ impl InGame {
                 row.detail = "Leave; the game goes on for the others".into();
             }
         }
-        let playing = room.state.seats.iter().flatten().count();
-        let watching = room.viewers().len();
-        let mut row = Row::new("Room", Does::Open(Page::Room(RoomPage::People)))
-            .value(format!("{playing} playing"))
-            .detail(match watching {
-                0 => "Seats, invite links, chat and the next game".to_owned(),
-                n => format!("{n} watching \u{b7} seats, invite links, chat and the next game"),
-            });
-        row.colour = room.my_seats().first().map(|&seat| self.theme.colours.player(seat));
-        let at = rows.iter().position(|r| r.does == Does::Resume).map_or(0, |at| at + 1);
-        rows.insert(at, row);
     }
 
     /// The pages of the room.
@@ -2221,6 +2213,7 @@ impl InGame {
                     self.copy = Some(link.to_owned());
                     self.said = "Link copied".into();
                 }
+                self.pump_room();
                 MenuFlow::Stay
             }
             Does::Room(does) => {
