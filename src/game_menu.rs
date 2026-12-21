@@ -2332,7 +2332,15 @@ impl InGame {
         let rows = self.rows(Page::Main, game);
         let pins = pinned(Page::Main, &rows);
         let at = self.chosen;
-        if pins == 0 || at > pins {
+        if pins == 0 {
+            return None;
+        }
+        // In portrait, Save States (2) and Controls (3) sit right under Resume (0) and Quit (1).
+        if self.is_mobile() && !mobile_land && at == pins + 1 && button == Button::Up {
+            self.chosen = (pins - 1).min(1);
+            return Some(MenuFlow::Stay);
+        }
+        if at > pins {
             return None;
         }
         let last = rows.len().saturating_sub(1);
@@ -2671,12 +2679,11 @@ impl InGame {
             let quit_r = Rect::new(resume_r.x + resume_w + 8.0 * u, resume_r.y, 40.0 * u, resume_h);
             let focused = shown.chosen == 1;
             canvas.rounded(quit_r, 12.0 * u, c.danger.alpha(if focused { 62 } else { 30 }));
-            canvas.outline(
-                quit_r,
-                12.0 * u,
-                if focused { 2.0 * u } else { 1.0 * u },
-                if focused { c.danger } else { c.danger.alpha(120) },
-            );
+            if focused {
+                crate::style::draw_focus_ring(canvas, quit_r, 12.0 * u, c.danger, theme, u);
+            } else {
+                canvas.outline(quit_r, 12.0 * u, 1.0 * u, c.danger.alpha(120));
+            }
             self.text.draw_centred(
                 canvas,
                 (quit_r.x + quit_r.w * 0.5, quit_r.y + quit_r.h * 0.5 + 5.5 * u),
@@ -3120,12 +3127,11 @@ impl InGame {
                 (ui::PLAY, c.on_accent)
             } else {
                 canvas.rounded(r, 12.0 * u, c.danger.alpha(if focused { 62 } else { 30 }));
-                canvas.outline(
-                    r,
-                    12.0 * u,
-                    if focused { 2.0 * u } else { 1.0 * u },
-                    if focused { c.danger } else { c.danger.alpha(120) },
-                );
+                if focused {
+                    crate::style::draw_focus_ring(canvas, r, 12.0 * u, c.danger, theme, u);
+                } else {
+                    canvas.outline(r, 12.0 * u, 1.0 * u, c.danger.alpha(120));
+                }
                 (ui::CLOSE, c.danger)
             };
             let icon_w = self.text.width(icon, 15.0 * u, Face::Icons);
@@ -5121,7 +5127,11 @@ impl InGame {
             };
             let active = matches!(item, RailItem::Page(pg) if same_rail_page(pg, shown.page));
             let focused = self.sidebar_focus && self.rail == i && shown.asking.is_none();
-            let label = Self::rail_label(item, short);
+            let label = match (item, self.room.as_ref()) {
+                (RailItem::Quit, Some(room)) if room.hosting() => "END ROOM",
+                (RailItem::Quit, Some(_)) => "LEAVE ROOM",
+                _ => Self::rail_label(item, short),
+            };
             let size = if short { 11.5 * u } else { 12.5 * u };
             let mid = rect.y + rect.h * 0.5 + size * 0.36;
             let right = match item {
@@ -7150,7 +7160,12 @@ impl GameMenu for InGame {
                     } else {
                         UiRole::Button
                     };
-                    m.label = Self::rail_label(item, false).into();
+                    m.label = match (item, self.room.as_ref()) {
+                        (RailItem::Quit, Some(room)) if room.hosting() => "END ROOM",
+                        (RailItem::Quit, Some(_)) => "LEAVE ROOM",
+                        _ => Self::rail_label(item, false),
+                    }
+                    .into();
                     m.selected = matches!(item, RailItem::Page(p) if same_rail_page(p, self.page));
                     m.focused = self.asking.is_none() && self.sidebar_focus && self.rail == i;
                 }
@@ -7970,12 +7985,11 @@ fn draw_pinned(
             (ui::PLAY, c.on_accent)
         } else {
             canvas.rounded(r, radius, if chosen { c.danger.alpha(64) } else { c.danger.alpha(28) });
-            canvas.outline(
-                r,
-                radius,
-                if chosen { 2.0 * u } else { 1.0 * u },
-                if chosen { c.danger } else { c.danger.alpha(110) },
-            );
+            if chosen {
+                crate::style::draw_focus_ring(canvas, r, radius, c.danger, theme, u);
+            } else {
+                canvas.outline(r, radius, 1.0 * u, c.danger.alpha(110));
+            }
             (ui::CLOSE, c.danger)
         };
         let icon_w = text.width(icon, size, Face::Icons);
@@ -8695,6 +8709,137 @@ mod tests {
                     let name = format!("pinned-{style:?}-{}x{}.png", size.0, size.1);
                     let to = std::path::Path::new(&to).join(name);
                     forge_app::files::write_png(&to, size, &pixels).expect("it is written");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn controller_reaches_resume_and_end_room_in_all_themes_and_layouts() {
+        use forge_stream::room::{Member, Role, RoomState};
+        let make_room = |hosting: bool| {
+            let role = if hosting { Role::Host } else { Role::Player };
+            let mut state = RoomState::default();
+            state.members.push(Member {
+                id: 1,
+                name: "Me".into(),
+                role,
+                client: String::new(),
+                plays: None,
+            });
+            RoomView { state, you: 1, ..RoomView::default() }
+        };
+        let many = serde_json::json!([
+            {"id": "filter", "name": "Filter", "owner": "core", "kind": "choice",
+             "choices": ["Off", "Soft"], "default": "Off"},
+            {"id": "fm_volume", "name": "FM volume", "owner": "core", "kind": "range",
+             "min": 0, "max": 200, "step": 10, "unit": "%", "default": 100},
+        ]);
+        for hosting in [true, false] {
+            let expected_label = if hosting { "End Room" } else { "Leave Room" };
+            for style in crate::theme::UiStyle::ALL {
+                for (size, phone) in [((1280, 720), false), ((412, 915), true), ((915, 412), true)]
+                {
+                    let what = format!("host={hosting} {style:?} {size:?}");
+                    let home = tempfile::tempdir().expect("a folder");
+                    let mut game = far_with(many.clone());
+                    let mut menu = InGame::new();
+                    let spec = crate::theme::ThemeSpec { style, ..Default::default() };
+                    menu.set_theme(spec.resolve(Some(true), None));
+                    menu.set_context(MenuContext {
+                        frontend_data: home.path().into(),
+                        mobile_mode: phone,
+                        streamed: true,
+                        ..MenuContext::default()
+                    });
+                    menu.set_room(Some(make_room(hosting)));
+                    menu.open(&mut game);
+                    let mut pixels = vec![0u8; (size.0 * size.1 * 4) as usize];
+                    menu.draw(&mut pixels, size, &game);
+
+                    if style == crate::theme::UiStyle::Forge01 {
+                        let rail = menu.forge_rail(&game);
+                        assert_eq!(rail.first(), Some(&RailItem::Resume), "{what}");
+                        assert_eq!(rail.last(), Some(&RailItem::Quit), "{what}");
+                        assert_eq!(
+                            menu.press(Button::South, &mut game),
+                            MenuFlow::Resume,
+                            "{what}"
+                        );
+                        menu.open(&mut game);
+                        menu.draw(&mut pixels, size, &game);
+                        // Walk Down to the last entry (Quit/End).
+                        for _ in 0..rail.len() {
+                            if menu.rail == rail.len() - 1 {
+                                break;
+                            }
+                            menu.press(Button::Down, &mut game);
+                        }
+                        assert_eq!(menu.rail, rail.len() - 1, "{what}: Down reached Quit");
+                        menu.press(Button::South, &mut game);
+                        assert_eq!(menu.asking, Some((Ask::Quit, false)), "{what}");
+                        continue;
+                    }
+
+                    let rows = menu.rows(Page::Main, &game);
+                    assert_eq!(rows[0].does, Does::Resume, "{what}");
+                    assert_eq!(rows[1].does, Does::Ask(Ask::Quit), "{what}");
+                    assert_eq!(rows[1].label, expected_label, "{what}");
+                    assert_eq!(pinned(Page::Main, &rows), 2, "{what}");
+
+                    // 1. Resume is focused on open, South resumes.
+                    let mut out = forge_app::ui_inspect::UiRecorder::new();
+                    menu.inspect(size, &game, &mut out);
+                    let snap = out.finish(size, menu.display);
+                    assert_eq!(
+                        snap.focused().map(|e| e.meta.label.as_str()),
+                        Some("Resume"),
+                        "{what}: open focus"
+                    );
+                    assert_eq!(menu.press(Button::South, &mut game), MenuFlow::Resume, "{what}");
+
+                    // 2. Right moves to End Room / Leave Room, inspector reports focus, South asks.
+                    menu.open(&mut game);
+                    menu.draw(&mut pixels, size, &game);
+                    menu.press(Button::Right, &mut game);
+                    let mut out = forge_app::ui_inspect::UiRecorder::new();
+                    menu.inspect(size, &game, &mut out);
+                    let snap = out.finish(size, menu.display);
+                    assert_eq!(
+                        snap.focused().map(|e| e.meta.label.as_str()),
+                        Some(expected_label),
+                        "{what}: Right focus"
+                    );
+                    menu.press(Button::South, &mut game);
+                    assert_eq!(
+                        menu.asking,
+                        Some((Ask::Quit, false)),
+                        "{what}: South opens confirm"
+                    );
+                    menu.press(Button::East, &mut game);
+                    assert_eq!(menu.asking, None, "{what}");
+
+                    // 3. Down into the list, Up back to Resume, Right to End Room / Leave Room.
+                    menu.press(Button::Down, &mut game);
+                    assert_eq!(menu.chosen, 2, "{what}");
+                    menu.press(Button::Up, &mut game);
+                    assert_eq!(menu.chosen, 0, "{what}");
+                    menu.press(Button::Right, &mut game);
+                    assert_eq!(menu.chosen, 1, "{what}");
+
+                    // 4. Up from pinned wraps to last, Down from last wraps to Resume.
+                    menu.press(Button::Up, &mut game);
+                    assert_eq!(menu.chosen, rows.len() - 1, "{what}");
+                    menu.press(Button::Down, &mut game);
+                    assert_eq!(menu.chosen, 0, "{what}");
+
+                    // 5. In portrait, Up from the top-right quick tile (Controls, index 3)
+                    // lands directly on End Room / Leave Room (index 1).
+                    if phone && size.1 > size.0 && rows.len() > 3 {
+                        menu.chosen = 3;
+                        menu.press(Button::Up, &mut game);
+                        assert_eq!(menu.chosen, 1, "{what}: portrait Up from Controls -> End");
+                    }
                 }
             }
         }
