@@ -282,7 +282,7 @@ pub struct Ask {
 pub fn open(client: &ServerClient, ask: &Ask, wake: Waker) -> Result<Prepared, String> {
     let opened = client.open_room(&ask.game_id, ask.listed, &ask.stream_settings)?;
     let room = opened["room"].as_str().ok_or("the server opened no room")?.to_owned();
-    let mut prepared = join(&Address::of(client), &room, None, &ask.title, wake)?;
+    let mut prepared = join(&Address::of(client), &room, None, None, &ask.title, wake)?;
     prepared.file.clone_from(&ask.file);
     Ok(prepared)
 }
@@ -295,11 +295,17 @@ pub fn join(
     address: &Address,
     room: &str,
     invite: Option<&str>,
+    wants: Option<Role>,
     title: &str,
     wake: Waker,
 ) -> Result<Prepared, String> {
     let invite = invite.map_or_else(String::new, |token| format!("&invite={token}"));
-    let mut socket = socket(address, &format!("/api/rooms/{room}/ws?client=app{invite}"))?;
+    let wants = match wants {
+        Some(Role::Player) => "&wants=player",
+        Some(Role::Viewer) => "&wants=viewer",
+        _ => "",
+    };
+    let mut socket = socket(address, &format!("/api/rooms/{room}/ws?client=app{invite}{wants}"))?;
     let mut waiting = false;
     let deadline = Instant::now() + ANSWER;
     let welcome = loop {

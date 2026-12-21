@@ -958,6 +958,21 @@ impl Front {
                 self.pending_actions.push(r#"{"action":"server_refresh_signin"}"#.into());
                 return;
             }
+            Effect::ServerRefreshRooms => {
+                #[cfg(not(target_family = "wasm"))]
+                self.refresh_rooms();
+                self.pending_actions.push(r#"{"action":"server_refresh_rooms"}"#.into());
+                return;
+            }
+            Effect::ServerJoinRoom { id, title, wants } => {
+                #[cfg(not(target_family = "wasm"))]
+                self.join_room(id.clone(), title, wants.clone());
+                self.pending_actions.push(
+                    serde_json::json!({ "action": "server_join_room", "room": id, "wants": wants })
+                        .to_string(),
+                );
+                return;
+            }
             Effect::ServerEditSignIn(key) => {
                 self.pending_actions.push(
                     serde_json::json!({ "action": "server_edit_signin", "key": key }).to_string(),
@@ -1552,6 +1567,18 @@ impl View for Front {
                 }
             }
             Hit::ServerRefreshSignIn => Effect::ServerRefreshSignIn,
+            Hit::ServerRefreshRooms => Effect::ServerRefreshRooms,
+            Hit::ServerJoinRoom { index, wants } => {
+                if let Some(room) = self.setup.as_ref().and_then(|s| s.live_rooms.get(index)) {
+                    Effect::ServerJoinRoom {
+                        id: room.id.clone(),
+                        title: room.title.clone(),
+                        wants: wants.map(str::to_owned),
+                    }
+                } else {
+                    Effect::None
+                }
+            }
             Hit::ServerTestSignIn(mode) => Effect::ServerTestSignIn(mode.to_owned()),
             Hit::ServerEditSignIn(i) => {
                 if let Some(s) = self.server_info.signin.as_ref().and_then(|si| si.settings.get(i))

@@ -889,6 +889,17 @@ pub enum Effect {
     ServerDismissKey,
     /// Server admin: fetch `GET /api/server/signin`.
     ServerRefreshSignIn,
+    /// Fetch active rooms (`GET /api/rooms`).
+    ServerRefreshRooms,
+    /// Join or ask to join an active room on the server.
+    ServerJoinRoom {
+        /// Room ID.
+        id: String,
+        /// Game title (fallback while joining).
+        title: String,
+        /// Desired role when knocking (`"player"` or `"viewer"`), or `None` for open join.
+        wants: Option<String>,
+    },
     /// Server admin: prompt to edit one writable sign-in setting by key.
     ServerEditSignIn(String),
     /// Server admin: toggle one boolean sign-in setting by key.
@@ -902,6 +913,25 @@ pub enum Effect {
         /// Action name (`"approve"`, `"admin"`, `"disable"`, `"unbind"`).
         action: String,
     },
+}
+
+/// Summary of an active room on the connected server for Settings -> Server -> Live Rooms.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LiveRoomInfo {
+    /// The room ID.
+    pub id: String,
+    /// The game title.
+    pub title: String,
+    /// The game system folder name.
+    pub system: String,
+    /// The host's display name.
+    pub host: String,
+    /// How many seats are held.
+    pub players: usize,
+    /// How many people are in the room.
+    pub people: usize,
+    /// Whether signed-in profiles may join without host approval.
+    pub open: bool,
 }
 
 /// One sign-in setting shown in Settings -> Server -> Sign-in.
@@ -1210,6 +1240,8 @@ pub struct Setup {
     pub core_settings: CoreSettingsUi,
     /// Battery saves & savestates management UI state (`Category::Saves`).
     pub saves: SavesUi,
+    /// Active rooms on the paired server, shown in Settings -> Server -> Live Rooms.
+    pub live_rooms: Vec<LiveRoomInfo>,
     main_chosen: usize,
     holding: Option<String>,
 }
@@ -1297,6 +1329,7 @@ impl Setup {
             custom_hsv: rgb_to_hsv(CustomTheme::default().get(CustomSlot::Accent)),
             core_settings: CoreSettingsUi::default(),
             saves: SavesUi::default(),
+            live_rooms: Vec::new(),
             main_chosen: 1,
             holding: None,
         }

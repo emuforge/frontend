@@ -20,6 +20,8 @@ struct State {
     number: Mutex<Option<String>>,
     /// Whether the list of games there is a new one.
     library: AtomicBool,
+    /// Whether the list of live rooms on the server changed.
+    sessions: AtomicBool,
     closed: AtomicBool,
 }
 
@@ -71,6 +73,11 @@ impl ServerLink {
         self.state.library.swap(false, Ordering::AcqRel)
     }
 
+    /// Whether the list of live rooms on the server changed since the last time.
+    pub fn sessions_changed(&self) -> bool {
+        self.state.sessions.swap(false, Ordering::AcqRel)
+    }
+
     /// Whether it is connected.
     pub fn connected(&self) -> bool {
         self.state.number().is_some()
@@ -101,6 +108,10 @@ fn listen(client: &ServerClient, state: &State, teller: &Teller) {
                             }
                             "library" => {
                                 state.library.store(true, Ordering::Release);
+                                teller.wake();
+                            }
+                            "sessions" => {
+                                state.sessions.store(true, Ordering::Release);
                                 teller.wake();
                             }
                             "meta" => match serde_json::from_str(data) {

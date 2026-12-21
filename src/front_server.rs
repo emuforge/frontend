@@ -37,6 +37,7 @@ enum Done {
     Paired(Result<ServerProfile, Failed>),
     Synced(Box<Result<ServerSyncSnapshot, Failed>>),
     SignIn(Result<(crate::server_client::SignInView, Option<String>), String>),
+    Rooms(Result<Vec<crate::server_client::ListedRoom>, String>),
     Said(String),
     Told(String),
     Saves(String, Result<Vec<Save>, String>),
@@ -246,6 +247,9 @@ impl Front {
         if due || self.server.link.as_ref().is_some_and(ServerLink::library_changed) {
             self.sync_server();
         }
+        if self.server.link.as_ref().is_some_and(ServerLink::sessions_changed) {
+            self.refresh_rooms();
+        }
         let mut all = Vec::new();
         self.server.jobs.retain(|job| match job.try_recv() {
             Ok(done) => {
@@ -266,6 +270,7 @@ impl Front {
                     self.synced(*result);
                 }
                 Done::SignIn(result) => self.signin_came(result),
+                Done::Rooms(result) => self.rooms_came(result),
                 Done::Said(what) => {
                     self.say_anywhere(what);
                     self.sync_server();
@@ -878,6 +883,65 @@ impl Front {
             let (saves, warning) = saves.map(|saves| saves(here.as_deref().ok())).unzip();
             let warning = warning.flatten();
             Done::Got { game: path, here, files: None, saves, warning }
+        });
+    }
+
+    pub(super) fn refresh_rooms(&mut self) {
+        let Some(server) = self.server() else { return };
+        self.in_background(move || {
+            let client = ServerClient::new(&server.url, &server.key);
+            Done::Rooms(client.rooms())
+        });
+    }
+
+    fn rooms_came(&mut self, result: Result<Vec<crate::server_client::ListedRoom>, String>) {
+        match result {
+            Ok(rooms) => {
+                let mapped: Vec<crate::setup::LiveRoomInfo> = rooms
+                    .into_iter()
+                    .map(|r| crate::setup::LiveRoomInfo {
+                        id: r.id,
+                        title: r.title,
+                        system: r.system,
+                        host: r.host,
+                        players: r.players,
+                        people: r.people,
+                        open: r.open,
+                    })
+                    .collect();
+                if let Some(setup) = &mut self.setup {
+                    setup.live_rooms = mapped;
+                }
+                self.changed = true;
+            }
+            Err(e) => {
+                log::warn!(target: "server", "could not list live rooms: {e}");
+            }
+        }
+    }
+
+    /// Joins an active room on the server (or knocks and waits for host approval).
+    pub(super) fn join_room(&mut self, room_id: String, title: String, wants: Option<String>) {
+        let Some(server) = self.server() else {
+            self.say_anywhere("Pair with a server first");
+            return;
+        };
+        let role = wants.as_deref().map(|w| match w {
+            "player" => forge_stream::room::Role::Player,
+            _ => forge_stream::room::Role::Viewer,
+        });
+        if role.is_some() {
+            self.say_anywhere("Waiting for the host...");
+        }
+        let waker = self.waker.clone();
+        self.in_background(move || {
+            let client = ServerClient::new(&server.url, &server.key);
+            let address = crate::stream_play::Address::of(&client);
+            let joined = crate::stream_play::join(&address, &room_id, None, role, &title, waker);
+            if let Err(e) = &joined {
+                log::warn!(target: "server", "did not join room {room_id}: {e}");
+            }
+            Done::Streaming(Box::new(joined))
         });
     }
 
