@@ -39,11 +39,11 @@ image-webp = "0.2"
 # MPL-2.0: renders console controller SVGs.
 resvg = "0.45"
 # MPL-2.0: emuforge's shared app shell, menu, disc reader, ZIP reader, and theming.
-forge-app = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
-forge-disc = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
-forge-menu = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
-forge-theme = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
-forge-zip = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
+forge-app = { git = "https://github.com/emuforge/forge", rev = "c497c2772d0b7a790c8fd58c9fef7521ab16284d" }
+forge-disc = { git = "https://github.com/emuforge/forge", rev = "c497c2772d0b7a790c8fd58c9fef7521ab16284d" }
+forge-menu = { git = "https://github.com/emuforge/forge", rev = "c497c2772d0b7a790c8fd58c9fef7521ab16284d" }
+forge-theme = { git = "https://github.com/emuforge/forge", rev = "c497c2772d0b7a790c8fd58c9fef7521ab16284d" }
+forge-zip = { git = "https://github.com/emuforge/forge", rev = "c497c2772d0b7a790c8fd58c9fef7521ab16284d" }
 
 # Native hosts: SQLite library file, HTTP client, and dynamic forge-c core host.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
@@ -51,16 +51,16 @@ rusqlite = { version = "0.37", features = ["bundled"] }
 ureq = { version = "3.1", default-features = false, features = ["rustls", "gzip"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 webpki-roots = "1"
-forge-c = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
+forge-c = { git = "https://github.com/emuforge/forge", rev = "c497c2772d0b7a790c8fd58c9fef7521ab16284d" }
 
 # MPL-2.0: optional third-party libretro cores from the player's folder on desktop.
 [target.'cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))'.dependencies]
-forge-libretro = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
+forge-libretro = { git = "https://github.com/emuforge/forge", rev = "c497c2772d0b7a790c8fd58c9fef7521ab16284d" }
 
 # Android reads a server's QR code with the camera.
 [target.'cfg(target_os = "android")'.dependencies.forge-app]
 git = "https://github.com/emuforge/forge"
-rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38"
+rev = "c497c2772d0b7a790c8fd58c9fef7521ab16284d"
 features = ["scan"]
 
 [dev-dependencies]

@@ -2158,7 +2158,11 @@ fn draw_hero_stage(
     labels.extend([
         (
             Hit::Versions,
-            if phone { format!("VER {}", d.versions) } else { format!("VERSIONS ({})", d.versions) },
+            if phone {
+                format!("VER {}", d.versions)
+            } else {
+                format!("VERSIONS ({})", d.versions)
+            },
             None,
         ),
         (Hit::DetailScrape, "SCRAPE".to_owned(), None),

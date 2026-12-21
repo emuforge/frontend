@@ -1863,7 +1863,8 @@ impl Home {
                         }
                     }
                     Button::Up => {
-                        self.focus = if nav.details_below { FocusZone::Games } else { FocusZone::TopBar(0) };
+                        self.focus =
+                            if nav.details_below { FocusZone::Games } else { FocusZone::TopBar(0) };
                     }
                     Button::Down => {
                         if nav.details_two_rows && nav.details_max >= 3 {
@@ -3614,8 +3615,7 @@ impl Home {
         #[cfg(target_family = "wasm")]
         {
             let _ = fallback_id;
-            let has_local =
-                crate::cores::loaded(&player.name()).is_some_and(|c| c.is_playable());
+            let has_local = crate::cores::loaded(&player.name()).is_some_and(|c| c.is_playable());
             let effective_mode = if mode == LaunchMode::Stream {
                 LaunchMode::Stream
             } else if !has_local {

@@ -71,6 +71,13 @@ wordmark, cached game artwork, and quick access to:
 - **Core Settings:** live-applied emulator options and extras (shaders, overscan, speed, filters)
 - **Report Compatibility:** opens a pre-filled compatibility or bug report link for the running
   emulator
+- **Streaming** (a game streamed from an emuserver, first in the list): the stream's own settings,
+  each applied live. **Stream scaling** (Auto by default) draws the game at the size it takes on
+  your screen, with sharp pixels, and its line says what the stream runs at; **Video bitrate**
+  (Auto by default) follows the stream's size and frame rate. The encoder, rate control, full
+  color, the stats overlay (`F3`, or Select and Down on a gamepad), and the stream's volume are
+  here too, and **Powered by Selkies** opens [selkies.io](https://selkies.io/), the open-source
+  streaming the server carries the game with
 
 ## Command-line options
 

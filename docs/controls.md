@@ -12,6 +12,8 @@ emuforge supports four input methods simultaneously across every menu and game: 
   per-port device selection, analog deadzones, rumble strength, and named controller profiles.
 - When no gamepads are connected, hot-plug polling sleeps at a low 2 Hz cadence so the app stays
   idle without spinning CPU threads.
+- In a game streamed from an emuserver, `F3` (or Select and Down on a gamepad) cycles the stream's
+  stats overlay: off, compact (frame rate and latency), and detailed (with the frame-time graph).
 
 ## Visual controller remapping
 

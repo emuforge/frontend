@@ -2940,13 +2940,8 @@ fn draw_launch_dock(
 
     let gap = 6.0 * u;
     let (primary_hit, primary_lbl) = home.primary_launch();
-    let mut items: Vec<(Option<&str>, &str, bool, Hit, bool)> = vec![(
-        Some(ui::PLAY),
-        primary_lbl,
-        true,
-        primary_hit,
-        home.focus == FocusZone::Details(0),
-    )];
+    let mut items: Vec<(Option<&str>, &str, bool, Hit, bool)> =
+        vec![(Some(ui::PLAY), primary_lbl, true, primary_hit, home.focus == FocusZone::Details(0))];
     for (lbl, hit, slot) in home.extra_launch_buttons() {
         items.push((None, lbl, false, hit, home.focus == FocusZone::Launch(slot)));
     }

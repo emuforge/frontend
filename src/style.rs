@@ -1357,6 +1357,14 @@ pub fn dialog_buttons(
     (places, top)
 }
 
+/// The Selkies logo (`assets/third-party/selkies.svg`, from the Selkies project), shown where a
+/// game is streamed through Selkies; rasterized once, on first display.
+pub fn selkies_logo() -> Option<Arc<Image>> {
+    static LOGO: OnceLock<Option<Arc<Image>>> = OnceLock::new();
+    LOGO.get_or_init(|| rasterize_wordmark(include_str!("../assets/third-party/selkies.svg")))
+        .clone()
+}
+
 /// Process-wide lazy cache of rasterized `<id>-text.svg` emulator wordmarks.
 ///
 /// Each entry is rasterized at most once on first display (never at startup) via `resvg`,

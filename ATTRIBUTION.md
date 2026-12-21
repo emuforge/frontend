@@ -34,7 +34,10 @@ Each core's own `ATTRIBUTION.md` names everybody whose work it rests on, in full
 - **Phosphor Icons**, by **Phosphor Icons**, under the MIT License (`assets/fonts/Phosphor-LICENSE.txt`).
 - **PromptFont**, by **Yukari "Shinmera" Hafner**, under the SIL Open Font License 1.1 (`assets/fonts/PromptFont-OFL.txt`).
 - **SQLite**, in the public domain.
-- The logos are emuforge's and each emulator's own.
+- The **Selkies** logo (`assets/third-party/selkies.svg`), by the **Selkies project**
+  (MPL-2.0), shown under the Streaming settings of a game streamed from emuserver, which streams
+  through [Selkies](https://selkies.io/).
+- The other logos are emuforge's and each emulator's own.
 - The Rust crates it is built with are listed, with their licences, by `cargo tree` and
   `Cargo.lock`.
 

@@ -162,6 +162,8 @@ pub enum Does {
     ReportBug,
     /// Open the emuforge GitHub help guide in the browser.
     OpenHelp,
+    /// Open selkies.io, the project a streamed game is carried by.
+    OpenSelkies,
     /// Nothing: informational row.
     Nothing,
 }
@@ -516,6 +518,8 @@ pub struct InGame {
     cached_store: std::cell::RefCell<Option<(String, core_settings::CoreProfileStore)>>,
     /// Live streaming setting updates waiting to be forwarded to `selkies-web-core` / server.
     pending_stream_changes: Vec<(String, String)>,
+    /// What the stream runs at, in words, as the session last reported it.
+    stream_note: String,
 }
 
 impl Default for InGame {
@@ -622,7 +626,13 @@ impl InGame {
             hot_keys: Default::default(),
             cached_store: std::cell::RefCell::new(None),
             pending_stream_changes: Vec::new(),
+            stream_note: String::new(),
         }
+    }
+
+    /// Keeps what the stream runs at (`forge_app::stream::describe`), shown under Stream scaling.
+    pub fn set_stream_note(&mut self, note: &str) {
+        note.clone_into(&mut self.stream_note);
     }
 
     /// Drains live streaming setting changes `(id, value)` produced since the last turn.
@@ -1263,10 +1273,13 @@ impl InGame {
                             let store = self.load_store(game);
                             let key = self.game_id_key(game);
                             let profile = store.resolve_for_game(&key);
-                            let resolved = core_settings::resolve_stream_settings(emu_name, &profile);
+                            let resolved =
+                                core_settings::resolve_stream_settings(emu_name, &profile);
                             core_settings::STREAM_SETTINGS
                                 .iter()
-                                .filter(|(id, ..)| core_settings::stream_setting_active(id, &resolved))
+                                .filter(|(id, ..)| {
+                                    core_settings::stream_setting_active(id, &resolved)
+                                })
                                 .count()
                         } else {
                             core_settings::in_category(emu_name, &settings, cat).len()
@@ -1377,7 +1390,7 @@ impl InGame {
                         let overridden = store.is_game_setting_overridden(&key, &item.name);
                         let mut row = Row::new(item.label, Does::StreamSetting(item.index));
                         let disp = item.values.format_display(cur);
-                        row.value = if overridden { format!("* {disp}") } else { disp.clone() };
+                        row.value = if overridden { format!("* {disp}") } else { disp };
                         if let core_settings::SettingValues::Range { min, max, step, .. } =
                             &item.values
                         {
@@ -1385,47 +1398,25 @@ impl InGame {
                             row.slide = Some(Slide { value: cur, ends: (*min, *max), by });
                             row.value = item.values.format_display(cur);
                         }
-                        if item.name == "stream_prescale" {
-                            let ((bw, bh), _) = game.picture();
-                            if bw > 0 && bh > 0 {
-                                let (ew, eh, factor, capped) =
-                                    core_settings::compute_prescaled_size(bw, bh, &disp);
-                                let note = if capped {
-                                    format!("Current {bw}x{bh} -> encodes {ew}x{eh} ({factor}x, capped at 4096px max)")
-                                } else if factor > 1 && (ew >= 2560 || eh >= 1440) {
-                                    format!("Current {bw}x{bh} -> encodes {ew}x{eh} ({factor}x, high GPU/bitrate)")
-                                } else if factor > 1 {
-                                    format!("Current {bw}x{bh} -> encodes {ew}x{eh} ({factor}x integer)")
-                                } else {
-                                    format!("Current {bw}x{bh} -> encodes {ew}x{eh} (1x). Integer upscale low-res frames.")
-                                };
-                                row.detail = if overridden {
-                                    format!("{note} (per-game override)")
-                                } else {
-                                    note
-                                };
-                            } else {
-                                row.detail = match (item.description.is_empty(), overridden) {
-                                    (false, true) => {
-                                        format!("{} (per-game override)", item.description)
-                                    }
-                                    (false, false) => item.description.to_owned(),
-                                    (true, true) => "Per-game override".into(),
-                                    (true, false) => String::new(),
-                                };
-                            }
+                        let detail = if item.name == "stream_scale" && !self.stream_note.is_empty()
+                        {
+                            self.stream_note.clone()
                         } else {
-                            row.detail = match (item.description.is_empty(), overridden) {
-                                (false, true) => {
-                                    format!("{} (per-game override)", item.description)
-                                }
-                                (false, false) => item.description.to_owned(),
-                                (true, true) => "Per-game override".into(),
-                                (true, false) => String::new(),
-                            };
-                        }
+                            item.description.to_owned()
+                        };
+                        row.detail = match (detail.is_empty(), overridden) {
+                            (false, true) => format!("{detail} (per-game override)"),
+                            (false, false) => detail,
+                            (true, true) => "Per-game override".into(),
+                            (true, false) => String::new(),
+                        };
                         row
                     })
+                    .chain(std::iter::once(
+                        Row::new("Powered by Selkies", Does::OpenSelkies).detail(
+                            "Open-source low-latency streaming, encoded on this server's GPU",
+                        ),
+                    ))
                     .collect()
             }
             Page::Settings(cat) => {
@@ -1776,10 +1767,8 @@ impl InGame {
         let store = self.load_store(game);
         let profile = store.resolve_for_game(&key);
         let resolved = core_settings::resolve_stream_settings(emu, &profile);
-        let cur = resolved
-            .get(&item.name)
-            .and_then(|raw| item.values.parse(raw))
-            .unwrap_or(item.default);
+        let cur =
+            resolved.get(&item.name).and_then(|raw| item.values.parse(raw)).unwrap_or(item.default);
         let next = item.values.step(cur, up, wrap);
         self.put_stream(game, index, next, true);
     }
@@ -2006,6 +1995,17 @@ impl InGame {
                 }
                 match report::open_browser(url) {
                     Ok(()) => self.said = "Opened emuforge/harness on GitHub".into(),
+                    Err(e) => self.said = format!("Visit {url} ({e})"),
+                }
+                MenuFlow::Stay
+            }
+            Does::OpenSelkies => {
+                let url = "https://selkies.io/";
+                if game.does_itself(Itself::Open(url.into())) {
+                    return MenuFlow::Stay;
+                }
+                match report::open_browser(url) {
+                    Ok(()) => self.said = "Opened selkies.io".into(),
                     Err(e) => self.said = format!("Visit {url} ({e})"),
                 }
                 MenuFlow::Stay
@@ -2244,7 +2244,7 @@ impl InGame {
             | Does::ImportSave(_) => ui::FOLDER,
             Does::Setting(_) | Does::StreamSetting(_) | Does::CycleProfile(_) => ui::SLIDERS,
             Does::ReportStage(_) | Does::ReportBug => ui::INFO,
-            Does::OpenHelp => ui::LINK,
+            Does::OpenHelp | Does::OpenSelkies => ui::LINK,
             Does::Ask(Ask::Quit) => ui::CLOSE,
             Does::Ask(_) => ui::REFRESH,
             Does::Nothing => ui::INFO,
@@ -3156,6 +3156,18 @@ impl InGame {
                 }
 
                 let mut rx = r.x + r.w - 12.0 * u;
+                if row.does == Does::OpenSelkies
+                    && let Some(logo) = crate::style::selkies_logo()
+                {
+                    let side = r.h * 0.62;
+                    let w = side * logo.shape();
+                    draw_pause_logo(
+                        canvas,
+                        Rect::new(rx - w, r.y + (r.h - side) * 0.5, w, side),
+                        &logo,
+                    );
+                    rx -= w + 8.0 * u;
+                }
                 if has_chevron {
                     self.text.draw(
                         canvas,
@@ -4230,7 +4242,7 @@ fn forge_action(does: Does) -> Option<(&'static str, bool)> {
         Does::ImportSave(_) => ("IMPORT", false),
         Does::ReportStage(_) => ("SELECT", false),
         Does::ReportBug => ("FILE BUG", false),
-        Does::OpenHelp => ("OPEN", false),
+        Does::OpenHelp | Does::OpenSelkies => ("OPEN", false),
         Does::Ask(Ask::SoftReset) => ("SOFT RESET", false),
         Does::Ask(Ask::HardReset) => ("POWER CYCLE", true),
         Does::Ask(Ask::Quit) => ("QUIT", true),
@@ -5180,7 +5192,9 @@ impl InGame {
                 && let Some(slide) = row.slide
             {
                 match row.does {
-                    Does::Setting(index) => self.sliding = Some((SlideTarget::Core(index), track, slide)),
+                    Does::Setting(index) => {
+                        self.sliding = Some((SlideTarget::Core(index), track, slide))
+                    }
                     Does::StreamSetting(index) => {
                         self.sliding = Some((SlideTarget::Stream(index), track, slide))
                     }
@@ -5370,6 +5384,15 @@ impl InGame {
                         p.accent,
                     );
                     left_edge = b.x;
+                }
+                (None, Does::OpenSelkies) if crate::style::selkies_logo().is_some() => {
+                    if let Some(logo) = crate::style::selkies_logo() {
+                        let side = r.h * 0.62;
+                        let w = side * logo.shape();
+                        let at = Rect::new(rx - w, r.y + (r.h - side) * 0.5, w, side);
+                        draw_pause_logo(canvas, at, &logo);
+                        left_edge = at.x;
+                    }
                 }
                 (None, does) => {
                     if let Some((label, danger)) = forge_action(does) {
@@ -7537,7 +7560,21 @@ fn draw_rows(
             );
         }
         let left = r.x + 18.0 * u;
-        let value_w = if row.value.is_empty() {
+        let logo = (row.does == Does::OpenSelkies).then(crate::style::selkies_logo).flatten();
+        let value_w = if let Some(logo) = &logo {
+            let side = r.h * 0.7;
+            draw_pause_logo(
+                canvas,
+                Rect::new(
+                    r.x + r.w - 18.0 * u - side * logo.shape(),
+                    r.y + r.h * 0.15,
+                    side * logo.shape(),
+                    side,
+                ),
+                logo,
+            );
+            side * logo.shape() + 12.0 * u
+        } else if row.value.is_empty() {
             0.0
         } else {
             text.width(&row.value, t.row.size * u, t.button.face).min(r.w * 0.42)
@@ -8463,5 +8500,31 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A streamed game's Streaming page ends with the row that opens Selkies' site.
+    #[test]
+    fn a_streamed_games_streaming_page_credits_selkies_last() {
+        let home = tempfile::tempdir().expect("a folder");
+        let hello = serde_json::json!({
+            "emulator": {"name": "streamemu", "version": "1", "files": ["bin"]},
+            "buttons": [],
+            "settings": [],
+        });
+        let game = forge_app::mirror::Game { id: "0123456789".into(), ..Default::default() };
+        let session = forge_app::mirror::open(&hello, &game, &[]).expect("a session");
+        let mut game = Far(session);
+        let mut menu = InGame::new();
+        menu.set_context(MenuContext {
+            frontend_data: home.path().into(),
+            game_name: Some("A Game".into()),
+            streamed: true,
+            ..MenuContext::default()
+        });
+        menu.open(&mut game);
+        let rows = menu.rows(Page::Settings(SettingCategory::Streaming), &game);
+        let last = rows.last().expect("rows");
+        assert_eq!((last.label.as_str(), last.does), ("Powered by Selkies", Does::OpenSelkies));
+        assert!(crate::style::selkies_logo().is_some(), "the logo rasterizes");
     }
 }
