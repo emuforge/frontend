@@ -104,16 +104,27 @@ mod tests {
     use forge_stream::room::Game;
 
     fn view(you: u32) -> RoomView {
-        let member = |id, role| Member { id, name: format!("m{id}"), role, client: String::new() };
+        let member = |id, role| Member {
+            id,
+            name: format!("m{id}"),
+            role,
+            client: String::new(),
+            plays: None,
+        };
         RoomView {
             state: RoomState {
                 id: "r".into(),
                 game: Game::default(),
                 seats: [Some(1), None, Some(2), None],
-                members: vec![member(1, Role::Host), member(2, Role::Player), member(3, Role::Viewer)],
+                members: vec![
+                    member(1, Role::Host),
+                    member(2, Role::Player),
+                    member(3, Role::Viewer),
+                ],
                 changing: None,
                 listed: true,
                 theme: None,
+                encoder: None,
             },
             you,
             links: None,
@@ -125,7 +136,8 @@ mod tests {
     #[test]
     fn the_chat_is_kept_and_shown_over_the_game() {
         let mut view = view(3);
-        let line = Line { id: 1, at: 0, from: 2, name: "m2".into(), text: "hi".into(), reply_to: None };
+        let line =
+            Line { id: 1, at: 0, from: 2, name: "m2".into(), text: "hi".into(), reply_to: None };
         assert_eq!(view.hear(FromRoom::Chat(line)).as_deref(), Some("m2: hi"));
         assert_eq!(view.chat.len(), 1);
         assert_eq!(view.viewers().len(), 1);

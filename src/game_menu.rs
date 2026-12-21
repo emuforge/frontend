@@ -40,9 +40,9 @@ use crate::draw::{Canvas, Face, Image, Rect, Rgba, Text};
 use crate::icons::{prompt, ui};
 use crate::mobile::{FrameMetrics, Overscroll};
 use crate::report::{self, CompatStage, PendingReport, ReportKind};
+use crate::room_menu::RoomView;
 use crate::saves::{self, SaveBackup};
 use crate::setup::MobileCtrlTab;
-use crate::room_menu::RoomView;
 use crate::theme::{DARK, THEME, Theme};
 use forge_stream::room::ToRoom;
 
@@ -665,7 +665,11 @@ impl InGame {
     }
 
     /// The room and where it is reached, for an app whose menu talks to the room itself.
-    pub fn set_room_port(&mut self, room: Option<RoomView>, port: Option<Arc<dyn crate::room_menu::RoomPort>>) {
+    pub fn set_room_port(
+        &mut self,
+        room: Option<RoomView>,
+        port: Option<Arc<dyn crate::room_menu::RoomPort>>,
+    ) {
         self.room_port = port;
         self.set_room(room);
     }

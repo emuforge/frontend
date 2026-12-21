@@ -1789,7 +1789,9 @@ fn draw_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, p: &Pal, u: f32
         }
         let focused = home.focus == FocusZone::Details(slot) && home.search.keys.is_none();
         match slot {
-            0 if home.picker_open() => btn_play_label(canvas, &mut home.text, r, "SWITCH", focused, p, u),
+            0 if home.picker_open() => {
+                btn_play_label(canvas, &mut home.text, r, "SWITCH", focused, p, u)
+            }
             0 => btn_play(canvas, &mut home.text, r, focused, p, u),
             1 => btn_tac(
                 canvas,

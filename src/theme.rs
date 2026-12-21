@@ -631,7 +631,11 @@ impl ThemeSpec {
         }
         if self.custom != CustomTheme::default() || self.mode == Some(ThemeMode::Custom) {
             for slot in CustomSlot::ALL {
-                text.push_str(&format!("custom_theme.{} = {}\n", slot.key(), format_hex(self.custom.get(slot))));
+                text.push_str(&format!(
+                    "custom_theme.{} = {}\n",
+                    slot.key(),
+                    format_hex(self.custom.get(slot))
+                ));
             }
         }
         text.push_str(&format!("style = {}\n", self.style.key()));
@@ -648,7 +652,9 @@ impl ThemeSpec {
                 self.ambient_hero = value != "off" && value != "false";
                 true
             }
-            "scheme" | "theme_mode" => ThemeMode::parse(value).map(|mode| self.mode = Some(mode)).is_some(),
+            "scheme" | "theme_mode" => {
+                ThemeMode::parse(value).map(|mode| self.mode = Some(mode)).is_some()
+            }
             "emulator_theme" => {
                 if value.is_empty() || value.eq_ignore_ascii_case("none") {
                     self.emulator = None;

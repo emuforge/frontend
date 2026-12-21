@@ -280,7 +280,9 @@ impl Front {
                 Done::AllSaves(saves) => self.all_saves_came(saves),
                 Done::Streaming(opened) => match *opened {
                     Ok(prepared) => self.play_stream(prepared),
-                    Err(e) => self.say_anywhere(format!("The game did not start on the server: {e}")),
+                    Err(e) => {
+                        self.say_anywhere(format!("The game did not start on the server: {e}"))
+                    }
                 },
                 Done::Got { game, here, files, saves, warning } => {
                     // The player chose another game while this one was coming.
@@ -753,11 +755,14 @@ impl Front {
         let base = crate::server_tls::split(&server.url).0.trim_end_matches('/').to_owned();
         let room = prepared.link.id.clone();
         let address = |token: &str| format!("{base}/#room={room}&invite={token}");
-        let view = crate::room_menu::RoomView::welcome(prepared.welcome, address).map(|(mut view, _)| {
-            let name = |file: &str| file.rsplit_once('.').map_or(file, |(name, _)| name).to_owned();
-            view.games = self.server_games.iter().map(|g| (g.id.clone(), name(&g.file))).collect();
-            view
-        });
+        let view =
+            crate::room_menu::RoomView::welcome(prepared.welcome, address).map(|(mut view, _)| {
+                let name =
+                    |file: &str| file.rsplit_once('.').map_or(file, |(name, _)| name).to_owned();
+                view.games =
+                    self.server_games.iter().map(|g| (g.id.clone(), name(&g.file))).collect();
+                view
+            });
         let title = prepared.title.clone();
         let file = prepared.file.clone();
         let playing = crate::stream_play::Playing::new(
@@ -770,7 +775,9 @@ impl Front {
         playing.set_server(&server.url, &server.key);
         match playing.core(&hello) {
             Ok(core) => self.home.play_stream(title, file, core, view, playing),
-            Err(e) => self.say_anywhere(format!("The game on the server cannot be played here: {e}")),
+            Err(e) => {
+                self.say_anywhere(format!("The game on the server cannot be played here: {e}"))
+            }
         }
     }
 

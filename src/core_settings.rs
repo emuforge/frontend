@@ -116,7 +116,8 @@ pub fn resolve_stream_settings(emulator: &str, profile: &ProfileData) -> BTreeMa
 
 /// What this player's video decoder takes ([`forge_stream::caps`]): the app's decoder, or what a
 /// page's `VideoDecoder` answered. Everything until it is said.
-static STREAM_DECODES: std::sync::RwLock<Option<forge_stream::caps::Decodes>> = std::sync::RwLock::new(None);
+static STREAM_DECODES: std::sync::RwLock<Option<forge_stream::caps::Decodes>> =
+    std::sync::RwLock::new(None);
 
 /// **Says what this player's video decoder takes**, which the stream's settings are held to.
 pub fn set_stream_decodes(decodes: forge_stream::caps::Decodes) {

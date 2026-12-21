@@ -20,10 +20,10 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use forge_app::screen::Screen;
 use forge_app::standalone::{
     Console, Core, Input, LoadPaths, Opens, PLAYERS, Pace, SoundFeed, Start, Waker,
 };
-use forge_app::screen::Screen;
 use forge_stream::game::{FromGame, ToGame};
 use forge_stream::native::{Hooks, OpenH264, READ_TIMEOUT, Socket, Stream};
 use forge_stream::room::{FromRoom, Role, ToRoom};
@@ -141,7 +141,13 @@ impl RoomLink {
         Opener { id: self.id.clone(), ticket: self.ticket.clone(), address: self.address.clone() }
     }
 
-    fn start(id: String, ticket: String, address: Address, mut socket: Socket, wake: Waker) -> Self {
+    fn start(
+        id: String,
+        ticket: String,
+        address: Address,
+        mut socket: Socket,
+        wake: Waker,
+    ) -> Self {
         let (asks, to_send) = channel::<ToRoom>();
         let (tell, heard) = channel();
         let open = Arc::new(AtomicBool::new(true));
@@ -201,7 +207,8 @@ impl Opener {
             return Err("the game did not say what it is".into());
         };
         let media = socket(&self.address, &format!("/api/rooms/{room}/media?ticket={ticket}"))?;
-        let encoding = Encoding { encoder: shape.encoder.clone(), hardware, zero_copy: shape.zero_copy };
+        let encoding =
+            Encoding { encoder: shape.encoder.clone(), hardware, zero_copy: shape.zero_copy };
         Ok(Opened { media, game, hello, info, shape: shape.shape, encoding })
     }
 }
@@ -293,11 +300,13 @@ pub fn join(
 ) -> Result<Prepared, String> {
     let invite = invite.map_or_else(String::new, |token| format!("&invite={token}"));
     let mut socket = socket(address, &format!("/api/rooms/{room}/ws?client=app{invite}"))?;
-    let welcome = FromRoom::parse(&first_text(&mut socket)?).ok_or("the room did not let you in")?;
+    let welcome =
+        FromRoom::parse(&first_text(&mut socket)?).ok_or("the room did not let you in")?;
     let FromRoom::Welcome { ticket, room: state, .. } = &welcome else {
         return Err("the room did not let you in".into());
     };
-    let title = if state.game.title.is_empty() { title.to_owned() } else { state.game.title.clone() };
+    let title =
+        if state.game.title.is_empty() { title.to_owned() } else { state.game.title.clone() };
     let link = RoomLink::start(room.to_owned(), ticket.clone(), address.clone(), socket, wake);
     let opened = link.open_game()?;
     let file = title.clone();
@@ -350,7 +359,13 @@ pub struct Playing {
 impl Playing {
     /// A game that a room plays, ready to start.
     #[must_use]
-    pub fn new(prepared: Opened, link: RoomLink, title: String, id: String, hosting: bool) -> Arc<Self> {
+    pub fn new(
+        prepared: Opened,
+        link: RoomLink,
+        title: String,
+        id: String,
+        hosting: bool,
+    ) -> Arc<Self> {
         let playing = Arc::new_cyclic(|me| Self {
             stream: Mutex::new(None),
             sound: Arc::default(),
@@ -398,12 +413,15 @@ impl Playing {
                 }
             }),
             sound: Box::new(move |pcm| {
-                let gain = volume.upgrade().map_or(1.0, |p| f32::from_bits(p.volume.load(Ordering::Relaxed)));
+                let gain = volume
+                    .upgrade()
+                    .map_or(1.0, |p| f32::from_bits(p.volume.load(Ordering::Relaxed)));
                 if let Some(feed) = lock(&sound).as_ref() {
                     if (gain - 1.0).abs() < f32::EPSILON {
                         cushion.push(feed, pcm);
                     } else {
-                        let quieter: Vec<i16> = pcm.iter().map(|&s| (f32::from(s) * gain) as i16).collect();
+                        let quieter: Vec<i16> =
+                            pcm.iter().map(|&s| (f32::from(s) * gain) as i16).collect();
                         cushion.push(feed, &quieter);
                     }
                 }
@@ -468,9 +486,11 @@ impl Playing {
     pub fn reload(&self) {
         let Some(opener) = lock(&self.link).as_ref().map(RoomLink::opener) else { return };
         let Some(playing) = self.me.upgrade() else { return };
-        let _ = std::thread::Builder::new().name("room-game".into()).spawn(move || match opener.open_game() {
-            Ok(opened) => playing.swap(opened),
-            Err(e) => log::warn!(target: "server", "the stream did not open again: {e}"),
+        let _ = std::thread::Builder::new().name("room-game".into()).spawn(move || {
+            match opener.open_game() {
+                Ok(opened) => playing.swap(opened),
+                Err(e) => log::warn!(target: "server", "the stream did not open again: {e}"),
+            }
         });
     }
 
@@ -673,7 +693,9 @@ impl Console for StreamConsole {
                     _ => {}
                 }
             }
-            if lock(&self.playing.stats).0 != crate::stream_hud::Mode::Off && self.pinged.elapsed() >= Duration::from_secs(1) {
+            if lock(&self.playing.stats).0 != crate::stream_hud::Mode::Off
+                && self.pinged.elapsed() >= Duration::from_secs(1)
+            {
                 self.pinged = Instant::now();
                 stream.send(&ToGame::Ping { at: forge_stream::native::ping_now() });
             }
@@ -913,7 +935,9 @@ impl NativeBar {
         let now = Instant::now();
         let (pictures, bytes) = (figures.measured.pictures, figures.measured.client.received_bytes);
         match self.counted {
-            Some((at, before_pictures, before_bytes)) if now.duration_since(at).as_secs_f64() >= 1.0 => {
+            Some((at, before_pictures, before_bytes))
+                if now.duration_since(at).as_secs_f64() >= 1.0 =>
+            {
                 let seconds = now.duration_since(at).as_secs_f64();
                 self.fps = Some((pictures - before_pictures) as f64 / seconds);
                 self.mbps = Some((bytes - before_bytes) as f64 * 8.0 / seconds / 1e6);
@@ -949,7 +973,15 @@ impl NativeBar {
         let u = self.theme.unit(canvas.size()).max(0.75);
         let frametimes = lock(&self.playing.frametimes).0.clone();
         let mut text = crate::draw::Text::new();
-        crate::stream_hud::draw(canvas, &mut text, *mode, readings, &frametimes, (10.0 * u, top), u);
+        crate::stream_hud::draw(
+            canvas,
+            &mut text,
+            *mode,
+            readings,
+            &frametimes,
+            (10.0 * u, top),
+            u,
+        );
     }
 
     /// Where the games menu has the library, while it is open ([`crate::room_ui::RoomUi::picker`]).
@@ -961,7 +993,10 @@ impl NativeBar {
     /// The server's games of the room, for the library in its games menu.
     #[must_use]
     pub fn room_games(&self) -> Vec<String> {
-        self.playing.room().map(|room| room.games.iter().map(|(id, _)| id.clone()).collect()).unwrap_or_default()
+        self.playing
+            .room()
+            .map(|room| room.games.iter().map(|(id, _)| id.clone()).collect())
+            .unwrap_or_default()
     }
 
     /// Whether the games menu is open.
@@ -985,7 +1020,9 @@ impl NativeBar {
     /// providers' pictures come in while it is open.
     #[must_use]
     pub fn art_wanted(&self) -> Option<Vec<String>> {
-        if !self.bar.wants_art() || self.art_at.is_some_and(|at| at.elapsed() < Duration::from_millis(400)) {
+        if !self.bar.wants_art()
+            || self.art_at.is_some_and(|at| at.elapsed() < Duration::from_millis(400))
+        {
             return None;
         }
         let room = self.playing.room()?;
@@ -1012,9 +1049,15 @@ impl NativeBar {
                     self.playing.stream_setting("stream_volume", &format!("{:.0}%", v * 100.0));
                 }
                 UiDoes::Mute(off) => {
-                    let v = if off { 0.0 } else { f32::from_bits(self.playing.volume_before.load(Ordering::Relaxed)) };
+                    let v = if off {
+                        0.0
+                    } else {
+                        f32::from_bits(self.playing.volume_before.load(Ordering::Relaxed))
+                    };
                     if off {
-                        self.playing.volume_before.store(self.playing.volume.load(Ordering::Relaxed), Ordering::Relaxed);
+                        self.playing
+                            .volume_before
+                            .store(self.playing.volume.load(Ordering::Relaxed), Ordering::Relaxed);
                     }
                     self.playing.volume.store(v.to_bits(), Ordering::Relaxed);
                 }

@@ -69,10 +69,10 @@ pub mod settings;
 pub mod setup;
 pub mod setup_view;
 pub mod shells;
-#[cfg(not(target_family = "wasm"))]
-pub mod stream_play;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod stream_hud;
+#[cfg(not(target_family = "wasm"))]
+pub mod stream_play;
 pub mod style;
 pub mod theme;
 pub mod titles;

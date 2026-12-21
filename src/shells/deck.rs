@@ -901,7 +901,11 @@ pub(crate) fn draw_deck_hero_stage(
         let fav_w = (home.text.width(fav_lbl, 12.5 * u, Face::Bold) + 40.0 * u).min(info_w * 0.42);
         let play_w = if show_fav { (info_w - fav_w - gap).max(110.0 * u) } else { info_w };
         let (primary_hit, _) = home.primary_launch();
-        let play_lbl = if primary_hit == Hit::DetailStream && !home.picker_open() { "Stream" } else { play_lbl };
+        let play_lbl = if primary_hit == Hit::DetailStream && !home.picker_open() {
+            "Stream"
+        } else {
+            play_lbl
+        };
         let play_r = Rect::new(left_x, cta_y, play_w, cta_h);
         if gpu {
             canvas.shadow(play_r, cta_h * 0.5, 10.0 * u, 3.0 * u, c.accent.alpha(85));
@@ -1027,7 +1031,11 @@ pub(crate) fn draw_deck_hero_stage(
             home.text.width(label, size * u, Face::Bold) + more * u
         };
         let (primary_hit, _) = home.primary_launch();
-        let play_lbl = if primary_hit == Hit::DetailStream && !home.picker_open() { "STREAM" } else { play_lbl };
+        let play_lbl = if primary_hit == Hit::DetailStream && !home.picker_open() {
+            "STREAM"
+        } else {
+            play_lbl
+        };
         let extra_btns = home.extra_launch_buttons();
         let play_w = bold(play_lbl, 15.0, 82.0);
         let extra_widths: Vec<f32> =

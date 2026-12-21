@@ -1110,7 +1110,10 @@ impl Home {
 
     /// **The art of a room's games**, by their ids on the server, as the main window's cards
     /// have it: the library's entry of each, and what the providers gave for it so far.
-    pub fn room_art(&mut self, ids: &[String]) -> std::collections::HashMap<String, crate::room_ui::GameArt> {
+    pub fn room_art(
+        &mut self,
+        ids: &[String],
+    ) -> std::collections::HashMap<String, crate::room_ui::GameArt> {
         let wanted: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
         let mut found: Vec<(String, usize)> = Vec::new();
         for (at, game) in self.library.games.iter().enumerate() {
@@ -1160,7 +1163,11 @@ impl Home {
         let mut spec = self.theme_spec.clone();
         if spec.mode.is_none() {
             let light = crate::style::is_light(self.theme.colours.background);
-            spec.mode = Some(if light { crate::theme::ThemeMode::Light } else { crate::theme::ThemeMode::Dark });
+            spec.mode = Some(if light {
+                crate::theme::ThemeMode::Light
+            } else {
+                crate::theme::ThemeMode::Dark
+            });
         }
         spec.dynamic_emulator = false;
         spec.lines()
@@ -3675,10 +3682,20 @@ impl Home {
         let port: std::sync::Arc<dyn crate::room_menu::RoomPort> = playing.clone();
         playing.set_room(room.clone());
         self.in_game.set_room_port(room, Some(port));
-        self.stream_bar = Some(crate::stream_play::NativeBar::new(playing.clone(), self.active_theme()));
-        if playing.hosting {
+        self.stream_bar =
+            Some(crate::stream_play::NativeBar::new(playing.clone(), self.active_theme()));
+        {
             use crate::room_menu::RoomPort;
-            playing.ask(forge_stream::room::ToRoom::Theme { lines: self.theme_lines() });
+            if playing.hosting {
+                playing.ask(forge_stream::room::ToRoom::Theme { lines: self.theme_lines() });
+            }
+            // What this player's decoder takes, so that the room shows who cannot see the stream.
+            let plays = crate::core_settings::stream_decodes()
+                .encoders()
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
+            playing.ask(forge_stream::room::ToRoom::Decodes { plays });
         }
         self.library.pause(true);
         if let Some(meta) = &self.meta {
@@ -3865,9 +3882,14 @@ impl Home {
             let at = version.and_then(|v| group.versions.get(v).copied()).unwrap_or(group.chosen());
             let id = crate::remote::id_of(&self.entry(at).path).map(str::to_owned).or_else(|| {
                 let group = self.chosen_group()?.clone();
-                group.versions.iter().find_map(|&v| crate::remote::id_of(&self.entry(v).path).map(str::to_owned))
+                group
+                    .versions
+                    .iter()
+                    .find_map(|&v| crate::remote::id_of(&self.entry(v).path).map(str::to_owned))
             });
-            match id.filter(|id| self.picker.as_ref().is_some_and(|p| p.ids.contains(id)) && self.picker_open()) {
+            match id.filter(|id| {
+                self.picker.as_ref().is_some_and(|p| p.ids.contains(id)) && self.picker_open()
+            }) {
                 Some(id) => {
                     if let Some(picker) = &mut self.picker {
                         picker.picked = Some(id);
@@ -3962,7 +3984,10 @@ impl Home {
                 self.say(format!("Starting {} on the server...", play.name));
                 self.wants_stream = Some(crate::stream_play::Ask {
                     game_id: id,
-                    file: play.path.file_name().map_or_else(String::new, |f| f.to_string_lossy().into_owned()),
+                    file: play
+                        .path
+                        .file_name()
+                        .map_or_else(String::new, |f| f.to_string_lossy().into_owned()),
                     title: play.name,
                     listed: mode == LaunchMode::MultiStream,
                     stream_settings: serde_json::Map::new(),
@@ -8935,10 +8960,10 @@ impl View for Home {
     #[cfg(not(target_family = "wasm"))]
     fn game_bar(&mut self) -> Option<&mut dyn forge_app::shell::GameBar> {
         // The room's bar, with this landing in its games menu ([`RoomBar`]).
-        if self.stream_bar.is_none() {
-            return None;
-        }
-        if let Some(ids) = self.stream_bar.as_ref().and_then(crate::stream_play::NativeBar::art_wanted) {
+        self.stream_bar.as_ref()?;
+        if let Some(ids) =
+            self.stream_bar.as_ref().and_then(crate::stream_play::NativeBar::art_wanted)
+        {
             let art = self.room_art(&ids);
             if let Some(bar) = self.stream_bar.as_mut() {
                 bar.set_art(art);
@@ -8950,6 +8975,214 @@ impl View for Home {
     #[cfg(not(target_family = "wasm"))]
     fn inspect(&mut self, size: (u32, u32), out: &mut forge_app::ui_inspect::UiRecorder) {
         crate::inspect::inspect_home(self, size, out);
+    }
+}
+
+/// **The room's bar in the app, with this landing in its games menu**: the room's own UI
+/// ([`crate::stream_play::NativeBar`]), and where its games menu leaves room, the library as the
+/// home screen draws it, which takes the pointer, the wheel and the keys there. What is launched
+/// there is the room's next game.
+#[cfg(not(target_family = "wasm"))]
+impl forge_app::shell::GameBar for Home {
+    fn shows(&self) -> bool {
+        self.stream_bar.as_ref().is_some_and(forge_app::shell::GameBar::shows)
+    }
+
+    fn changed(&mut self) -> bool {
+        let Some(bar) = self.stream_bar.as_mut() else { return false };
+        let mut changed = bar.changed();
+        let open = bar.games_open();
+        let ids = if open { bar.room_games() } else { Vec::new() };
+        if open && !self.picker_open() {
+            self.open_picker(&ids);
+            changed = true;
+        } else if !open && self.picker_open() {
+            self.close_picker();
+            changed = true;
+        }
+        if let Some(id) = self.take_picked()
+            && let Some(bar) = self.stream_bar.as_mut()
+        {
+            bar.change_game(id);
+            self.close_picker();
+            changed = true;
+        }
+        if self.picker_open() {
+            let _ = View::woken(self);
+            let moved =
+                View::changed(self) || View::next(self).is_some_and(|at| at <= Instant::now());
+            // On the GPU the library is a layer of its own, drawn without the rest of the bar.
+            if self.picker_gpu {
+                self.picker_moved |= moved;
+            } else {
+                changed |= moved;
+            }
+        }
+        changed
+    }
+
+    fn layer(&self) -> Option<[f32; 4]> {
+        let area = self.stream_bar.as_ref()?.picker()?;
+        self.picker_open().then_some([area.x, area.y, area.w, area.h])
+    }
+
+    fn set_gpu(&mut self, on: bool) {
+        self.picker_gpu = on;
+    }
+
+    fn layer_changed(&mut self) -> bool {
+        std::mem::take(&mut self.picker_moved)
+    }
+
+    fn draw_layer(&mut self, frame: &mut forge_app::ui_gpu::UiFrame) -> bool {
+        self.picker_open() && View::draw_gpu(self, frame)
+    }
+
+    fn next(&self) -> Option<Instant> {
+        let bar = self.stream_bar.as_ref().and_then(forge_app::shell::GameBar::next);
+        let home = if self.picker_open() { View::next(self) } else { None };
+        [bar, home].into_iter().flatten().min()
+    }
+
+    fn draw(&mut self, rgba: &mut [u8], size: (u32, u32)) {
+        let Some(bar) = self.stream_bar.as_mut() else { return };
+        bar.draw(rgba, size);
+        if self.picker_gpu {
+            return;
+        }
+        let Some(area) = bar.picker() else { return };
+        let (w, h) = (area.w.max(1.0) as u32, area.h.max(1.0) as u32);
+        let mut pixels = std::mem::take(&mut self.picker_pixels.0);
+        pixels.clear();
+        pixels.resize(w as usize * h as usize * 4, 0);
+        self.draw_picker(&mut pixels, (w, h));
+        let (x0, y0) = (area.x.max(0.0) as usize, area.y.max(0.0) as usize);
+        let stride = size.0 as usize * 4;
+        for row in 0..h as usize {
+            let y = y0 + row;
+            if y >= size.1 as usize {
+                break;
+            }
+            let from = &pixels[row * w as usize * 4..(row + 1) * w as usize * 4];
+            let n = from.len().min(stride.saturating_sub(x0 * 4));
+            rgba[y * stride + x0 * 4..y * stride + x0 * 4 + n].copy_from_slice(&from[..n]);
+        }
+        self.picker_pixels = (pixels, (w, h));
+    }
+
+    fn pointer(&mut self, at: (f64, f64), what: forge_app::shell::Pointer) -> bool {
+        use forge_app::shell::Pointer;
+        let point = (at.0 as f32, at.1 as f32);
+        let Some(bar) = self.stream_bar.as_mut() else { return false };
+        let Some(area) = bar.picker().filter(|r| r.contains(point)) else {
+            return bar.pointer(at, what);
+        };
+        let local = (f64::from(point.0 - area.x), f64::from(point.1 - area.y));
+        match what {
+            Pointer::Move => {
+                let _ = View::hover(self, Some(local));
+            }
+            Pointer::Down => {
+                let now = Instant::now();
+                let double = self.picker_click.is_some_and(|(when, was)| {
+                    now.duration_since(when) < Duration::from_millis(400)
+                        && (was.0 - point.0).hypot(was.1 - point.1) < 6.0
+                });
+                self.picker_click = Some((now, point));
+                let how = if double {
+                    forge_app::shell::Point::DoubleClick
+                } else {
+                    forge_app::shell::Point::Click
+                };
+                let _ = View::point(self, local, how);
+            }
+            Pointer::Up => {}
+        }
+        true
+    }
+
+    fn wheel(&mut self, at: (f64, f64), lines: f32) -> bool {
+        let point = (at.0 as f32, at.1 as f32);
+        let Some(bar) = self.stream_bar.as_mut() else { return false };
+        if bar.picker().is_some_and(|r| r.contains(point)) {
+            let _ = View::scroll(self, f64::from(lines) * 48.0);
+            return true;
+        }
+        bar.wheel(at, lines)
+    }
+
+    fn inset(&self) -> u32 {
+        self.stream_bar.as_ref().map_or(0, forge_app::shell::GameBar::inset)
+    }
+
+    fn set_scale(&mut self, scale: f32) {
+        if let Some(bar) = self.stream_bar.as_mut() {
+            bar.set_scale(scale);
+        }
+    }
+
+    fn is_open(&self) -> bool {
+        self.picker_open()
+            || self.stream_bar.as_ref().is_some_and(forge_app::shell::GameBar::is_open)
+    }
+
+    fn typing(&self) -> bool {
+        if self.picker_open() {
+            return View::typing(self);
+        }
+        self.stream_bar.as_ref().is_some_and(forge_app::shell::GameBar::typing)
+    }
+
+    fn text(&mut self, text: &str) {
+        if self.picker_open() && View::typing(self) {
+            let _ = View::text(self, text);
+            return;
+        }
+        if let Some(bar) = self.stream_bar.as_mut() {
+            bar.text(text);
+        }
+    }
+
+    fn press(&mut self, button: forge_app::shell::Button) {
+        if self.picker_open() && button != forge_app::shell::Button::Start {
+            let _ = View::press(self, button);
+            return;
+        }
+        if let Some(bar) = self.stream_bar.as_mut() {
+            bar.press(button);
+        }
+    }
+
+    fn toggle(&mut self) {
+        if let Some(bar) = self.stream_bar.as_mut() {
+            bar.toggle();
+        }
+    }
+
+    fn hotkey(&mut self, action: forge_app::hotkeys::HotkeyAction) {
+        if let Some(bar) = self.stream_bar.as_mut() {
+            bar.hotkey(action);
+        }
+    }
+
+    fn leaves(&mut self) -> bool {
+        self.stream_bar.as_mut().is_some_and(forge_app::shell::GameBar::leaves)
+    }
+
+    fn wants_fullscreen(&mut self) -> bool {
+        self.stream_bar.as_mut().is_some_and(forge_app::shell::GameBar::wants_fullscreen)
+    }
+
+    fn wants_menu(&mut self) -> bool {
+        self.stream_bar.as_mut().is_some_and(forge_app::shell::GameBar::wants_menu)
+    }
+
+    fn keeps_view_awake(&self) -> bool {
+        self.picker_open()
+    }
+
+    fn targets(&self) -> Vec<([f32; 4], String)> {
+        self.stream_bar.as_ref().map(forge_app::shell::GameBar::targets).unwrap_or_default()
     }
 }
 
@@ -9869,207 +10102,5 @@ mod tests {
             "500 cached frame queries on 10k games should stay sub-millisecond (took {:?})",
             t0.elapsed()
         );
-    }
-}
-
-/// **The room's bar in the app, with this landing in its games menu**: the room's own UI
-/// ([`crate::stream_play::NativeBar`]), and where its games menu leaves room, the library as the
-/// home screen draws it, which takes the pointer, the wheel and the keys there. What is launched
-/// there is the room's next game.
-#[cfg(not(target_family = "wasm"))]
-impl forge_app::shell::GameBar for Home {
-    fn shows(&self) -> bool {
-        self.stream_bar.as_ref().is_some_and(forge_app::shell::GameBar::shows)
-    }
-
-    fn changed(&mut self) -> bool {
-        let Some(bar) = self.stream_bar.as_mut() else { return false };
-        let mut changed = bar.changed();
-        let open = bar.games_open();
-        let ids = if open { bar.room_games() } else { Vec::new() };
-        if open && !self.picker_open() {
-            self.open_picker(&ids);
-            changed = true;
-        } else if !open && self.picker_open() {
-            self.close_picker();
-            changed = true;
-        }
-        if let Some(id) = self.take_picked()
-            && let Some(bar) = self.stream_bar.as_mut()
-        {
-            bar.change_game(id);
-            self.close_picker();
-            changed = true;
-        }
-        if self.picker_open() {
-            let _ = View::woken(self);
-            let moved = View::changed(self) || View::next(self).is_some_and(|at| at <= Instant::now());
-            // On the GPU the library is a layer of its own, drawn without the rest of the bar.
-            if self.picker_gpu {
-                self.picker_moved |= moved;
-            } else {
-                changed |= moved;
-            }
-        }
-        changed
-    }
-
-    fn layer(&self) -> Option<[f32; 4]> {
-        let area = self.stream_bar.as_ref()?.picker()?;
-        self.picker_open().then_some([area.x, area.y, area.w, area.h])
-    }
-
-    fn set_gpu(&mut self, on: bool) {
-        self.picker_gpu = on;
-    }
-
-    fn layer_changed(&mut self) -> bool {
-        std::mem::take(&mut self.picker_moved)
-    }
-
-    fn draw_layer(&mut self, frame: &mut forge_app::ui_gpu::UiFrame) -> bool {
-        self.picker_open() && View::draw_gpu(self, frame)
-    }
-
-    fn next(&self) -> Option<Instant> {
-        let bar = self.stream_bar.as_ref().and_then(forge_app::shell::GameBar::next);
-        let home = if self.picker_open() { View::next(self) } else { None };
-        [bar, home].into_iter().flatten().min()
-    }
-
-    fn draw(&mut self, rgba: &mut [u8], size: (u32, u32)) {
-        let Some(bar) = self.stream_bar.as_mut() else { return };
-        bar.draw(rgba, size);
-        if self.picker_gpu {
-            return;
-        }
-        let Some(area) = bar.picker() else { return };
-        let (w, h) = (area.w.max(1.0) as u32, area.h.max(1.0) as u32);
-        let mut pixels = std::mem::take(&mut self.picker_pixels.0);
-        pixels.clear();
-        pixels.resize(w as usize * h as usize * 4, 0);
-        self.draw_picker(&mut pixels, (w, h));
-        let (x0, y0) = (area.x.max(0.0) as usize, area.y.max(0.0) as usize);
-        let stride = size.0 as usize * 4;
-        for row in 0..h as usize {
-            let y = y0 + row;
-            if y >= size.1 as usize {
-                break;
-            }
-            let from = &pixels[row * w as usize * 4..(row + 1) * w as usize * 4];
-            let n = from.len().min(stride.saturating_sub(x0 * 4));
-            rgba[y * stride + x0 * 4..y * stride + x0 * 4 + n].copy_from_slice(&from[..n]);
-        }
-        self.picker_pixels = (pixels, (w, h));
-    }
-
-    fn pointer(&mut self, at: (f64, f64), what: forge_app::shell::Pointer) -> bool {
-        use forge_app::shell::Pointer;
-        let point = (at.0 as f32, at.1 as f32);
-        let Some(bar) = self.stream_bar.as_mut() else { return false };
-        let Some(area) = bar.picker().filter(|r| r.contains(point)) else {
-            return bar.pointer(at, what);
-        };
-        let local = (f64::from(point.0 - area.x), f64::from(point.1 - area.y));
-        match what {
-            Pointer::Move => {
-                let _ = View::hover(self, Some(local));
-            }
-            Pointer::Down => {
-                let now = Instant::now();
-                let double = self.picker_click.is_some_and(|(when, was)| {
-                    now.duration_since(when) < Duration::from_millis(400)
-                        && (was.0 - point.0).hypot(was.1 - point.1) < 6.0
-                });
-                self.picker_click = Some((now, point));
-                let how = if double { forge_app::shell::Point::DoubleClick } else { forge_app::shell::Point::Click };
-                let _ = View::point(self, local, how);
-            }
-            Pointer::Up => {}
-        }
-        true
-    }
-
-    fn wheel(&mut self, at: (f64, f64), lines: f32) -> bool {
-        let point = (at.0 as f32, at.1 as f32);
-        let Some(bar) = self.stream_bar.as_mut() else { return false };
-        if bar.picker().is_some_and(|r| r.contains(point)) {
-            let _ = View::scroll(self, f64::from(lines) * 48.0);
-            return true;
-        }
-        bar.wheel(at, lines)
-    }
-
-    fn inset(&self) -> u32 {
-        self.stream_bar.as_ref().map_or(0, forge_app::shell::GameBar::inset)
-    }
-
-    fn set_scale(&mut self, scale: f32) {
-        if let Some(bar) = self.stream_bar.as_mut() {
-            bar.set_scale(scale);
-        }
-    }
-
-    fn is_open(&self) -> bool {
-        self.picker_open() || self.stream_bar.as_ref().is_some_and(forge_app::shell::GameBar::is_open)
-    }
-
-    fn typing(&self) -> bool {
-        if self.picker_open() {
-            return View::typing(self);
-        }
-        self.stream_bar.as_ref().is_some_and(forge_app::shell::GameBar::typing)
-    }
-
-    fn text(&mut self, text: &str) {
-        if self.picker_open() && View::typing(self) {
-            let _ = View::text(self, text);
-            return;
-        }
-        if let Some(bar) = self.stream_bar.as_mut() {
-            bar.text(text);
-        }
-    }
-
-    fn press(&mut self, button: forge_app::shell::Button) {
-        if self.picker_open() && button != forge_app::shell::Button::Start {
-            let _ = View::press(self, button);
-            return;
-        }
-        if let Some(bar) = self.stream_bar.as_mut() {
-            bar.press(button);
-        }
-    }
-
-    fn toggle(&mut self) {
-        if let Some(bar) = self.stream_bar.as_mut() {
-            bar.toggle();
-        }
-    }
-
-    fn hotkey(&mut self, action: forge_app::hotkeys::HotkeyAction) {
-        if let Some(bar) = self.stream_bar.as_mut() {
-            bar.hotkey(action);
-        }
-    }
-
-    fn leaves(&mut self) -> bool {
-        self.stream_bar.as_mut().is_some_and(forge_app::shell::GameBar::leaves)
-    }
-
-    fn wants_fullscreen(&mut self) -> bool {
-        self.stream_bar.as_mut().is_some_and(forge_app::shell::GameBar::wants_fullscreen)
-    }
-
-    fn wants_menu(&mut self) -> bool {
-        self.stream_bar.as_mut().is_some_and(forge_app::shell::GameBar::wants_menu)
-    }
-
-    fn keeps_view_awake(&self) -> bool {
-        self.picker_open()
-    }
-
-    fn targets(&self) -> Vec<([f32; 4], String)> {
-        self.stream_bar.as_ref().map(forge_app::shell::GameBar::targets).unwrap_or_default()
     }
 }

@@ -160,7 +160,14 @@ impl Hud<'_, '_, '_> {
     fn say(&mut self, (x, y): (f32, f32), words: &str, size: f32, colour: Rgba) -> f32 {
         let (s, px) = (self.s, size * self.s);
         for (dx, dy) in [(1.0, 1.0), (-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (0.0, 2.0)] {
-            self.text.draw(self.canvas, (x + dx * s, y + dy * s), words, px, Face::MonoBold, SHADOW);
+            self.text.draw(
+                self.canvas,
+                (x + dx * s, y + dy * s),
+                words,
+                px,
+                Face::MonoBold,
+                SHADOW,
+            );
         }
         self.text.draw(self.canvas, (x, y), words, px, Face::MonoBold, colour)
     }
@@ -212,7 +219,10 @@ impl Hud<'_, '_, '_> {
         let row = 22.4 * s + 2.0 * s;
         let height = (8.0 + 4.0 * 22.4 + 3.0 * 2.0 + 2.0 * (4.0 + 15.0) + 6.0 + 38.0 + 7.0) * s;
         self.canvas.rounded(Rect::new(x, y, width, height), 2.0 * s, Rgba(0, 0, 0, 143));
-        let frametime = frametimes.back().map(|&ft| f64::from(ft)).or_else(|| r.fps.filter(|&f| f > 0.0).map(|f| 1000.0 / f));
+        let frametime = frametimes
+            .back()
+            .map(|&ft| f64::from(ft))
+            .or_else(|| r.fps.filter(|&f| f > 0.0).map(|f| 1000.0 / f));
         let mut base = y + 8.0 * s + 17.0 * s;
 
         let percent = |v: Option<f64>| v.map_or_else(|| "--%".to_owned(), |v| format!("{v:.0}%"));
@@ -222,9 +232,10 @@ impl Hud<'_, '_, '_> {
                 "CPU",
                 BLUE,
                 percent(r.cpu),
-                r.mem_used
-                    .filter(|&m| m > 0)
-                    .map_or_else(|| "--G".to_owned(), |m| format!("{:.1}G", m as f64 / 1024f64.powi(3))),
+                r.mem_used.filter(|&m| m > 0).map_or_else(
+                    || "--G".to_owned(),
+                    |m| format!("{:.1}G", m as f64 / 1024f64.powi(3)),
+                ),
             ),
         ];
         for (at, (label, colour, value, extra)) in lines.into_iter().enumerate() {
@@ -282,7 +293,8 @@ impl Hud<'_, '_, '_> {
             for i in 0..=steps {
                 let t = i as f32 / steps as f32;
                 let (px, py) = (last.0 + dx * t, last.1 + dy * t);
-                self.canvas.fill(Rect::new(px - thick / 2.0, py - thick / 2.0, thick, thick), TRACE);
+                self.canvas
+                    .fill(Rect::new(px - thick / 2.0, py - thick / 2.0, thick, thick), TRACE);
             }
             last = next;
         }
@@ -304,7 +316,12 @@ mod tests {
 
     #[test]
     fn codec_and_encoder_read_as_the_page_reads_them() {
-        let mut r = Readings { encoder: "vaapih265enc".into(), hardware: true, zero_copy: true, ..Readings::default() };
+        let mut r = Readings {
+            encoder: "vaapih265enc".into(),
+            hardware: true,
+            zero_copy: true,
+            ..Readings::default()
+        };
         assert_eq!(r.codec(), "H265");
         assert_eq!(r.gpu_tag(), "VAAPI 0C");
         r.hardware = false;
@@ -330,8 +347,16 @@ mod picture {
         let mut canvas = Canvas::new(&mut pixels, (w, h));
         let mut text = Text::new();
         let r = Readings {
-            fps: Some(59.8), mbps: Some(4.31), rtt_ms: Some(0.6), decode_ms: Some(2.97), gpu: Some(7.0),
-            cpu: Some(2.0), mem_used: Some(6_400_000_000), encoder: "vah264enc".into(), hardware: true, zero_copy: true,
+            fps: Some(59.8),
+            mbps: Some(4.31),
+            rtt_ms: Some(0.6),
+            decode_ms: Some(2.97),
+            gpu: Some(7.0),
+            cpu: Some(2.0),
+            mem_used: Some(6_400_000_000),
+            encoder: "vah264enc".into(),
+            hardware: true,
+            zero_copy: true,
         };
         let ft: VecDeque<f32> = (0..120).map(|i| 16.7 + ((i * 7) % 5) as f32 - 2.0).collect();
         draw(&mut canvas, &mut text, Mode::Compact, &r, &ft, (10.0, 10.0), 1.0);

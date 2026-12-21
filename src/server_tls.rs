@@ -178,9 +178,7 @@ pub fn agent(
 ) -> Result<(ureq::Agent, Unknown), String> {
     let (tls, unknown) = client_config(accepted)?;
     let connector =
-        ().chain(ConnectProxyConnector::default())
-            .chain(TcpConnector::default())
-            .chain(Tls(tls));
+        ().chain(ConnectProxyConnector::default()).chain(TcpConnector::default()).chain(Tls(tls));
     Ok((ureq::Agent::with_parts(config, connector, DefaultResolver::default()), unknown))
 }
 
