@@ -39,13 +39,13 @@ image-webp = "0.2"
 # MPL-2.0: renders console controller SVGs.
 resvg = "0.45"
 # MPL-2.0: emuforge's shared app shell, menu, disc reader, ZIP reader, and theming.
-forge-app = { git = "https://github.com/emuforge/forge", rev = "d54e9d663dce04d2a3a3f682994a42cf15082c0c" }
-forge-disc = { git = "https://github.com/emuforge/forge", rev = "d54e9d663dce04d2a3a3f682994a42cf15082c0c" }
-forge-menu = { git = "https://github.com/emuforge/forge", rev = "d54e9d663dce04d2a3a3f682994a42cf15082c0c" }
-forge-theme = { git = "https://github.com/emuforge/forge", rev = "d54e9d663dce04d2a3a3f682994a42cf15082c0c" }
-forge-zip = { git = "https://github.com/emuforge/forge", rev = "d54e9d663dce04d2a3a3f682994a42cf15082c0c" }
+forge-app = { git = "https://github.com/emuforge/forge", rev = "f1a617f4c2aa5f5108780eafe27c910d6c269729" }
+forge-disc = { git = "https://github.com/emuforge/forge", rev = "f1a617f4c2aa5f5108780eafe27c910d6c269729" }
+forge-menu = { git = "https://github.com/emuforge/forge", rev = "f1a617f4c2aa5f5108780eafe27c910d6c269729" }
+forge-theme = { git = "https://github.com/emuforge/forge", rev = "f1a617f4c2aa5f5108780eafe27c910d6c269729" }
+forge-zip = { git = "https://github.com/emuforge/forge", rev = "f1a617f4c2aa5f5108780eafe27c910d6c269729" }
 # MPL-2.0: playing a game that runs on a server, and its room.
-forge-stream = { git = "https://github.com/emuforge/forge", rev = "d54e9d663dce04d2a3a3f682994a42cf15082c0c" }
+forge-stream = { git = "https://github.com/emuforge/forge", rev = "f1a617f4c2aa5f5108780eafe27c910d6c269729" }
 
 # Native hosts: SQLite library file, HTTP client, and dynamic forge-c core host.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
@@ -55,17 +55,17 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 webpki-roots = "1"
 # MIT OR Apache-2.0: the sockets of a game that plays from the server.
 tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
-forge-c = { git = "https://github.com/emuforge/forge", rev = "d54e9d663dce04d2a3a3f682994a42cf15082c0c" }
-forge-stream = { git = "https://github.com/emuforge/forge", rev = "d54e9d663dce04d2a3a3f682994a42cf15082c0c", features = ["native"] }
+forge-c = { git = "https://github.com/emuforge/forge", rev = "f1a617f4c2aa5f5108780eafe27c910d6c269729" }
+forge-stream = { git = "https://github.com/emuforge/forge", rev = "f1a617f4c2aa5f5108780eafe27c910d6c269729", features = ["native"] }
 
 # MPL-2.0: optional third-party libretro cores from the player's folder on desktop.
 [target.'cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))'.dependencies]
-forge-libretro = { git = "https://github.com/emuforge/forge", rev = "d54e9d663dce04d2a3a3f682994a42cf15082c0c" }
+forge-libretro = { git = "https://github.com/emuforge/forge", rev = "f1a617f4c2aa5f5108780eafe27c910d6c269729" }
 
 # Android reads a server's QR code with the camera.
 [target.'cfg(target_os = "android")'.dependencies.forge-app]
 git = "https://github.com/emuforge/forge"
-rev = "d54e9d663dce04d2a3a3f682994a42cf15082c0c"
+rev = "f1a617f4c2aa5f5108780eafe27c910d6c269729"
 features = ["scan"]
 
 [dev-dependencies]

@@ -2435,6 +2435,8 @@ mod tests {
             role,
             client: "web".into(),
             plays: None,
+            camera: false,
+            mic: false,
         };
         RoomView {
             state: RoomState {
@@ -2655,6 +2657,8 @@ mod pictures {
             role,
             client: "web".into(),
             plays: None,
+            camera: false,
+            mic: false,
         };
         let room = RoomView {
             state: RoomState {

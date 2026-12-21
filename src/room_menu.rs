@@ -110,6 +110,8 @@ mod tests {
             role,
             client: String::new(),
             plays: None,
+            camera: false,
+            mic: false,
         };
         RoomView {
             state: RoomState {
