@@ -1706,6 +1706,13 @@ impl View for Front {
         self.home.game_menu()
     }
 
+    fn game_bar(&mut self) -> Option<&mut dyn forge_app::shell::GameBar> {
+        if self.setup.is_some() {
+            return None;
+        }
+        self.home.game_bar()
+    }
+
     fn fullscreen(&mut self) -> Option<bool> {
         self.fullscreen.take()
     }

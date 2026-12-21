@@ -159,6 +159,15 @@ impl CoopBar {
             .collect()
     }
 
+    /// Shows words a moment under the bar, as what the room says shows.
+    pub fn say(&mut self, words: impl Into<String>) {
+        self.said.push((words.into(), Instant::now()));
+        if self.said.len() > SAID_AT_ONCE {
+            self.said.remove(0);
+        }
+        self.changed = true;
+    }
+
     /// It was drawn as nothing, as it does not show.
     pub fn drawn_empty(&mut self) {
         self.changed = false;

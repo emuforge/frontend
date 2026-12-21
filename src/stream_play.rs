@@ -308,6 +308,9 @@ pub struct Playing {
     link: Mutex<Option<RoomLink>>,
     /// What the room said, for the menu.
     told: Mutex<Vec<FromRoom>>,
+    /// The room as it is now, and what it said for the bar, with the words to show.
+    room: Mutex<Option<crate::room_menu::RoomView>>,
+    bar_told: Mutex<Vec<(FromRoom, Option<String>)>>,
     /// The room's game that plays now.
     generation: std::sync::atomic::AtomicU32,
     /// Itself, for the threads that open the room's next game.
@@ -338,6 +341,8 @@ impl Playing {
             id,
             link: Mutex::new(Some(link)),
             told: Mutex::new(Vec::new()),
+            room: Mutex::new(None),
+            bar_told: Mutex::new(Vec::new()),
             generation: std::sync::atomic::AtomicU32::new(1),
             me: me.clone(),
             emulator: Mutex::new(None),
@@ -421,8 +426,21 @@ impl Playing {
                 FromRoom::Ended { reason } => self.end(reason.clone()),
                 FromRoom::Chat(_) | FromRoom::Notice { .. } => {}
             }
+            let words = lock(&self.room).as_mut().and_then(|room| room.hear(message.clone()));
+            lock(&self.bar_told).push((message.clone(), words));
             lock(&self.told).push(message);
         }
+    }
+
+    /// The room as its welcome had it.
+    pub fn set_room(&self, room: Option<crate::room_menu::RoomView>) {
+        *lock(&self.room) = room;
+    }
+
+    /// The room as it is now.
+    #[must_use]
+    pub fn room(&self) -> Option<crate::room_menu::RoomView> {
+        lock(&self.room).clone()
     }
 
     /// The server that the room is on, by its address and this device's key, for its states.
@@ -702,4 +720,102 @@ impl Console for StreamConsole {
 pub fn hosting(welcome: &FromRoom) -> bool {
     matches!(welcome, FromRoom::Welcome { links: Some(_), .. })
         || matches!(welcome, FromRoom::Welcome { you, room, .. } if room.member(*you).is_some_and(|m| m.role == Role::Host))
+}
+
+/// **The co-op bar in the app**: [`crate::coop_bar::CoopBar`] over a game that plays from the
+/// server, as forge-app's shell draws a view's bar ([`forge_app::shell::GameBar`]).
+pub struct NativeBar {
+    bar: crate::coop_bar::CoopBar,
+    playing: Arc<Playing>,
+    theme: crate::theme::Theme,
+    leave: bool,
+}
+
+impl NativeBar {
+    /// The bar of a game that plays from the server, in a theme.
+    #[must_use]
+    pub fn new(playing: Arc<Playing>, theme: crate::theme::Theme) -> Self {
+        Self { bar: crate::coop_bar::CoopBar::new(), playing, theme, leave: false }
+    }
+
+    fn run(&mut self, does: Vec<crate::coop_bar::BarDoes>) {
+        use crate::coop_bar::BarDoes;
+        use crate::room_menu::RoomPort;
+        for does in does {
+            match does {
+                BarDoes::Room(ask) => self.playing.ask(ask),
+                BarDoes::Copy(text) => {
+                    let copied = forge_app::shell::write_clipboard(&text);
+                    self.bar.say(if copied { "Link copied".to_owned() } else { text });
+                }
+                BarDoes::Leave => self.leave = true,
+            }
+        }
+    }
+}
+
+impl forge_app::shell::GameBar for NativeBar {
+    fn shows(&self) -> bool {
+        self.playing.room().is_some_and(|room| room.state.listed || room.state.members.len() > 1)
+    }
+
+    fn changed(&mut self) -> bool {
+        self.playing.watch_room();
+        for (said, words) in std::mem::take(&mut *lock(&self.playing.bar_told)) {
+            self.bar.hear(&said, words);
+        }
+        self.bar.changed()
+    }
+
+    fn next(&self) -> Option<forge_app::clock::Instant> {
+        self.bar.next()
+    }
+
+    fn draw(&mut self, rgba: &mut [u8], size: (u32, u32)) {
+        let Some(room) = self.playing.room() else { return };
+        let mut canvas = crate::draw::Canvas::new(rgba, size);
+        self.bar.draw(&mut canvas, &self.theme, &room);
+    }
+
+    fn point(&mut self, (x, y): (f64, f64)) -> bool {
+        let Some(room) = self.playing.room() else { return false };
+        match self.bar.point((x as f32, y as f32), &room) {
+            Some(does) => {
+                self.run(does);
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn is_open(&self) -> bool {
+        self.bar.is_open()
+    }
+
+    fn typing(&self) -> bool {
+        self.bar.typing()
+    }
+
+    fn text(&mut self, text: &str) {
+        let does = self.bar.text(text);
+        self.run(does);
+    }
+
+    fn press(&mut self, button: forge_app::shell::Button) {
+        let Some(room) = self.playing.room() else { return };
+        let does = self.bar.press(button, &room);
+        self.run(does);
+    }
+
+    fn toggle(&mut self) {
+        self.bar.toggle();
+    }
+
+    fn leaves(&mut self) -> bool {
+        std::mem::take(&mut self.leave)
+    }
+
+    fn targets(&self) -> Vec<([f32; 4], String)> {
+        self.bar.targets().into_iter().map(|(r, name)| ([r.x, r.y, r.w, r.h], name)).collect()
+    }
 }

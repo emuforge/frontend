@@ -594,6 +594,9 @@ pub struct Home {
     /// The game that plays from the server now.
     #[cfg(not(target_family = "wasm"))]
     streaming: Option<std::sync::Arc<crate::stream_play::Playing>>,
+    /// The co-op bar over the game that plays from the server.
+    #[cfg(not(target_family = "wasm"))]
+    stream_bar: Option<crate::stream_play::NativeBar>,
     /// The file here of the server's game that is started now.
     #[cfg(not(target_family = "wasm"))]
     game_here: Option<PathBuf>,
@@ -847,6 +850,8 @@ impl Home {
             wants_stream: None,
             #[cfg(not(target_family = "wasm"))]
             streaming: None,
+            #[cfg(not(target_family = "wasm"))]
+            stream_bar: None,
             #[cfg(not(target_family = "wasm"))]
             game_here: None,
             waker: Waker::none(),
@@ -3472,7 +3477,9 @@ impl Home {
             ..Default::default()
         });
         let port: std::sync::Arc<dyn crate::room_menu::RoomPort> = playing.clone();
+        playing.set_room(room.clone());
         self.in_game.set_room_port(room, Some(port));
+        self.stream_bar = Some(crate::stream_play::NativeBar::new(playing.clone(), self.active_theme()));
         self.library.pause(true);
         if let Some(meta) = &self.meta {
             meta.pause(true);
@@ -3490,6 +3497,7 @@ impl Home {
         #[cfg(not(target_family = "wasm"))]
         if self.streaming.take().is_some() {
             self.in_game.set_room_port(None, None);
+            self.stream_bar = None;
         }
         let playing = self.playing.take();
         // The game goes on with the disc that was in the drive, where its states are.
@@ -8655,6 +8663,11 @@ impl View for Home {
 
     fn game_menu(&mut self) -> Option<&mut dyn GameMenu> {
         Some(&mut self.in_game)
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn game_bar(&mut self) -> Option<&mut dyn forge_app::shell::GameBar> {
+        self.stream_bar.as_mut().map(|bar| bar as &mut dyn forge_app::shell::GameBar)
     }
 
     #[cfg(not(target_family = "wasm"))]
