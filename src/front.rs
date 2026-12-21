@@ -993,14 +993,21 @@ impl Front {
                 return;
             }
             Effect::ServerPatchProfile { id, action } => {
+                #[cfg(not(target_family = "wasm"))]
                 let mut patch = crate::server_client::ProfilePatch::default();
                 let (done, payload) = match action.as_str() {
                     "approve" => {
-                        patch.approve = true;
+                        #[cfg(not(target_family = "wasm"))]
+                        {
+                            patch.approve = true;
+                        }
                         ("Login approved", serde_json::json!({ "approve": true }))
                     }
                     "unbind" => {
-                        patch.unbind = true;
+                        #[cfg(not(target_family = "wasm"))]
+                        {
+                            patch.unbind = true;
+                        }
                         ("Account binding cleared", serde_json::json!({ "unbind": true }))
                     }
                     "disable" => {
@@ -1011,7 +1018,10 @@ impl Front {
                             .and_then(|s| s.logins.iter().find(|l| l.profile_id == id))
                             .is_some_and(|l| l.disabled);
                         let next = !currently;
-                        patch.disabled = Some(next);
+                        #[cfg(not(target_family = "wasm"))]
+                        {
+                            patch.disabled = Some(next);
+                        }
                         let msg = if next { "Login disabled" } else { "Login enabled" };
                         (msg, serde_json::json!({ "disabled": next }))
                     }
@@ -1023,7 +1033,10 @@ impl Front {
                             .find(|p| p.id == id)
                             .is_some_and(|p| p.is_admin);
                         let next = !currently;
-                        patch.is_admin = Some(next);
+                        #[cfg(not(target_family = "wasm"))]
+                        {
+                            patch.is_admin = Some(next);
+                        }
                         let msg = if next { "Granted admin" } else { "Removed admin" };
                         (msg, serde_json::json!({ "is_admin": next }))
                     }
@@ -1031,6 +1044,8 @@ impl Front {
                 };
                 #[cfg(not(target_family = "wasm"))]
                 self.patch_profile_login(id.clone(), patch, done);
+                #[cfg(target_family = "wasm")]
+                let _ = done;
                 self.pending_actions.push(
                     serde_json::json!({ "action": "server_patch_profile", "id": id, "patch": payload })
                         .to_string(),
