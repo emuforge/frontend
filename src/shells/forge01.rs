@@ -915,48 +915,53 @@ fn draw_header(home: &mut Home, canvas: &mut Canvas<'_>, bar: Rect, p: &Pal, u: 
     let mut right = draw_csd_if_windowed(home, canvas, bar, u) - 4.0 * u;
     let bh = 30.0 * u;
     let by = bar.y + (bar.h - bh) * 0.5;
-    let gear = Rect::new(right - bh, by, bh, bh);
-    let gear_foc = home.forge_focus_of(Hit::Settings) == Some(true);
-    hdr_btn(canvas, &mut home.text, gear, "", false, gear_foc, p, u);
-    home.text.draw_centred(
-        canvas,
-        (gear.x + gear.w * 0.5, mid(gear, 14.0 * u)),
-        ui::GEAR,
-        14.0 * u,
-        Face::Icons,
-        p.ink,
-    );
-    home.hits.push((gear, Hit::Settings));
-    right = gear.x - 8.0 * u;
+    // The room's games menu only switches the game: no quick menu or settings there.
+    if !home.picker_hides(Hit::Settings) {
+        let gear = Rect::new(right - bh, by, bh, bh);
+        let gear_foc = home.forge_focus_of(Hit::Settings) == Some(true);
+        hdr_btn(canvas, &mut home.text, gear, "", false, gear_foc, p, u);
+        home.text.draw_centred(
+            canvas,
+            (gear.x + gear.w * 0.5, mid(gear, 14.0 * u)),
+            ui::GEAR,
+            14.0 * u,
+            Face::Icons,
+            p.ink,
+        );
+        home.hits.push((gear, Hit::Settings));
+        right = gear.x - 8.0 * u;
+    }
 
-    let chip_lbl = "START";
-    let menu_w = home.text.width(chip_lbl, 10.0 * u, Face::MonoBold)
-        + 11.0 * u
-        + home.text.width("MENU", 10.5 * u, Face::MonoBold)
-        + 26.0 * u;
-    let menu = Rect::new(right - menu_w, by, menu_w, bh);
-    let menu_foc = home.forge_focus_of(Hit::StartMenu) == Some(true);
-    hdr_btn(canvas, &mut home.text, menu, "", false, menu_foc, p, u);
-    let cw = kbd_chip(
-        canvas,
-        &mut home.text,
-        menu.x + 9.0 * u,
-        menu.y + menu.h * 0.5,
-        chip_lbl,
-        false,
-        p,
-        u,
-    );
-    home.text.draw(
-        canvas,
-        (menu.x + 14.0 * u + cw, mid(menu, 10.5 * u)),
-        "MENU",
-        10.5 * u,
-        Face::MonoBold,
-        p.ink,
-    );
-    home.hits.push((menu, Hit::StartMenu));
-    right = menu.x - 8.0 * u;
+    if !home.picker_hides(Hit::StartMenu) {
+        let chip_lbl = "START";
+        let menu_w = home.text.width(chip_lbl, 10.0 * u, Face::MonoBold)
+            + 11.0 * u
+            + home.text.width("MENU", 10.5 * u, Face::MonoBold)
+            + 26.0 * u;
+        let menu = Rect::new(right - menu_w, by, menu_w, bh);
+        let menu_foc = home.forge_focus_of(Hit::StartMenu) == Some(true);
+        hdr_btn(canvas, &mut home.text, menu, "", false, menu_foc, p, u);
+        let cw = kbd_chip(
+            canvas,
+            &mut home.text,
+            menu.x + 9.0 * u,
+            menu.y + menu.h * 0.5,
+            chip_lbl,
+            false,
+            p,
+            u,
+        );
+        home.text.draw(
+            canvas,
+            (menu.x + 14.0 * u + cw, mid(menu, 10.5 * u)),
+            "MENU",
+            10.5 * u,
+            Face::MonoBold,
+            p.ink,
+        );
+        home.hits.push((menu, Hit::StartMenu));
+        right = menu.x - 8.0 * u;
+    }
 
     // REG-Vault quota pill is only shown while an active metadata scrape/scan is running.
     let scraping = crate::shells::regvault_scan(home);
@@ -1473,18 +1478,23 @@ fn draw_game_rows(
         }
         let cy = row.y + row.h * 0.5;
         // Favorite star (its own hit target; >= 38dp on touch).
+        let show_fav = !home.picker_hides(Hit::RowFavorite(line));
+        let show_more = !home.picker_hides(Hit::RowMore(line));
         let (fav_w, fav_h) = if touch { (38.0 * u, 38.0 * u) } else { (26.0 * u, 30.0 * u) };
+        let fav_w = if show_fav { fav_w } else { 0.0 };
         let fav = Rect::new(row.x + 6.0 * u, cy - fav_h * 0.5, fav_w, fav_h);
-        home.text.draw_centred(
-            canvas,
-            (fav.x + fav.w * 0.5, mid(fav, 14.0 * u)),
-            ui::STAR,
-            14.0 * u,
-            Face::Icons,
-            if d.favorite { p.accent } else { p.border_hi },
-        );
-        if home.forge_focus_of(Hit::RowFavorite(line)) == Some(true) {
-            focus_ring(canvas, fav, p.accent, u);
+        if show_fav {
+            home.text.draw_centred(
+                canvas,
+                (fav.x + fav.w * 0.5, mid(fav, 14.0 * u)),
+                ui::STAR,
+                14.0 * u,
+                Face::Icons,
+                if d.favorite { p.accent } else { p.border_hi },
+            );
+            if home.forge_focus_of(Hit::RowFavorite(line)) == Some(true) {
+                focus_ring(canvas, fav, p.accent, u);
+            }
         }
         // Thumbnail.
         let th = if touch { 44.0 * u } else { 46.0 * u };
@@ -1492,21 +1502,24 @@ fn draw_game_rows(
         mini_thumb(home, canvas, thumb, &d, p, u);
         // Right side: more button, LED, core chip, version chip.
         let (more_w, more_h) = if touch { (38.0 * u, 38.0 * u) } else { (28.0 * u, 30.0 * u) };
+        let more_w = if show_more { more_w } else { 0.0 };
         let more = Rect::new(row.x + row.w - more_w - 6.0 * u, cy - more_h * 0.5, more_w, more_h);
-        let more_foc = home.forge_focus_of(Hit::RowMore(line)) == Some(true);
-        if more_foc || selected {
-            boxed(canvas, more, p.s3, p.border_hi);
-        }
-        home.text.draw_centred(
-            canvas,
-            (more.x + more.w * 0.5, mid(more, 14.0 * u)),
-            ui::DOTS,
-            14.0 * u,
-            Face::Icons,
-            p.dim,
-        );
-        if more_foc {
-            focus_ring(canvas, more, p.accent, u);
+        if show_more {
+            let more_foc = home.forge_focus_of(Hit::RowMore(line)) == Some(true);
+            if more_foc || selected {
+                boxed(canvas, more, p.s3, p.border_hi);
+            }
+            home.text.draw_centred(
+                canvas,
+                (more.x + more.w * 0.5, mid(more, 14.0 * u)),
+                ui::DOTS,
+                14.0 * u,
+                Face::Icons,
+                p.dim,
+            );
+            if more_foc {
+                focus_ring(canvas, more, p.accent, u);
+            }
         }
         if selected {
             home.forge_nav.more_at =
@@ -1589,11 +1602,11 @@ fn draw_game_rows(
             let clipr =
                 |r: Rect| Rect::new(r.x, r.y.max(y0), r.w, (r.y + r.h).min(y1) - r.y.max(y0));
             let fr = clipr(fav);
-            if fr.h >= min_h {
+            if show_fav && fr.h >= min_h {
                 home.hits.push((fr, Hit::RowFavorite(line)));
             }
             let mr = clipr(more);
-            if mr.h >= min_h {
+            if show_more && mr.h >= min_h {
                 home.hits.push((mr, Hit::RowMore(line)));
             }
         }
@@ -1745,20 +1758,27 @@ fn draw_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, p: &Pal, u: f32
     let ah = 40.0 * u;
     let g = 5.0 * u;
     let two_rows = docked && bay.w < 520.0 * u;
+    let shown: Vec<usize> =
+        (0..5).filter(|&s| !home.picker_hides(Home::forge_detail_hit(s))).collect();
     let mut slots: Vec<(Rect, usize)> = Vec::with_capacity(5);
     if two_rows {
         slots.push((Rect::new(inner.x, y, inner.w, ah), 0));
-        y += ah + g;
-        let w = (inner.w - 3.0 * g) / 4.0;
-        for i in 0..4 {
-            slots.push((Rect::new(inner.x + i as f32 * (w + g), y, w, ah), i + 1));
+        let rest = &shown[1..];
+        if !rest.is_empty() {
+            y += ah + g;
+            let m = rest.len() as f32;
+            let w = (inner.w - (m - 1.0) * g) / m;
+            for (i, &slot) in rest.iter().enumerate() {
+                slots.push((Rect::new(inner.x + i as f32 * (w + g), y, w, ah), slot));
+            }
         }
     } else {
-        let unit = (inner.w - 4.0 * g) / 5.5;
+        let n = shown.len() as f32;
+        let unit = (inner.w - (n - 1.0) * g) / (n + 0.5);
         let mut x = inner.x;
-        for i in 0..5 {
-            let w = if i == 0 { unit * 1.5 } else { unit };
-            slots.push((Rect::new(x, y, w, ah), i));
+        for &slot in &shown {
+            let w = if slot == 0 { unit * 1.5 } else { unit };
+            slots.push((Rect::new(x, y, w, ah), slot));
             x += w + g;
         }
     }
@@ -1822,7 +1842,7 @@ fn draw_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, p: &Pal, u: f32
         home.hits.push((r, Home::forge_detail_hit(slot)));
     }
     y += ah + gap;
-    home.forge_nav.details_max = 4;
+    home.forge_nav.details_max = shown.last().copied().unwrap_or(0);
     home.forge_nav.details_two_rows = two_rows;
 
     // Telemetry spec grid.
@@ -1972,8 +1992,10 @@ fn draw_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, p: &Pal, u: f32
         }
         let rb_w = (home.text.width("RE-SEARCH", 9.5 * u, Face::MonoBold) + 14.0 * u).max(rb_h);
         let rb = Rect::new(r.x + r.w - 10.0 * u - rb_w, cy - rb_h * 0.5, rb_w, rb_h);
+        let show_rb = !home.picker_hides(Hit::DetailResearch);
+        let credit_right = if show_rb { rb.x } else { r.x + r.w };
         let from = d.credit();
-        let credit = home.text.fit(&from, 9.5 * u, Face::Mono, rb.x - r.x - 20.0 * u);
+        let credit = home.text.fit(&from, 9.5 * u, Face::Mono, credit_right - r.x - 20.0 * u);
         home.text.draw(
             canvas,
             (r.x + 10.0 * u, cy + 3.4 * u),
@@ -1982,20 +2004,22 @@ fn draw_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, p: &Pal, u: f32
             Face::Mono,
             p.muted,
         );
-        boxed(canvas, rb, p.s2, p.border);
-        home.text.draw_centred(
-            canvas,
-            (rb.x + rb.w * 0.5, mid(rb, 9.5 * u)),
-            "RE-SEARCH",
-            9.5 * u,
-            Face::MonoBold,
-            p.ink,
-        );
-        if home.focus == FocusZone::Details(5) && home.search.keys.is_none() {
-            focus_ring(canvas, rb, p.accent, u);
+        if show_rb {
+            boxed(canvas, rb, p.s2, p.border);
+            home.text.draw_centred(
+                canvas,
+                (rb.x + rb.w * 0.5, mid(rb, 9.5 * u)),
+                "RE-SEARCH",
+                9.5 * u,
+                Face::MonoBold,
+                p.ink,
+            );
+            if home.focus == FocusZone::Details(5) && home.search.keys.is_none() {
+                focus_ring(canvas, rb, p.accent, u);
+            }
+            home.hits.push((rb, Hit::DetailResearch));
+            home.forge_nav.details_max = 5;
         }
-        home.hits.push((rb, Hit::DetailResearch));
-        home.forge_nav.details_max = 5;
     }
     canvas.pop_clip();
 }
@@ -2173,6 +2197,7 @@ fn draw_hero_stage(
             None,
         ),
     ]);
+    labels.retain(|(hit, ..)| !home.picker_hides(*hit));
     let play_w = if phone { 96.0 * u } else { 126.0 * u };
     let mut widths = vec![play_w];
     widths.extend(labels.iter().map(|(hit, label, _)| {
@@ -2739,6 +2764,8 @@ fn draw_table(home: &mut Home, canvas: &mut Canvas<'_>, work: Rect, p: &Pal, u: 
     // Decide which columns fit (lower priority numbers stay longest).
     let min_title = 200.0 * u;
     let mut keep: Vec<bool> = vec![true; TABLE_COLS.len()];
+    keep[0] = !home.picker_hides(Hit::RowFavorite(0));
+    keep[TABLE_COLS.len() - 1] = !home.picker_hides(Hit::RowMore(0));
     for cut in (1..=6).rev() {
         let used: f32 =
             TABLE_COLS.iter().zip(&keep).filter(|(_, k)| **k).map(|(c, _)| c.1 * u).sum();
@@ -3041,6 +3068,7 @@ fn draw_dock(home: &mut Home, canvas: &mut Canvas<'_>, r: Rect, p: &Pal, u: f32,
         (Hit::DetailEdit, "EDIT".to_owned(), None, false),
         (Hit::DetailFavorite, if d.favorite { "UNFAV" } else { "FAV" }.to_owned(), None, false),
     ]);
+    labels.retain(|(hit, ..)| !home.picker_hides(*hit));
     let least = if phone { 40.0 * u } else { 0.0 };
     let widths: Vec<f32> =
         labels.iter().map(|(_, l, _, _)| hdr_w(&home.text, l, u).max(least)).collect();
@@ -3070,7 +3098,7 @@ fn draw_dock(home: &mut Home, canvas: &mut Canvas<'_>, r: Rect, p: &Pal, u: f32,
         home.hits.push((br, *hit));
         x += w + 6.0 * u;
     }
-    home.forge_nav.details_max = 4;
+    home.forge_nav.details_max = detail_slot.saturating_sub(1);
     if narrow {
         return;
     }
@@ -3609,24 +3637,29 @@ fn draw_mobile_header(
     let bs = 40.0 * u;
     let by = row1.y + (row1.h - bs) * 0.5;
     let mut right = row1.x + row1.w - 8.0 * u;
-    let gear = Rect::new(right - bs, by, bs, bs);
-    hdr_btn(canvas, &mut home.text, gear, "", false, home.focus == FocusZone::TopBar(2), p, u);
-    home.text.draw_centred(
-        canvas,
-        (gear.x + gear.w * 0.5, mid(gear, 16.0 * u)),
-        ui::GEAR,
-        16.0 * u,
-        Face::Icons,
-        p.ink,
-    );
-    home.hits.push((gear, Hit::Settings));
-    right = gear.x - 6.0 * u;
-    let mw = home.text.width("START", 10.0 * u, Face::MonoBold) + 11.0 * u + 16.0 * u;
-    let menu = Rect::new(right - mw, by, mw, bs);
-    hdr_btn(canvas, &mut home.text, menu, "", false, home.focus == FocusZone::TopBar(3), p, u);
-    kbd_chip(canvas, &mut home.text, menu.x + 8.0 * u, menu.y + menu.h * 0.5, "START", false, p, u);
-    home.hits.push((menu, Hit::StartMenu));
-    right = menu.x - 6.0 * u;
+    if !home.picker_hides(Hit::Settings) {
+        let gear = Rect::new(right - bs, by, bs, bs);
+        hdr_btn(canvas, &mut home.text, gear, "", false, home.focus == FocusZone::TopBar(2), p, u);
+        home.text.draw_centred(
+            canvas,
+            (gear.x + gear.w * 0.5, mid(gear, 16.0 * u)),
+            ui::GEAR,
+            16.0 * u,
+            Face::Icons,
+            p.ink,
+        );
+        home.hits.push((gear, Hit::Settings));
+        right = gear.x - 6.0 * u;
+    }
+    if !home.picker_hides(Hit::StartMenu) {
+        let mw = home.text.width("START", 10.0 * u, Face::MonoBold) + 11.0 * u + 16.0 * u;
+        let menu = Rect::new(right - mw, by, mw, bs);
+        hdr_btn(canvas, &mut home.text, menu, "", false, home.focus == FocusZone::TopBar(3), p, u);
+        let (mx, my) = (menu.x + 8.0 * u, menu.y + menu.h * 0.5);
+        kbd_chip(canvas, &mut home.text, mx, my, "START", false, p, u);
+        home.hits.push((menu, Hit::StartMenu));
+        right = menu.x - 6.0 * u;
+    }
     // View switch: icons only (>= 38dp touch targets).
     let seg = 38.0 * u;
     let (sw, cmd) = if portrait {

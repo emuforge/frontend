@@ -296,13 +296,20 @@ fn draw_marquee_header(home: &mut Home, canvas: &mut Canvas<'_>, bar: Rect, u: f
     let gap = 7.0 * u;
     let compact_tools = bar.w < 960.0 * u;
 
+    // The room's games menu only switches the game: no quick menu or settings there.
+    let show_set = !home.picker_hides(Hit::Settings);
+    let show_menu = !home.picker_hides(Hit::StartMenu);
     let set_w = if compact_tools { btn_h } else { 80.0 * u };
     let set_r = Rect::new(right - set_w, btn_y, set_w, btn_h);
-    right = set_r.x - gap;
+    if show_set {
+        right = set_r.x - gap;
+    }
 
     let menu_w = if compact_tools { btn_h } else { 76.0 * u };
     let menu_r = Rect::new(right - menu_w, btn_y, menu_w, btn_h);
-    right = menu_r.x - gap;
+    if show_menu {
+        right = menu_r.x - gap;
+    }
 
     let srch_w = if compact_tools { btn_h } else { 86.0 * u };
     let srch_r = Rect::new(right - srch_w, btn_y, srch_w, btn_h);
@@ -458,33 +465,37 @@ fn draw_marquee_header(home: &mut Home, canvas: &mut Canvas<'_>, bar: Rect, u: f
     );
     home.hits.push((srch_r, Hit::Search));
 
-    let menu_foc = home.focus == FocusZone::TopBar(base + 1);
-    draw_cab_btn(
-        canvas,
-        &mut home.text,
-        menu_r,
-        Some(ui::LIST),
-        if compact_tools { "" } else { "Menu" },
-        home.start_menu.is_some(),
-        menu_foc,
-        &theme,
-        u,
-    );
-    home.hits.push((menu_r, Hit::StartMenu));
+    if show_menu {
+        let menu_foc = home.focus == FocusZone::TopBar(base + 1);
+        draw_cab_btn(
+            canvas,
+            &mut home.text,
+            menu_r,
+            Some(ui::LIST),
+            if compact_tools { "" } else { "Menu" },
+            home.start_menu.is_some(),
+            menu_foc,
+            &theme,
+            u,
+        );
+        home.hits.push((menu_r, Hit::StartMenu));
+    }
 
-    let set_foc = home.focus == FocusZone::TopBar(base + 2);
-    draw_cab_btn(
-        canvas,
-        &mut home.text,
-        set_r,
-        Some(ui::GEAR),
-        if compact_tools { "" } else { "Setup" },
-        false,
-        set_foc,
-        &theme,
-        u,
-    );
-    home.hits.push((set_r, Hit::Settings));
+    if show_set {
+        let set_foc = home.focus == FocusZone::TopBar(base + 2);
+        draw_cab_btn(
+            canvas,
+            &mut home.text,
+            set_r,
+            Some(ui::GEAR),
+            if compact_tools { "" } else { "Setup" },
+            false,
+            set_foc,
+            &theme,
+            u,
+        );
+        home.hits.push((set_r, Hit::Settings));
+    }
 }
 
 /// VIEW 1 (DEFAULT): **RACK** - Illuminated physical cartridge shelves + Sony PVM CRT monitor bay.
@@ -1023,9 +1034,10 @@ fn draw_pvm_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, u: f32) {
     // 2. Tactile Action Row: [Play] (Details 0), [Stream] [Co-op] (when streaming), [Versions] (Details 1), [★] (Details 2).
     let act_h = 38.0 * u;
     let gap = 7.0 * u;
-    let fav_w = 40.0 * u;
-    let ver_w = (108.0 * u).min((inner.w - fav_w - gap * 2.0) * 0.42);
-    let play_w = (inner.w - ver_w - fav_w - gap * 2.0).max(80.0 * u);
+    let show_fav = !home.picker_hides(Hit::DetailFavorite);
+    let (fav_w, fav_gap) = if show_fav { (40.0 * u, gap) } else { (0.0, 0.0) };
+    let ver_w = (108.0 * u).min((inner.w - fav_w - gap - fav_gap) * 0.42);
+    let play_w = (inner.w - ver_w - fav_w - gap - fav_gap).max(80.0 * u);
 
     let (primary_hit, primary_lbl) = home.primary_launch();
     let extra_btns = home.extra_launch_buttons();
@@ -1068,7 +1080,7 @@ fn draw_pvm_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, u: f32) {
             bx += w + gap;
         }
         y += act_h + gap;
-        let ver_r = Rect::new(inner.x, y, (inner.w - fav_w - gap).max(80.0 * u), act_h * 0.88);
+        let ver_r = Rect::new(inner.x, y, (inner.w - fav_w - fav_gap).max(80.0 * u), act_h * 0.88);
         let ver_lbl = if group.versions.len() > 1 {
             format!("Versions ({})", group.versions.len())
         } else {
@@ -1086,19 +1098,21 @@ fn draw_pvm_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, u: f32) {
             u,
         );
         home.hits.push((ver_r, Hit::Versions));
-        let fav_r = Rect::new(ver_r.x + ver_r.w + gap, y, fav_w, act_h * 0.88);
-        draw_cab_btn(
-            canvas,
-            &mut home.text,
-            fav_r,
-            Some(ui::STAR),
-            "",
-            is_fav,
-            home.focus == FocusZone::Details(2),
-            &theme,
-            u,
-        );
-        home.hits.push((fav_r, Hit::DetailFavorite));
+        if show_fav {
+            let fav_r = Rect::new(ver_r.x + ver_r.w + gap, y, fav_w, act_h * 0.88);
+            draw_cab_btn(
+                canvas,
+                &mut home.text,
+                fav_r,
+                Some(ui::STAR),
+                "",
+                is_fav,
+                home.focus == FocusZone::Details(2),
+                &theme,
+                u,
+            );
+            home.hits.push((fav_r, Hit::DetailFavorite));
+        }
     } else {
         let play_r = Rect::new(inner.x, y, play_w, act_h);
         crate::style::draw_button(
@@ -1133,19 +1147,21 @@ fn draw_pvm_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, u: f32) {
         );
         home.hits.push((ver_r, Hit::Versions));
 
-        let fav_r = Rect::new(ver_r.x + ver_r.w + gap, y, fav_w, act_h);
-        draw_cab_btn(
-            canvas,
-            &mut home.text,
-            fav_r,
-            Some(ui::STAR),
-            "",
-            is_fav,
-            home.focus == FocusZone::Details(2),
-            &theme,
-            u,
-        );
-        home.hits.push((fav_r, Hit::DetailFavorite));
+        if show_fav {
+            let fav_r = Rect::new(ver_r.x + ver_r.w + gap, y, fav_w, act_h);
+            draw_cab_btn(
+                canvas,
+                &mut home.text,
+                fav_r,
+                Some(ui::STAR),
+                "",
+                is_fav,
+                home.focus == FocusZone::Details(2),
+                &theme,
+                u,
+            );
+            home.hits.push((fav_r, Hit::DetailFavorite));
+        }
     }
 
     home.kart_nav.has_details = true;
@@ -1185,7 +1201,17 @@ fn draw_pvm_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, u: f32) {
         // Reserve bottom row for Scrape / Re-search / Edit tool buttons (Details 3..=5).
         let tool_h = 28.0 * u;
         let tool_y = ci.y + ci.h - tool_h;
-        let show_tools = tool_y > cy + 44.0 * u;
+        let tools: Vec<(usize, &str, Hit)> = [
+            ("Scrape", Hit::DetailScrape),
+            ("Re-search", Hit::DetailResearch),
+            ("Edit", Hit::DetailEdit),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, (lbl, hit))| (i, lbl, hit))
+        .filter(|&(_, _, hit)| !home.picker_hides(hit))
+        .collect();
+        let show_tools = tool_y > cy + 44.0 * u && !tools.is_empty();
         let facts_h = 74.0 * u;
         let facts_top = (if show_tools { tool_y - 10.0 * u } else { ci.y + ci.h }) - facts_h;
 
@@ -1268,16 +1294,10 @@ fn draw_pvm_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, u: f32) {
 
         if show_tools {
             let tgap = 6.0 * u;
-            let tw = (ci.w - tgap * 2.0) / 3.0;
-            for (i, (lbl, hit)) in [
-                ("Scrape", Hit::DetailScrape),
-                ("Re-search", Hit::DetailResearch),
-                ("Edit", Hit::DetailEdit),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let tr = Rect::new(ci.x + i as f32 * (tw + tgap), tool_y, tw, tool_h);
+            let n = tools.len() as f32;
+            let tw = (ci.w - tgap * (n - 1.0)) / n;
+            for (k, (i, lbl, hit)) in tools.into_iter().enumerate() {
+                let tr = Rect::new(ci.x + k as f32 * (tw + tgap), tool_y, tw, tool_h);
                 draw_cab_btn(
                     canvas,
                     &mut home.text,
@@ -1396,7 +1416,15 @@ fn draw_kart_marquee(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f3
             (li.w - if show_fallback_cart { cart_w + 24.0 * u } else { 0.0 }).min(640.0 * u);
         let act_h = 38.0 * u;
         let ver_lbl = format!("Versions ({})", group.versions.len());
-        let widths = [122.0 * u, 126.0 * u, 88.0 * u, 40.0 * u];
+        let show_fav = !home.picker_hides(Hit::DetailFavorite);
+        let show_more = !home.picker_hides(Hit::DetailActions);
+        let mut widths = vec![122.0 * u, 126.0 * u];
+        if show_fav {
+            widths.push(88.0 * u);
+        }
+        if show_more {
+            widths.push(40.0 * u);
+        }
         let (_, rows_h) = crate::style::flow(&widths, (li.x, 0.0), left_w, act_h, 8.0 * u);
         let act_y = li.y + li.h - rows_h;
         let (acts, _) = crate::style::flow(&widths, (li.x, act_y), left_w, act_h, 8.0 * u);
@@ -1592,33 +1620,37 @@ fn draw_kart_marquee(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f3
         );
         home.hits.push((ver_r, Hit::Versions));
 
-        let fav_r = acts[2];
-        draw_cab_btn(
-            canvas,
-            &mut home.text,
-            fav_r,
-            Some(ui::STAR),
-            if is_fav { "Saved" } else { "Fav" },
-            is_fav,
-            home.focus == FocusZone::Details(2),
-            &theme,
-            u,
-        );
-        home.hits.push((fav_r, Hit::DetailFavorite));
+        if show_fav {
+            let fav_r = acts[2];
+            draw_cab_btn(
+                canvas,
+                &mut home.text,
+                fav_r,
+                Some(ui::STAR),
+                if is_fav { "Saved" } else { "Fav" },
+                is_fav,
+                home.focus == FocusZone::Details(2),
+                &theme,
+                u,
+            );
+            home.hits.push((fav_r, Hit::DetailFavorite));
+        }
 
-        let more_r = acts[3];
-        draw_cab_btn(
-            canvas,
-            &mut home.text,
-            more_r,
-            Some(ui::DOTS),
-            "",
-            false,
-            home.focus == FocusZone::Details(3),
-            &theme,
-            u,
-        );
-        home.hits.push((more_r, Hit::DetailActions));
+        if show_more {
+            let more_r = acts[2 + usize::from(show_fav)];
+            draw_cab_btn(
+                canvas,
+                &mut home.text,
+                more_r,
+                Some(ui::DOTS),
+                "",
+                false,
+                home.focus == FocusZone::Details(3),
+                &theme,
+                u,
+            );
+            home.hits.push((more_r, Hit::DetailActions));
+        }
 
         home.kart_nav.has_details = true;
         home.kart_nav.details_above = true;
@@ -2037,8 +2069,10 @@ fn draw_kart_catalog(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f3
         let right_end = dock.x + dock.w - 16.0 * u;
 
         let (primary_hit, primary_lbl) = home.primary_launch();
+        let show_fav = !home.picker_hides(Hit::DetailFavorite);
         let fav_r = Rect::new(right_end - fav_w, by, fav_w, btn_h);
-        let ver_r = Rect::new(fav_r.x - bgap - ver_w, by, ver_w, btn_h);
+        let ver_right = if show_fav { fav_r.x - bgap } else { right_end };
+        let ver_r = Rect::new(ver_right - ver_w, by, ver_w, btn_h);
         let mut left_x = ver_r.x;
         for (lbl, hit, slot) in home.extra_launch_buttons().into_iter().rev() {
             let bw = if lbl == "Stream" { 74.0 * u } else { 68.0 * u };
@@ -2085,18 +2119,20 @@ fn draw_kart_catalog(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f3
         );
         home.hits.push((ver_r, Hit::Versions));
 
-        draw_cab_btn(
-            canvas,
-            &mut home.text,
-            fav_r,
-            Some(ui::STAR),
-            "",
-            is_fav,
-            home.focus == FocusZone::Details(2),
-            &theme,
-            u,
-        );
-        home.hits.push((fav_r, Hit::DetailFavorite));
+        if show_fav {
+            draw_cab_btn(
+                canvas,
+                &mut home.text,
+                fav_r,
+                Some(ui::STAR),
+                "",
+                is_fav,
+                home.focus == FocusZone::Details(2),
+                &theme,
+                u,
+            );
+            home.hits.push((fav_r, Hit::DetailFavorite));
+        }
 
         let mut text_right = play_r.x - 14.0 * u;
         if let Some(st) = stage
@@ -2591,10 +2627,12 @@ fn draw_mobile_portrait(
 
     // Right touch buttons: ViewCycle (TopBar 0), Menu (TopBar 1), all >= min_touch.
     let btn_y = cy - min_touch * 0.5;
+    let show_menu = !home.picker_hides(Hit::StartMenu);
     let menu_r = Rect::new(top_r.x + top_r.w - pad - min_touch, btn_y, min_touch, min_touch);
     let view_lbl = kart_view_label(home.layout);
     let view_w = (home.text.width(view_lbl, 11.5 * u, Face::Bold) + 34.0 * u).max(min_touch * 1.9);
-    let view_r = Rect::new(menu_r.x - 6.0 * u - view_w, btn_y, view_w, min_touch);
+    let view_right = if show_menu { menu_r.x - 6.0 * u } else { top_r.x + top_r.w - pad };
+    let view_r = Rect::new(view_right - view_w, btn_y, view_w, min_touch);
 
     draw_cab_btn(
         canvas,
@@ -2609,18 +2647,20 @@ fn draw_mobile_portrait(
     );
     home.hits.push((view_r, Hit::ViewCycle));
 
-    draw_cab_btn(
-        canvas,
-        &mut home.text,
-        menu_r,
-        Some(ui::DOTS),
-        "",
-        home.start_menu.is_some(),
-        home.focus == FocusZone::TopBar(1),
-        &theme,
-        u,
-    );
-    home.hits.push((menu_r, Hit::StartMenu));
+    if show_menu {
+        draw_cab_btn(
+            canvas,
+            &mut home.text,
+            menu_r,
+            Some(ui::DOTS),
+            "",
+            home.start_menu.is_some(),
+            home.focus == FocusZone::TopBar(1),
+            &theme,
+            u,
+        );
+        home.hits.push((menu_r, Hit::StartMenu));
+    }
     home.kart_nav.has_view_tabs = false;
     home.kart_nav.topbar_count = 2;
 
@@ -2666,13 +2706,16 @@ fn draw_mobile_portrait(
     canvas.push_region(UiRegionKind::BottomBar, "kart_mobile_nav", "Bottom Navigation", nav_r);
     home.kart_nav.has_mobile_dock = true;
 
-    let tabs_nav = [
+    let tabs_nav: Vec<(&str, &str, Hit, bool)> = [
         ("Rack", ui::GRID, Hit::MobileLibraryTab, !home.systems_sheet && !home.search.open),
         ("Systems", ui::CONTROLLER, Hit::MobileSystemsSheet, home.systems_sheet),
         ("Search", ui::SEARCH, Hit::Search, home.search.open),
         ("Settings", ui::GEAR, Hit::Settings, false),
-    ];
-    let item_w = nav_r.w / 4.0;
+    ]
+    .into_iter()
+    .filter(|&(_, _, hit, _)| !home.picker_hides(hit))
+    .collect();
+    let item_w = nav_r.w / tabs_nav.len() as f32;
     for (i, (lbl, ic, hit, active)) in tabs_nav.into_iter().enumerate() {
         let ir = Rect::new(nav_r.x + i as f32 * item_w, nav_r.y, item_w, nav_r.h);
         let fg = if active { kart_gold_ink(c.background) } else { c.dim };
@@ -2746,7 +2789,8 @@ fn draw_mobile_landscape(
     let foot_h = min_touch + 12.0 * u;
     let foot_y = rail.y + rail.h - foot_h;
     canvas.hairline_h(rail.x, foot_y, rail.w, c.high);
-    let bw = (rail.w - 22.0 * u) * 0.5;
+    let show_set = !home.picker_hides(Hit::Settings);
+    let bw = if show_set { (rail.w - 22.0 * u) * 0.5 } else { rail.w - 16.0 * u };
     let srch_r = Rect::new(rail.x + 8.0 * u, foot_y + 6.0 * u, bw, min_touch);
     let set_r = Rect::new(srch_r.x + bw + 6.0 * u, foot_y + 6.0 * u, bw, min_touch);
     draw_cab_btn(
@@ -2761,8 +2805,10 @@ fn draw_mobile_landscape(
         u,
     );
     home.hits.push((srch_r, Hit::Search));
-    draw_cab_btn(canvas, &mut home.text, set_r, Some(ui::GEAR), "", false, false, &theme, u);
-    home.hits.push((set_r, Hit::Settings));
+    if show_set {
+        draw_cab_btn(canvas, &mut home.text, set_r, Some(ui::GEAR), "", false, false, &theme, u);
+        home.hits.push((set_r, Hit::Settings));
+    }
 
     // Scrollable vertical console switches inside rail.
     let list_r = Rect::new(
@@ -2842,10 +2888,12 @@ fn draw_mobile_landscape(
 
     let cy = top_r.y + top_r.h * 0.5;
     let btn_y = cy - min_touch * 0.5;
+    let show_menu = !home.picker_hides(Hit::StartMenu);
     let menu_r = Rect::new(top_r.x + top_r.w - 8.0 * u - min_touch, btn_y, min_touch, min_touch);
     let view_lbl = kart_view_label(home.layout);
     let view_w = (home.text.width(view_lbl, 11.5 * u, Face::Bold) + 34.0 * u).max(min_touch * 1.9);
-    let view_r = Rect::new(menu_r.x - 6.0 * u - view_w, btn_y, view_w, min_touch);
+    let view_right = if show_menu { menu_r.x - 6.0 * u } else { top_r.x + top_r.w - 8.0 * u };
+    let view_r = Rect::new(view_right - view_w, btn_y, view_w, min_touch);
 
     let col_name = match home.tabs().get(home.tab).copied() {
         Some(TabKind::Favorites) => "Favorites".to_owned(),
@@ -2876,18 +2924,20 @@ fn draw_mobile_landscape(
         u,
     );
     home.hits.push((view_r, Hit::ViewCycle));
-    draw_cab_btn(
-        canvas,
-        &mut home.text,
-        menu_r,
-        Some(ui::DOTS),
-        "",
-        home.start_menu.is_some(),
-        home.focus == FocusZone::TopBar(1),
-        &theme,
-        u,
-    );
-    home.hits.push((menu_r, Hit::StartMenu));
+    if show_menu {
+        draw_cab_btn(
+            canvas,
+            &mut home.text,
+            menu_r,
+            Some(ui::DOTS),
+            "",
+            home.start_menu.is_some(),
+            home.focus == FocusZone::TopBar(1),
+            &theme,
+            u,
+        );
+        home.hits.push((menu_r, Hit::StartMenu));
+    }
     home.kart_nav.has_view_tabs = false;
     home.kart_nav.topbar_count = 2;
 
@@ -2950,6 +3000,7 @@ fn draw_launch_dock(
         (Some(ui::STAR), "", is_fav, Hit::DetailFavorite, home.focus == FocusZone::Details(2)),
         (Some(ui::DOTS), "", false, Hit::DetailActions, home.focus == FocusZone::Details(3)),
     ]);
+    items.retain(|&(_, _, _, hit, _)| !home.picker_hides(hit));
     let widths: Vec<f32> = items
         .iter()
         .map(|(_, lbl, _, hit, _)| match *hit {

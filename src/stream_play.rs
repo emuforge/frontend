@@ -854,6 +854,8 @@ pub struct NativeBar {
     welcomed: bool,
     /// Whether the UI asked for the whole screen.
     fullscreen: bool,
+    /// Whether the UI asked for the game's own menu.
+    menu: bool,
     /// When the games' art was given last.
     art_at: Option<Instant>,
     /// The room's game that the UI last said was swapped in.
@@ -882,6 +884,7 @@ impl NativeBar {
             theme,
             welcomed: false,
             fullscreen: false,
+            menu: false,
             art_at: None,
             swapped: 1,
             readings: None,
@@ -949,6 +952,35 @@ impl NativeBar {
         crate::stream_hud::draw(canvas, &mut text, *mode, readings, &frametimes, (10.0 * u, top), u);
     }
 
+    /// Where the games menu has the library, while it is open ([`crate::room_ui::RoomUi::picker`]).
+    #[must_use]
+    pub fn picker(&self) -> Option<crate::draw::Rect> {
+        if self.coop() { self.bar.picker() } else { None }
+    }
+
+    /// The server's games of the room, for the library in its games menu.
+    #[must_use]
+    pub fn room_games(&self) -> Vec<String> {
+        self.playing.room().map(|room| room.games.iter().map(|(id, _)| id.clone()).collect()).unwrap_or_default()
+    }
+
+    /// Whether the games menu is open.
+    #[must_use]
+    pub fn games_open(&self) -> bool {
+        self.coop() && self.bar.wants_art()
+    }
+
+    /// A game was chosen in the games menu: the room changes to it, and the menu closes. The
+    /// game that plays already is not started again.
+    pub fn change_game(&mut self, game_id: String) {
+        use crate::room_menu::RoomPort;
+        if self.playing.room().is_some_and(|room| room.state.game.id == game_id) {
+            return;
+        }
+        self.playing.ask(forge_stream::room::ToRoom::ChangeGame { game_id });
+        self.bar.close_games();
+    }
+
     /// The room's games whose art the games menu wants now, at most a few times a second: the
     /// providers' pictures come in while it is open.
     #[must_use]
@@ -957,9 +989,7 @@ impl NativeBar {
             return None;
         }
         let room = self.playing.room()?;
-        let mut ids: Vec<String> = room.games.iter().map(|(id, _)| id.clone()).collect();
-        ids.push(room.state.game.id.clone());
-        Some(ids)
+        Some(vec![room.state.game.id.clone()])
     }
 
     /// The art of the room's games ([`crate::home::Home::room_art`]).
@@ -990,6 +1020,7 @@ impl NativeBar {
                 }
                 UiDoes::Reload => self.playing.reload(),
                 UiDoes::Fullscreen => self.fullscreen = true,
+                UiDoes::Menu => self.menu = true,
             }
         }
     }
@@ -1106,6 +1137,10 @@ impl forge_app::shell::GameBar for NativeBar {
 
     fn wants_fullscreen(&mut self) -> bool {
         std::mem::take(&mut self.fullscreen)
+    }
+
+    fn wants_menu(&mut self) -> bool {
+        std::mem::take(&mut self.menu)
     }
 
     fn targets(&self) -> Vec<([f32; 4], String)> {

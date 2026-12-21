@@ -143,7 +143,10 @@ fn draw_floating_topbar(home: &mut Home, canvas: &mut Canvas<'_>, bar: Rect, u: 
             c.text,
         );
     }
-    home.hits.push((brand_r, Hit::StartMenu));
+    // The room's games menu only switches the game: no quick menu, settings or window here.
+    if !home.picker_hides(Hit::StartMenu) {
+        home.hits.push((brand_r, Hit::StartMenu));
+    }
 
     // Far-right CSD window buttons (when windowed desktop)
     let mut right = draw_csd_if_windowed(home, canvas, bar, u);
@@ -182,16 +185,20 @@ fn draw_floating_topbar(home: &mut Home, canvas: &mut Canvas<'_>, bar: Rect, u: 
 
     // Fullscreen & Settings circular pills
     let fs_icon = if home.is_fullscreen { ui::EXIT_FULLSCREEN } else { ui::FULLSCREEN };
-    draw_circle_pill(
-        home,
-        canvas,
-        &mut right,
-        fs_icon,
-        Hit::FullscreenToggle,
-        home.is_fullscreen,
-        3,
-    );
-    draw_circle_pill(home, canvas, &mut right, ui::GEAR, Hit::Settings, false, 2);
+    if !home.picker_hides(Hit::FullscreenToggle) {
+        draw_circle_pill(
+            home,
+            canvas,
+            &mut right,
+            fs_icon,
+            Hit::FullscreenToggle,
+            home.is_fullscreen,
+            3,
+        );
+    }
+    if !home.picker_hides(Hit::Settings) {
+        draw_circle_pill(home, canvas, &mut right, ui::GEAR, Hit::Settings, false, 2);
+    }
 
     // Labeled View Switcher pill (`Carousel` / `Hero Banner` / `Big Grid` / `Couch List`)
     let view_lbl = deck_view_label(home.layout);
@@ -890,10 +897,11 @@ pub(crate) fn draw_deck_hero_stage(
         home.deck_nav.details_two_rows = true;
         home.deck_nav.details_max = 3;
         let gap = 8.0 * u;
+        let show_fav = !home.picker_hides(Hit::DetailFavorite);
         let fav_w = (home.text.width(fav_lbl, 12.5 * u, Face::Bold) + 40.0 * u).min(info_w * 0.42);
-        let play_w = (info_w - fav_w - gap).max(110.0 * u);
+        let play_w = if show_fav { (info_w - fav_w - gap).max(110.0 * u) } else { info_w };
         let (primary_hit, _) = home.primary_launch();
-        let play_lbl = if primary_hit == Hit::DetailStream { "Stream" } else { play_lbl };
+        let play_lbl = if primary_hit == Hit::DetailStream && !home.picker_open() { "Stream" } else { play_lbl };
         let play_r = Rect::new(left_x, cta_y, play_w, cta_h);
         if gpu {
             canvas.shadow(play_r, cta_h * 0.5, 10.0 * u, 3.0 * u, c.accent.alpha(85));
@@ -929,32 +937,39 @@ pub(crate) fn draw_deck_hero_stage(
         );
         home.hits.push((play_r, primary_hit));
 
-        let fav_r = Rect::new(play_r.x + play_r.w + gap, cta_y, fav_w, cta_h);
-        let fav_foc = home.focus == FocusZone::Details(1);
-        canvas.rounded(fav_r, cta_h * 0.5, if is_fav { fav_col.alpha(34) } else { glass });
-        if fav_foc {
-            crate::style::draw_focus_ring(canvas, fav_r, cta_h * 0.5, c.accent, &theme, u);
-        } else {
-            canvas.outline(fav_r, cta_h * 0.5, 1.2, if is_fav { fav_col } else { glass_border });
+        if show_fav {
+            let fav_r = Rect::new(play_r.x + play_r.w + gap, cta_y, fav_w, cta_h);
+            let fav_foc = home.focus == FocusZone::Details(1);
+            canvas.rounded(fav_r, cta_h * 0.5, if is_fav { fav_col.alpha(34) } else { glass });
+            if fav_foc {
+                crate::style::draw_focus_ring(canvas, fav_r, cta_h * 0.5, c.accent, &theme, u);
+            } else {
+                canvas.outline(
+                    fav_r,
+                    cta_h * 0.5,
+                    1.2,
+                    if is_fav { fav_col } else { glass_border },
+                );
+            }
+            home.text.draw(
+                canvas,
+                (fav_r.x + 12.0 * u, fav_r.y + cta_h * 0.5 + 4.5 * u),
+                ui::STAR,
+                13.5 * u,
+                Face::Icons,
+                if is_fav { fav_col } else { ink_soft },
+            );
+            let ffit = home.text.fit(fav_lbl, 12.5 * u, Face::Bold, (fav_r.w - 36.0 * u).max(20.0));
+            home.text.draw(
+                canvas,
+                (fav_r.x + 30.0 * u, fav_r.y + cta_h * 0.5 + 4.5 * u),
+                &ffit,
+                12.5 * u,
+                Face::Bold,
+                if is_fav { fav_col } else { ink_main },
+            );
+            home.hits.push((fav_r, Hit::DetailFavorite));
         }
-        home.text.draw(
-            canvas,
-            (fav_r.x + 12.0 * u, fav_r.y + cta_h * 0.5 + 4.5 * u),
-            ui::STAR,
-            13.5 * u,
-            Face::Icons,
-            if is_fav { fav_col } else { ink_soft },
-        );
-        let ffit = home.text.fit(fav_lbl, 12.5 * u, Face::Bold, (fav_r.w - 36.0 * u).max(20.0));
-        home.text.draw(
-            canvas,
-            (fav_r.x + 30.0 * u, fav_r.y + cta_h * 0.5 + 4.5 * u),
-            &ffit,
-            12.5 * u,
-            Face::Bold,
-            if is_fav { fav_col } else { ink_main },
-        );
-        home.hits.push((fav_r, Hit::DetailFavorite));
 
         let row2_y = cta_y + cta_h + 8.0 * u;
         let row2_h = row2_h_mob;
@@ -978,25 +993,27 @@ pub(crate) fn draw_deck_hero_stage(
         );
         home.hits.push((vr, Hit::Versions));
 
-        let aw = (home.text.width("... Actions", 12.5 * u, Face::Bold) + 26.0 * u)
-            .min(info_w - vr.w - gap);
-        let ar = Rect::new(vr.x + vr.w + gap, row2_y, aw, row2_h);
-        let act_foc = home.focus == FocusZone::Details(3);
-        canvas.rounded(ar, row2_h * 0.5, glass);
-        if act_foc {
-            crate::style::draw_focus_ring(canvas, ar, row2_h * 0.5, c.accent, &theme, u);
-        } else {
-            canvas.outline(ar, row2_h * 0.5, 1.0, glass_border);
+        if !home.picker_hides(Hit::DetailActions) {
+            let aw = (home.text.width("... Actions", 12.5 * u, Face::Bold) + 26.0 * u)
+                .min(info_w - vr.w - gap);
+            let ar = Rect::new(vr.x + vr.w + gap, row2_y, aw, row2_h);
+            let act_foc = home.focus == FocusZone::Details(3);
+            canvas.rounded(ar, row2_h * 0.5, glass);
+            if act_foc {
+                crate::style::draw_focus_ring(canvas, ar, row2_h * 0.5, c.accent, &theme, u);
+            } else {
+                canvas.outline(ar, row2_h * 0.5, 1.0, glass_border);
+            }
+            home.text.draw_centred(
+                canvas,
+                (ar.x + ar.w * 0.5, ar.y + row2_h * 0.5 + 4.2 * u),
+                "... Actions",
+                12.5 * u,
+                Face::Bold,
+                ink_main,
+            );
+            home.hits.push((ar, Hit::DetailActions));
         }
-        home.text.draw_centred(
-            canvas,
-            (ar.x + ar.w * 0.5, ar.y + row2_h * 0.5 + 4.2 * u),
-            "... Actions",
-            12.5 * u,
-            Face::Bold,
-            ink_main,
-        );
-        home.hits.push((ar, Hit::DetailActions));
     } else {
         // Desktop / Landscape single-row CTA bar:
         // [(A) ▶ PLAY] [★ Favorited] [(X) Versions & Core] [... Actions]
@@ -1018,11 +1035,14 @@ pub(crate) fn draw_deck_hero_stage(
         let extra_launch: f32 =
             extra_widths.iter().sum::<f32>() + (extra_widths.len() as f32) * 10.0 * u;
         // All buttons are always there: where the row is short, with shorter labels, and then with icons.
+        let show_fav = !home.picker_hides(Hit::DetailFavorite);
+        let show_act = !home.picker_hides(Hit::DetailActions);
         let sizes = [
             [bold(fav_lbl, 13.5, 46.0), bold(v_lbl, 13.5, 48.0), 104.0 * u],
             [cta_h, bold("Versions", 13.5, 48.0), cta_h],
             [cta_h; 3],
-        ];
+        ]
+        .map(|[f, v, a]| [if show_fav { f } else { 0.0 }, v, if show_act { a } else { 0.0 }]);
         let room = cta_right - cx - 30.0 * u;
         let size = sizes
             .iter()
@@ -1096,7 +1116,7 @@ pub(crate) fn draw_deck_hero_stage(
             cx += w + 10.0 * u;
         }
 
-        {
+        if show_fav {
             let fr = Rect::new(cx, cta_y, fw, cta_h);
             let fav_foc = home.focus == FocusZone::Details(1);
             canvas.rounded(fr, cta_h * 0.5, if is_fav { fav_col.alpha(34) } else { glass });
@@ -1167,7 +1187,7 @@ pub(crate) fn draw_deck_hero_stage(
             cx += vw + 10.0 * u;
         }
 
-        {
+        if show_act {
             let ar = Rect::new(cx, cta_y, act_w, cta_h);
             let act_foc = home.focus == FocusZone::Details(3);
             canvas.rounded(ar, cta_h * 0.5, glass);
@@ -1568,7 +1588,7 @@ fn draw_deck_slim_inspector(
 
     // Right side: compact Play + Favorite + Actions (drawn right-to-left: Actions=2, Fav=1, Play=0)
     let mut right = bar.x + bar.w - pad;
-    {
+    if !home.picker_hides(Hit::DetailActions) {
         let act_w = if wide { 88.0 * u } else { btn_h };
         let ar = Rect::new(right - act_w, btn_y, act_w, btn_h);
         let act_foc = home.focus == FocusZone::Details(2);
@@ -1588,7 +1608,8 @@ fn draw_deck_slim_inspector(
         );
         home.hits.push((ar, Hit::DetailActions));
         right = ar.x - 6.0 * u;
-
+    }
+    if !home.picker_hides(Hit::DetailFavorite) {
         let fav_col = Rgba::hex(0xf5b942);
         let fr = Rect::new(right - btn_h, btn_y, btn_h, btn_h);
         let fav_foc = home.focus == FocusZone::Details(1);
@@ -2661,7 +2682,9 @@ fn draw_deck_mobile_topbar(
             c.accent,
         );
     }
-    home.hits.push((brand_r, Hit::StartMenu));
+    if !home.picker_hides(Hit::StartMenu) {
+        home.hits.push((brand_r, Hit::StartMenu));
+    }
 
     // Right edge (keep desktop CSD buttons accessible when windowed on wide desktop in Mobile Mode)
     let mut right = if wide_mobile && !home.is_fullscreen && crate::OWN_WINDOW {
@@ -2671,24 +2694,26 @@ fn draw_deck_mobile_topbar(
     };
 
     // Settings circle pill
-    let gear_r = Rect::new(right - pill_h, py, pill_h, pill_h);
-    let gear_foc = home.focus == FocusZone::TopBar(2);
-    canvas.rounded(gear_r, pill_h * 0.5, if gear_foc { c.accent } else { glass });
-    if gear_foc {
-        crate::style::draw_focus_ring(canvas, gear_r, pill_h * 0.5, c.text, &theme, u);
-    } else {
-        canvas.outline(gear_r, pill_h * 0.5, 1.0, border);
+    if !home.picker_hides(Hit::Settings) {
+        let gear_r = Rect::new(right - pill_h, py, pill_h, pill_h);
+        let gear_foc = home.focus == FocusZone::TopBar(2);
+        canvas.rounded(gear_r, pill_h * 0.5, if gear_foc { c.accent } else { glass });
+        if gear_foc {
+            crate::style::draw_focus_ring(canvas, gear_r, pill_h * 0.5, c.text, &theme, u);
+        } else {
+            canvas.outline(gear_r, pill_h * 0.5, 1.0, border);
+        }
+        home.text.draw_centred(
+            canvas,
+            (gear_r.x + gear_r.w * 0.5, baseline),
+            ui::GEAR,
+            16.0 * u,
+            Face::Icons,
+            if gear_foc { c.on_accent } else { c.text },
+        );
+        home.hits.push((gear_r, Hit::Settings));
+        right = gear_r.x - 7.0 * u;
     }
-    home.text.draw_centred(
-        canvas,
-        (gear_r.x + gear_r.w * 0.5, baseline),
-        ui::GEAR,
-        16.0 * u,
-        Face::Icons,
-        if gear_foc { c.on_accent } else { c.text },
-    );
-    home.hits.push((gear_r, Hit::Settings));
-    right = gear_r.x - 7.0 * u;
 
     // View pill (`[icon] Carousel` / `Hero Banner` / `Big Grid` / `Couch List`)
     let vlbl = deck_view_label(home.layout);
@@ -2921,17 +2946,21 @@ fn draw_mobile_bottom_nav(
     canvas.fill(Rect::new(0.0, bar.y, size.0, (size.1 - bar.y).max(bar.h)), bg);
     canvas.fill(Rect::new(0.0, bar.y, size.0, 1.0), border);
 
-    let items: [(&str, &str, bool, Hit); 4] = [
+    let items: Vec<(&str, &str, bool, Hit)> = [
         (ui::GRID, "Library", !home.systems_sheet && !home.search.open, Hit::MobileLibraryTab),
         (ui::CONTROLLER, "Systems", home.systems_sheet, Hit::MobileSystemsSheet),
         (ui::SEARCH, "Search", home.search.open, Hit::Search),
         (ui::GEAR, "Settings", false, Hit::Settings),
-    ];
+    ]
+    .into_iter()
+    .filter(|(.., hit)| !home.picker_hides(*hit))
+    .collect();
 
     let inner_w = bar.w.min(540.0 * u);
     let start_x = bar.x + (bar.w - inner_w) * 0.5;
     let gap = 6.0 * u;
-    let tab_w = (inner_w - 16.0 * u - gap * 3.0) / 4.0;
+    let n = items.len() as f32;
+    let tab_w = (inner_w - 16.0 * u - gap * (n - 1.0)) / n;
     let tab_h = bar.h - 12.0 * u;
     let tab_y = bar.y + 6.0 * u;
 

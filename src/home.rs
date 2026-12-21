@@ -303,6 +303,14 @@ pub(crate) struct KartNav {
     pub has_mobile_dock: bool,
 }
 
+/// The library as a room's games menu shows it ([`Home::open_picker`]).
+pub(crate) struct Picker {
+    /// The games the server has, by their ids: only those are shown, and can be chosen.
+    ids: std::collections::HashSet<String>,
+    /// The game chosen, by its id on the server, for the room to change to.
+    picked: Option<String>,
+}
+
 /// What can be pointed at on the home screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Hit {
@@ -556,6 +564,15 @@ pub struct Home {
     pub(crate) text: Text,
     pub(crate) logos: Logos,
     theme_spec: ThemeSpec,
+    /// **The room's games menu** ([`Home::open_picker`]): the library as its landing shows it,
+    /// within the menu over a game that plays from the server, for the host to change the game.
+    picker: Option<Picker>,
+    /// The library as the room's games menu drew it last, and its size.
+    #[cfg(not(target_family = "wasm"))]
+    picker_pixels: (Vec<u8>, (u32, u32)),
+    /// The last click in the games menu, for a double click.
+    #[cfg(not(target_family = "wasm"))]
+    picker_click: Option<(Instant, (f32, f32))>,
     /// The theme of the room this person is a guest in, which stands for their own while they are
     /// in it, and is never kept.
     room_theme: Option<ThemeSpec>,
@@ -823,6 +840,11 @@ impl Home {
             logos,
             theme_spec: ThemeSpec::default(),
             room_theme: None,
+            picker: None,
+            #[cfg(not(target_family = "wasm"))]
+            picker_pixels: (Vec::new(), (0, 0)),
+            #[cfg(not(target_family = "wasm"))]
+            picker_click: None,
             theme: DARK,
             provider: ProviderChoice::RegVault,
             arcade_provider: ProviderChoice::ArcadeDb,
@@ -1012,6 +1034,65 @@ impl Home {
             self.in_game.set_theme(next);
             self.changed = true;
         }
+    }
+
+    /// **Opens the room's games menu**: the library as its landing shows it, with only the games
+    /// that the server has (`ids`), drawn into the menu ([`Home::draw_picker`]). What is
+    /// launched there is not played but taken ([`Home::take_picked`]).
+    pub fn open_picker(&mut self, ids: &[String]) {
+        let ids: std::collections::HashSet<String> = ids.iter().cloned().collect();
+        if self.picker.as_ref().is_some_and(|p| p.ids == ids) {
+            return;
+        }
+        self.picker = Some(Picker { ids, picked: None });
+        self.lib_cache.borrow_mut().vis_valid = false;
+        // While a game plays the library and its pictures rest; the menu shows them.
+        self.library.pause(false);
+        if let Some(meta) = &self.meta {
+            meta.pause(false);
+        }
+        self.changed = true;
+    }
+
+    /// Closes the room's games menu.
+    pub fn close_picker(&mut self) {
+        if self.picker.take().is_none() {
+            return;
+        }
+        self.lib_cache.borrow_mut().vis_valid = false;
+        if self.playing.is_some() {
+            self.library.pause(true);
+            if let Some(meta) = &self.meta {
+                meta.pause(true);
+            }
+        }
+        self.changed = true;
+    }
+
+    /// Whether the room's games menu is open.
+    #[must_use]
+    pub fn picker_open(&self) -> bool {
+        self.picker.is_some()
+    }
+
+    /// The game chosen in the room's games menu since the last call, by its id on the server.
+    pub fn take_picked(&mut self) -> Option<String> {
+        self.picker.as_mut()?.picked.take()
+    }
+
+    /// Draws the library as the room's games menu shows it, into a picture of `size`.
+    pub fn draw_picker(&mut self, rgba: &mut [u8], size: (u32, u32)) {
+        View::draw(self, rgba, size);
+    }
+
+    /// The id on the server of group `at`'s chosen version, or of another of its versions.
+    fn group_on_server(&self, at: usize) -> Option<&str> {
+        let picker = self.picker.as_ref()?;
+        let group = &self.groups[at];
+        std::iter::once(group.chosen())
+            .chain(group.versions.iter().copied())
+            .filter_map(|v| crate::remote::id_of(&self.entry(v).path))
+            .find(|id| picker.ids.contains(*id))
     }
 
     /// **The art of a room's games**, by their ids on the server, as the main window's cards
@@ -1381,6 +1462,7 @@ impl Home {
             })
             .filter(|&at| !searching || groups::matches_plain(&self.groups[at].plain, &plain_query))
             .filter(|&at| self.stage_filter == 0 || self.passes_stage_filter(at))
+            .filter(|&at| self.picker.is_none() || self.group_on_server(at).is_some())
             .collect();
         if searching {
             shown.sort_by_key(|&at| groups::closeness_plain(&self.groups[at].plain, &plain_query));
@@ -1535,8 +1617,39 @@ impl Home {
         }
     }
 
+    /// **Whether the room's games menu leaves out what `hit` does**: the landing there only
+    /// switches the game, so settings, the quick menu, the window's controls, the other launches
+    /// and a game's actions are not offered.
+    pub(crate) fn picker_hides(&self, hit: Hit) -> bool {
+        self.picker.is_some()
+            && matches!(
+                hit,
+                Hit::Settings
+                    | Hit::StartMenu
+                    | Hit::FullscreenToggle
+                    | Hit::TitleBarDrag
+                    | Hit::WinMinimize
+                    | Hit::WinMaximize
+                    | Hit::WinClose
+                    | Hit::DetailMultiStream
+                    | Hit::DetailActions
+                    | Hit::DetailFavorite
+                    | Hit::DetailScrape
+                    | Hit::DetailResearch
+                    | Hit::DetailEdit
+                    | Hit::EmptyAddFolder
+                    | Hit::EmptyPair
+                    | Hit::SwitchSource
+                    | Hit::RowFavorite(_)
+                    | Hit::RowMore(_)
+            )
+    }
+
     /// Primary launch button `(Hit, label)` rendered in the `Details(0)` hero slot.
     pub(crate) fn primary_launch(&self) -> (Hit, &'static str) {
+        if self.picker.is_some() {
+            return (Hit::DetailStream, "Switch Game");
+        }
         match self.chosen_launch_caps() {
             (false, true) => (Hit::DetailStream, "Stream"),
             _ => (Hit::DetailPlay, "Play"),
@@ -1545,6 +1658,9 @@ impl Home {
 
     /// Secondary launch buttons `(label, Hit, FocusZone::Launch slot)` rendered beside primary.
     pub(crate) fn extra_launch_buttons(&self) -> Vec<(&'static str, Hit, usize)> {
+        if self.picker.is_some() {
+            return Vec::new();
+        }
         match self.chosen_launch_caps() {
             (true, true) => {
                 vec![("Stream", Hit::DetailStream, 1), ("Co-op", Hit::DetailMultiStream, 2)]
@@ -3725,6 +3841,24 @@ impl Home {
 
     fn launch_version(&mut self, version: Option<usize>, mode: LaunchMode) -> Flow {
         let Some(group) = self.chosen_group() else { return Flow::Stay };
+        if self.picker.is_some() {
+            // The room's games menu: the game chosen is the room's next, on the server.
+            let at = version.and_then(|v| group.versions.get(v).copied()).unwrap_or(group.chosen());
+            let id = crate::remote::id_of(&self.entry(at).path).map(str::to_owned).or_else(|| {
+                let group = self.chosen_group()?.clone();
+                group.versions.iter().find_map(|&v| crate::remote::id_of(&self.entry(v).path).map(str::to_owned))
+            });
+            match id.filter(|id| self.picker.as_ref().is_some_and(|p| p.ids.contains(id))) {
+                Some(id) => {
+                    if let Some(picker) = &mut self.picker {
+                        picker.picked = Some(id);
+                    }
+                }
+                None => self.say("This version is not on the server".to_owned()),
+            }
+            let _ = mode;
+            return Flow::Stay;
+        }
         let at = version.and_then(|v| group.versions.get(v).copied()).unwrap_or(group.chosen());
         let entry_snapshot = self.entry(at).clone();
         let game = &entry_snapshot;
@@ -4190,7 +4324,11 @@ impl Home {
                     Hit::Search,
                     self.search.open || !self.search.query.is_empty(),
                 ),
-            ] {
+            ]
+            .into_iter()
+            .filter(|&(_, _, hit, _)| !self.picker_hides(hit))
+            .collect::<Vec<_>>()
+            {
                 let r = Rect::new(rx - btn_s, btn_y, btn_s, btn_s);
                 canvas.rounded(r, 12.0 * u, if lit { c.accent } else { c.raised });
                 if focused_bar == Some(bar_idx) {
@@ -4240,7 +4378,11 @@ impl Home {
                 ),
                 (1usize, view_icon, Hit::ViewCycle, false),
                 (2usize, ui::GEAR, Hit::Settings, false),
-            ] {
+            ]
+            .into_iter()
+            .filter(|&(_, _, hit, _)| !self.picker_hides(hit))
+            .collect::<Vec<_>>()
+            {
                 let r = Rect::new(bx, ry, btn_s, btn_s);
                 canvas.rounded(r, 11.0 * u, if lit { c.accent } else { c.raised });
                 if focused_bar == Some(bar_idx) {
@@ -4909,7 +5051,14 @@ impl Home {
         if cfg!(target_family = "wasm") {
             buttons.remove(1);
         }
-        let card_h = if stacked { 320.0 + 58.0 * (buttons.len() - 2) as f32 } else { 250.0 } * u;
+        buttons.retain(|&(_, hit)| !self.picker_hides(hit));
+        let card_h = if buttons.is_empty() {
+            200.0
+        } else if stacked {
+            320.0 + 58.0 * (buttons.len() as f32 - 2.0)
+        } else {
+            250.0
+        } * u;
         let card = Rect::new(
             area.x + (area.w - card_w) * 0.5,
             area.y + ((area.h - card_h) * 0.42).max(12.0 * u),
@@ -5374,20 +5523,28 @@ impl Home {
             );
             self.hits.push((close_r, Hit::InfoOutside));
 
-            let fav_r = Rect::new(close_r.x - close_s - 8.0 * u, close_r.y, close_s, close_s);
-            canvas.rounded(fav_r, close_s * 0.5, if is_fav { fav_col.alpha(48) } else { c.raised });
-            if is_fav {
-                canvas.outline(fav_r, close_s * 0.5, 1.5 * u, fav_col);
+            let show_fav = !self.picker_hides(Hit::DetailFavorite);
+            let fav_r = if show_fav {
+                Rect::new(close_r.x - close_s - 8.0 * u, close_r.y, close_s, close_s)
+            } else {
+                Rect::new(close_r.x, close_r.y, 0.0, close_s)
+            };
+            if show_fav {
+                let back = if is_fav { fav_col.alpha(48) } else { c.raised };
+                canvas.rounded(fav_r, close_s * 0.5, back);
+                if is_fav {
+                    canvas.outline(fav_r, close_s * 0.5, 1.5 * u, fav_col);
+                }
+                self.text.draw_centred(
+                    canvas,
+                    (fav_r.x + fav_r.w * 0.5, fav_r.y + fav_r.h * 0.5 + 5.5 * u),
+                    ui::STAR,
+                    17.0 * u,
+                    Face::Icons,
+                    if is_fav { fav_col } else { c.dim },
+                );
+                self.hits.push((fav_r, Hit::DetailFavorite));
             }
-            self.text.draw_centred(
-                canvas,
-                (fav_r.x + fav_r.w * 0.5, fav_r.y + fav_r.h * 0.5 + 5.5 * u),
-                ui::STAR,
-                17.0 * u,
-                Face::Icons,
-                if is_fav { fav_col } else { c.dim },
-            );
-            self.hits.push((fav_r, Hit::DetailFavorite));
 
             // Top row: optional Hero backdrop tint behind header + cover art + title + file info.
             let (hero_img, logo_img, _box_img, _blur_img) = self.artwork_of(&game);
@@ -5533,20 +5690,28 @@ impl Home {
             );
             self.hits.push((close_r, Hit::InfoOutside));
 
-            let fav_r = Rect::new(close_r.x - close_s - 8.0 * u, close_r.y, close_s, close_s);
-            canvas.rounded(fav_r, close_s * 0.5, if is_fav { fav_col.alpha(48) } else { c.raised });
-            if is_fav {
-                canvas.outline(fav_r, close_s * 0.5, 1.5 * u, fav_col);
+            let show_fav = !self.picker_hides(Hit::DetailFavorite);
+            let fav_r = if show_fav {
+                Rect::new(close_r.x - close_s - 8.0 * u, close_r.y, close_s, close_s)
+            } else {
+                Rect::new(close_r.x, close_r.y, 0.0, close_s)
+            };
+            if show_fav {
+                let back = if is_fav { fav_col.alpha(48) } else { c.raised };
+                canvas.rounded(fav_r, close_s * 0.5, back);
+                if is_fav {
+                    canvas.outline(fav_r, close_s * 0.5, 1.5 * u, fav_col);
+                }
+                self.text.draw_centred(
+                    canvas,
+                    (fav_r.x + fav_r.w * 0.5, fav_r.y + fav_r.h * 0.5 + 5.5 * u),
+                    ui::STAR,
+                    16.0 * u,
+                    Face::Icons,
+                    if is_fav { fav_col } else { c.dim },
+                );
+                self.hits.push((fav_r, Hit::DetailFavorite));
             }
-            self.text.draw_centred(
-                canvas,
-                (fav_r.x + fav_r.w * 0.5, fav_r.y + fav_r.h * 0.5 + 5.5 * u),
-                ui::STAR,
-                16.0 * u,
-                Face::Icons,
-                if is_fav { fav_col } else { c.dim },
-            );
-            self.hits.push((fav_r, Hit::DetailFavorite));
 
             let art_w = (w * 0.30).min(180.0 * u);
             let art = Rect::new(panel.x + pad, panel.y + pad, art_w, h - pad * 2.0);
@@ -5902,11 +6067,13 @@ impl Home {
             y += 20.0 * u;
         }
         let gap = 10.0 * u;
-        let bw = (w - 36.0 * u - gap) * 0.5;
-        let buttons = [
+        let mut buttons = vec![
             ("Switch Source", Hit::SwitchSource, c.accent, c.on_accent),
             ("Try Again", Hit::RetrySource, c.raised, c.text),
         ];
+        buttons.retain(|&(_, hit, ..)| !self.picker_hides(hit));
+        let n = buttons.len().max(1) as f32;
+        let bw = (w - 36.0 * u - gap * (n - 1.0)) / n;
         for (i, (label, hit, back, front)) in buttons.into_iter().enumerate() {
             let x = card.x + 18.0 * u + i as f32 * (bw + gap);
             let r = Rect::new(x, card.y + h - 66.0 * u, bw, 48.0 * u);
@@ -5962,32 +6129,37 @@ impl Home {
         let total_w = add_w + gap + set_w;
         let bx = cx - total_w / 2.0;
         let add_btn = Rect::new(bx, y, add_w, 46.0 * u);
-        canvas.rounded(add_btn, 11.0 * u, c.accent);
-        let add_label = "Add ROM Folder";
-        let iw = self.text.width(ui::PLUS, 17.0 * u, Face::Icons);
-        let lw = self.text.width(add_label, 16.0 * u, Face::Bold);
-        let ax = add_btn.x + (add_btn.w - (iw + 8.0 * u + lw)) / 2.0;
         let ay = add_btn.y + add_btn.h * 0.64;
-        self.text.draw(canvas, (ax, ay), ui::PLUS, 17.0 * u, Face::Icons, c.on_accent);
-        self.text.draw(
-            canvas,
-            (ax + iw + 8.0 * u, ay),
-            add_label,
-            16.0 * u,
-            Face::Bold,
-            c.on_accent,
-        );
-        self.hits.push((add_btn, Hit::EmptyAddFolder));
+        if !self.picker_hides(Hit::EmptyAddFolder) {
+            canvas.rounded(add_btn, 11.0 * u, c.accent);
+            let add_label = "Add ROM Folder";
+            let iw = self.text.width(ui::PLUS, 17.0 * u, Face::Icons);
+            let lw = self.text.width(add_label, 16.0 * u, Face::Bold);
+            let ax = add_btn.x + (add_btn.w - (iw + 8.0 * u + lw)) / 2.0;
+            self.text.draw(canvas, (ax, ay), ui::PLUS, 17.0 * u, Face::Icons, c.on_accent);
+            self.text.draw(
+                canvas,
+                (ax + iw + 8.0 * u, ay),
+                add_label,
+                16.0 * u,
+                Face::Bold,
+                c.on_accent,
+            );
+            self.hits.push((add_btn, Hit::EmptyAddFolder));
+        }
 
-        let set_btn = Rect::new(add_btn.x + add_btn.w + gap, y, set_w, 46.0 * u);
-        canvas.rounded(set_btn, 11.0 * u, c.raised);
-        let set_label = "Settings";
-        let sw = self.text.width(ui::GEAR, 16.0 * u, Face::Icons);
-        let slw = self.text.width(set_label, 15.0 * u, Face::Bold);
-        let sx = set_btn.x + (set_btn.w - (sw + 7.0 * u + slw)) / 2.0;
-        self.text.draw(canvas, (sx, ay), ui::GEAR, 16.0 * u, Face::Icons, c.text);
-        self.text.draw(canvas, (sx + sw + 7.0 * u, ay), set_label, 15.0 * u, Face::Bold, c.text);
-        self.hits.push((set_btn, Hit::Settings));
+        if !self.picker_hides(Hit::Settings) {
+            let set_btn = Rect::new(add_btn.x + add_btn.w + gap, y, set_w, 46.0 * u);
+            canvas.rounded(set_btn, 11.0 * u, c.raised);
+            let set_label = "Settings";
+            let sw = self.text.width(ui::GEAR, 16.0 * u, Face::Icons);
+            let slw = self.text.width(set_label, 15.0 * u, Face::Bold);
+            let sx = set_btn.x + (set_btn.w - (sw + 7.0 * u + slw)) / 2.0;
+            self.text.draw(canvas, (sx, ay), ui::GEAR, 16.0 * u, Face::Icons, c.text);
+            let at = (sx + sw + 7.0 * u, ay);
+            self.text.draw(canvas, at, set_label, 15.0 * u, Face::Bold, c.text);
+            self.hits.push((set_btn, Hit::Settings));
+        }
 
         if let Some(last) = self.empty.last() {
             let note = self.text.fit(last, 12.5 * u, Face::Regular, card.w - 40.0 * u);
@@ -7269,7 +7441,7 @@ impl View for Home {
     }
 
     fn hover(&mut self, at: Option<(f64, f64)>) -> bool {
-        if self.playing.is_some() {
+        if self.playing.is_some() && self.picker.is_none() {
             return false;
         }
         let next = at.and_then(|(x, y)| {
@@ -7289,7 +7461,7 @@ impl View for Home {
     }
 
     fn press(&mut self, button: Button) -> Flow {
-        if self.playing.is_some() {
+        if self.playing.is_some() && self.picker.is_none() {
             return Flow::Stay;
         }
         self.stop_flings();
@@ -7900,7 +8072,14 @@ impl View for Home {
     }
 
     fn point(&mut self, at: (f64, f64), how: Point) -> Flow {
-        if self.playing.is_some() {
+        if self.playing.is_some() && self.picker.is_none() {
+            return Flow::Stay;
+        }
+        // What the room's games menu leaves out is not there to be pointed at.
+        let pos = (at.0 as f32, at.1 as f32);
+        if let Some(&(_, hit)) = self.hits.iter().rev().find(|(r, _)| r.contains(pos))
+            && self.picker_hides(hit)
+        {
             return Flow::Stay;
         }
         self.stop_flings();
@@ -8612,7 +8791,7 @@ impl View for Home {
     }
 
     fn typing(&self) -> bool {
-        if self.playing.is_some() {
+        if self.playing.is_some() && self.picker.is_none() {
             return false;
         }
         if self.edit_modal.is_some() {
@@ -8736,14 +8915,17 @@ impl View for Home {
 
     #[cfg(not(target_family = "wasm"))]
     fn game_bar(&mut self) -> Option<&mut dyn forge_app::shell::GameBar> {
-        // The games menu draws the games' art, which comes in as the providers give it.
+        // The room's bar, with this landing in its games menu ([`RoomBar`]).
+        if self.stream_bar.is_none() {
+            return None;
+        }
         if let Some(ids) = self.stream_bar.as_ref().and_then(crate::stream_play::NativeBar::art_wanted) {
             let art = self.room_art(&ids);
             if let Some(bar) = self.stream_bar.as_mut() {
                 bar.set_art(art);
             }
         }
-        self.stream_bar.as_mut().map(|bar| bar as &mut dyn forge_app::shell::GameBar)
+        Some(self)
     }
 
     #[cfg(not(target_family = "wasm"))]
@@ -9649,5 +9831,177 @@ mod tests {
             "500 cached frame queries on 10k games should stay sub-millisecond (took {:?})",
             t0.elapsed()
         );
+    }
+}
+
+/// **The room's bar in the app, with this landing in its games menu**: the room's own UI
+/// ([`crate::stream_play::NativeBar`]), and where its games menu leaves room, the library as the
+/// home screen draws it, which takes the pointer, the wheel and the keys there. What is launched
+/// there is the room's next game.
+#[cfg(not(target_family = "wasm"))]
+impl forge_app::shell::GameBar for Home {
+    fn shows(&self) -> bool {
+        self.stream_bar.as_ref().is_some_and(forge_app::shell::GameBar::shows)
+    }
+
+    fn changed(&mut self) -> bool {
+        let Some(bar) = self.stream_bar.as_mut() else { return false };
+        let mut changed = bar.changed();
+        let open = bar.games_open();
+        let ids = if open { bar.room_games() } else { Vec::new() };
+        if open && !self.picker_open() {
+            self.open_picker(&ids);
+            changed = true;
+        } else if !open && self.picker_open() {
+            self.close_picker();
+            changed = true;
+        }
+        if let Some(id) = self.take_picked()
+            && let Some(bar) = self.stream_bar.as_mut()
+        {
+            bar.change_game(id);
+            self.close_picker();
+            changed = true;
+        }
+        if self.picker_open() {
+            let _ = View::woken(self);
+            changed |= View::changed(self) || View::next(self).is_some_and(|at| at <= Instant::now());
+        }
+        changed
+    }
+
+    fn next(&self) -> Option<Instant> {
+        let bar = self.stream_bar.as_ref().and_then(forge_app::shell::GameBar::next);
+        let home = if self.picker_open() { View::next(self) } else { None };
+        [bar, home].into_iter().flatten().min()
+    }
+
+    fn draw(&mut self, rgba: &mut [u8], size: (u32, u32)) {
+        let Some(bar) = self.stream_bar.as_mut() else { return };
+        bar.draw(rgba, size);
+        let Some(area) = bar.picker() else { return };
+        let (w, h) = (area.w.max(1.0) as u32, area.h.max(1.0) as u32);
+        let mut pixels = std::mem::take(&mut self.picker_pixels.0);
+        pixels.clear();
+        pixels.resize(w as usize * h as usize * 4, 0);
+        self.draw_picker(&mut pixels, (w, h));
+        let (x0, y0) = (area.x.max(0.0) as usize, area.y.max(0.0) as usize);
+        let stride = size.0 as usize * 4;
+        for row in 0..h as usize {
+            let y = y0 + row;
+            if y >= size.1 as usize {
+                break;
+            }
+            let from = &pixels[row * w as usize * 4..(row + 1) * w as usize * 4];
+            let n = from.len().min(stride.saturating_sub(x0 * 4));
+            rgba[y * stride + x0 * 4..y * stride + x0 * 4 + n].copy_from_slice(&from[..n]);
+        }
+        self.picker_pixels = (pixels, (w, h));
+    }
+
+    fn pointer(&mut self, at: (f64, f64), what: forge_app::shell::Pointer) -> bool {
+        use forge_app::shell::Pointer;
+        let point = (at.0 as f32, at.1 as f32);
+        let Some(bar) = self.stream_bar.as_mut() else { return false };
+        let Some(area) = bar.picker().filter(|r| r.contains(point)) else {
+            return bar.pointer(at, what);
+        };
+        let local = (f64::from(point.0 - area.x), f64::from(point.1 - area.y));
+        match what {
+            Pointer::Move => {
+                let _ = View::hover(self, Some(local));
+            }
+            Pointer::Down => {
+                let now = Instant::now();
+                let double = self.picker_click.is_some_and(|(when, was)| {
+                    now.duration_since(when) < Duration::from_millis(400)
+                        && (was.0 - point.0).hypot(was.1 - point.1) < 6.0
+                });
+                self.picker_click = Some((now, point));
+                let how = if double { forge_app::shell::Point::DoubleClick } else { forge_app::shell::Point::Click };
+                let _ = View::point(self, local, how);
+            }
+            Pointer::Up => {}
+        }
+        true
+    }
+
+    fn wheel(&mut self, at: (f64, f64), lines: f32) -> bool {
+        let point = (at.0 as f32, at.1 as f32);
+        let Some(bar) = self.stream_bar.as_mut() else { return false };
+        if bar.picker().is_some_and(|r| r.contains(point)) {
+            let _ = View::scroll(self, f64::from(lines) * 48.0);
+            return true;
+        }
+        bar.wheel(at, lines)
+    }
+
+    fn inset(&self) -> u32 {
+        self.stream_bar.as_ref().map_or(0, forge_app::shell::GameBar::inset)
+    }
+
+    fn set_scale(&mut self, scale: f32) {
+        if let Some(bar) = self.stream_bar.as_mut() {
+            bar.set_scale(scale);
+        }
+    }
+
+    fn is_open(&self) -> bool {
+        self.picker_open() || self.stream_bar.as_ref().is_some_and(forge_app::shell::GameBar::is_open)
+    }
+
+    fn typing(&self) -> bool {
+        if self.picker_open() {
+            return View::typing(self);
+        }
+        self.stream_bar.as_ref().is_some_and(forge_app::shell::GameBar::typing)
+    }
+
+    fn text(&mut self, text: &str) {
+        if self.picker_open() && View::typing(self) {
+            let _ = View::text(self, text);
+            return;
+        }
+        if let Some(bar) = self.stream_bar.as_mut() {
+            bar.text(text);
+        }
+    }
+
+    fn press(&mut self, button: forge_app::shell::Button) {
+        if self.picker_open() && button != forge_app::shell::Button::Start {
+            let _ = View::press(self, button);
+            return;
+        }
+        if let Some(bar) = self.stream_bar.as_mut() {
+            bar.press(button);
+        }
+    }
+
+    fn toggle(&mut self) {
+        if let Some(bar) = self.stream_bar.as_mut() {
+            bar.toggle();
+        }
+    }
+
+    fn hotkey(&mut self, action: forge_app::hotkeys::HotkeyAction) {
+        if let Some(bar) = self.stream_bar.as_mut() {
+            bar.hotkey(action);
+        }
+    }
+
+    fn leaves(&mut self) -> bool {
+        self.stream_bar.as_mut().is_some_and(forge_app::shell::GameBar::leaves)
+    }
+
+    fn wants_fullscreen(&mut self) -> bool {
+        self.stream_bar.as_mut().is_some_and(forge_app::shell::GameBar::wants_fullscreen)
+    }
+
+    fn wants_menu(&mut self) -> bool {
+        self.stream_bar.as_mut().is_some_and(forge_app::shell::GameBar::wants_menu)
+    }
+
+    fn targets(&self) -> Vec<([f32; 4], String)> {
+        self.stream_bar.as_ref().map(forge_app::shell::GameBar::targets).unwrap_or_default()
     }
 }

@@ -463,39 +463,41 @@ fn draw_atelier_rail(
     home.hits.push((s_r, Hit::Search));
 
     let g_r = Rect::new(rail.x + 8.0 * u, s_r.y + s_r.h + 2.0 * u, rail.w - 16.0 * u, 32.0 * u);
-    let g_foc = home.focus == FocusZone::Sidebar(home.folio_nav.rail_settings_slot());
-    if g_foc {
-        canvas.rounded(g_r, 6.0 * u, c.raised);
-        crate::style::draw_focus_ring(canvas, g_r, 6.0 * u, c.accent, &theme, u);
+    if !home.picker_hides(Hit::Settings) {
+        let g_foc = home.focus == FocusZone::Sidebar(home.folio_nav.rail_settings_slot());
+        if g_foc {
+            canvas.rounded(g_r, 6.0 * u, c.raised);
+            crate::style::draw_focus_ring(canvas, g_r, 6.0 * u, c.accent, &theme, u);
+        }
+        if collapsed {
+            home.text.draw_centred(
+                canvas,
+                (g_r.x + g_r.w * 0.5, g_r.y + 21.0 * u),
+                ui::GEAR,
+                15.0 * u,
+                Face::Icons,
+                if g_foc { c.accent } else { c.dim },
+            );
+        } else {
+            home.text.draw(
+                canvas,
+                (g_r.x + 12.0 * u, g_r.y + 21.0 * u),
+                ui::GEAR,
+                14.0 * u,
+                Face::Icons,
+                if g_foc { c.accent } else { c.dim },
+            );
+            home.text.draw(
+                canvas,
+                (g_r.x + 34.0 * u, g_r.y + 20.5 * u),
+                "Settings",
+                12.5 * u,
+                Face::Regular,
+                if g_foc { c.text } else { c.dim },
+            );
+        }
+        home.hits.push((g_r, Hit::Settings));
     }
-    if collapsed {
-        home.text.draw_centred(
-            canvas,
-            (g_r.x + g_r.w * 0.5, g_r.y + 21.0 * u),
-            ui::GEAR,
-            15.0 * u,
-            Face::Icons,
-            if g_foc { c.accent } else { c.dim },
-        );
-    } else {
-        home.text.draw(
-            canvas,
-            (g_r.x + 12.0 * u, g_r.y + 21.0 * u),
-            ui::GEAR,
-            14.0 * u,
-            Face::Icons,
-            if g_foc { c.accent } else { c.dim },
-        );
-        home.text.draw(
-            canvas,
-            (g_r.x + 34.0 * u, g_r.y + 20.5 * u),
-            "Settings",
-            12.5 * u,
-            Face::Regular,
-            if g_foc { c.text } else { c.dim },
-        );
-    }
-    home.hits.push((g_r, Hit::Settings));
 
     // Quiet REG-Vault quota hairline ONLY while an active scrape/scan is running.
     if scraping && !collapsed {
@@ -562,6 +564,8 @@ fn draw_editorial_topbar(home: &mut Home, canvas: &mut Canvas<'_>, bar: Rect, u:
     let by = cy - bh * 0.5;
 
     // Menu button (rightmost action before CSD).
+    // The room's games menu only switches the game: no quick menu or settings there.
+    let show_menu = !home.picker_hides(Hit::StartMenu);
     let mw = 68.0 * u;
     let mr = Rect::new(right - mw, by, mw, bh);
     let has_rail = home.folio_nav.has_rail;
@@ -581,7 +585,7 @@ fn draw_editorial_topbar(home: &mut Home, canvas: &mut Canvas<'_>, bar: Rect, u:
     let tab_gap = crate::style::OPTION_GAP * u;
     let tabs_w = widths.iter().sum::<f32>() + tab_gap * 3.0 + 6.0 * u;
     let title_min = 130.0 * u;
-    let pill_right = mr.x - 10.0 * u;
+    let pill_right = if show_menu { mr.x - 10.0 * u } else { right };
 
     let use_tabs = if pill_right - tabs_w >= lx + title_min {
         Some((view_tabs, widths, tabs_w))
@@ -605,23 +609,25 @@ fn draw_editorial_topbar(home: &mut Home, canvas: &mut Canvas<'_>, bar: Rect, u:
     } else {
         3
     };
-    let menu_foc = home.focus == FocusZone::TopBar(menu_slot);
-    canvas.rounded(mr, 7.0 * u, if menu_foc { c.raised } else { c.panel });
-    if menu_foc {
-        crate::style::draw_focus_ring(canvas, mr, 7.0 * u, c.accent, &theme, u);
-    } else {
-        canvas.outline(mr, 7.0 * u, 1.0, c.high);
+    if show_menu {
+        let menu_foc = home.focus == FocusZone::TopBar(menu_slot);
+        canvas.rounded(mr, 7.0 * u, if menu_foc { c.raised } else { c.panel });
+        if menu_foc {
+            crate::style::draw_focus_ring(canvas, mr, 7.0 * u, c.accent, &theme, u);
+        } else {
+            canvas.outline(mr, 7.0 * u, 1.0, c.high);
+        }
+        home.text.draw_centred(
+            canvas,
+            (mr.x + mr.w * 0.5, bl - 0.5 * u),
+            "Menu",
+            12.0 * u,
+            Face::Bold,
+            c.text,
+        );
+        home.hits.push((mr, Hit::StartMenu));
     }
-    home.text.draw_centred(
-        canvas,
-        (mr.x + mr.w * 0.5, bl - 0.5 * u),
-        "Menu",
-        12.0 * u,
-        Face::Bold,
-        c.text,
-    );
-    home.hits.push((mr, Hit::StartMenu));
-    right = mr.x - 10.0 * u;
+    right = pill_right;
 
     if let Some((spec, widths, total_w)) = use_tabs {
         let pill = Rect::new(right - total_w, by, total_w, bh);
@@ -656,24 +662,26 @@ fn draw_editorial_topbar(home: &mut Home, canvas: &mut Canvas<'_>, bar: Rect, u:
         // Compact TopBar controls when viewport is narrow (<760u): ViewCycle (+ Search/Settings if no rail).
         if !has_rail {
             let gw = 34.0 * u;
-            let gr = Rect::new(right - gw, by, gw, bh);
-            let gf = home.focus == FocusZone::TopBar(2);
-            canvas.rounded(gr, 7.0 * u, if gf { c.raised } else { c.panel });
-            if gf {
-                crate::style::draw_focus_ring(canvas, gr, 7.0 * u, c.accent, &theme, u);
-            } else {
-                canvas.outline(gr, 7.0 * u, 1.0, c.high);
+            if !home.picker_hides(Hit::Settings) {
+                let gr = Rect::new(right - gw, by, gw, bh);
+                let gf = home.focus == FocusZone::TopBar(2);
+                canvas.rounded(gr, 7.0 * u, if gf { c.raised } else { c.panel });
+                if gf {
+                    crate::style::draw_focus_ring(canvas, gr, 7.0 * u, c.accent, &theme, u);
+                } else {
+                    canvas.outline(gr, 7.0 * u, 1.0, c.high);
+                }
+                home.text.draw_centred(
+                    canvas,
+                    (gr.x + gr.w * 0.5, bl - 0.5 * u),
+                    ui::GEAR,
+                    14.0 * u,
+                    Face::Icons,
+                    c.text,
+                );
+                home.hits.push((gr, Hit::Settings));
+                right = gr.x - 8.0 * u;
             }
-            home.text.draw_centred(
-                canvas,
-                (gr.x + gr.w * 0.5, bl - 0.5 * u),
-                ui::GEAR,
-                14.0 * u,
-                Face::Icons,
-                c.text,
-            );
-            home.hits.push((gr, Hit::Settings));
-            right = gr.x - 8.0 * u;
 
             let sr = Rect::new(right - gw, by, gw, bh);
             let sf = home.focus == FocusZone::TopBar(1);
@@ -788,7 +796,7 @@ fn draw_folio_action_row(
 
     // 0: Primary warm brass Play / Stream button.
     let (primary_hit, _) = home.primary_launch();
-    let play_lbl = if primary_hit == Hit::DetailStream { "Stream" } else { play_lbl };
+    let play_lbl = if primary_hit == Hit::DetailStream && !home.picker_open() { "Stream" } else { play_lbl };
     let extra_btns = home.extra_launch_buttons();
     let fav_lbl = if is_fav { "Favorited" } else { "Favorite" };
     let long_v = format!("Versions ({versions_count}) & Core");
@@ -798,12 +806,15 @@ fn draw_folio_action_row(
     let extra_w: f32 = extra_widths.iter().sum::<f32>() + (extra_widths.len() as f32) * gap;
     // All buttons are always there: where the row is short, with shorter labels, and then with icons.
     let icon_w = btn_h.max(34.0 * u);
+    let show_fav = !home.picker_hides(Hit::DetailFavorite);
+    let show_more = !home.picker_hides(Hit::DetailActions);
     let sizes = [
         [bold(fav_lbl, 42.0), bold(&long_v, 30.0), bold("More...", 28.0)],
         [bold(fav_lbl, 42.0), bold("Versions", 26.0), bold("More...", 28.0)],
         [icon_w, bold("Versions", 26.0), icon_w],
         [icon_w; 3],
-    ];
+    ]
+    .map(|[f, v, m]| [if show_fav { f } else { 0.0 }, v, if show_more { m } else { 0.0 }]);
     let fits = |s: &[f32; 3]| pw + extra_w + gap * 3.0 + s.iter().sum::<f32>() <= max_w + 1.0;
     let size = sizes.iter().position(fits).unwrap_or(sizes.len() - 1);
     let [fw, vw, mw] = sizes[size];
@@ -840,7 +851,7 @@ fn draw_folio_action_row(
     }
 
     // 1: Favorite toggle button.
-    {
+    if show_fav {
         let fr = Rect::new(bx, y, fw, btn_h);
         let foc = home.focus == FocusZone::Details(1);
         let fill = if is_fav { c.accent.alpha(if light { 26 } else { 32 }) } else { c.raised };
@@ -891,7 +902,7 @@ fn draw_folio_action_row(
     }
 
     // 3: More... actions button.
-    {
+    if show_more {
         let (icon, label) = if size < 2 { (None, "More...") } else { (Some(ui::DOTS), "") };
         let mr = Rect::new(bx, y, mw, btn_h);
         let foc = home.focus == FocusZone::Details(3);
@@ -2096,8 +2107,10 @@ fn draw_mobile_portrait(
 
     let btn_sz = min_touch;
     let btn_y = top_r.y + (top_r.h - btn_sz) * 0.5;
+    let show_menu = !home.picker_hides(Hit::StartMenu);
     let menu_r = Rect::new(safe.x + safe.w - pad - btn_sz, btn_y, btn_sz, btn_sz);
-    let view_r = Rect::new(menu_r.x - 8.0 * u - btn_sz, btn_y, btn_sz, btn_sz);
+    let view_right = if show_menu { menu_r.x - 8.0 * u } else { safe.x + safe.w - pad };
+    let view_r = Rect::new(view_right - btn_sz, btn_y, btn_sz, btn_sz);
 
     let active_tab = home.tabs().get(home.tab).copied();
     let title = match active_tab {
@@ -2153,7 +2166,11 @@ fn draw_mobile_portrait(
     for (r, icon, hit, foc) in [
         (view_r, home.layout.icon(), Hit::ViewCycle, home.focus == FocusZone::TopBar(0)),
         (menu_r, ui::DOTS, Hit::StartMenu, home.focus == FocusZone::TopBar(3)),
-    ] {
+    ]
+    .into_iter()
+    .filter(|&(_, _, hit, _)| !home.picker_hides(hit))
+    .collect::<Vec<_>>()
+    {
         canvas.rounded(r, 8.0 * u, if foc { c.raised } else { c.panel });
         if foc {
             crate::style::draw_focus_ring(canvas, r, 8.0 * u, c.accent, &theme, u);
@@ -2189,12 +2206,15 @@ fn draw_mobile_portrait(
     canvas.hairline_h(dock.x, dock.y, dock.w, c.high.alpha(150));
     home.folio_nav.has_mobile_dock = true;
 
-    let dock_items = [
+    let dock_items: Vec<(&str, &str, Hit, bool)> = [
         ("Library", ui::GRID, Hit::MobileLibraryTab, !home.systems_sheet && !home.search.open),
         ("Search", ui::SEARCH, Hit::Search, home.search.open || home.focus == FocusZone::TopBar(1)),
         ("Systems", ui::LIST, Hit::MobileSystemsSheet, home.systems_sheet),
         ("Settings", ui::GEAR, Hit::Settings, home.focus == FocusZone::TopBar(2)),
-    ];
+    ]
+    .into_iter()
+    .filter(|&(_, _, hit, _)| !home.picker_hides(hit))
+    .collect();
     let slot_w = dock.w / dock_items.len() as f32;
     for (i, (lbl, icon, hit, active)) in dock_items.into_iter().enumerate() {
         let r = Rect::new(
@@ -2378,7 +2398,11 @@ fn draw_mobile_landscape(
             Hit::Settings,
             home.focus == FocusZone::Sidebar(home.folio_nav.rail_settings_slot()),
         ),
-    ] {
+    ]
+    .into_iter()
+    .filter(|&(_, _, _, hit, _)| !home.picker_hides(hit))
+    .collect::<Vec<_>>()
+    {
         if foc {
             canvas.rounded(r, 7.0 * u, c.raised);
             crate::style::draw_focus_ring(canvas, r, 7.0 * u, c.accent, &theme, u);
@@ -2420,7 +2444,9 @@ fn draw_mobile_landscape(
     );
     let vlbl = folio_view_label(home.layout);
     let vw = (home.text.width(vlbl, 12.0 * u, Face::Bold) + 22.0 * u).max(min_touch);
-    let view_r = Rect::new(menu_r.x - 8.0 * u - vw, menu_r.y, vw, min_touch);
+    let show_menu = !home.picker_hides(Hit::StartMenu);
+    let view_right = if show_menu { menu_r.x - 8.0 * u } else { top_r.x + top_r.w - pad };
+    let view_r = Rect::new(view_right - vw, menu_r.y, vw, min_touch);
 
     let title = match home.tabs().get(home.tab).copied() {
         Some(TabKind::Favorites) => "Favorites",
@@ -2460,22 +2486,24 @@ fn draw_mobile_landscape(
     );
     home.hits.push((view_r, Hit::ViewCycle));
 
-    let mf = home.focus == FocusZone::TopBar(1);
-    canvas.rounded(menu_r, 8.0 * u, if mf { c.raised } else { c.panel });
-    if mf {
-        crate::style::draw_focus_ring(canvas, menu_r, 8.0 * u, c.accent, &theme, u);
-    } else {
-        canvas.outline(menu_r, 8.0 * u, 1.0, c.high);
+    if show_menu {
+        let mf = home.focus == FocusZone::TopBar(1);
+        canvas.rounded(menu_r, 8.0 * u, if mf { c.raised } else { c.panel });
+        if mf {
+            crate::style::draw_focus_ring(canvas, menu_r, 8.0 * u, c.accent, &theme, u);
+        } else {
+            canvas.outline(menu_r, 8.0 * u, 1.0, c.high);
+        }
+        home.text.draw_centred(
+            canvas,
+            (menu_r.x + menu_r.w * 0.5, menu_r.y + menu_r.h * 0.5 + 5.5 * u),
+            ui::DOTS,
+            16.0 * u,
+            Face::Icons,
+            c.text,
+        );
+        home.hits.push((menu_r, Hit::StartMenu));
     }
-    home.text.draw_centred(
-        canvas,
-        (menu_r.x + menu_r.w * 0.5, menu_r.y + menu_r.h * 0.5 + 5.5 * u),
-        ui::DOTS,
-        16.0 * u,
-        Face::Icons,
-        c.text,
-    );
-    home.hits.push((menu_r, Hit::StartMenu));
 
     home.folio_nav.has_view_tabs = false;
     home.folio_nav.topbar_count = 2;

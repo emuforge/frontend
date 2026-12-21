@@ -13,7 +13,7 @@
 //! What is chosen comes out as [`UiDoes`], which the app or the page carries out.
 
 use std::collections::HashMap;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::Duration;
 
 use forge_app::clock::Instant;
@@ -89,12 +89,6 @@ impl GameArt {
     }
 }
 
-/// Each system's logo, for a card with no art.
-fn system_logos() -> &'static [Option<Image>] {
-    static LOGOS: OnceLock<Vec<Option<Image>>> = OnceLock::new();
-    LOGOS.get_or_init(|| crate::SYSTEMS.iter().map(|s| s.icon_png().and_then(|b| Image::png(&b))).collect())
-}
-
 /// A system's place in [`crate::SYSTEMS`] by its folder's name.
 fn system_at(folder: &str) -> Option<usize> {
     crate::SYSTEMS.iter().position(|s| s.folder == folder)
@@ -115,6 +109,8 @@ pub enum UiDoes {
     Reload,
     /// The window to the whole screen and back.
     Fullscreen,
+    /// The game's own menu, for someone with a mouse.
+    Menu,
 }
 
 /// What a place of the UI is, as it was drawn last.
@@ -123,6 +119,7 @@ enum Hit {
     Handle,
     Games,
     People,
+    Menu,
     Slider,
     Mute,
     Reload,
@@ -135,9 +132,7 @@ enum Hit {
     Reply(u64),
     CancelReply,
     Peek,
-    Search,
-    Tab(Option<usize>),
-    Game(usize),
+
     NameJoin,
     NameInput,
     /// A panel's own place: the UI's, and does nothing.
@@ -267,8 +262,8 @@ pub struct RoomUi {
     face_b: Face,
     /// The games' art, by their ids on the server.
     art: HashMap<String, GameArt>,
-    /// The games menu's tab: a system, or all of them.
-    games_tab: Option<usize>,
+    /// Where the games menu has the library drawn, as it was drawn last ([`RoomUi::picker`]).
+    picker: Option<Rect>,
 }
 
 impl Default for RoomUi {
@@ -323,7 +318,7 @@ impl RoomUi {
             face_r: Face::Regular,
             face_b: Face::Bold,
             art: HashMap::new(),
-            games_tab: None,
+            picker: None,
         }
     }
 
@@ -354,6 +349,28 @@ impl RoomUi {
         self.name = Some(suggested.chars().take(NAME_MAX).collect());
         self.input = Some(Input::Name);
         self.changed = true;
+    }
+
+    /// **Where the games menu has the library**, as it was drawn last: the front end draws its
+    /// own landing there, which takes the pointer, the wheel and the keys there
+    /// ([`crate::home::Home::draw_picker`]). `None` while the menu is closed.
+    #[must_use]
+    pub fn picker(&self) -> Option<Rect> {
+        self.picker.filter(|_| self.games && self.shown && self.ended.is_none())
+    }
+
+    /// Whether a point is the library's in the games menu.
+    #[must_use]
+    pub fn in_picker(&self, at: (f32, f32)) -> bool {
+        self.picker().is_some_and(|r| r.contains(at))
+    }
+
+    /// Closes the games menu: a game was chosen there.
+    pub fn close_games(&mut self) {
+        if self.games {
+            self.games = false;
+            self.changed = true;
+        }
     }
 
     /// Whether the games menu is open, and so wants the games' art ([`RoomUi::set_art`]).
@@ -631,8 +648,9 @@ impl RoomUi {
             Hit::Games => {
                 self.games = !self.games;
                 self.people = false;
-                self.input = self.games.then_some(Input::Search);
+                self.input = None;
             }
+            Hit::Menu => does.push(UiDoes::Menu),
             Hit::People => {
                 self.people = !self.people;
                 self.games = false;
@@ -667,20 +685,7 @@ impl RoomUi {
                 self.input = Some(Input::Chat);
             }
             Hit::CancelReply => self.reply_to = None,
-            Hit::Search => self.input = Some(Input::Search),
-            Hit::Tab(tab) => {
-                self.games_tab = tab;
-                self.games_scroll = 0.0;
-            }
-            Hit::Game(at) => {
-                let shown = self.games_shown(room);
-                if let Some((id, _)) = shown.get(at)
-                    && *id != room.state.game.id
-                    && room.state.changing.is_none()
-                {
-                    does.push(UiDoes::Room(ToRoom::ChangeGame { game_id: id.clone() }));
-                }
-            }
+
             Hit::NameInput => self.input = Some(Input::Name),
             Hit::NameJoin => does.extend(self.join()),
             Hit::Pad(_) | Hit::Slider | Hit::Inside => {}
@@ -715,8 +720,6 @@ impl RoomUi {
         let by = lines * 40.0 * self.scale;
         match hit {
             Hit::Chat | Hit::Reply(_) => self.chat_scroll = (self.chat_scroll - by).max(0.0),
-            Hit::Game(_) | Hit::Search => self.games_scroll = (self.games_scroll + by).max(0.0),
-            Hit::Inside if self.games => self.games_scroll = (self.games_scroll + by).max(0.0),
             _ if at.1 > self.bar_top() => {
                 self.strip_scroll = (self.strip_scroll + by).clamp(0.0, self.strip_max);
             }
@@ -843,16 +846,6 @@ impl RoomUi {
         }
     }
 
-    fn games_shown(&self, room: &RoomView) -> Vec<(String, String)> {
-        let search = self.search.trim().to_lowercase();
-        room.games
-            .iter()
-            .map(|(id, title)| (id.clone(), self.art.get(id).map_or_else(|| title.clone(), |a| a.name.clone())))
-            .filter(|(id, _)| self.games_tab.is_none() || self.art.get(id).map(|a| a.system) == self.games_tab)
-            .filter(|(_, title)| search.is_empty() || title.to_lowercase().contains(&search))
-            .collect()
-    }
-
     /// Draws it, in `theme`, into a canvas of the window's size that starts transparent.
     pub fn draw(&mut self, canvas: &mut Canvas<'_>, theme: &Theme, room: &RoomView) {
         let now = Instant::now();
@@ -865,8 +858,11 @@ impl RoomUi {
         self.hits.clear();
         self.drops.clear();
         self.theme = *theme;
-        self.face_r = theme.types.row.face;
-        self.face_b = theme.types.button.face;
+        (self.face_r, self.face_b) = match theme.style {
+            crate::theme::UiStyle::Forge01 => (Face::Mono, Face::MonoBold),
+            crate::theme::UiStyle::Folio => (Face::Serif, Face::SerifBold),
+            _ => (theme.types.row.face, theme.types.button.face),
+        };
         let mut text = self.text.take().unwrap_or_default();
         let p = Palette::of(&theme.colours);
         let (w, h) = canvas.size();
@@ -883,8 +879,7 @@ impl RoomUi {
         let top = h - bar;
         if self.shown {
             self.draw_peeks(canvas, &mut text, &p, (w, top));
-            canvas.fill(Rect::new(0.0, top, w, bar), p.bg);
-            canvas.fill(Rect::new(0.0, top, w, 1.0 * s), p.border_soft);
+            self.draw_bar_back(canvas, Rect::new(0.0, top, w, bar));
             self.draw_strip(canvas, &mut text, &p, theme, room, (w, h), small);
             self.draw_chat(canvas, &mut text, &p, room, (w, h), small);
         } else {
@@ -924,6 +919,71 @@ impl RoomUi {
             crate::style::draw_focus_ring(canvas, rect, self.theme.sizes.radius * s, p.accent, &self.theme, s);
         }
         self.text = Some(text);
+    }
+
+    /// **The bar's own ground, as its style's shell draws its bars**: Deck's floating glass,
+    /// Kart's lit cabinet marquee, Folio's paper with a hairline rule, and Forge-01's flat
+    /// hardware panel.
+    fn draw_bar_back(&self, canvas: &mut Canvas<'_>, bar: Rect) {
+        use crate::theme::UiStyle;
+        let theme = &self.theme;
+        let c = theme.colours;
+        let s = self.scale;
+        let light = crate::style::is_light(c.background);
+        match theme.style {
+            UiStyle::Deck => {
+                let glass = if light { Rgba(255, 255, 255, 232) } else { Rgba(13, 20, 34, 224) };
+                let border = if light { c.high } else { Rgba(255, 255, 255, 36) };
+                canvas.fill(bar, c.background.alpha(235));
+                let dock = Rect::new(bar.x + 4.0 * s, bar.y + 4.0 * s, bar.w - 8.0 * s, bar.h - 8.0 * s);
+                if canvas.is_gpu() {
+                    canvas.shadow(dock, 18.0 * s, 10.0 * s, 4.0 * s, Rgba(0, 0, 0, 70));
+                }
+                canvas.rounded(dock, 18.0 * s, glass);
+                canvas.outline(dock, 18.0 * s, 1.0, border);
+            }
+            UiStyle::Kart => {
+                let gold = crate::style::kart_gold(c.background);
+                canvas.fill_grad_v(bar, c.raised, c.panel);
+                canvas.hairline_h(bar.x, bar.y, bar.w, c.high);
+                canvas.hairline_h(
+                    bar.x,
+                    bar.y + 1.0,
+                    bar.w,
+                    if light { Rgba(255, 255, 255, 200) } else { Rgba(255, 250, 240, 24) },
+                );
+                canvas.fill_grad_h(
+                    Rect::new(bar.x + bar.w * 0.15, bar.y, bar.w * 0.7, 2.0),
+                    c.accent.alpha(140),
+                    gold.alpha(140),
+                );
+            }
+            UiStyle::Folio => {
+                canvas.fill(bar, c.background);
+                canvas.hairline_h(bar.x, bar.y, bar.w, c.high.alpha(150));
+                canvas.hairline_h(bar.x + 24.0 * s, bar.y + 3.0 * s, bar.w - 48.0 * s, c.high.alpha(70));
+            }
+            UiStyle::Forge01 => {
+                let pal = crate::shells::forge01::Pal::of(theme);
+                canvas.fill(bar, pal.s1);
+                canvas.fill(Rect::new(bar.x, bar.y, bar.w, 1.0), pal.border);
+                canvas.fill(Rect::new(bar.x, bar.y, 96.0 * s, 2.0 * s), pal.accent);
+            }
+        }
+    }
+
+    /// The strip with a person's name at the foot of their tile, in the style's manner.
+    fn name_strip(&self, canvas: &mut Canvas<'_>, strip: Rect) {
+        use crate::theme::UiStyle;
+        let c = self.theme.colours;
+        match self.theme.style {
+            UiStyle::Folio => canvas.hairline_h(strip.x + 8.0 * self.scale, strip.y, strip.w - 16.0 * self.scale, c.high),
+            UiStyle::Forge01 => {
+                canvas.fill(strip, c.background.alpha(220));
+                canvas.fill(Rect::new(strip.x, strip.y, 3.0 * self.scale, strip.h), c.accent);
+            }
+            _ => canvas.fill(strip, Rgba(0, 0, 0, 153)),
+        }
     }
 
     fn hovered(&self, rect: Rect) -> bool {
@@ -1044,21 +1104,32 @@ impl RoomUi {
         }
 
         {
-            let r = Rect::new(x, y, narrow, tile_h);
+            // The people, and under them the game's own menu, for someone with a mouse.
+            let half = (tile_h - gap) / 2.0;
+            let r = Rect::new(x, y, narrow, half);
             let lit = self.hovered(r) || self.people;
             crate::style::draw_surface(canvas, r, &self.theme, s, if lit { p.surface_alt } else { p.surface }, lit);
             if lit {
                 crate::style::draw_focus_ring(canvas, r, self.theme.sizes.panel_radius * s, p.accent, &self.theme, s);
             }
             let cy = r.y + r.h / 2.0;
-            text.draw_centred(canvas, (r.x + r.w / 2.0, cy - 4.0 * s), icon::USERS, 22.4 * s, Face::Icons, p.accent_text);
+            text.draw_centred(canvas, (r.x + r.w / 2.0, cy - 2.0 * s), icon::USERS, 20.0 * s, Face::Icons, p.accent_text);
             let n = room.state.members.len().to_string();
-            let nw = text.width(&n, 12.0 * s, self.face_b).max(8.0 * s) + 14.0 * s;
-            let pill = Rect::new(r.x + (r.w - nw) / 2.0, cy + 8.0 * s, nw, 18.0 * s);
-            canvas.rounded(pill, 9.0 * s, p.accent_soft);
-            canvas.outline(pill, 9.0 * s, 1.0 * s, p.accent_border);
-            text.draw_centred(canvas, (pill.x + pill.w / 2.0, pill.y + 13.5 * s), &n, 12.0 * s, self.face_b, p.accent_text);
+            let nw = text.width(&n, 11.0 * s, self.face_b).max(8.0 * s) + 12.0 * s;
+            let pill = Rect::new(r.x + (r.w - nw) / 2.0, cy + 8.0 * s, nw, 16.0 * s);
+            canvas.rounded(pill, 8.0 * s, p.accent_soft);
+            text.draw_centred(canvas, (pill.x + pill.w / 2.0, pill.y + 12.0 * s), &n, 11.0 * s, self.face_b, p.accent_text);
             self.hits.push((r, Hit::People));
+            let m = Rect::new(x, y + half + gap, narrow, half);
+            let lit = self.hovered(m);
+            crate::style::draw_surface(canvas, m, &self.theme, s, if lit { p.surface_alt } else { p.surface }, lit);
+            if lit {
+                crate::style::draw_focus_ring(canvas, m, self.theme.sizes.panel_radius * s, p.accent, &self.theme, s);
+            }
+            let cy = m.y + m.h / 2.0;
+            text.draw_centred(canvas, (m.x + m.w / 2.0, cy + 2.0 * s), ui::LIST, 20.0 * s, Face::Icons, p.accent_text);
+            text.draw_centred(canvas, (m.x + m.w / 2.0, cy + 20.0 * s), "MENU", 9.5 * s, self.face_b, p.muted);
+            self.hits.push((m, Hit::Menu));
             x += narrow + gap;
         }
 
@@ -1136,10 +1207,14 @@ impl RoomUi {
             };
             let name_bar = Rect::new(r.x, r.y + r.h - 24.0 * s, r.w, 24.0 * s);
             canvas.push_clip(r);
-            canvas.fill(name_bar, Rgba(0, 0, 0, 153));
+            ui.name_strip(canvas, name_bar);
             canvas.pop_clip();
             let fitted = text.fit(&label, 12.8 * s, ui.face_r, r.w - 16.0 * s).into_owned();
-            text.draw(canvas, (r.x + 8.0 * s, name_bar.y + 16.5 * s), &fitted, 12.8 * s, ui.face_r, Rgba(255, 255, 255, 255));
+            let ink = match ui.theme.style {
+                crate::theme::UiStyle::Folio | crate::theme::UiStyle::Forge01 => p.text,
+                _ => Rgba(255, 255, 255, 255),
+            };
+            text.draw(canvas, (r.x + 8.0 * s, name_bar.y + 16.5 * s), &fitted, 12.8 * s, ui.face_r, ink);
             let drop = (host).then_some(DropTo::Member(member.id));
             ui.tile_frame(canvas, p, r, drop, false);
             if let Some(drop) = drop {
@@ -1472,23 +1547,20 @@ impl RoomUi {
         self.hits.push((r, Hit::Inside));
     }
 
-    /// **The games menu**, the host's start menu: the game that plays on top, as the pause menu
-    /// shows it (its banner and logo), then tabs for the systems and a search, and the games as the
-    /// main window's thumbnail cards. One chosen starts in place of the one that plays.
-    #[allow(clippy::too_many_lines)]
+    /// **The games menu**, the host's start menu: the game that plays in a header as the pause
+    /// menu shows it (its banner feathered behind, a status badge, its emulator's wordmark, its
+    /// cover with its logo or name, and what it is), and under it the front end's own landing
+    /// ([`RoomUi::picker`]), which the front end draws there.
     fn draw_games(&mut self, canvas: &mut Canvas<'_>, text: &mut Text, p: &Palette, room: &RoomView, (w, h): (f32, f32)) {
         let s = self.scale;
         let theme = self.theme;
         let c = theme.colours;
-        let width = (w - 40.0 * s).min(1240.0 * s);
-        let height = (h - self.bar_height - 40.0 * s).max(240.0 * s);
+        let width = (w - 40.0 * s).min(1400.0 * s);
+        let height = (h - self.bar_height - 40.0 * s).max(260.0 * s);
         let r = Rect::new(20.0 * s, h - self.bar_height - 20.0 * s - height, width, height);
         crate::style::draw_surface(canvas, r, &theme, s, c.panel, true);
         self.hits.push((r, Hit::Inside));
         canvas.push_clip(r);
-        let pad = 16.0 * s;
-
-        // The game that plays, as the pause menu has it.
         let playing = &room.state.game;
         let art = self.art.get(&playing.id).cloned().unwrap_or_else(|| GameArt {
             name: playing.title.clone(),
@@ -1496,148 +1568,55 @@ impl RoomUi {
             ..GameArt::default()
         });
         let sys = &crate::SYSTEMS[art.system.min(crate::SYSTEMS.len() - 1)];
-        let hero = Rect::new(r.x + pad, r.y + pad, r.w - 2.0 * pad, (height * 0.3).clamp(110.0 * s, 230.0 * s));
-        crate::style::draw_hero_header(
-            canvas,
-            text,
-            hero,
-            art.hero.as_deref(),
-            art.logo.as_deref(),
-            art.cover.as_deref(),
-            art.blur.as_deref(),
-            &art.name,
-            sys.label,
-            crate::home::short_system_code(sys.folder),
-            art.year,
-            system_logos().get(art.system).and_then(Option::as_ref),
-            c.system(art.system),
-            art.stage,
-            &theme,
-            s,
-        );
-        let chip = if room.state.changing.is_some() { "STARTING THE NEXT GAME" } else { "NOW PLAYING" };
-        let cw = text.width(chip, 11.0 * s, self.face_b) + 20.0 * s;
-        let chip_r = Rect::new(hero.x + 12.0 * s, hero.y + 12.0 * s, cw, 24.0 * s);
-        canvas.rounded(chip_r, 12.0 * s, c.accent);
-        text.draw_centred(canvas, (chip_r.x + cw / 2.0, chip_r.y + 16.5 * s), chip, 11.0 * s, self.face_b, c.on_accent);
-
-        // The systems' tabs, and the search.
-        let mut systems: Vec<usize> = room.games.iter().filter_map(|(id, _)| self.art.get(id).map(|a| a.system)).collect();
-        systems.sort_unstable();
-        systems.dedup();
-        let tabs_y = hero.y + hero.h + 12.0 * s;
-        let tab_h = 34.0 * s;
-        let search_w = (r.w * 0.28).clamp(160.0 * s, 300.0 * s);
-        let mut x = r.x + pad;
-        let tabs: Vec<(Option<usize>, &str)> =
-            std::iter::once((None, "All")).chain(systems.iter().map(|&i| (Some(i), crate::SYSTEMS[i].label))).collect();
-        for (tab, label) in tabs {
-            let lw = text.width(label, theme.types.button.size * s, self.face_b) + 28.0 * s;
-            if x + lw > r.x + r.w - pad - search_w - 12.0 * s {
-                break;
-            }
-            let t = Rect::new(x, tabs_y, lw, tab_h);
-            let on = self.games_tab == tab;
-            crate::style::draw_button(canvas, text, t, None, label, on, self.hovered(t) && !on, &theme, s);
-            self.hits.push((t, Hit::Tab(tab)));
-            x += lw + 8.0 * s;
+        let head = Rect::new(r.x, r.y, r.w, 78.0 * s);
+        if let Some(hero) = art.hero.as_deref().or(art.blur.as_deref()) {
+            let light = crate::style::is_light(c.background);
+            canvas.image_feathered(head, 0.0, hero, if light { 0.22 } else { 0.4 }, true, [0.0, 0.0, 0.0, 0.85]);
         }
-        let search = Rect::new(r.x + r.w - pad - search_w, tabs_y, search_w, tab_h);
-        let focused = self.input == Some(Input::Search);
-        crate::style::draw_surface(canvas, search, &theme, s * 0.6, c.background, false);
-        if focused {
-            crate::style::draw_focus_ring(canvas, search, theme.sizes.radius * s, c.accent, &theme, s);
+        canvas.fill(Rect::new(head.x, head.y, head.w, 3.0 * s), c.system(art.system));
+        canvas.fill(Rect::new(head.x, head.y + head.h - 1.0, head.w, 1.0), c.high);
+        let mut x = head.x + 16.0 * s;
+        let top = head.y + 14.0 * s;
+        if let Some(cover) = art.cover.as_deref() {
+            let cr = Rect::new(x, top, 40.0 * s, 52.0 * s);
+            canvas.fill(cr, c.background);
+            canvas.image_contain(cr, cover, 1.0);
+            canvas.outline(cr, 0.0, 1.0, c.high);
+            x += cr.w + 12.0 * s;
         }
-        text.draw(canvas, (search.x + 10.0 * s, search.y + 23.0 * s), ui::SEARCH, 14.0 * s, Face::Icons, c.dim);
-        let shown = if self.search.is_empty() { "Search games..." } else { self.search.as_str() };
-        let shown = text.fit_tail(shown, 13.5 * s, self.face_r, search.w - 44.0 * s).to_owned();
-        let tw = text.draw(canvas, (search.x + 32.0 * s, search.y + 22.0 * s), &shown, 13.5 * s, self.face_r, if self.search.is_empty() { c.dim } else { c.text });
-        if focused && !self.search.is_empty() && crate::draw::caret_visible(Instant::now()) {
-            canvas.fill(Rect::new(search.x + 33.0 * s + tw, search.y + 9.0 * s, 1.5 * s, 16.0 * s), c.accent);
+        let (badge, badge_col) =
+            if room.state.changing.is_some() { ("STARTING THE NEXT GAME", c.accent) } else { ("NOW PLAYING", c.accent) };
+        canvas.fill(Rect::new(x, top + 2.0 * s, 7.0 * s, 7.0 * s), badge_col);
+        let bw = text.draw(canvas, (x + 12.0 * s, top + 9.5 * s), badge, 10.0 * s, Face::MonoBold, badge_col);
+        if let Some(wm) = crate::style::emulator_wordmark_by_folder(sys.folder) {
+            crate::style::draw_wordmark_badge(canvas, &wm, x + 12.0 * s + bw + 12.0 * s, top - 2.0 * s, 16.0 * s, 80.0 * s);
         }
-        self.hits.push((search, Hit::Search));
-
-        // The games, as the main window's tiles.
-        let grid = Rect::new(r.x + pad, tabs_y + tab_h + 12.0 * s, r.w - 2.0 * pad, r.y + r.h - pad - (tabs_y + tab_h + 12.0 * s));
-        let games = self.games_shown(room);
-        let gap = 14.0 * s;
-        let least = theme.cards.tile_width * s * 0.8;
-        let columns = (((grid.w + gap) / (least + gap)).floor() as usize).max(1);
-        let tile_w = (grid.w - gap * (columns as f32 - 1.0)) / columns as f32;
-        let tile_h = tile_w * theme.cards.tile_shape;
-        let rows = games.len().div_ceil(columns);
-        let total = rows as f32 * (tile_h + gap);
-        self.games_scroll = self.games_scroll.min((total - grid.h).max(0.0));
-        canvas.push_clip(grid);
-        for (at, (id, title)) in games.iter().enumerate() {
-            let (row, col) = (at / columns, at % columns);
-            let tile = Rect::new(grid.x + col as f32 * (tile_w + gap), grid.y + row as f32 * (tile_h + gap) - self.games_scroll, tile_w, tile_h);
-            if tile.y + tile.h < grid.y || tile.y > grid.y + grid.h {
-                continue;
-            }
-            let current = *id == playing.id;
-            let pending = room.state.changing.as_deref() == Some(id.as_str());
-            let lit = self.hovered(tile) && !current;
-            crate::style::draw_surface(canvas, tile, &theme, s, c.panel.alpha(236), lit || current);
-            self.draw_card(canvas, text, tile.inset(6.0 * s), id, title, s);
-            if current || pending {
-                let label = if current { "PLAYING" } else { "STARTING..." };
-                let lw = text.width(label, 11.0 * s, self.face_b) + 16.0 * s;
-                let b = Rect::new(tile.x + tile.w - lw - 10.0 * s, tile.y + 10.0 * s, lw, 22.0 * s);
-                canvas.rounded(b, 11.0 * s, c.accent);
-                text.draw_centred(canvas, (b.x + lw / 2.0, b.y + 15.5 * s), label, 11.0 * s, self.face_b, c.on_accent);
-            }
-            if current || lit {
-                let colour = self.art.get(id).map_or(c.accent, |a| c.system(a.system));
-                crate::style::draw_focus_ring(canvas, tile, theme.sizes.panel_radius * s, colour, &theme, s);
-            }
-            if !current && !pending {
-                let visible = Rect::new(tile.x, tile.y.max(grid.y), tile.w, (tile.y + tile.h).min(grid.y + grid.h) - tile.y.max(grid.y));
-                self.hits.push((visible, Hit::Game(at)));
-            }
+        let mut details = vec![sys.label.to_owned()];
+        if let Some(year) = art.year {
+            details.push(year.to_string());
         }
-        if games.is_empty() {
-            text.draw_centred(canvas, (grid.x + grid.w / 2.0, grid.y + 40.0 * s), "No games here", 15.0 * s, self.face_r, c.dim);
+        if let Some(stage) = art.stage {
+            details.push(stage.words().to_owned());
         }
+        details.push(format!("{} in the room", room.state.members.len()));
+        let sub = details.join("  \u{b7}  ");
+        let tw = head.x + head.w - 16.0 * s - x;
+        if let Some(logo) = art.logo.as_deref() {
+            let shape = logo.shape().max(0.2);
+            let lh = 26.0 * s;
+            let lw = (lh * shape).min(tw.min(320.0 * s));
+            canvas.image_contain(Rect::new(x, top + 16.0 * s, lw, lh), logo, 1.0);
+        } else {
+            let name = text.fit(&art.name, 17.0 * s, theme.types.heading.face, tw).into_owned();
+            text.draw(canvas, (x, top + 36.0 * s), &name, 17.0 * s, theme.types.heading.face, c.text);
+        }
+        let sub = text.fit(&sub, 10.5 * s, Face::Mono, tw).into_owned();
+        text.draw(canvas, (x, top + 56.0 * s), &sub, 10.5 * s, Face::Mono, c.dim);
         canvas.pop_clip();
-        canvas.pop_clip();
-        let _ = p;
-    }
-
-    /// A game's card as the main window's tiles draw it: its picture with its name under it, or
-    /// the style's card for a game with no art.
-    fn draw_card(&self, canvas: &mut Canvas<'_>, text: &mut Text, card: Rect, id: &str, title: &str, s: f32) {
-        let theme = &self.theme;
-        let art = self.art.get(id);
-        if let Some(cover) = art.and_then(|a| a.cover.as_ref()) {
-            let kind = theme.cards.tile_name;
-            let mut area = card;
-            area.h -= kind.size * s * 1.9;
-            let face = if theme.style == crate::theme::UiStyle::Folio { Face::SerifBold } else { kind.face };
-            let name = text.fit(title, kind.size * s, face, card.w - 8.0 * s).into_owned();
-            text.draw_centred(canvas, (card.x + card.w / 2.0, card.y + card.h - kind.size * s * 0.45), &name, kind.size * s, face, theme.colours.text);
-            crate::cards::picture(canvas, area, cover, theme, s);
-            if let Some(stage) = art.and_then(|a| a.stage) {
-                crate::cards::stage(canvas, text, area, stage, theme, s);
-            }
-            return;
-        }
-        let system = art.map_or(0, |a| a.system);
-        let sys = &crate::SYSTEMS[system.min(crate::SYSTEMS.len() - 1)];
-        crate::style::draw_no_art_card(
-            canvas,
-            text,
-            card,
-            title,
-            sys.label,
-            crate::home::short_system_code(sys.folder),
-            art.and_then(|a| a.year),
-            system_logos().get(system).and_then(Option::as_ref),
-            theme.colours.system(system),
-            theme,
-            s,
-            false,
-        );
+        // The front end's landing, under the header, with an edge of the panel around it.
+        let inset = 4.0 * s;
+        self.picker = Some(Rect::new(r.x + inset, head.y + head.h, r.w - 2.0 * inset, r.y + r.h - inset - (head.y + head.h)).snapped());
+        let _ = (p, text);
     }
 
     fn draw_name(&mut self, canvas: &mut Canvas<'_>, text: &mut Text, p: &Palette, name: &str, (w, h): (f32, f32)) {
@@ -1826,16 +1805,18 @@ mod tests {
     }
 
     #[test]
-    fn the_host_changes_the_game_from_the_games_menu() {
+    fn the_games_menu_leaves_the_library_its_place() {
         let mut ui = RoomUi::new();
         let r = room(1);
         drawn(&mut ui, &r);
+        assert!(ui.picker().is_none());
         let games = centre(&ui, Hit::Games);
         click(&mut ui, &r, games);
         drawn(&mut ui, &r);
-        assert!(!ui.hits.iter().any(|(_, h)| *h == Hit::Game(0)), "the game that plays is not chosen again");
-        let two = centre(&ui, Hit::Game(1));
-        assert_eq!(click(&mut ui, &r, two), [UiDoes::Room(ToRoom::ChangeGame { game_id: "g2".into() })]);
+        let place = ui.picker().expect("the library's place");
+        assert!(ui.in_picker((place.x + place.w / 2.0, place.y + place.h / 2.0)));
+        ui.close_games();
+        assert!(ui.picker().is_none());
     }
 
     #[test]
@@ -1877,7 +1858,9 @@ mod pictures {
             chat: Vec::new(),
             games: (1..=14).map(|i| (format!("g{i}"), format!("Game number {i}"))).collect(),
         };
-        let theme = crate::theme::ThemeSpec::default().resolve(Some(true), None);
+        let style = std::env::var("ROOM_UI_STYLE").ok().and_then(|v| crate::theme::UiStyle::parse(&v)).unwrap_or_default();
+        let spec = crate::theme::ThemeSpec { style, ..crate::theme::ThemeSpec::default() };
+        let theme = spec.resolve(Some(std::env::var("ROOM_UI_LIGHT").is_err()), None);
         let (w, h) = (1600u32, 900u32);
         let mut shoot = |ui: &mut RoomUi, name: &str| {
             let mut pixels = vec![0u8; (w * h * 4) as usize];
