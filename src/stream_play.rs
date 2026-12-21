@@ -380,7 +380,9 @@ impl Playing {
     /// Plays the room's next game on the same window, in place of the last.
     pub fn swap(&self, opened: Opened) {
         let sound = Arc::clone(&self.sound);
-        let volume = self.me.upgrade();
+        // Weak: the stream lives in this game, which a strong one would never let go.
+        let volume = self.me.clone();
+        let mut cushion = Cushion::default();
         let waker = Arc::clone(&self.waker);
         let decoder = match OpenH264::new() {
             Ok(decoder) => decoder,
@@ -393,13 +395,13 @@ impl Playing {
                 }
             }),
             sound: Box::new(move |pcm| {
-                let gain = volume.as_ref().map_or(1.0, |p| f32::from_bits(p.volume.load(Ordering::Relaxed)));
+                let gain = volume.upgrade().map_or(1.0, |p| f32::from_bits(p.volume.load(Ordering::Relaxed)));
                 if let Some(feed) = lock(&sound).as_ref() {
                     if (gain - 1.0).abs() < f32::EPSILON {
-                        feed.push(pcm);
+                        cushion.push(feed, pcm);
                     } else {
                         let quieter: Vec<i16> = pcm.iter().map(|&s| (f32::from(s) * gain) as i16).collect();
-                        feed.push(&quieter);
+                        cushion.push(feed, &quieter);
                     }
                 }
             }),
@@ -776,6 +778,58 @@ impl Console for StreamConsole {
 pub fn hosting(welcome: &FromRoom) -> bool {
     matches!(welcome, FromRoom::Welcome { links: Some(_), .. })
         || matches!(welcome, FromRoom::Welcome { you, room, .. } if room.member(*you).is_some_and(|m| m.role == Role::Host))
+}
+
+/// **The stream's sound cushion**, as Selkies' player keeps one: packets come from the server in
+/// lumps (behind the video they share the socket with), and the device takes sound at a steady
+/// rate. After the device ran dry, what comes is held until the target depth is there and then
+/// given at once; each time it ran dry on a late packet the target deepens a step, and a long clean
+/// stretch takes a step back. Depths are in frames of sound at the stream's 48 kHz.
+struct Cushion {
+    held: Vec<i16>,
+    priming: bool,
+    target: usize,
+    clean_since: Instant,
+}
+
+impl Cushion {
+    /// Two packets of 20 ms, as Selkies' floor.
+    const LEAST: usize = 1920;
+    /// 80 ms at most.
+    const MOST: usize = 3840;
+    /// 5 ms.
+    const STEP: usize = 240;
+    /// How long without running dry before the target takes a step back.
+    const CLEAN: Duration = Duration::from_secs(20);
+
+    fn push(&mut self, feed: &SoundFeed, pcm: &[i16]) {
+        let queued = feed.queued();
+        if !self.priming && queued == 0 {
+            self.priming = true;
+            self.target = (self.target + Self::STEP).min(Self::MOST);
+            self.clean_since = Instant::now();
+        }
+        if self.priming {
+            self.held.extend_from_slice(pcm);
+            if self.held.len() / 2 + queued >= self.target + feed.period() {
+                feed.push(&self.held);
+                self.held.clear();
+                self.priming = false;
+            }
+            return;
+        }
+        feed.push(pcm);
+        if self.target > Self::LEAST && self.clean_since.elapsed() >= Self::CLEAN {
+            self.target -= Self::STEP;
+            self.clean_since = Instant::now();
+        }
+    }
+}
+
+impl Default for Cushion {
+    fn default() -> Self {
+        Self { held: Vec::new(), priming: true, target: Self::LEAST, clean_since: Instant::now() }
+    }
 }
 
 /// How often the Detailed overlay's frame time graph is drawn again.
