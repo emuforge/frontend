@@ -64,6 +64,9 @@ pub struct Readings {
     pub rtt_ms: Option<f64>,
     /// The last picture's decode, in milliseconds.
     pub decode_ms: Option<f64>,
+    /// What decodes the stream on this side (`VAAPI`, `NVDEC`, `openh264`); empty before a
+    /// picture.
+    pub decoder: &'static str,
     /// The server's GPU, in percent.
     pub gpu: Option<f64>,
     /// The server's CPU, in percent.
@@ -121,6 +124,12 @@ const RED: Rgba = Rgba(0xef, 0x53, 0x50, 255);
 const AMBER: Rgba = Rgba(0xfa, 0xcc, 0x15, 255);
 const TRACE: Rgba = Rgba(0x00, 0xff, 0x41, 255);
 const SHADOW: Rgba = Rgba(0, 0, 0, 255);
+
+/// The decode's time, after what decodes where that is known: `VAAPI 2.97 ms`.
+fn decode(r: &Readings) -> String {
+    let time = r.decode_ms.map_or_else(|| "-- ms".to_owned(), |d| format!("{d:.2} ms"));
+    if r.decoder.is_empty() { time } else { format!("{} {time}", r.decoder) }
+}
 
 fn figure(value: Option<f64>, places: usize) -> String {
     value.map_or_else(|| "--".to_owned(), |v| format!("{v:.places$}"))
@@ -257,7 +266,7 @@ impl Hud<'_, '_, '_> {
 
         let mut sub = base + 5.4 * s + 4.0 * s + 12.0 * s;
         for (label, value) in [
-            ("Decode", r.decode_ms.map_or_else(|| "-- ms".to_owned(), |d| format!("{d:.2} ms"))),
+            ("Decode", decode(r)),
             ("Frametime", frametime.map_or_else(|| "-- ms".to_owned(), |f| format!("{f:.1} ms"))),
         ] {
             self.say((left, sub), label, 13.0, RED);
@@ -329,6 +338,16 @@ mod tests {
         r.encoder = "x264enc".into();
         assert_eq!(r.codec(), "H264");
     }
+
+    #[test]
+    fn the_decode_says_what_decodes() {
+        let mut r = Readings { decode_ms: Some(2.971), ..Readings::default() };
+        assert_eq!(decode(&r), "2.97 ms");
+        r.decoder = "VAAPI";
+        assert_eq!(decode(&r), "VAAPI 2.97 ms");
+        r.decode_ms = None;
+        assert_eq!(decode(&r), "VAAPI -- ms");
+    }
 }
 
 #[cfg(test)]
@@ -351,6 +370,7 @@ mod picture {
             mbps: Some(4.31),
             rtt_ms: Some(0.6),
             decode_ms: Some(2.97),
+            decoder: "VAAPI",
             gpu: Some(7.0),
             cpu: Some(2.0),
             mem_used: Some(6_400_000_000),

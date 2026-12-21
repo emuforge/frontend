@@ -25,7 +25,7 @@ use forge_app::standalone::{
     Console, Core, Input, LoadPaths, Opens, PLAYERS, Pace, SoundFeed, Start, Waker,
 };
 use forge_stream::game::{FromGame, ToGame};
-use forge_stream::native::{Hooks, OpenH264, READ_TIMEOUT, Socket, Stream};
+use forge_stream::native::{Auto, Hooks, READ_TIMEOUT, Socket, Stream};
 use forge_stream::room::{FromRoom, Role, ToRoom};
 use serde_json::Value;
 use tungstenite::Message;
@@ -402,7 +402,8 @@ impl Playing {
         let volume = self.me.clone();
         let mut cushion = Cushion::default();
         let waker = Arc::clone(&self.waker);
-        let decoder = match OpenH264::new() {
+        // The GPU's decoder through the system's FFmpeg where there is one, else openh264.
+        let decoder = match Auto::new() {
             Ok(decoder) => decoder,
             Err(e) => return self.end(format!("No video decoder: {e}")),
         };
@@ -952,6 +953,7 @@ impl NativeBar {
             mbps: self.mbps,
             rtt_ms: figures.rtt_ms,
             decode_ms: (figures.measured.pictures > 0).then_some(figures.measured.decode_ms),
+            decoder: figures.measured.decoder,
             gpu: server.and_then(|s| s.gpu_percent),
             cpu: server.map(|s| s.cpu_percent),
             mem_used: server.map(|s| s.mem_used),
