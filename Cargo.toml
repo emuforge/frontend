@@ -44,6 +44,8 @@ forge-disc = { git = "https://github.com/emuforge/forge", rev = "c497c2772d0b7a7
 forge-menu = { git = "https://github.com/emuforge/forge", rev = "c497c2772d0b7a790c8fd58c9fef7521ab16284d" }
 forge-theme = { git = "https://github.com/emuforge/forge", rev = "c497c2772d0b7a790c8fd58c9fef7521ab16284d" }
 forge-zip = { git = "https://github.com/emuforge/forge", rev = "c497c2772d0b7a790c8fd58c9fef7521ab16284d" }
+# MPL-2.0: playing a game that runs on a server, and its room.
+forge-stream = { git = "https://github.com/emuforge/forge", rev = "c497c2772d0b7a790c8fd58c9fef7521ab16284d" }
 
 # Native hosts: SQLite library file, HTTP client, and dynamic forge-c core host.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
@@ -52,6 +54,7 @@ ureq = { version = "3.1", default-features = false, features = ["rustls", "gzip"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 webpki-roots = "1"
 forge-c = { git = "https://github.com/emuforge/forge", rev = "c497c2772d0b7a790c8fd58c9fef7521ab16284d" }
+forge-stream = { git = "https://github.com/emuforge/forge", rev = "c497c2772d0b7a790c8fd58c9fef7521ab16284d", features = ["native"] }
 
 # MPL-2.0: optional third-party libretro cores from the player's folder on desktop.
 [target.'cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))'.dependencies]
@@ -73,3 +76,14 @@ opt-level = 1
 lto = "thin"
 codegen-units = 4
 debug = "line-tables-only"
+
+# The forge beside this repository, until its commits are on GitHub.
+[patch."https://github.com/emuforge/forge"]
+forge-app = { path = "../forge/crates/forge-app" }
+forge-c = { path = "../forge/crates/forge-c" }
+forge-disc = { path = "../forge/crates/forge-disc" }
+forge-libretro = { path = "../forge/crates/forge-libretro" }
+forge-menu = { path = "../forge/crates/forge-menu" }
+forge-stream = { path = "../forge/crates/forge-stream" }
+forge-theme = { path = "../forge/crates/forge-theme" }
+forge-zip = { path = "../forge/crates/forge-zip" }

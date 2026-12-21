@@ -46,6 +46,7 @@ pub mod qr;
 pub mod range_reader;
 pub mod remote;
 pub mod report;
+pub mod room_menu;
 pub mod save_picker;
 pub mod saves;
 pub mod saves_view;

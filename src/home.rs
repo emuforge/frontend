@@ -3599,10 +3599,6 @@ impl Home {
     }
 
     fn launch_version(&mut self, version: Option<usize>, mode: LaunchMode) -> Flow {
-        if mode == LaunchMode::MultiStream {
-            self.say("Multiplayer streaming rooms coming soon");
-            return Flow::Stay;
-        }
         let Some(group) = self.chosen_group() else { return Flow::Stay };
         let at = version.and_then(|v| group.versions.get(v).copied()).unwrap_or(group.chosen());
         let entry_snapshot = self.entry(at).clone();
@@ -3616,8 +3612,8 @@ impl Home {
         {
             let _ = fallback_id;
             let has_local = crate::cores::loaded(&player.name()).is_some_and(|c| c.is_playable());
-            let effective_mode = if mode == LaunchMode::Stream {
-                LaunchMode::Stream
+            let effective_mode = if matches!(mode, LaunchMode::Stream | LaunchMode::MultiStream) {
+                mode
             } else if !has_local {
                 if self.server_streaming {
                     LaunchMode::Stream
@@ -3664,7 +3660,7 @@ impl Home {
                 cover,
                 discs,
                 disc,
-                streamed: effective_mode == LaunchMode::Stream,
+                streamed: matches!(effective_mode, LaunchMode::Stream | LaunchMode::MultiStream),
             });
             self.pending_launch = Some((
                 play.system,

@@ -42,7 +42,9 @@ use crate::mobile::{FrameMetrics, Overscroll};
 use crate::report::{self, CompatStage, PendingReport, ReportKind};
 use crate::saves::{self, SaveBackup};
 use crate::setup::MobileCtrlTab;
+use crate::room_menu::{PHRASES, RoomDoes, RoomPage, RoomView};
 use crate::theme::{DARK, THEME, Theme};
+use forge_stream::room::ToRoom;
 
 /// A page of the in-game pause menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,6 +63,8 @@ pub enum Page {
     Settings(SettingCategory),
     /// Compatibility and bug reporting.
     Report,
+    /// The room of a game that several play ([`crate::room_menu`]).
+    Room(RoomPage),
 }
 
 impl Page {
@@ -73,6 +77,7 @@ impl Page {
             Self::Controls => "Controls",
             Self::Settings(cat) => cat.label(),
             Self::Report => "Report Compatibility / Bug",
+            Self::Room(page) => page.title(),
         }
     }
 
@@ -164,6 +169,8 @@ pub enum Does {
     OpenHelp,
     /// Open selkies.io, the project a streamed game is carried by.
     OpenSelkies,
+    /// Something in the room ([`crate::room_menu`]).
+    Room(RoomDoes),
     /// Nothing: informational row.
     Nothing,
 }
@@ -181,6 +188,8 @@ pub struct Row {
     pub does: Does,
     /// Where it is between its ends, for a setting that is a slider.
     pub slide: Option<Slide>,
+    /// A colour of its own, such as a seat's player colour.
+    pub colour: Option<crate::draw::Rgba>,
 }
 
 /// A setting that is a slider.
@@ -210,7 +219,14 @@ impl Slide {
 
 impl Row {
     fn new(label: impl Into<String>, does: Does) -> Self {
-        Self { label: label.into(), value: String::new(), detail: String::new(), does, slide: None }
+        Self {
+            label: label.into(),
+            value: String::new(),
+            detail: String::new(),
+            does,
+            slide: None,
+            colour: None,
+        }
     }
 
     fn value(mut self, value: impl Into<String>) -> Self {
@@ -520,6 +536,12 @@ pub struct InGame {
     pending_stream_changes: Vec<(String, String)>,
     /// What the stream runs at, in words, as the session last reported it.
     stream_note: String,
+    /// The room of the game, when several play it.
+    room: Option<RoomView>,
+    /// What was asked of the room and is not sent yet.
+    room_asks: Vec<ToRoom>,
+    /// Text to put on the clipboard, which the app or the page does.
+    copy: Option<String>,
 }
 
 impl Default for InGame {
@@ -627,12 +649,43 @@ impl InGame {
             cached_store: std::cell::RefCell::new(None),
             pending_stream_changes: Vec::new(),
             stream_note: String::new(),
+            room: None,
+            room_asks: Vec::new(),
+            copy: None,
         }
     }
 
     /// Keeps what the stream runs at (`forge_app::stream::describe`), shown under Stream scaling.
     pub fn set_stream_note(&mut self, note: &str) {
         note.clone_into(&mut self.stream_note);
+    }
+
+    /// The room of the game, when several play it, or none.
+    pub fn set_room(&mut self, room: Option<RoomView>) {
+        self.room = room;
+        self.changed = true;
+    }
+
+    /// The room, to change as it says what happens.
+    pub fn room_mut(&mut self) -> Option<&mut RoomView> {
+        self.changed = true;
+        self.room.as_mut()
+    }
+
+    /// The room, as it is.
+    #[must_use]
+    pub fn room(&self) -> Option<&RoomView> {
+        self.room.as_ref()
+    }
+
+    /// What was asked of the room since the last call, for the room's socket.
+    pub fn take_room_asks(&mut self) -> Vec<ToRoom> {
+        std::mem::take(&mut self.room_asks)
+    }
+
+    /// Text to put on the clipboard, once.
+    pub fn take_copy(&mut self) -> Option<String> {
+        self.copy.take()
     }
 
     /// Drains live streaming setting changes `(id, value)` produced since the last turn.
@@ -1174,6 +1227,11 @@ impl InGame {
     pub fn rows(&self, page: Page, game: &dyn Control) -> Vec<Row> {
         let mut rows = self.rows_of(page, game);
         if page == Page::Main
+            && let Some(room) = &self.room
+        {
+            self.room_main(room, &mut rows);
+        }
+        if page == Page::Main
             && !self.is_forge01()
             && let Some(volume) = self.volume_row(game)
         {
@@ -1187,6 +1245,123 @@ impl InGame {
             rows.insert(at, volume);
         }
         rows
+    }
+
+    /// The first page in a room: the room's own row after Resume; a guest has only what is theirs
+    /// (resume, the room, controls, volume and the stream's settings), and leaves where the host
+    /// ends the room.
+    fn room_main(&self, room: &RoomView, rows: &mut Vec<Row>) {
+        let host = room.hosting();
+        if !host {
+            rows.retain(|r| {
+                matches!(
+                    r.does,
+                    Does::Resume
+                        | Does::Open(Page::Controls)
+                        | Does::Open(Page::Settings(SettingCategory::Streaming))
+                        | Does::Screenshot
+                        | Does::Ask(Ask::Quit)
+                ) || r.slide.is_some()
+            });
+        }
+        for row in rows.iter_mut().filter(|r| r.does == Does::Ask(Ask::Quit)) {
+            if host {
+                row.label = "End Room".into();
+                row.detail = "End the game for everyone in the room".into();
+            } else {
+                row.label = "Leave Room".into();
+                row.detail = "Leave; the game goes on for the others".into();
+            }
+        }
+        let playing = room.state.seats.iter().flatten().count();
+        let watching = room.viewers().len();
+        let mut row = Row::new("Room", Does::Open(Page::Room(RoomPage::People)))
+            .value(format!("{playing} playing"))
+            .detail(match watching {
+                0 => "Seats, invite links, chat and the next game".to_owned(),
+                n => format!("{n} watching \u{b7} seats, invite links, chat and the next game"),
+            });
+        row.colour = room.my_seats().first().map(|&seat| self.theme.colours.player(seat));
+        let at = rows.iter().position(|r| r.does == Does::Resume).map_or(0, |at| at + 1);
+        rows.insert(at, row);
+    }
+
+    /// The pages of the room.
+    fn room_rows(&self, page: RoomPage) -> Vec<Row> {
+        let Some(room) = &self.room else { return Vec::new() };
+        let host = room.hosting();
+        match page {
+            RoomPage::People => {
+                let mut rows: Vec<Row> = room
+                    .seat_rows()
+                    .into_iter()
+                    .map(|(seat, who, detail)| {
+                        let mut row = Row::new(format!("Player {}", seat + 1), Does::Room(RoomDoes::Seat(seat)))
+                            .value(who)
+                            .detail(detail);
+                        row.colour = Some(self.theme.colours.player(seat));
+                        row
+                    })
+                    .collect();
+                for viewer in room.viewers() {
+                    rows.push(Row::new(viewer.name.clone(), Does::Nothing).value("Watching"));
+                }
+                if host {
+                    rows.push(
+                        Row::new("Invite Players", Does::Open(Page::Room(RoomPage::Link(true))))
+                            .detail("A link and a code that let someone in to play"),
+                    );
+                    rows.push(
+                        Row::new("Invite Viewers", Does::Open(Page::Room(RoomPage::Link(false))))
+                            .detail("A link and a code that let someone in to watch and chat"),
+                    );
+                }
+                rows.push(
+                    Row::new("Chat", Does::Open(Page::Room(RoomPage::Chat)))
+                        .value(format!("{}", room.chat.len()))
+                        .detail(room.chat.last().map_or_else(
+                            || "Say something to the room".to_owned(),
+                            |l| format!("{}: {}", l.name, l.text),
+                        )),
+                );
+                if host {
+                    rows.push(
+                        Row::new("Change Game", Does::Open(Page::Room(RoomPage::Games)))
+                            .detail("Everyone stays in the room and their seats"),
+                    );
+                }
+                rows
+            }
+            RoomPage::Link(play) => {
+                let link = room.link(play).unwrap_or_default().to_owned();
+                vec![
+                    Row::new(link, Does::Room(RoomDoes::Copy(play))).value("Copy").detail(if play {
+                        "Anyone with this link joins to play, in a free seat"
+                    } else {
+                        "Anyone with this link joins to watch and chat"
+                    }),
+                ]
+            }
+            RoomPage::Chat => {
+                let mut rows: Vec<Row> = PHRASES
+                    .iter()
+                    .enumerate()
+                    .map(|(at, text)| Row::new(*text, Does::Room(RoomDoes::Say(at))).value("Say"))
+                    .collect();
+                for line in room.chat.iter().rev() {
+                    let mut row = Row::new(line.text.clone(), Does::Nothing).value(line.name.clone());
+                    row.colour = room.state.seats_of(line.from).first().map(|&s| self.theme.colours.player(s));
+                    rows.push(row);
+                }
+                rows
+            }
+            RoomPage::Games => room
+                .games
+                .iter()
+                .enumerate()
+                .map(|(at, (_, title))| Row::new(title.clone(), Does::Room(RoomDoes::Change(at))))
+                .collect(),
+        }
     }
 
     fn rows_of(&self, page: Page, game: &dyn Control) -> Vec<Row> {
@@ -1479,6 +1654,7 @@ impl InGame {
                 }
                 rows
             }
+            Page::Room(room) => self.room_rows(room),
             Page::Report => {
                 let current =
                     self.current_compat.map_or("Checking emuforge.org...", CompatStage::label);
@@ -1591,7 +1767,7 @@ impl InGame {
             (None, Page::Settings(_)) => {
                 format!("Left/Right  Change      {south_lbl}  Next      {east_lbl}  Back")
             }
-            (None, Page::Report) => {
+            (None, Page::Report | Page::Room(_)) => {
                 format!("{south_lbl}  Select      {east_lbl}  Back      Start  Resume")
             }
         };
@@ -2010,6 +2186,24 @@ impl InGame {
                 }
                 MenuFlow::Stay
             }
+            Does::Room(RoomDoes::Copy(play)) => {
+                if let Some(link) = self.room.as_ref().and_then(|r| r.link(play)) {
+                    self.copy = Some(link.to_owned());
+                    self.said = "Link copied".into();
+                }
+                MenuFlow::Stay
+            }
+            Does::Room(does) => {
+                if let Some(room) = &self.room
+                    && let Some(said) = room.act(does, &mut self.room_asks)
+                {
+                    self.said = said;
+                }
+                if matches!(does, RoomDoes::Change(_)) {
+                    return MenuFlow::Resume;
+                }
+                MenuFlow::Stay
+            }
             Does::Nothing => MenuFlow::Stay,
         }
     }
@@ -2220,6 +2414,10 @@ impl InGame {
             Page::Settings(SettingCategory::Input) => ui::CONTROLLER,
             Page::Settings(SettingCategory::Streaming) => ui::GLOBE,
             Page::Report => ui::INFO,
+            Page::Room(RoomPage::People) => ui::CONTROLLER,
+            Page::Room(RoomPage::Link(_)) => ui::LINK,
+            Page::Room(RoomPage::Chat) => ui::LIST,
+            Page::Room(RoomPage::Games) => ui::PLAY,
         }
     }
 
@@ -2245,6 +2443,10 @@ impl InGame {
             Does::Setting(_) | Does::StreamSetting(_) | Does::CycleProfile(_) => ui::SLIDERS,
             Does::ReportStage(_) | Does::ReportBug => ui::INFO,
             Does::OpenHelp | Does::OpenSelkies => ui::LINK,
+            Does::Room(RoomDoes::Seat(_)) => ui::CONTROLLER,
+            Does::Room(RoomDoes::Say(_)) => ui::LIST,
+            Does::Room(RoomDoes::Copy(_)) => ui::LINK,
+            Does::Room(RoomDoes::Change(_)) => ui::PLAY,
             Does::Ask(Ask::Quit) => ui::CLOSE,
             Does::Ask(_) => ui::REFRESH,
             Does::Nothing => ui::INFO,
@@ -3098,7 +3300,7 @@ impl InGame {
                     canvas.outline(r, 12.0 * u, 1.0 * u, c.danger.alpha(120));
                 }
 
-                let icon_col = if danger { c.danger } else { c.accent };
+                let icon_col = if danger { c.danger } else { row.colour.unwrap_or(c.accent) };
                 let icon =
                     if row.slide.is_some() { ui::SPEAKER } else { Self::does_icon(row.does) };
                 self.text.draw(
@@ -4246,6 +4448,10 @@ fn forge_action(does: Does) -> Option<(&'static str, bool)> {
         Does::Ask(Ask::SoftReset) => ("SOFT RESET", false),
         Does::Ask(Ask::HardReset) => ("POWER CYCLE", true),
         Does::Ask(Ask::Quit) => ("QUIT", true),
+        Does::Room(RoomDoes::Seat(_)) => ("SEAT", false),
+        Does::Room(RoomDoes::Say(_)) => ("SAY", false),
+        Does::Room(RoomDoes::Copy(_)) => ("COPY", false),
+        Does::Room(RoomDoes::Change(_)) => ("PLAY", false),
         Does::Ask(_) => ("RESET", true),
         Does::Setting(_) | Does::StreamSetting(_) | Does::CycleProfile(_) | Does::Nothing => {
             return None;
@@ -4395,6 +4601,7 @@ impl InGame {
             (RailItem::Page(Page::Report), false) => "REPORT COMPAT / BUG",
             (RailItem::Page(Page::Main), true) => "RESET",
             (RailItem::Page(Page::Main), false) => "PROFILE / RESET",
+            (RailItem::Page(Page::Room(_)), _) => "ROOM",
             (RailItem::Quit, _) => "QUIT TO LIBRARY",
         }
     }
@@ -5055,6 +5262,7 @@ impl InGame {
                 "PROFILE / RESET // SESSION",
                 "Per-game profile, core defaults, and the console's reset lines".into(),
             ),
+            Page::Room(page) => (page.title(), "The people around the game, and its next game".into()),
         }
     }
 
@@ -7558,6 +7766,11 @@ fn draw_rows(
                 (r.w - 24.0 * u).max(0.0),
                 c.high.alpha(80),
             );
+        }
+        if let Some(colour) = row.colour {
+            // A seat's player colour, chosen or not.
+            let bar = Rect::new(r.x, r.y + 8.0 * u, 5.0 * u, r.h - 16.0 * u);
+            canvas.rounded(bar, 2.5 * u, colour);
         }
         let left = r.x + 18.0 * u;
         let logo = (row.does == Does::OpenSelkies).then(crate::style::selkies_logo).flatten();

@@ -63,6 +63,30 @@ impl Colours {
     pub fn system(&self, at: usize) -> Rgba {
         if self.systems.is_empty() { self.accent } else { self.systems[at % self.systems.len()] }
     }
+
+    /// **A player's colour, by their seat**, from the theme's own: the first player has its
+    /// accent, and the others the colours of its systems that are furthest from it and from each
+    /// other, so that a custom theme gives its own players' colours.
+    pub fn player(&self, seat: usize) -> Rgba {
+        let mut chosen = vec![self.accent];
+        let far = |a: Rgba, b: Rgba| {
+            let d = |x: u8, y: u8| (i32::from(x) - i32::from(y)).pow(2);
+            d(a.0, b.0) + d(a.1, b.1) + d(a.2, b.2)
+        };
+        while chosen.len() <= seat {
+            let next = self
+                .systems
+                .iter()
+                .copied()
+                .filter(|c| !chosen.contains(c))
+                .max_by_key(|&c| chosen.iter().map(|&o| far(c, o)).min().unwrap_or(0));
+            match next {
+                Some(colour) => chosen.push(colour),
+                None => return self.accent,
+            }
+        }
+        chosen[seat]
+    }
 }
 
 /// The size and face of a kind of text.
