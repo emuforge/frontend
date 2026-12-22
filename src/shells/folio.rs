@@ -586,6 +586,7 @@ fn draw_editorial_topbar(home: &mut Home, canvas: &mut Canvas<'_>, bar: Rect, u:
     let tabs_w = widths.iter().sum::<f32>() + tab_gap * 3.0 + 6.0 * u;
     let title_min = 130.0 * u;
     let pill_right = if show_menu { mr.x - 10.0 * u } else { right };
+    let pill_right = crate::live_rooms::draw_light(home, canvas, pill_right, cy, bh, u);
 
     let use_tabs = if pill_right - tabs_w >= lx + title_min {
         Some((view_tabs, widths, tabs_w))
@@ -2087,6 +2088,7 @@ pub(crate) fn draw_mobile(home: &mut Home, canvas: &mut Canvas<'_>, fm: FrameMet
         draw_mobile_landscape(home, canvas, fm, min_touch);
     }
 
+    crate::live_rooms::draw_strip(home, canvas, u);
     if home.systems_sheet {
         draw_mobile_systems_sheet(home, canvas, fm, min_touch);
     }
@@ -2460,12 +2462,11 @@ fn draw_mobile_landscape(
         Some(TabKind::System(s)) => SYSTEMS[s].name,
         None => "Archive",
     };
-    let tfit = home.text.fit(
-        title,
-        18.0 * u,
-        Face::SerifBold,
-        (view_r.x - (top_r.x + pad) - 8.0 * u).max(60.0),
-    );
+    let middle = top_r.y + top_h * 0.5;
+    let title_r =
+        crate::live_rooms::draw_light(home, canvas, view_r.x - 8.0 * u, middle, min_touch, u);
+    let tfit =
+        home.text.fit(title, 18.0 * u, Face::SerifBold, (title_r - (top_r.x + pad)).max(60.0));
     home.text.draw(
         canvas,
         (top_r.x + pad, top_r.y + top_h * 0.5 + 5.5 * u),

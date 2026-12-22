@@ -962,6 +962,7 @@ fn draw_header(home: &mut Home, canvas: &mut Canvas<'_>, bar: Rect, p: &Pal, u: 
         home.hits.push((menu, Hit::StartMenu));
         right = menu.x - 8.0 * u;
     }
+    right = crate::live_rooms::draw_light(home, canvas, right, by + bh * 0.5, bh, u);
 
     // REG-Vault quota pill is only shown while an active metadata scrape/scan is running.
     let scraping = crate::shells::regvault_scan(home);
@@ -3583,6 +3584,7 @@ pub fn draw_mobile(home: &mut Home, canvas: &mut Canvas<'_>, fm: FrameMetrics) {
         draw_palette(home, canvas, safe, &p, u, true);
     }
     draw_toast(home, canvas, Rect::new(safe.x, safe.y, safe.w, foot.y - safe.y), &p, u);
+    crate::live_rooms::draw_strip(home, canvas, u);
     // Shared modals (Start menu, versions, context menu, edit, quit) on top.
     super::draw_overlays(home, canvas, safe, u);
 }
@@ -3663,6 +3665,7 @@ fn draw_mobile_header(
         home.hits.push((menu, Hit::StartMenu));
         right = menu.x - 6.0 * u;
     }
+    right = crate::live_rooms::draw_light(home, canvas, right, by + bs * 0.5, bs, u);
     // View switch: icons only (>= 38dp touch targets).
     let seg = 38.0 * u;
     let (sw, cmd) = if portrait {
