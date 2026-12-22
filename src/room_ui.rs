@@ -3139,9 +3139,15 @@ impl RoomUi {
         let (label_h, row_h, gap) = (34.0 * s, 48.0 * s, 6.0 * s);
         let (mics, mic, cams, cam) = self.devices.clone().unwrap_or_default();
         let known = self.devices.is_some();
+        // Android has one microphone and no list: a headset's when it is plugged in.
+        let no_mics = if cfg!(target_os = "android") {
+            "The phone's own, or a headset's"
+        } else {
+            "No microphone was found."
+        };
         type Pick = fn(usize) -> Hit;
         let sections: [(&str, &str, Vec<Device>, String, Pick); 2] = [
-            ("Microphone", "No microphone was found.", mics, mic, Hit::MicPick),
+            ("Microphone", no_mics, mics, mic, Hit::MicPick),
             ("Webcam", "No webcam was found.", cams, cam, Hit::CamPick),
         ];
         // The system's own choice goes first; a list that is not there has one line in its place.
