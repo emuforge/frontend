@@ -35,6 +35,13 @@ games), and near-zero idle CPU in both GPU-accelerated and pure-software renderi
   (forge-app's `shell::GameBar`) and the page. `core_settings::set_stream_decodes` holds the Streaming settings to
   what this player decodes (forge-stream's `caps`).
   `stream_hud` is the app's stats overlay, drawn as the page's.
+- **`src/room_capture.rs`, `src/camera.rs`, `src/room_media.rs` and `src/voice.rs`:** cameras and
+  microphones in a room, in the format of `forge_stream::room`, as the browser's. `room_capture` has this device's: a
+  thread that opens and closes them, one that encodes the sound (Opus), and the camera's own, which encodes its pictures
+  (openh264). Its `Outbox` holds what waits for the room's socket, and leaves out pictures before sound. `camera` has
+  one small module for each system behind the `Camera` trait; microphones are forge-app's `mic`. `room_media` decodes the
+  others' pictures, `voice` plays them on a sound output of their own, each through a jitter buffer that follows the
+  sender's clock, and says who speaks by SealSkin's measure.
 - **`src/inspect.rs`:** zero-rasterization semantic UI inspector powering `emuforge --agent`.
 
 ## Permanent performance invariants

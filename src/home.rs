@@ -625,6 +625,9 @@ pub struct Home {
     /// The co-op bar over the game that plays from the server.
     #[cfg(not(target_family = "wasm"))]
     stream_bar: Option<crate::stream_play::NativeBar>,
+    /// The microphone and the camera that were chosen for a room, as the settings have them.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) room_devices: (String, String),
     /// The file here of the server's game that is started now.
     #[cfg(not(target_family = "wasm"))]
     game_here: Option<PathBuf>,
@@ -895,6 +898,8 @@ impl Home {
             streaming: None,
             #[cfg(not(target_family = "wasm"))]
             stream_bar: None,
+            #[cfg(not(target_family = "wasm"))]
+            room_devices: Default::default(),
             #[cfg(not(target_family = "wasm"))]
             game_here: None,
             waker: Waker::none(),
@@ -3684,8 +3689,11 @@ impl Home {
         let port: std::sync::Arc<dyn crate::room_menu::RoomPort> = playing.clone();
         playing.set_room(room.clone());
         self.in_game.set_room_port(room, Some(port));
-        self.stream_bar =
-            Some(crate::stream_play::NativeBar::new(playing.clone(), self.active_theme()));
+        self.stream_bar = Some(crate::stream_play::NativeBar::new(
+            playing.clone(),
+            self.active_theme(),
+            self.room_devices.clone(),
+        ));
         {
             use crate::room_menu::RoomPort;
             if playing.hosting {
@@ -3710,6 +3718,14 @@ impl Home {
                 .with_ports(self.ports.clone()),
         );
         self.changed = true;
+    }
+
+    /// The microphone and the camera for a room, when others were chosen in it since the last call.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn take_room_devices(&mut self) -> Option<(String, String)> {
+        let chosen = self.stream_bar.as_mut()?.take_devices()?;
+        self.room_devices.clone_from(&chosen);
+        Some(chosen)
     }
 
     fn back_from(&mut self, failed: Option<String>) {
