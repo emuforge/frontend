@@ -860,6 +860,7 @@ impl SetupView {
             self.display,
             setup.facts.android || settings.mobile_mode,
         );
+        text.set_least(fm.least_text());
         if fm.mobile {
             self.draw_mobile(canvas, text, theme, setup, settings, fm);
             return;
@@ -1680,7 +1681,7 @@ impl SetupView {
         let baseline = chip_y + chip_h * 0.5 + 5.0 * u;
         let widths: Vec<f32> = cats
             .iter()
-            .map(|cat| text.width(cat.label(), 13.5 * u, Face::Bold) + 42.0 * u)
+            .map(|cat| text.width(cat.label(), 13.5 * u, Face::Bold) + 48.0 * u)
             .collect();
         let whole: f32 = widths.iter().map(|w| w + gap).sum::<f32>() - gap;
         let view_w = (strip.w - pad * 2.0).max(40.0 * u);
@@ -4613,9 +4614,10 @@ impl SetupView {
         let c = &theme.colours;
         let rows = setup.rows(settings);
 
-        // When an IGDB credential box is focused on touch, dock a compact alphanumeric keyboard at the bottom.
+        // When an IGDB credential box is focused on touch, dock a compact alphanumeric keyboard at the bottom,
+        // where there is none of the system's (Android's comes over the bottom edge).
         let mut body = area;
-        if setup.igdb_focus.is_some() {
+        if setup.igdb_focus.is_some() && !setup.facts.android {
             let kh = (4.0 * 44.0 * u + 12.0 * u).min(area.h * 0.48);
             body.h = (area.h - kh - 6.0 * u).max(120.0 * u);
             let kb_area = Rect::new(area.x, body.y + body.h + 6.0 * u, area.w, kh);
@@ -6497,7 +6499,8 @@ impl SetupView {
         let warn_col = Rgba(235, 168, 66, 255);
         let pad = 18.0 * u;
         let gap = 12.0 * u;
-        let row_h = 36.0 * u;
+        let touch = self.is_mobile_mode();
+        let row_h = if touch { 48.0 * u } else { 36.0 * u };
 
         let ov_h = 84.0 * u;
         // Saved sources card: Local Library (native only) + saved servers
@@ -6682,7 +6685,7 @@ impl SetupView {
             }
             text.draw(
                 canvas,
-                (r.x + 12.0 * u, r.y + 22.0 * u),
+                (r.x + 12.0 * u, r.y + r.h * 0.5 + 4.0 * u),
                 "Local Library  (this device)",
                 12.5 * u,
                 Face::Bold,
@@ -6729,7 +6732,7 @@ impl SetupView {
                 let fit = text.fit(&label, 12.0 * u, Face::Mono, r.w - 188.0 * u);
                 text.draw(
                     canvas,
-                    (r.x + 12.0 * u, r.y + 22.0 * u),
+                    (r.x + 12.0 * u, r.y + r.h * 0.5 + 4.0 * u),
                     &fit,
                     12.0 * u,
                     Face::Mono,
@@ -6814,7 +6817,7 @@ impl SetupView {
                     let label = format!("{}   [{}]", prof.name, role);
                     text.draw(
                         canvas,
-                        (r.x + 12.0 * u, r.y + 22.0 * u),
+                        (r.x + 12.0 * u, r.y + r.h * 0.5 + 4.0 * u),
                         &label,
                         12.5 * u,
                         Face::Bold,
@@ -6998,7 +7001,7 @@ impl SetupView {
                     let fit = text.fit(&label, 12.0 * u, Face::Mono, r.w - 102.0 * u);
                     text.draw(
                         canvas,
-                        (r.x + 12.0 * u, r.y + 22.0 * u),
+                        (r.x + 12.0 * u, r.y + r.h * 0.5 + 4.0 * u),
                         &fit,
                         12.0 * u,
                         Face::Mono,
@@ -7077,7 +7080,7 @@ impl SetupView {
                     let fit = text.fit(folder, 12.5 * u, Face::Mono, r.w - 102.0 * u);
                     text.draw(
                         canvas,
-                        (r.x + 12.0 * u, r.y + 22.0 * u),
+                        (r.x + 12.0 * u, r.y + r.h * 0.5 + 4.0 * u),
                         &fit,
                         12.5 * u,
                         Face::Mono,
@@ -7455,6 +7458,11 @@ impl SetupView {
         let mut idx = hits_start;
         while idx < self.hits.len() {
             let r = &mut self.hits[idx].0;
+            if touch && r.h < 44.0 * u {
+                // A finger needs more than the button shows.
+                r.y -= (44.0 * u - r.h) * 0.5;
+                r.h = 44.0 * u;
+            }
             let y0 = r.y.max(top);
             let y1 = (r.y + r.h).min(bot);
             if y1 <= y0 {

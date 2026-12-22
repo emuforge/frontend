@@ -837,9 +837,14 @@ pub(crate) fn draw(home: &mut Home, canvas: &mut Canvas<'_>, full: Rect, area: R
     let gap = 8.0 * u;
     let head_h = 58.0 * u;
     let foot_h = button_h + 26.0 * u;
-    let wanted = if rooms.is_empty() { 118.0 * u } else { rooms.len() as f32 * (row_h + gap) };
+    // What was asked stands alone where there is no room to list.
+    let (wanted, least) = match (rooms.is_empty(), notice.is_some()) {
+        (true, true) => (0.0, 0.0),
+        (true, false) => (118.0 * u, 56.0 * u),
+        (false, _) => (rooms.len() as f32 * (row_h + gap), 56.0 * u),
+    };
     let most_h = (area.h - 16.0 * u).min(640.0 * u);
-    let body_h = wanted.min(most_h - head_h - foot_h - notice_h).max(56.0 * u);
+    let body_h = wanted.min(most_h - head_h - foot_h - notice_h).max(least);
     let h = head_h + notice_h + body_h + foot_h;
     let panel = Rect::new(area.x + (area.w - w) / 2.0, area.y + (area.h - h) / 2.0, w, h);
     canvas.rounded(panel, 16.0 * u, c.panel);
@@ -883,7 +888,9 @@ pub(crate) fn draw(home: &mut Home, canvas: &mut Canvas<'_>, full: Rect, area: R
     }
 
     let body = Rect::new(x, top, inner, body_h);
-    if rooms.is_empty() {
+    if body_h == 0.0 {
+        // Only what was asked.
+    } else if rooms.is_empty() {
         let (one, more) = home.rooms.nothing();
         let middle = body.x + body.w * 0.5;
         let mut y = body.y + 40.0 * u;

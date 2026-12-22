@@ -25,6 +25,7 @@ use crate::server_saves::GameSaves;
 use crate::server_sync::{self, Failed, ServerSyncSnapshot};
 use crate::settings::ServerProfile;
 use crate::setup::Category;
+use crate::signin::{self, SignInView};
 use crate::stream_play::{self, Address, NotIn, Prepared, Way};
 use forge_stream::room::Role;
 
@@ -39,7 +40,7 @@ const TELL: Duration = Duration::from_millis(250);
 enum Done {
     Paired(Result<ServerProfile, Failed>),
     Synced(Box<Result<ServerSyncSnapshot, Failed>>),
-    SignIn(Result<(crate::server_client::SignInView, Option<String>), String>),
+    SignIn(Result<(SignInView, Option<String>), String>),
     Said(String),
     Told(String),
     Saves(String, Result<Vec<Save>, String>),
@@ -1082,7 +1083,7 @@ impl Front {
                 return self.play_stream(prepared, &coming.door.server);
             }
             Err(NotIn::Stopped) => None,
-            Err(NotIn::Said(why)) => Some(Asking::Said(why)),
+            Err(why @ (NotIn::Said(_) | NotIn::Gone)) => Some(Asking::Said(why.into())),
             // A server that this device is paired with has its own question, with its settings.
             Err(NotIn::Certificate(sha256)) if !coming.door.server.key.is_empty() => {
                 self.home.rooms.left();
@@ -1115,7 +1116,7 @@ impl Front {
 
     pub(super) fn save_signin(&mut self, key: String, value: serde_json::Value) {
         let Some(server) = self.server() else { return };
-        let label = signin_label(&key).to_owned();
+        let label = signin::label(&key).to_owned();
         self.in_background(move || {
             let client = ServerClient::new(&server.url, &server.key);
             let mut changes = serde_json::Map::new();
@@ -1177,23 +1178,9 @@ impl Front {
         });
     }
 
-    fn signin_came(
-        &mut self,
-        result: Result<(crate::server_client::SignInView, Option<String>), String>,
-    ) {
+    fn signin_came(&mut self, result: Result<(SignInView, Option<String>), String>) {
         match result {
-            Ok((view, note)) => {
-                let mut info = signin_to_info(view, &self.server_info.profiles);
-                info.status = note.clone();
-                self.server_info.signin = Some(info);
-                if let Some(setup) = &mut self.setup {
-                    setup.facts.server_info = self.server_info.clone();
-                    if let Some(msg) = note {
-                        setup.said = Some(msg);
-                    }
-                }
-                self.changed = true;
-            }
+            Ok((view, note)) => self.set_server_signin(view, note),
             Err(e) => {
                 if let Some(setup) = &mut self.setup {
                     setup.said = Some(format!("Sign-in status unavailable: {e}"));
@@ -1201,120 +1188,5 @@ impl Front {
                 self.changed = true;
             }
         }
-    }
-}
-
-const SIGNIN_ORDER: &[&str] = &[
-    "oidc_issuer",
-    "oidc_client_id",
-    "oidc_client_secret",
-    "oidc_scopes",
-    "oidc_label",
-    "username_claim",
-    "groups_claim",
-    "admin_group",
-    "create_users",
-    "hold_new_users",
-    "sign_in_hours",
-    "auto_sign_in",
-    "proxy_auth_user_header",
-    "proxy_auth_groups_header",
-    "proxy_auth_logout_url",
-];
-
-fn signin_label(key: &str) -> &'static str {
-    match key {
-        "oidc_issuer" => "OIDC Issuer",
-        "oidc_client_id" => "OIDC Client ID",
-        "oidc_client_secret" => "OIDC Client Secret",
-        "oidc_scopes" => "OIDC Scopes",
-        "oidc_label" => "OIDC Button Label",
-        "username_claim" => "Username Claim",
-        "groups_claim" => "Groups Claim",
-        "admin_group" => "Admin Group",
-        "create_users" => "Create New Users",
-        "hold_new_users" => "Hold New Users",
-        "sign_in_hours" => "Sign-in Hours",
-        "auto_sign_in" => "Auto Sign-in",
-        "proxy_auth_user_header" => "Proxy User Header",
-        "proxy_auth_groups_header" => "Proxy Groups Header",
-        "proxy_auth_logout_url" => "Proxy Logout URL",
-        _ => "Setting",
-    }
-}
-
-fn signin_to_info(
-    view: crate::server_client::SignInView,
-    profiles: &[crate::setup::ServerProfileSummary],
-) -> crate::setup::ServerSignInInfo {
-    let mut settings = Vec::new();
-    for &key in SIGNIN_ORDER {
-        let Some(entry) = view.settings.get(key) else { continue };
-        let is_bool = entry.value.is_boolean() && !entry.secret;
-        let bool_val = entry.value.as_bool().unwrap_or(false);
-        let value = if entry.secret {
-            if entry.value.as_bool() == Some(true) { "set".into() } else { "not set".into() }
-        } else if is_bool {
-            if bool_val { "on".into() } else { "off".into() }
-        } else if let Some(s) = entry.value.as_str() {
-            s.to_owned()
-        } else if entry.value.is_null() {
-            String::new()
-        } else {
-            entry.value.to_string()
-        };
-        settings.push(crate::setup::ServerSignInSetting {
-            key: key.to_owned(),
-            label: signin_label(key).to_owned(),
-            value,
-            is_bool,
-            bool_val,
-            from: entry.from.clone(),
-            writable: entry.writable,
-            secret: entry.secret,
-        });
-    }
-    let logins = view
-        .logins
-        .into_iter()
-        .map(|l| {
-            let is_admin =
-                profiles.iter().find(|p| p.id == l.profile_id).is_some_and(|p| p.is_admin);
-            crate::setup::ServerSignInLogin {
-                profile_id: l.profile_id,
-                login: l.login,
-                via: l.via,
-                bound: l.bound,
-                held: l.held,
-                disabled: l.disabled,
-                provider_admin: l.provider_admin,
-                is_admin,
-            }
-        })
-        .collect();
-    let (proxy_state, proxy_detail) = if !view.proxy.enabled {
-        ("off".into(), String::new())
-    } else if let Some(res) = view.proxy.result {
-        (res.state, res.detail)
-    } else {
-        ("unchecked".into(), String::new())
-    };
-    crate::setup::ServerSignInInfo {
-        root_sign_in: view.root_sign_in,
-        admins_from_provider: view.admins_from_provider,
-        trusted_proxies: view.trusted_proxies,
-        peer: view.arrival.peer.unwrap_or_default(),
-        trusted: view.arrival.trusted,
-        client: view.arrival.client.unwrap_or_default(),
-        https: view.arrival.https,
-        public_url: view.arrival.public_url,
-        oidc_redirect: view.urls.oidc_redirect,
-        proxy_check_url: view.urls.proxy_check,
-        proxy_state,
-        proxy_detail,
-        proxy_unchecked: view.proxy.unchecked,
-        status: None,
-        settings,
-        logins,
     }
 }
