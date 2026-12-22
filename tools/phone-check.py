@@ -150,8 +150,12 @@ class Both:
         for _ in range(1 + self.phone.keyboard()):
             self.phone.input("keyevent", 4)
             time.sleep(wait)
-        self.twin.ask("close")
-        time.sleep(wait)
+        # On a computer "close" is the window's, and leaves the settings open.
+        if self.twin.has("Back"):
+            x, y = self.twin.where("Back")
+            self.twin.ask("tap", x=x, y=y)
+        else:
+            self.twin.ask("close")
 
     def turn(self, way):
         self.phone.turn(way)
@@ -191,6 +195,8 @@ def main():
                     shutil.copytree(system, pathlib.Path(data, "games", system.name))
                 phone.stop()
                 phone.run("push", str(settings), f"{phone.files}/settings.txt")
+                # A phone's app has the whole screen, and no buttons of a window.
+                settings.write_text(settings.read_text() + "fullscreen = on\n")
                 phone.start()
                 twin = Twin(args.twin, data)
                 try:
@@ -199,7 +205,7 @@ def main():
                         both.turn(way)
                         for name, path in SCREENS:
                             if not all(map(twin.has, path)):
-                                print(f"{style:8} {way:9} {name:9} has no button there")
+                                print(f"{style:8} {way:9} {name:9} no button for it on the landing")
                                 continue
                             for label in path:
                                 both.tap(label)

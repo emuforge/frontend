@@ -221,6 +221,8 @@ enum Hit {
     CamPick(usize),
     /// The bar's own ground.
     Bar,
+    /// Out of a room that is over.
+    Leave,
     NameJoin,
     NameInput,
     /// A panel's own place: the UI's, and does nothing.
@@ -431,12 +433,18 @@ pub struct RoomUi {
     name: Option<String>,
     input: Option<Input>,
     ended: Option<String>,
+    /// Whether a room that is over was left.
+    leave: bool,
+    /// Whether the room's connection is lost, and is tried again.
+    lost: bool,
     drag: Option<Drag>,
     press: Option<Press>,
     pointer: Option<(f32, f32)>,
     /// Whether the last press was a finger's: it came without a move to its place.
     touch: bool,
     strip_scroll: f32,
+    /// Whether this person scrolled the strip. Before that, an upright phone shows their own tile.
+    strip_moved: bool,
     strip_max: f32,
     /// Where the strip shows, and which of the hits are in it, as it was drawn last.
     strip: Rect,
@@ -543,11 +551,14 @@ impl RoomUi {
             name: None,
             input: None,
             ended: None,
+            leave: false,
+            lost: false,
             drag: None,
             press: None,
             pointer: None,
             touch: false,
             strip_scroll: 0.0,
+            strip_moved: false,
             strip_max: 0.0,
             strip: Rect::default(),
             strip_hits: 0..0,
@@ -1088,7 +1099,10 @@ impl RoomUi {
             return false;
         }
         match what {
-            Swipe::Strip => self.strip_scroll = (was - by).clamp(0.0, self.strip_max),
+            Swipe::Strip => {
+                self.strip_moved = true;
+                self.strip_scroll = (was - by).clamp(0.0, self.strip_max);
+            }
             Swipe::Chat => self.chat_scroll = (was + by).max(0.0),
             Swipe::People => self.people_scroll = (was - by).clamp(0.0, self.people_max),
             Swipe::Settings => self.settings_scroll = (was - by).clamp(0.0, self.settings_max),
@@ -1245,6 +1259,7 @@ impl RoomUi {
                 does.push(UiDoes::HideMember(id, off));
             }
             Hit::NameInput => self.input = Some(Input::Name),
+            Hit::Leave => self.leave = true,
             Hit::NameJoin => does.extend(self.join()),
             Hit::Pad(_) | Hit::Slider | Hit::Inside | Hit::SelfTile | Hit::Bar => {}
         }
@@ -1291,6 +1306,7 @@ impl RoomUi {
                 self.people_scroll = (self.people_scroll + by).clamp(0.0, self.people_max);
             }
             _ if at.1 > self.bar_y => {
+                self.strip_moved = true;
                 self.strip_scroll = (self.strip_scroll + by).clamp(0.0, self.strip_max);
             }
             _ => return true,
@@ -1465,6 +1481,7 @@ impl RoomUi {
         let left = (self.strip.x - rect.x).max(0.0);
         let right = (rect.x + rect.w - self.strip.x - self.strip.w).max(0.0);
         let by = if left > 0.0 { -left } else { right };
+        self.strip_moved = true;
         self.strip_scroll = (self.strip_scroll + by).clamp(0.0, self.strip_max);
     }
 
@@ -1500,6 +1517,17 @@ impl RoomUi {
         } else {
             self.peek("System", &words);
         }
+    }
+
+    /// Whether the room's connection is lost, and is tried again.
+    pub fn set_lost(&mut self, lost: bool) {
+        self.changed |= lost != self.lost;
+        self.lost = lost;
+    }
+
+    /// Whether this person chose to go out of a room that is over, once.
+    pub fn leaves(&mut self) -> bool {
+        std::mem::take(&mut self.leave)
     }
 
     /// Draws it, in `theme`, into a canvas of the window's size that starts transparent.
@@ -1596,6 +1624,9 @@ impl RoomUi {
         }
         if let Some(name) = self.name.clone() {
             self.draw_name(canvas, &mut text, &p, &name, (w, h));
+        }
+        if self.lost {
+            self.draw_lost(canvas, &mut text, &p, w);
         }
         self.draw_focus(canvas, &p);
         self.draw_tip(canvas, &mut text, &p, room, (w, h));
@@ -1923,12 +1954,18 @@ impl RoomUi {
         if invites {
             widths.push(m.tile_w);
         }
+        let own = widths.len() - usize::from(invites) - people.len();
+        let own = (people.first().is_some_and(|m| m.id == room.you))
+            .then(|| widths[..=own].iter().sum::<f32>() + gap * own as f32);
         let content = widths.iter().sum::<f32>() + gap * widths.len() as f32;
         self.crowded = content + m.dock + 3.0 * m.pad > w;
         let slot = if self.crowded { m.tab } else { m.dock };
         self.strip = Rect::new(m.pad, y, w - 3.0 * m.pad - slot, m.tile_h);
         self.strip_max = (content - gap - self.strip.w).max(0.0);
-        self.strip_scroll = self.strip_scroll.min(self.strip_max);
+        if let Some(end) = own.filter(|_| w < h && !self.strip_moved) {
+            self.strip_scroll = end - self.strip.w;
+        }
+        self.strip_scroll = self.strip_scroll.min(self.strip_max).max(0.0);
         let from = self.hits.len();
         // Wide enough for the style's focus ring around a tile at the strip's edges.
         canvas.push_clip(self.strip.inset(-m.pad));
@@ -3315,6 +3352,25 @@ impl RoomUi {
                 p.muted,
             );
         }
+        let leave = Rect::new((w - 200.0 * s) / 2.0, h / 2.0 + 92.0 * s, 200.0 * s, 48.0 * s);
+        let lit = self.hovered(leave);
+        let theme = self.theme;
+        crate::style::draw_button(canvas, text, leave, None, "Leave", true, lit, &theme, 1.28 * s);
+        self.hits.push((leave, Hit::Leave));
+    }
+
+    /// Says over the game, whose picture stands still, that the connection is tried again.
+    fn draw_lost(&self, canvas: &mut Canvas<'_>, text: &mut Text, p: &Palette, w: f32) {
+        let s = self.scale;
+        let size = 16.0 * s * EM;
+        let room = w - 48.0 * s;
+        let words = text.fit("The connection was lost. Connecting again…", size, self.face_b, room);
+        let wide = text.width(&words, size, self.face_b) + 32.0 * s;
+        let high = 44.0 * s;
+        let panel = Rect::new((w - wide) / 2.0, self.bar_y / 2.0 - high / 2.0, wide, high);
+        canvas.rounded(panel, high / 2.0, Rgba(0, 0, 0, 225));
+        let base = (w / 2.0, panel.y + high / 2.0 + size * BASE);
+        text.draw_centred(canvas, base, &words, size, self.face_b, p.accent_text);
     }
 }
 
@@ -3938,6 +3994,45 @@ mod tests {
         ui.set_volume(0.5, false);
         ui.focus = Some(Hit::Slider);
         assert_eq!(ui.press(Button::Up, &r), [UiDoes::Volume(0.5 + VOLUME_STEP)]);
+    }
+
+    #[test]
+    fn a_room_that_is_over_is_left_by_its_button() {
+        let mut ui = RoomUi::new();
+        let r = room(1);
+        let before = drawn(&mut ui, &r);
+        ui.set_lost(true);
+        assert_ne!(drawn(&mut ui, &r), before, "a lost connection is said");
+        ui.set_lost(false);
+        ui.hear(&FromRoom::Ended { reason: "over".into() }, 1);
+        drawn(&mut ui, &r);
+        let at = centre(&ui, Hit::Leave);
+        click(&mut ui, &r, at);
+        assert!(ui.leaves());
+        assert!(!ui.leaves());
+    }
+
+    #[test]
+    fn an_upright_phone_shows_ones_own_tile_until_the_strip_is_scrolled() {
+        let (w, h) = (448u32, 899u32);
+        let mut ui = RoomUi::new();
+        let r = players(1);
+        let draw = |ui: &mut RoomUi| {
+            let mut pixels = vec![0u8; (w * h * 4) as usize];
+            let mut canvas = Canvas::new(&mut pixels, (w, h));
+            let theme = crate::theme::ThemeSpec::default().resolve(Some(true), None);
+            ui.draw(&mut canvas, &theme, &r);
+        };
+        draw(&mut ui);
+        let (tile, _) = *ui.hits.iter().find(|(_, hit)| *hit == Hit::Star(1)).expect("own tile");
+        assert!(ui.strip_scroll > 0.0);
+        assert!(tile.x >= ui.strip.x && tile.x + tile.w <= ui.strip.x + ui.strip.w + 1.0);
+        let from = (ui.strip.x + 30.0, tile.y + 2.0);
+        ui.pointer(from, Pointer::Down, &r);
+        ui.pointer((from.0 + 400.0, from.1), Pointer::Move, &r);
+        ui.pointer((from.0 + 400.0, from.1), Pointer::Up, &r);
+        draw(&mut ui);
+        assert_eq!(ui.strip_scroll, 0.0);
     }
 
     #[test]
