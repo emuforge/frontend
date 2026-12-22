@@ -210,6 +210,8 @@ pub struct RoomLink {
     /// This device's, on their way to the socket.
     outbox: Arc<crate::room_capture::Outbox>,
     open: Arc<AtomicBool>,
+    /// Told when the goodbye is out.
+    gone: Receiver<()>,
 }
 
 /// What opens a room's game again, on another thread.
@@ -246,6 +248,7 @@ impl RoomLink {
         let to_all = Arc::clone(&outbox);
         let open = Arc::new(AtomicBool::new(true));
         let still = Arc::clone(&open);
+        let (left, gone) = channel();
         let ticket = Arc::new(Mutex::new(ticket));
         let (from, let_in) = (address.clone(), Arc::clone(&ticket));
         let _ = std::thread::Builder::new().name("room".into()).spawn(move || {
@@ -307,8 +310,10 @@ impl RoomLink {
             let _ = tell.send(FromRoom::Ended { reason: "The room's connection closed".into() });
             wake.wake();
             let _ = socket.close(None);
+            let _ = socket.flush();
+            let _ = left.send(());
         });
-        Self { id, ticket, address, asks, heard, media, outbox, open }
+        Self { id, ticket, address, asks, heard, media, outbox, open, gone }
     }
 
     /// What the room said since the last call.
@@ -349,6 +354,8 @@ impl Opener {
 impl Drop for RoomLink {
     fn drop(&mut self) {
         self.open.store(false, Ordering::Release);
+        // An app that is closed is gone before the goodbye otherwise, and its room would wait for it.
+        let _ = self.gone.recv_timeout(Duration::from_millis(500));
     }
 }
 
