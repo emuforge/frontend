@@ -22,6 +22,7 @@ use crate::game_menu::InGame;
 use crate::groups::{self, Group};
 use crate::icons::ui;
 use crate::library::{Entry, Library};
+use crate::live_rooms::{self, Rooms, RoomsHit};
 use crate::meta::{self, ArtChoice, ArtSlot, How, Meta, ProviderChoice};
 use crate::meta_ui::{
     self, ArtHit, ArtModal, ContextAction, ContextHit, ContextMenu, EDIT_FIELDS, EditHit,
@@ -169,6 +170,8 @@ pub(crate) enum FocusZone {
     Games,
     /// Navigating the top-right toolbar buttons: Search (0), Layout (1), Settings (2), Fullscreen (3).
     TopBar(usize),
+    /// The light over the top bar that says there are live rooms ([`crate::live_rooms`]).
+    Live,
     /// Navigating the Game Info / Details buttons: Play (0), Scrape (1), Re-search (2), Edit (3).
     /// FORGE-01 uses its own order, see [`Home::forge_detail_hit`].
     Details(usize),
@@ -316,6 +319,8 @@ pub(crate) struct Picker {
 pub(crate) enum Hit {
     /// The list of saves.
     Saves(SaveHit),
+    /// The light of the live rooms, and their screen.
+    Rooms(RoomsHit),
     TitleBarDrag,
     WinMinimize,
     WinMaximize,
@@ -421,6 +426,7 @@ enum StartAction {
     Rescan,
     SwitchView,
     Search,
+    LiveRooms,
     Settings,
     Fullscreen,
     Quit,
@@ -612,6 +618,8 @@ pub struct Home {
     pub(crate) art_modal: Option<ArtModal>,
     wants_art_file: bool,
     pub(crate) save_picker: Option<SavePicker>,
+    /// The live rooms of the servers that this device knows.
+    pub rooms: Rooms,
     /// What the list of saves asks of the server, for the host.
     pub(crate) save_asks: Vec<SaveAsk>,
     /// A server's game that was started and is not on this computer, for the host to get.
@@ -625,6 +633,9 @@ pub struct Home {
     /// The co-op bar over the game that plays from the server.
     #[cfg(not(target_family = "wasm"))]
     stream_bar: Option<crate::stream_play::NativeBar>,
+    /// The microphone and the camera that were chosen for a room, as the settings have them.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) room_devices: (String, String),
     /// The file here of the server's game that is started now.
     #[cfg(not(target_family = "wasm"))]
     game_here: Option<PathBuf>,
@@ -887,6 +898,7 @@ impl Home {
             art_modal: None,
             wants_art_file: false,
             save_picker: None,
+            rooms: Rooms::default(),
             save_asks: Vec::new(),
             wants_game: None,
             #[cfg(not(target_family = "wasm"))]
@@ -895,6 +907,8 @@ impl Home {
             streaming: None,
             #[cfg(not(target_family = "wasm"))]
             stream_bar: None,
+            #[cfg(not(target_family = "wasm"))]
+            room_devices: Default::default(),
             #[cfg(not(target_family = "wasm"))]
             game_here: None,
             waker: Waker::none(),
@@ -1003,6 +1017,7 @@ impl Home {
             || self.context.is_some()
             || self.quit_confirm.is_some()
             || self.systems_sheet
+            || self.rooms.open()
     }
 
     /// Reloads dynamic system icons after newly downloaded `forge-c` cores register.
@@ -1654,6 +1669,7 @@ impl Home {
             && matches!(
                 hit,
                 Hit::Settings
+                    | Hit::Rooms(_)
                     | Hit::StartMenu
                     | Hit::FullscreenToggle
                     | Hit::TitleBarDrag
@@ -2174,7 +2190,7 @@ impl Home {
                 }
                 Some(Flow::Stay)
             }
-            FocusZone::Games => {
+            FocusZone::Games | FocusZone::Live => {
                 if !has_game {
                     return match button {
                         Button::Up => {
@@ -2536,7 +2552,7 @@ impl Home {
                 }
                 Some(Flow::Stay)
             }
-            FocusZone::Games => {
+            FocusZone::Games | FocusZone::Live => {
                 if !has_game {
                     return match button {
                         Button::Up => {
@@ -2824,7 +2840,7 @@ impl Home {
                 }
                 Some(Flow::Stay)
             }
-            FocusZone::Games => {
+            FocusZone::Games | FocusZone::Live => {
                 if !has_game {
                     return match button {
                         Button::Up => {
@@ -3153,7 +3169,7 @@ impl Home {
                 }
                 Some(Flow::Stay)
             }
-            FocusZone::Games => {
+            FocusZone::Games | FocusZone::Live => {
                 if !has_game {
                     return match button {
                         Button::Up => {
@@ -3620,6 +3636,42 @@ impl Home {
         self.anim.on_overlay_open(self.gpu_accelerated);
     }
 
+    /// The gamepad on the light of the live rooms, which is over the top bar. Whether the press
+    /// was for it.
+    fn press_light(&mut self, button: Button) -> bool {
+        // On a phone held upright, FORGE-01 has its search under the other buttons.
+        let under = self.theme.style == crate::theme::UiStyle::Forge01
+            && self.forge_nav.header_rows > 1
+            && self.focus == FocusZone::TopBar(0);
+        match self.focus {
+            FocusZone::TopBar(_) if button == Button::Up && self.rooms.lit && !under => {
+                self.focus = FocusZone::Live;
+                true
+            }
+            FocusZone::Live if !self.rooms.lit => {
+                // The last room ended.
+                self.focus = FocusZone::Games;
+                false
+            }
+            FocusZone::Live => {
+                match button {
+                    Button::South => self.rooms.show(),
+                    Button::Down | Button::Left | Button::Right => {
+                        self.focus = FocusZone::TopBar(0);
+                    }
+                    Button::East => self.focus = FocusZone::Games,
+                    Button::Up => {}
+                    _ => {
+                        self.focus = FocusZone::Games;
+                        return false;
+                    }
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
     fn save_flow(&mut self, flow: SaveFlow) {
         match flow {
             SaveFlow::Stay => {}
@@ -3684,8 +3736,11 @@ impl Home {
         let port: std::sync::Arc<dyn crate::room_menu::RoomPort> = playing.clone();
         playing.set_room(room.clone());
         self.in_game.set_room_port(room, Some(port));
-        self.stream_bar =
-            Some(crate::stream_play::NativeBar::new(playing.clone(), self.active_theme()));
+        self.stream_bar = Some(crate::stream_play::NativeBar::new(
+            playing.clone(),
+            self.active_theme(),
+            self.room_devices.clone(),
+        ));
         {
             use crate::room_menu::RoomPort;
             if playing.hosting {
@@ -3703,6 +3758,7 @@ impl Home {
         if let Some(meta) = &self.meta {
             meta.pause(true);
         }
+        self.rooms.left();
         self.playing = Some(title.clone());
         self.streaming = Some(playing);
         self.game = Some(
@@ -3710,6 +3766,14 @@ impl Home {
                 .with_ports(self.ports.clone()),
         );
         self.changed = true;
+    }
+
+    /// The microphone and the camera for a room, when others were chosen in it since the last call.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn take_room_devices(&mut self) -> Option<(String, String)> {
+        let chosen = self.stream_bar.as_mut()?.take_devices()?;
+        self.room_devices.clone_from(&chosen);
+        Some(chosen)
     }
 
     fn back_from(&mut self, failed: Option<String>) {
@@ -4271,6 +4335,7 @@ impl Home {
             self.display,
             self.touch || self.mobile_mode,
         );
+        let fm = live_rooms::reserve_strip(self, fm);
         self.text.set_least(fm.least_text());
         if fm.mobile {
             self.draw_mobile(canvas, fm);
@@ -6284,6 +6349,12 @@ impl Home {
             StartAction::SwitchView,
         ));
         items.push((ui::SEARCH, "Search Library".into(), String::new(), StartAction::Search));
+        let live = match self.rooms.live() {
+            0 => String::new(),
+            1 => "1 live".into(),
+            n => format!("{n} live"),
+        };
+        items.push((ui::CONTROLLER, "Live Rooms".into(), live, StartAction::LiveRooms));
         items.push((
             ui::GEAR,
             "Settings".into(),
@@ -6353,6 +6424,10 @@ impl Home {
             StartAction::Search => {
                 self.start_menu = None;
                 self.open_search(true);
+            }
+            StartAction::LiveRooms => {
+                self.start_menu = None;
+                self.rooms.show();
             }
             StartAction::Settings => {
                 self.start_menu = None;
@@ -7547,7 +7622,12 @@ impl View for Home {
                 if !rect.contains(pos) {
                     return None;
                 }
-                if matches!(hit, Hit::QuitOutside | Hit::QuitPanel) {
+                if matches!(
+                    hit,
+                    Hit::QuitOutside
+                        | Hit::QuitPanel
+                        | Hit::Rooms(RoomsHit::Outside | RoomsHit::Panel)
+                ) {
                     return None;
                 }
                 Some(*rect)
@@ -7598,6 +7678,16 @@ impl View for Home {
                 Button::South | Button::East | Button::Start => self.systems_sheet = false,
                 _ => {}
             }
+            self.changed = true;
+            return Flow::Stay;
+        }
+
+        if self.rooms.open() {
+            self.wants_pair |= self.rooms.press(button);
+            self.changed = true;
+            return Flow::Stay;
+        }
+        if !self.has_modal() && self.press_light(button) {
             self.changed = true;
             return Flow::Stay;
         }
@@ -8327,6 +8417,10 @@ impl View for Home {
                 }
                 return Flow::Stay;
             }
+            Hit::Rooms(hit) => {
+                self.wants_pair |= self.rooms.hit(hit);
+                return Flow::Stay;
+            }
             Hit::Saves(hit) => {
                 if let Some(flow) = self.save_picker.as_mut().map(|picker| picker.hit(hit)) {
                     self.save_flow(flow);
@@ -8592,6 +8686,11 @@ impl View for Home {
     fn scroll(&mut self, by: f64) -> Flow {
         let u = self.last_u.max(1.0);
         let elastic = self.is_mobile_mode();
+        if self.rooms.open() {
+            self.rooms.scroll(by as f32);
+            self.changed = true;
+            return Flow::Stay;
+        }
         if let Some(modal) = &mut self.art_modal {
             let total_rows = modal.candidates.len().div_ceil(modal.cols.max(1));
             if by > 0.0 && modal.scroll_row + 1 < total_rows {
@@ -8742,6 +8841,11 @@ impl View for Home {
     }
 
     fn close(&mut self) -> Flow {
+        if self.rooms.open() {
+            self.rooms.press(Button::East);
+            self.changed = true;
+            return Flow::Stay;
+        }
         if self.edit_modal.take().is_some()
             || self.research_modal.take().is_some()
             || self.save_picker.take().is_some()
@@ -8790,6 +8894,7 @@ impl View for Home {
             self.said = None;
             self.changed = true;
         }
+        self.changed |= self.playing.is_none() && self.rooms.turn(now);
         let step = if self.is_horizontal_games_strip() {
             self.scroll_step_px.max(110.0)
         } else {
@@ -8882,7 +8987,8 @@ impl View for Home {
         let now = Instant::now();
         let said = self.said.as_ref().map(|(_, at)| *at + SAID).filter(|at| *at > now);
         let letter = self.letter.map(|(_, at)| at + LETTER).filter(|at| *at > now);
-        let said = said.into_iter().chain(letter).min();
+        let rooms = self.rooms.next().filter(|_| self.playing.is_none());
+        let said = said.into_iter().chain(letter).chain(rooms).min();
         if !self.gpu_accelerated {
             // Software fallback disables multi-frame spring/elastic animation wakeups.
             return said;

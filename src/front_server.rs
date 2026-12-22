@@ -12,6 +12,7 @@ use forge_app::clock::Instant;
 use super::Front;
 use crate::game_menu::{DiscChoice, FetchDisc};
 use crate::home::{AwaitedSource, Question, Transfer};
+use crate::live_rooms::{Ask, Asking, Line};
 use crate::meta::Meta;
 use crate::places;
 use crate::remote::{Save, SavedGame};
@@ -19,12 +20,14 @@ use crate::save_picker::SaveAsk;
 use crate::server_client::ServerClient;
 use crate::server_download::{self, Plan};
 use crate::server_files::GameFiles;
-use crate::server_link::ServerLink;
+use crate::server_link::{RoomsWatch, ServerLink};
 use crate::server_saves::GameSaves;
 use crate::server_sync::{self, Failed, ServerSyncSnapshot};
 use crate::settings::ServerProfile;
 use crate::setup::Category;
 use crate::signin::{self, SignInView};
+use crate::stream_play::{self, Address, NotIn, Prepared, Way};
+use forge_stream::room::Role;
 
 /// How soon a server that did not answer is asked again.
 const AGAIN: Duration = Duration::from_secs(5);
@@ -38,7 +41,6 @@ enum Done {
     Paired(Result<ServerProfile, Failed>),
     Synced(Box<Result<ServerSyncSnapshot, Failed>>),
     SignIn(Result<(SignInView, Option<String>), String>),
-    Rooms(Result<Vec<crate::server_client::ListedRoom>, String>),
     Said(String),
     Told(String),
     Saves(String, Result<Vec<Save>, String>),
@@ -53,7 +55,28 @@ enum Done {
         warning: Option<String>,
     },
     /// A game opened on the server, to play from there.
-    Streaming(Box<Result<crate::stream_play::Prepared, String>>),
+    Streaming(Box<Result<(Prepared, ServerProfile), String>>),
+    /// Someone came into a room, or did not.
+    CameIn(Arc<Way>, Box<Result<Prepared, NotIn>>),
+}
+
+/// A room to come into.
+#[derive(Clone)]
+struct Door {
+    /// Its server. A guest there has no key.
+    server: ServerProfile,
+    room: String,
+    title: String,
+    wants: Option<Role>,
+    invite: Option<String>,
+}
+
+/// Someone who comes into a room.
+struct ComingIn {
+    door: Door,
+    way: Arc<Way>,
+    /// The certificate that they are asked about.
+    trusts: Option<String>,
 }
 
 /// A game that is coming from the server.
@@ -85,6 +108,12 @@ enum Step {
 #[derive(Default)]
 pub(super) struct Server {
     link: Option<ServerLink>,
+    /// The live rooms of the other servers that the app is paired with.
+    watches: Vec<RoomsWatch>,
+    coming_in: Option<ComingIn>,
+    /// The addresses of servers that the player is a guest of, with the certificates that they
+    /// trust until the app closes.
+    trusted: Vec<String>,
     jobs: Vec<Receiver<Done>>,
     syncing: bool,
     /// When a server that did not answer is asked again.
@@ -146,6 +175,9 @@ impl Front {
     /// `emuforge://pair` link, or the link for a browser.
     pub fn pair(&mut self, text: &str) {
         let text = text.trim().to_owned();
+        if self.follow_link(&text) {
+            return;
+        }
         if crate::qr::parse_pairing(&text).is_err() {
             self.say_anywhere(
                 "Copy a pairing key on the server's Settings -> Server first, then press this",
@@ -194,6 +226,8 @@ impl Front {
     /// Shows the app's own library again.
     pub(super) fn leave_server(&mut self) {
         self.cancel_coming();
+        self.stop_coming_in();
+        self.home.rooms.left();
         let shown = self.server.link.take().is_some();
         self.server.syncing = false;
         self.server.retry = None;
@@ -248,9 +282,6 @@ impl Front {
         if due || self.server.link.as_ref().is_some_and(ServerLink::library_changed) {
             self.sync_server();
         }
-        if self.server.link.as_ref().is_some_and(ServerLink::sessions_changed) {
-            self.refresh_rooms();
-        }
         let mut all = Vec::new();
         self.server.jobs.retain(|job| match job.try_recv() {
             Ok(done) => {
@@ -271,7 +302,6 @@ impl Front {
                     self.synced(*result);
                 }
                 Done::SignIn(result) => self.signin_came(result),
-                Done::Rooms(result) => self.rooms_came(result),
                 Done::Said(what) => {
                     self.say_anywhere(what);
                     self.sync_server();
@@ -287,11 +317,12 @@ impl Front {
                 }
                 Done::AllSaves(saves) => self.all_saves_came(saves),
                 Done::Streaming(opened) => match *opened {
-                    Ok(prepared) => self.play_stream(prepared),
+                    Ok((prepared, server)) => self.play_stream(prepared, &server),
                     Err(e) => {
                         self.say_anywhere(format!("The game did not start on the server: {e}"))
                     }
                 },
+                Done::CameIn(way, came) => self.came_in(&way, *came),
                 Done::Got { game, here, files, saves, warning } => {
                     // The player chose another game while this one was coming.
                     if self.server.coming.as_ref().is_none_or(|coming| coming.path != game) {
@@ -321,6 +352,7 @@ impl Front {
                 }
             }
         }
+        self.rooms_woken();
         for ask in self.take_save_asks() {
             self.ask_saves(ask);
         }
@@ -610,6 +642,8 @@ impl Front {
         let asked = self.home.wants_game.is_some()
             || self.home.wants_stream.is_some()
             || !self.home.save_asks.is_empty()
+            || self.home.rooms.asks()
+            || self.not_shown().any(|s| self.server.watches.iter().all(|w| w.server != s.id))
             || self.home.wants_download.is_some()
             || self.home.wants_cancel
             || self.home.answered.is_some()
@@ -746,18 +780,17 @@ impl Front {
         let waker = self.waker.clone();
         self.in_background(move || {
             let client = ServerClient::new(&server.url, &server.key);
-            let opened = crate::stream_play::open(&client, &ask, waker);
+            let opened = stream_play::open(&client, &ask, waker);
             if let Err(e) = &opened {
                 log::warn!(target: "server", "{}: did not open on the server: {e}", ask.title);
             }
-            Done::Streaming(Box::new(opened))
+            Done::Streaming(Box::new(opened.map(|prepared| (prepared, server))))
         });
     }
 
     /// A game that was opened on the server plays, with its room in the menu.
-    fn play_stream(&mut self, prepared: crate::stream_play::Prepared) {
+    fn play_stream(&mut self, prepared: Prepared, server: &ServerProfile) {
         log::info!(target: "server", "{}: plays from the server, room {}", prepared.title, prepared.link.id);
-        let Some(server) = self.server() else { return };
         let hosting = crate::stream_play::hosting(&prepared.welcome);
         let hello = prepared.opened.hello.clone();
         let base = crate::server_tls::split(&server.url).0.trim_end_matches('/').to_owned();
@@ -767,8 +800,11 @@ impl Front {
             crate::room_menu::RoomView::welcome(prepared.welcome, address).map(|(mut view, _)| {
                 let name =
                     |file: &str| file.rsplit_once('.').map_or(file, |(name, _)| name).to_owned();
-                view.games =
-                    self.server_games.iter().map(|g| (g.id.clone(), name(&g.file))).collect();
+                // Those of another server than the one that is shown are not known here.
+                if self.settings.active_server.as_ref() == Some(&server.id) {
+                    let games = self.server_games.iter();
+                    view.games = games.map(|g| (g.id.clone(), name(&g.file))).collect();
+                }
                 view
             });
         let title = prepared.title.clone();
@@ -887,63 +923,187 @@ impl Front {
         });
     }
 
-    pub(super) fn refresh_rooms(&mut self) {
-        let Some(server) = self.server() else { return };
-        self.in_background(move || {
-            let client = ServerClient::new(&server.url, &server.key);
-            Done::Rooms(client.rooms())
-        });
+    /// The servers that this device is paired with and whose library is not the one shown.
+    fn not_shown(&self) -> impl Iterator<Item = &ServerProfile> {
+        let link = self.server.link.as_ref().map(|link| &link.server);
+        let active = self.settings.active_server.as_ref();
+        let servers = self.settings.servers.iter();
+        servers.filter(move |s| link != Some(&s.id) && active != Some(&s.id))
     }
 
-    fn rooms_came(&mut self, result: Result<Vec<crate::server_client::ListedRoom>, String>) {
-        match result {
-            Ok(rooms) => {
-                let mapped: Vec<crate::setup::LiveRoomInfo> = rooms
-                    .into_iter()
-                    .map(|r| crate::setup::LiveRoomInfo {
-                        id: r.id,
-                        title: r.title,
-                        system: r.system,
-                        host: r.host,
-                        players: r.players,
-                        people: r.people,
-                        open: r.open,
-                    })
-                    .collect();
-                if let Some(setup) = &mut self.setup {
-                    setup.live_rooms = mapped;
+    /// Keeps an eye on the live rooms of each server that this device is paired with, and does what
+    /// was chosen on their screen.
+    fn rooms_woken(&mut self) {
+        let mut changed = false;
+        let watched: Vec<ServerProfile> = self.not_shown().cloned().collect();
+        self.server.watches.retain(|watch| {
+            watched
+                .iter()
+                .any(|s| s.id == watch.server && (&s.url, &s.key) == (&watch.with.0, &watch.with.1))
+        });
+        for server in watched {
+            if self.server.watches.iter().all(|watch| watch.server != server.id) {
+                let with = (server.url, server.key);
+                let watch = RoomsWatch::open(server.id, with, self.waker.clone());
+                self.server.watches.push(watch);
+            }
+        }
+        let known: Vec<String> = self.settings.servers.iter().map(|s| s.id.clone()).collect();
+        changed |= self.home.rooms.only(&known);
+        for server in &self.settings.servers {
+            let news = match &self.server.link {
+                Some(link) if link.server == server.id => link.rooms_news(),
+                _ => (self.server.watches.iter())
+                    .find(|watch| watch.server == server.id)
+                    .map(RoomsWatch::rooms_news)
+                    .unwrap_or_else(|| {
+                        // Its library is on its way, or does not come.
+                        let why = self.home.source.as_ref().and_then(|source| source.why.as_ref());
+                        (why.map(|_| Line::Lost), None)
+                    }),
+            };
+            let (id, name, rooms) = (&server.id, &server.name, &mut self.home.rooms);
+            changed |= match news {
+                (_, Some(list)) => rooms.came(id, name, list),
+                (Some(line), None) => rooms.connected(id, name, line),
+                (None, None) => rooms.known(id, name),
+            };
+        }
+        if let Some(says) = self.server.coming_in.as_ref().and_then(|coming| coming.way.says()) {
+            self.home.rooms.told(Some(Asking::Waiting(says)));
+            changed = true;
+        }
+        for ask in self.home.rooms.take_asks() {
+            changed = true;
+            match ask {
+                Ask::Join { server, room, title, wants } => {
+                    let Some(server) =
+                        self.settings.servers.iter().find(|s| s.id == server).cloned()
+                    else {
+                        continue;
+                    };
+                    let wants = wants
+                        .map(|wants| if wants == "player" { Role::Player } else { Role::Viewer });
+                    self.come_in(Door { server, room, title, wants, invite: None });
                 }
-                self.changed = true;
+                Ask::Link => {
+                    #[cfg(target_os = "android")]
+                    {
+                        self.scan = true;
+                    }
+                    #[cfg(not(target_os = "android"))]
+                    {
+                        let text = forge_app::shell::read_clipboard().unwrap_or_default();
+                        if !self.follow_link(&text) {
+                            let says = "Copy the link of a room first, then press Join by link";
+                            self.home.rooms.told(Some(Asking::Said(says.into())));
+                        }
+                    }
+                }
+                Ask::Cancel => self.stop_coming_in(),
+                Ask::Trust => {
+                    let coming = self.server.coming_in.take();
+                    if let Some(ComingIn { mut door, trusts: Some(sha256), .. }) = coming {
+                        door.server.url =
+                            crate::server_tls::with_certificate(&door.server.url, &sha256);
+                        self.server.trusted.push(door.server.url.clone());
+                        self.come_in(door);
+                    }
+                }
             }
-            Err(e) => {
-                log::warn!(target: "server", "could not list live rooms: {e}");
-            }
+        }
+        if changed {
+            self.home.mark_changed();
+            self.changed = true;
         }
     }
 
-    /// Joins an active room on the server (or knocks and waits for host approval).
-    pub(super) fn join_room(&mut self, room_id: String, title: String, wants: Option<String>) {
-        let Some(server) = self.server() else {
-            self.say_anywhere("Pair with a server first");
+    /// **Comes into the room of a link** (`<server>/#room=<id>&invite=<token>`), as the profile
+    /// that this device has there, or else as a guest. Whether the text is such a link.
+    pub fn follow_link(&mut self, text: &str) -> bool {
+        let Some((url, room, invite)) = crate::live_rooms::parse_link(text) else { return false };
+        let is_it = |other: &str| {
+            crate::server_tls::split(other).0.trim_end_matches('/').eq_ignore_ascii_case(&url)
+        };
+        let known = self.settings.servers.iter().find(|s| is_it(&s.url)).cloned();
+        let server = known.unwrap_or_else(|| {
+            let trusted = self.server.trusted.iter().find(|other| is_it(other));
+            ServerProfile { url: trusted.unwrap_or(&url).clone(), ..ServerProfile::default() }
+        });
+        self.setup = None;
+        let says = "Coming in...".to_owned();
+        self.home.rooms.told(Some(Asking::Waiting(says)));
+        self.come_in(Door {
+            server,
+            room,
+            title: String::new(),
+            wants: None,
+            invite: Some(invite),
+        });
+        self.home.mark_changed();
+        self.changed = true;
+        true
+    }
+
+    fn come_in(&mut self, door: Door) {
+        if let Some(before) = self.server.coming_in.take() {
+            before.way.stop();
+        }
+        let (way, waker) = (Arc::new(Way::default()), self.waker.clone());
+        self.server.coming_in =
+            Some(ComingIn { door: door.clone(), way: way.clone(), trusts: None });
+        self.in_background(move || {
+            let client = ServerClient::new(&door.server.url, &door.server.key);
+            let (address, invite) = (Address::of(&client), door.invite.as_deref());
+            let (room, title) = (&door.room, &door.title);
+            let came = stream_play::join(&address, room, invite, door.wants, title, waker, &way);
+            if let Err(e) = &came {
+                log::info!(target: "server", "did not come into the room {room}: {e:?}");
+            }
+            Done::CameIn(way, Box::new(came))
+        });
+    }
+
+    fn stop_coming_in(&mut self) {
+        if let Some(coming) = self.server.coming_in.take() {
+            coming.way.stop();
+        }
+    }
+
+    fn came_in(&mut self, way: &Arc<Way>, came: Result<Prepared, NotIn>) {
+        // Someone who did not wait is out again: the room's socket closes with what came.
+        let Some(coming) = self.server.coming_in.take_if(|coming| Arc::ptr_eq(&coming.way, way))
+        else {
             return;
         };
-        let role = wants.as_deref().map(|w| match w {
-            "player" => forge_stream::room::Role::Player,
-            _ => forge_stream::room::Role::Viewer,
-        });
-        if role.is_some() {
-            self.say_anywhere("Waiting for the host...");
-        }
-        let waker = self.waker.clone();
-        self.in_background(move || {
-            let client = ServerClient::new(&server.url, &server.key);
-            let address = crate::stream_play::Address::of(&client);
-            let joined = crate::stream_play::join(&address, &room_id, None, role, &title, waker);
-            if let Err(e) = &joined {
-                log::warn!(target: "server", "did not join room {room_id}: {e}");
+        let asking = match came {
+            Ok(prepared) => {
+                self.setup = None;
+                self.home.rooms.left();
+                return self.play_stream(prepared, &coming.door.server);
             }
-            Done::Streaming(Box::new(joined))
-        });
+            Err(NotIn::Stopped) => None,
+            Err(why @ (NotIn::Said(_) | NotIn::Gone)) => Some(Asking::Said(why.into())),
+            // A server that this device is paired with has its own question, with its settings.
+            Err(NotIn::Certificate(sha256)) if !coming.door.server.key.is_empty() => {
+                self.home.rooms.left();
+                let (url, accepted) = crate::server_tls::split(&coming.door.server.url);
+                return self.ask_certificate(Failed::Certificate {
+                    sha256,
+                    url: url.to_owned(),
+                    key: coming.door.server.key.clone(),
+                    changed: accepted.is_some(),
+                });
+            }
+            Err(NotIn::Certificate(sha256)) => {
+                let server = crate::server_tls::split(&coming.door.server.url).0.to_owned();
+                self.server.coming_in = Some(ComingIn { trusts: Some(sha256.clone()), ..coming });
+                Some(Asking::Certificate { server, sha256 })
+            }
+        };
+        self.home.rooms.told(asking);
+        self.home.mark_changed();
+        self.changed = true;
     }
 
     pub(super) fn refresh_signin(&mut self) {

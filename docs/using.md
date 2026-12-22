@@ -56,6 +56,16 @@ Desktop builds link zero emulator crates at compile time:
 | Toggle fullscreen | | `F11`, `Alt+Enter` | Window button |
 | Open in-game pause menu | Home / Guide | `F1`, `Escape` | Top bar / Back |
 
+## Live co-op rooms
+
+With an [emuserver](https://github.com/emuforge/emuserver), a red **LIVE** light blinks at the top of the home screen
+while people play together on a server that the app is paired with, also one whose library is not the one that is shown.
+Press it, or go up to it with the D-pad, for the list of rooms: **Ask to play** or **Ask to watch** asks the room's host,
+and **Return** goes back into a room that you were in.
+
+**Join by link** enters the room of an invite link that you copied, on any server, paired or not. On Android, the
+pairing screen takes the link too. **Live Rooms** in the start menu opens the same screen when no light is on.
+
 ## In-game pause menu
 
 While playing, pressing the gamepad Home/Guide button (or `F1` / `Escape`) pauses emulation over
@@ -99,6 +109,34 @@ Everywhere else, and where the GPU's decoder does not open or stops, it decodes 
 openh264, which needs nothing. The `EMUFORGE_HWDEC` environment variable chooses: `off` for openh264
 alone, or `nvdec`, `vaapi`, `d3d11va`, `dxva2`, `videotoolbox` or `mediacodec` for that one alone.
 `mediafoundation` (Windows' own decoder, on the CPU) is used only when it is named.
+
+## Camera and microphone in a co-op room
+
+Your own tile in the room's bar turns your camera and your microphone on and off. Both are off when
+a room starts. Which ones are used is chosen in the bar, and kept in `settings.txt` (`room_camera`
+and `room_mic`); one that is not connected gives way to the system's choice. The others see a small
+picture, 240x180 at 15 a second, and a tile lights up while its person is heard. Muting or hiding
+someone is for you alone. The voices have their own way to the speakers: the game's volume and its
+pause leave them as they are.
+
+| | Camera | Microphone |
+|---|---|---|
+| Linux | The system's cameras (V4L2). One that only PipeWire offers is not listed | PulseAudio, or PipeWire in its place; ALSA without them |
+| Windows | Media Foundation | WASAPI |
+| macOS, iOS | AVFoundation; the system asks you first | Core Audio; the system asks you first |
+| Android | Not yet: the bar says so. The others are seen and heard | Not yet: the bar says so |
+
+**Echo.** With headphones there is none. With speakers, the app takes an echo cancelling source of
+PulseAudio's or PipeWire's when there is one, in place of the usual microphone. On PipeWire,
+this file as `~/.config/pipewire/pipewire.conf.d/echo-cancel.conf` makes one, after
+`systemctl --user restart pipewire`:
+
+```text
+context.modules = [ { name = libpipewire-module-echo-cancel, args = { monitor.mode = true } } ]
+```
+
+Elsewhere the app cancels no echo. On every system it sends nothing while nobody speaks: sound that
+is hardly louder than the room's own noise is left out.
 
 ## Command-line options
 

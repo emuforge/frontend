@@ -31,17 +31,18 @@ use serde_json::Value;
 use tungstenite::Message;
 use tungstenite::client::IntoClientRequest;
 
+use crate::room_capture::{Ask as AskDevice, RoomCapture, Said};
 use crate::server_client::ServerClient;
 
 /// How long the server has to answer while a game is opened.
-const ANSWER: Duration = Duration::from_secs(20);
+pub(crate) const ANSWER: Duration = Duration::from_secs(20);
 
 /// Where the server is, and how this device is known to it.
 #[derive(Clone, Debug)]
 pub struct Address {
     base: String,
     accepted: Option<String>,
-    auth: String,
+    auth: Option<String>,
 }
 
 impl Address {
@@ -51,7 +52,7 @@ impl Address {
         Self {
             base: client.base_url().to_owned(),
             accepted: client.accepted().map(str::to_owned),
-            auth: client.auth_header(),
+            auth: client.has_key().then(|| client.auth_header()),
         }
     }
 }
@@ -84,11 +85,12 @@ fn show_on_gpu(
 ///
 /// # Errors
 /// It could not connect, or the server refused.
-pub fn socket(address: &Address, path: &str) -> Result<Socket, String> {
+pub fn socket(address: &Address, path: &str) -> Result<Socket, NotIn> {
     let url = format!("{}{path}", address.base);
     let secure = url.starts_with("https://");
     let ws_url = url.replacen("https://", "wss://", 1).replacen("http://", "ws://", 1);
-    let mut request = ws_url.as_str().into_client_request().map_err(|e| e.to_string())?;
+    let said = |e: &dyn std::fmt::Display| NotIn::Said(e.to_string());
+    let mut request = ws_url.as_str().into_client_request().map_err(|e| said(&e))?;
     let host = request.uri().host().unwrap_or_default().trim_matches(['[', ']']).to_owned();
     let port = request.uri().port_u16().unwrap_or(if secure { 443 } else { 80 });
     let at = (host.as_str(), port)
@@ -96,24 +98,101 @@ pub fn socket(address: &Address, path: &str) -> Result<Socket, String> {
         .map_err(|e| format!("{host}: {e}"))?
         .next()
         .ok_or_else(|| format!("{host} has no address"))?;
-    let tcp = TcpStream::connect_timeout(&at, Duration::from_secs(8)).map_err(|e| e.to_string())?;
+    let tcp = TcpStream::connect_timeout(&at, Duration::from_secs(8))
+        .map_err(|_| NotIn::Said(format!("{host} does not answer")))?;
     let _ = tcp.set_nodelay(true);
-    let handle = tcp.try_clone().map_err(|e| e.to_string())?;
+    let handle = tcp.try_clone().map_err(|e| said(&e))?;
     let _ = handle.set_read_timeout(Some(ANSWER));
+    let mut unknown = None;
     let stream: Box<dyn forge_stream::native::Duplex> = if secure {
-        let (config, _) = crate::server_tls::client_config(address.accepted.as_deref())?;
-        let name = rustls::pki_types::ServerName::try_from(host).map_err(|e| e.to_string())?;
-        let conn = rustls::ClientConnection::new(config, name).map_err(|e| e.to_string())?;
+        let (config, shown) = crate::server_tls::client_config(address.accepted.as_deref())?;
+        unknown = Some(shown);
+        let name = rustls::pki_types::ServerName::try_from(host).map_err(|e| said(&e))?;
+        let conn = rustls::ClientConnection::new(config, name).map_err(|e| said(&e))?;
         Box::new(rustls::StreamOwned::new(conn, tcp))
     } else {
         Box::new(tcp)
     };
-    if let Ok(value) = address.auth.parse() {
+    // A guest who comes by a link has no key.
+    if let Some(value) = address.auth.as_ref().and_then(|auth| auth.parse().ok()) {
         request.headers_mut().insert("Authorization", value);
     }
-    let (socket, _) = tungstenite::client(request, stream).map_err(|e| format!("{path}: {e}"))?;
+    let (socket, _) = tungstenite::client(request, stream).map_err(|e| {
+        if let Some(sha256) = unknown.and_then(|shown| lock(&shown).clone()) {
+            return NotIn::Certificate(sha256);
+        }
+        // The path has the ticket or the invitation, and is not shown.
+        NotIn::Said(match e {
+            tungstenite::HandshakeError::Failure(tungstenite::Error::Http(answer)) => {
+                match answer.status().as_u16() {
+                    401 => "The server does not know this device".into(),
+                    403 => "You may not come into this room".into(),
+                    404 => return NotIn::Gone,
+                    429 => "You asked many times. Try again in a minute.".into(),
+                    status => format!("The server said no (HTTP {status})"),
+                }
+            }
+            tungstenite::HandshakeError::Failure(e) => e.to_string(),
+            tungstenite::HandshakeError::Interrupted(_) => "the server did not answer".into(),
+        })
+    })?;
     let _ = handle.set_read_timeout(Some(READ_TIMEOUT));
     Ok(socket)
+}
+
+/// Why someone is not in a room.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NotIn {
+    /// In words for them.
+    Said(String),
+    /// Nobody vouches for the server's certificate, and they were not asked yet: its SHA-256.
+    Certificate(String),
+    /// The room is not on the server, or its link is not good.
+    Gone,
+    /// They did not wait.
+    Stopped,
+}
+
+impl From<String> for NotIn {
+    fn from(why: String) -> Self {
+        Self::Said(why)
+    }
+}
+
+impl From<NotIn> for String {
+    fn from(why: NotIn) -> Self {
+        match why {
+            NotIn::Said(why) => why,
+            NotIn::Certificate(_) => "nobody vouches for the server's certificate".into(),
+            NotIn::Gone => "The room is not there any more, or the link is an old one".into(),
+            NotIn::Stopped => "it was stopped".into(),
+        }
+    }
+}
+
+/// **Someone who comes into a room**, while they wait for its host: what they are told, and
+/// whether they still want to.
+#[derive(Default)]
+pub struct Way {
+    says: Mutex<Option<String>>,
+    stopped: AtomicBool,
+}
+
+impl Way {
+    /// What the room says while they wait, once each time.
+    pub fn says(&self) -> Option<String> {
+        lock(&self.says).take()
+    }
+
+    /// They do not wait any longer. The host is not asked any more.
+    pub fn stop(&self) {
+        self.stopped.store(true, Ordering::Release);
+    }
+
+    /// Whether they stopped.
+    pub fn stopped(&self) -> bool {
+        self.stopped.load(Ordering::Acquire)
+    }
 }
 
 pub(crate) fn timed_out(error: &tungstenite::Error) -> bool {
@@ -144,7 +223,10 @@ pub struct RoomLink {
     address: Address,
     asks: Sender<ToRoom>,
     heard: Receiver<FromRoom>,
-    media: Arc<Mutex<crate::room_media::RoomMedia>>,
+    /// The others' cameras and voices.
+    media: Arc<crate::room_media::RoomMedia>,
+    /// This device's, on their way to the socket.
+    outbox: Arc<crate::room_capture::Outbox>,
     open: Arc<AtomicBool>,
 }
 
@@ -175,28 +257,46 @@ impl RoomLink {
     ) -> Self {
         let (asks, to_send) = channel::<ToRoom>();
         let (tell, heard) = channel();
-        let media = Arc::new(Mutex::new(crate::room_media::RoomMedia::new()));
+        let wakes = wake.clone();
+        let media = Arc::new(crate::room_media::RoomMedia::new(move || wakes.wake()));
         let media_rx = Arc::clone(&media);
+        let outbox = Arc::<crate::room_capture::Outbox>::default();
+        let to_all = Arc::clone(&outbox);
         let open = Arc::new(AtomicBool::new(true));
         let still = Arc::clone(&open);
         let ticket = Arc::new(Mutex::new(ticket));
         let (from, let_in) = (address.clone(), Arc::clone(&ticket));
         let _ = std::thread::Builder::new().name("room".into()).spawn(move || {
+            let mut people = Vec::new();
+            let mut meet = |room: &forge_stream::room::RoomState| {
+                media_rx.people(room);
+                let now: Vec<u32> = room.members.iter().map(|m| m.id).collect();
+                if now.iter().any(|id| !people.contains(id)) {
+                    to_all.want_key();
+                }
+                people = now;
+            };
             let mut ended = false;
             while still.load(Ordering::Acquire) {
                 for ask in to_send.try_iter() {
                     let _ = socket.send(Message::text(ask.to_text()));
                 }
+                while let Some(frame) = to_all.take() {
+                    let _ = socket.send(Message::binary(frame));
+                }
                 match socket.read() {
                     Ok(Message::Text(text)) => {
                         if let Some(said) = FromRoom::parse(text.as_str()) {
+                            if let FromRoom::State { room } = &said {
+                                meet(room);
+                            }
                             ended |= matches!(said, FromRoom::Ended { .. });
                             let _ = tell.send(said);
                             wake.wake();
                         }
                     }
                     Ok(Message::Binary(bytes)) => {
-                        if lock(&media_rx).on_binary(&bytes) {
+                        if media_rx.on_binary(&bytes) {
                             wake.wake();
                         }
                     }
@@ -209,8 +309,9 @@ impl RoomLink {
                         let back = crate::room_again::again(&from, &path, &still);
                         let Some((back, welcome)) = back else { break };
                         log::info!(target: "server", "back in the room");
-                        if let FromRoom::Welcome { ticket, .. } = &welcome {
+                        if let FromRoom::Welcome { ticket, room, .. } = &welcome {
                             lock(&let_in).clone_from(ticket);
+                            meet(room);
                         }
                         socket = back;
                         let _ = tell.send(welcome);
@@ -225,7 +326,7 @@ impl RoomLink {
             wake.wake();
             let _ = socket.close(None);
         });
-        Self { id, ticket, address, asks, heard, media, open }
+        Self { id, ticket, address, asks, heard, media, outbox, open }
     }
 
     /// What the room said since the last call.
@@ -332,7 +433,8 @@ pub struct Ask {
 pub fn open(client: &ServerClient, ask: &Ask, wake: Waker) -> Result<Prepared, String> {
     let opened = client.open_room(&ask.game_id, ask.listed, &ask.stream_settings)?;
     let room = opened["room"].as_str().ok_or("the server opened no room")?.to_owned();
-    let mut prepared = join(&Address::of(client), &room, None, None, &ask.title, wake)?;
+    let way = Way::default();
+    let mut prepared = join(&Address::of(client), &room, None, None, &ask.title, wake, &way)?;
     prepared.file.clone_from(&ask.file);
     Ok(prepared)
 }
@@ -340,7 +442,7 @@ pub fn open(client: &ServerClient, ask: &Ask, wake: Waker) -> Result<Prepared, S
 /// **Comes into a room**: by a link's invitation, or as its host or a profile of the server.
 ///
 /// # Errors
-/// What went wrong, in words for the player.
+/// They are not in, and why.
 pub fn join(
     address: &Address,
     room: &str,
@@ -348,7 +450,8 @@ pub fn join(
     wants: Option<Role>,
     title: &str,
     wake: Waker,
-) -> Result<Prepared, String> {
+    way: &Way,
+) -> Result<Prepared, NotIn> {
     let invite = invite.map_or_else(String::new, |token| format!("&invite={token}"));
     let wants = match wants {
         Some(Role::Player) => "&wants=player",
@@ -359,30 +462,42 @@ pub fn join(
     let mut socket = socket(address, &path)?;
     let mut waiting = false;
     let deadline = Instant::now() + ANSWER;
+    let said = |why: &str| NotIn::Said(why.to_owned());
     let welcome = loop {
+        if way.stopped() {
+            // The host's question goes with the socket.
+            let _ = socket.close(None);
+            let _ = socket.flush();
+            return Err(NotIn::Stopped);
+        }
         let text = match socket.read() {
             Ok(Message::Text(text)) => text.as_str().to_owned(),
-            Ok(Message::Close(_)) => return Err("the server closed it".into()),
+            Ok(Message::Close(_)) => return Err(said("The server closed the connection")),
             Ok(_) => continue,
             Err(e) if timed_out(&e) => {
                 if !waiting && Instant::now() >= deadline {
-                    return Err("the server did not answer".into());
+                    return Err(said("The server did not answer"));
                 }
                 continue;
             }
-            Err(e) => return Err(e.to_string()),
-        };
-        let msg = FromRoom::parse(&text).ok_or("the room did not let you in")?;
-        match msg {
-            FromRoom::Waiting { .. } => {
-                waiting = true;
+            Err(e) => {
+                log::info!(target: "server", "coming into a room: {e}");
+                return Err(said("The connection to the server was lost"));
             }
-            FromRoom::Ended { reason } => return Err(reason),
-            other => break other,
+        };
+        match FromRoom::parse(&text) {
+            Some(FromRoom::Waiting { text }) => {
+                waiting = true;
+                *lock(&way.says) = Some(text);
+                wake.wake();
+            }
+            Some(FromRoom::Ended { reason }) => return Err(NotIn::Said(reason)),
+            Some(other) => break other,
+            None => return Err(said("The room did not let you in")),
         }
     };
     let FromRoom::Welcome { ticket, room: state, .. } = &welcome else {
-        return Err("the room did not let you in".into());
+        return Err(said("The room did not let you in"));
     };
     let title =
         if state.game.title.is_empty() { title.to_owned() } else { state.game.title.clone() };
@@ -400,8 +515,11 @@ pub struct Playing {
     /// The room's chime for a line of chat, mixed into the stream's sound after its volume, so
     /// that a stream turned off still chimes ([`Playing::chime`]).
     chimes: Arc<Mutex<crate::chime::Chimes>>,
-    /// Decoded remote participants' camera frames and voice audio.
-    media: Arc<Mutex<crate::room_media::RoomMedia>>,
+    /// The others' cameras and voices, whose sound has an output of its own: a game that is
+    /// muted, held by its menu or changed leaves the people audible.
+    media: Arc<crate::room_media::RoomMedia>,
+    /// This device's camera and voice, on their way to the room.
+    outbox: Arc<crate::room_capture::Outbox>,
     waker: Arc<Mutex<Option<Waker>>>,
     /// Whether this device hosts the room.
     pub hosting: bool,
@@ -456,6 +574,7 @@ impl Playing {
         hosting: bool,
     ) -> Arc<Self> {
         let media = Arc::clone(&link.media);
+        let outbox = Arc::clone(&link.outbox);
         let playing = Arc::new_cyclic(|me| Self {
             stream: Mutex::new(None),
             sound: Arc::default(),
@@ -463,6 +582,7 @@ impl Playing {
                 forge_stream::native::SOUND_RATE,
             ))),
             media,
+            outbox,
             waker: Arc::default(),
             hosting,
             people: AtomicUsize::new(1),
@@ -495,7 +615,6 @@ impl Playing {
     pub fn swap(&self, opened: Opened) {
         let sound = Arc::clone(&self.sound);
         let chimes = Arc::clone(&self.chimes);
-        let media = Arc::clone(&self.media);
         // Weak: the stream lives in this game, which a strong one would never let go.
         let volume = self.me.clone();
         let mut cushion = Cushion::default();
@@ -517,19 +636,15 @@ impl Playing {
                     .upgrade()
                     .map_or(1.0, |p| f32::from_bits(p.volume.load(Ordering::Relaxed)));
                 let mut chimes = lock(&chimes);
-                let mut media = lock(&media);
                 if let Some(feed) = lock(&sound).as_ref() {
                     if (gain - 1.0).abs() < f32::EPSILON && !chimes.ringing() {
                         // Nothing to mix in, but the chimes hear that the stream's sound goes out.
                         chimes.mix(&mut []);
-                        let mut out = pcm.to_vec();
-                        media.mix_into(&mut out);
-                        cushion.push(feed, &out);
+                        cushion.push(feed, pcm);
                     } else {
                         let mut out: Vec<i16> =
                             pcm.iter().map(|&s| (f32::from(s) * gain) as i16).collect();
                         chimes.mix(&mut out);
-                        media.mix_into(&mut out);
                         cushion.push(feed, &out);
                     }
                 }
@@ -566,7 +681,6 @@ impl Playing {
             match &message {
                 FromRoom::State { room } => {
                     self.people.store(room.members.len(), Ordering::Relaxed);
-                    lock(&self.media).retain_members(room);
                     let now = room.game.generation;
                     if self.generation.swap(now, Ordering::AcqRel) != now
                         && let Some(opener) = lock(&self.link).as_ref().map(RoomLink::opener)
@@ -594,6 +708,7 @@ impl Playing {
                 FromRoom::Chat(_)
                 | FromRoom::Notice { .. }
                 | FromRoom::Waiting { .. }
+                | FromRoom::Links { .. }
                 | FromRoom::Knocks { .. } => {}
             }
             let words = lock(&self.room).as_mut().and_then(|room| room.hear(message.clone()));
@@ -866,6 +981,7 @@ impl Console for StreamConsole {
     }
 
     fn sound_feed(&mut self, feed: SoundFeed) {
+        self.playing.media.set_audible();
         *lock(&self.playing.sound) = Some(feed);
     }
 
@@ -1048,13 +1164,34 @@ pub struct NativeBar {
     stats_changed: bool,
     /// When the overlay's figures were taken last.
     read_at: Instant,
+    /// This device's camera and microphone.
+    capture: RoomCapture,
+    /// The chosen microphone and camera, and whether they were chosen since they were taken.
+    devices: (String, String),
+    chosen: bool,
+    /// Whether this device's camera and microphone run.
+    runs: (bool, bool),
 }
 
 impl NativeBar {
     /// The bar of a game that plays from the server, in a theme.
     #[must_use]
-    pub fn new(playing: Arc<Playing>, theme: crate::theme::Theme) -> Self {
+    pub fn new(
+        playing: Arc<Playing>,
+        theme: crate::theme::Theme,
+        devices: (String, String),
+    ) -> Self {
+        let waker = Arc::clone(&playing.waker);
+        let wake = move || {
+            if let Some(waker) = lock(&waker).as_ref() {
+                waker.wake();
+            }
+        };
         Self {
+            capture: RoomCapture::new(Arc::clone(&playing.outbox), devices.clone(), wake),
+            devices,
+            chosen: false,
+            runs: (false, false),
             bar: {
                 let mut bar = crate::room_ui::RoomUi::new();
                 bar.set_utc_offset(utc_offset_minutes());
@@ -1073,6 +1210,54 @@ impl NativeBar {
             mbps: None,
             stats_changed: false,
             read_at: Instant::now(),
+        }
+    }
+
+    /// The chosen microphone and camera, when others were chosen since the last call.
+    pub fn take_devices(&mut self) -> Option<(String, String)> {
+        std::mem::take(&mut self.chosen).then(|| self.devices.clone())
+    }
+
+    /// Tells the room whether this device's camera and microphone run.
+    fn say_media(&self) {
+        use crate::room_menu::RoomPort;
+        let (camera, mic) = self.runs;
+        self.playing.ask(ToRoom::Media { camera, mic });
+        // Whoever was not told yet may have thrown its first pictures away.
+        self.playing.outbox.want_key();
+    }
+
+    /// What the devices' threads said, and everyone's pictures and speech, into the bar.
+    fn hear_media(&mut self) {
+        for said in self.capture.said() {
+            match said {
+                Said::Media { camera, mic } => {
+                    self.bar.set_local_media(camera, mic);
+                    if self.runs != (camera, mic) {
+                        self.runs = (camera, mic);
+                        self.say_media();
+                    }
+                }
+                Said::Devices { mics, mic, cameras, camera } => {
+                    self.bar.set_devices(mics, &mic, cameras, &camera);
+                }
+                Said::Words(words) => self.bar.say(words),
+            }
+        }
+        let Some(room) = self.playing.room() else { return };
+        if !self.runs.0 {
+            self.bar.set_face(room.you, None);
+        } else if let Some(face) = self.capture.take_face() {
+            self.bar.set_face(room.you, Some(face));
+        }
+        for (id, face) in self.playing.media.take_faces() {
+            self.bar.set_face(id, face);
+        }
+        let speaking = self.playing.media.speaking();
+        for member in &room.state.members {
+            let mine = member.id == room.you;
+            let speaks = if mine { self.capture.speaking() } else { speaking.contains(&member.id) };
+            self.bar.set_speaking(member.id, speaks);
         }
     }
 
@@ -1242,21 +1427,21 @@ impl NativeBar {
                 UiDoes::Reload => self.playing.reload(),
                 UiDoes::Fullscreen => self.fullscreen = true,
                 UiDoes::Menu => self.menu = true,
-                UiDoes::Mic(on) => {
-                    log::info!(target: "server", "native mic capture send not wired yet (requested {on})");
-                    self.bar.say("Microphone capture is not available in the desktop app yet");
-                    self.bar.set_local_media(false, false);
+                UiDoes::Mic(on) => self.capture.ask(AskDevice::Mic(on)),
+                UiDoes::Camera(on) => self.capture.ask(AskDevice::Camera(on)),
+                UiDoes::MuteMember(id, off) => self.playing.media.mute(id, off),
+                UiDoes::HideMember(id, off) => self.playing.media.hide(id, off),
+                UiDoes::Devices => self.capture.ask(AskDevice::Devices),
+                UiDoes::MicDevice(id) => {
+                    self.devices.0.clone_from(&id);
+                    self.chosen = true;
+                    self.capture.ask(AskDevice::MicDevice(id));
                 }
-                UiDoes::Camera(on) => {
-                    log::info!(target: "server", "native camera capture send not wired yet (requested {on})");
-                    self.bar.say("Camera capture is not available in the desktop app yet");
-                    self.bar.set_local_media(false, false);
+                UiDoes::CameraDevice(id) => {
+                    self.devices.1.clone_from(&id);
+                    self.chosen = true;
+                    self.capture.ask(AskDevice::CameraDevice(id));
                 }
-                UiDoes::MuteMember(..)
-                | UiDoes::HideMember(..)
-                | UiDoes::Devices
-                | UiDoes::MicDevice(_)
-                | UiDoes::CameraDevice(_) => {}
             }
         }
     }
@@ -1285,6 +1470,10 @@ impl forge_app::shell::GameBar for NativeBar {
                 self.swapped = room.game.generation;
                 self.bar.swapped(&room.game.title);
             }
+            // The connection was lost: the room took this device in as someone new.
+            if matches!(said, FromRoom::Welcome { .. }) && self.runs != (false, false) {
+                self.say_media();
+            }
             if self.bar.hear(&said, you) {
                 self.playing.chime();
             }
@@ -1292,18 +1481,7 @@ impl forge_app::shell::GameBar for NativeBar {
         if self.bar.take_nag() {
             self.playing.chime();
         }
-        {
-            let mut media = lock(&self.playing.media);
-            for (id, img) in media.take_faces() {
-                self.bar.set_face(id, img);
-            }
-            let speaking = media.speaking_now();
-            if let Some(room) = self.playing.room() {
-                for m in &room.state.members {
-                    self.bar.set_speaking(m.id, speaking.contains(&m.id));
-                }
-            }
-        }
+        self.hear_media();
         self.count();
         std::mem::take(&mut self.stats_changed) | self.bar.changed()
     }

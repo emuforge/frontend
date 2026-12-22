@@ -19,6 +19,8 @@
 
 pub mod anim;
 pub mod browse;
+#[cfg(not(target_family = "wasm"))]
+pub mod camera;
 pub mod cards;
 pub mod chime;
 pub mod controllers;
@@ -39,6 +41,7 @@ pub mod inspect;
 pub mod library;
 #[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
 pub mod libretro;
+pub mod live_rooms;
 pub mod meta;
 pub mod meta_ui;
 pub mod mobile;
@@ -49,6 +52,8 @@ pub mod remote;
 pub mod report;
 #[cfg(not(target_family = "wasm"))]
 mod room_again;
+#[cfg(not(target_family = "wasm"))]
+pub mod room_capture;
 #[cfg(not(target_family = "wasm"))]
 pub mod room_media;
 pub mod room_menu;
@@ -82,6 +87,8 @@ pub mod stream_play;
 pub mod style;
 pub mod theme;
 pub mod titles;
+#[cfg(not(target_family = "wasm"))]
+pub mod voice;
 
 use std::path::{Path, PathBuf};
 

@@ -217,42 +217,6 @@ impl ServerClient {
         });
         self.post_json("/api/rooms", &body)
     }
-
-    /// Lists active rooms visible to this profile (`GET /api/rooms`).
-    ///
-    /// # Errors
-    /// The server refused or could not answer.
-    pub fn rooms(&self) -> Result<Vec<ListedRoom>, String> {
-        self.get_json("/api/rooms")
-    }
-}
-
-/// An active room returned by `GET /api/rooms`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
-pub struct ListedRoom {
-    /// The room ID.
-    pub id: String,
-    /// The game title.
-    #[serde(default)]
-    pub title: String,
-    /// The game system folder.
-    #[serde(default)]
-    pub system: String,
-    /// The host's display name.
-    #[serde(default)]
-    pub host: String,
-    /// How many seats are currently held.
-    #[serde(default)]
-    pub players: usize,
-    /// How many people are currently in the room.
-    #[serde(default)]
-    pub people: usize,
-    /// Whether the room is listed as co-op.
-    #[serde(default)]
-    pub listed: bool,
-    /// Whether signed-in profiles may join without host approval.
-    #[serde(default)]
-    pub open: bool,
 }
 
 impl ServerClient {
@@ -303,6 +267,11 @@ impl ServerClient {
     /// The certificate that the player accepted for the server, if any.
     pub fn accepted(&self) -> Option<&str> {
         self.accepted.as_deref()
+    }
+
+    /// Whether this device has a key of the server. A guest who comes by a link has none.
+    pub fn has_key(&self) -> bool {
+        !self.bearer.is_empty()
     }
 
     /// The `Authorization` header that the server knows this device by.

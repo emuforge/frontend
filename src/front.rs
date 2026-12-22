@@ -107,6 +107,10 @@ impl Front {
         home.is_fullscreen = settings.fullscreen;
         home.mobile_mode = settings.mobile_mode;
         home.ports = settings.port_tunings();
+        #[cfg(not(target_family = "wasm"))]
+        {
+            home.room_devices = (settings.room_mic.clone(), settings.room_camera.clone());
+        }
         home.frontend_data = data.clone();
         home.pending_reports = crate::report::load_pending(&data).len();
         let updater = crate::cores::CoreUpdater::new(data.clone());
@@ -222,6 +226,9 @@ impl Front {
 
     /// Drains queued JSON actions (scrape, credentials, server admin) for the host to execute.
     pub fn take_pending_actions(&mut self) -> Vec<String> {
+        let asks = self.home.rooms.take_asks();
+        let asks = asks.iter().filter_map(|ask| serde_json::to_string(ask).ok());
+        self.pending_actions.extend(asks);
         std::mem::take(&mut self.pending_actions)
     }
 
@@ -978,19 +985,10 @@ impl Front {
                 self.pending_actions.push(r#"{"action":"server_refresh_signin"}"#.into());
                 return;
             }
-            Effect::ServerRefreshRooms => {
-                #[cfg(not(target_family = "wasm"))]
-                self.refresh_rooms();
-                self.pending_actions.push(r#"{"action":"server_refresh_rooms"}"#.into());
-                return;
-            }
-            Effect::ServerJoinRoom { id, title, wants } => {
-                #[cfg(not(target_family = "wasm"))]
-                self.join_room(id.clone(), title, wants.clone());
-                self.pending_actions.push(
-                    serde_json::json!({ "action": "server_join_room", "room": id, "wants": wants })
-                        .to_string(),
-                );
+            Effect::LiveRooms => {
+                self.setup = None;
+                self.home.rooms.show();
+                self.home.mark_changed();
                 return;
             }
             Effect::ServerEditSignIn(key) => {
@@ -1587,18 +1585,7 @@ impl View for Front {
                 }
             }
             Hit::ServerRefreshSignIn => Effect::ServerRefreshSignIn,
-            Hit::ServerRefreshRooms => Effect::ServerRefreshRooms,
-            Hit::ServerJoinRoom { index, wants } => {
-                if let Some(room) = self.setup.as_ref().and_then(|s| s.live_rooms.get(index)) {
-                    Effect::ServerJoinRoom {
-                        id: room.id.clone(),
-                        title: room.title.clone(),
-                        wants: wants.map(str::to_owned),
-                    }
-                } else {
-                    Effect::None
-                }
-            }
+            Hit::LiveRooms => Effect::LiveRooms,
             Hit::ServerTestSignIn(mode) => Effect::ServerTestSignIn(mode.to_owned()),
             Hit::ServerEditSignIn(i) => {
                 if let Some(s) = self.server_info.signin.as_ref().and_then(|si| si.settings.get(i))
@@ -1762,6 +1749,13 @@ impl View for Front {
             self.apply(Effect::ServerRefreshCache);
         }
         self.was_on_server = on_server;
+        self.home.rooms.still = self.setup.is_some();
+        if let Some(setup) = &mut self.setup
+            && setup.live_rooms != self.home.rooms.live()
+        {
+            setup.live_rooms = self.home.rooms.live();
+            self.changed = true;
+        }
         let flow = self.home.woken();
         let updater_ver = self.updater.version();
         let snap = if updater_ver != self.last_updater_version {
@@ -1896,6 +1890,13 @@ impl View for Front {
     fn game_bar(&mut self) -> Option<&mut dyn forge_app::shell::GameBar> {
         if self.setup.is_some() {
             return None;
+        }
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(chosen) = self.home.take_room_devices() {
+            (self.settings.room_mic, self.settings.room_camera) = chosen;
+            if let Err(e) = self.settings.write(&self.data) {
+                log::warn!(target: "frontend", "the room's devices were not kept: {e}");
+            }
         }
         self.home.game_bar()
     }
