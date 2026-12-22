@@ -617,6 +617,10 @@ pub struct Playing {
     encoding: Mutex<Encoding>,
     /// The sticks the game reads, from its `info`: its controls have their directions.
     axes: Mutex<&'static [forge_app::standalone::Axis]>,
+    /// Its buttons that say how far they are pressed.
+    analog: Mutex<&'static [usize]>,
+    /// Those of the game that this was opened with. A room can go on to another core's.
+    first_analog: std::sync::OnceLock<&'static [usize]>,
     /// The times between the last pictures shown, in milliseconds, and when the last came.
     frametimes: Mutex<(std::collections::VecDeque<f32>, Option<Instant>)>,
 }
@@ -663,6 +667,8 @@ impl Playing {
             stats: Mutex::new((crate::stream_hud::Mode::Off, None, None)),
             encoding: Mutex::new(Encoding::default()),
             axes: Mutex::new(&[]),
+            analog: Mutex::new(&[]),
+            first_analog: std::sync::OnceLock::new(),
             frametimes: Mutex::new((std::collections::VecDeque::new(), None)),
         });
         playing.swap(prepared);
@@ -714,6 +720,7 @@ impl Playing {
         if let Some(axes) = forge_app::mirror::axes(&opened.info) {
             *lock(&self.axes) = axes;
         }
+        *lock(&self.analog) = forge_app::mirror::analog(&opened.hello, &opened.info);
         let stream = Stream::start(opened.media, opened.game, hooks);
         if lock(&self.stats).0 != crate::stream_hud::Mode::Off {
             stream.send(&ToGame::Stats { on: true });
@@ -931,8 +938,10 @@ impl LoadPaths for Loader {
     fn load(&self, _path: &Path, start: &Start) -> Result<Box<dyn Console>, String> {
         let playing = self.0.upgrade().ok_or("the game on the server ended")?;
         *lock(&playing.waker) = Some(start.waker());
+        let analog = *playing.first_analog.get_or_init(|| *lock(&playing.analog));
         Ok(Box::new(StreamConsole {
             playing,
+            analog,
             held: [None; PLAYERS],
             view: None,
             stream: 0,
@@ -951,6 +960,8 @@ struct StreamConsole {
     stream: u32,
     /// When the last ping went.
     pinged: Instant,
+    /// Its buttons that say how far they are pressed ([`Playing::first_analog`]).
+    analog: &'static [usize],
 }
 
 impl Console for StreamConsole {
@@ -1008,6 +1019,7 @@ impl Console for StreamConsole {
                 self.pinged = Instant::now();
                 stream.send(&ToGame::Ping { at: forge_stream::native::ping_now() });
             }
+            let same = *lock(&self.playing.analog) == self.analog;
             for (player, now) in input.iter().enumerate() {
                 if self.held[player].is_some_and(|before| before == *now) {
                     continue;
@@ -1017,7 +1029,8 @@ impl Console for StreamConsole {
                     player,
                     buttons: now.buttons,
                     axes: now.axes,
-                    pressure: now.pressure.to_vec(),
+                    pressure: if same { now.pressure.to_vec() } else { Vec::new() },
+                    triggers: None,
                 });
             }
         }
@@ -1091,6 +1104,10 @@ impl Console for StreamConsole {
 
     fn axes(&self) -> &'static [forge_app::standalone::Axis] {
         *lock(&self.playing.axes)
+    }
+
+    fn analog(&self) -> &'static [usize] {
+        self.analog
     }
 
     fn sound(&self) -> &[i16] {
