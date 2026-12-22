@@ -29,6 +29,8 @@ The home screen: every game in your ROM folders, auto-discovered by console fold
   --agent                 headless NDJSON UI inspection and automation protocol on stdin/stdout
                           (semantic element tree, ASCII real-estate layout, all 4 input methods,
                           real game launch, and PNG capture)
+  --test-media            a made picture and tone in place of this device's camera and
+                          microphone in a co-op room, for testing
   --play SYSTEM GAME      plays a game in a system's core, as its own program does
   --install-desktop       adds emuforge to the desktop's menu, with its icon, for its window to
                           show it (in ~/.local/share)
@@ -137,6 +139,7 @@ fn main() -> ExitCode {
             "--cpu" | "--software" => forge_app::ui_gpu::set_software_only(true),
             "--control" => control = true,
             "--agent" => agent_mode = true,
+            "--test-media" => frontend::room_capture::use_generated(),
             "--install-desktop" => {
                 return match forge_app::desktop::install() {
                     Ok(written) => {

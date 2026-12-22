@@ -33,6 +33,8 @@ Each core's own `ATTRIBUTION.md` names everybody whose work it rests on, in full
 - **Noto Sans**, **Noto Sans Mono**, and **Noto Serif**, by **Google**, under the SIL Open Font License 1.1 (`assets/fonts/OFL.txt`).
 - **Phosphor Icons**, by **Phosphor Icons**, under the MIT License (`assets/fonts/Phosphor-LICENSE.txt`).
 - **PromptFont**, by **Yukari "Shinmera" Hafner**, under the SIL Open Font License 1.1 (`assets/fonts/PromptFont-OFL.txt`).
+- **SealSkin** (MPL-2.0), by the **Selkies project** and **LinuxServer.io**: a room's layout, and the measure of who speaks in it
+  (`src/voice.rs`).
 - **SQLite**, in the public domain.
 - The **Selkies** logo (`assets/third-party/selkies.svg`), by the **Selkies project**
   (MPL-2.0), shown under the Streaming settings of a game streamed from emuserver, which streams
