@@ -143,6 +143,13 @@ pub fn stream_decodes() -> forge_stream::caps::Decodes {
     STREAM_DECODES.read().unwrap_or_else(std::sync::PoisonError::into_inner).unwrap_or_default()
 }
 
+/// Whether a streaming setting is about this device alone. The others change the stream for everyone
+/// in the room, and are its host's.
+#[must_use]
+pub fn stream_setting_is_own(id: &str) -> bool {
+    matches!(id, "stream_stats_overlay" | "stream_antialiasing" | "stream_volume")
+}
+
 /// Whether a streaming setting is active given the currently resolved streaming values.
 ///
 /// Conditional dependencies keep the Streaming menu clean:

@@ -805,8 +805,26 @@ impl InGame {
         settings
     }
 
+    /// Whether this person is in somebody else's room: the game, its saves and its stream are the
+    /// host's, and the server takes nothing about them from anybody else.
+    fn is_guest(&self) -> bool {
+        self.room.as_ref().is_some_and(|room| !room.hosting())
+    }
+
+    /// Whether a page is this person's to open.
+    fn has_page(&self, page: Page) -> bool {
+        !self.is_guest()
+            || matches!(
+                page,
+                Page::Main | Page::Controls | Page::Settings(SettingCategory::Streaming)
+            )
+    }
+
     /// Active settings categories for the running session (includes `Streaming` first when streamed).
     fn active_categories(&self, game: &dyn Control) -> Vec<SettingCategory> {
+        if self.is_guest() {
+            return vec![SettingCategory::Streaming];
+        }
         let settings = self.visible_session_settings(game);
         let emu_name = game.session().emulator().name;
         let mut cats = core_settings::present_categories(emu_name, &settings);
@@ -848,6 +866,7 @@ impl InGame {
             pages.push(Page::Settings(cat));
         }
         pages.push(Page::Report);
+        pages.retain(|&page| self.has_page(page));
         pages
     }
 
@@ -1527,6 +1546,9 @@ impl InGame {
                 let defs = core_settings::stream_settings_for_emulator(emu_name);
                 defs.into_iter()
                     .filter(|item| core_settings::stream_setting_active(&item.name, &resolved))
+                    .filter(|item| {
+                        !self.is_guest() || core_settings::stream_setting_is_own(&item.name)
+                    })
                     .map(|item| {
                         let cur = resolved
                             .get(&item.name)
@@ -3284,6 +3306,8 @@ impl InGame {
             ),
             (ui::IMAGE, "Screenshot", "Save PNG".into(), MenuHit::Screenshot, Does::Screenshot),
         ];
+        let mut quick = Vec::from(quick);
+        quick.retain(|(.., does)| !matches!(does, Does::Open(page) if !self.has_page(*page)));
         for (i, (icon, title, sub, hit, does)) in quick.iter().enumerate() {
             let col = i % 2;
             let row = i / 2;
@@ -3318,7 +3342,8 @@ impl InGame {
             self.hits.push((r, *hit));
         }
 
-        let list_y = area.y + qh * 2.0 + qgap + 12.0 * u;
+        let tiles = quick.len().div_ceil(2) as f32;
+        let list_y = area.y + (qh + qgap) * tiles + 4.0 * u;
         let list_area = Rect::new(area.x, list_y, area.w, (area.y + area.h - list_y).max(60.0 * u));
         // Skip rows already represented by the header Resume and Quit buttons and 2x2 Quick Action
         // hero tiles.
@@ -4608,6 +4633,13 @@ impl InGame {
             RailItem::Page(Page::Main),
             RailItem::Quit,
         ]);
+        if self.is_guest() {
+            // Its first page has the host's profile and resets only.
+            rail.retain(|item| match *item {
+                RailItem::Page(page) => page != Page::Main && self.has_page(page),
+                _ => true,
+            });
+        }
         if self.ctx.streamed || settings.iter().any(|s| s.id == VOLUME) {
             // In columns it has a whole row, as Quit does.
             let at = if self.forge_rail_cols() == 1 { 1 } else { rail.len() - 1 };
@@ -6309,10 +6341,10 @@ impl GameMenu for InGame {
                 engine.push_str(&format!(" \u{b7} {w}x{h}"));
             }
             self.engine = engine;
-            // The HUD opens on the save states beside the rail, with Resume chosen.
+            // The HUD opens on the save states beside the rail (a guest's controls), with Resume chosen.
             self.rail = 0;
             self.sidebar_focus = true;
-            self.open_page(Page::SaveStates, game);
+            self.open_page(if self.is_guest() { Page::Controls } else { Page::SaveStates }, game);
         }
     }
 
@@ -9223,6 +9255,75 @@ mod tests {
                         !hits.is_empty(),
                         "pause menu {style:?} (dark={dark}) should produce hits"
                     );
+                }
+            }
+        }
+    }
+
+    /// **A guest in somebody's room is offered what is theirs**, in every theme and layout: the host's
+    /// saves, resets and core settings are on no page, tile or rail, and of the stream's settings
+    /// they have those of this device.
+    #[test]
+    fn a_guest_is_offered_nothing_of_the_hosts() {
+        use forge_stream::room::{Member, Role, RoomState};
+        let room = |role| {
+            let me = serde_json::json!({"id": 1, "name": "Me", "role": role});
+            let me: Member = serde_json::from_value(me).expect("a member");
+            RoomView {
+                state: RoomState { members: vec![me], ..RoomState::default() },
+                you: 1,
+                ..RoomView::default()
+            }
+        };
+        let hosts = |d: &Does| {
+            matches!(
+                d,
+                Does::Open(Page::SaveStates | Page::GameSaves | Page::Discs)
+                    | Does::Setting(_)
+                    | Does::CycleProfile(_)
+                    | Does::Ask(Ask::SoftReset | Ask::HardReset | Ask::RestoreAllSettings)
+            ) || matches!(d, Does::Open(Page::Settings(cat)) if *cat != SettingCategory::Streaming)
+        };
+        let some = serde_json::json!([{"id": "filter", "name": "Filter", "owner": "core",
+            "kind": "choice", "choices": ["Off", "Soft"], "default": "Off"}]);
+        for style in crate::theme::UiStyle::ALL {
+            for (size, phone) in [((1280, 720), false), ((412, 915), true), ((915, 412), true)] {
+                for role in [Role::Host, Role::Player, Role::Viewer] {
+                    let what = format!("{role:?} {style:?} {size:?}");
+                    let home = tempfile::tempdir().expect("a folder");
+                    let mut game = far_with(some.clone());
+                    let mut menu = InGame::new();
+                    let spec = crate::theme::ThemeSpec { style, ..Default::default() };
+                    menu.set_theme(spec.resolve(Some(true), None));
+                    menu.set_context(MenuContext {
+                        frontend_data: home.path().into(),
+                        mobile_mode: phone,
+                        streamed: true,
+                        ..MenuContext::default()
+                    });
+                    menu.set_room(Some(room(role)));
+                    menu.open(&mut game);
+                    let mut pixels = vec![0u8; (size.0 * size.1 * 4) as usize];
+                    menu.draw(&mut pixels, size, &game);
+                    let mut offered = menu.rows(menu.page, &game).iter().any(|r| hosts(&r.does));
+                    offered |= menu.hits.iter().any(|(_, hit)| {
+                        matches!(hit, MenuHit::OpenPage(page) if hosts(&Does::Open(*page)))
+                    });
+                    if style == crate::theme::UiStyle::Forge01 {
+                        offered |= menu.forge_rail(&game).iter().any(|item| {
+                            matches!(item, RailItem::Page(page) if hosts(&Does::Open(*page)))
+                        });
+                    }
+                    assert_eq!(offered, role == Role::Host, "{what}");
+                    let cats = menu.active_categories(&game);
+                    let streams = menu.rows(Page::Settings(SettingCategory::Streaming), &game);
+                    let has = |name: &str| streams.iter().any(|r| r.label == name);
+                    assert!(has("Stats overlay") && has("Anti-aliasing"), "{what}");
+                    assert_eq!(has("Video encoder"), role == Role::Host, "{what}");
+                    assert_eq!(has("Stream scaling"), role == Role::Host, "{what}");
+                    if role != Role::Host {
+                        assert_eq!(cats, [SettingCategory::Streaming], "{what}");
+                    }
                 }
             }
         }
