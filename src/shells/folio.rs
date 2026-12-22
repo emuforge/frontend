@@ -791,7 +791,7 @@ fn draw_folio_action_row(
     let c = theme.colours;
     let light = crate::style::is_light(c.background);
     let mut bx = x0;
-    let gap = 9.0 * u;
+    let mut gap = 9.0 * u;
 
     let btn_fs = (btn_h * 0.41).clamp(12.0 * u, 15.0 * u);
 
@@ -808,8 +808,8 @@ fn draw_folio_action_row(
     let fav_lbl = if is_fav { "Favorited" } else { "Favorite" };
     let long_v = format!("Versions ({versions_count}) & Core");
     let bold = |label: &str, more: f32| home.text.width(label, btn_fs, Face::Bold) + more * u;
-    let pw = bold(play_lbl, 46.0).min(max_w);
-    let extra_widths: Vec<f32> = extra_btns.iter().map(|(lbl, _, _)| bold(lbl, 26.0)).collect();
+    let mut pw = bold(play_lbl, 46.0).min(max_w);
+    let mut extra_widths: Vec<f32> = extra_btns.iter().map(|(lbl, _, _)| bold(lbl, 26.0)).collect();
     let extra_w: f32 = extra_widths.iter().sum::<f32>() + (extra_widths.len() as f32) * gap;
     // All buttons are always there: where the row is short, with shorter labels, and then with icons.
     let icon_w = btn_h.max(34.0 * u);
@@ -824,13 +824,28 @@ fn draw_folio_action_row(
     .map(|[f, v, m]| [if show_fav { f } else { 0.0 }, v, if show_more { m } else { 0.0 }]);
     let fits = |s: &[f32; 3]| pw + extra_w + gap * 3.0 + s.iter().sum::<f32>() <= max_w + 1.0;
     let size = sizes.iter().position(fits).unwrap_or(sizes.len() - 1);
-    let [fw, vw, mw] = sizes[size];
+    let [mut fw, mut vw, mut mw] = sizes[size];
+    let tight = !fits(&sizes[size]);
+    if tight {
+        // Still too wide: closer together, with the words nearer to the buttons' edges.
+        gap = 6.0 * u;
+        let least_icon = 28.0 * u;
+        let mut widths = vec![pw, fw, vw, mw];
+        let mut least =
+            vec![bold(play_lbl, 12.0), fw.min(least_icon), least_icon, mw.min(least_icon)];
+        widths.extend(&extra_widths);
+        least.extend(extra_btns.iter().map(|(lbl, _, _)| bold(lbl, 12.0)));
+        let gaps = widths.iter().filter(|w| **w > 0.0).count().saturating_sub(1) as f32 * gap;
+        crate::style::squeeze(&mut widths, &least, max_w - gaps);
+        [pw, fw, vw, mw] = [widths[0], widths[1], widths[2], widths[3]];
+        extra_widths.copy_from_slice(&widths[4..]);
+    }
     let pr = Rect::new(bx, y, pw, btn_h);
     crate::style::draw_button(
         canvas,
         &mut home.text,
         pr,
-        Some(ui::PLAY),
+        (!tight).then_some(ui::PLAY),
         play_lbl,
         true,
         home.focus == FocusZone::Details(0),

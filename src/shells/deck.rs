@@ -976,48 +976,43 @@ pub(crate) fn draw_deck_hero_stage(
             home.hits.push((fav_r, Hit::DetailFavorite));
         }
 
+        // The other ways to start the game are first in the second row, whose labels are short then.
         let row2_y = cta_y + cta_h + 8.0 * u;
         let row2_h = row2_h_mob;
-        let vw = (home.text.width("Versions & Core", 12.5 * u, Face::Bold) + 26.0 * u)
-            .min(info_w * 0.56);
-        let vr = Rect::new(left_x, row2_y, vw, row2_h);
-        let ver_foc = home.focus == FocusZone::Details(2);
-        canvas.rounded(vr, row2_h * 0.5, glass);
-        if ver_foc {
-            crate::style::draw_focus_ring(canvas, vr, row2_h * 0.5, c.accent, &theme, u);
+        let extra_btns = home.extra_launch_buttons();
+        let (v_lbl, a_lbl) = if extra_btns.is_empty() {
+            ("Versions & Core", "... Actions")
         } else {
-            canvas.outline(vr, row2_h * 0.5, 1.0, glass_border);
-        }
-        home.text.draw_centred(
-            canvas,
-            (vr.x + vr.w * 0.5, vr.y + row2_h * 0.5 + 4.2 * u),
-            "Versions & Core",
-            12.5 * u,
-            Face::Bold,
-            ink_main,
-        );
-        home.hits.push((vr, Hit::Versions));
-
+            ("Versions", "...")
+        };
+        let mut row2: Vec<(&str, Hit, FocusZone)> = extra_btns
+            .into_iter()
+            .map(|(lbl, hit, slot)| (lbl, hit, FocusZone::Launch(slot)))
+            .collect();
+        row2.push((v_lbl, Hit::Versions, FocusZone::Details(2)));
         if !home.picker_hides(Hit::DetailActions) {
-            let aw = (home.text.width("... Actions", 12.5 * u, Face::Bold) + 26.0 * u)
-                .min(info_w - vr.w - gap);
-            let ar = Rect::new(vr.x + vr.w + gap, row2_y, aw, row2_h);
-            let act_foc = home.focus == FocusZone::Details(3);
-            canvas.rounded(ar, row2_h * 0.5, glass);
-            if act_foc {
-                crate::style::draw_focus_ring(canvas, ar, row2_h * 0.5, c.accent, &theme, u);
+            row2.push((a_lbl, Hit::DetailActions, FocusZone::Details(3)));
+        }
+        let words = |lbl: &str| home.text.width(lbl, 12.5 * u, Face::Bold);
+        let mut widths: Vec<f32> =
+            row2.iter().map(|(lbl, ..)| (words(lbl) + 26.0 * u).max(row2_h)).collect();
+        let least: Vec<f32> =
+            row2.iter().map(|(lbl, ..)| (words(lbl) + 10.0 * u).max(34.0 * u)).collect();
+        let gaps = gap * (row2.len() - 1) as f32;
+        crate::style::squeeze(&mut widths, &least, info_w - gaps);
+        let mut x = left_x;
+        for ((lbl, hit, zone), w) in row2.into_iter().zip(widths) {
+            let r = Rect::new(x, row2_y, w, row2_h);
+            canvas.rounded(r, row2_h * 0.5, glass);
+            if home.focus == zone {
+                crate::style::draw_focus_ring(canvas, r, row2_h * 0.5, c.accent, &theme, u);
             } else {
-                canvas.outline(ar, row2_h * 0.5, 1.0, glass_border);
+                canvas.outline(r, row2_h * 0.5, 1.0, glass_border);
             }
-            home.text.draw_centred(
-                canvas,
-                (ar.x + ar.w * 0.5, ar.y + row2_h * 0.5 + 4.2 * u),
-                "... Actions",
-                12.5 * u,
-                Face::Bold,
-                ink_main,
-            );
-            home.hits.push((ar, Hit::DetailActions));
+            let at = (r.x + r.w * 0.5, r.y + row2_h * 0.5 + 4.2 * u);
+            home.text.draw_centred(canvas, at, lbl, 12.5 * u, Face::Bold, ink_main);
+            home.hits.push((r, hit));
+            x += w + gap;
         }
     } else {
         // Desktop / Landscape single-row CTA bar:
@@ -1075,32 +1070,26 @@ pub(crate) fn draw_deck_hero_stage(
                 u,
             );
         }
-        canvas.circle((play_r.x + 24.0 * u, play_r.y + cta_h * 0.5), 11.0 * u, Rgba(0, 0, 0, 52));
-        home.text.draw_centred(
-            canvas,
-            (play_r.x + 24.0 * u, play_r.y + cta_h * 0.5 + 4.0 * u),
-            "A",
-            11.0 * u,
-            Face::Bold,
-            c.on_accent,
-        );
-        home.text.draw(
-            canvas,
-            (play_r.x + 42.0 * u, play_r.y + cta_h * 0.5 + 5.5 * u),
-            ui::PLAY,
-            15.0 * u,
-            Face::Icons,
-            c.on_accent,
-        );
-        let pfit = home.text.fit(play_lbl, 15.0 * u, Face::Bold, (play_r.w - 72.0 * u).max(24.0));
-        home.text.draw(
-            canvas,
-            (play_r.x + 62.0 * u, play_r.y + cta_h * 0.5 + 5.5 * u),
-            &pfit,
-            15.0 * u,
-            Face::Bold,
-            c.on_accent,
-        );
+        // Where the row is short, the button's key is left out, and then its icon.
+        let words = home.text.width(play_lbl, 15.0 * u, Face::Bold);
+        let (key, icon) = (play_r.w >= words + 80.0 * u, play_r.w >= words + 32.0 * u);
+        let y = play_r.y + cta_h * 0.5;
+        if key {
+            let at = (play_r.x + 24.0 * u, y);
+            canvas.circle(at, 11.0 * u, Rgba(0, 0, 0, 52));
+            let base = (at.0, y + 4.0 * u);
+            home.text.draw_centred(canvas, base, "A", 11.0 * u, Face::Bold, c.on_accent);
+        }
+        let x = match (key, icon) {
+            (true, _) => play_r.x + 62.0 * u,
+            (false, true) => play_r.x + (play_r.w - words) * 0.5 + 10.0 * u,
+            (false, false) => play_r.x + (play_r.w - words) * 0.5,
+        };
+        if key || icon {
+            let at = (x - 20.0 * u, y + 5.5 * u);
+            home.text.draw(canvas, at, ui::PLAY, 15.0 * u, Face::Icons, c.on_accent);
+        }
+        home.text.draw(canvas, (x, y + 5.5 * u), play_lbl, 15.0 * u, Face::Bold, c.on_accent);
         home.hits.push((play_r, primary_hit));
         cx += play_r.w + 10.0 * u;
 

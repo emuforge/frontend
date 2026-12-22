@@ -539,7 +539,8 @@ impl Playing {
         let volume = self.me.clone();
         let mut cushion = Cushion::default();
         let waker = Arc::clone(&self.waker);
-        // The GPU's decoder through the system's FFmpeg where there is one, else openh264.
+        // The system's decoder where there is a good one, with openh264 to take over. It opens on the
+        // stream's own thread.
         let decoder = match Auto::new() {
             Ok(decoder) => decoder,
             Err(e) => return self.end(format!("No video decoder: {e}")),
@@ -1029,7 +1030,9 @@ impl Default for Cushion {
     }
 }
 
-/// How often the Detailed overlay's frame time graph is drawn again.
+/// How often the Compact overlay's figures are drawn again.
+const FIGURES_EVERY: Duration = Duration::from_millis(500);
+/// How often the Detailed overlay is, with its frame time graph.
 const GRAPH_EVERY: Duration = Duration::from_millis(250);
 
 /// **The room in the app**: [`crate::room_ui::RoomUi`] over a game that plays from the server, as
@@ -1053,8 +1056,8 @@ pub struct NativeBar {
     fps: Option<f64>,
     mbps: Option<f64>,
     stats_changed: bool,
-    /// When the overlay was drawn last.
-    drawn: Instant,
+    /// When the overlay's figures were taken last.
+    read_at: Instant,
 }
 
 impl NativeBar {
@@ -1079,7 +1082,7 @@ impl NativeBar {
             fps: None,
             mbps: None,
             stats_changed: false,
-            drawn: Instant::now(),
+            read_at: Instant::now(),
         }
     }
 
@@ -1125,10 +1128,18 @@ impl NativeBar {
             hardware: figures.encoding.hardware,
             zero_copy: figures.encoding.zero_copy,
         };
+        // Some of them are others with each picture, and the overlay is drawn over all of the
+        // window: it follows them only as often as they can be read.
         let detailed = figures.mode == crate::stream_hud::Mode::Detailed;
+        let every = if detailed { GRAPH_EVERY } else { FIGURES_EVERY };
+        let same_mode = self.readings.as_ref().is_some_and(|(mode, _)| *mode == figures.mode);
+        if same_mode && self.read_at.elapsed() < every {
+            return;
+        }
         let next = Some((figures.mode, readings));
-        if self.readings != next || (detailed && self.drawn.elapsed() >= GRAPH_EVERY) {
+        if detailed || self.readings != next {
             self.readings = next;
+            self.read_at = now;
             self.stats_changed = true;
         }
     }
@@ -1299,7 +1310,7 @@ impl forge_app::shell::GameBar for NativeBar {
     fn next(&self) -> Option<forge_app::clock::Instant> {
         let every = match lock(&self.playing.stats).0 {
             crate::stream_hud::Mode::Off => None,
-            crate::stream_hud::Mode::Compact => Some(Duration::from_millis(500)),
+            crate::stream_hud::Mode::Compact => Some(FIGURES_EVERY),
             crate::stream_hud::Mode::Detailed => Some(GRAPH_EVERY),
         };
         let figures = every.map(|every| forge_app::clock::Instant::now() + every);
@@ -1315,7 +1326,6 @@ impl forge_app::shell::GameBar for NativeBar {
             self.bar.draw(&mut canvas, &self.theme, &room);
         }
         self.draw_figures(&mut canvas, 10.0 * u);
-        self.drawn = Instant::now();
     }
 
     fn pointer(&mut self, (x, y): (f64, f64), what: forge_app::shell::Pointer) -> bool {
@@ -1378,6 +1388,10 @@ impl forge_app::shell::GameBar for NativeBar {
 
     fn wants_fullscreen(&mut self) -> bool {
         std::mem::take(&mut self.fullscreen)
+    }
+
+    fn set_fullscreen(&mut self, on: bool) {
+        self.bar.set_fullscreen(on);
     }
 
     fn wants_menu(&mut self) -> bool {

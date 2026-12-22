@@ -8,9 +8,7 @@ fn main() {
     let args: &[&str] = match (os.as_str(), env.as_str()) {
         // A bare Alpine has no libstdc++: it goes into the program, with libgcc after it for the
         // atomics that it calls on arm64.
-        ("linux", "musl") => {
-            &["-Wl,--push-state,-Bstatic", "-lstdc++", "-lgcc", "-Wl,--pop-state"]
-        }
+        ("linux", "musl") => &["-Wl,--push-state,-Bstatic", "-lstdc++", "-lgcc", "-Wl,--pop-state"],
         // The NDK's static libc++ leaves its ABI library to the program.
         ("android", _) => &["-lc++abi"],
         _ => &[],
