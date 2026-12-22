@@ -72,6 +72,7 @@ pub mod settings;
 pub mod setup;
 pub mod setup_view;
 pub mod shells;
+pub mod signin;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod stream_hud;
 #[cfg(not(target_family = "wasm"))]
