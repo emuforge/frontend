@@ -132,6 +132,7 @@ pub enum ContextHit {
 }
 
 /// Draws the floating context menu and appends hit rectangles.
+#[allow(clippy::too_many_arguments)]
 pub fn draw_context_menu(
     canvas: &mut Canvas<'_>,
     text: &mut Text,

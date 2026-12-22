@@ -2593,6 +2593,28 @@ mod tests {
     }
 
     #[test]
+    fn the_server_page_of_a_phone_has_buttons_for_a_thumb() {
+        let (_tmp, mut front) = make_front();
+        front.settings.servers.push(crate::settings::ServerProfile {
+            id: "one".into(),
+            name: "Living room".into(),
+            ..Default::default()
+        });
+        front.open_settings(Some(crate::setup::Category::Server));
+        let mut host = AgentHost::new(&mut front);
+        for (width, height, insets) in PHONES {
+            host.handle(&json!({
+                "cmd": "resize", "width": width, "height": height, "touch": true,
+                "scale": 3.0, "insets": insets,
+            }));
+            let snap = host.handle(&json!({ "cmd": "snapshot" }));
+            let labels = snap["ok"]["elements"].to_string();
+            assert!(labels.contains("ServerRemoveSaved"), "{labels}");
+            assert_eq!(snap["ok"]["lints"], json!([]), "{width}x{height}");
+        }
+    }
+
+    #[test]
     fn the_back_of_a_phone_closes_what_is_open_before_it_leaves() {
         use forge_app::shell::{Flow, View};
         let (_tmp, mut front) = make_front();
