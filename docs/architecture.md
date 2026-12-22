@@ -23,7 +23,8 @@ games), and near-zero idle CPU in both GPU-accelerated and pure-software renderi
 - **`src/stream_play.rs`, `src/room_menu.rs` and `src/room_ui.rs`:** a game that plays from a paired server, in the
   app's own window: its room and sockets are opened off the window's thread, and it is a core like the others
   (`Opens::Loaded`) whose console runs by itself on `forge-stream`'s threads and decoder (`native::Auto`: the
-  system's, through its FFmpeg or VideoToolbox, where there is a good one, with openh264 to take over). `room_ui` is the room over a
+  system's, through its FFmpeg, VideoToolbox or `MediaCodec`, where there is a good one, with openh264 to take over).
+  On Android a picture stays on the GPU: `MediaCodec`'s buffer goes to `Screen::hardware`, which draws it from there. `room_ui` is the room over a
   co-op game, laid out as SealSkin's collaboration room in the selected theme: a bar under the game with the games
   menu, the people, the stream's volume, the controllers the host drags onto people, everyone's tiles and the invite
   card, the chat docked at its right. Someone whose decoder does not take the stream's encoder is tagged on their
