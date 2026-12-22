@@ -10,7 +10,8 @@ Games that run on your server, and playing them together.
 
 - **Stream and Co-op** beside **Play**, for the games of an emuserver that the app is paired with. The game runs on the
   server, and its picture comes to the app.
-  - The GPU decodes it on Linux, Windows, macOS, iOS and Android where it can, and the processor elsewhere.
+  - The GPU decodes it on Linux, Windows, macOS, iOS and Android where it can: H.264, and H.265, AV1 and VP9 where the
+    device has them. Elsewhere the processor decodes H.264.
   - The picture has the size of your screen, and the menu over the game has the stream's settings and figures (`F3`).
 - **Rooms:** up to four play one game, in the app and in browsers, and more can watch.
   - A red **LIVE** light on the home screen says that somebody plays. Press it to ask to play or to watch, or come in by

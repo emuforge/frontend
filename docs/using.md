@@ -89,9 +89,9 @@ wordmark, cached game artwork, and quick access to:
   each applied live. **Stream scaling** (Auto by default) draws the game at the size it takes on
   your screen, with sharp pixels, and its line says what the stream runs at; **Video bitrate**
   (Auto by default) follows the stream's size and frame rate. The encoder (only those this player
-  decodes: the app decodes H.264, a browser what its decoder says it takes; an encoder chosen
+  decodes: H.264, and those of H.265, AV1 and VP9 that this device's decoder has; an encoder chosen
   elsewhere that it cannot decode falls back to H.264, AV1, H.265 or VP9 in turn), rate control,
-  full color (where the decoder takes 4:4:4), the stats overlay (`F3`, or Select and Down on a gamepad; its
+  full color (in a browser whose decoder takes 4:4:4; the app has no decoder for it), the stats overlay (`F3`, or Select and Down on a gamepad; its
   Decode line says what decodes, such as `VAAPI`, `NVDEC` or `openh264`), and the stream's volume are
   here too, and **Powered by Selkies** opens [selkies.io](https://selkies.io/), the open-source
   streaming the server carries the game with
@@ -106,10 +106,24 @@ wordmark, cached game artwork, and quick access to:
 - **Android:** `MediaCodec`, which is part of the system. Its pictures go to the screen from the GPU's
   memory, without a copy.
 
-Everywhere else, and where the GPU's decoder does not open or stops, it decodes on the CPU with
-openh264, which needs nothing. The `EMUFORGE_HWDEC` environment variable chooses: `off` for openh264
+Each of these decodes H.264, and H.265, AV1 and VP9 where the GPU and its driver have them. The app
+finds out which by decoding one small picture of each, when it starts with a paired server or when a stream
+starts; its log says `this device decodes …`. On Apple's systems it does not use AV1.
+
+| Tried | H.264 | H.265 | AV1 | VP9 |
+|---|---|---|---|---|
+| Intel Arc, Linux, VAAPI | yes | yes | yes | yes |
+| Apple M2, macOS, VideoToolbox | yes | yes | no | yes |
+| Pixel 8 Pro, `MediaCodec` | yes | yes | yes | yes |
+
+NVDEC, Windows and iOS were not run with H.265, AV1 and VP9.
+
+Everywhere else, and where the GPU's decoder does not open or stops, H.264 is decoded on the CPU with
+openh264. The other three have no decoder on the CPU: in a room the screen then says
+`This device can't decode H.265.`, everyone sees it on that person's tile, and the picture is back when the
+host chooses another encoder. The `EMUFORGE_HWDEC` environment variable chooses: `off` for openh264
 alone, or `nvdec`, `vaapi`, `d3d11va`, `dxva2`, `videotoolbox` or `mediacodec` for that one alone.
-`mediafoundation` (Windows' own decoder, on the CPU) is used only when it is named.
+`mediafoundation` (Windows' own H.264 decoder, on the CPU) is used only when it is named.
 
 ## Camera and microphone in a co-op room
 

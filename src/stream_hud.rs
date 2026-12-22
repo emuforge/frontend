@@ -73,6 +73,8 @@ pub struct Readings {
     pub cpu: Option<f64>,
     /// The server's memory in use, in bytes.
     pub mem_used: Option<u64>,
+    /// The stream's codec, such as `H.265`; empty before its first picture.
+    pub codec: &'static str,
     /// The encoder's name, as the server gives it.
     pub encoder: String,
     /// Whether the encoder runs on the GPU.
@@ -82,21 +84,6 @@ pub struct Readings {
 }
 
 impl Readings {
-    /// The codec's short name, from the encoder's.
-    #[must_use]
-    pub fn codec(&self) -> &'static str {
-        let raw = self.encoder.to_ascii_lowercase();
-        if raw.contains("265") || raw.contains("hevc") {
-            "H265"
-        } else if raw.contains("vp9") {
-            "VP9"
-        } else if raw.contains("av1") {
-            "AV1"
-        } else {
-            "H264"
-        }
-    }
-
     /// Where the server encodes: `CPU`, or the GPU's encoder (`VAAPI`, `NVENC`, `GPU`), with
     /// ` 0C` when frames reach it without a copy.
     #[must_use]
@@ -256,7 +243,8 @@ impl Hud<'_, '_, '_> {
             self.say((right - w, base), &extra, size, tint);
             base += row;
         }
-        self.say((left, base), r.codec(), 20.0, RED);
+        let codec = if r.codec.is_empty() { "--".to_owned() } else { r.codec.replace('.', "") };
+        self.say((left, base), &codec, 20.0, RED);
         self.value_unit(middle, base, &figure(r.fps.map(f64::round), 0), "FPS");
         self.value_unit(right, base, &figure(frametime, 1), "ms");
         base += row;
@@ -324,19 +312,16 @@ mod tests {
     }
 
     #[test]
-    fn codec_and_encoder_read_as_the_page_reads_them() {
+    fn the_encoder_reads_as_the_page_reads_it() {
         let mut r = Readings {
             encoder: "vaapih265enc".into(),
             hardware: true,
             zero_copy: true,
             ..Readings::default()
         };
-        assert_eq!(r.codec(), "H265");
         assert_eq!(r.gpu_tag(), "VAAPI 0C");
         r.hardware = false;
         assert_eq!(r.gpu_tag(), "CPU");
-        r.encoder = "x264enc".into();
-        assert_eq!(r.codec(), "H264");
     }
 
     #[test]
@@ -374,6 +359,7 @@ mod picture {
             gpu: Some(7.0),
             cpu: Some(2.0),
             mem_used: Some(6_400_000_000),
+            codec: "H.264",
             encoder: "vah264enc".into(),
             hardware: true,
             zero_copy: true,

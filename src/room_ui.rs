@@ -1628,6 +1628,19 @@ impl RoomUi {
             let y = self.draw_knocks(canvas, &mut text, &p, (w, handle.y));
             self.draw_peeks(canvas, &mut text, &p, (w, y));
         }
+        if self.lost {
+            let words = "The connection was lost. Connecting again…";
+            self.draw_notice(canvas, &mut text, &p, w, &[words]);
+        } else if let Some(format) = room.state.cannot_play(room.you) {
+            let whose = match (room.hosting(), forge_stream::caps::format_of(format).1) {
+                (true, true) => "Turn full color off in the menu's Streaming settings.",
+                (true, false) => "Choose another encoder in the menu's Streaming settings.",
+                (false, true) => "The host can turn full color off.",
+                (false, false) => "The host can choose another encoder.",
+            };
+            let words = format!("This device can't decode {format}.");
+            self.draw_notice(canvas, &mut text, &p, w, &[&words, whose]);
+        }
         self.draw_handle(canvas, &p, handle);
         if self.shown {
             if self.people {
@@ -1657,9 +1670,6 @@ impl RoomUi {
         }
         if let Some(name) = self.name.clone() {
             self.draw_name(canvas, &mut text, &p, &name, (w, h));
-        }
-        if self.lost {
-            self.draw_lost(canvas, &mut text, &p, w);
         }
         self.draw_focus(canvas, &p);
         self.draw_tip(canvas, &mut text, &p, room, (w, h));
@@ -2436,6 +2446,8 @@ impl RoomUi {
         let long = format!("Can't decode {encoder}");
         let words = if text.width(&long, size, self.face_b) <= room_for {
             long
+        } else if forge_stream::caps::format_of(encoder).1 {
+            "No full color".to_owned()
         } else {
             format!("No {encoder}")
         };
@@ -3408,18 +3420,40 @@ impl RoomUi {
         self.hits.push((leave, Hit::Leave));
     }
 
-    /// Says over the game, whose picture stands still, that the connection is tried again.
-    fn draw_lost(&self, canvas: &mut Canvas<'_>, text: &mut Text, p: &Palette, w: f32) {
+    /// Says over the game why its picture stands still: the connection is tried again, or this
+    /// device cannot decode it.
+    fn draw_notice(
+        &self,
+        canvas: &mut Canvas<'_>,
+        text: &mut Text,
+        p: &Palette,
+        w: f32,
+        lines: &[&str],
+    ) {
         let s = self.scale;
-        let size = 16.0 * s * EM;
         let room = w - 48.0 * s;
-        let words = text.fit("The connection was lost. Connecting again…", size, self.face_b, room);
-        let wide = text.width(&words, size, self.face_b) + 32.0 * s;
-        let high = 44.0 * s;
+        let lines: Vec<_> = (lines.iter().enumerate())
+            .map(|(at, line)| {
+                let (size, face, ink) = if at == 0 {
+                    (16.0 * s * EM, self.face_b, p.accent_text)
+                } else {
+                    (14.0 * s * EM, self.face_r, p.text)
+                };
+                (text.fit(line, size, face, room).into_owned(), size, face, ink)
+            })
+            .collect();
+        let wide = (lines.iter())
+            .map(|(words, size, face, _)| text.width(words, *size, *face))
+            .fold(0.0, f32::max)
+            + 32.0 * s;
+        let line_high = 24.0 * s;
+        let high = line_high * lines.len() as f32 + 20.0 * s;
         let panel = Rect::new((w - wide) / 2.0, self.bar_y / 2.0 - high / 2.0, wide, high);
-        canvas.rounded(panel, high / 2.0, Rgba(0, 0, 0, 225));
-        let base = (w / 2.0, panel.y + high / 2.0 + size * BASE);
-        text.draw_centred(canvas, base, &words, size, self.face_b, p.accent_text);
+        crate::style::draw_surface(canvas, panel, &self.theme, s, p.surface, true);
+        for (at, (words, size, face, ink)) in lines.into_iter().enumerate() {
+            let middle = panel.y + 10.0 * s + line_high * (at as f32 + 0.5);
+            text.draw_centred(canvas, (w / 2.0, middle + size * BASE), &words, size, face, ink);
+        }
     }
 }
 
@@ -3593,6 +3627,7 @@ mod tests {
             role,
             client: "web".into(),
             plays: None,
+            stuck: None,
             camera: false,
             mic: false,
         };
@@ -4481,6 +4516,7 @@ mod pictures {
                         role: if id == 1 { Role::Host } else { Role::Player },
                         client: "web".into(),
                         plays: (id == 5).then(|| vec!["H.264".into(), "VP9".into()]),
+                        stuck: (id == 2).then(|| "H.265 full color".into()),
                         camera: id == 2 || id == 3,
                         mic: true,
                     })

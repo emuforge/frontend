@@ -199,6 +199,7 @@ impl Front {
     /// Gets the server's library, and connects to it.
     pub(super) fn sync_server(&mut self) {
         let Some(server) = self.server() else { return };
+        crate::core_settings::find_stream_decodes();
         if std::mem::replace(&mut self.server.syncing, true) {
             return;
         }

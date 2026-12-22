@@ -3764,13 +3764,7 @@ impl Home {
             if playing.hosting {
                 playing.ask(forge_stream::room::ToRoom::Theme { lines: self.theme_lines() });
             }
-            // What this player's decoder takes, so that the room shows who cannot see the stream.
-            let plays = crate::core_settings::stream_decodes()
-                .encoders()
-                .into_iter()
-                .map(str::to_owned)
-                .collect();
-            playing.ask(forge_stream::room::ToRoom::Decodes { plays });
+            crate::core_settings::find_stream_decodes();
         }
         self.library.pause(true);
         if let Some(meta) = &self.meta {
@@ -9387,6 +9381,10 @@ impl forge_app::shell::GameBar for Home {
         if let Some(bar) = self.stream_bar.as_mut() {
             bar.hotkey(action);
         }
+    }
+
+    fn stream(&self) -> Option<(u64, &'static str, f64)> {
+        self.stream_bar.as_ref().and_then(forge_app::shell::GameBar::stream)
     }
 
     fn leaves(&mut self) -> bool {

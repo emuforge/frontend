@@ -590,6 +590,9 @@ pub fn join(
     Ok(Prepared { link, welcome, opened, title, file })
 }
 
+/// The encoder of a stream that this device does not decode, and whether it is 4:4:4.
+type Refused = Option<(&'static str, bool)>;
+
 /// **The game that plays from the server**, as both the app's library and its console have it.
 pub struct Playing {
     stream: Mutex<Option<Stream>>,
@@ -639,6 +642,8 @@ pub struct Playing {
     stats: Mutex<(crate::stream_hud::Mode, Option<forge_stream::game::Stats>, Option<f64>)>,
     /// How the server encodes the stream.
     encoding: Mutex<Encoding>,
+    /// What the room was told that this device decodes, and the stream's format where it does not.
+    decodes: Mutex<Option<(forge_stream::caps::Decodes, Refused)>>,
     /// The sticks the game reads, from its `info`: its controls have their directions.
     axes: Mutex<&'static [forge_app::standalone::Axis]>,
     /// Its buttons that say how far they are pressed.
@@ -690,6 +695,7 @@ impl Playing {
             server: Mutex::new(None),
             stats: Mutex::new((crate::stream_hud::Mode::Off, None, None)),
             encoding: Mutex::new(Encoding::default()),
+            decodes: Mutex::new(None),
             axes: Mutex::new(&[]),
             analog: Mutex::new(&[]),
             first_analog: std::sync::OnceLock::new(),
@@ -757,9 +763,36 @@ impl Playing {
         self.streams.fetch_add(1, Ordering::AcqRel);
     }
 
+    /// Tells the room what this device decodes, so that everyone sees who has no picture, and tells it
+    /// again when that changed: it was found out only now, or the stream's format gives no picture
+    /// here. The host's own stream goes on in a format that does.
+    fn tell_decodes(&self) {
+        use forge_stream::caps::{encoder_named, format_named};
+        let plays = crate::core_settings::stream_decodes();
+        let refused = lock(&self.stream).as_ref().and_then(|stream| stream.measured().refused);
+        let refused = refused.map(|(codec, full)| (encoder_named(codec.name()), full));
+        let now = (plays, refused);
+        if lock(&self.decodes).replace(now) == Some(now) {
+            return;
+        }
+        if let Some((encoder, full_color)) = refused.filter(|_| self.hosting) {
+            let left = plays.without(encoder);
+            let (id, value) = if full_color {
+                ("stream_fullcolor", "0")
+            } else {
+                ("stream_encoder", left.encoder(encoder))
+            };
+            crate::room_menu::RoomPort::stream_setting(self, id, value);
+        }
+        let plays = plays.encoders().into_iter().map(str::to_owned).collect();
+        let stuck = refused.map(|(encoder, full_color)| format_named(encoder, full_color));
+        crate::room_menu::RoomPort::ask(self, ToRoom::Decodes { plays, stuck });
+    }
+
     /// What the room said since the last look: the people, a new game to open in place of this one,
     /// or its end. All of it goes on to the menu ([`crate::room_menu::RoomPort`]).
     fn watch_room(&self) {
+        self.tell_decodes();
         let heard = match lock(&self.link).as_ref() {
             Some(link) => link.heard(),
             None => return,
@@ -788,6 +821,8 @@ impl Playing {
                 // Only after the connection was lost: the first one is read before the game opens.
                 FromRoom::Welcome { room, .. } => {
                     self.people.store(room.members.len(), Ordering::Relaxed);
+                    // It knows nothing of this device any more.
+                    *lock(&self.decodes) = None;
                     self.generation.store(room.game.generation, Ordering::Release);
                     self.reload();
                 }
@@ -1413,6 +1448,8 @@ impl NativeBar {
             gpu: server.and_then(|s| s.gpu_percent),
             cpu: server.map(|s| s.cpu_percent),
             mem_used: server.map(|s| s.mem_used),
+            codec: (figures.measured.codec)
+                .map_or("", |c| forge_stream::caps::encoder_named(c.name())),
             encoder: figures.encoding.encoder,
             hardware: figures.encoding.hardware,
             zero_copy: figures.encoding.zero_copy,
@@ -1561,6 +1598,11 @@ impl NativeBar {
 }
 
 impl forge_app::shell::GameBar for NativeBar {
+    fn stream(&self) -> Option<(u64, &'static str, f64)> {
+        let measured = lock(&self.playing.stream).as_ref().map(Stream::measured)?;
+        Some((measured.pictures, measured.decoder, measured.decode_ms))
+    }
+
     fn leaves(&mut self) -> bool {
         self.bar.leaves()
     }

@@ -28,8 +28,10 @@ games), and near-zero idle CPU in both GPU-accelerated and pure-software renderi
   `Screen::hardware`, which draws them from there. `room_ui` is the room over a
   co-op game, laid out as SealSkin's collaboration room in the selected theme: a bar under the game with the games
   menu, the people, the stream's volume, the controllers the host drags onto people, everyone's tiles and the invite
-  card, the chat docked at its right. Someone whose decoder does not take the stream's encoder is tagged on their
-  tile and in the People list, for the host to choose another; nothing changes by itself. A tile shows a camera's
+  card, the chat docked at its right. Someone whose decoder does not take the stream's encoder, or its full color, is
+  tagged on their tile and in the People list, and reads why over the game; the host chooses another. `stream_play` tells
+  the room what the app decodes (`native::decodes`, asked once on a thread of its own), and again when the stream's
+  format gives no picture (`Measured::refused`); a stream that this app hosts goes on in a format that it decodes. A tile shows a camera's
   picture (`set_face`), stays open for one that the page plays under the bar (`set_live`), or has the name's initial.
   The bar asks to be drawn again only when something that it shows changed. In the app the GPU keeps it as a display
   list, and a camera's next picture is only uploaded, to the texture of the one before (`RoomUi::pictures`); without a

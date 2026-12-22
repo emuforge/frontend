@@ -207,6 +207,7 @@ mod tests {
             role: Role::Player,
             client: "app".into(),
             plays: None,
+            stuck: None,
             camera,
             mic,
         }

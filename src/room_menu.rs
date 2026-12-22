@@ -152,6 +152,7 @@ mod tests {
             role,
             client: String::new(),
             plays: None,
+            stuck: None,
             camera: false,
             mic: false,
         };

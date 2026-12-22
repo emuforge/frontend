@@ -124,6 +124,19 @@ pub fn set_stream_decodes(decodes: forge_stream::caps::Decodes) {
     *STREAM_DECODES.write().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(decodes);
 }
 
+/// Finds what the app's decoders take, once, on a thread of its own: until that is known, H.264.
+#[cfg(not(target_family = "wasm"))]
+pub fn find_stream_decodes() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let _ = std::thread::Builder::new().name("stream-decodes".into()).spawn(|| {
+            let found = forge_stream::native::auto::decodes();
+            log::info!(target: "stream", "this device decodes {}", found.encoders().join(", "));
+            set_stream_decodes(found);
+        });
+    });
+}
+
 /// What this player's video decoder takes ([`set_stream_decodes`]).
 #[must_use]
 pub fn stream_decodes() -> forge_stream::caps::Decodes {
