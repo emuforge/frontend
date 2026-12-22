@@ -52,8 +52,6 @@ pub mod report;
 #[cfg(not(target_family = "wasm"))]
 pub mod room_capture;
 #[cfg(not(target_family = "wasm"))]
-pub mod room_faces;
-#[cfg(not(target_family = "wasm"))]
 pub mod room_media;
 pub mod room_menu;
 pub mod room_ui;

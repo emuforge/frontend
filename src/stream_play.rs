@@ -32,7 +32,6 @@ use tungstenite::Message;
 use tungstenite::client::IntoClientRequest;
 
 use crate::room_capture::{Ask as AskDevice, RoomCapture, Said};
-use crate::room_faces::Faces;
 use crate::server_client::ServerClient;
 
 /// How long the server has to answer while a game is opened.
@@ -992,8 +991,6 @@ pub struct NativeBar {
     chosen: bool,
     /// Whether this device's camera and microphone run.
     runs: (bool, bool),
-    /// Everyone's cameras, drawn into the bar's open tiles.
-    faces: Faces,
 }
 
 impl NativeBar {
@@ -1015,7 +1012,6 @@ impl NativeBar {
             devices,
             chosen: false,
             runs: (false, false),
-            faces: Faces::default(),
             bar: {
                 let mut bar = crate::room_ui::RoomUi::new();
                 bar.set_utc_offset(utc_offset_minutes());
@@ -1064,19 +1060,16 @@ impl NativeBar {
         }
         let Some(room) = self.playing.room() else { return };
         if !self.runs.0 {
-            self.faces.set(room.you, None);
+            self.bar.set_face(room.you, None);
         } else if let Some(face) = self.capture.take_face() {
-            self.faces.set(room.you, Some(face));
+            self.bar.set_face(room.you, Some(face));
         }
         for (id, face) in self.playing.media.take_faces() {
-            self.faces.set(id, face);
+            self.bar.set_face(id, face);
         }
         let speaking = self.playing.media.speaking();
-        self.faces.retain(|id| room.state.member(id).is_some());
         for member in &room.state.members {
             let mine = member.id == room.you;
-            // The bar leaves the tile open, and the picture is put there by itself.
-            self.bar.set_live(member.id, self.faces.has(member.id));
             let speaks = if mine { self.capture.speaking() } else { speaking.contains(&member.id) };
             self.bar.set_speaking(member.id, speaks);
         }
@@ -1304,14 +1297,6 @@ impl forge_app::shell::GameBar for NativeBar {
         }
         self.draw_figures(&mut canvas, 10.0 * u);
         self.drawn = Instant::now();
-        self.faces.keep(self.bar.live_tiles(), rgba, size);
-        self.faces.patches(true, &mut |patch| {
-            patch.copy_into(rgba, size);
-        });
-    }
-
-    fn patches(&mut self, put: &mut dyn FnMut(forge_app::shell::Patch<'_>)) {
-        self.faces.patches(false, put);
     }
 
     fn pointer(&mut self, (x, y): (f64, f64), what: forge_app::shell::Pointer) -> bool {

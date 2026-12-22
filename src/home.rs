@@ -9050,12 +9050,6 @@ impl forge_app::shell::GameBar for Home {
         std::mem::take(&mut self.picker_moved)
     }
 
-    fn patches(&mut self, put: &mut dyn FnMut(forge_app::shell::Patch<'_>)) {
-        if let Some(bar) = self.stream_bar.as_mut() {
-            forge_app::shell::GameBar::patches(bar, put);
-        }
-    }
-
     fn draw_layer(&mut self, frame: &mut forge_app::ui_gpu::UiFrame) -> bool {
         self.picker_open() && View::draw_gpu(self, frame)
     }
