@@ -15,6 +15,7 @@ the app is in front, and so is every picture.
 
 import argparse
 import json
+import os
 import pathlib
 import re
 import shutil
@@ -96,7 +97,10 @@ class Phone:
 
 class Twin:
     def __init__(self, exe, data):
-        self.process = subprocess.Popen([exe, "--data-dir", data, "--agent"], stdin=subprocess.PIPE,
+        # The cores keep their saves and settings beside the app's: not this computer's own ones.
+        own = {**os.environ, "XDG_DATA_HOME": f"{data}/share", "XDG_CONFIG_HOME": f"{data}/config",
+               "XDG_CACHE_HOME": f"{data}/cache"}
+        self.process = subprocess.Popen([exe, "--data-dir", data, "--agent"], stdin=subprocess.PIPE, env=own,
                                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1)
         self.process.stdout.readline()
 
