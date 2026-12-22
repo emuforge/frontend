@@ -94,6 +94,34 @@ where the GPU stops decoding, it decodes on the CPU with openh264, as it always 
 `EMUFORGE_HWDEC` environment variable chooses: `off` for openh264 alone, or `nvdec`, `vaapi`,
 `d3d11va`, `dxva2` or `videotoolbox` for that one alone. The app neither links FFmpeg nor ships it.
 
+## Camera and microphone in a co-op room
+
+Your own tile in the room's bar turns your camera and your microphone on and off. Both are off when
+a room starts. Which ones are used is chosen in the bar, and kept in `settings.txt` (`room_camera`
+and `room_mic`); one that is not connected gives way to the system's choice. The others see a small
+picture, 240x180 at 15 a second, and a tile lights up while its person is heard. Muting or hiding
+someone is for you alone. The voices have their own way to the speakers: the game's volume and its
+pause leave them as they are.
+
+| | Camera | Microphone |
+|---|---|---|
+| Linux | The system's cameras (V4L2). One that only PipeWire offers is not listed | PulseAudio, or PipeWire in its place; ALSA without them |
+| Windows | Media Foundation | WASAPI |
+| macOS, iOS | AVFoundation; the system asks you first | Core Audio; the system asks you first |
+| Android | Not yet: the app has no room bar there | Not yet |
+
+**Echo.** With headphones there is none. With speakers, the app takes an echo cancelling source of
+PulseAudio's or PipeWire's when there is one, in place of the usual microphone. On PipeWire,
+this file as `~/.config/pipewire/pipewire.conf.d/echo-cancel.conf` makes one, after
+`systemctl --user restart pipewire`:
+
+```text
+context.modules = [ { name = libpipewire-module-echo-cancel, args = { monitor.mode = true } } ]
+```
+
+Elsewhere the app cancels no echo. On every system it sends nothing while nobody speaks: sound that
+is hardly louder than the room's own noise is left out.
+
 ## Command-line options
 
 ```text

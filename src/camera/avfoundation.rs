@@ -97,6 +97,29 @@ pub(super) fn allowed(kind: &Kind) -> Result<(), String> {
     if answer.recv().unwrap_or(false) { Ok(()) } else { Err(refused()) }
 }
 
+/// Lets this app record while it plays, with its sound still from the speaker.
+///
+/// # Errors
+/// The system did not.
+#[cfg(target_os = "ios")]
+pub(super) fn record_and_play() -> Result<(), String> {
+    /// To the speaker, and to Bluetooth headphones.
+    const OPTIONS: usize = 0x8 | 0x20;
+    // SAFETY: the shared session is there for as long as the app is, and the method takes a
+    // category's name, options and a place for an error.
+    let set: bool = unsafe {
+        let session: Retained<AnyObject> = msg_send![class!(AVAudioSession), sharedInstance];
+        let error: *mut *mut AnyObject = std::ptr::null_mut();
+        msg_send![
+            &*session,
+            setCategory: ns_string!("AVAudioSessionCategoryPlayAndRecord"),
+            withOptions: OPTIONS,
+            error: error
+        ]
+    };
+    if set { Ok(()) } else { Err("The microphone did not start".to_owned()) }
+}
+
 fn devices() -> Vec<Retained<AnyObject>> {
     let media = NSString::from_str(CAMERA.media);
     // SAFETY: the class method takes a media type and returns an array of devices.

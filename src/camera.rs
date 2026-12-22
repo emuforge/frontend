@@ -319,8 +319,9 @@ pub fn list() -> Vec<Device> {
 /// It may not, in words for the player.
 pub fn microphone_allowed() -> Result<(), String> {
     #[cfg(target_vendor = "apple")]
-    return avfoundation::allowed(&avfoundation::MICROPHONE);
-    #[cfg(not(target_vendor = "apple"))]
+    avfoundation::allowed(&avfoundation::MICROPHONE)?;
+    #[cfg(target_os = "ios")]
+    avfoundation::record_and_play()?;
     Ok(())
 }
 
