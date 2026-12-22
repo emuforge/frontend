@@ -2697,22 +2697,33 @@ impl InGame {
         // Highlight header Resume button when gamepad focus is on the Resume row (Main portrait).
         let resume_focused = shown.page == Page::Main
             && shown.rows.get(shown.chosen).is_some_and(|r| r.does == Does::Resume);
-        canvas.rounded(resume_r, 12.0 * u, c.accent);
-        if resume_focused {
-            crate::style::draw_focus_ring(canvas, resume_r, 12.0 * u, c.accent, theme, u);
-        }
+        let resume_ink = if resume_focused {
+            canvas.rounded(resume_r, 12.0 * u, c.accent);
+            canvas.outline(resume_r, 12.0 * u, (2.0 * u).max(1.5), c.on_accent.alpha(220));
+            crate::style::draw_focus_ring(
+                canvas,
+                Rect::new(
+                    resume_r.x - 2.0 * u,
+                    resume_r.y - 2.0 * u,
+                    resume_r.w + 4.0 * u,
+                    resume_r.h + 4.0 * u,
+                ),
+                14.0 * u,
+                c.accent,
+                theme,
+                u,
+            );
+            c.on_accent
+        } else {
+            canvas.rounded(resume_r, 12.0 * u, c.accent.alpha(42));
+            canvas.outline(resume_r, 12.0 * u, 1.0 * u, c.accent.alpha(140));
+            c.accent
+        };
         if shown.page == Page::Main {
             let tx = resume_r.x + 14.0 * u;
             let by = resume_r.y + resume_r.h * 0.5 + 5.0 * u;
-            self.text.draw(canvas, (tx, by), ui::PLAY, 14.5 * u, Face::Icons, c.on_accent);
-            self.text.draw(
-                canvas,
-                (tx + 20.0 * u, by),
-                "Resume",
-                14.0 * u,
-                Face::Bold,
-                c.on_accent,
-            );
+            self.text.draw(canvas, (tx, by), ui::PLAY, 14.5 * u, Face::Icons, resume_ink);
+            self.text.draw(canvas, (tx + 20.0 * u, by), "Resume", 14.0 * u, Face::Bold, resume_ink);
         } else {
             self.text.draw_centred(
                 canvas,
@@ -2720,7 +2731,7 @@ impl InGame {
                 ui::PLAY,
                 16.0 * u,
                 Face::Icons,
-                c.on_accent,
+                resume_ink,
             );
         }
         self.hits.push((resume_r, MenuHit::Resume));
@@ -3120,11 +3131,23 @@ impl InGame {
             let Some(row) = shown.rows.get(at) else { continue };
             let focused = show_focus && shown.chosen == at;
             let (icon, ink) = if row.does == Does::Resume {
-                canvas.rounded(r, 12.0 * u, c.accent);
                 if focused {
-                    crate::style::draw_focus_ring(canvas, r, 12.0 * u, c.accent, theme, u);
+                    canvas.rounded(r, 12.0 * u, c.accent);
+                    canvas.outline(r, 12.0 * u, (2.0 * u).max(1.5), c.on_accent.alpha(220));
+                    crate::style::draw_focus_ring(
+                        canvas,
+                        Rect::new(r.x - 2.0 * u, r.y - 2.0 * u, r.w + 4.0 * u, r.h + 4.0 * u),
+                        14.0 * u,
+                        c.accent,
+                        theme,
+                        u,
+                    );
+                    (ui::PLAY, c.on_accent)
+                } else {
+                    canvas.rounded(r, 12.0 * u, c.accent.alpha(42));
+                    canvas.outline(r, 12.0 * u, 1.0 * u, c.accent.alpha(140));
+                    (ui::PLAY, c.accent)
                 }
-                (ui::PLAY, c.on_accent)
             } else {
                 canvas.rounded(r, 12.0 * u, c.danger.alpha(if focused { 62 } else { 30 }));
                 if focused {
@@ -7978,11 +8001,23 @@ fn draw_pinned(
         let Some(row) = shown.rows.get(at) else { continue };
         let chosen = shown.chosen == at;
         let (icon, ink) = if row.does == Does::Resume {
-            canvas.rounded(r, radius, c.accent);
             if chosen {
-                crate::style::draw_focus_ring(canvas, r, radius, c.accent, theme, u);
+                canvas.rounded(r, radius, c.accent);
+                canvas.outline(r, radius, (2.0 * u).max(1.5), c.on_accent.alpha(220));
+                crate::style::draw_focus_ring(
+                    canvas,
+                    Rect::new(r.x - 2.0 * u, r.y - 2.0 * u, r.w + 4.0 * u, r.h + 4.0 * u),
+                    radius + 2.0 * u,
+                    c.accent,
+                    theme,
+                    u,
+                );
+                (ui::PLAY, c.on_accent)
+            } else {
+                canvas.rounded(r, radius, c.accent.alpha(42));
+                canvas.outline(r, radius, 1.0 * u, c.accent.alpha(140));
+                (ui::PLAY, c.accent)
             }
-            (ui::PLAY, c.on_accent)
         } else {
             canvas.rounded(r, radius, if chosen { c.danger.alpha(64) } else { c.danger.alpha(28) });
             if chosen {
