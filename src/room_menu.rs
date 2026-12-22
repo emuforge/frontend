@@ -127,6 +127,7 @@ mod tests {
                 listed: true,
                 theme: None,
                 encoder: None,
+                speaker: None,
             },
             you,
             links: None,

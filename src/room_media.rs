@@ -225,6 +225,7 @@ mod tests {
             listed: false,
             theme: None,
             encoder: None,
+            speaker: None,
         };
         media.retain_members(&state);
         assert!(!media.faces.contains_key(&2));

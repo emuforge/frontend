@@ -1150,6 +1150,11 @@ impl NativeBar {
                     self.bar.say("Camera capture is not available in the desktop app yet");
                     self.bar.set_local_media(false, false);
                 }
+                UiDoes::MuteMember(..)
+                | UiDoes::HideMember(..)
+                | UiDoes::Devices
+                | UiDoes::MicDevice(_)
+                | UiDoes::CameraDevice(_) => {}
             }
         }
     }

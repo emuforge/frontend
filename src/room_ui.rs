@@ -12,7 +12,7 @@
 //! pointer, the wheel, typed text and a controller's buttons; it says nothing to the room itself.
 //! What is chosen comes out as [`UiDoes`], which the app or the page carries out.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -117,6 +117,38 @@ pub enum UiDoes {
     Mic(bool),
     /// Toggle local camera capture (`true` = on, `false` = off).
     Camera(bool),
+    /// Someone's voice off or on again, for this person only.
+    MuteMember(u32, bool),
+    /// Someone's camera off or on again, for this person only.
+    HideMember(u32, bool),
+    /// The choice of microphone and camera was opened: the devices are wanted
+    /// ([`RoomUi::set_devices`]).
+    Devices,
+    /// A microphone was chosen, by its [`Device::id`].
+    MicDevice(String),
+    /// A camera was chosen, by its [`Device::id`].
+    CameraDevice(String),
+}
+
+/// A microphone or a camera of this device.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Device {
+    /// What the app or the page knows it by.
+    pub id: String,
+    /// Its name.
+    pub name: String,
+}
+
+/// **Where someone's camera shows** while the page plays it itself ([`RoomUi::set_live`]): the
+/// bar's picture is transparent there but for what lies over it (the name, the buttons).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LiveTile {
+    /// Whose.
+    pub member: u32,
+    /// The whole tile, which the camera's picture covers.
+    pub rect: Rect,
+    /// The part of it that is not scrolled away.
+    pub shown: Rect,
 }
 
 /// What a place of the UI is, as it was drawn last.
@@ -280,6 +312,12 @@ pub struct RoomUi {
     picker: Option<Rect>,
     /// Live decoded camera frames per member id.
     faces: HashMap<u32, Arc<Image>>,
+    /// Whose cameras are played under the bar's picture ([`RoomUi::set_live`]).
+    live: HashSet<u32>,
+    /// Where they show, as they were drawn last.
+    live_tiles: Vec<LiveTile>,
+    /// The microphones and the cameras there are, with the ids of the chosen ones.
+    devices: Option<(Vec<Device>, String, Vec<Device>, String)>,
     /// Speaking indicator per member id.
     speaking: HashMap<u32, bool>,
     /// Local desired mic state.
@@ -344,6 +382,9 @@ impl RoomUi {
             art: HashMap::new(),
             picker: None,
             faces: HashMap::new(),
+            live: HashSet::new(),
+            live_tiles: Vec::new(),
+            devices: None,
             speaking: HashMap::new(),
             local_mic: false,
             local_cam: false,
@@ -420,6 +461,26 @@ impl RoomUi {
         self.changed = true;
     }
 
+    /// **Someone's camera is played by the page itself**, under the bar's picture, which leaves
+    /// their tile open for it ([`RoomUi::live_tiles`]): its frames never draw the bar again.
+    pub fn set_live(&mut self, member: u32, live: bool) {
+        let changed = if live { self.live.insert(member) } else { self.live.remove(&member) };
+        self.changed |= changed;
+    }
+
+    /// Where the cameras of [`RoomUi::set_live`] show, as the bar was drawn last.
+    #[must_use]
+    pub fn live_tiles(&self) -> &[LiveTile] {
+        &self.live_tiles
+    }
+
+    /// The microphones and the cameras to choose from, each with the id of the chosen one
+    /// (empty: the system's own choice).
+    pub fn set_devices(&mut self, mics: Vec<Device>, mic: &str, cams: Vec<Device>, cam: &str) {
+        self.devices = Some((mics, mic.to_owned(), cams, cam.to_owned()));
+        self.changed = true;
+    }
+
     /// Updates whether a member is currently speaking (highlights their tile).
     pub fn set_speaking(&mut self, member: u32, speaking: bool) {
         let prev = self.speaking.get(&member).copied().unwrap_or(false);
@@ -446,6 +507,7 @@ impl RoomUi {
     pub fn retain_members(&mut self, room: &forge_stream::room::RoomState) {
         let before = self.faces.len() + self.speaking.len();
         self.faces.retain(|id, _| room.member(*id).is_some_and(|m| m.camera));
+        self.live.retain(|id| room.member(*id).is_some_and(|m| m.camera));
         self.speaking.retain(|id, _| room.member(*id).is_some());
         if self.faces.len() + self.speaking.len() != before {
             self.changed = true;
@@ -1009,6 +1071,7 @@ impl RoomUi {
         self.changed = false;
         self.hits.clear();
         self.drops.clear();
+        self.live_tiles.clear();
         self.theme = *theme;
         (self.face_r, self.face_b) = match theme.style {
             crate::theme::UiStyle::Forge01 => (Face::Mono, Face::MonoBold),
@@ -1524,7 +1587,10 @@ impl RoomUi {
                     x: f32| {
             let r = Rect::new(x, y, tile_w, tile_h);
             crate::style::draw_surface(canvas, r, &ui.theme, s, p.surface, false);
-            if let Some(face) = ui.faces.get(&member.id) {
+            if ui.live.contains(&member.id) {
+                let shown = open_tile(canvas, r);
+                ui.live_tiles.push(LiveTile { member: member.id, rect: r, shown });
+            } else if let Some(face) = ui.faces.get(&member.id) {
                 canvas.push_clip(r);
                 canvas.image_cover(r, face, 1.0);
                 canvas.pop_clip();
@@ -2506,6 +2572,31 @@ impl RoomUi {
     }
 }
 
+/// Leaves a tile transparent, for the camera that is played under the bar's picture, and gives the
+/// part of it that shows.
+fn open_tile(canvas: &mut Canvas<'_>, r: Rect) -> Rect {
+    let c = canvas.clip_rect();
+    let (x0, y0) = (r.x.max(c.x).max(0.0), r.y.max(c.y).max(0.0));
+    let (x1, y1) = ((r.x + r.w).min(c.x + c.w), (r.y + r.h).min(c.y + c.h));
+    let shown = Rect::new(x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0));
+    let (w, h) = canvas.size();
+    let (w, h) = (w as usize, h as usize);
+    let span = |a: f32, len: f32, most: usize| {
+        let from = (a.round() as usize).min(most);
+        from..((a + len).round() as usize).min(most).max(from)
+    };
+    let columns = span(shown.x, shown.w, w);
+    let rows = span(shown.y, shown.h, h);
+    if canvas.is_gpu() || canvas.is_inspecting() {
+        return shown;
+    }
+    let pixels = canvas.pixels_mut();
+    for row in rows {
+        pixels[(row * w + columns.start) * 4..(row * w + columns.end) * 4].fill(0);
+    }
+    shown
+}
+
 /// A dashed border around a rectangle, its corners left out.
 fn dashes(canvas: &mut Canvas<'_>, r: Rect, radius: f32, width: f32, colour: Rgba) {
     let dash = width * 3.0;
@@ -2579,6 +2670,7 @@ mod tests {
                 listed: true,
                 theme: None,
                 encoder: None,
+                speaker: None,
             },
             you,
             links: (you == 1).then(|| Links { play: "P".into(), watch: "W".into() }),
@@ -2740,6 +2832,16 @@ mod tests {
         assert_eq!(click(&mut ui, &r, cam), [UiDoes::Camera(true)]);
         assert!(ui.local_cam);
 
+        // A camera that the page plays leaves its tile open, and the bar tells where.
+        r.state.members[1].camera = true;
+        ui.set_live(2, true);
+        let pixels = drawn(&mut ui, &r);
+        let tile = ui.live_tiles()[0];
+        assert_eq!((tile.member, tile.shown), (2, tile.rect));
+        let at = |x: f32, y: f32| (y as usize * 1280 + x as usize) * 4 + 3;
+        let middle = at(tile.rect.x + tile.rect.w / 2.0, tile.rect.y + tile.rect.h / 2.0);
+        assert_eq!(pixels[middle], 0);
+
         // Removing member 2 clears speaking too.
         r.state.members.retain(|m| m.id != 2);
         ui.hear(&FromRoom::State { room: r.state.clone() }, 1);
@@ -2838,6 +2940,7 @@ mod pictures {
                 listed: true,
                 theme: None,
                 encoder: Some("H.265".into()),
+                speaker: None,
             },
             you: 1,
             links: Some(Links { play: "P".into(), watch: "W".into() }),
