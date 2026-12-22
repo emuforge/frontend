@@ -3714,6 +3714,17 @@ impl Home {
         self.changed = true;
     }
 
+    /// What a game from the server is started with. Its core has a folder of its own as one that
+    /// plays here has: on a phone the folder over it has the app's own `settings.txt`.
+    #[cfg(not(target_family = "wasm"))]
+    fn stream_args(&self, file: &str, emulator: &str) -> Vec<OsString> {
+        let mut args = vec![OsString::from(format!("server/{file}"))];
+        if let Some(data) = &self.data {
+            args.extend(["--data-dir".into(), data.join(emulator).into()]);
+        }
+        args
+    }
+
     /// **Plays a game from the server**, in the window, with the room that it is in.
     #[cfg(not(target_family = "wasm"))]
     pub fn play_stream(
@@ -3761,10 +3772,8 @@ impl Home {
         self.rooms.left();
         self.playing = Some(title.clone());
         self.streaming = Some(playing);
-        self.game = Some(
-            Game::new(core, vec![OsString::from(format!("server/{file}"))])
-                .with_ports(self.ports.clone()),
-        );
+        let args = self.stream_args(&file, core.emulator.name);
+        self.game = Some(Game::new(core, args).with_ports(self.ports.clone()));
         self.changed = true;
     }
 
@@ -9554,6 +9563,21 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_game_from_the_server_keeps_its_files_apart_from_the_apps_on_a_phone() {
+        let home = tempfile::tempdir().expect("a folder");
+        let library = Library::in_memory(&[]).expect("a library");
+        let data = home.path().to_path_buf();
+        let phone = Home::new(library, Vec::new(), false, Some(data.clone()));
+        let args = phone.stream_args("Game.nes", "nesemu");
+        let own = data.join("nesemu");
+        assert_eq!(args, ["server/Game.nes".into(), OsString::from("--data-dir"), own.into()]);
+        // On a computer a core has a folder of its own by itself.
+        let library = Library::in_memory(&[]).expect("a library");
+        let computer = Home::new(library, Vec::new(), false, None);
+        assert_eq!(computer.stream_args("Game.nes", "nesemu"), ["server/Game.nes"]);
     }
 
     #[test]
