@@ -245,8 +245,34 @@ pub struct RoomLink {
     open: Arc<AtomicBool>,
     /// Whether the connection is lost, and is tried again.
     lost: Arc<AtomicBool>,
-    /// Told when the goodbye is out.
-    gone: Receiver<()>,
+}
+
+/// The threads of [`RoomLink`]s that run.
+static LINKS: AtomicUsize = AtomicUsize::new(0);
+
+/// One of [`LINKS`].
+struct Link;
+
+impl Link {
+    fn new() -> Self {
+        LINKS.fetch_add(1, Ordering::AcqRel);
+        Self
+    }
+}
+
+impl Drop for Link {
+    fn drop(&mut self) {
+        LINKS.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Lets the goodbyes to the rooms go out, for half a second at most. For an app that ends: without
+/// one, its room takes the connection for lost and waits for it.
+pub fn say_goodbyes() {
+    let end = Instant::now() + Duration::from_millis(500);
+    while LINKS.load(Ordering::Acquire) > 0 && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 /// What opens a room's game again, on another thread.
@@ -285,9 +311,9 @@ impl RoomLink {
         let still = Arc::clone(&open);
         let lost = Arc::new(AtomicBool::new(false));
         let is_lost = Arc::clone(&lost);
-        let (left, gone) = channel();
         let ticket = Arc::new(Mutex::new(ticket));
         let (from, let_in) = (address.clone(), Arc::clone(&ticket));
+        let link = Link::new();
         let _ = std::thread::Builder::new().name("room".into()).spawn(move || {
             let mut people = Vec::new();
             let mut meet = |room: &forge_stream::room::RoomState| {
@@ -358,9 +384,9 @@ impl RoomLink {
             wake.wake();
             let _ = socket.close(None);
             let _ = socket.flush();
-            let _ = left.send(());
+            drop(link);
         });
-        Self { id, ticket, address, asks, heard, media, outbox, open, lost, gone }
+        Self { id, ticket, address, asks, heard, media, outbox, open, lost }
     }
 
     /// What the room said since the last call.
@@ -422,8 +448,6 @@ impl Opener {
 impl Drop for RoomLink {
     fn drop(&mut self) {
         self.open.store(false, Ordering::Release);
-        // An app that is closed is gone before the goodbye otherwise, and its room would wait for it.
-        let _ = self.gone.recv_timeout(Duration::from_millis(500));
     }
 }
 
