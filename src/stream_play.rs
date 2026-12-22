@@ -1062,6 +1062,9 @@ impl Console for StreamConsole {
     }
 
     fn run(&mut self, running: bool) {
+        if running && let Some(waker) = lock(&self.playing.waker).as_ref() {
+            waker.wake();
+        }
         let alone = self.playing.people.load(Ordering::Relaxed) <= 1;
         let held = self.playing.held.load(Ordering::Acquire);
         if !self.playing.hosting || (!running && !alone) || (running && !held) {
@@ -1084,6 +1087,11 @@ impl Console for StreamConsole {
             self.view = Some(view);
             self.playing.send(&ToGame::View { width: view.0, height: view.1, pixel_ratio: 1.0 });
         }
+        // It stays with the stream until the system gives a window ([`Self::run`] wakes for it then).
+        #[cfg(target_os = "android")]
+        if !screen.has_window() {
+            return Ok(());
+        }
         let picture = lock(&self.playing.stream).as_ref().and_then(Stream::picture);
         if let Some(picture) = picture {
             let now = Instant::now();
@@ -1101,7 +1109,7 @@ impl Console for StreamConsole {
             #[cfg(any(target_os = "android", target_os = "linux"))]
             if picture.image().is_some() {
                 if let Err(why) = show_on_gpu(screen, &picture) {
-                    eprintln!("[stream] pictures go through memory: {why}");
+                    log::warn!(target: "stream", "pictures go through memory: {why}");
                     if let Some(stream) = lock(&self.playing.stream).as_ref() {
                         stream.in_memory();
                     }
