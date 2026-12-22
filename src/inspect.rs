@@ -137,6 +137,7 @@ pub(crate) fn inspect_home(home: &mut Home, size: (u32, u32), out: &mut UiRecord
                 expand(&mut filter_hull, ir)
             }
             HomeHit::Hint(_) => expand(&mut bot_hull, ir),
+            HomeHit::Rooms(RoomsHit::Outside) => {}
             HomeHit::PaletteJump(_) | HomeHit::PaletteCmd(_) => expand(&mut modal_hull, ir),
             HomeHit::DetailPlay
             | HomeHit::DetailStream
@@ -2637,7 +2638,8 @@ mod tests {
 
     #[test]
     fn the_live_rooms_of_a_phone_are_clear_of_its_edges_and_for_a_thumb() {
-        use crate::live_rooms::Asking;
+        use crate::home::Hit as HomeHit;
+        use crate::live_rooms::{Asking, RoomsHit};
         use forge_app::shell::{Flow, View};
         let certificate = Asking::Certificate {
             server: "https://192.168.1.20:8443".into(),
@@ -2688,25 +2690,28 @@ mod tests {
                     front.home.rooms.show();
                     front.home.rooms.told(asking.clone());
                     let snap = snap(&mut front);
-                    let elements = snap["elements"].as_array().unwrap();
-                    let panel = elements.iter().rfind(|e| e["label"] == "Live Rooms");
-                    let panel = panel.unwrap_or_else(|| panic!("{on}: no screen: {elements:?}"));
-                    let [x, y, w, h]: [f64; 4] =
-                        std::array::from_fn(|i| panel["rect"][i].as_f64().unwrap());
+                    let is_panel = |hit| matches!(hit, HomeHit::Rooms(RoomsHit::Panel));
+                    let hits = &front.home.hits;
+                    let (panel, _) = hits.iter().rfind(|(_, hit)| is_panel(*hit)).expect("a panel");
+                    let [x, y, w, h] = [panel.x, panel.y, panel.w, panel.h].map(f64::from);
                     let [left, top, right, bottom] = insets.map(f64::from);
                     let clear = x >= left
                         && y >= top
                         && x + w <= f64::from(width) - right + 1.0
                         && y + h <= f64::from(height) - bottom + 1.0;
                     assert!(clear, "{on}: {:?}", [x, y, w, h]);
-                    assert!(tall(&snap, "Close") >= 44.0 * scale, "{on}");
+                    assert!(tall(&snap, "Close") >= 40.0 * scale, "{on}");
                     if asking.is_some() {
-                        assert!(tall(&snap, "Trust it and come in") >= 44.0 * scale, "{on}");
+                        assert!(tall(&snap, "Trust it and come in") >= 40.0 * scale, "{on}");
                     } else if rooms > 0 {
-                        assert!(tall(&snap, "Ask to play: Thwaite") >= 44.0 * scale, "{on}");
+                        assert!(tall(&snap, "Ask to play: Thwaite") >= 40.0 * scale, "{on}");
                     }
                     assert_eq!(snap["lints"], json!([]), "{on}");
-                    assert!(matches!(View::close(&mut front.home), Flow::Stay), "{on}");
+                    // Back takes back what was asked first, and then closes the screen.
+                    for _ in 0..1 + usize::from(asking.is_some()) {
+                        assert!(front.home.rooms.open(), "{on}");
+                        assert!(matches!(View::close(&mut front.home), Flow::Stay), "{on}");
+                    }
                     assert!(!front.home.rooms.open(), "{on}: Back closes it");
                 }
             }

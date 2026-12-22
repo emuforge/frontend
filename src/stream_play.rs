@@ -34,7 +34,7 @@ use tungstenite::client::IntoClientRequest;
 use crate::server_client::ServerClient;
 
 /// How long the server has to answer while a game is opened.
-const ANSWER: Duration = Duration::from_secs(20);
+pub(crate) const ANSWER: Duration = Duration::from_secs(20);
 
 /// Where the server is, and how this device is known to it.
 #[derive(Clone, Debug)]
