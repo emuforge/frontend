@@ -27,6 +27,7 @@ Games that run on your server, and playing them together.
 - **Phones:** larger rows and buttons in every menu, words that are no longer too small, Android's own keyboard for text,
   and Back goes one step at a time.
 - **Resume** and **Quit** stand side by side at the top of the menu over a game.
+- **Integer scaling** that is on for a game is used from its start.
 
 ## 0.2.1
 

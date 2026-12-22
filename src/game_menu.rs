@@ -18,6 +18,7 @@
 //! desktop and on mobile (stacked in portrait). The other shells keep their own layouts.
 
 use forge_app::clock::Instant;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, mpsc};
@@ -802,29 +803,32 @@ impl InGame {
                     && matches!(s.id, "vsync" | "show_fps" | "volume"))
             });
         }
+        if self.is_guest() {
+            settings.retain(|s| s.owner == forge_app::session::Owner::App);
+        }
         settings
     }
 
     /// Whether this person is in somebody else's room: the game, its saves and its stream are the
-    /// host's, and the server takes nothing about them from anybody else.
+    /// host's, and the server takes nothing about them from anybody else. How this device shows the
+    /// picture is theirs: the settings of the app, such as the aspect and integer scaling.
     fn is_guest(&self) -> bool {
         self.room.as_ref().is_some_and(|room| !room.hosting())
     }
 
+    /// Whether one of the stream's settings does something now, and is this person's to set.
+    fn offers_stream(&self, id: &str, resolved: &BTreeMap<String, String>) -> bool {
+        core_settings::stream_setting_active(id, resolved)
+            && (!self.is_guest() || core_settings::stream_setting_is_own(id))
+    }
+
     /// Whether a page is this person's to open.
     fn has_page(&self, page: Page) -> bool {
-        !self.is_guest()
-            || matches!(
-                page,
-                Page::Main | Page::Controls | Page::Settings(SettingCategory::Streaming)
-            )
+        !self.is_guest() || matches!(page, Page::Main | Page::Controls | Page::Settings(_))
     }
 
     /// Active settings categories for the running session (includes `Streaming` first when streamed).
     fn active_categories(&self, game: &dyn Control) -> Vec<SettingCategory> {
-        if self.is_guest() {
-            return vec![SettingCategory::Streaming];
-        }
         let settings = self.visible_session_settings(game);
         let emu_name = game.session().emulator().name;
         let mut cats = core_settings::present_categories(emu_name, &settings);
@@ -1327,8 +1331,8 @@ impl InGame {
         rows
     }
 
-    /// The first page in a room: a guest has only what is theirs (resume, controls, volume and the
-    /// stream's settings), and leaves where the host ends the room. The room itself is run from its
+    /// The first page in a room: a guest has only what is theirs (resume, controls, volume and how
+    /// this device shows the game), and leaves where the host ends the room. The room itself is run from its
     /// bar over the game ([`crate::room_ui`]).
     fn room_main(&self, room: &RoomView, rows: &mut Vec<Row>) {
         let host = room.hosting();
@@ -1338,7 +1342,7 @@ impl InGame {
                     r.does,
                     Does::Resume
                         | Does::Open(Page::Controls)
-                        | Does::Open(Page::Settings(SettingCategory::Streaming))
+                        | Does::Open(Page::Settings(_))
                         | Does::Screenshot
                         | Does::Ask(Ask::Quit)
                 ) || r.slide.is_some()
@@ -1446,9 +1450,7 @@ impl InGame {
                                 core_settings::resolve_stream_settings(emu_name, &profile);
                             core_settings::STREAM_SETTINGS
                                 .iter()
-                                .filter(|(id, ..)| {
-                                    core_settings::stream_setting_active(id, &resolved)
-                                })
+                                .filter(|(id, ..)| self.offers_stream(id, &resolved))
                                 .count()
                         } else {
                             core_settings::in_category(emu_name, &settings, cat).len()
@@ -1505,7 +1507,7 @@ impl InGame {
                         let resolved = core_settings::resolve_stream_settings(emu_name, &profile);
                         core_settings::stream_settings_for_emulator(emu_name)
                             .iter()
-                            .filter(|s| core_settings::stream_setting_active(&s.name, &resolved))
+                            .filter(|s| self.offers_stream(&s.name, &resolved))
                             .count()
                     } else {
                         core_settings::in_category(emu_name, &visible_settings, cat).len()
@@ -1545,10 +1547,7 @@ impl InGame {
                 let resolved = core_settings::resolve_stream_settings(emu_name, &profile);
                 let defs = core_settings::stream_settings_for_emulator(emu_name);
                 defs.into_iter()
-                    .filter(|item| core_settings::stream_setting_active(&item.name, &resolved))
-                    .filter(|item| {
-                        !self.is_guest() || core_settings::stream_setting_is_own(&item.name)
-                    })
+                    .filter(|item| self.offers_stream(&item.name, &resolved))
                     .map(|item| {
                         let cur = resolved
                             .get(&item.name)
@@ -9279,10 +9278,9 @@ mod tests {
             matches!(
                 d,
                 Does::Open(Page::SaveStates | Page::GameSaves | Page::Discs)
-                    | Does::Setting(_)
                     | Does::CycleProfile(_)
                     | Does::Ask(Ask::SoftReset | Ask::HardReset | Ask::RestoreAllSettings)
-            ) || matches!(d, Does::Open(Page::Settings(cat)) if *cat != SettingCategory::Streaming)
+            )
         };
         let some = serde_json::json!([{"id": "filter", "name": "Filter", "owner": "core",
             "kind": "choice", "choices": ["Off", "Soft"], "default": "Off"}]);
@@ -9321,9 +9319,15 @@ mod tests {
                     assert!(has("Stats overlay") && has("Anti-aliasing"), "{what}");
                     assert_eq!(has("Video encoder"), role == Role::Host, "{what}");
                     assert_eq!(has("Stream scaling"), role == Role::Host, "{what}");
-                    if role != Role::Host {
-                        assert_eq!(cats, [SettingCategory::Streaming], "{what}");
-                    }
+                    // The picture's shape is this device's, the core's filter the host's.
+                    let labels: Vec<String> = (cats.iter())
+                        .filter(|&&cat| cat != SettingCategory::Streaming)
+                        .flat_map(|&cat| menu.rows(Page::Settings(cat), &game))
+                        .map(|row| row.label)
+                        .collect();
+                    let has = |name: &str| labels.iter().any(|label| label == name);
+                    assert!(has("Aspect") && has("Integer scaling"), "{what}: {labels:?}");
+                    assert_eq!(has("Filter"), role == Role::Host, "{what}: {labels:?}");
                 }
             }
         }
