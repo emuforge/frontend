@@ -9383,7 +9383,7 @@ impl forge_app::shell::GameBar for Home {
         }
     }
 
-    fn stream(&self) -> Option<(u64, &'static str, f64)> {
+    fn stream(&self) -> Option<forge_app::shell::StreamFigures> {
         self.stream_bar.as_ref().and_then(forge_app::shell::GameBar::stream)
     }
 

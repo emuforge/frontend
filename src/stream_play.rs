@@ -1598,9 +1598,14 @@ impl NativeBar {
 }
 
 impl forge_app::shell::GameBar for NativeBar {
-    fn stream(&self) -> Option<(u64, &'static str, f64)> {
+    fn stream(&self) -> Option<forge_app::shell::StreamFigures> {
         let measured = lock(&self.playing.stream).as_ref().map(Stream::measured)?;
-        Some((measured.pictures, measured.decoder, measured.decode_ms))
+        Some(forge_app::shell::StreamFigures {
+            came: measured.client.frames,
+            pictures: measured.pictures,
+            decoder: measured.decoder,
+            decode_ms: measured.decode_ms,
+        })
     }
 
     fn leaves(&mut self) -> bool {
