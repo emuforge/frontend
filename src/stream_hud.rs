@@ -64,7 +64,7 @@ pub struct Readings {
     pub rtt_ms: Option<f64>,
     /// The last picture's decode, in milliseconds.
     pub decode_ms: Option<f64>,
-    /// What decodes the stream on this side (`VAAPI`, `NVDEC`, `openh264`); empty before a
+    /// What decodes the stream on this side (`VAAPI`, `VideoToolbox`, `openh264`); empty before a
     /// picture.
     pub decoder: &'static str,
     /// The server's GPU, in percent.
