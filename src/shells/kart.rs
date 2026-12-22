@@ -2511,7 +2511,7 @@ pub fn draw_mobile(home: &mut Home, canvas: &mut Canvas<'_>, fm: FrameMetrics) {
     let size = fm.size;
     let safe = fm.safe;
     let u = fm.u;
-    let min_touch = (40.0 * u).max(38.0);
+    let min_touch = 44.0 * u;
     home.last_u = u;
     home.hits.clear();
     home.kart_nav = KartNav::default();

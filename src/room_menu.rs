@@ -108,7 +108,12 @@ impl RoomView {
                     )
                 }
             }),
-            FromRoom::Welcome { .. } | FromRoom::Waiting { .. } => None,
+            // Back after the connection was lost, as somebody new to the server.
+            FromRoom::Welcome { you, room, chat, .. } => {
+                (self.you, self.state, self.chat) = (you, room, chat);
+                None
+            }
+            FromRoom::Waiting { .. } => None,
         }
     }
 

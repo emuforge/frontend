@@ -118,6 +118,7 @@ impl Front {
         let mut view = SetupView::default();
         view.display = display;
         home.display = display;
+        home.system_keyboard = android;
         Self {
             home,
             settings,
@@ -190,12 +191,31 @@ impl Front {
     }
 
     /// Updates live `emuserver` status inside the open Settings view (if open) and cache.
-    pub fn set_server_info(&mut self, info: crate::setup::ServerInfo) {
+    pub fn set_server_info(&mut self, mut info: crate::setup::ServerInfo) {
+        // The sign-in settings are asked for by themselves, and stay while it is the same server.
+        let before = &mut self.server_info;
+        if info.signin.is_none() && info.is_admin && info.public_url == before.public_url {
+            info.signin = before.signin.take();
+        }
         self.server_info = info.clone();
         if let Some(setup) = &mut self.setup {
             setup.facts.server_mode = self.server_mode;
             setup.facts.server_info = info;
             setup.note_server_accounts();
+        }
+        self.changed = true;
+    }
+
+    /// Shows the server's sign-in settings and logins, with what to say of what was done to them.
+    pub fn set_server_signin(&mut self, view: crate::signin::SignInView, note: Option<String>) {
+        let mut info = view.shown(&self.server_info.profiles);
+        info.status = note.clone();
+        self.server_info.signin = Some(info);
+        if let Some(setup) = &mut self.setup {
+            setup.facts.server_info = self.server_info.clone();
+            if note.is_some() {
+                setup.said = note;
+            }
         }
         self.changed = true;
     }
@@ -971,9 +991,9 @@ impl Front {
                 self.pending_actions.push(
                     serde_json::json!({ "action": "server_edit_signin", "key": key }).to_string(),
                 );
+                #[cfg(not(target_family = "wasm"))]
                 if let Some(setup) = &mut self.setup {
-                    setup.said =
-                        Some(format!("Edit {key} in the web UI or PUT /api/server/signin"));
+                    setup.said = Some("This is written on the server's page, in a browser".into());
                 }
                 return;
             }
@@ -1807,6 +1827,13 @@ impl View for Front {
             return Flow::Stay;
         }
         self.home.close()
+    }
+
+    fn keyboard(&self) -> Option<u32> {
+        match &self.setup {
+            Some(setup) => setup.keyboard(),
+            None => self.home.keyboard(),
+        }
     }
 
     fn typing(&self) -> bool {
