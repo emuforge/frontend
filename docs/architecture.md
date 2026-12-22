@@ -43,7 +43,9 @@ games), and near-zero idle CPU in both GPU-accelerated and pure-software renderi
   (openh264). Its `Outbox` holds what waits for the room's socket, and leaves out pictures before sound. `camera` has
   one small module for each system behind the `Camera` trait; microphones are forge-app's `mic`. `room_media` decodes the
   others' pictures, `voice` plays them on a sound output of their own, each through a jitter buffer that follows the
-  sender's clock, and says who speaks by SealSkin's measure.
+  sender's clock, and says who speaks by SealSkin's measure. `room_media` decodes with
+  openh264 on every system: for pictures this small, VAAPI and `MediaCodec` take more processor time than it does
+  (forge-stream's `cameras` example measures it).
 - **`src/inspect.rs`:** zero-rasterization semantic UI inspector powering `emuforge --agent`.
 
 ## Permanent performance invariants
