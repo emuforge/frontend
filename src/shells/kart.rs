@@ -111,14 +111,8 @@ fn draw_cab_btn(
     if let Some(ic) = icon {
         let isz = (sz + 1.5 * u).min(face.h * 0.52);
         if label.is_empty() {
-            text.draw_centred(
-                canvas,
-                (face.x + face.w * 0.5, by + 0.5 * u),
-                ic,
-                isz,
-                Face::Icons,
-                fg,
-            );
+            let middle = (face.x + face.w * 0.5, face.y + face.h * 0.5);
+            text.draw_icon(canvas, middle, ic, isz * 1.15, fg);
         } else {
             let iw = text.width(ic, isz, Face::Icons);
             let lw = text.width(label, sz, Face::Bold);
@@ -1419,7 +1413,14 @@ fn draw_kart_marquee(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f3
         let ver_lbl = format!("Versions ({})", group.versions.len());
         let show_fav = !home.picker_hides(Hit::DetailFavorite);
         let show_more = !home.picker_hides(Hit::DetailActions);
-        let mut widths = vec![122.0 * u, 126.0 * u];
+        // Every way to start the game has a place of its own beside Versions, in as many rows as
+        // they need.
+        let (primary_hit, primary_lbl) = home.primary_launch();
+        let extra_btns = home.extra_launch_buttons();
+        let bold = |label: &str| home.text.width(label, 15.0 * u, Face::Bold);
+        let mut widths = vec![(bold(primary_lbl) + 52.0 * u).max(122.0 * u)];
+        widths.extend(extra_btns.iter().map(|(lbl, ..)| bold(lbl) + 34.0 * u));
+        widths.push((bold(&ver_lbl) + 24.0 * u).max(126.0 * u));
         if show_fav {
             widths.push(88.0 * u);
         }
@@ -1550,64 +1551,35 @@ fn draw_kart_marquee(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f3
         }
 
         // Action row: Play (0), Stream/Co-op (when streaming), Versions (1), Fav (2), More (3).
-        let (primary_hit, primary_lbl) = home.primary_launch();
-        let extra_btns = home.extra_launch_buttons();
-        let play_r = acts[0];
-        if !extra_btns.is_empty() {
-            let sub_gap = 5.0 * u;
-            let n = (1 + extra_btns.len()) as f32;
-            let each_w = ((play_r.w - sub_gap * (n - 1.0)) / n).max(46.0 * u);
-            let p_r = Rect::new(play_r.x, play_r.y, each_w, play_r.h);
+        crate::style::draw_button(
+            canvas,
+            &mut home.text,
+            acts[0],
+            Some(ui::PLAY),
+            primary_lbl,
+            true,
+            home.focus == FocusZone::Details(0),
+            &theme,
+            u,
+        );
+        home.hits.push((acts[0], primary_hit));
+        let mut acts = acts[1..].iter().copied();
+        for ((lbl, hit, slot), r) in extra_btns.into_iter().zip(acts.by_ref()) {
             crate::style::draw_button(
                 canvas,
                 &mut home.text,
-                p_r,
-                Some(ui::PLAY),
-                primary_lbl,
-                true,
-                home.focus == FocusZone::Details(0),
+                r,
+                None,
+                lbl,
+                false,
+                home.focus == FocusZone::Launch(slot),
                 &theme,
                 u,
             );
-            home.hits.push((p_r, primary_hit));
-            let mut bx = p_r.x + each_w + sub_gap;
-            for (i, (lbl, hit, slot)) in extra_btns.iter().enumerate() {
-                let w = if i + 1 == extra_btns.len() {
-                    (play_r.x + play_r.w - bx).max(46.0 * u)
-                } else {
-                    each_w
-                };
-                let br = Rect::new(bx, play_r.y, w, play_r.h);
-                crate::style::draw_button(
-                    canvas,
-                    &mut home.text,
-                    br,
-                    None,
-                    lbl,
-                    false,
-                    home.focus == FocusZone::Launch(*slot),
-                    &theme,
-                    u,
-                );
-                home.hits.push((br, *hit));
-                bx += w + sub_gap;
-            }
-        } else {
-            crate::style::draw_button(
-                canvas,
-                &mut home.text,
-                play_r,
-                Some(ui::PLAY),
-                primary_lbl,
-                true,
-                home.focus == FocusZone::Details(0),
-                &theme,
-                u,
-            );
-            home.hits.push((play_r, primary_hit));
+            home.hits.push((r, hit));
         }
 
-        let ver_r = acts[1];
+        let ver_r = acts.next().unwrap_or_default();
         crate::style::draw_button(
             canvas,
             &mut home.text,
@@ -1622,7 +1594,7 @@ fn draw_kart_marquee(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f3
         home.hits.push((ver_r, Hit::Versions));
 
         if show_fav {
-            let fav_r = acts[2];
+            let fav_r = acts.next().unwrap_or_default();
             draw_cab_btn(
                 canvas,
                 &mut home.text,
@@ -1638,7 +1610,7 @@ fn draw_kart_marquee(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f3
         }
 
         if show_more {
-            let more_r = acts[2 + usize::from(show_fav)];
+            let more_r = acts.next().unwrap_or_default();
             draw_cab_btn(
                 canvas,
                 &mut home.text,
@@ -2539,7 +2511,7 @@ pub fn draw_mobile(home: &mut Home, canvas: &mut Canvas<'_>, fm: FrameMetrics) {
     let size = fm.size;
     let safe = fm.safe;
     let u = fm.u;
-    let min_touch = (40.0 * u).max(38.0);
+    let min_touch = 44.0 * u;
     home.last_u = u;
     home.hits.clear();
     home.kart_nav = KartNav::default();
@@ -3002,7 +2974,7 @@ fn draw_launch_dock(
         (Some(ui::DOTS), "", false, Hit::DetailActions, home.focus == FocusZone::Details(3)),
     ]);
     items.retain(|&(_, _, _, hit, _)| !home.picker_hides(hit));
-    let widths: Vec<f32> = items
+    let mut widths: Vec<f32> = items
         .iter()
         .map(|(_, lbl, _, hit, _)| match *hit {
             Hit::DetailPlay => (68.0 * u).max(min_touch * 1.4),
@@ -3012,7 +2984,18 @@ fn draw_launch_dock(
             _ => (48.0 * u).max(min_touch),
         })
         .collect();
-    let actions_w = widths.iter().sum::<f32>() + gap * (widths.len().saturating_sub(1)) as f32;
+    let gaps = gap * (widths.len().saturating_sub(1)) as f32;
+    let least: Vec<f32> = items
+        .iter()
+        .zip(&widths)
+        .map(|((icon, lbl, ..), w)| {
+            let icon = if icon.is_some() { 22.0 * u } else { 0.0 };
+            let words = home.text.width(lbl, 14.0 * u, Face::Bold) + icon + 8.0 * u;
+            if lbl.is_empty() { 34.0 * u } else { words }.min(*w)
+        })
+        .collect();
+    crate::style::squeeze(&mut widths, &least, dock.w - pad * 2.0 - gaps);
+    let actions_w = widths.iter().sum::<f32>() + gaps;
     let right = dock.x + dock.w - pad;
     let at = ((right - actions_w).max(dock.x + pad), dock.y + (dock.h - min_touch) * 0.5);
     let (places, _) = crate::style::flow(&widths, at, actions_w + 1.0, min_touch, gap);
@@ -3375,4 +3358,69 @@ fn draw_mobile_systems_sheet(
         }
     }
     canvas.pop_clip();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::{ThemeSpec, UiStyle};
+
+    /// A button with an icon and no words has the icon in its middle.
+    #[test]
+    fn an_icon_alone_is_in_the_middle_of_its_button() {
+        for style in [UiStyle::Deck, UiStyle::Kart, UiStyle::Folio, UiStyle::Forge01] {
+            let theme = ThemeSpec { style, ..ThemeSpec::default() }.resolve(Some(true), None);
+            for icon in [ui::STAR, ui::DOTS, ui::LIST] {
+                for (cab, r) in [
+                    (false, Rect::new(20.0, 20.0, 80.0, 60.0)),
+                    (true, Rect::new(20.0, 20.0, 60.0, 60.0)),
+                ] {
+                    let mut pixels = vec![0u8; 120 * 100 * 4];
+                    let mut canvas = Canvas::new(&mut pixels, (120, 100));
+                    let mut text = crate::draw::Text::new();
+                    if cab {
+                        let icon = Some(icon);
+                        draw_cab_btn(
+                            &mut canvas,
+                            &mut text,
+                            r,
+                            icon,
+                            "",
+                            false,
+                            false,
+                            &theme,
+                            2.0,
+                        );
+                    } else {
+                        let (icon, u) = (Some(icon), 2.0);
+                        let c = &mut canvas;
+                        crate::style::draw_button(
+                            c, &mut text, r, icon, "", false, false, &theme, u,
+                        );
+                    }
+                    let ground = pixels[(30 * 120 + 35) * 4];
+                    let ink =
+                        (28..72usize).flat_map(|y| (28..r.w as usize + 12).map(move |x| (x, y)));
+                    let ink: Vec<_> = ink
+                        .filter(|(x, y)| pixels[(y * 120 + x) * 4].abs_diff(ground) > 60)
+                        .collect();
+                    let (x0, x1) = (
+                        ink.iter().map(|p| p.0).min().unwrap(),
+                        ink.iter().map(|p| p.0).max().unwrap(),
+                    );
+                    let (y0, y1) = (
+                        ink.iter().map(|p| p.1).min().unwrap(),
+                        ink.iter().map(|p| p.1).max().unwrap(),
+                    );
+                    let dx = (x0 + x1 + 1) as f32 / 2.0 - r.x - r.w / 2.0;
+                    let dy = (y0 + y1 + 1) as f32 / 2.0 - r.y - r.h / 2.0;
+                    // The lip under some buttons takes a little of their height.
+                    assert!(
+                        dx.abs() <= 1.0 && dy.abs() <= 2.5,
+                        "{style:?} {icon:?} {cab}: {dx}, {dy}"
+                    );
+                }
+            }
+        }
+    }
 }

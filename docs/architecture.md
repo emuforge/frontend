@@ -28,7 +28,9 @@ games), and near-zero idle CPU in both GPU-accelerated and pure-software renderi
   co-op game, laid out as SealSkin's collaboration room in the selected theme: a bar under the game with the games
   menu, the people, the stream's volume, the controllers the host drags onto people, everyone's tiles and the invite
   card, the chat docked at its right. Someone whose decoder does not take the stream's encoder is tagged on their
-  tile and in the People list, for the host to choose another; nothing changes by itself. It is the same in the app
+  tile and in the People list, for the host to choose another; nothing changes by itself. A tile shows a camera's
+  picture (`set_face`), stays open for one that the page plays under the bar (`set_live`), or has the name's initial.
+  The bar asks to be drawn again only when something that it shows changed. It is the same in the app
   (forge-app's `shell::GameBar`) and the page. `core_settings::set_stream_decodes` holds the Streaming settings to
   what this player decodes (forge-stream's `caps`).
   `stream_hud` is the app's stats overlay, drawn as the page's.

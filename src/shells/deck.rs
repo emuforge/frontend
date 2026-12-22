@@ -975,48 +975,43 @@ pub(crate) fn draw_deck_hero_stage(
             home.hits.push((fav_r, Hit::DetailFavorite));
         }
 
+        // The other ways to start the game are first in the second row, whose labels are short then.
         let row2_y = cta_y + cta_h + 8.0 * u;
         let row2_h = row2_h_mob;
-        let vw = (home.text.width("Versions & Core", 12.5 * u, Face::Bold) + 26.0 * u)
-            .min(info_w * 0.56);
-        let vr = Rect::new(left_x, row2_y, vw, row2_h);
-        let ver_foc = home.focus == FocusZone::Details(2);
-        canvas.rounded(vr, row2_h * 0.5, glass);
-        if ver_foc {
-            crate::style::draw_focus_ring(canvas, vr, row2_h * 0.5, c.accent, &theme, u);
+        let extra_btns = home.extra_launch_buttons();
+        let (v_lbl, a_lbl) = if extra_btns.is_empty() {
+            ("Versions & Core", "... Actions")
         } else {
-            canvas.outline(vr, row2_h * 0.5, 1.0, glass_border);
-        }
-        home.text.draw_centred(
-            canvas,
-            (vr.x + vr.w * 0.5, vr.y + row2_h * 0.5 + 4.2 * u),
-            "Versions & Core",
-            12.5 * u,
-            Face::Bold,
-            ink_main,
-        );
-        home.hits.push((vr, Hit::Versions));
-
+            ("Versions", "...")
+        };
+        let mut row2: Vec<(&str, Hit, FocusZone)> = extra_btns
+            .into_iter()
+            .map(|(lbl, hit, slot)| (lbl, hit, FocusZone::Launch(slot)))
+            .collect();
+        row2.push((v_lbl, Hit::Versions, FocusZone::Details(2)));
         if !home.picker_hides(Hit::DetailActions) {
-            let aw = (home.text.width("... Actions", 12.5 * u, Face::Bold) + 26.0 * u)
-                .min(info_w - vr.w - gap);
-            let ar = Rect::new(vr.x + vr.w + gap, row2_y, aw, row2_h);
-            let act_foc = home.focus == FocusZone::Details(3);
-            canvas.rounded(ar, row2_h * 0.5, glass);
-            if act_foc {
-                crate::style::draw_focus_ring(canvas, ar, row2_h * 0.5, c.accent, &theme, u);
+            row2.push((a_lbl, Hit::DetailActions, FocusZone::Details(3)));
+        }
+        let words = |lbl: &str| home.text.width(lbl, 12.5 * u, Face::Bold);
+        let mut widths: Vec<f32> =
+            row2.iter().map(|(lbl, ..)| (words(lbl) + 26.0 * u).max(row2_h)).collect();
+        let least: Vec<f32> =
+            row2.iter().map(|(lbl, ..)| (words(lbl) + 10.0 * u).max(34.0 * u)).collect();
+        let gaps = gap * (row2.len() - 1) as f32;
+        crate::style::squeeze(&mut widths, &least, info_w - gaps);
+        let mut x = left_x;
+        for ((lbl, hit, zone), w) in row2.into_iter().zip(widths) {
+            let r = Rect::new(x, row2_y, w, row2_h);
+            canvas.rounded(r, row2_h * 0.5, glass);
+            if home.focus == zone {
+                crate::style::draw_focus_ring(canvas, r, row2_h * 0.5, c.accent, &theme, u);
             } else {
-                canvas.outline(ar, row2_h * 0.5, 1.0, glass_border);
+                canvas.outline(r, row2_h * 0.5, 1.0, glass_border);
             }
-            home.text.draw_centred(
-                canvas,
-                (ar.x + ar.w * 0.5, ar.y + row2_h * 0.5 + 4.2 * u),
-                "... Actions",
-                12.5 * u,
-                Face::Bold,
-                ink_main,
-            );
-            home.hits.push((ar, Hit::DetailActions));
+            let at = (r.x + r.w * 0.5, r.y + row2_h * 0.5 + 4.2 * u);
+            home.text.draw_centred(canvas, at, lbl, 12.5 * u, Face::Bold, ink_main);
+            home.hits.push((r, hit));
+            x += w + gap;
         }
     } else {
         // Desktop / Landscape single-row CTA bar:
@@ -1037,7 +1032,9 @@ pub(crate) fn draw_deck_hero_stage(
             play_lbl
         };
         let extra_btns = home.extra_launch_buttons();
-        let play_w = bold(play_lbl, 15.0, 82.0);
+        // A gamepad's keys on the buttons, which a phone does without.
+        let keys = !home.is_mobile_mode();
+        let play_w = bold(play_lbl, 15.0, if keys { 82.0 } else { 56.0 });
         let extra_widths: Vec<f32> =
             extra_btns.iter().map(|(lbl, _, _)| bold(lbl, 13.5, 28.0)).collect();
         let extra_launch: f32 =
@@ -1074,32 +1071,26 @@ pub(crate) fn draw_deck_hero_stage(
                 u,
             );
         }
-        canvas.circle((play_r.x + 24.0 * u, play_r.y + cta_h * 0.5), 11.0 * u, Rgba(0, 0, 0, 52));
-        home.text.draw_centred(
-            canvas,
-            (play_r.x + 24.0 * u, play_r.y + cta_h * 0.5 + 4.0 * u),
-            "A",
-            11.0 * u,
-            Face::Bold,
-            c.on_accent,
-        );
-        home.text.draw(
-            canvas,
-            (play_r.x + 42.0 * u, play_r.y + cta_h * 0.5 + 5.5 * u),
-            ui::PLAY,
-            15.0 * u,
-            Face::Icons,
-            c.on_accent,
-        );
-        let pfit = home.text.fit(play_lbl, 15.0 * u, Face::Bold, (play_r.w - 72.0 * u).max(24.0));
-        home.text.draw(
-            canvas,
-            (play_r.x + 62.0 * u, play_r.y + cta_h * 0.5 + 5.5 * u),
-            &pfit,
-            15.0 * u,
-            Face::Bold,
-            c.on_accent,
-        );
+        // Where the row is short, the button's key is left out, and then its icon.
+        let words = home.text.width(play_lbl, 15.0 * u, Face::Bold);
+        let (key, icon) = (keys && play_r.w >= words + 80.0 * u, play_r.w >= words + 32.0 * u);
+        let y = play_r.y + cta_h * 0.5;
+        if key {
+            let at = (play_r.x + 24.0 * u, y);
+            canvas.circle(at, 11.0 * u, Rgba(0, 0, 0, 52));
+            let base = (at.0, y + 4.0 * u);
+            home.text.draw_centred(canvas, base, "A", 11.0 * u, Face::Bold, c.on_accent);
+        }
+        let x = match (key, icon) {
+            (true, _) => play_r.x + 62.0 * u,
+            (false, true) => play_r.x + (play_r.w - words) * 0.5 + 10.0 * u,
+            (false, false) => play_r.x + (play_r.w - words) * 0.5,
+        };
+        if key || icon {
+            let at = (x - 20.0 * u, y + 5.5 * u);
+            home.text.draw(canvas, at, ui::PLAY, 15.0 * u, Face::Icons, c.on_accent);
+        }
+        home.text.draw(canvas, (x, y + 5.5 * u), play_lbl, 15.0 * u, Face::Bold, c.on_accent);
         home.hits.push((play_r, primary_hit));
         cx += play_r.w + 10.0 * u;
 
@@ -1168,23 +1159,19 @@ pub(crate) fn draw_deck_hero_stage(
             } else {
                 canvas.outline(vr, cta_h * 0.5, 1.0, glass_border);
             }
-            canvas.circle(
-                (ver_x, vr.y + cta_h * 0.5),
-                9.5 * u,
-                if dark_banner_ink { Rgba(255, 255, 255, 28) } else { c.raised },
-            );
-            home.text.draw_centred(
-                canvas,
-                (ver_x, vr.y + cta_h * 0.5 + 3.8 * u),
-                "X",
-                10.5 * u,
-                Face::Bold,
-                ink_main,
-            );
+            let mid = vr.y + cta_h * 0.5;
+            if keys {
+                let fill = if dark_banner_ink { Rgba(255, 255, 255, 28) } else { c.raised };
+                canvas.circle((ver_x, mid), 9.5 * u, fill);
+                let base = (ver_x, mid + 3.8 * u);
+                home.text.draw_centred(canvas, base, "X", 10.5 * u, Face::Bold, ink_main);
+            } else {
+                home.text.draw_icon(canvas, (ver_x, mid), ui::DISC, 16.0 * u, ink_soft);
+            }
             if size < 2 {
                 home.text.draw(
                     canvas,
-                    (vr.x + 36.0 * u, vr.y + cta_h * 0.5 + 5.0 * u),
+                    (vr.x + 36.0 * u, mid + 5.0 * u),
                     if size == 0 { v_lbl } else { "Versions" },
                     13.5 * u,
                     Face::Bold,
@@ -2475,7 +2462,9 @@ pub fn draw_mobile(home: &mut Home, canvas: &mut Canvas<'_>, fm: FrameMetrics) {
 
     let wide_mobile = safe.w >= 640.0 * u;
     let top_h = if wide_mobile { 56.0 * u } else { 54.0 * u };
-    let nav_h = 62.0 * u;
+    // Over the system's keyboard on a phone on its side, the room is the results'.
+    let typing_low = home.system_keyboard && safe.h < 300.0 * u;
+    let nav_h = if typing_low { 0.0 } else { 62.0 * u };
     let safe_bottom = safe.y + safe.h;
     let nav_top = (safe_bottom - nav_h).max(safe.y + top_h + 100.0 * u);
 
@@ -2496,7 +2485,7 @@ pub fn draw_mobile(home: &mut Home, canvas: &mut Canvas<'_>, fm: FrameMetrics) {
         home.draw_mobile_search_bar(canvas, sbar, u);
         cur_y += sh + 6.0 * u;
 
-        let scope_h = 38.0 * u;
+        let scope_h = 44.0 * u;
         let scope_r = Rect::new(safe.x + pad, cur_y, safe.w - pad * 2.0, scope_h);
         home.draw_mobile_search_scope(canvas, scope_r, u);
         cur_y += scope_h + 6.0 * u;
@@ -2581,9 +2570,11 @@ pub fn draw_mobile(home: &mut Home, canvas: &mut Canvas<'_>, fm: FrameMetrics) {
     }
 
     // Persistent Thumb-Zone Bottom Navigation Bar (`Library`, `Systems`, `Search`, `Settings`).
-    let nav_r = Rect::new(safe.x, nav_top, safe.w, nav_h);
-    canvas.push_region(UiRegionKind::BottomBar, "deck_mobile_nav", "Mobile Navigation", nav_r);
-    draw_mobile_bottom_nav(home, canvas, nav_r, size, u);
+    if !typing_low {
+        let nav = Rect::new(safe.x, nav_top, safe.w, nav_h);
+        canvas.push_region(UiRegionKind::BottomBar, "deck_mobile_nav", "Mobile Navigation", nav);
+        draw_mobile_bottom_nav(home, canvas, nav, size, u);
+    }
 
     // Modals & bottom sheets on top of everything.
     let full = Rect::new(0.0, 0.0, size.0, size.1);
@@ -2595,7 +2586,16 @@ pub fn draw_mobile(home: &mut Home, canvas: &mut Canvas<'_>, fm: FrameMetrics) {
     }
     if let Some(menu) = home.context.clone() {
         let mut chits = Vec::new();
-        meta_ui::draw_context_menu(canvas, &mut home.text, &theme, u, full, &menu, &mut chits);
+        meta_ui::draw_context_menu(
+            canvas,
+            &mut home.text,
+            &theme,
+            u,
+            full,
+            &menu,
+            Some(fm.safe),
+            &mut chits,
+        );
         for (r, h) in chits {
             home.hits.push((r, Hit::Context(h)));
         }

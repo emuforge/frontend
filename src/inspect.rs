@@ -2541,6 +2541,97 @@ mod tests {
         }
     }
 
+    /// A phone upright and on its side, with what its camera and its gesture bar take.
+    const PHONES: [(u32, u32, [u32; 4]); 2] =
+        [(1344, 2992, [0, 151, 0, 144]), (2992, 1344, [151, 0, 144, 0])];
+
+    #[test]
+    fn the_menus_of_a_phone_are_clear_of_its_edges_and_high_enough_for_a_thumb() {
+        let styles = [UiStyle::Deck, UiStyle::Folio, UiStyle::Kart, UiStyle::Forge01];
+        let menus = ["Menu Item", "Context Action"];
+        for (style, (width, height, insets), rows) in styles
+            .into_iter()
+            .flat_map(|style| PHONES.map(|phone| (style, phone)))
+            .flat_map(|(style, phone)| menus.map(|rows| (style, phone, rows)))
+        {
+            let (_tmp, mut front) = make_front();
+            front.home.theme.style = style;
+            if rows == "Menu Item" {
+                front.home.start_menu = Some(0);
+            } else {
+                front.home.open_game_context((9000.0, 9000.0));
+            }
+            let mut host = AgentHost::new(&mut front);
+            host.handle(&json!({
+                "cmd": "resize", "width": width, "height": height, "touch": true,
+                "scale": 3.0, "insets": insets,
+            }));
+            let snap = host.handle(&json!({ "cmd": "snapshot" }));
+            let on = format!("{style:?} {width}x{height} {rows}");
+            let rect = |of: &serde_json::Value| -> [f64; 4] {
+                std::array::from_fn(|i| of["rect"][i].as_f64().unwrap())
+            };
+            let regions = snap["ok"]["regions"].as_array().unwrap();
+            let modal = regions.iter().rfind(|r| r["kind"] == "modal");
+            let [x, y, w, h] = rect(modal.unwrap_or_else(|| panic!("{on}: no menu")));
+            let [left, top, right, bottom] = insets.map(f64::from);
+            let clear = x >= left
+                && y >= top
+                && x + w <= f64::from(width) - right + 1.0
+                && y + h <= f64::from(height) - bottom + 1.0;
+            assert!(clear, "{on}: {:?}", [x, y, w, h]);
+            let elements = snap["ok"]["elements"].as_array().unwrap();
+            let rows: Vec<_> = elements
+                .iter()
+                .filter(|e| e["label"].as_str().is_some_and(|label| label.starts_with(rows)))
+                .collect();
+            assert!(rows.len() > 4, "{on}: {} rows", rows.len());
+            for row in rows {
+                assert!(rect(row)[3] >= 40.0 * 3.0, "{on}: {row}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_server_page_of_a_phone_has_buttons_for_a_thumb() {
+        let (_tmp, mut front) = make_front();
+        front.settings.servers.push(crate::settings::ServerProfile {
+            id: "one".into(),
+            name: "Living room".into(),
+            ..Default::default()
+        });
+        front.open_settings(Some(crate::setup::Category::Server));
+        let mut host = AgentHost::new(&mut front);
+        for (width, height, insets) in PHONES {
+            host.handle(&json!({
+                "cmd": "resize", "width": width, "height": height, "touch": true,
+                "scale": 3.0, "insets": insets,
+            }));
+            let snap = host.handle(&json!({ "cmd": "snapshot" }));
+            let labels = snap["ok"]["elements"].to_string();
+            assert!(labels.contains("ServerRemoveSaved"), "{labels}");
+            assert_eq!(snap["ok"]["lints"], json!([]), "{width}x{height}");
+        }
+    }
+
+    #[test]
+    fn the_back_of_a_phone_closes_what_is_open_before_it_leaves() {
+        use forge_app::shell::{Flow, View};
+        let (_tmp, mut front) = make_front();
+        let (width, height, insets) = PHONES[0];
+        AgentHost::new(&mut front).handle(&json!({
+            "cmd": "resize", "width": width, "height": height, "touch": true,
+            "scale": 3.0, "insets": insets,
+        }));
+        front.home.systems_sheet = true;
+        assert!(matches!(View::close(&mut front.home), Flow::Stay));
+        assert!(!front.home.systems_sheet);
+        front.home.search.open = true;
+        assert!(matches!(View::close(&mut front.home), Flow::Stay));
+        assert!(!front.home.search.open);
+        assert!(matches!(View::close(&mut front.home), Flow::Leave));
+    }
+
     #[test]
     fn no_button_is_hidden_by_a_small_screen() {
         use crate::home::Layout;
@@ -2565,6 +2656,127 @@ mod tests {
                         "cmd": "resize", "width": width, "height": height, "touch": touch,
                     }));
                     assert_buttons(&mut host, size, want, &format!("{style:?} {layout:?}"));
+                }
+            }
+        }
+    }
+
+    /// Where a server streams, a game has two more ways to start: they are there in every view at
+    /// every size, with room for their words, and over nothing else.
+    #[test]
+    fn stream_and_coop_are_beside_the_other_buttons_at_any_size() {
+        use crate::home::Layout;
+        let pictures = std::env::var("LANDING_PICTURES").ok();
+        let mut wrong = Vec::new();
+        for style in [UiStyle::Deck, UiStyle::Folio, UiStyle::Kart, UiStyle::Forge01] {
+            for layout in [Layout::Showcase, Layout::List, Layout::Tiles, Layout::Compact] {
+                let (_tmp, mut front) = make_front();
+                let mut spec = front.settings.theme.clone();
+                spec.style = style;
+                front.home.set_theme_spec(spec);
+                front.home.set_layout(layout);
+                front.home.server_streaming = true;
+                let mut host = AgentHost::new(&mut front);
+                for size in SMALL.into_iter().chain([(1600, 900, false), (1920, 1080, false)]) {
+                    let (width, height, touch) = size;
+                    host.handle(&json!({
+                        "cmd": "resize", "width": width, "height": height, "touch": touch,
+                    }));
+                    let on = format!("{style:?} {layout:?} {width}x{height}");
+                    if let Some(folder) = &pictures {
+                        let path = format!("{folder}/{}.png", on.replace(' ', "-"));
+                        host.handle(&json!({ "cmd": "render_png", "path": path }));
+                    }
+                    let ask = json!({ "cmd": "snapshot", "include_text": true });
+                    let snap = host.handle(&ask);
+                    let texts = snap["ok"]["texts"].as_array().unwrap();
+                    let elements = snap["ok"]["elements"].as_array().unwrap();
+                    let wants = ["Play", "Stream", "Co-op", "Favorite", "Versions", "Game Actions"];
+                    let places: Vec<(&str, Vec<f64>)> = elements
+                        .iter()
+                        .filter_map(|e| {
+                            let label = wants.into_iter().find(|w| e["label"] == *w)?;
+                            let rect = e["rect"].as_array().unwrap();
+                            Some((label, rect.iter().map(|v| v.as_f64().unwrap()).collect()))
+                        })
+                        .collect();
+                    for want in ["Play", "Stream", "Co-op"] {
+                        let Some((_, r)) = places.iter().find(|(label, _)| *label == want) else {
+                            wrong.push(format!("{on}: no {want}"));
+                            continue;
+                        };
+                        // Its words are in it, whole.
+                        let whole = texts.iter().any(|t| {
+                            let words = t["text"].as_str().unwrap().to_ascii_uppercase();
+                            let at = t["rect"].as_array().unwrap();
+                            let at: Vec<f64> = at.iter().map(|v| v.as_f64().unwrap()).collect();
+                            words.ends_with(&want.to_ascii_uppercase())
+                                && at[0] >= r[0]
+                                && at[0] + at[2] <= r[0] + r[2]
+                                && at[1] >= r[1] - 2.0
+                                && at[1] + at[3] <= r[1] + r[3] + 2.0
+                        });
+                        if !whole {
+                            wrong.push(format!("{on}: {want} is cut off in {:.0}", r[2]));
+                        }
+                    }
+                    for (i, (label, a)) in places.iter().enumerate() {
+                        if a[0] < -1.0
+                            || a[1] < -1.0
+                            || a[0] + a[2] > f64::from(width) + 1.0
+                            || a[1] + a[3] > f64::from(height) + 1.0
+                        {
+                            wrong.push(format!("{on}: {label} is off the screen: {a:?}"));
+                        }
+                        for (other, b) in &places[i + 1..] {
+                            let apart = a[0] + a[2] <= b[0] + 1.0
+                                || b[0] + b[2] <= a[0] + 1.0
+                                || a[1] + a[3] <= b[1] + 1.0
+                                || b[1] + b[3] <= a[1] + 1.0;
+                            if !apart {
+                                wrong.push(format!("{on}: {label} is over {other}"));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// A controller goes from Play over Stream and Co-op on to Versions, in one row or in two.
+    #[test]
+    fn a_controller_reaches_stream_and_coop_in_every_view() {
+        use crate::home::{FocusZone, Layout};
+        for style in [UiStyle::Deck, UiStyle::Folio, UiStyle::Kart, UiStyle::Forge01] {
+            for layout in [Layout::Showcase, Layout::List, Layout::Tiles, Layout::Compact] {
+                for (width, height, touch) in [(1280, 720, false), (360, 740, true)] {
+                    let (_tmp, mut front) = make_front();
+                    let mut spec = front.settings.theme.clone();
+                    spec.style = style;
+                    front.home.set_theme_spec(spec);
+                    front.home.set_layout(layout);
+                    front.home.server_streaming = true;
+                    front.home.focus = FocusZone::Details(0);
+                    let mut host = AgentHost::new(&mut front);
+                    host.handle(&json!({
+                        "cmd": "resize", "width": width, "height": height, "touch": touch,
+                    }));
+                    let mut go = |to: &str| {
+                        for (there, back) in [("right", "left"), ("down", "up")] {
+                            host.handle(&json!({ "cmd": "snapshot" }));
+                            host.handle(&json!({ "cmd": "pad_press", "button": there }));
+                            let snap = host.handle(&json!({ "cmd": "snapshot" }));
+                            if snap["ok"]["focus"]["label"] == to {
+                                return true;
+                            }
+                            host.handle(&json!({ "cmd": "pad_press", "button": back }));
+                        }
+                        false
+                    };
+                    for to in ["Stream", "Co-op"] {
+                        assert!(go(to), "{style:?} {layout:?} {width}x{height}: no way to {to}");
+                    }
                 }
             }
         }

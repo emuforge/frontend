@@ -116,7 +116,7 @@ pub fn socket(address: &Address, path: &str) -> Result<Socket, String> {
     Ok(socket)
 }
 
-fn timed_out(error: &tungstenite::Error) -> bool {
+pub(crate) fn timed_out(error: &tungstenite::Error) -> bool {
     matches!(error, tungstenite::Error::Io(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut))
 }
 
@@ -139,7 +139,8 @@ fn first_text(socket: &mut Socket) -> Result<String, String> {
 pub struct RoomLink {
     /// The room's id.
     pub id: String,
-    ticket: String,
+    /// What lets this person's sockets in: another one after the connection was lost.
+    ticket: Arc<Mutex<String>>,
     address: Address,
     asks: Sender<ToRoom>,
     heard: Receiver<FromRoom>,
@@ -157,13 +158,18 @@ struct Opener {
 
 impl RoomLink {
     fn opener(&self) -> Opener {
-        Opener { id: self.id.clone(), ticket: self.ticket.clone(), address: self.address.clone() }
+        Opener {
+            id: self.id.clone(),
+            ticket: lock(&self.ticket).clone(),
+            address: self.address.clone(),
+        }
     }
 
     fn start(
         id: String,
         ticket: String,
         address: Address,
+        path: String,
         mut socket: Socket,
         wake: Waker,
     ) -> Self {
@@ -173,7 +179,10 @@ impl RoomLink {
         let media_rx = Arc::clone(&media);
         let open = Arc::new(AtomicBool::new(true));
         let still = Arc::clone(&open);
+        let ticket = Arc::new(Mutex::new(ticket));
+        let (from, let_in) = (address.clone(), Arc::clone(&ticket));
         let _ = std::thread::Builder::new().name("room".into()).spawn(move || {
+            let mut ended = false;
             while still.load(Ordering::Acquire) {
                 for ask in to_send.try_iter() {
                     let _ = socket.send(Message::text(ask.to_text()));
@@ -181,6 +190,7 @@ impl RoomLink {
                 match socket.read() {
                     Ok(Message::Text(text)) => {
                         if let Some(said) = FromRoom::parse(text.as_str()) {
+                            ended |= matches!(said, FromRoom::Ended { .. });
                             let _ = tell.send(said);
                             wake.wake();
                         }
@@ -190,10 +200,24 @@ impl RoomLink {
                             wake.wake();
                         }
                     }
-                    Ok(Message::Close(_)) => break,
-                    Ok(_) => {}
                     Err(e) if timed_out(&e) => {}
-                    Err(_) => break,
+                    Ok(Message::Close(_)) | Err(_) if !ended => {
+                        log::info!(target: "server", "the room's connection was lost");
+                        let words = "The connection was lost. Connecting again…";
+                        let _ = tell.send(FromRoom::Notice { text: words.into() });
+                        wake.wake();
+                        let back = crate::room_again::again(&from, &path, &still);
+                        let Some((back, welcome)) = back else { break };
+                        log::info!(target: "server", "back in the room");
+                        if let FromRoom::Welcome { ticket, .. } = &welcome {
+                            lock(&let_in).clone_from(ticket);
+                        }
+                        socket = back;
+                        let _ = tell.send(welcome);
+                        wake.wake();
+                    }
+                    Ok(Message::Close(_)) | Err(_) => break,
+                    Ok(_) => {}
                 }
             }
             still.store(false, Ordering::Release);
@@ -331,7 +355,8 @@ pub fn join(
         Some(Role::Viewer) => "&wants=viewer",
         _ => "",
     };
-    let mut socket = socket(address, &format!("/api/rooms/{room}/ws?client=app{invite}{wants}"))?;
+    let path = format!("/api/rooms/{room}/ws?client=app{invite}{wants}");
+    let mut socket = socket(address, &path)?;
     let mut waiting = false;
     let deadline = Instant::now() + ANSWER;
     let welcome = loop {
@@ -361,7 +386,8 @@ pub fn join(
     };
     let title =
         if state.game.title.is_empty() { title.to_owned() } else { state.game.title.clone() };
-    let link = RoomLink::start(room.to_owned(), ticket.clone(), address.clone(), socket, wake);
+    let link =
+        RoomLink::start(room.to_owned(), ticket.clone(), address.clone(), path, socket, wake);
     let opened = link.open_game()?;
     let file = title.clone();
     Ok(Prepared { link, welcome, opened, title, file })
@@ -395,6 +421,10 @@ pub struct Playing {
     bar_told: Mutex<Vec<(FromRoom, Option<String>)>>,
     /// The room's game that plays now.
     generation: std::sync::atomic::AtomicU32,
+    /// How many streams there were: a game changes, and a connection is lost.
+    streams: std::sync::atomic::AtomicU32,
+    /// Whether the game is held for this device's menu.
+    held: AtomicBool,
     /// Itself, for the threads that open the room's next game.
     me: std::sync::Weak<Playing>,
     /// The emulator of the game, whose settings a setting's place names.
@@ -445,6 +475,8 @@ impl Playing {
             room: Mutex::new(None),
             bar_told: Mutex::new(Vec::new()),
             generation: std::sync::atomic::AtomicU32::new(1),
+            streams: std::sync::atomic::AtomicU32::new(0),
+            held: AtomicBool::new(false),
             me: me.clone(),
             emulator: Mutex::new(None),
             volume: std::sync::atomic::AtomicU32::new(1.0f32.to_bits()),
@@ -515,7 +547,12 @@ impl Playing {
         if lock(&self.stats).0 != crate::stream_hud::Mode::Off {
             stream.send(&ToGame::Stats { on: true });
         }
+        if self.hosting && self.streams.load(Ordering::Acquire) > 0 {
+            // It was not heard while there was no stream.
+            stream.send(&pause(self.held.load(Ordering::Acquire)));
+        }
         *lock(&self.stream) = Some(stream);
+        self.streams.fetch_add(1, Ordering::AcqRel);
     }
 
     /// What the room said since the last look: the people, a new game to open in place of this one,
@@ -547,8 +584,11 @@ impl Playing {
                         });
                     }
                 }
+                // Only after the connection was lost: the first one is read before the game opens.
                 FromRoom::Welcome { room, .. } => {
                     self.people.store(room.members.len(), Ordering::Relaxed);
+                    self.generation.store(room.game.generation, Ordering::Release);
+                    self.reload();
                 }
                 FromRoom::Ended { reason } => self.end(reason.clone()),
                 FromRoom::Chat(_)
@@ -724,7 +764,7 @@ impl LoadPaths for Loader {
             playing,
             held: [None; PLAYERS],
             view: None,
-            held_game: false,
+            stream: 0,
             pinged: Instant::now(),
         }))
     }
@@ -736,7 +776,8 @@ struct StreamConsole {
     playing: Arc<Playing>,
     held: [Option<Input>; PLAYERS],
     view: Option<(u32, u32)>,
-    held_game: bool,
+    /// Which stream was told what is held and how large the picture is shown.
+    stream: u32,
     /// When the last ping went.
     pinged: Instant,
 }
@@ -766,6 +807,11 @@ impl Console for StreamConsole {
         self.playing.watch_room();
         if let Some(why) = lock(&self.playing.ended).clone() {
             return Err(why);
+        }
+        // Another stream knows nothing of what this device held, nor of its screen.
+        let stream = self.playing.streams.load(Ordering::Acquire);
+        if self.stream != stream {
+            (self.stream, self.held, self.view) = (stream, [None; PLAYERS], None);
         }
         if let Some(stream) = lock(&self.playing.stream).as_ref() {
             for event in stream.events() {
@@ -811,12 +857,12 @@ impl Console for StreamConsole {
 
     fn run(&mut self, running: bool) {
         let alone = self.playing.people.load(Ordering::Relaxed) <= 1;
-        if !self.playing.hosting || (!running && !alone) || (running && !self.held_game) {
+        let held = self.playing.held.load(Ordering::Acquire);
+        if !self.playing.hosting || (!running && !alone) || (running && !held) {
             return;
         }
-        self.held_game = !running;
-        let call = serde_json::json!({ "call": if running { "resume" } else { "pause" } });
-        self.playing.send(&ToGame::Control { id: Value::from(0), call });
+        self.playing.held.store(!running, Ordering::Release);
+        self.playing.send(&pause(!running));
     }
 
     fn sound_feed(&mut self, feed: SoundFeed) {
@@ -909,6 +955,12 @@ impl Console for StreamConsole {
     }
 }
 
+/// Holds the game, or lets it go on.
+fn pause(on: bool) -> ToGame {
+    let call = serde_json::json!({ "call": if on { "pause" } else { "resume" } });
+    ToGame::Control { id: Value::from(0), call }
+}
+
 /// Whether someone is the host in a room's welcome.
 #[must_use]
 pub fn hosting(welcome: &FromRoom) -> bool {
@@ -968,7 +1020,9 @@ impl Default for Cushion {
     }
 }
 
-/// How often the Detailed overlay's frame time graph is drawn again.
+/// How often the Compact overlay's figures are drawn again.
+const FIGURES_EVERY: Duration = Duration::from_millis(500);
+/// How often the Detailed overlay is, with its frame time graph.
 const GRAPH_EVERY: Duration = Duration::from_millis(250);
 
 /// **The room in the app**: [`crate::room_ui::RoomUi`] over a game that plays from the server, as
@@ -992,8 +1046,8 @@ pub struct NativeBar {
     fps: Option<f64>,
     mbps: Option<f64>,
     stats_changed: bool,
-    /// When the overlay was drawn last.
-    drawn: Instant,
+    /// When the overlay's figures were taken last.
+    read_at: Instant,
 }
 
 impl NativeBar {
@@ -1018,7 +1072,7 @@ impl NativeBar {
             fps: None,
             mbps: None,
             stats_changed: false,
-            drawn: Instant::now(),
+            read_at: Instant::now(),
         }
     }
 
@@ -1064,12 +1118,31 @@ impl NativeBar {
             hardware: figures.encoding.hardware,
             zero_copy: figures.encoding.zero_copy,
         };
+        // Some of them are others with each picture, and the overlay is drawn over all of the
+        // window: it follows them only as often as they can be read.
         let detailed = figures.mode == crate::stream_hud::Mode::Detailed;
+        let every = if detailed { GRAPH_EVERY } else { FIGURES_EVERY };
+        let same_mode = self.readings.as_ref().is_some_and(|(mode, _)| *mode == figures.mode);
+        if same_mode && self.read_at.elapsed() < every {
+            return;
+        }
         let next = Some((figures.mode, readings));
-        if self.readings != next || (detailed && self.drawn.elapsed() >= GRAPH_EVERY) {
+        if detailed || self.readings != next {
             self.readings = next;
+            self.read_at = now;
             self.stats_changed = true;
         }
+    }
+
+    /// All that is over the game now: the room's bar and the figures.
+    fn paint(&mut self, canvas: &mut crate::draw::Canvas<'_>) {
+        let u = self.theme.unit(canvas.size()).max(0.75);
+        if self.coop()
+            && let Some(room) = self.playing.room()
+        {
+            self.bar.draw(canvas, &self.theme, &room);
+        }
+        self.draw_figures(canvas, 10.0 * u);
     }
 
     /// The stats overlay, at the top left, under the bar where there is one.
@@ -1238,7 +1311,7 @@ impl forge_app::shell::GameBar for NativeBar {
     fn next(&self) -> Option<forge_app::clock::Instant> {
         let every = match lock(&self.playing.stats).0 {
             crate::stream_hud::Mode::Off => None,
-            crate::stream_hud::Mode::Compact => Some(Duration::from_millis(500)),
+            crate::stream_hud::Mode::Compact => Some(FIGURES_EVERY),
             crate::stream_hud::Mode::Detailed => Some(GRAPH_EVERY),
         };
         let figures = every.map(|every| forge_app::clock::Instant::now() + every);
@@ -1246,15 +1319,12 @@ impl forge_app::shell::GameBar for NativeBar {
     }
 
     fn draw(&mut self, rgba: &mut [u8], size: (u32, u32)) {
-        let mut canvas = crate::draw::Canvas::new(rgba, size);
-        let u = self.theme.unit(canvas.size()).max(0.75);
-        if self.coop()
-            && let Some(room) = self.playing.room()
-        {
-            self.bar.draw(&mut canvas, &self.theme, &room);
-        }
-        self.draw_figures(&mut canvas, 10.0 * u);
-        self.drawn = Instant::now();
+        self.paint(&mut crate::draw::Canvas::new(rgba, size));
+    }
+
+    fn draw_gpu(&mut self, frame: &mut forge_app::ui_gpu::UiFrame) -> bool {
+        self.paint(&mut crate::draw::Canvas::recording(frame));
+        true
     }
 
     fn pointer(&mut self, (x, y): (f64, f64), what: forge_app::shell::Pointer) -> bool {
@@ -1317,6 +1387,10 @@ impl forge_app::shell::GameBar for NativeBar {
 
     fn wants_fullscreen(&mut self) -> bool {
         std::mem::take(&mut self.fullscreen)
+    }
+
+    fn set_fullscreen(&mut self, on: bool) {
+        self.bar.set_fullscreen(on);
     }
 
     fn wants_menu(&mut self) -> bool {

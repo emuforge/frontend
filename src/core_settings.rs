@@ -1026,7 +1026,9 @@ pub fn settings_for_emulator(
     });
     // A page cannot start with its whole screen taken: a browser wants a press for that.
     let page = cfg!(target_family = "wasm");
-    out.retain(|setting| is_here(&setting.name) && !(page && setting.name == "fullscreen"));
+    // A page's browser, and a phone, have the whole screen their own way.
+    let whole = page || cfg!(any(target_os = "android", target_os = "ios"));
+    out.retain(|setting| is_here(&setting.name) && !(whole && setting.name == "fullscreen"));
     // Append per-core streaming settings so players can tune codec, bitrate/CRF, audio bitrate,
     // and stats HUD per console or per game in Core Settings.
     let stream_offset = out.len() + 1000;

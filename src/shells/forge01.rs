@@ -334,17 +334,6 @@ fn hdr_w(text: &Text, label: &str, u: f32) -> f32 {
 }
 
 /// The chamfered amber primary launch trigger (`PLAY` or `STREAM`).
-pub(crate) fn btn_play(
-    canvas: &mut Canvas<'_>,
-    text: &mut Text,
-    r: Rect,
-    focused: bool,
-    p: &Pal,
-    u: f32,
-) {
-    btn_play_label(canvas, text, r, "PLAY", focused, p, u);
-}
-
 pub(crate) fn btn_play_label(
     canvas: &mut Canvas<'_>,
     text: &mut Text,
@@ -839,7 +828,7 @@ pub fn draw(home: &mut Home, canvas: &mut Canvas<'_>, u: f32) -> Rect {
             Layout::Compact => draw_table(home, canvas, work, &p, u),
         }
     }
-    draw_footer(home, canvas, Rect::new(0.0, size.1 - foot_h, size.0, foot_h), &p, u, false);
+    draw_footer(home, canvas, Rect::new(0.0, size.1 - foot_h, size.0, foot_h), &p, u);
     if home.search.open || home.search.keys.is_some() {
         draw_palette(home, canvas, Rect::new(0.0, 0.0, size.0, size.1), &p, u, false);
     }
@@ -1060,7 +1049,7 @@ fn draw_cmd_trigger(home: &mut Home, canvas: &mut Canvas<'_>, cmd: Rect, p: &Pal
     let sz = 11.0 * u;
     let chip = "Y / CTRL+K";
     let chip_w = home.text.width(chip, 10.0 * u, Face::MonoBold) + 11.0 * u;
-    let show_chip = cmd.w > chip_w + 195.0 * u;
+    let show_chip = cmd.w > chip_w + 195.0 * u && !home.is_mobile_mode();
     let mut x = cmd.x + 10.0 * u;
     x += home.text.draw(canvas, (x, mid(cmd, 13.0 * u)), ui::SEARCH, 13.0 * u, Face::Icons, p.dim)
         + 7.0 * u;
@@ -1327,7 +1316,7 @@ fn draw_filter_strip(
     touch: bool,
 ) -> f32 {
     let row_h = if touch { 44.0 * u } else { 32.0 * u };
-    let ch = if touch { 36.0 * u } else { 22.0 * u };
+    let ch = if touch { 40.0 * u } else { 22.0 * u };
     let count = home.visible().len();
     let sort_label = format!("{} \u{25be}", FORGE_SORTS[home.sort_mode.min(FORGE_SORTS.len() - 1)]);
     let sort_w = home.text.width(&sort_label, 10.5 * u, Face::MonoBold) + 16.0 * u;
@@ -1757,12 +1746,35 @@ fn draw_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, p: &Pal, u: f32
     // Action deck.
     let ah = 40.0 * u;
     let g = 5.0 * u;
-    let two_rows = docked && bay.w < 520.0 * u;
+    let (primary_hit, primary_lbl) = home.primary_launch();
+    let extra_btns = home.extra_launch_buttons();
+    // Every way to start the game is in the first row, and what else there is in the second.
+    let two_rows = !extra_btns.is_empty() || (docked && bay.w < 520.0 * u);
     let shown: Vec<usize> =
         (0..5).filter(|&s| !home.picker_hides(Home::forge_detail_hit(s))).collect();
     let mut slots: Vec<(Rect, usize)> = Vec::with_capacity(5);
     if two_rows {
-        slots.push((Rect::new(inner.x, y, inner.w, ah), 0));
+        let unit = (inner.w - extra_btns.len() as f32 * g) / (extra_btns.len() as f32 + 1.5);
+        let play_w = if extra_btns.is_empty() { inner.w } else { unit * 1.5 };
+        slots.push((Rect::new(inner.x, y, play_w, ah), 0));
+        let mut x = inner.x + play_w + g;
+        for (label, hit, slot) in &extra_btns {
+            let r = Rect::new(x, y, unit, ah);
+            btn_tac(
+                canvas,
+                &mut home.text,
+                r,
+                &label.to_ascii_uppercase(),
+                Face::MonoBold,
+                "",
+                false,
+                home.focus == FocusZone::Launch(*slot) && home.search.keys.is_none(),
+                p,
+                u,
+            );
+            home.hits.push((r, *hit));
+            x += unit + g;
+        }
         let rest = &shown[1..];
         if !rest.is_empty() {
             y += ah + g;
@@ -1792,7 +1804,10 @@ fn draw_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, p: &Pal, u: f32
             0 if home.picker_open() => {
                 btn_play_label(canvas, &mut home.text, r, "SWITCH", focused, p, u)
             }
-            0 => btn_play(canvas, &mut home.text, r, focused, p, u),
+            0 => {
+                let label = primary_lbl.to_ascii_uppercase();
+                btn_play_label(canvas, &mut home.text, r, &label, focused, p, u)
+            }
             1 => btn_tac(
                 canvas,
                 &mut home.text,
@@ -1842,7 +1857,8 @@ fn draw_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, p: &Pal, u: f32
                 u,
             ),
         }
-        home.hits.push((r, Home::forge_detail_hit(slot)));
+        let hit = if slot == 0 { primary_hit } else { Home::forge_detail_hit(slot) };
+        home.hits.push((r, hit));
     }
     y += ah + gap;
     home.forge_nav.details_max = shown.last().copied().unwrap_or(0);
@@ -3073,9 +3089,13 @@ fn draw_dock(home: &mut Home, canvas: &mut Canvas<'_>, r: Rect, p: &Pal, u: f32,
     ]);
     labels.retain(|(hit, ..)| !home.picker_hides(*hit));
     let least = if phone { 40.0 * u } else { 0.0 };
-    let widths: Vec<f32> =
+    let mut widths: Vec<f32> =
         labels.iter().map(|(_, l, _, _)| hdr_w(&home.text, l, u).max(least)).collect();
-    let total: f32 = widths.iter().sum::<f32>() + 6.0 * u * (labels.len().saturating_sub(1)) as f32;
+    let gaps = 6.0 * u * (labels.len().saturating_sub(1)) as f32;
+    let words: Vec<f32> =
+        labels.iter().map(|(_, l, _, _)| hdr_w(&home.text, l, u) - 12.0 * u).collect();
+    crate::style::squeeze(&mut widths, &words, r.w - 16.0 * u - gaps);
+    let total: f32 = widths.iter().sum::<f32>() + gaps;
     let mut x = (r.x + r.w - 14.0 * u - total).max(r.x + 8.0 * u);
     let actions_x = x;
     let mut detail_slot = 0usize;
@@ -3134,49 +3154,57 @@ fn draw_dock(home: &mut Home, canvas: &mut Canvas<'_>, r: Rect, p: &Pal, u: f32,
 // Zone 3: hardware prompt bar, toasts
 // ---------------------------------------------------------------------------------------------
 
-fn draw_footer(home: &mut Home, canvas: &mut Canvas<'_>, bar: Rect, p: &Pal, u: f32, phone: bool) {
+/// The footer of a phone: what the prompts do, as buttons for a thumb, without the gamepad's keys.
+fn draw_touch_footer(home: &mut Home, canvas: &mut Canvas<'_>, bar: Rect, p: &Pal, u: f32) {
+    canvas.fill(Rect::new(bar.x, bar.y, bar.w, 1.0), p.border);
+    canvas.push_region(UiRegionKind::BottomBar, "prompt_bar", "Actions", bar);
+    let w = bar.w / FORGE_HINTS.len() as f32;
+    for (i, (_, label)) in FORGE_HINTS.iter().enumerate() {
+        let cell = Rect::new(bar.x + i as f32 * w, bar.y, w, bar.h);
+        if i > 0 {
+            canvas.fill(Rect::new(cell.x, cell.y + 12.0 * u, 1.0, cell.h - 24.0 * u), p.border);
+        }
+        let label = if i == 3 { "MENU" } else { label };
+        let label = home.text.fit(label, 11.0 * u, Face::MonoBold, w - 6.0 * u);
+        let at = (cell.x + w * 0.5, mid(cell, 11.0 * u));
+        home.text.draw_centred(canvas, at, &label, 11.0 * u, Face::MonoBold, p.ink);
+        home.hits.push((cell, Hit::Hint(i)));
+    }
+}
+
+fn draw_footer(home: &mut Home, canvas: &mut Canvas<'_>, bar: Rect, p: &Pal, u: f32) {
     canvas.fill(bar, p.s1);
     canvas.fill(Rect::new(bar.x, bar.y, bar.w, 1.0), p.border);
     canvas.push_region(UiRegionKind::BottomBar, "prompt_bar", "Hardware Prompt Bar", bar);
     let cy = bar.y + bar.h * 0.5;
     let engine = "CPU 0.0% IDLE \u{b7} ZERO-POLL DRAW.RS";
-    let ew = if phone { 0.0 } else { home.text.width(engine, 10.5 * u, Face::Mono) + 12.0 * u };
-    let mut x = bar.x + if phone { 8.0 } else { 14.0 } * u;
+    let ew = home.text.width(engine, 10.5 * u, Face::Mono) + 12.0 * u;
+    let mut x = bar.x + 14.0 * u;
     let limit = bar.x + bar.w - ew - 20.0 * u;
-    let gap = if phone { 8.0 * u } else { 14.0 * u };
+    let gap = 14.0 * u;
     for (i, (key, label)) in FORGE_HINTS.iter().enumerate() {
-        let label = if phone && i == 3 { "MENU" } else { label };
         let kw = home.text.width(key, 10.0 * u, Face::MonoBold) + 11.0 * u;
-        let lw = home.text.width(label, if phone { 9.5 } else { 10.5 } * u, Face::Mono);
+        let lw = home.text.width(label, 10.5 * u, Face::Mono);
         let w = kw + 5.0 * u + lw;
         if x + w > limit {
             break;
         }
-        let r = Rect::new(
-            x - 3.0 * u,
-            bar.y + 1.0,
-            (w + 6.0 * u).max(if phone { 38.0 * u } else { 0.0 }),
-            bar.h - 1.0,
-        );
+        let r = Rect::new(x - 3.0 * u, bar.y + 1.0, w + 6.0 * u, bar.h - 1.0);
         kbd_chip(canvas, &mut home.text, x, cy, key, i == 0, p, u);
         home.text.draw(
             canvas,
             (x + kw + 5.0 * u, cy + 3.6 * u),
             label,
-            if phone { 9.5 } else { 10.5 } * u,
+            10.5 * u,
             Face::Mono,
             p.dim,
         );
-        if !phone || r.h >= 36.0 * u {
-            home.hits.push((r, Hit::Hint(i)));
-        }
+        home.hits.push((r, Hit::Hint(i)));
         x += w + gap;
     }
-    if !phone {
-        let ex = bar.x + bar.w - 14.0 * u - ew + 12.0 * u;
-        canvas.circle((ex - 8.0 * u, cy), 3.5 * u, p.stage(4));
-        home.text.draw(canvas, (ex, cy + 3.6 * u), engine, 10.5 * u, Face::Mono, p.muted);
-    }
+    let ex = bar.x + bar.w - 14.0 * u - ew + 12.0 * u;
+    canvas.circle((ex - 8.0 * u, cy), 3.5 * u, p.stage(4));
+    home.text.draw(canvas, (ex, cy + 3.6 * u), engine, 10.5 * u, Face::Mono, p.muted);
 }
 
 fn draw_toast(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, p: &Pal, u: f32) {
@@ -3223,10 +3251,10 @@ fn draw_palette(
     let margin = if phone { 8.0 * u } else { 16.0 * u };
     let w = (580.0 * u).min(screen.w - 2.0 * margin);
     let max_h = (screen.h * if phone { 0.96 } else { 0.92 }) - 2.0 * margin;
-    let hdr_h = 40.0 * u;
-    let input_h = 38.0 * u;
-    let limit_h = if phone { 40.0 * u } else { 26.0 * u };
-    let row_h = if phone { 40.0 * u } else { 32.0 * u };
+    let hdr_h = if phone { 48.0 * u } else { 40.0 * u };
+    let input_h = if phone { 44.0 * u } else { 38.0 * u };
+    let limit_h = if phone { 44.0 * u } else { 26.0 * u };
+    let row_h = if phone { 44.0 * u } else { 32.0 * u };
     let osk_h = if osk { 4.0 * (if phone { 40.0 } else { 34.0 }) * u + 34.0 * u } else { 0.0 };
     let fixed = hdr_h
         + 12.0 * u
@@ -3266,7 +3294,7 @@ fn draw_palette(
         x += kbd_chip(canvas, &mut home.text, x, hr.y + hr.h * 0.5, "Y / CTRL+K", true, p, u)
             + 8.0 * u;
     }
-    let esc_w = 46.0 * u;
+    let esc_w = if phone { 60.0 * u } else { 46.0 * u };
     let title = home.text.fit(
         "COMMAND & SEARCH PALETTE",
         13.0 * u,
@@ -3281,7 +3309,7 @@ fn draw_palette(
     } else {
         esc
     };
-    hdr_btn(canvas, &mut home.text, esc, "ESC", false, false, p, u);
+    hdr_btn(canvas, &mut home.text, esc, if phone { "CLOSE" } else { "ESC" }, false, false, p, u);
     home.hits.push((esc, Hit::SearchClose));
     // Input.
     let mut y = bx.y + hdr_h + 12.0 * u;
@@ -3292,6 +3320,7 @@ fn draw_palette(
         + 8.0 * u;
     let osk_w = 44.0 * u;
     let osk_r = Rect::new(ir.x + ir.w - osk_w - 6.0 * u, ir.y + 6.0 * u, osk_w, ir.h - 12.0 * u);
+    let osk_r = if phone { Rect::new(osk_r.x, ir.y, osk_w + 6.0 * u, ir.h) } else { osk_r };
     let room = osk_r.x - ix - 8.0 * u;
     if home.search.query.is_empty() {
         let ph = home.text.fit(
@@ -3560,7 +3589,7 @@ pub fn draw_mobile(home: &mut Home, canvas: &mut Canvas<'_>, fm: FrameMetrics) {
     canvas.fill(Rect::new(0.0, rail.y, size.0, rail.h), p.s1);
     draw_sys_rail(home, canvas, rail, &p, u, true);
     home.mobile_tab_strip = rail;
-    let foot_h = 38.0 * u;
+    let foot_h = 44.0 * u;
     let foot = Rect::new(0.0, safe.y + safe.h - foot_h, size.0, foot_h);
     let work = Rect::new(safe.x, rail.y + rail.h, safe.w, (foot.y - rail.y - rail.h).max(80.0 * u));
     canvas.push_region(UiRegionKind::Library, "workspace", "Adaptive Matrix Workspace", work);
@@ -3578,7 +3607,7 @@ pub fn draw_mobile(home: &mut Home, canvas: &mut Canvas<'_>, fm: FrameMetrics) {
     }
     // The bar's surface continues under the gesture pill and masks any bottom-clipped scroll row.
     canvas.fill(Rect::new(0.0, foot.y, size.0, size.1 - foot.y), p.s1);
-    draw_footer(home, canvas, Rect::new(safe.x, foot.y, safe.w, foot_h), &p, u, true);
+    draw_touch_footer(home, canvas, Rect::new(safe.x, foot.y, safe.w, foot_h), &p, u);
     if home.search.open || home.search.keys.is_some() {
         draw_palette(home, canvas, safe, &p, u, true);
     }
@@ -3655,11 +3684,11 @@ fn draw_mobile_header(
         right = gear.x - 6.0 * u;
     }
     if !home.picker_hides(Hit::StartMenu) {
-        let mw = home.text.width("START", 10.0 * u, Face::MonoBold) + 11.0 * u + 16.0 * u;
+        let mw = home.text.width("MENU", 11.0 * u, Face::MonoBold) + 24.0 * u;
         let menu = Rect::new(right - mw, by, mw, bs);
         hdr_btn(canvas, &mut home.text, menu, "", false, home.focus == FocusZone::TopBar(3), p, u);
-        let (mx, my) = (menu.x + 8.0 * u, menu.y + menu.h * 0.5);
-        kbd_chip(canvas, &mut home.text, mx, my, "START", false, p, u);
+        let at = (menu.x + mw * 0.5, mid(menu, 11.0 * u));
+        home.text.draw_centred(canvas, at, "MENU", 11.0 * u, Face::MonoBold, p.ink);
         home.hits.push((menu, Hit::StartMenu));
         right = menu.x - 6.0 * u;
     }

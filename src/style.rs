@@ -435,7 +435,10 @@ pub fn draw_button(
         _ => Face::Bold,
     };
     let by = rect.y + rect.h * 0.5 + font_size * 0.34;
-    if let Some(ic) = icon {
+    if let Some(ic) = icon.filter(|_| label.is_empty()) {
+        let centre = (rect.x + rect.w * 0.5, rect.y + rect.h * 0.5);
+        text.draw_icon(canvas, centre, ic, font_size * 1.2, fg);
+    } else if let Some(ic) = icon {
         let ic_size = font_size * 1.06;
         let iw = text.width(ic, ic_size, Face::Icons);
         let lw = text.width(label, font_size, label_face);
@@ -1321,6 +1324,16 @@ pub fn flow(widths: &[f32], at: (f32, f32), w: f32, h: f32, gap: f32) -> (Vec<Re
         x += width + gap;
     }
     (places, if widths.is_empty() { 0.0 } else { y + h - at.1 })
+}
+
+/// Takes what `widths` are wider than `room` off them, off each as far as it is over its `least`.
+pub fn squeeze(widths: &mut [f32], least: &[f32], room: f32) {
+    let over = widths.iter().sum::<f32>() - room;
+    let spare: f32 = widths.iter().zip(least).map(|(w, l)| (w - l).max(0.0)).sum();
+    if over > 0.0 && spare > 0.0 {
+        let part = (over / spare).min(1.0);
+        widths.iter_mut().zip(least).for_each(|(w, l)| *w -= (*w - l).max(0.0) * part);
+    }
 }
 
 /// The buttons at the bottom of a dialog, which end at `bottom`: in one row with the first `left`

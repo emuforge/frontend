@@ -48,6 +48,8 @@ pub mod range_reader;
 pub mod remote;
 pub mod report;
 #[cfg(not(target_family = "wasm"))]
+mod room_again;
+#[cfg(not(target_family = "wasm"))]
 pub mod room_media;
 pub mod room_menu;
 pub mod room_ui;
@@ -72,6 +74,7 @@ pub mod settings;
 pub mod setup;
 pub mod setup_view;
 pub mod shells;
+pub mod signin;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod stream_hud;
 #[cfg(not(target_family = "wasm"))]
@@ -255,7 +258,9 @@ mod android {
         };
         let mut empty =
             vec!["Add a folder of games in the settings (Start, or Settings above),".into()];
-        empty.push("or put them in Android/data/org.emuforge.frontend/files/games/,".into());
+        // The folder that a file manager shows on the phone and on a computer beside it.
+        let app = home.iter().rev().nth(1).unwrap_or_default().to_string_lossy();
+        empty.push(format!("or put them in Android/data/{app}/files/games/,"));
         empty.push(format!(
             "in a folder for each system: {}",
             SYSTEMS.iter().map(|s| s.folder).collect::<Vec<_>>().join(", ")
