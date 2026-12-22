@@ -86,13 +86,19 @@ wordmark, cached game artwork, and quick access to:
   here too, and **Powered by Selkies** opens [selkies.io](https://selkies.io/), the open-source
   streaming the server carries the game with
 
-**How the app decodes a stream.** On the GPU where it can: the app opens the FFmpeg your system
-has (`libavcodec` 58 to 62, from FFmpeg 4 to 8) when a stream starts and decodes with NVDEC, then
-VAAPI, on Linux; NVDEC, D3D11VA, then DXVA2 on Windows, where FFmpeg's DLLs are on the path; and
-VideoToolbox on macOS, where FFmpeg is installed. Without FFmpeg, or where none of those opens, or
-where the GPU stops decoding, it decodes on the CPU with openh264, as it always could. The
-`EMUFORGE_HWDEC` environment variable chooses: `off` for openh264 alone, or `nvdec`, `vaapi`,
-`d3d11va`, `dxva2` or `videotoolbox` for that one alone. The app neither links FFmpeg nor ships it.
+**How the app decodes a stream.** On the GPU where it can:
+
+- **Linux:** NVDEC, then VAAPI, with the FFmpeg your system has (`libavcodec` 58 to 62, from FFmpeg 4
+  to 8), which the app opens when a stream starts, and neither links nor ships.
+- **Windows:** NVDEC, D3D11VA, then DXVA2, where FFmpeg's DLLs are on the path.
+- **macOS and iOS:** VideoToolbox, which is part of the system.
+- **Android:** on the CPU.
+
+Everywhere else, and where the GPU's decoder does not open or stops, it decodes on the CPU with
+openh264, which needs nothing. The `EMUFORGE_HWDEC` environment variable chooses: `off` for openh264
+alone, or `nvdec`, `vaapi`, `d3d11va`, `dxva2` or `videotoolbox` for that one alone.
+`mediafoundation` (Windows' own decoder, on the CPU) and `mediacodec` (Android's) are used only when
+they are named.
 
 ## Command-line options
 

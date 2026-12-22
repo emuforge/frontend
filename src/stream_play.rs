@@ -450,7 +450,8 @@ impl Playing {
         let volume = self.me.clone();
         let mut cushion = Cushion::default();
         let waker = Arc::clone(&self.waker);
-        // The GPU's decoder through the system's FFmpeg where there is one, else openh264.
+        // The system's decoder where there is a good one, with openh264 to take over. It opens on the
+        // stream's own thread.
         let decoder = match Auto::new() {
             Ok(decoder) => decoder,
             Err(e) => return self.end(format!("No video decoder: {e}")),
