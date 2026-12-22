@@ -344,6 +344,17 @@ pub fn draw_focus_ring(
     }
 }
 
+/// The theme for the ways to play beside Play (Stream, Co-op): their buttons have the accent's edge
+/// and a touch of its colour, between Play's and the plain ones.
+#[must_use]
+pub fn launch_theme(theme: &Theme) -> Theme {
+    let mut theme = *theme;
+    let c = &mut theme.colours;
+    c.raised = c.raised.lerp(c.accent, if is_light(c.background) { 0.20 } else { 0.26 });
+    c.high = c.accent;
+    theme
+}
+
 /// Draws a style-tailored interactive button with optional icon, primary fill, and focus halo.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_button(

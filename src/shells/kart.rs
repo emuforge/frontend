@@ -1067,7 +1067,7 @@ fn draw_pvm_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, u: f32) {
                 lbl,
                 false,
                 home.focus == FocusZone::Launch(*slot),
-                &theme,
+                &crate::style::launch_theme(&theme),
                 u,
             );
             home.hits.push((br, *hit));
@@ -1573,7 +1573,7 @@ fn draw_kart_marquee(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f3
                 lbl,
                 false,
                 home.focus == FocusZone::Launch(slot),
-                &theme,
+                &crate::style::launch_theme(&theme),
                 u,
             );
             home.hits.push((r, hit));
@@ -2058,7 +2058,7 @@ fn draw_kart_catalog(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f3
                 lbl,
                 false,
                 home.focus == FocusZone::Launch(slot),
-                &theme,
+                &crate::style::launch_theme(&theme),
                 u,
             );
             home.hits.push((br, hit));
@@ -3002,6 +3002,8 @@ fn draw_launch_dock(
     let at = ((right - actions_w).max(dock.x + pad), dock.y + (dock.h - min_touch) * 0.5);
     let (places, _) = crate::style::flow(&widths, at, actions_w + 1.0, min_touch, gap);
     for (i, (icon, label, lit, hit, focused)) in items.into_iter().enumerate() {
+        let launches = !lit && matches!(hit, Hit::DetailStream | Hit::DetailMultiStream);
+        let theme = if launches { crate::style::launch_theme(&theme) } else { theme };
         crate::style::draw_button(
             canvas,
             &mut home.text,
