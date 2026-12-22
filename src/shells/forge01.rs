@@ -334,17 +334,6 @@ fn hdr_w(text: &Text, label: &str, u: f32) -> f32 {
 }
 
 /// The chamfered amber primary launch trigger (`PLAY` or `STREAM`).
-pub(crate) fn btn_play(
-    canvas: &mut Canvas<'_>,
-    text: &mut Text,
-    r: Rect,
-    focused: bool,
-    p: &Pal,
-    u: f32,
-) {
-    btn_play_label(canvas, text, r, "PLAY", focused, p, u);
-}
-
 pub(crate) fn btn_play_label(
     canvas: &mut Canvas<'_>,
     text: &mut Text,
@@ -1757,12 +1746,35 @@ fn draw_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, p: &Pal, u: f32
     // Action deck.
     let ah = 40.0 * u;
     let g = 5.0 * u;
-    let two_rows = docked && bay.w < 520.0 * u;
+    let (primary_hit, primary_lbl) = home.primary_launch();
+    let extra_btns = home.extra_launch_buttons();
+    // Every way to start the game is in the first row, and what else there is in the second.
+    let two_rows = !extra_btns.is_empty() || (docked && bay.w < 520.0 * u);
     let shown: Vec<usize> =
         (0..5).filter(|&s| !home.picker_hides(Home::forge_detail_hit(s))).collect();
     let mut slots: Vec<(Rect, usize)> = Vec::with_capacity(5);
     if two_rows {
-        slots.push((Rect::new(inner.x, y, inner.w, ah), 0));
+        let unit = (inner.w - extra_btns.len() as f32 * g) / (extra_btns.len() as f32 + 1.5);
+        let play_w = if extra_btns.is_empty() { inner.w } else { unit * 1.5 };
+        slots.push((Rect::new(inner.x, y, play_w, ah), 0));
+        let mut x = inner.x + play_w + g;
+        for (label, hit, slot) in &extra_btns {
+            let r = Rect::new(x, y, unit, ah);
+            btn_tac(
+                canvas,
+                &mut home.text,
+                r,
+                &label.to_ascii_uppercase(),
+                Face::MonoBold,
+                "",
+                false,
+                home.focus == FocusZone::Launch(*slot) && home.search.keys.is_none(),
+                p,
+                u,
+            );
+            home.hits.push((r, *hit));
+            x += unit + g;
+        }
         let rest = &shown[1..];
         if !rest.is_empty() {
             y += ah + g;
@@ -1792,7 +1804,10 @@ fn draw_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, p: &Pal, u: f32
             0 if home.picker_open() => {
                 btn_play_label(canvas, &mut home.text, r, "SWITCH", focused, p, u)
             }
-            0 => btn_play(canvas, &mut home.text, r, focused, p, u),
+            0 => {
+                let label = primary_lbl.to_ascii_uppercase();
+                btn_play_label(canvas, &mut home.text, r, &label, focused, p, u)
+            }
             1 => btn_tac(
                 canvas,
                 &mut home.text,
@@ -1842,7 +1857,8 @@ fn draw_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, p: &Pal, u: f32
                 u,
             ),
         }
-        home.hits.push((r, Home::forge_detail_hit(slot)));
+        let hit = if slot == 0 { primary_hit } else { Home::forge_detail_hit(slot) };
+        home.hits.push((r, hit));
     }
     y += ah + gap;
     home.forge_nav.details_max = shown.last().copied().unwrap_or(0);
@@ -3073,9 +3089,13 @@ fn draw_dock(home: &mut Home, canvas: &mut Canvas<'_>, r: Rect, p: &Pal, u: f32,
     ]);
     labels.retain(|(hit, ..)| !home.picker_hides(*hit));
     let least = if phone { 40.0 * u } else { 0.0 };
-    let widths: Vec<f32> =
+    let mut widths: Vec<f32> =
         labels.iter().map(|(_, l, _, _)| hdr_w(&home.text, l, u).max(least)).collect();
-    let total: f32 = widths.iter().sum::<f32>() + 6.0 * u * (labels.len().saturating_sub(1)) as f32;
+    let gaps = 6.0 * u * (labels.len().saturating_sub(1)) as f32;
+    let words: Vec<f32> =
+        labels.iter().map(|(_, l, _, _)| hdr_w(&home.text, l, u) - 12.0 * u).collect();
+    crate::style::squeeze(&mut widths, &words, r.w - 16.0 * u - gaps);
+    let total: f32 = widths.iter().sum::<f32>() + gaps;
     let mut x = (r.x + r.w - 14.0 * u - total).max(r.x + 8.0 * u);
     let actions_x = x;
     let mut detail_slot = 0usize;

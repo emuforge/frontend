@@ -3133,6 +3133,22 @@ impl Text {
         width
     }
 
+    /// Where the ink of `glyph` is at `size` pixels, from its pen's place on the baseline. An
+    /// icon's ink is seldom in the middle of its advance or of its line.
+    pub fn ink(&self, glyph: &str, size: f32, face: Face) -> Rect {
+        let font = self.font(face);
+        let scaled = font.as_scaled(PxScale::from(size));
+        let (h, v) = (scaled.h_scale_factor(), scaled.v_scale_factor());
+        let Some(b) =
+            glyph.chars().next().and_then(|c| font.outline(font.glyph_id(c))).map(|o| o.bounds)
+        else {
+            return Rect::new(0.0, 0.0, 0.0, 0.0);
+        };
+        let (x0, x1) = (b.min.x.min(b.max.x) * h, b.min.x.max(b.max.x) * h);
+        let (y0, y1) = (-b.min.y.max(b.max.y) * v, -b.min.y.min(b.max.y) * v);
+        Rect::new(x0, y0, x1 - x0, y1 - y0)
+    }
+
     /// How far the font goes above its baseline, and below it, at `size` pixels.
     pub fn metrics(&self, size: f32, face: Face) -> (f32, f32) {
         let size = self.size(size, face);
@@ -3435,6 +3451,23 @@ impl Text {
     ) {
         let width = self.width(text, size, face);
         self.draw(canvas, (x - width / 2.0, y), text, size, face, color);
+    }
+}
+
+impl Text {
+    /// Draws one icon with the middle of its ink at a point, as a button's icon has to be.
+    pub fn draw_icon(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        (cx, cy): (f32, f32),
+        icon: &str,
+        size: f32,
+        color: Rgba,
+    ) {
+        let ink = self.ink(icon, size, Face::Icons);
+        // [`Text::draw`] sets icons lower, for the text beside them.
+        let at = (cx - ink.x - ink.w / 2.0, cy - ink.y - ink.h / 2.0 - size * 0.175);
+        self.draw(canvas, at, icon, size, Face::Icons, color);
     }
 }
 
