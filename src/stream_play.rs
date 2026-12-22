@@ -1115,7 +1115,6 @@ impl NativeBar {
             self.bar.draw(canvas, &self.theme, &room);
         }
         self.draw_figures(canvas, 10.0 * u);
-        self.drawn = Instant::now();
     }
 
     /// The stats overlay, at the top left, under the bar where there is one.
