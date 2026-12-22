@@ -1030,7 +1030,6 @@ impl CoreUpdater {
         #[cfg(any(target_os = "android", target_os = "ios"))]
         {
             let _ = (needed_emulators, channel_overrides);
-            return;
         }
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         {
