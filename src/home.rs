@@ -2734,28 +2734,17 @@ impl Home {
                         let mode = self.launch_slot_mode(slot);
                         return Some(self.launch_version(None, mode));
                     }
-                    Button::Left => {
-                        self.focus = if slot <= 1 {
-                            FocusZone::Details(0)
-                        } else {
-                            FocusZone::Launch(slot - 1)
-                        };
+                    // In two rows they are before the versions, in the second.
+                    Button::Left if slot > 1 => self.focus = FocusZone::Launch(slot - 1),
+                    Button::Left if nav.details_two_rows => {}
+                    Button::Left => self.focus = FocusZone::Details(0),
+                    Button::Right if slot < extra => self.focus = FocusZone::Launch(slot + 1),
+                    Button::Right if nav.details_max >= 1 => {
+                        self.focus = FocusZone::Details(if nav.details_two_rows { 2 } else { 1 });
                     }
-                    Button::Right => {
-                        if slot < extra {
-                            self.focus = FocusZone::Launch(slot + 1);
-                        } else if nav.details_max >= 1 {
-                            self.focus = FocusZone::Details(1);
-                        }
-                    }
+                    Button::Up if nav.details_two_rows => self.focus = FocusZone::Details(0),
                     Button::Up => self.focus = FocusZone::TopBar(0),
-                    Button::Down => {
-                        self.focus = if nav.details_two_rows && nav.details_max >= 2 {
-                            FocusZone::Details(2)
-                        } else {
-                            FocusZone::Games
-                        };
-                    }
+                    Button::Down => self.focus = FocusZone::Games,
                     _ => {}
                 }
                 Some(Flow::Stay)
@@ -2788,12 +2777,12 @@ impl Home {
                         }
                     }
                     _ if nav.details_two_rows => match button {
-                        Button::Left if idx == 1 && extra > 0 => {
+                        Button::Left if idx == 2 && extra > 0 => {
                             self.focus = FocusZone::Launch(extra);
                         }
                         Button::Left if idx == 1 => self.focus = FocusZone::Details(0),
                         Button::Left if idx == 3 => self.focus = FocusZone::Details(2),
-                        Button::Right if idx == 0 && extra > 0 => {
+                        Button::Down if idx == 0 && extra > 0 => {
                             self.focus = FocusZone::Launch(1);
                         }
                         Button::Right if idx == 0 && max >= 1 => {
@@ -3083,9 +3072,8 @@ impl Home {
                     }
                     Button::Down if max >= 5 => self.focus = FocusZone::Details(5),
                     Button::Down if nav.shelf => self.focus = FocusZone::Games,
-                    Button::Up if nav.details_two_rows || nav.details_below => {
-                        self.focus = FocusZone::Games;
-                    }
+                    Button::Up if nav.details_below => self.focus = FocusZone::Games,
+                    Button::Up if nav.details_two_rows => self.focus = FocusZone::TopBar(1),
                     Button::Up if nav.shelf => {
                         self.focus = FocusZone::TopBar(0);
                     }
@@ -3107,6 +3095,13 @@ impl Home {
                     Button::South => return Some(self.forge_detail_action(idx)),
                     Button::East => self.focus = FocusZone::Games,
                     _ if nav.details_two_rows => match button {
+                        Button::Up if idx == 0 && !nav.details_below => {
+                            self.focus = FocusZone::TopBar(1);
+                        }
+                        Button::Left if matches!(idx, 0 | 1 | 5) && !nav.details_below => {
+                            self.focus =
+                                if nav.row_actions { FocusZone::Row(1) } else { FocusZone::Games };
+                        }
                         Button::Up if idx == 0 => self.focus = FocusZone::Games,
                         Button::Up if idx <= 4 => self.focus = FocusZone::Details(0),
                         Button::Up => self.focus = FocusZone::Details(row_last),
@@ -9118,6 +9113,12 @@ impl forge_app::shell::GameBar for Home {
     fn set_scale(&mut self, scale: f32) {
         if let Some(bar) = self.stream_bar.as_mut() {
             bar.set_scale(scale);
+        }
+    }
+
+    fn set_fullscreen(&mut self, on: bool) {
+        if let Some(bar) = self.stream_bar.as_mut() {
+            bar.set_fullscreen(on);
         }
     }
 
