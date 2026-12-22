@@ -8697,8 +8697,21 @@ impl View for Home {
             || self.info_overlay.take().is_some()
             || self.start_menu.take().is_some()
             || self.context.take().is_some()
+            || std::mem::take(&mut self.systems_sheet)
         {
             self.changed = true;
+            return Flow::Stay;
+        }
+        // Back answers no; a window's close button closes it.
+        if self.quit_confirm.is_some() && self.is_mobile_mode() {
+            self.answer(false);
+            self.changed = true;
+            return Flow::Stay;
+        }
+        // A game that comes to be played is stopped, as with a gamepad.
+        if self.is_mobile_mode() && self.transfer.as_ref().is_some_and(|transfer| transfer.to_play)
+        {
+            self.wants_cancel = true;
             return Flow::Stay;
         }
         if self.search.open || !self.search.query.is_empty() {

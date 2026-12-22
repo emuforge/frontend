@@ -6232,6 +6232,10 @@ impl InGame {
 }
 
 impl GameMenu for InGame {
+    fn back(&mut self, game: &mut dyn Control) -> MenuFlow {
+        self.go_back(game)
+    }
+
     fn open(&mut self, game: &mut dyn Control) {
         self.page = Page::Main;
         self.chosen = 0;
