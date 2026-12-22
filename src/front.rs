@@ -107,6 +107,10 @@ impl Front {
         home.is_fullscreen = settings.fullscreen;
         home.mobile_mode = settings.mobile_mode;
         home.ports = settings.port_tunings();
+        #[cfg(not(target_family = "wasm"))]
+        {
+            home.room_devices = (settings.room_mic.clone(), settings.room_camera.clone());
+        }
         home.frontend_data = data.clone();
         home.pending_reports = crate::report::load_pending(&data).len();
         let updater = crate::cores::CoreUpdater::new(data.clone());
@@ -1869,6 +1873,13 @@ impl View for Front {
     fn game_bar(&mut self) -> Option<&mut dyn forge_app::shell::GameBar> {
         if self.setup.is_some() {
             return None;
+        }
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(chosen) = self.home.take_room_devices() {
+            (self.settings.room_mic, self.settings.room_camera) = chosen;
+            if let Err(e) = self.settings.write(&self.data) {
+                log::warn!(target: "frontend", "the room's devices were not kept: {e}");
+            }
         }
         self.home.game_bar()
     }

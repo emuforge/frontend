@@ -137,6 +137,7 @@ fn main() -> ExitCode {
             "--cpu" | "--software" => forge_app::ui_gpu::set_software_only(true),
             "--control" => control = true,
             "--agent" => agent_mode = true,
+            "--test-media" => frontend::room_capture::use_generated(),
             "--install-desktop" => {
                 return match forge_app::desktop::install() {
                     Ok(written) => {

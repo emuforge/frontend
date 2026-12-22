@@ -31,6 +31,8 @@ use serde_json::Value;
 use tungstenite::Message;
 use tungstenite::client::IntoClientRequest;
 
+use crate::room_capture::{Ask as AskDevice, RoomCapture, Said};
+use crate::room_faces::Faces;
 use crate::server_client::ServerClient;
 
 /// How long the server has to answer while a game is opened.
@@ -125,7 +127,10 @@ pub struct RoomLink {
     address: Address,
     asks: Sender<ToRoom>,
     heard: Receiver<FromRoom>,
-    media: Arc<Mutex<crate::room_media::RoomMedia>>,
+    /// The others' cameras and voices.
+    media: Arc<crate::room_media::RoomMedia>,
+    /// This device's, on their way to the socket.
+    outbox: Arc<crate::room_capture::Outbox>,
     open: Arc<AtomicBool>,
 }
 
@@ -151,24 +156,39 @@ impl RoomLink {
     ) -> Self {
         let (asks, to_send) = channel::<ToRoom>();
         let (tell, heard) = channel();
-        let media = Arc::new(Mutex::new(crate::room_media::RoomMedia::new()));
+        let wakes = wake.clone();
+        let media = Arc::new(crate::room_media::RoomMedia::new(move || wakes.wake()));
         let media_rx = Arc::clone(&media);
+        let outbox = Arc::<crate::room_capture::Outbox>::default();
+        let to_all = Arc::clone(&outbox);
         let open = Arc::new(AtomicBool::new(true));
         let still = Arc::clone(&open);
         let _ = std::thread::Builder::new().name("room".into()).spawn(move || {
+            let mut people = Vec::new();
             while still.load(Ordering::Acquire) {
                 for ask in to_send.try_iter() {
                     let _ = socket.send(Message::text(ask.to_text()));
                 }
+                while let Some(frame) = to_all.take() {
+                    let _ = socket.send(Message::binary(frame));
+                }
                 match socket.read() {
                     Ok(Message::Text(text)) => {
                         if let Some(said) = FromRoom::parse(text.as_str()) {
+                            if let FromRoom::State { room } = &said {
+                                media_rx.people(room);
+                                let now: Vec<u32> = room.members.iter().map(|m| m.id).collect();
+                                if now.iter().any(|id| !people.contains(id)) {
+                                    to_all.want_key();
+                                }
+                                people = now;
+                            }
                             let _ = tell.send(said);
                             wake.wake();
                         }
                     }
                     Ok(Message::Binary(bytes)) => {
-                        if lock(&media_rx).on_binary(&bytes) {
+                        if media_rx.on_binary(&bytes) {
                             wake.wake();
                         }
                     }
@@ -183,7 +203,7 @@ impl RoomLink {
             wake.wake();
             let _ = socket.close(None);
         });
-        Self { id, ticket, address, asks, heard, media, open }
+        Self { id, ticket, address, asks, heard, media, outbox, open }
     }
 
     /// What the room said since the last call.
@@ -356,8 +376,11 @@ pub struct Playing {
     /// The room's chime for a line of chat, mixed into the stream's sound after its volume, so
     /// that a stream turned off still chimes ([`Playing::chime`]).
     chimes: Arc<Mutex<crate::chime::Chimes>>,
-    /// Decoded remote participants' camera frames and voice audio.
-    media: Arc<Mutex<crate::room_media::RoomMedia>>,
+    /// The others' cameras and voices, whose sound has an output of its own: a game that is
+    /// muted, held by its menu or changed leaves the people audible.
+    media: Arc<crate::room_media::RoomMedia>,
+    /// This device's camera and voice, on their way to the room.
+    outbox: Arc<crate::room_capture::Outbox>,
     waker: Arc<Mutex<Option<Waker>>>,
     /// Whether this device hosts the room.
     pub hosting: bool,
@@ -408,6 +431,7 @@ impl Playing {
         hosting: bool,
     ) -> Arc<Self> {
         let media = Arc::clone(&link.media);
+        let outbox = Arc::clone(&link.outbox);
         let playing = Arc::new_cyclic(|me| Self {
             stream: Mutex::new(None),
             sound: Arc::default(),
@@ -415,6 +439,7 @@ impl Playing {
                 forge_stream::native::SOUND_RATE,
             ))),
             media,
+            outbox,
             waker: Arc::default(),
             hosting,
             people: AtomicUsize::new(1),
@@ -445,7 +470,6 @@ impl Playing {
     pub fn swap(&self, opened: Opened) {
         let sound = Arc::clone(&self.sound);
         let chimes = Arc::clone(&self.chimes);
-        let media = Arc::clone(&self.media);
         // Weak: the stream lives in this game, which a strong one would never let go.
         let volume = self.me.clone();
         let mut cushion = Cushion::default();
@@ -466,19 +490,15 @@ impl Playing {
                     .upgrade()
                     .map_or(1.0, |p| f32::from_bits(p.volume.load(Ordering::Relaxed)));
                 let mut chimes = lock(&chimes);
-                let mut media = lock(&media);
                 if let Some(feed) = lock(&sound).as_ref() {
                     if (gain - 1.0).abs() < f32::EPSILON && !chimes.ringing() {
                         // Nothing to mix in, but the chimes hear that the stream's sound goes out.
                         chimes.mix(&mut []);
-                        let mut out = pcm.to_vec();
-                        media.mix_into(&mut out);
-                        cushion.push(feed, &out);
+                        cushion.push(feed, pcm);
                     } else {
                         let mut out: Vec<i16> =
                             pcm.iter().map(|&s| (f32::from(s) * gain) as i16).collect();
                         chimes.mix(&mut out);
-                        media.mix_into(&mut out);
                         cushion.push(feed, &out);
                     }
                 }
@@ -510,7 +530,6 @@ impl Playing {
             match &message {
                 FromRoom::State { room } => {
                     self.people.store(room.members.len(), Ordering::Relaxed);
-                    lock(&self.media).retain_members(room);
                     let now = room.game.generation;
                     if self.generation.swap(now, Ordering::AcqRel) != now
                         && let Some(opener) = lock(&self.link).as_ref().map(RoomLink::opener)
@@ -801,6 +820,7 @@ impl Console for StreamConsole {
     }
 
     fn sound_feed(&mut self, feed: SoundFeed) {
+        self.playing.media.set_audible();
         *lock(&self.playing.sound) = Some(feed);
     }
 
@@ -965,13 +985,37 @@ pub struct NativeBar {
     stats_changed: bool,
     /// When the overlay was drawn last.
     drawn: Instant,
+    /// This device's camera and microphone.
+    capture: RoomCapture,
+    /// The chosen microphone and camera, and whether they were chosen since they were taken.
+    devices: (String, String),
+    chosen: bool,
+    /// Whether this device's camera and microphone run.
+    runs: (bool, bool),
+    /// Everyone's cameras, drawn into the bar's open tiles.
+    faces: Faces,
 }
 
 impl NativeBar {
     /// The bar of a game that plays from the server, in a theme.
     #[must_use]
-    pub fn new(playing: Arc<Playing>, theme: crate::theme::Theme) -> Self {
+    pub fn new(
+        playing: Arc<Playing>,
+        theme: crate::theme::Theme,
+        devices: (String, String),
+    ) -> Self {
+        let waker = Arc::clone(&playing.waker);
+        let wake = move || {
+            if let Some(waker) = lock(&waker).as_ref() {
+                waker.wake();
+            }
+        };
         Self {
+            capture: RoomCapture::new(Arc::clone(&playing.outbox), devices.clone(), wake),
+            devices,
+            chosen: false,
+            runs: (false, false),
+            faces: Faces::default(),
             bar: {
                 let mut bar = crate::room_ui::RoomUi::new();
                 bar.set_utc_offset(utc_offset_minutes());
@@ -990,6 +1034,49 @@ impl NativeBar {
             mbps: None,
             stats_changed: false,
             drawn: Instant::now(),
+        }
+    }
+
+    /// The chosen microphone and camera, when others were chosen since the last call.
+    pub fn take_devices(&mut self) -> Option<(String, String)> {
+        std::mem::take(&mut self.chosen).then(|| self.devices.clone())
+    }
+
+    /// What the devices' threads said, and everyone's pictures and speech, into the bar.
+    fn hear_media(&mut self) {
+        use crate::room_menu::RoomPort;
+        for said in self.capture.said() {
+            match said {
+                Said::Media { camera, mic } => {
+                    self.bar.set_local_media(camera, mic);
+                    if self.runs != (camera, mic) {
+                        self.runs = (camera, mic);
+                        self.playing.ask(ToRoom::Media { camera, mic });
+                    }
+                }
+                Said::Devices { mics, mic, cameras, camera } => {
+                    self.bar.set_devices(mics, &mic, cameras, &camera);
+                }
+                Said::Words(words) => self.bar.say(words),
+            }
+        }
+        let Some(room) = self.playing.room() else { return };
+        if !self.runs.0 {
+            self.faces.set(room.you, None);
+        } else if let Some(face) = self.capture.take_face() {
+            self.faces.set(room.you, Some(face));
+        }
+        for (id, face) in self.playing.media.take_faces() {
+            self.faces.set(id, face);
+        }
+        let speaking = self.playing.media.speaking();
+        self.faces.retain(|id| room.state.member(id).is_some());
+        for member in &room.state.members {
+            let mine = member.id == room.you;
+            // The bar leaves the tile open, and the picture is put there by itself.
+            self.bar.set_live(member.id, self.faces.has(member.id));
+            let speaks = if mine { self.capture.speaking() } else { speaking.contains(&member.id) };
+            self.bar.set_speaking(member.id, speaks);
         }
     }
 
@@ -1140,21 +1227,21 @@ impl NativeBar {
                 UiDoes::Reload => self.playing.reload(),
                 UiDoes::Fullscreen => self.fullscreen = true,
                 UiDoes::Menu => self.menu = true,
-                UiDoes::Mic(on) => {
-                    log::info!(target: "server", "native mic capture send not wired yet (requested {on})");
-                    self.bar.say("Microphone capture is not available in the desktop app yet");
-                    self.bar.set_local_media(false, false);
+                UiDoes::Mic(on) => self.capture.ask(AskDevice::Mic(on)),
+                UiDoes::Camera(on) => self.capture.ask(AskDevice::Camera(on)),
+                UiDoes::MuteMember(id, off) => self.playing.media.mute(id, off),
+                UiDoes::HideMember(id, off) => self.playing.media.hide(id, off),
+                UiDoes::Devices => self.capture.ask(AskDevice::Devices),
+                UiDoes::MicDevice(id) => {
+                    self.devices.0.clone_from(&id);
+                    self.chosen = true;
+                    self.capture.ask(AskDevice::MicDevice(id));
                 }
-                UiDoes::Camera(on) => {
-                    log::info!(target: "server", "native camera capture send not wired yet (requested {on})");
-                    self.bar.say("Camera capture is not available in the desktop app yet");
-                    self.bar.set_local_media(false, false);
+                UiDoes::CameraDevice(id) => {
+                    self.devices.1.clone_from(&id);
+                    self.chosen = true;
+                    self.capture.ask(AskDevice::CameraDevice(id));
                 }
-                UiDoes::MuteMember(..)
-                | UiDoes::HideMember(..)
-                | UiDoes::Devices
-                | UiDoes::MicDevice(_)
-                | UiDoes::CameraDevice(_) => {}
             }
         }
     }
@@ -1190,18 +1277,7 @@ impl forge_app::shell::GameBar for NativeBar {
         if self.bar.take_nag() {
             self.playing.chime();
         }
-        {
-            let mut media = lock(&self.playing.media);
-            for (id, img) in media.take_faces() {
-                self.bar.set_face(id, img);
-            }
-            let speaking = media.speaking_now();
-            if let Some(room) = self.playing.room() {
-                for m in &room.state.members {
-                    self.bar.set_speaking(m.id, speaking.contains(&m.id));
-                }
-            }
-        }
+        self.hear_media();
         self.count();
         std::mem::take(&mut self.stats_changed) | self.bar.changed()
     }
@@ -1226,6 +1302,14 @@ impl forge_app::shell::GameBar for NativeBar {
         }
         self.draw_figures(&mut canvas, 10.0 * u);
         self.drawn = Instant::now();
+        self.faces.keep(self.bar.live_tiles(), rgba, size);
+        self.faces.patches(true, &mut |patch| {
+            patch.copy_into(rgba, size);
+        });
+    }
+
+    fn patches(&mut self, put: &mut dyn FnMut(forge_app::shell::Patch<'_>)) {
+        self.faces.patches(false, put);
     }
 
     fn pointer(&mut self, (x, y): (f64, f64), what: forge_app::shell::Pointer) -> bool {
