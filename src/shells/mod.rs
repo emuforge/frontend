@@ -362,7 +362,10 @@ pub(crate) fn draw_overlays(home: &mut Home, canvas: &mut Canvas<'_>, overlay: R
         let tw = home.text.width(&fit, 13.5 * u, Face::Bold);
         let pw = (tw + 34.0 * u).min(max_w);
         let ph = 34.0 * u;
-        let pill = Rect::new((size.0 - pw) * 0.5, size.1 - 92.0 * u, pw, ph);
+        // Over the bottom bar, and KART's buttons to play.
+        let bars = if theme.style == UiStyle::Kart { 136.0 } else { 80.0 };
+        let y = size.1 - home.display.insets[3] - (bars + 10.0) * u - ph;
+        let pill = Rect::new((size.0 - pw) * 0.5, y, pw, ph);
         canvas.rounded(pill, ph * 0.5, c.panel.alpha(242));
         canvas.outline(pill, ph * 0.5, 1.2, c.accent);
         home.text.draw_centred(

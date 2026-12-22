@@ -148,10 +148,10 @@ impl PictureEncoder {
         Ok(is_key)
     }
 
-    /// The last picture as it was encoded, for this device's own tile.
+    /// The last picture as it was encoded, for this device's own tile, as in a mirror or as it is.
     #[must_use]
-    pub fn preview(&self) -> Image {
-        Image::new(self.small.rgba(), (PICTURE.0 as u32, PICTURE.1 as u32))
+    pub fn preview(&self, mirrored: bool) -> Image {
+        Image::new(self.small.rgba(mirrored), (PICTURE.0 as u32, PICTURE.1 as u32))
     }
 }
 
@@ -279,6 +279,15 @@ pub trait Sources: Send {
     fn mics(&self) -> Vec<Device>;
     /// The cameras there are.
     fn cameras(&self) -> Vec<Device>;
+    /// Asks the player whether the camera, or else the microphone, may be used, where the system
+    /// wants that, and waits for the answer.
+    ///
+    /// # Errors
+    /// It may not, in words for the player.
+    fn allowed(&self, camera: bool) -> Result<(), String> {
+        let _ = camera;
+        Ok(())
+    }
     /// Opens a microphone by its id, or the system's choice.
     ///
     /// # Errors
@@ -296,10 +305,6 @@ pub struct System;
 
 impl Sources for System {
     fn mics(&self) -> Vec<Device> {
-        // The bar offers none where none can be sent.
-        if cfg!(target_os = "android") {
-            return Vec::new();
-        }
         forge_app::mic::mics().into_iter().map(|m| Device { id: m.id, name: m.name }).collect()
     }
 
@@ -307,20 +312,15 @@ impl Sources for System {
         camera::list()
     }
 
+    fn allowed(&self, camera: bool) -> Result<(), String> {
+        if camera { camera::camera_allowed() } else { camera::microphone_allowed() }
+    }
+
     fn open_mic(&self, id: &str, take: TakeSound) -> Result<Box<dyn Microphone>, String> {
-        #[cfg(target_os = "android")]
-        {
-            let _ = (id, take);
-            Err("The app does not send a microphone on Android yet".to_owned())
-        }
-        #[cfg(not(target_os = "android"))]
-        {
-            camera::microphone_allowed()?;
-            let mic = forge_app::mic::Mic::open(id, take)
-                .map_err(|e| format!("The microphone did not start: {e}"))?;
-            log::info!(target: "audio", "microphone: echo cancelled: {}", mic.echo_cancelled());
-            Ok(Box::new(mic))
-        }
+        let mic = forge_app::mic::Mic::open(id, take)
+            .map_err(|e| format!("The microphone did not start: {e}"))?;
+        log::info!(target: "audio", "microphone: echo cancelled: {}", mic.echo_cancelled());
+        Ok(Box::new(mic))
     }
 
     fn open_camera(&self, id: &str, take: camera::Take) -> Result<Box<dyn Camera>, String> {
@@ -469,6 +469,9 @@ pub enum Ask {
     CameraDevice(String),
     /// Which devices there are ([`Said::Devices`]).
     Devices,
+    /// The app is behind another one, or the screen is off: both are let go. Back in front, those
+    /// that were on come on again.
+    Away(bool),
 }
 
 /// What came of it.
@@ -554,7 +557,14 @@ impl RoomCapture {
     ) -> Self {
         let common = Common { shared: Arc::default(), out, wake: Arc::new(wake) };
         let (asks, asked) = channel();
-        let devices = Devices { sources, common: common.clone(), chosen, mic: None, camera: None };
+        let devices = Devices {
+            sources,
+            common: common.clone(),
+            chosen,
+            mic: None,
+            camera: None,
+            away: None,
+        };
         let _ = std::thread::Builder::new()
             .name("room-devices".into())
             .spawn(move || devices.run(&asked));
@@ -594,6 +604,8 @@ struct Devices {
     chosen: (String, String),
     mic: Option<Box<dyn Microphone>>,
     camera: Option<Box<dyn Camera>>,
+    /// While the app is away: whether the microphone and the camera come on when it is back.
+    away: Option<(bool, bool)>,
 }
 
 impl Devices {
@@ -612,28 +624,49 @@ impl Devices {
                     Err(_) => return,
                 }
             };
-            match ask {
-                Some(Ask::Mic(on)) => self.set_mic(on),
-                Some(Ask::Camera(on)) => self.set_camera(on),
-                Some(Ask::MicDevice(id)) => {
+            match (ask, self.away.as_mut()) {
+                (Some(Ask::Away(true)), None) => {
+                    self.away = Some((self.mic.is_some(), self.camera.is_some()));
+                    self.set_mic(false);
+                    self.set_camera(false);
+                }
+                (Some(Ask::Away(false)), Some(&mut (mic, camera))) => {
+                    self.away = None;
+                    if camera {
+                        self.set_camera(true);
+                    }
+                    if mic {
+                        self.set_mic(true);
+                    }
+                }
+                (Some(Ask::Away(_)), _) => {}
+                (Some(Ask::Mic(on)), Some(back)) => back.0 = on,
+                (Some(Ask::Camera(on)), Some(back)) => back.1 = on,
+                (Some(Ask::Mic(on)), _) => self.set_mic(on),
+                (Some(Ask::Camera(on)), _) => self.set_camera(on),
+                (Some(Ask::MicDevice(id)), _) => {
                     self.chosen.0 = id;
                     if self.mic.is_some() {
                         self.set_mic(true);
                     }
                 }
-                Some(Ask::CameraDevice(id)) => {
+                (Some(Ask::CameraDevice(id)), _) => {
                     self.chosen.1 = id;
                     if self.camera.is_some() {
                         self.set_camera(true);
                     }
                 }
-                Some(Ask::Devices) => self.common.say(Said::Devices {
+                (Some(Ask::Devices), _) => self.common.say(Said::Devices {
                     mics: self.sources.mics(),
                     mic: self.chosen.0.clone(),
                     cameras: self.sources.cameras(),
                     camera: self.chosen.1.clone(),
                 }),
-                None => {}
+                (None, _) => {}
+            }
+            // A phone closes it when a headset is plugged in or out, and has another then.
+            if cfg!(target_os = "android") && self.mic.as_ref().is_some_and(|mic| mic.is_gone()) {
+                self.set_mic(true);
             }
             if self.mic.as_ref().is_some_and(|mic| mic.is_gone()) {
                 self.set_mic(false);
@@ -668,6 +701,7 @@ impl Devices {
     }
 
     fn open_mic(&self) -> Result<Box<dyn Microphone>, String> {
+        self.sources.allowed(false)?;
         let encoder = SoundEncoder::new()?;
         // A second of sound: more is not waited for.
         let (put, take) = sync_channel::<Vec<i16>>(100);
@@ -700,11 +734,15 @@ impl Devices {
     }
 
     fn open_camera(&self) -> Result<Box<dyn Camera>, String> {
+        self.sources.allowed(true)?;
         self.with_fallback(&self.chosen.1, |id| {
             let mut encoder = PictureEncoder::new()?;
             let common = self.common.clone();
             common.out.want_key();
             let mut frame = Vec::new();
+            // Known once it is open, after its first pictures maybe.
+            let mirrored = Arc::<AtomicBool>::default();
+            let mirror = mirrored.clone();
             let take = move |shot: &Shot<'_>| {
                 let key = common.out.key_wanted.swap(false, Relaxed);
                 match encoder.encode(shot, key, &mut frame) {
@@ -712,10 +750,12 @@ impl Devices {
                     Ok(is_key) => common.out.put(MEDIA_VIDEO, u8::from(is_key), &frame),
                     Err(e) => log::warn!(target: "camera", "a picture was not encoded: {e}"),
                 }
-                let face = Arc::new(encoder.preview());
+                let face = Arc::new(encoder.preview(mirror.load(Relaxed)));
                 common.with(|shared| shared.face = Some(face));
             };
-            self.sources.open_camera(id, Box::new(take))
+            let camera = self.sources.open_camera(id, Box::new(take))?;
+            mirrored.store(camera.looks_at_player(), Relaxed);
+            Ok(camera)
         })
     }
 

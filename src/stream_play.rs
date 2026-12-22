@@ -210,6 +210,8 @@ pub struct RoomLink {
     /// This device's, on their way to the socket.
     outbox: Arc<crate::room_capture::Outbox>,
     open: Arc<AtomicBool>,
+    /// Whether the connection is lost, and is tried again.
+    lost: Arc<AtomicBool>,
 }
 
 /// What opens a room's game again, on another thread.
@@ -246,6 +248,8 @@ impl RoomLink {
         let to_all = Arc::clone(&outbox);
         let open = Arc::new(AtomicBool::new(true));
         let still = Arc::clone(&open);
+        let lost = Arc::new(AtomicBool::new(false));
+        let is_lost = Arc::clone(&lost);
         let ticket = Arc::new(Mutex::new(ticket));
         let (from, let_in) = (address.clone(), Arc::clone(&ticket));
         let _ = std::thread::Builder::new().name("room".into()).spawn(move || {
@@ -259,6 +263,7 @@ impl RoomLink {
                 people = now;
             };
             let mut ended = false;
+            let mut why = "The room's connection closed".to_owned();
             while still.load(Ordering::Acquire) {
                 for ask in to_send.try_iter() {
                     let _ = socket.send(Message::text(ask.to_text()));
@@ -285,11 +290,17 @@ impl RoomLink {
                     Err(e) if timed_out(&e) => {}
                     Ok(Message::Close(_)) | Err(_) if !ended => {
                         log::info!(target: "server", "the room's connection was lost");
-                        let words = "The connection was lost. Connecting again…";
-                        let _ = tell.send(FromRoom::Notice { text: words.into() });
+                        is_lost.store(true, Ordering::Release);
                         wake.wake();
                         let back = crate::room_again::again(&from, &path, &still);
-                        let Some((back, welcome)) = back else { break };
+                        is_lost.store(false, Ordering::Release);
+                        let (back, welcome) = match back {
+                            Ok(back) => back,
+                            Err(e) => {
+                                why = e;
+                                break;
+                            }
+                        };
                         log::info!(target: "server", "back in the room");
                         if let FromRoom::Welcome { ticket, room, .. } = &welcome {
                             lock(&let_in).clone_from(ticket);
@@ -304,11 +315,14 @@ impl RoomLink {
                 }
             }
             still.store(false, Ordering::Release);
-            let _ = tell.send(FromRoom::Ended { reason: "The room's connection closed".into() });
+            // What the room itself said about its end stays.
+            if !ended {
+                let _ = tell.send(FromRoom::Ended { reason: why });
+            }
             wake.wake();
             let _ = socket.close(None);
         });
-        Self { id, ticket, address, asks, heard, media, outbox, open }
+        Self { id, ticket, address, asks, heard, media, outbox, open, lost }
     }
 
     /// What the room said since the last call.
@@ -1422,6 +1436,10 @@ impl NativeBar {
 }
 
 impl forge_app::shell::GameBar for NativeBar {
+    fn leaves(&mut self) -> bool {
+        self.bar.leaves()
+    }
+
     fn shows(&self) -> bool {
         self.coop() || lock(&self.playing.stats).0 != crate::stream_hud::Mode::Off
     }
@@ -1455,6 +1473,9 @@ impl forge_app::shell::GameBar for NativeBar {
         if self.bar.take_nag() {
             self.playing.chime();
         }
+        let link = lock(&self.playing.link);
+        self.bar.set_lost(link.as_ref().is_some_and(|link| link.lost.load(Ordering::Acquire)));
+        drop(link);
         self.hear_media();
         self.count();
         std::mem::take(&mut self.stats_changed) | self.bar.changed()
@@ -1542,6 +1563,15 @@ impl forge_app::shell::GameBar for NativeBar {
                 self.stats_changed = true;
             }
             _ => {}
+        }
+    }
+
+    fn away(&mut self, away: bool) {
+        self.capture.ask(AskDevice::Away(away));
+        // Now, as a system may stop the app soon after.
+        if away && self.runs != (false, false) {
+            self.runs = (false, false);
+            self.say_media();
         }
     }
 

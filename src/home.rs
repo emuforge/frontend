@@ -9006,6 +9006,10 @@ impl View for Home {
         .min()
     }
 
+    fn light(&self) -> bool {
+        crate::style::is_light(self.theme.colours.background)
+    }
+
     fn keyboard(&self) -> Option<u32> {
         // A gamepad types on this screen's own keys.
         (View::typing(self) && self.search.keys.is_none()).then_some(self.asked_keyboard)
@@ -9371,6 +9375,12 @@ impl forge_app::shell::GameBar for Home {
 
     fn leaves(&mut self) -> bool {
         self.stream_bar.as_mut().is_some_and(forge_app::shell::GameBar::leaves)
+    }
+
+    fn away(&mut self, away: bool) {
+        if let Some(bar) = self.stream_bar.as_mut() {
+            forge_app::shell::GameBar::away(bar, away);
+        }
     }
 
     fn wants_fullscreen(&mut self) -> bool {

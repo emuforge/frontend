@@ -488,6 +488,14 @@ pub struct InGame {
     mobile_scroll: f32,
     mobile_max_scroll: f32,
     mobile_follow: bool,
+    /// The list of pages at the side of a phone on its side, as it was drawn last: its place, how
+    /// far it is scrolled and can be, and the page while which a finger scrolled it.
+    side_list: Rect,
+    side_scroll: f32,
+    side_max: f32,
+    side_moved: Option<Page>,
+    /// Whether the finger that is down came down on it.
+    side_held: bool,
     scroll_over: Overscroll,
     /// Active sub-tab on mobile in-game Controls page (Touch Controls vs Gamepad).
     mobile_ctrl_tab: MobileCtrlTab,
@@ -623,6 +631,11 @@ impl InGame {
             mobile_scroll: 0.0,
             mobile_max_scroll: 0.0,
             mobile_follow: true,
+            side_list: Rect::default(),
+            side_scroll: 0.0,
+            side_max: 0.0,
+            side_moved: None,
+            side_held: false,
             scroll_over: Overscroll::default(),
             mobile_ctrl_tab: MobileCtrlTab::Touch,
             mobile_ctrl_tab_pinned: false,
@@ -779,6 +792,10 @@ impl InGame {
     /// and `integer_scale` stay enabled to drive the streamed video viewport.
     fn visible_session_settings(&self, game: &dyn Control) -> Vec<forge_app::session::SettingNow> {
         let mut settings = forge_app::control::settings_of(game);
+        if self.ctx.android || cfg!(target_os = "ios") {
+            // A phone's game always has the whole screen.
+            settings.retain(|s| s.id != "fullscreen");
+        }
         if self.ctx.streamed {
             settings.retain(|s| {
                 !(s.owner == forge_app::session::Owner::App
@@ -2982,19 +2999,24 @@ impl InGame {
         let item_step = item_h + item_gap;
         let total_list_h = pages.len() as f32 * item_step - item_gap;
         let active_idx = pages.iter().position(|&pg| pg == shown.page).unwrap_or(0);
-        let nav_scroll = if total_list_h > list_h {
-            let ideal = active_idx as f32 * item_step - (list_h - item_h) * 0.5;
-            ideal.clamp(0.0, (total_list_h - list_h).max(0.0))
-        } else {
-            0.0
-        };
+        self.side_max = (total_list_h - list_h).max(0.0);
+        if self.side_moved != Some(shown.page) {
+            // The page that is open is in the middle, until a finger scrolls the list.
+            self.side_moved = None;
+            self.side_scroll = active_idx as f32 * item_step - (list_h - item_h) * 0.5;
+        }
+        self.side_scroll = self.side_scroll.clamp(0.0, self.side_max);
+        let nav_scroll = self.side_scroll;
         let used_slots = game.session().slots().iter().filter(|s| s.saved.is_some()).count();
 
         let nav_clip = Rect::new(sx, sy, sw, list_h);
+        self.side_list = nav_clip;
         canvas.push_scroll_clip(nav_clip);
         for (idx, &pg) in pages.iter().enumerate() {
             let r = Rect::new(sx, sy + idx as f32 * item_step - nav_scroll, sw, item_h);
-            if r.y < nav_clip.y - 1.0 || r.y + r.h > nav_clip.y + nav_clip.h + 1.0 {
+            let top = r.y.max(nav_clip.y);
+            let seen = (r.y + r.h).min(nav_clip.y + nav_clip.h) - top;
+            if seen <= 0.0 {
                 continue;
             }
             let active = pg == shown.page;
@@ -3034,7 +3056,10 @@ impl InGame {
                     if active { c.on_accent } else { c.dim },
                 );
             }
-            self.hits.push((r, MenuHit::OpenPage(pg)));
+            // Only so much of a cut one as a finger can hit.
+            if seen >= item_h * 0.5 {
+                self.hits.push((Rect::new(r.x, top, r.w, seen), MenuHit::OpenPage(pg)));
+            }
         }
         canvas.pop_clip();
 
@@ -6768,6 +6793,12 @@ impl GameMenu for InGame {
             if self.asking.is_some() {
                 return MenuFlow::Stay;
             }
+            if self.side_held && self.is_mobile_landscape() {
+                self.side_scroll = (self.side_scroll + by as f32).clamp(0.0, self.side_max);
+                self.side_moved = Some(self.page);
+                self.changed = true;
+                return MenuFlow::Stay;
+            }
             let u = self.last_fm.map_or(1.0, |fm| fm.u);
             self.mobile_follow = false;
             self.scroll_over.apply(
@@ -6804,6 +6835,7 @@ impl GameMenu for InGame {
         }
         if phase == DragPhase::Start {
             self.scroll_over.touch_down();
+            self.side_held = self.side_list.contains((at.0 as f32, at.1 as f32));
         }
         if self.asking.is_some()
             || self.page != Page::Controls
@@ -8634,6 +8666,40 @@ mod tests {
             "min": 0, "max": 200, "step": 10, "unit": "%", "default": 100,
         }]);
         assert!(pages(&far_with(more)).contains(&audio));
+    }
+
+    #[test]
+    fn a_finger_scrolls_the_pages_of_a_phone_on_its_side() {
+        let home = tempfile::tempdir().expect("a folder");
+        let mut game = far_with(serde_json::json!([
+            {"id": "filter", "name": "Filter", "owner": "core", "kind": "choice",
+             "choices": ["Off", "Soft"], "default": "Off"},
+            {"id": "fm_volume", "name": "FM volume", "owner": "core", "kind": "range",
+             "min": 0, "max": 200, "step": 10, "unit": "%", "default": 100},
+        ]));
+        let mut menu = InGame::new();
+        menu.set_context(MenuContext {
+            frontend_data: home.path().into(),
+            mobile_mode: true,
+            android: true,
+            ..MenuContext::default()
+        });
+        menu.open(&mut game);
+        let size = (915, 360);
+        let mut pixels = vec![0u8; (size.0 * size.1 * 4) as usize];
+        let last = |menu: &InGame| {
+            menu.hits.iter().any(|(_, h)| matches!(h, MenuHit::OpenPage(Page::Report)))
+        };
+        menu.draw(&mut pixels, size, &game);
+        assert!(menu.side_max > 0.0 && !last(&menu));
+        let list = menu.side_list;
+        let at = (f64::from(list.x + 20.0), f64::from(list.y + 20.0));
+        menu.drag(DragPhase::Start, at, &mut game);
+        menu.scroll(1000.0, &mut game);
+        menu.draw(&mut pixels, size, &game);
+        assert!(last(&menu));
+        assert!(menu.mobile_scroll.abs() < 0.5, "the page beside it stays");
+        assert!(menu.visible_session_settings(&game).iter().all(|s| s.id != "fullscreen"));
     }
 
     #[test]
