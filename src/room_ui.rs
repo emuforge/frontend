@@ -1656,7 +1656,7 @@ impl RoomUi {
             return;
         }
         let radius = self.theme.sizes.radius * s;
-        crate::style::draw_focus_ring(canvas, rect, radius, p.accent, &self.theme, s);
+        focus_ring(canvas, rect, radius, p.accent, &self.theme, s);
     }
 
     /// **The handle** that hides the bar and shows it again, which lights up while someone speaks.
@@ -1859,7 +1859,7 @@ impl RoomUi {
         };
         let radius = self.theme.sizes.panel_radius * s;
         if glow.is_some() {
-            crate::style::draw_focus_ring(canvas, r, radius, colour, &self.theme, s);
+            focus_ring(canvas, r, radius, colour, &self.theme, s);
         } else if dashed {
             dashes(canvas, r, radius, 2.0 * s, p.border_strong);
         }
@@ -1913,7 +1913,7 @@ impl RoomUi {
         crate::style::draw_surface(canvas, r, &self.theme, s, fill, lit);
         if lit {
             let radius = self.tile_radius();
-            crate::style::draw_focus_ring(canvas, r, radius, p.accent, &self.theme, s);
+            focus_ring(canvas, r, radius, p.accent, &self.theme, s);
         }
         self.hits.push((r, hit));
     }
@@ -2210,6 +2210,9 @@ impl RoomUi {
         member: &Member,
         r: Rect,
     ) {
+        // On whole pixels, or a face shows under the edge of the strip with the name.
+        let (x, y) = (r.x.round(), r.y.round());
+        let r = Rect::new(x, y, (r.x + r.w).round() - x, (r.y + r.h).round() - y);
         let s = self.scale;
         let e = s * EM;
         let id = member.id;
@@ -3411,6 +3414,24 @@ fn open_tile(canvas: &mut Canvas<'_>, r: Rect, corner: f32, cut: bool) -> Rect {
         }
     }
     shown
+}
+
+/// The style's mark around what is chosen or open. Deck's has its light around it on the GPU as well,
+/// where the views' has none.
+fn focus_ring(
+    canvas: &mut Canvas<'_>,
+    r: Rect,
+    radius: f32,
+    accent: Rgba,
+    theme: &crate::theme::Theme,
+    u: f32,
+) {
+    if theme.style == crate::theme::UiStyle::Deck && canvas.is_gpu() {
+        for (out, alpha) in [(4.0 * u, 34), (2.0 * u, 76)] {
+            canvas.outline(r.inset(-out), radius + out, (2.0 * u).max(1.5), accent.alpha(alpha));
+        }
+    }
+    crate::style::draw_focus_ring(canvas, r, radius, accent, theme, u);
 }
 
 /// A soft light around a rectangle, on what is drawn already.
