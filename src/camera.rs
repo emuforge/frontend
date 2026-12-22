@@ -5,11 +5,13 @@
 //! opened before. [`Small::take`] makes a picture the size that a room sends, cut to its shape.
 //!
 //! Each system's own interface is used, and opened when it is needed: V4L2 on Linux
-//! ([`v4l2`]), AVFoundation on macOS and iOS, Media Foundation on Windows. A program without a
+//! ([`v4l2`]), AVFoundation on macOS and iOS, Media Foundation on Windows, Camera2 on Android. A program without a
 //! camera, or on a system without the interface, starts all the same.
 
 use crate::room_ui::Device;
 
+#[cfg(target_os = "android")]
+mod android;
 #[cfg(target_vendor = "apple")]
 #[allow(unsafe_code, reason = "Objective-C is called there, and each call says why it is right")]
 mod avfoundation;
@@ -100,6 +102,31 @@ impl<'a> Shot<'a> {
         Some(Self { planes: [y, chroma(u), chroma(v)], full: false })
     }
 
+    /// The brightness, and the colours at half its size, each with its first sample and the same
+    /// steps, from 0 to 255: Android's `YUV_420_888`.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub(crate) fn semi(
+        (y, y_stride): (&'a [u8], usize),
+        [u, v]: [&'a [u8]; 2],
+        (stride, step): (usize, usize),
+        (width, height): (usize, usize),
+    ) -> Option<Self> {
+        let (w, h) = (width / 2, height / 2);
+        let least =
+            stride.checked_mul(h.checked_sub(1)?)?.checked_add(step * (w.max(1) - 1) + 1)?;
+        if w == 0
+            || step == 0
+            || y_stride < width
+            || y.len() < y_stride * (height - 1) + width
+            || u.len().min(v.len()) < least
+        {
+            return None;
+        }
+        let y = Plane { data: y, step: 1, stride: y_stride, width, height };
+        let chroma = |data| Plane { data, step, stride, width: w, height: h };
+        Some(Self { planes: [y, chroma(u), chroma(v)], full: true })
+    }
+
     /// Y, Cb and Cr of each dot together, from 0 to 255, as a JPEG decodes to.
     #[must_use]
     pub fn jpeg(data: &'a [u8], (width, height): (usize, usize)) -> Option<Self> {
@@ -108,6 +135,45 @@ impl<'a> Shot<'a> {
         }
         let plane = |at| Plane { data: &data[at..], step: 3, stride: width * 3, width, height };
         Some(Self { planes: [plane(0), plane(1), plane(2)], full: true })
+    }
+}
+
+/// Turns pictures that come as a phone's sensor lies.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+#[derive(Default)]
+pub(crate) struct Turned {
+    planes: [Vec<u8>; 3],
+}
+
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+impl Turned {
+    /// The picture turned clockwise by 0, 90, 180 or 270 degrees.
+    pub(crate) fn take<'a>(&'a mut self, shot: &Shot<'a>, turn: u32) -> Shot<'a> {
+        if turn == 0 {
+            return Shot { planes: shot.planes, full: shot.full };
+        }
+        let mut sizes = [(0, 0); 3];
+        for ((from, to), size) in shot.planes.iter().zip(&mut self.planes).zip(&mut sizes) {
+            let (w, h) = (from.width, from.height);
+            *size = if turn == 180 { (w, h) } else { (h, w) };
+            to.clear();
+            to.reserve(w * h);
+            for y in 0..size.1 {
+                to.extend((0..size.0).map(|x| {
+                    let (col, row) = match turn {
+                        90 => (y, h - 1 - x),
+                        180 => (w - 1 - x, h - 1 - y),
+                        _ => (w - 1 - y, x),
+                    };
+                    from.data[row * from.stride + col * from.step]
+                }));
+            }
+        }
+        let plane = |at: usize| {
+            let (width, height) = sizes[at];
+            Plane { data: &self.planes[at], step: 1, stride: width, width, height }
+        };
+        Shot { planes: [plane(0), plane(1), plane(2)], full: shot.full }
     }
 }
 
@@ -168,12 +234,14 @@ impl Small {
         }
     }
 
-    /// The picture as RGBA, for this device's own tile.
+    /// The picture as RGBA, for this device's own tile, as in a mirror or as it is.
     #[must_use]
-    pub fn rgba(&self) -> Vec<u8> {
+    pub fn rgba(&self, mirrored: bool) -> Vec<u8> {
         let mut out = Vec::with_capacity(self.width * self.height * 4);
-        for (at, &y) in self.y.iter().enumerate() {
+        for at in 0..self.y.len() {
             let (row, col) = (at / self.width, at % self.width);
+            let col = if mirrored { self.width - 1 - col } else { col };
+            let y = self.y[row * self.width + col];
             let colour = (row / 2) * (self.width / 2) + col / 2;
             let y = (f32::from(y) - 16.0) * 1.164_38;
             let cb = f32::from(self.u[colour]) - 128.0;
@@ -294,6 +362,11 @@ pub trait Camera: Send {
     fn is_gone(&self) -> bool {
         false
     }
+
+    /// Whether it is a phone's that looks at the player, who sees themself as in a mirror.
+    fn looks_at_player(&self) -> bool {
+        false
+    }
 }
 
 /// Where a camera's pictures go, on the camera's own thread.
@@ -308,8 +381,33 @@ pub fn list() -> Vec<Device> {
     return avfoundation::list();
     #[cfg(target_os = "windows")]
     return mediafoundation::list();
-    #[cfg(not(any(target_os = "linux", target_vendor = "apple", target_os = "windows")))]
+    #[cfg(target_os = "android")]
+    return android::list();
+    #[cfg(not(any(
+        target_os = "linux",
+        target_vendor = "apple",
+        target_os = "windows",
+        target_os = "android"
+    )))]
     Vec::new()
+}
+
+/// Asks the player whether the app may use the camera, where that is not a part of [`open`], and
+/// waits for the answer.
+///
+/// # Errors
+/// It may not, in words for the player.
+pub fn camera_allowed() -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        use forge_app::standalone::room_camera::{CAMERA, allowed};
+        if !allowed(CAMERA) {
+            return Err("The camera is not allowed. Android's settings for this app have it, \
+                        under Permissions"
+                .to_owned());
+        }
+    }
+    Ok(())
 }
 
 /// Asks the player whether the app may use the microphone, where the system wants that, and waits
@@ -318,6 +416,15 @@ pub fn list() -> Vec<Device> {
 /// # Errors
 /// It may not, in words for the player.
 pub fn microphone_allowed() -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        use forge_app::standalone::room_camera::{MICROPHONE, allowed};
+        if !allowed(MICROPHONE) {
+            return Err("The microphone is not allowed. Android's settings for this app have it, \
+                        under Permissions"
+                .to_owned());
+        }
+    }
     #[cfg(target_vendor = "apple")]
     avfoundation::allowed(&avfoundation::MICROPHONE)?;
     #[cfg(target_os = "ios")]
@@ -336,7 +443,14 @@ pub fn open(id: &str, take: Take) -> Result<Box<dyn Camera>, String> {
     return avfoundation::open(id, take);
     #[cfg(target_os = "windows")]
     return mediafoundation::open(id, take);
-    #[cfg(not(any(target_os = "linux", target_vendor = "apple", target_os = "windows")))]
+    #[cfg(target_os = "android")]
+    return android::open(id, take);
+    #[cfg(not(any(
+        target_os = "linux",
+        target_vendor = "apple",
+        target_os = "windows",
+        target_os = "android"
+    )))]
     {
         let _ = (id, take);
         Err("The app does not send a camera on this system yet".to_owned())
@@ -350,7 +464,7 @@ mod tests {
     /// The colour of a dot of a small picture.
     fn dot(small: &Small, x: usize, y: usize) -> [u8; 3] {
         let at = (y * small.width + x) * 4;
-        let rgba = small.rgba();
+        let rgba = small.rgba(false);
         [rgba[at], rgba[at + 1], rgba[at + 2]]
     }
 
@@ -388,6 +502,59 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A picture whose four corners differ, as a sensor gives it that lies `turn` degrees
+    /// counterclockwise in its phone: turned back it is upright and fills the room's shape.
+    #[test]
+    fn a_phones_picture_stands_upright_however_it_is_held() {
+        // Upright: red and green above, blue and white below.
+        let colours = [[230.0, 20.0, 20.0], [20.0, 230.0, 20.0], [20.0, 20.0, 230.0], [230.0; 3]];
+        for turn in [0, 90, 180, 270] {
+            let (w, h) = (320usize, 240usize);
+            let upright = if turn % 180 == 0 { (w, h) } else { (h, w) };
+            // Where a dot of the sensor's is in the upright picture.
+            let at = |col: usize, row: usize| match turn {
+                0 => (col, row),
+                90 => (h - 1 - row, col),
+                180 => (w - 1 - col, h - 1 - row),
+                _ => (row, w - 1 - col),
+            };
+            let colour = |col, row| {
+                let (x, y) = at(col, row);
+                let corner = usize::from(x >= upright.0 / 2) + 2 * usize::from(y >= upright.1 / 2);
+                jpeg_of(colours[corner])
+            };
+            let (stride, uv_stride, step) = (w + 64, w + 32, 2);
+            let mut y = vec![0; stride * h];
+            let mut uv = [vec![0; uv_stride * h / 2], vec![0; uv_stride * h / 2]];
+            for row in 0..h {
+                for col in 0..w {
+                    let [l, cb, cr] = colour(col, row);
+                    y[row * stride + col] = l;
+                    uv[0][row / 2 * uv_stride + col / 2 * step] = cb;
+                    uv[1][row / 2 * uv_stride + col / 2 * step] = cr;
+                }
+            }
+            let shot =
+                Shot::semi((&y, stride), [&uv[0], &uv[1]], (uv_stride, step), (w, h)).unwrap();
+            let mut turned = Turned::default();
+            let shot = turned.take(&shot, turn);
+            assert_eq!((shot.planes[0].width, shot.planes[0].height), upright);
+            let mut small = Small::new(240, 180);
+            small.take(&shot);
+            for (corner, wanted) in colours.iter().enumerate() {
+                let (x, y) = (60 + 120 * (corner % 2), 45 + 90 * (corner / 2));
+                let got = dot(&small, x, y);
+                let near = got.iter().zip(wanted).all(|(&g, &w)| (f32::from(g) - w).abs() < 12.0);
+                assert!(near, "turned by {turn}, corner {corner}: {got:?}");
+            }
+            // As in a mirror, for oneself.
+            let (plain, mirror) = (small.rgba(false), small.rgba(true));
+            let place = |x: usize, y: usize| (y * 240 + x) * 4;
+            assert_eq!(plain[place(60, 45)..][..4], mirror[place(179, 45)..][..4]);
+        }
+        assert!(Shot::semi((&[0; 9], 4), [&[0; 4], &[0; 4]], (2, 1), (4, 4)).is_none());
     }
 
     #[test]

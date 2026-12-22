@@ -9370,6 +9370,12 @@ impl forge_app::shell::GameBar for Home {
         self.stream_bar.as_mut().is_some_and(forge_app::shell::GameBar::leaves)
     }
 
+    fn away(&mut self, away: bool) {
+        if let Some(bar) = self.stream_bar.as_mut() {
+            forge_app::shell::GameBar::away(bar, away);
+        }
+    }
+
     fn wants_fullscreen(&mut self) -> bool {
         self.stream_bar.as_mut().is_some_and(forge_app::shell::GameBar::wants_fullscreen)
     }
