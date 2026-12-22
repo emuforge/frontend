@@ -60,6 +60,8 @@ pub struct Room {
     pub listed: bool,
     /// Whether they come in without asking.
     pub open: bool,
+    /// Whether its game waits for its host, whose connection was lost.
+    pub paused: bool,
 }
 
 /// Whether there is a connection to a server.
@@ -558,6 +560,9 @@ fn runs_for(seconds: u64) -> String {
 
 /// Who is in a room, in words.
 fn who_is_in(room: &Room) -> String {
+    if room.paused && room.people == 0 {
+        return "Paused where you left it, for five minutes".into();
+    }
     let watching = match room.viewers {
         0 => String::new(),
         n => format!("  ·  {n} watching"),

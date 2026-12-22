@@ -34,6 +34,14 @@ cargo run -- --mobile --mouse-touch --size 412x915 --data-dir /tmp/emuforge-dev 
 - Automated regression tests in `src/inspect.rs` exercise all four shells (`DECK`, `KART`, `FOLIO`,
   `FORGE-01`) across desktop and mobile viewports on every `cargo test` run.
 
+## Cameras and microphones without any
+
+`--test-media`, also with `--agent`, puts a made picture (four colours and a bar that moves) and a tone that comes and
+goes in place of this device's camera and microphone, which are never opened. emuserver's `tools/app-media-check.py` uses
+it to play a room between the app and a browser. The Linux camera's tests have a driver of their own in place of the
+kernel's (`src/camera/v4l2.rs`), and the macOS and Windows ones hand made samples of the system's to the code that reads
+them.
+
 ## On an Android phone
 
 Build the app with an id and a name of its own, so that it stands beside the one that you play with:

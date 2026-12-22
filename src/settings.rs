@@ -287,6 +287,10 @@ pub struct Settings {
     pub servers: Vec<ServerProfile>,
     /// ID of the active `ServerProfile` (`None` = Local Library mode).
     pub active_server: Option<String>,
+    /// The microphone for a co-op room, by its id in the system; empty for the system's choice.
+    pub room_mic: String,
+    /// The camera for a co-op room, likewise.
+    pub room_camera: String,
     /// The lines that this version does not know, kept as they are.
     other: Vec<String>,
 }
@@ -320,6 +324,8 @@ impl Default for Settings {
             search_limit_to_tab: false,
             servers: Vec::new(),
             active_server: None,
+            room_mic: String::new(),
+            room_camera: String::new(),
             other: Vec::new(),
         }
     }
@@ -442,6 +448,8 @@ impl Settings {
                             return false;
                         }
                     }
+                    "room_mic" => settings.room_mic = value.to_owned(),
+                    "room_camera" => settings.room_camera = value.to_owned(),
                     "folder" => {
                         let Some((system, place)) = value.split_once([' ', '\t']) else {
                             return false;
@@ -514,6 +522,11 @@ impl Settings {
         }
         if let Some(active) = &self.active_server {
             text.push_str(&format!("active_server = {active}\n"));
+        }
+        for (key, id) in [("room_mic", &self.room_mic), ("room_camera", &self.room_camera)] {
+            if !id.is_empty() {
+                text.push_str(&format!("{key} = {id}\n"));
+            }
         }
         for line in &self.other {
             text.push_str(line);
