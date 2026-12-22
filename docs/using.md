@@ -99,16 +99,17 @@ wordmark, cached game artwork, and quick access to:
 **How the app decodes a stream.** On the GPU where it can:
 
 - **Linux:** NVDEC, then VAAPI, with the FFmpeg your system has (`libavcodec` 58 to 62, from FFmpeg 4
-  to 8), which the app opens when a stream starts, and neither links nor ships.
+  to 8), which the app opens when a stream starts, and neither links nor ships. With VAAPI and FFmpeg
+  6.1 or later, the pictures go to a Wayland window from the GPU's memory, without a copy.
 - **Windows:** NVDEC, D3D11VA, then DXVA2, where FFmpeg's DLLs are on the path.
 - **macOS and iOS:** VideoToolbox, which is part of the system.
-- **Android:** on the CPU.
+- **Android:** `MediaCodec`, which is part of the system. Its pictures go to the screen from the GPU's
+  memory, without a copy.
 
 Everywhere else, and where the GPU's decoder does not open or stops, it decodes on the CPU with
 openh264, which needs nothing. The `EMUFORGE_HWDEC` environment variable chooses: `off` for openh264
-alone, or `nvdec`, `vaapi`, `d3d11va`, `dxva2` or `videotoolbox` for that one alone.
-`mediafoundation` (Windows' own decoder, on the CPU) and `mediacodec` (Android's) are used only when
-they are named.
+alone, or `nvdec`, `vaapi`, `d3d11va`, `dxva2`, `videotoolbox` or `mediacodec` for that one alone.
+`mediafoundation` (Windows' own decoder, on the CPU) is used only when it is named.
 
 ## Camera and microphone in a co-op room
 

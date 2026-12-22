@@ -61,6 +61,39 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Shows a picture from the GPU's memory, where the decoder left it. The decoder has its buffer back
+/// once the window's GPU is done with it.
+#[cfg(any(target_os = "android", target_os = "linux"))]
+fn show_on_gpu(
+    screen: &mut Screen<'_>,
+    picture: &forge_stream::native::Picture,
+) -> Result<(), String> {
+    let image = Arc::clone(picture.image().ok_or("the picture is not on the GPU")?);
+    #[cfg(target_os = "linux")]
+    let shown = forge_app::screen::HardwarePicture {
+        planes: image.planes().map(|p| forge_app::screen::HardwarePlane {
+            fd: std::os::fd::AsRawFd::as_raw_fd(&p.fd),
+            format: p.format,
+            modifier: p.modifier,
+            offset: p.offset,
+            pitch: p.pitch,
+        }),
+        size: (picture.width, picture.height),
+        full_range: picture.full_range(),
+        holds: Box::new(image),
+    };
+    #[cfg(target_os = "android")]
+    let shown = forge_app::screen::HardwarePicture {
+        buffer: image.buffer(),
+        size: (picture.width, picture.height),
+        corner: image.corner(),
+        full_range: picture.full_range(),
+        ready: image.ready(),
+        give_back: Box::new(move |fence| image.drawn(fence)),
+    };
+    screen.hardware(shown)
+}
+
 /// A WebSocket of the server at `path`, over TLS where the server is `https`, with the same trust
 /// as the rest of the app (`server_tls`). Its reads time out ([`READ_TIMEOUT`]), as forge-stream's
 /// threads need.
@@ -646,7 +679,7 @@ impl Playing {
         let waker = Arc::clone(&self.waker);
         // The system's decoder where there is a good one, with openh264 to take over. It opens on the
         // stream's own thread.
-        let decoder = match Auto::new() {
+        let decoder = match Auto::for_gpu() {
             Ok(decoder) => decoder,
             Err(e) => return self.end(format!("No video decoder: {e}")),
         };
@@ -1028,6 +1061,16 @@ impl Console for StreamConsole {
                 }
             }
             drop(frametimes);
+            #[cfg(any(target_os = "android", target_os = "linux"))]
+            if picture.image().is_some() {
+                if let Err(why) = show_on_gpu(screen, &picture) {
+                    eprintln!("[stream] pictures go through memory: {why}");
+                    if let Some(stream) = lock(&self.playing.stream).as_ref() {
+                        stream.in_memory();
+                    }
+                }
+                return Ok(());
+            }
             let into = screen.pixels(picture.width, picture.height);
             picture.to_rgba(into);
         }

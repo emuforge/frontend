@@ -23,7 +23,9 @@ games), and near-zero idle CPU in both GPU-accelerated and pure-software renderi
 - **`src/stream_play.rs`, `src/room_menu.rs` and `src/room_ui.rs`:** a game that plays from a paired server, in the
   app's own window: its room and sockets are opened off the window's thread, and it is a core like the others
   (`Opens::Loaded`) whose console runs by itself on `forge-stream`'s threads and decoder (`native::Auto`: the
-  system's, through its FFmpeg or VideoToolbox, where there is a good one, with openh264 to take over). `room_ui` is the room over a
+  system's, through its FFmpeg, VideoToolbox or `MediaCodec`, where there is a good one, with openh264 to take over).
+  A picture stays on the GPU on Android and, with VAAPI, on Linux: `MediaCodec`'s buffer or the surface's dma-bufs go to
+  `Screen::hardware`, which draws them from there. `room_ui` is the room over a
   co-op game, laid out as SealSkin's collaboration room in the selected theme: a bar under the game with the games
   menu, the people, the stream's volume, the controllers the host drags onto people, everyone's tiles and the invite
   card, the chat docked at its right. Someone whose decoder does not take the stream's encoder is tagged on their
@@ -41,7 +43,9 @@ games), and near-zero idle CPU in both GPU-accelerated and pure-software renderi
   (openh264). Its `Outbox` holds what waits for the room's socket, and leaves out pictures before sound. `camera` has
   one small module for each system behind the `Camera` trait; microphones are forge-app's `mic`. `room_media` decodes the
   others' pictures, `voice` plays them on a sound output of their own, each through a jitter buffer that follows the
-  sender's clock, and says who speaks by SealSkin's measure.
+  sender's clock, and says who speaks by SealSkin's measure. `room_media` decodes with
+  openh264 on every system: for pictures this small, VAAPI and `MediaCodec` take more processor time than it does
+  (forge-stream's `cameras` example measures it).
 - **`src/inspect.rs`:** zero-rasterization semantic UI inspector powering `emuforge --agent`.
 
 ## Permanent performance invariants
