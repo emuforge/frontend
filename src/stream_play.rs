@@ -128,6 +128,8 @@ pub struct RoomLink {
     heard: Receiver<FromRoom>,
     media: Arc<Mutex<crate::room_media::RoomMedia>>,
     open: Arc<AtomicBool>,
+    /// Whether the connection is lost, and is tried again.
+    lost: Arc<AtomicBool>,
 }
 
 /// What opens a room's game again, on another thread.
@@ -161,10 +163,13 @@ impl RoomLink {
         let media_rx = Arc::clone(&media);
         let open = Arc::new(AtomicBool::new(true));
         let still = Arc::clone(&open);
+        let lost = Arc::new(AtomicBool::new(false));
+        let is_lost = Arc::clone(&lost);
         let ticket = Arc::new(Mutex::new(ticket));
         let (from, let_in) = (address.clone(), Arc::clone(&ticket));
         let _ = std::thread::Builder::new().name("room".into()).spawn(move || {
             let mut ended = false;
+            let mut why = "The room's connection closed";
             while still.load(Ordering::Acquire) {
                 for ask in to_send.try_iter() {
                     let _ = socket.send(Message::text(ask.to_text()));
@@ -185,11 +190,17 @@ impl RoomLink {
                     Err(e) if timed_out(&e) => {}
                     Ok(Message::Close(_)) | Err(_) if !ended => {
                         log::info!(target: "server", "the room's connection was lost");
-                        let words = "The connection was lost. Connecting again…";
-                        let _ = tell.send(FromRoom::Notice { text: words.into() });
+                        is_lost.store(true, Ordering::Release);
                         wake.wake();
                         let back = crate::room_again::again(&from, &path, &still);
-                        let Some((back, welcome)) = back else { break };
+                        is_lost.store(false, Ordering::Release);
+                        let (back, welcome) = match back {
+                            Ok(back) => back,
+                            Err(e) => {
+                                why = e;
+                                break;
+                            }
+                        };
                         log::info!(target: "server", "back in the room");
                         if let FromRoom::Welcome { ticket, .. } = &welcome {
                             lock(&let_in).clone_from(ticket);
@@ -203,11 +214,11 @@ impl RoomLink {
                 }
             }
             still.store(false, Ordering::Release);
-            let _ = tell.send(FromRoom::Ended { reason: "The room's connection closed".into() });
+            let _ = tell.send(FromRoom::Ended { reason: why.into() });
             wake.wake();
             let _ = socket.close(None);
         });
-        Self { id, ticket, address, asks, heard, media, open }
+        Self { id, ticket, address, asks, heard, media, open, lost }
     }
 
     /// What the room said since the last call.
@@ -1235,6 +1246,10 @@ impl NativeBar {
 }
 
 impl forge_app::shell::GameBar for NativeBar {
+    fn leaves(&mut self) -> bool {
+        self.bar.leaves()
+    }
+
     fn shows(&self) -> bool {
         self.coop() || lock(&self.playing.stats).0 != crate::stream_hud::Mode::Off
     }
@@ -1264,6 +1279,9 @@ impl forge_app::shell::GameBar for NativeBar {
         if self.bar.take_nag() {
             self.playing.chime();
         }
+        let link = lock(&self.playing.link);
+        self.bar.set_lost(link.as_ref().is_some_and(|link| link.lost.load(Ordering::Acquire)));
+        drop(link);
         {
             let mut media = lock(&self.playing.media);
             for (id, img) in media.take_faces() {

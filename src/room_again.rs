@@ -16,23 +16,30 @@ const WITHIN: Duration = Duration::from_secs(30);
 /// The time between two tries.
 const TURN: Duration = Duration::from_millis(500);
 
-/// The room's socket again and its new welcome, from the path that opened it first; none when it
-/// is not to be had, or `still` is no more.
+/// What the server's refusal ends with when it has no such room (any more).
+const NO_ROOM: &str = "404 Not Found";
+
+/// The room's socket again and its new welcome, from the path that opened it first; or why it is
+/// not to be had. It ends early when `still` is no more, or the server has no such room.
 pub(crate) fn again(
     address: &Address,
     path: &str,
     still: &AtomicBool,
-) -> Option<(Socket, FromRoom)> {
+) -> Result<(Socket, FromRoom), &'static str> {
     let until = Instant::now() + WITHIN;
     while still.load(Ordering::Acquire) && Instant::now() < until {
-        if let Ok(mut socket) = socket(address, path)
-            && let Some(welcome) = welcome(&mut socket, still, until)
-        {
-            return Some((socket, welcome));
+        match socket(address, path) {
+            Ok(mut socket) => {
+                if let Some(welcome) = welcome(&mut socket, still, until) {
+                    return Ok((socket, welcome));
+                }
+            }
+            Err(e) if e.ends_with(NO_ROOM) => return Err("The server no longer has this room"),
+            Err(_) => {}
         }
         std::thread::sleep(TURN);
     }
-    None
+    Err("The connection to the server was lost")
 }
 
 fn welcome(socket: &mut Socket, still: &AtomicBool, until: Instant) -> Option<FromRoom> {
