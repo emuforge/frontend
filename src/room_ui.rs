@@ -1686,8 +1686,16 @@ impl RoomUi {
         let size = 13.0 * e;
         let width = text.width(words, size, self.face_r) + 22.0 * s;
         let height = 30.0 * s;
-        let x = (rect.x + rect.w / 2.0 - width / 2.0).min(w - width - 6.0 * s).max(6.0 * s);
-        let r = Rect::new(x, (rect.y - height - 7.0 * s).max(4.0 * s), width, height);
+        // Never over the buttons that are beside it: above them all, or aside of a column.
+        let (x, y) = if matches!(hit, Hit::Mute | Hit::Reload | Hit::Fullscreen) {
+            (rect.x + rect.w + 7.0 * s, rect.y + (rect.h - height) / 2.0)
+        } else {
+            let own = self.self_controls.iter().filter(|_| hit.on_self()).map(|(r, _)| r.y);
+            let top = own.fold(rect.y, f32::min);
+            (rect.x + rect.w / 2.0 - width / 2.0, top - height - 7.0 * s)
+        };
+        let x = x.min(w - width - 6.0 * s).max(6.0 * s);
+        let r = Rect::new(x, y.max(4.0 * s), width, height);
         canvas.shadow(r, 7.0 * s, 6.0 * s, 2.0 * s, Rgba(0, 0, 0, 120));
         canvas.rounded(r, 7.0 * s, p.surface_alt);
         canvas.outline(r, 7.0 * s, 1.0 * s, p.border_strong);
