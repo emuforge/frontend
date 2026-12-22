@@ -349,7 +349,9 @@ pub(crate) fn draw_overlays(home: &mut Home, canvas: &mut Canvas<'_>, overlay: R
     }
     home.draw_transfer(canvas, overlay, u);
     home.draw_letter(canvas, overlay, u);
-    home.draw_save_picker(canvas, Rect::new(0.0, 0.0, size.0, size.1), overlay, u);
+    let full = Rect::new(0.0, 0.0, size.0, size.1);
+    home.draw_save_picker(canvas, full, overlay, u);
+    crate::live_rooms::draw(home, canvas, full, overlay, u);
     if let Some((said, _)) = &home.said
         && !matches!(theme.style, UiStyle::Deck | UiStyle::Forge01)
         && !(matches!(theme.style, UiStyle::Folio | UiStyle::Kart) && !home.is_mobile_mode())

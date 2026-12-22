@@ -1,5 +1,6 @@
 //! **The app's connection to a server** whose library it shows: what the metadata asks goes there,
 //! what happens there comes back ([`crate::meta::link`]), and pictures go into the app's cache.
+//! Of the other servers that it is paired with it hears the live rooms ([`RoomsWatch`]).
 
 use std::io::BufRead;
 use std::path::PathBuf;
@@ -7,6 +8,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use forge_app::standalone::Waker;
+
+use crate::live_rooms::{Line, Room};
 use crate::meta::link::{Asks, Pictures, Remote, Teller};
 use crate::server_client::ServerClient;
 use crate::server_sync;
@@ -20,12 +24,36 @@ struct State {
     number: Mutex<Option<String>>,
     /// Whether the list of games there is a new one.
     library: AtomicBool,
-    /// Whether the list of live rooms on the server changed.
-    sessions: AtomicBool,
+    /// The connection, and the live rooms, when they are others than the app knows.
+    rooms: Mutex<RoomsNews>,
     closed: AtomicBool,
 }
 
+/// What the app was not told yet: whether there is a connection, and the live rooms.
+pub type RoomsNews = (Option<Line>, Option<Vec<Room>>);
+
+/// Who is told of what happens on a server.
+enum Tells {
+    /// The metadata of the library that is shown, and the window.
+    All(Teller),
+    /// The window alone.
+    Window(Waker),
+}
+
+impl Tells {
+    fn wake(&self) {
+        match self {
+            Self::All(teller) => teller.wake(),
+            Self::Window(waker) => waker.wake(),
+        }
+    }
+}
+
 impl State {
+    fn news(&self) -> std::sync::MutexGuard<'_, RoomsNews> {
+        self.rooms.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn number(&self) -> std::sync::MutexGuard<'_, Option<String>> {
         self.number.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -54,7 +82,7 @@ impl ServerLink {
                 log::error!(target: "server", "cannot start {name}: {e}");
             }
         };
-        let (with, of, to) = (client.clone(), state.clone(), teller.clone());
+        let (with, of, to) = (client.clone(), state.clone(), Tells::All(teller.clone()));
         start("server-events", Box::new(move || listen(&with, &of, &to)));
         let (with, of, to) = (client.clone(), state.clone(), teller.clone());
         start("server-asks", Box::new(move || ask(&with, &of, &asks, &to)));
@@ -73,9 +101,9 @@ impl ServerLink {
         self.state.library.swap(false, Ordering::AcqRel)
     }
 
-    /// Whether the list of live rooms on the server changed since the last time.
-    pub fn sessions_changed(&self) -> bool {
-        self.state.sessions.swap(false, Ordering::AcqRel)
+    /// What is new of the server's live rooms since the last time.
+    pub fn rooms_news(&self) -> RoomsNews {
+        std::mem::take(&mut *self.state.news())
     }
 
     /// Whether it is connected.
@@ -84,7 +112,41 @@ impl ServerLink {
     }
 }
 
-fn listen(client: &ServerClient, state: &State, teller: &Teller) {
+/// **The live rooms of a server whose library is not shown.** It ends when this is dropped.
+pub struct RoomsWatch {
+    /// The server's id in the settings.
+    pub server: String,
+    /// Its address and this device's key, as they were.
+    pub with: (String, String),
+    state: Arc<State>,
+}
+
+impl Drop for RoomsWatch {
+    fn drop(&mut self) {
+        self.state.closed.store(true, Ordering::Release);
+    }
+}
+
+impl RoomsWatch {
+    /// Connects to a server, and stays connected.
+    pub fn open(server: String, with: (String, String), waker: Waker) -> Self {
+        let state = Arc::new(State::default());
+        let client = ServerClient::new(&with.0, &with.1);
+        let of = state.clone();
+        let run = move || listen(&client, &of, &Tells::Window(waker));
+        if let Err(e) = std::thread::Builder::new().name("server-rooms".into()).spawn(run) {
+            log::error!(target: "server", "cannot listen: {e}");
+        }
+        Self { server, with, state }
+    }
+
+    /// See [`ServerLink::rooms_news`].
+    pub fn rooms_news(&self) -> RoomsNews {
+        std::mem::take(&mut *self.state.news())
+    }
+}
+
+fn listen(client: &ServerClient, state: &State, tells: &Tells) {
     let mut tries = 0;
     while !state.closed.load(Ordering::Acquire) {
         match client.events() {
@@ -104,20 +166,28 @@ fn listen(client: &ServerClient, state: &State, teller: &Teller) {
                                 *state.number() = Some(data.into());
                                 // The list may have changed while nobody was told.
                                 state.library.store(true, Ordering::Release);
-                                teller.connected();
+                                if let Tells::All(teller) = tells {
+                                    teller.connected();
+                                }
                             }
                             "library" => {
                                 state.library.store(true, Ordering::Release);
-                                teller.wake();
+                                tells.wake();
                             }
-                            "sessions" => {
-                                state.sessions.store(true, Ordering::Release);
-                                teller.wake();
-                            }
-                            "meta" => match serde_json::from_str(data) {
-                                Ok(tell) => teller.tell(tell),
-                                Err(e) => log::warn!(target: "server", "not understood: {e}"),
+                            "rooms" => match serde_json::from_str(data) {
+                                Ok(rooms) => {
+                                    *state.news() = (Some(Line::Open), Some(rooms));
+                                    tells.wake();
+                                }
+                                Err(e) => log::warn!(target: "server", "rooms: {e}"),
                             },
+                            "meta" => {
+                                let Tells::All(teller) = tells else { continue };
+                                match serde_json::from_str(data) {
+                                    Ok(tell) => teller.tell(tell),
+                                    Err(e) => log::warn!(target: "server", "not understood: {e}"),
+                                }
+                            }
                             _ => {}
                         }
                     }
@@ -127,6 +197,8 @@ fn listen(client: &ServerClient, state: &State, teller: &Teller) {
             Err(e) => log::info!(target: "server", "{e}"),
         }
         *state.number() = None;
+        *state.news() = (Some(Line::Lost), None);
+        tells.wake();
         let wait = AGAIN[tries.min(AGAIN.len() - 1)];
         tries += 1;
         for _ in 0..wait * 4 {

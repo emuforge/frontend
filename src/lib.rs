@@ -41,6 +41,7 @@ pub mod inspect;
 pub mod library;
 #[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
 pub mod libretro;
+pub mod live_rooms;
 pub mod meta;
 pub mod meta_ui;
 pub mod mobile;

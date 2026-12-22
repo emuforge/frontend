@@ -195,6 +195,8 @@ def main():
                     shutil.copytree(system, pathlib.Path(data, "games", system.name))
                 phone.stop()
                 phone.run("push", str(settings), f"{phone.files}/settings.txt")
+                # A phone's app has the whole screen, and no buttons of a window.
+                settings.write_text(settings.read_text() + "fullscreen = on\n")
                 phone.start()
                 twin = Twin(args.twin, data)
                 try:
