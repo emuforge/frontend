@@ -9062,7 +9062,21 @@ impl forge_app::shell::GameBar for Home {
     }
 
     fn draw_layer(&mut self, frame: &mut forge_app::ui_gpu::UiFrame) -> bool {
-        self.picker_open() && View::draw_gpu(self, frame)
+        // The bar is inside the screen's edges.
+        let edges = self.display.insets;
+        self.display.insets = edges.map(|edge| edge.min(1.0));
+        let drawn = self.picker_open() && View::draw_gpu(self, frame);
+        self.display.insets = edges;
+        drawn
+    }
+
+    fn draw_gpu(&mut self, frame: &mut forge_app::ui_gpu::UiFrame) -> bool {
+        self.stream_bar.as_mut().is_some_and(|bar| forge_app::shell::GameBar::draw_gpu(bar, frame))
+    }
+
+    fn scrolls_at(&self, at: (f64, f64)) -> bool {
+        let picker = self.stream_bar.as_ref().and_then(crate::stream_play::NativeBar::picker);
+        picker.is_some_and(|r| r.contains((at.0 as f32, at.1 as f32)))
     }
 
     fn next(&self) -> Option<Instant> {

@@ -1043,6 +1043,18 @@ impl NativeBar {
         }
     }
 
+    /// All that is over the game now: the room's bar and the figures.
+    fn paint(&mut self, canvas: &mut crate::draw::Canvas<'_>) {
+        let u = self.theme.unit(canvas.size()).max(0.75);
+        if self.coop()
+            && let Some(room) = self.playing.room()
+        {
+            self.bar.draw(canvas, &self.theme, &room);
+        }
+        self.draw_figures(canvas, 10.0 * u);
+        self.drawn = Instant::now();
+    }
+
     /// The stats overlay, at the top left, under the bar where there is one.
     fn draw_figures(&self, canvas: &mut crate::draw::Canvas<'_>, top: f32) {
         let Some((mode, readings)) = &self.readings else { return };
@@ -1217,15 +1229,12 @@ impl forge_app::shell::GameBar for NativeBar {
     }
 
     fn draw(&mut self, rgba: &mut [u8], size: (u32, u32)) {
-        let mut canvas = crate::draw::Canvas::new(rgba, size);
-        let u = self.theme.unit(canvas.size()).max(0.75);
-        if self.coop()
-            && let Some(room) = self.playing.room()
-        {
-            self.bar.draw(&mut canvas, &self.theme, &room);
-        }
-        self.draw_figures(&mut canvas, 10.0 * u);
-        self.drawn = Instant::now();
+        self.paint(&mut crate::draw::Canvas::new(rgba, size));
+    }
+
+    fn draw_gpu(&mut self, frame: &mut forge_app::ui_gpu::UiFrame) -> bool {
+        self.paint(&mut crate::draw::Canvas::recording(frame));
+        true
     }
 
     fn pointer(&mut self, (x, y): (f64, f64), what: forge_app::shell::Pointer) -> bool {
