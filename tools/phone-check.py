@@ -61,6 +61,9 @@ class Phone:
     def stop(self):
         self.shell(f"am force-stop {self.app}")
 
+    def keyboard(self):
+        return "mInputShown=true" in self.shell("dumpsys input_method | grep mInputShown || true")
+
     def turn(self, way):
         self.shell("settings put system accelerometer_rotation 0; "
                    f"settings put system user_rotation {int(way == 'landscape')}")
@@ -109,6 +112,9 @@ class Twin:
         self.ask("settle")
         return self.ask("snapshot", include_text=True)
 
+    def has(self, label):
+        return any((e.get("label") or "").lower() == label.lower() for e in self.seen()["elements"])
+
     def where(self, label):
         seen = self.seen()
         for of, key in ((seen["elements"], "label"), (seen.get("texts", []), "text")):
@@ -136,7 +142,10 @@ class Both:
         time.sleep(wait)
 
     def back(self, wait=0.6):
-        self.phone.input("keyevent", 4)
+        # The first Back closes only the system's keyboard.
+        for _ in range(1 + self.phone.keyboard()):
+            self.phone.input("keyevent", 4)
+            time.sleep(wait)
         self.twin.ask("close")
         time.sleep(wait)
 
@@ -185,11 +194,15 @@ def main():
                     for way in args.turn or ("portrait", "landscape"):
                         both.turn(way)
                         for name, path in SCREENS:
+                            if not all(map(twin.has, path)):
+                                print(f"{style:8} {way:9} {name:9} has no button there")
+                                continue
                             for label in path:
                                 both.tap(label)
                             phone.picture(out / f"{style}-{way}-{name}.png")
-                            lints = twin.seen().get("lints", [])
-                            print(f"{style:8} {way:9} {name:9} {len(lints)} lints", *(l.get("kind") for l in lints))
+                            # In the search the copy has its own small keys, and the phone the system's keyboard.
+                            lints = [l["message"] for l in twin.seen().get("lints", []) if l.get("code") != "small_touch_target" or name != "search"]
+                            print(f"{style:8} {way:9} {name:9} {len(lints)} lints", *lints, sep="\n    ")
                             if path:
                                 both.back()
                 finally:
