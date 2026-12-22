@@ -118,6 +118,7 @@ impl Front {
         let mut view = SetupView::default();
         view.display = display;
         home.display = display;
+        home.system_keyboard = android;
         Self {
             home,
             settings,
@@ -1817,6 +1818,13 @@ impl View for Front {
             return Flow::Stay;
         }
         self.home.close()
+    }
+
+    fn keyboard(&self) -> Option<u32> {
+        match &self.setup {
+            Some(setup) => setup.keyboard(),
+            None => self.home.keyboard(),
+        }
     }
 
     fn typing(&self) -> bool {

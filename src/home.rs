@@ -655,6 +655,11 @@ pub struct Home {
     pub(crate) touch: bool,
     /// User-enabled Mobile Mode override (from Settings -> Appearance).
     pub mobile_mode: bool,
+    /// Whether text is typed on the system's own keyboard on the screen, which the app opens
+    /// ([`Home::keyboard`]), in place of this one's for a finger.
+    pub system_keyboard: bool,
+    /// How often a finger asked for the keyboard.
+    asked_keyboard: u32,
     regions: Vec<String>,
     /// Whether the player asked for the settings, until the app takes it.
     pub wants_settings: bool,
@@ -909,6 +914,8 @@ impl Home {
             empty,
             touch,
             mobile_mode: false,
+            system_keyboard: false,
+            asked_keyboard: 0,
             regions,
             wants_settings: false,
             wants_meta_settings: false,
@@ -4157,7 +4164,9 @@ impl Home {
         self.versions = None;
         self.context = None;
         self.search.open = true;
-        self.search.keys = on_screen.then_some((0, 0));
+        // Asked for again, the system's keyboard comes back after it was closed.
+        self.asked_keyboard += 1;
+        self.search.keys = (on_screen && !self.system_keyboard).then_some((0, 0));
         self.anim.on_overlay_open(self.gpu_accelerated);
         self.changed = true;
     }
@@ -8845,6 +8854,11 @@ impl View for Home {
         .into_iter()
         .flatten()
         .min()
+    }
+
+    fn keyboard(&self) -> Option<u32> {
+        // A gamepad types on this screen's own keys.
+        (View::typing(self) && self.search.keys.is_none()).then_some(self.asked_keyboard)
     }
 
     fn typing(&self) -> bool {

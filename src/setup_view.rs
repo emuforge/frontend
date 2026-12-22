@@ -4620,9 +4620,10 @@ impl SetupView {
         let c = &theme.colours;
         let rows = setup.rows(settings);
 
-        // When an IGDB credential box is focused on touch, dock a compact alphanumeric keyboard at the bottom.
+        // When an IGDB credential box is focused on touch, dock a compact alphanumeric keyboard at the bottom,
+        // where there is none of the system's (Android's comes over the bottom edge).
         let mut body = area;
-        if setup.igdb_focus.is_some() {
+        if setup.igdb_focus.is_some() && !setup.facts.android {
             let kh = (4.0 * 44.0 * u + 12.0 * u).min(area.h * 0.48);
             body.h = (area.h - kh - 6.0 * u).max(120.0 * u);
             let kb_area = Rect::new(area.x, body.y + body.h + 6.0 * u, area.w, kh);
