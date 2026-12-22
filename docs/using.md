@@ -124,7 +124,7 @@ another app is in front or the screen is off, and those that were on come back w
 |---|---|---|
 | Linux | The system's cameras (V4L2). One that only PipeWire offers is not listed | PulseAudio, or PipeWire in its place; ALSA without them |
 | Windows | Media Foundation | WASAPI |
-| macOS, iOS | AVFoundation; the system asks you first | Core Audio; the system asks you first |
+| macOS, iOS | AVFoundation; on iPhone and iPad the front camera first, upright as the app is turned; the system asks you first | Core Audio; the system asks you first |
 | Android | Camera2, the front camera first, upright however the phone is held; the system asks you first | AAudio, as for a call, a headset's when there is one; the system asks you first |
 
 **Echo.** With headphones there is none. With speakers, the app takes an echo cancelling source of

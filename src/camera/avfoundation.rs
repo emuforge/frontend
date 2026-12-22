@@ -51,6 +51,88 @@ unsafe extern "C" {
     fn dispatch_release(queue: Queue);
 }
 
+/// An iPhone or iPad gives its pictures as the sensor lies in it. The connection between the camera
+/// and its output turns them, and knows how each device's sensors lie.
+#[cfg(target_os = "ios")]
+mod upright {
+    use std::ffi::c_void;
+    use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
+
+    use objc2::rc::Retained;
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send};
+    use objc2_foundation::NSArray;
+
+    /// The app's interface on the screen, as `UIInterfaceOrientation` has it.
+    static INTERFACE: AtomicIsize = AtomicIsize::new(1);
+
+    // libSystem's.
+    #[repr(C)]
+    struct MainQueue([u8; 0]);
+    unsafe extern "C" {
+        static _dispatch_main_q: MainQueue;
+        fn dispatch_async_f(
+            queue: *const MainQueue,
+            context: *mut c_void,
+            work: extern "C" fn(*mut c_void),
+        );
+    }
+
+    /// UIKit answers on the main thread only.
+    extern "C" fn look(_: *mut c_void) {
+        // SAFETY: on the main thread, as the main queue is: the app is there, its scenes are a set
+        // of objects, and only a window's scene is asked for its orientation, an NSInteger.
+        unsafe {
+            let app: Option<Retained<AnyObject>> =
+                msg_send![class!(UIApplication), sharedApplication];
+            let Some(app) = app else { return };
+            let scenes: Retained<AnyObject> = msg_send![&*app, connectedScenes];
+            let scenes: Retained<NSArray<AnyObject>> = msg_send![&*scenes, allObjects];
+            for scene in scenes.to_vec() {
+                let window: bool = msg_send![&*scene, isKindOfClass: class!(UIWindowScene)];
+                if window {
+                    INTERFACE.store(msg_send![&*scene, interfaceOrientation], Relaxed);
+                }
+            }
+        }
+    }
+
+    /// Has the interface's orientation read soon.
+    pub(super) fn ask() {
+        // SAFETY: the main queue is there for as long as the app is, and `look` takes no context.
+        unsafe { dispatch_async_f(&raw const _dispatch_main_q, std::ptr::null_mut(), look) };
+    }
+
+    /// Has the pictures come upright from now on, as the interface was at the last [`ask`].
+    pub(super) fn turn(connection: &AnyObject) {
+        let Some(wanted) = super::super::video_orientation(INTERFACE.load(Relaxed)) else { return };
+        // SAFETY: BOOL and NSInteger properties of a connection, set only where it has them.
+        unsafe {
+            let can: bool = msg_send![connection, isVideoOrientationSupported];
+            if !can {
+                return;
+            }
+            let now: isize = msg_send![connection, videoOrientation];
+            // The pipeline is made anew by each setting.
+            if now != wanted {
+                let () = msg_send![connection, setVideoOrientation: wanted];
+            }
+        }
+    }
+
+    /// Has the pictures come as the others see the player: the player's own mirror is made later.
+    pub(super) fn unmirrored(connection: &AnyObject) {
+        // SAFETY: BOOL properties of a connection, set in the order that it asks for.
+        unsafe {
+            let can: bool = msg_send![connection, isVideoMirroringSupported];
+            if can {
+                let () = msg_send![connection, setAutomaticallyAdjustsVideoMirroring: false];
+                let () = msg_send![connection, setVideoMirrored: false];
+            }
+        }
+    }
+}
+
 /// What the player is asked for: AVFoundation's name for it, the key of the words that the app's
 /// `Info.plist` has for it, and its name here.
 pub(super) struct Kind {
@@ -140,13 +222,16 @@ pub(super) fn list() -> Vec<Device> {
     devices().iter().map(|device| about(device)).collect()
 }
 
+/// Whether a camera is on the front of a phone or tablet.
+fn is_front(device: &AnyObject) -> bool {
+    // SAFETY: a device's position is an NSInteger; 2 is the front.
+    let position: isize = unsafe { msg_send![device, position] };
+    position == 2
+}
+
 /// The camera that looks at the player on a phone, and the system's own choice elsewhere.
 fn usual() -> Option<Retained<AnyObject>> {
-    let facing = devices().into_iter().find(|device| {
-        // SAFETY: a device's position is an NSInteger; 2 is the front.
-        let position: isize = unsafe { msg_send![&**device, position] };
-        position == 2
-    });
+    let facing = devices().into_iter().find(|device| is_front(device));
     facing.or_else(|| {
         let media = NSString::from_str(CAMERA.media);
         // SAFETY: the class method takes a media type and returns a device or nil.
@@ -168,12 +253,23 @@ define_class!(
 
     impl Delegate {
         #[unsafe(method(captureOutput:didOutputSampleBuffer:fromConnection:))]
-        fn took(&self, _output: *mut AnyObject, sample: *mut c_void, _connection: *mut AnyObject) {
+        fn took(&self, _output: *mut AnyObject, sample: *mut c_void, connection: *mut AnyObject) {
             let Ok(mut taking) = self.ivars().take.lock() else { return };
             let (take, pace) = &mut *taking;
             if sample.is_null() || !pace.due(std::time::Instant::now()) {
                 return;
             }
+            // The player may turn the device while the camera runs.
+            #[cfg(target_os = "ios")]
+            {
+                // SAFETY: the connection is the session's, which keeps it through this call.
+                if let Some(connection) = unsafe { connection.as_ref() } {
+                    upright::turn(connection);
+                }
+                upright::ask();
+            }
+            #[cfg(not(target_os = "ios"))]
+            let _ = connection;
             // SAFETY: the sample is the session's, which keeps it through this call.
             let pixels = unsafe { CMSampleBufferGetImageBuffer(sample) };
             if !pixels.is_null() {
@@ -237,6 +333,10 @@ impl Camera for Running {
         let there: bool = unsafe { msg_send![&*self.device, isConnected] };
         !there
     }
+
+    fn looks_at_player(&self) -> bool {
+        cfg!(target_os = "ios") && is_front(&self.device)
+    }
 }
 
 extern "C" fn nothing(_: *mut c_void) {}
@@ -267,6 +367,8 @@ pub(super) fn open(id: &str, take: Take) -> Result<Box<dyn Camera>, String> {
             .ok_or("The camera is not connected")?
     };
     allowed(&CAMERA)?;
+    #[cfg(target_os = "ios")]
+    upright::ask();
     log::info!(target: "camera", "{}", about(&device).name);
     // SAFETY: each message is one of the class it is sent to, with the types that its
     // documentation gives; `new` returns a new object.
@@ -300,6 +402,16 @@ pub(super) fn open(id: &str, take: Take) -> Result<Box<dyn Camera>, String> {
         let delegate = Delegate::new(take);
         let queue = dispatch_queue_create(c"org.emuforge.camera".as_ptr(), std::ptr::null());
         let () = msg_send![&*output, setSampleBufferDelegate: &*delegate, queue: queue.cast::<AnyObject>()];
+        #[cfg(target_os = "ios")]
+        {
+            let media = NSString::from_str(CAMERA.media);
+            let connection: Option<Retained<AnyObject>> =
+                msg_send![&*output, connectionWithMediaType: &*media];
+            if let Some(connection) = connection {
+                upright::unmirrored(&connection);
+                upright::turn(&connection);
+            }
+        }
         let () = msg_send![&*session, commitConfiguration];
         let running = Running { session, output, device, _delegate: delegate, queue };
         let () = msg_send![&*running.session, startRunning];

@@ -356,6 +356,14 @@ fn jpeg(data: &[u8]) -> Option<(Vec<u8>, (usize, usize))> {
     Some((pixels, (width, height)))
 }
 
+/// The `AVCaptureVideoOrientation` in which a camera's pictures stand upright while the interface is
+/// in this `UIInterfaceOrientation`: both are 1 upright, 2 upside down, 3 with the device's lower
+/// end to the right, and 4 with it to the left. The interface has a 0 too, for not known.
+#[cfg(any(target_os = "ios", test))]
+fn video_orientation(interface: isize) -> Option<isize> {
+    (1..=4).contains(&interface).then_some(interface)
+}
+
 /// What keeps a camera open: it is let go when this is dropped, and no picture comes after that.
 pub trait Camera: Send {
     /// Whether the camera went away: no more pictures come.
@@ -460,6 +468,22 @@ pub fn open(id: &str, take: Take) -> Result<Box<dyn Camera>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Apple's own values, from `UIOrientation.h` and `AVCaptureSession.h`.
+    #[test]
+    fn an_iphones_picture_is_turned_as_its_interface_is() {
+        let (portrait, upside_down, home_right, home_left) = (1, 2, 3, 4);
+        for (interface, video) in [
+            (0, None),
+            (portrait, Some(1)),
+            (upside_down, Some(2)),
+            (home_right, Some(3)),
+            (home_left, Some(4)),
+            (5, None),
+        ] {
+            assert_eq!(video_orientation(interface), video);
+        }
+    }
 
     /// The colour of a dot of a small picture.
     fn dot(small: &Small, x: usize, y: usize) -> [u8; 3] {
