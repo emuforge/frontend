@@ -8900,6 +8900,10 @@ impl View for Home {
         .min()
     }
 
+    fn light(&self) -> bool {
+        crate::style::is_light(self.theme.colours.background)
+    }
+
     fn keyboard(&self) -> Option<u32> {
         // A gamepad types on this screen's own keys.
         (View::typing(self) && self.search.keys.is_none()).then_some(self.asked_keyboard)

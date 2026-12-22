@@ -1839,6 +1839,10 @@ impl View for Front {
         self.home.close()
     }
 
+    fn light(&self) -> bool {
+        View::light(&self.home)
+    }
+
     fn keyboard(&self) -> Option<u32> {
         match &self.setup {
             Some(setup) => setup.keyboard(),
