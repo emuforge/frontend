@@ -154,6 +154,13 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
+emuserver's pages are built from this crate too, and none of these three sees a fault there. In
+`repos/emuserver`:
+
+```sh
+cargo check -p emuserver-web --target wasm32-unknown-unknown
+```
+
 For UI or shell changes, also verify with `emuforge --agent` (and
 `emuforge --cpu` when checking the pure-CPU software window path, always using a
 temporary `--data-dir`) across desktop and mobile presets in both Dark and Light
