@@ -358,6 +358,12 @@ impl FrameMetrics {
         Self { size, dp, mobile, portrait, safe, u }
     }
 
+    /// The least size of words on this screen, in pixels ([`crate::draw::Text::set_least`]).
+    #[must_use]
+    pub fn least_text(&self) -> f32 {
+        if self.mobile { 11.0 * self.u } else { 0.0 }
+    }
+
     /// Number of cover-art grid columns suited to this mobile viewport.
     #[must_use]
     pub fn grid_columns(&self) -> usize {
@@ -372,6 +378,19 @@ impl FrameMetrics {
             3
         }
     }
+}
+
+/// The height of a menu's row under a finger, in points.
+pub const TOUCH_ROW: f32 = 48.0;
+
+/// How the rows of a menu stand in `height` on a touch screen: in how many columns, and how high
+/// each is. All of them are there without scrolling, in one column where it is high enough.
+#[must_use]
+pub fn menu_rows(items: usize, height: f32, u: f32) -> (usize, f32) {
+    let row = TOUCH_ROW * u;
+    let fits = ((height / row) as usize).max(1);
+    let columns = items.div_ceil(fits).clamp(1, 3);
+    (columns, (height / items.div_ceil(columns).max(1) as f32).min(row))
 }
 
 /// Which corner of the game screen rectangle is being dragged to resize it.
@@ -577,6 +596,17 @@ mod tests {
         assert!(!lm.portrait);
         assert_eq!(lm.safe.x, 118.0);
         assert!(lm.grid_columns() >= 4);
+    }
+
+    #[test]
+    fn the_rows_of_a_menu_are_high_enough_for_a_thumb_and_take_columns_for_it() {
+        // Upright there is room for all of them, and on its side they stand in two columns.
+        assert_eq!(menu_rows(11, 700.0 * 3.0, 3.0), (1, TOUCH_ROW * 3.0));
+        let (columns, row) = menu_rows(11, 340.0 * 3.0, 3.0);
+        assert_eq!((columns, row), (2, TOUCH_ROW * 3.0));
+        // Never higher than the menu, however little there is.
+        let (columns, row) = menu_rows(11, 100.0 * 3.0, 3.0);
+        assert!(row * 11_usize.div_ceil(columns) as f32 <= 100.0 * 3.0 + 0.5);
     }
 
     #[test]

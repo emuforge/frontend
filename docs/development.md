@@ -34,6 +34,28 @@ cargo run -- --mobile --mouse-touch --size 412x915 --data-dir /tmp/emuforge-dev 
 - Automated regression tests in `src/inspect.rs` exercise all four shells (`DECK`, `KART`, `FOLIO`,
   `FORGE-01`) across desktop and mobile viewports on every `cargo test` run.
 
+## On an Android phone
+
+Build the app with an id and a name of its own, so that it stands beside the one that you play with:
+
+```sh
+ANDROID_HOME=~/Android/Sdk ANDROID_INTERNET=1 ANDROID_SCAN=1 \
+    ../forge/tools/android-apk.sh frontend org.emuforge.frontend.dev "emuforge dev" dev.apk
+```
+
+`tools/phone-check.py` installs it, copies a small folder of games to it, goes through the landing, the
+Systems sheet, the search and the settings of each theme, upright and on its side, and takes their
+pictures. A copy of the app on the computer (`--agent`, at the phone's size) says where each button is.
+It turns the screen back when it is done, and it sends nothing while another app is in front:
+
+```sh
+tools/phone-check.py --serial SERIAL --app-id org.emuforge.frontend.dev --apk dev.apk \
+    --twin target/release/emuforge --roms FOLDER --out pictures
+```
+
+It does not check playing. Look at that by hand: the touch controls, leaving a game for the home screen
+and coming back, and turning the phone during a game.
+
 ## Keeping generated docs and showcase screenshots in sync
 
 - **Supported systems table:** whenever `CATALOG` in `src/cores.rs` changes, run:

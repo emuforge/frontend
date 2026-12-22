@@ -655,6 +655,11 @@ pub struct Home {
     pub(crate) touch: bool,
     /// User-enabled Mobile Mode override (from Settings -> Appearance).
     pub mobile_mode: bool,
+    /// Whether text is typed on the system's own keyboard on the screen, which the app opens
+    /// ([`Home::keyboard`]), in place of this one's for a finger.
+    pub system_keyboard: bool,
+    /// How often a finger asked for the keyboard.
+    asked_keyboard: u32,
     regions: Vec<String>,
     /// Whether the player asked for the settings, until the app takes it.
     pub wants_settings: bool,
@@ -909,6 +914,8 @@ impl Home {
             empty,
             touch,
             mobile_mode: false,
+            system_keyboard: false,
+            asked_keyboard: 0,
             regions,
             wants_settings: false,
             wants_meta_settings: false,
@@ -3531,7 +3538,7 @@ impl Home {
         self.say("Cleared manual edits for this title");
     }
 
-    fn open_game_context(&mut self, at: (f32, f32)) {
+    pub(crate) fn open_game_context(&mut self, at: (f32, f32)) {
         let Some(group) = self.chosen_group().cloned() else { return };
         let entry = self.entry(group.chosen()).clone();
         let title = self.display_name(&entry);
@@ -4152,7 +4159,9 @@ impl Home {
         self.versions = None;
         self.context = None;
         self.search.open = true;
-        self.search.keys = on_screen.then_some((0, 0));
+        // Asked for again, the system's keyboard comes back after it was closed.
+        self.asked_keyboard += 1;
+        self.search.keys = (on_screen && !self.system_keyboard).then_some((0, 0));
         self.anim.on_overlay_open(self.gpu_accelerated);
         self.changed = true;
     }
@@ -4262,6 +4271,7 @@ impl Home {
             self.display,
             self.touch || self.mobile_mode,
         );
+        self.text.set_least(fm.least_text());
         if fm.mobile {
             self.draw_mobile(canvas, fm);
             return;
@@ -4542,7 +4552,16 @@ impl Home {
         }
         if let Some(menu) = self.context.clone() {
             let mut chits = Vec::new();
-            meta_ui::draw_context_menu(canvas, &mut self.text, theme, u, full, &menu, &mut chits);
+            meta_ui::draw_context_menu(
+                canvas,
+                &mut self.text,
+                theme,
+                u,
+                full,
+                &menu,
+                Some(fm.safe),
+                &mut chits,
+            );
             for (r, h) in chits {
                 self.hits.push((r, Hit::Context(h)));
             }
@@ -6275,12 +6294,19 @@ impl Home {
             },
             StartAction::Settings,
         ));
-        items.push((
-            if self.is_fullscreen { ui::EXIT_FULLSCREEN } else { ui::FULLSCREEN },
-            if self.is_fullscreen { "Exit Fullscreen".into() } else { "Enter Fullscreen".into() },
-            "F11".into(),
-            StartAction::Fullscreen,
-        ));
+        // An app on Android has the whole screen.
+        if !self.system_keyboard {
+            items.push((
+                if self.is_fullscreen { ui::EXIT_FULLSCREEN } else { ui::FULLSCREEN },
+                if self.is_fullscreen {
+                    "Exit Fullscreen".into()
+                } else {
+                    "Enter Fullscreen".into()
+                },
+                "F11".into(),
+                StartAction::Fullscreen,
+            ));
+        }
         // A browser closes its tabs itself.
         if !cfg!(target_family = "wasm") {
             items.push((ui::CLOSE, "Quit emuforge".into(), String::new(), StartAction::Quit));
@@ -6453,6 +6479,11 @@ impl Home {
         let anim_t = if canvas.is_gpu() { self.anim.overlay_fade.quint() } else { 1.0 };
         canvas.fill(area, c.shade.alpha(crate::anim::fade_alpha(c.shade.3, anim_t)));
         self.hits.push((area, Hit::StartOutside));
+        let area = if self.is_mobile_mode() {
+            crate::mobile::FrameMetrics::compute(canvas.size(), self.display, true).safe
+        } else {
+            area
+        };
 
         if self.theme.style == crate::theme::UiStyle::Deck {
             // DECK SteamOS-style left slide-out Quick Menu drawer.
@@ -6460,7 +6491,13 @@ impl Home {
             let glass = if light { Rgba(255, 255, 255, 245) } else { Rgba(15, 22, 40, 244) };
             let border = if light { c.high } else { Rgba(255, 255, 255, 42) };
             let pad = 14.0 * u;
-            let w = (376.0 * u).min(area.w - pad * 2.0);
+            // The rows have what the panel's head and its insets leave.
+            let room = area.h - pad * 2.0 - 92.0 * u;
+            let touch = self.is_mobile_mode();
+            let (columns, touch_row) =
+                if touch { crate::mobile::menu_rows(items.len(), room, u) } else { (1, 0.0) };
+            let rows = items.len().div_ceil(columns).max(1);
+            let w = (376.0 * u * columns as f32).min(area.w - pad * 2.0);
             let slide = (1.0 - anim_t) * (w + pad);
             let panel = Rect::new(
                 area.x + pad - slide,
@@ -6519,9 +6556,16 @@ impl Home {
             y += 12.0 * u;
 
             let avail_h = (inner.y + inner.h - y).max(120.0 * u);
-            let row_h = (avail_h / items.len().max(1) as f32).clamp(36.0 * u, 48.0 * u);
+            let row_h = if touch {
+                touch_row
+            } else {
+                (avail_h / items.len().max(1) as f32).clamp(36.0 * u, 48.0 * u)
+            };
+            let gap = if touch { 4.0 * u } else { 6.0 * u };
+            let col_w = (inner.w - 8.0 * u * (columns - 1) as f32) / columns as f32;
             for (i, (icon, label, badge, act)) in items.iter().enumerate() {
-                let r = Rect::new(inner.x, y, inner.w, row_h - 6.0 * u);
+                let x = inner.x + (i / rows) as f32 * (col_w + 8.0 * u);
+                let r = Rect::new(x, y + (i % rows) as f32 * row_h, col_w, row_h - gap);
                 let is_quit = *act == StartAction::Quit;
                 let active = i == chosen;
                 let bg = if active {
@@ -6586,7 +6630,6 @@ impl Home {
                     );
                 }
                 self.hits.push((r, Hit::StartItem(i)));
-                y += row_h;
             }
             return;
         }
@@ -6595,10 +6638,20 @@ impl Home {
         let quota_h = if show_quota { 34.0 * u } else { 0.0 };
         let header_and_pad = 72.0 * u + quota_h + 16.0 * u;
         let max_panel_h = (area.h - 24.0 * u).max(180.0 * u);
-        let row_h =
-            ((max_panel_h - header_and_pad) / items.len().max(1) as f32).clamp(32.0 * u, 44.0 * u);
-        let w = (area.w * 0.48).clamp(420.0 * u, 540.0 * u).min(area.w - 28.0 * u);
-        let h = (header_and_pad + items.len() as f32 * row_h).min(max_panel_h);
+        let room = max_panel_h - header_and_pad;
+        let touch = self.is_mobile_mode();
+        let (columns, row_h) = if touch {
+            crate::mobile::menu_rows(items.len(), room, u)
+        } else {
+            (1, (room / items.len().max(1) as f32).clamp(32.0 * u, 44.0 * u))
+        };
+        let rows = items.len().div_ceil(columns).max(1);
+        let w = if columns > 1 {
+            (380.0 * u * columns as f32).min(area.w - 28.0 * u)
+        } else {
+            (area.w * 0.48).clamp(420.0 * u, 540.0 * u).min(area.w - 28.0 * u)
+        };
+        let h = (header_and_pad + rows as f32 * row_h).min(max_panel_h);
         let panel = Rect::new(area.x + (area.w - w) / 2.0, area.y + (area.h - h) / 2.0, w, h);
         let is_folio = self.theme.style == crate::theme::UiStyle::Folio;
         let is_kart = self.theme.style == crate::theme::UiStyle::Kart;
@@ -6649,7 +6702,13 @@ impl Home {
         let item_fs = (row_h * 0.36).clamp(13.0 * u, 15.5 * u);
         let badge_fs = (row_h * 0.29).clamp(10.5 * u, 12.5 * u);
         for (i, (icon, label, badge, _)) in items.iter().enumerate() {
-            let r = Rect::new(panel.x + 14.0 * u, y, w - 28.0 * u, (row_h - 4.0 * u).max(28.0 * u));
+            let col_w = (w - 28.0 * u) / columns as f32;
+            let r = Rect::new(
+                panel.x + 14.0 * u + (i / rows) as f32 * col_w,
+                y + (i % rows) as f32 * row_h,
+                col_w,
+                (row_h - if touch { 2.0 * u } else { 4.0 * u }).max(28.0 * u),
+            );
             if i == chosen {
                 canvas.rounded(r, 9.0 * u, c.raised);
                 if is_folio || is_kart {
@@ -6712,7 +6771,6 @@ impl Home {
                 );
             }
             self.hits.push((r, Hit::StartItem(i)));
-            y += row_h;
         }
     }
 
@@ -8692,8 +8750,21 @@ impl View for Home {
             || self.info_overlay.take().is_some()
             || self.start_menu.take().is_some()
             || self.context.take().is_some()
+            || std::mem::take(&mut self.systems_sheet)
         {
             self.changed = true;
+            return Flow::Stay;
+        }
+        // Back answers no; a window's close button closes it.
+        if self.quit_confirm.is_some() && self.is_mobile_mode() {
+            self.answer(false);
+            self.changed = true;
+            return Flow::Stay;
+        }
+        // A game that comes to be played is stopped, as with a gamepad.
+        if self.is_mobile_mode() && self.transfer.as_ref().is_some_and(|transfer| transfer.to_play)
+        {
+            self.wants_cancel = true;
             return Flow::Stay;
         }
         if self.search.open || !self.search.query.is_empty() {
@@ -8827,6 +8898,11 @@ impl View for Home {
         .into_iter()
         .flatten()
         .min()
+    }
+
+    fn keyboard(&self) -> Option<u32> {
+        // A gamepad types on this screen's own keys.
+        (View::typing(self) && self.search.keys.is_none()).then_some(self.asked_keyboard)
     }
 
     fn typing(&self) -> bool {
@@ -9030,7 +9106,21 @@ impl forge_app::shell::GameBar for Home {
     }
 
     fn draw_layer(&mut self, frame: &mut forge_app::ui_gpu::UiFrame) -> bool {
-        self.picker_open() && View::draw_gpu(self, frame)
+        // The bar is inside the screen's edges.
+        let edges = self.display.insets;
+        self.display.insets = edges.map(|edge| edge.min(1.0));
+        let drawn = self.picker_open() && View::draw_gpu(self, frame);
+        self.display.insets = edges;
+        drawn
+    }
+
+    fn draw_gpu(&mut self, frame: &mut forge_app::ui_gpu::UiFrame) -> bool {
+        self.stream_bar.as_mut().is_some_and(|bar| forge_app::shell::GameBar::draw_gpu(bar, frame))
+    }
+
+    fn scrolls_at(&self, at: (f64, f64)) -> bool {
+        let picker = self.stream_bar.as_ref().and_then(crate::stream_play::NativeBar::picker);
+        picker.is_some_and(|r| r.contains((at.0 as f32, at.1 as f32)))
     }
 
     fn next(&self) -> Option<Instant> {

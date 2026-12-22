@@ -2032,7 +2032,9 @@ impl RoomUi {
         ];
         let gap = if m.low { 3.0 * s } else { 4.0 * s };
         let size = if m.low { ((r.h - 2.0 * gap) / 3.0).min(32.0 * s) } else { r.w };
-        let buttons_h = 3.0 * size + 2.0 * gap;
+        // An app on a phone has the whole screen as it is.
+        let count = if cfg!(any(target_os = "android", target_os = "ios")) { 2 } else { 3 };
+        let buttons_h = count as f32 * (size + gap) - gap;
         let (slider, mut at) = if m.low {
             let slider = Rect::new(r.x, r.y, 24.0 * s, r.h);
             (slider, (r.x + r.w - size, r.y + (r.h - buttons_h) / 2.0))
@@ -2061,7 +2063,7 @@ impl RoomUi {
         canvas.circle((cx, ty), 9.5 * s, p.bg);
         canvas.circle((cx, ty), 7.5 * s, if lit { p.accent_strong } else { p.accent });
         self.hits.push((slider, Hit::Slider));
-        for (hit, glyph) in buttons {
+        for (hit, glyph) in buttons.into_iter().take(count) {
             let b = Rect::new(at.0, at.1, size, size);
             let off = hit == Hit::Mute && self.muted;
             let (fill, ink, edge) = if off {
@@ -2742,8 +2744,12 @@ impl RoomUi {
         }
         let s = self.scale;
         let e = s * EM;
-        let width = (360.0 * s).min(w - 20.0 * s);
-        let x = w - 10.0 * s - width;
+        // Beside the People panel where there is room, and else over it, as wide.
+        let (width, x) = if w >= 800.0 * s {
+            (360.0 * s, w - 370.0 * s)
+        } else {
+            ((400.0 * s).min(w - 40.0 * s), 20.0 * s)
+        };
         let mut y = bottom - 10.0 * s;
         let btn_h = 38.0 * s;
         let gap = 6.0 * s;
