@@ -55,6 +55,9 @@ struct Shared {
     faces: HashMap<u32, Option<Arc<Image>>>,
     /// Whose cameras are not wanted here.
     hidden: HashSet<u32>,
+    /// Everyone whose camera is on, and who turned theirs off: what comes of it after that is late.
+    on: HashSet<u32>,
+    off: HashSet<u32>,
 }
 
 /// **The others' cameras and voices** ([module docs](self)).
@@ -101,8 +104,11 @@ impl RoomMedia {
         };
         match kind {
             MEDIA_VIDEO if !payload.is_empty() => {
-                if lock(&self.shared).hidden.contains(&sender) {
-                    return false;
+                {
+                    let shared = lock(&self.shared);
+                    if shared.hidden.contains(&sender) || shared.off.contains(&sender) {
+                        return false;
+                    }
                 }
                 let mut decoders = lock(&self.decoders);
                 let decoder = match decoders.entry(sender) {
@@ -164,6 +170,14 @@ impl RoomMedia {
     /// The room as it is now, on the room's thread: who left, or turned their camera or microphone
     /// off, has no decoder any more.
     pub fn people(&self, room: &RoomState) {
+        {
+            let mut shared = lock(&self.shared);
+            let on = room.members.iter().filter(|m| m.camera).map(|m| m.id).collect();
+            let before = std::mem::replace(&mut shared.on, on);
+            let Shared { on, off, .. } = &mut *shared;
+            off.extend(before);
+            off.retain(|id| !on.contains(id));
+        }
         let off: Vec<u32> = lock(&self.decoders)
             .keys()
             .copied()
@@ -448,6 +462,22 @@ mod tests {
         let left: Vec<u8> = std::iter::from_fn(|| outbox.take()).map(|f| f[0]).collect();
         assert!(left.iter().filter(|&&k| k == MEDIA_VIDEO).count() <= 4);
         assert_eq!(left.iter().filter(|&&k| k == MEDIA_AUDIO_OPUS).count(), 25);
+    }
+
+    #[test]
+    fn a_picture_that_comes_after_its_camera_went_off_is_not_shown() {
+        let media = RoomMedia::with_output(Box::new(|| None), || {});
+        let frame = encode_client_frame(MEDIA_VIDEO, 1, &frames(1)[0].1).unwrap();
+        let frame = prefix_sender(7, &frame);
+        // The first one can be here before the room says that the camera is on.
+        assert!(media.on_binary(&frame));
+        media.people(&room(vec![member(7, true, false)]));
+        assert!(matches!(media.take_faces().remove(&7), Some(Some(_))));
+        media.people(&room(vec![member(7, false, false)]));
+        assert!(!media.on_binary(&frame));
+        assert!(matches!(media.take_faces().remove(&7), Some(None)));
+        media.people(&room(vec![member(7, true, false)]));
+        assert!(media.on_binary(&frame));
     }
 
     #[test]
