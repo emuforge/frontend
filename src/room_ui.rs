@@ -266,6 +266,7 @@ struct Drag {
 enum Swipe {
     Strip,
     Chat,
+    People,
     Settings,
 }
 
@@ -408,6 +409,9 @@ pub struct RoomUi {
     typed: String,
     reply_to: Option<(u64, String)>,
     chat_scroll: f32,
+    people_scroll: f32,
+    people_max: f32,
+    people_at: Rect,
     chat_lines: Vec<Line>,
     peeks: Vec<Peek>,
     knocks: Vec<Knock>,
@@ -517,6 +521,9 @@ impl RoomUi {
             typed: String::new(),
             reply_to: None,
             chat_scroll: 0.0,
+            people_scroll: 0.0,
+            people_max: 0.0,
+            people_at: Rect::default(),
             chat_lines: Vec::new(),
             peeks: Vec::new(),
             knocks: Vec::new(),
@@ -1041,6 +1048,8 @@ impl RoomUi {
     fn pressed(&self, hit: Hit, at: (f32, f32)) -> Press {
         let swipe = if self.settings && self.settings_body.contains(at) {
             Some((Swipe::Settings, self.settings_scroll))
+        } else if self.people && self.people_at.contains(at) {
+            Some((Swipe::People, self.people_scroll))
         } else if matches!(hit, Hit::Chat | Hit::Reply(_)) {
             self.chat_open.then_some((Swipe::Chat, self.chat_scroll))
         } else if at.1 > self.bar_y && self.strip_shows(at) && self.strip_max > 0.0 {
@@ -1057,7 +1066,7 @@ impl RoomUi {
         let Some((what, was)) = press.swipe else { return false };
         let by = match what {
             Swipe::Strip => at.0 - press.from.0,
-            Swipe::Chat | Swipe::Settings => at.1 - press.from.1,
+            Swipe::Chat | Swipe::People | Swipe::Settings => at.1 - press.from.1,
         };
         press.moved |= by.abs() > SWIPE_FROM * self.scale;
         if !press.moved {
@@ -1066,6 +1075,7 @@ impl RoomUi {
         match what {
             Swipe::Strip => self.strip_scroll = (was - by).clamp(0.0, self.strip_max),
             Swipe::Chat => self.chat_scroll = (was + by).max(0.0),
+            Swipe::People => self.people_scroll = (was - by).clamp(0.0, self.people_max),
             Swipe::Settings => self.settings_scroll = (was - by).clamp(0.0, self.settings_max),
         }
         self.changed = true;
@@ -1132,6 +1142,7 @@ impl RoomUi {
             Hit::Menu => does.push(UiDoes::Menu),
             Hit::People => {
                 self.people = !self.people;
+                self.people_scroll = 0.0;
                 self.games = false;
                 self.input = None;
             }
@@ -1261,6 +1272,9 @@ impl RoomUi {
             _ if self.settings => {
                 self.settings_scroll = (self.settings_scroll + by).clamp(0.0, self.settings_max);
             }
+            _ if self.people && self.people_at.contains(at) => {
+                self.people_scroll = (self.people_scroll + by).clamp(0.0, self.people_max);
+            }
             _ if at.1 > self.bar_y => {
                 self.strip_scroll = (self.strip_scroll + by).clamp(0.0, self.strip_max);
             }
@@ -1357,6 +1371,13 @@ impl RoomUi {
         };
         let hit = targets[at].1;
         match button {
+            // The list has nothing to choose, and so scrolls.
+            Button::Up | Button::Down
+                if self.people && self.people_max > 0.0 && hit == Hit::People =>
+            {
+                let by = if button == Button::Up { -58.0 } else { 58.0 } * self.scale;
+                self.people_scroll = (self.people_scroll + by).clamp(0.0, self.people_max);
+            }
             Button::Up | Button::Down if hit == Hit::Slider => {
                 let step = if button == Button::Up { VOLUME_STEP } else { -VOLUME_STEP };
                 let from = if self.muted { 0.0 } else { self.volume };
@@ -2852,9 +2873,18 @@ impl RoomUi {
             self.face_b,
             p.accent_text,
         );
-        let mut y = r.y + head + 6.0 * s;
+        let list = Rect::new(r.x, r.y + head, r.w, r.h - head);
+        self.people_at = r;
+        self.people_max = (12.0 * s + row_h * people.len() as f32 - list.h).max(0.0);
+        self.people_scroll = self.people_scroll.min(self.people_max);
+        canvas.push_clip(list);
+        let mut y = list.y + 6.0 * s - self.people_scroll;
         for member in people {
             let row = Rect::new(r.x + 6.0 * s, y, r.w - 12.0 * s, row_h - 4.0 * s);
+            if row.y + row.h < list.y {
+                y += row_h;
+                continue;
+            }
             self.lights.push(row);
             if self.hovered(row) {
                 canvas.rounded(row, 8.0 * s, p.hover);
@@ -2941,6 +2971,7 @@ impl RoomUi {
                 break;
             }
         }
+        canvas.pop_clip();
         canvas.pop_clip();
         self.hits.push((r, Hit::Inside));
     }
@@ -3287,11 +3318,11 @@ fn open_tile(canvas: &mut Canvas<'_>, r: Rect, corner: f32, cut: bool) -> Rect {
 
 /// A soft light around a rectangle, on what is drawn already.
 fn glow(canvas: &mut Canvas<'_>, r: Rect, radius: f32, spread: f32, colour: Rgba) {
-    const RINGS: usize = 6;
-    let step = spread / RINGS as f32;
-    for ring in 0..RINGS {
+    let rings = (spread / 1.2).round().max(6.0) as usize;
+    let step = spread / rings as f32;
+    for ring in 0..rings {
         let out = step * (ring + 1) as f32;
-        let fade = 1.0 - ring as f32 / RINGS as f32;
+        let fade = 1.0 - ring as f32 / rings as f32;
         let alpha = (150.0 * fade * fade) as u8;
         canvas.outline(r.inset(-out), radius + out, step + 0.5, colour.alpha(alpha));
     }
@@ -3871,6 +3902,28 @@ mod tests {
         ui.pointer((from.0 - 150.0, from.1), Pointer::Move, &r);
         assert_eq!(ui.pointer((from.0 - 150.0, from.1), Pointer::Up, &r).1, []);
         assert!((ui.strip_scroll - 150.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn a_long_list_of_people_scrolls() {
+        let mut ui = RoomUi::new();
+        let mut r = room(1);
+        for id in 4..20 {
+            r.state.members.push(Member { id, name: "x".into(), ..r.state.members[2].clone() });
+        }
+        ui.people = true;
+        drawn(&mut ui, &r);
+        assert!(ui.people_max > 0.0);
+        let at = (100.0, ui.people_at.y + 200.0);
+        ui.pointer(at, Pointer::Down, &r);
+        ui.pointer((at.0, at.1 - 90.0), Pointer::Move, &r);
+        ui.pointer((at.0, at.1 - 90.0), Pointer::Up, &r);
+        assert!((ui.people_scroll - 90.0).abs() < 1.0);
+        ui.wheel(at, -1.0);
+        assert!((ui.people_scroll - 50.0).abs() < 1.0);
+        ui.focus = Some(Hit::People);
+        ui.press(Button::Down, &r);
+        assert!(ui.people && ui.people_scroll > 100.0);
     }
 
     #[test]
