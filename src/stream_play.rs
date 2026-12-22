@@ -535,6 +535,7 @@ impl Playing {
                 FromRoom::Chat(_)
                 | FromRoom::Notice { .. }
                 | FromRoom::Waiting { .. }
+                | FromRoom::Links { .. }
                 | FromRoom::Knocks { .. } => {}
             }
             let words = lock(&self.room).as_mut().and_then(|room| room.hear(message.clone()));

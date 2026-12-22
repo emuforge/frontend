@@ -681,7 +681,7 @@ impl RoomUi {
                     false
                 }
             }
-            FromRoom::Waiting { .. } => false,
+            FromRoom::Waiting { .. } | FromRoom::Links { .. } => false,
         }
     }
 

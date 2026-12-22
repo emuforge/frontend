@@ -79,6 +79,18 @@ impl RoomView {
                 }
                 Some(words)
             }
+            FromRoom::Links { links } => {
+                // The addresses stay, with the new tokens in them.
+                if let Some(old) = &mut self.links {
+                    for (address, token) in
+                        [(&mut old.play, links.play), (&mut old.watch, links.watch)]
+                    {
+                        let end = address.rfind('=').map_or(0, |at| at + 1);
+                        address.replace_range(end.., &token);
+                    }
+                }
+                None
+            }
             FromRoom::Notice { text } => Some(text),
             FromRoom::Ended { reason } => Some(reason),
             FromRoom::Welcome { .. } | FromRoom::Waiting { .. } | FromRoom::Knocks { .. } => None,
@@ -102,6 +114,18 @@ impl RoomView {
 mod tests {
     use super::*;
     use forge_stream::room::Game;
+
+    #[test]
+    fn new_links_keep_their_address() {
+        let address = |token: &str| format!("https://home:8443/#room=r1&invite={token}");
+        let links = |play: &str, watch: &str| Links { play: play.into(), watch: watch.into() };
+        let mut room = RoomView {
+            links: Some(links(&address("a"), &address("b"))),
+            ..RoomView::default()
+        };
+        assert_eq!(room.hear(FromRoom::Links { links: links("c", "d") }), None);
+        assert_eq!(room.links, Some(links(&address("c"), &address("d"))));
+    }
 
     fn view(you: u32) -> RoomView {
         let member = |id, role| Member {
