@@ -2,6 +2,31 @@
 
 Versioned release notes for the emuforge frontend.
 
+## 0.2.2
+
+Games that run on your server, and playing them together.
+
+### New
+
+- **Stream and Co-op** beside **Play**, for the games of an emuserver that the app is paired with. The game runs on the
+  server, and its picture comes to the app.
+  - The GPU decodes it on Linux, Windows, macOS, iOS and Android where it can, and the processor elsewhere.
+  - The picture has the size of your screen, and the menu over the game has the stream's settings and figures (`F3`).
+- **Rooms:** up to four play one game, in the app and in browsers, and more can watch.
+  - A red **LIVE** light on the home screen says that somebody plays. Press it to ask to play or to watch, or come in by
+    an invite link, also on a server that the app is not paired with.
+  - The room's bar under the game has the people, their controllers, the chat and the server's games. It is laid out as
+    SealSkin's collaboration room, in your theme.
+  - **Webcams and voices,** with the choice of the camera and the microphone, and a way to mute someone for yourself.
+  - A connection that is lost comes back by itself.
+- **Your server's sign-in settings** in the app, for its admins.
+
+### Better
+
+- **Phones:** larger rows and buttons in every menu, words that are no longer too small, Android's own keyboard for text,
+  and Back goes one step at a time.
+- **Resume** and **Quit** stand side by side at the top of the menu over a game.
+
 ## 0.2.1
 
 Arcade games, your own server, and touch controls that fit the game.

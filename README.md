@@ -62,6 +62,9 @@ libretro cores (`emuforge --libretro /path/to/cores` or **Settings -> Cores**). 
 - **Works with any input:** gamepad-first navigation (including an on-screen keyboard), keyboard,
   mouse, and touch, with per-platform and per-game controller remapping on real console SVG diagrams
   and an in-game pause menu with savestate thumbnails.
+- **Your own server, and friends in it:** paired with an [emuserver](https://github.com/emuforge/emuserver), the app plays
+  its library, streams the games that run there, and joins co-op rooms for four players with webcams, voices and a chat
+  ([how](docs/using.md#live-co-op-rooms)).
 - **Offline-first metadata & artwork:** optional lookups from emuforge's hub, REG-Vault, Hasheous,
   and SteamGridDB (personal API key), cached locally in `library.sqlite` and completely silent when
   offline (`online = off`).

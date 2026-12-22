@@ -16,6 +16,8 @@ The frontend is licensed under **MPL-2.0** (`COPYING`), with full third-party no
 - **Library and saves:** see [Library, metadata and artwork](library.md) for ROM identification,
   artwork sources, and offline behavior, and [Saves and savestates](saves.md) for how battery saves
   and savestate slots are shared with standalone emulators.
+- **Your own server and co-op:** [Live co-op rooms](using.md#live-co-op-rooms) has rooms, webcams and voices in the app,
+  and [emuserver's guide](https://emuforge.org/server/docs/coop/) how to host them.
 - **Supported systems:** see [Supported systems and cores](systems.md) for all 22 official emuforge
   systems, recognized folder names, and file extensions.
 - **Frontend integrators and contributors:** read [Integrating emuforge cores](integrating.md) to

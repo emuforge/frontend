@@ -18,6 +18,9 @@ four distinct desktop and mobile themes while idling at near-zero CPU.
 - **Gamepad-first from boot to pause:** browse, search with an on-screen keyboard, remap
   controllers on real console diagrams, switch regions or versions, and open an in-game pause menu
   with savestate thumbnails without ever reaching for a mouse.
+- **Your own server, and friends in it:** paired with an [emuserver](https://emuforge.org/server/), the app plays its
+  library, streams the games that run there, and joins rooms where up to four play one game, with webcams, voices and a
+  chat.
 - **Optional third-party libretro support on desktop:** point emuforge at an existing libretro
   cores folder to run alternative cores alongside official emuforge cores per system or per game.
 
