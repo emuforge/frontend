@@ -274,17 +274,15 @@ fn main() -> ExitCode {
     if force_mobile {
         front.home.mobile_mode = true;
     }
-    if agent_mode {
+    let ran = if agent_mode {
         let mut host = forge_app::agent::AgentHost::new(&mut front);
-        return match host.run_stdio() {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(e) => {
-                eprintln!("emuforge: agent I/O error: {e}");
-                ExitCode::FAILURE
-            }
-        };
-    }
-    match forge_app::shell::run("emuforge", fullscreen, &mut front) {
+        host.run_stdio().map_err(|e| format!("agent I/O error: {e}"))
+    } else {
+        forge_app::shell::run("emuforge", fullscreen, &mut front).map_err(|e| e.to_string())
+    };
+    drop(front);
+    frontend::stream_play::say_goodbyes();
+    match ran {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("emuforge: {e}");
