@@ -415,6 +415,41 @@ mod tests {
     }
 
     #[test]
+    fn behind_another_app_both_are_let_go_and_come_back_if_they_were_on() {
+        let outbox = Arc::<Outbox>::default();
+        let chosen = (String::new(), String::new());
+        let capture = RoomCapture::with_sources(Box::new(Generated), outbox.clone(), chosen, || {});
+        let runs = |wanted: (bool, bool)| {
+            let end = Instant::now() + Duration::from_secs(3);
+            let mut last = None;
+            while Instant::now() < end && last != Some(wanted) {
+                for said in capture.said() {
+                    if let Said::Media { camera, mic } = said {
+                        last = Some((camera, mic));
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            last == Some(wanted)
+        };
+        capture.ask(Ask::Camera(true));
+        assert!(runs((true, false)));
+        capture.ask(Ask::Away(true));
+        assert!(runs((false, false)));
+        while outbox.take().is_some() {}
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(outbox.take().is_none(), "nothing is taken meanwhile");
+        capture.ask(Ask::Away(false));
+        assert!(runs((true, false)), "the camera alone was on");
+        // Off before it went away: it stays off.
+        capture.ask(Ask::Camera(false));
+        assert!(runs((false, false)));
+        capture.ask(Ask::Away(true));
+        capture.ask(Ask::Away(false));
+        assert!(!runs((true, false)));
+    }
+
+    #[test]
     fn a_microphones_quiet_is_not_sent_and_no_word_is_cut() {
         let mut encoder = SoundEncoder::new().unwrap();
         let mut decoder = opus::Decoder::new(48_000, opus::Channels::Mono).unwrap();

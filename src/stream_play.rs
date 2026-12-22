@@ -1178,6 +1178,8 @@ pub struct NativeBar {
     stats_changed: bool,
     /// When the overlay's figures were taken last.
     read_at: Instant,
+    /// The overlay's text, with its glyphs.
+    text: crate::draw::Text,
     /// This device's camera and microphone.
     capture: RoomCapture,
     /// The chosen microphone and camera, and whether they were chosen since they were taken.
@@ -1224,6 +1226,7 @@ impl NativeBar {
             mbps: None,
             stats_changed: false,
             read_at: Instant::now(),
+            text: crate::draw::Text::new(),
         }
     }
 
@@ -1333,7 +1336,7 @@ impl NativeBar {
         }
     }
 
-    /// All that is over the game now: the room's bar and the figures.
+    /// The room's bar, where there is a room, and the stats overlay.
     fn paint(&mut self, canvas: &mut crate::draw::Canvas<'_>) {
         let u = self.theme.unit(canvas.size()).max(0.75);
         if self.coop()
@@ -1345,14 +1348,13 @@ impl NativeBar {
     }
 
     /// The stats overlay, at the top left, under the bar where there is one.
-    fn draw_figures(&self, canvas: &mut crate::draw::Canvas<'_>, top: f32) {
+    fn draw_figures(&mut self, canvas: &mut crate::draw::Canvas<'_>, top: f32) {
         let Some((mode, readings)) = &self.readings else { return };
         let u = self.theme.unit(canvas.size()).max(0.75);
         let frametimes = lock(&self.playing.frametimes).0.clone();
-        let mut text = crate::draw::Text::new();
         crate::stream_hud::draw(
             canvas,
-            &mut text,
+            &mut self.text,
             *mode,
             readings,
             &frametimes,
@@ -1526,6 +1528,14 @@ impl forge_app::shell::GameBar for NativeBar {
         true
     }
 
+    fn pictures(&mut self, frame: &mut forge_app::ui_gpu::UiFrame) -> bool {
+        self.coop() && self.bar.pictures(frame)
+    }
+
+    fn set_gpu(&mut self, on: bool) {
+        self.bar.set_gpu(on);
+    }
+
     fn pointer(&mut self, (x, y): (f64, f64), what: forge_app::shell::Pointer) -> bool {
         if !self.coop() {
             return false;
@@ -1581,6 +1591,15 @@ impl forge_app::shell::GameBar for NativeBar {
                 self.stats_changed = true;
             }
             _ => {}
+        }
+    }
+
+    fn away(&mut self, away: bool) {
+        self.capture.ask(AskDevice::Away(away));
+        // Now, as a system may stop the app soon after.
+        if away && self.runs != (false, false) {
+            self.runs = (false, false);
+            self.say_media();
         }
     }
 

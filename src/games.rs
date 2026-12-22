@@ -411,10 +411,10 @@ mod tests {
                 .map(|p| p.strip_prefix(home.path()).expect("in it").to_string_lossy().into_owned())
                 .collect()
         };
-        assert_eq!(
-            of("a.m3u"),
-            ["a.m3u", "discs/1.cue", "discs/2.chd", "discs/one.bin", "discs/2.sbi"]
-        );
+        // A disk that takes a name in any case gives the track as the sheet writes it.
+        let track = if home.path().join("discs/ONE.BIN").exists() { "ONE.BIN" } else { "one.bin" };
+        let track = format!("discs/{track}");
+        assert_eq!(of("a.m3u"), ["a.m3u", "discs/1.cue", "discs/2.chd", &track, "discs/2.sbi"]);
         assert_eq!(of("discs/other.bin"), ["discs/other.bin"]);
     }
 
