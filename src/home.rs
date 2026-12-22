@@ -3543,7 +3543,7 @@ impl Home {
         self.say("Cleared manual edits for this title");
     }
 
-    fn open_game_context(&mut self, at: (f32, f32)) {
+    pub(crate) fn open_game_context(&mut self, at: (f32, f32)) {
         let Some(group) = self.chosen_group().cloned() else { return };
         let entry = self.entry(group.chosen()).clone();
         let title = self.display_name(&entry);
@@ -4557,7 +4557,16 @@ impl Home {
         }
         if let Some(menu) = self.context.clone() {
             let mut chits = Vec::new();
-            meta_ui::draw_context_menu(canvas, &mut self.text, theme, u, full, &menu, &mut chits);
+            meta_ui::draw_context_menu(
+                canvas,
+                &mut self.text,
+                theme,
+                u,
+                full,
+                &menu,
+                Some(fm.safe),
+                &mut chits,
+            );
             for (r, h) in chits {
                 self.hits.push((r, Hit::Context(h)));
             }
@@ -6290,12 +6299,19 @@ impl Home {
             },
             StartAction::Settings,
         ));
-        items.push((
-            if self.is_fullscreen { ui::EXIT_FULLSCREEN } else { ui::FULLSCREEN },
-            if self.is_fullscreen { "Exit Fullscreen".into() } else { "Enter Fullscreen".into() },
-            "F11".into(),
-            StartAction::Fullscreen,
-        ));
+        // An app on Android has the whole screen.
+        if !self.system_keyboard {
+            items.push((
+                if self.is_fullscreen { ui::EXIT_FULLSCREEN } else { ui::FULLSCREEN },
+                if self.is_fullscreen {
+                    "Exit Fullscreen".into()
+                } else {
+                    "Enter Fullscreen".into()
+                },
+                "F11".into(),
+                StartAction::Fullscreen,
+            ));
+        }
         // A browser closes its tabs itself.
         if !cfg!(target_family = "wasm") {
             items.push((ui::CLOSE, "Quit emuforge".into(), String::new(), StartAction::Quit));
@@ -6468,6 +6484,11 @@ impl Home {
         let anim_t = if canvas.is_gpu() { self.anim.overlay_fade.quint() } else { 1.0 };
         canvas.fill(area, c.shade.alpha(crate::anim::fade_alpha(c.shade.3, anim_t)));
         self.hits.push((area, Hit::StartOutside));
+        let area = if self.is_mobile_mode() {
+            crate::mobile::FrameMetrics::compute(canvas.size(), self.display, true).safe
+        } else {
+            area
+        };
 
         if self.theme.style == crate::theme::UiStyle::Deck {
             // DECK SteamOS-style left slide-out Quick Menu drawer.
@@ -6475,7 +6496,13 @@ impl Home {
             let glass = if light { Rgba(255, 255, 255, 245) } else { Rgba(15, 22, 40, 244) };
             let border = if light { c.high } else { Rgba(255, 255, 255, 42) };
             let pad = 14.0 * u;
-            let w = (376.0 * u).min(area.w - pad * 2.0);
+            // The rows have what the panel's head and its insets leave.
+            let room = area.h - pad * 2.0 - 92.0 * u;
+            let touch = self.is_mobile_mode();
+            let (columns, touch_row) =
+                if touch { crate::mobile::menu_rows(items.len(), room, u) } else { (1, 0.0) };
+            let rows = items.len().div_ceil(columns).max(1);
+            let w = (376.0 * u * columns as f32).min(area.w - pad * 2.0);
             let slide = (1.0 - anim_t) * (w + pad);
             let panel = Rect::new(
                 area.x + pad - slide,
@@ -6534,9 +6561,16 @@ impl Home {
             y += 12.0 * u;
 
             let avail_h = (inner.y + inner.h - y).max(120.0 * u);
-            let row_h = (avail_h / items.len().max(1) as f32).clamp(36.0 * u, 48.0 * u);
+            let row_h = if touch {
+                touch_row
+            } else {
+                (avail_h / items.len().max(1) as f32).clamp(36.0 * u, 48.0 * u)
+            };
+            let gap = if touch { 4.0 * u } else { 6.0 * u };
+            let col_w = (inner.w - 8.0 * u * (columns - 1) as f32) / columns as f32;
             for (i, (icon, label, badge, act)) in items.iter().enumerate() {
-                let r = Rect::new(inner.x, y, inner.w, row_h - 6.0 * u);
+                let x = inner.x + (i / rows) as f32 * (col_w + 8.0 * u);
+                let r = Rect::new(x, y + (i % rows) as f32 * row_h, col_w, row_h - gap);
                 let is_quit = *act == StartAction::Quit;
                 let active = i == chosen;
                 let bg = if active {
@@ -6601,7 +6635,6 @@ impl Home {
                     );
                 }
                 self.hits.push((r, Hit::StartItem(i)));
-                y += row_h;
             }
             return;
         }
@@ -6610,10 +6643,20 @@ impl Home {
         let quota_h = if show_quota { 34.0 * u } else { 0.0 };
         let header_and_pad = 72.0 * u + quota_h + 16.0 * u;
         let max_panel_h = (area.h - 24.0 * u).max(180.0 * u);
-        let row_h =
-            ((max_panel_h - header_and_pad) / items.len().max(1) as f32).clamp(32.0 * u, 44.0 * u);
-        let w = (area.w * 0.48).clamp(420.0 * u, 540.0 * u).min(area.w - 28.0 * u);
-        let h = (header_and_pad + items.len() as f32 * row_h).min(max_panel_h);
+        let room = max_panel_h - header_and_pad;
+        let touch = self.is_mobile_mode();
+        let (columns, row_h) = if touch {
+            crate::mobile::menu_rows(items.len(), room, u)
+        } else {
+            (1, (room / items.len().max(1) as f32).clamp(32.0 * u, 44.0 * u))
+        };
+        let rows = items.len().div_ceil(columns).max(1);
+        let w = if columns > 1 {
+            (380.0 * u * columns as f32).min(area.w - 28.0 * u)
+        } else {
+            (area.w * 0.48).clamp(420.0 * u, 540.0 * u).min(area.w - 28.0 * u)
+        };
+        let h = (header_and_pad + rows as f32 * row_h).min(max_panel_h);
         let panel = Rect::new(area.x + (area.w - w) / 2.0, area.y + (area.h - h) / 2.0, w, h);
         let is_folio = self.theme.style == crate::theme::UiStyle::Folio;
         let is_kart = self.theme.style == crate::theme::UiStyle::Kart;
@@ -6664,7 +6707,13 @@ impl Home {
         let item_fs = (row_h * 0.36).clamp(13.0 * u, 15.5 * u);
         let badge_fs = (row_h * 0.29).clamp(10.5 * u, 12.5 * u);
         for (i, (icon, label, badge, _)) in items.iter().enumerate() {
-            let r = Rect::new(panel.x + 14.0 * u, y, w - 28.0 * u, (row_h - 4.0 * u).max(28.0 * u));
+            let col_w = (w - 28.0 * u) / columns as f32;
+            let r = Rect::new(
+                panel.x + 14.0 * u + (i / rows) as f32 * col_w,
+                y + (i % rows) as f32 * row_h,
+                col_w,
+                (row_h - if touch { 2.0 * u } else { 4.0 * u }).max(28.0 * u),
+            );
             if i == chosen {
                 canvas.rounded(r, 9.0 * u, c.raised);
                 if is_folio || is_kart {
@@ -6727,7 +6776,6 @@ impl Home {
                 );
             }
             self.hits.push((r, Hit::StartItem(i)));
-            y += row_h;
         }
     }
 

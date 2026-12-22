@@ -2496,7 +2496,7 @@ pub fn draw_mobile(home: &mut Home, canvas: &mut Canvas<'_>, fm: FrameMetrics) {
         home.draw_mobile_search_bar(canvas, sbar, u);
         cur_y += sh + 6.0 * u;
 
-        let scope_h = 38.0 * u;
+        let scope_h = 44.0 * u;
         let scope_r = Rect::new(safe.x + pad, cur_y, safe.w - pad * 2.0, scope_h);
         home.draw_mobile_search_scope(canvas, scope_r, u);
         cur_y += scope_h + 6.0 * u;
@@ -2595,7 +2595,16 @@ pub fn draw_mobile(home: &mut Home, canvas: &mut Canvas<'_>, fm: FrameMetrics) {
     }
     if let Some(menu) = home.context.clone() {
         let mut chits = Vec::new();
-        meta_ui::draw_context_menu(canvas, &mut home.text, &theme, u, full, &menu, &mut chits);
+        meta_ui::draw_context_menu(
+            canvas,
+            &mut home.text,
+            &theme,
+            u,
+            full,
+            &menu,
+            Some(fm.safe),
+            &mut chits,
+        );
         for (r, h) in chits {
             home.hits.push((r, Hit::Context(h)));
         }

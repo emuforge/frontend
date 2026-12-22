@@ -139,15 +139,24 @@ pub fn draw_context_menu(
     u: f32,
     viewport: Rect,
     menu: &ContextMenu,
+    // The part of a touch screen that is free of its edges.
+    touch: Option<Rect>,
     hits: &mut Vec<(Rect, ContextHit)>,
 ) {
     let c = &theme.colours;
     hits.push((viewport, ContextHit::Outside));
-    let w = (280.0 * u).min(viewport.w - 24.0 * u);
-    let row_h = 40.0 * u;
+    let viewport = touch.unwrap_or(viewport);
     let head_h = 34.0 * u;
     let pad = 8.0 * u;
-    let h = head_h + menu.items.len() as f32 * row_h + pad * 2.0;
+    let (columns, row_h) = if touch.is_some() {
+        let room = viewport.h - 16.0 * u - head_h - pad * 2.0;
+        crate::mobile::menu_rows(menu.items.len(), room, u)
+    } else {
+        (1, 40.0 * u)
+    };
+    let rows = menu.items.len().div_ceil(columns);
+    let w = (280.0 * u * columns as f32).min(viewport.w - 24.0 * u);
+    let h = head_h + rows as f32 * row_h + pad * 2.0;
     let x = menu.at.0.clamp(viewport.x + 8.0 * u, (viewport.x + viewport.w - w - 8.0 * u).max(8.0));
     let y = menu.at.1.clamp(viewport.y + 8.0 * u, (viewport.y + viewport.h - h - 8.0 * u).max(8.0));
     let panel = Rect::new(x, y, w, h);
@@ -165,8 +174,10 @@ pub fn draw_context_menu(
     canvas.fill(Rect::new(panel.x + 10.0 * u, panel.y + head_h, panel.w - 20.0 * u, 1.0), c.high);
 
     for (i, (icon, label, _, danger)) in menu.items.iter().enumerate() {
-        let ry = panel.y + head_h + pad + i as f32 * row_h;
-        let row = Rect::new(panel.x + 6.0 * u, ry, panel.w - 12.0 * u, row_h - 2.0 * u);
+        let ry = panel.y + head_h + pad + (i % rows) as f32 * row_h;
+        let col_w = (panel.w - 12.0 * u) / columns as f32;
+        let rx = panel.x + 6.0 * u + (i / rows) as f32 * col_w;
+        let row = Rect::new(rx, ry, col_w, row_h - 2.0 * u);
         if i == menu.chosen {
             canvas.rounded(row, 8.0 * u, if *danger { c.danger } else { c.accent });
         }
@@ -177,7 +188,7 @@ pub fn draw_context_menu(
         } else {
             c.text
         };
-        let by = row.y + row.h * 0.66;
+        let by = row.y + row.h * 0.5 + 6.0 * u;
         text.draw(canvas, (row.x + 12.0 * u, by), icon, 17.0 * u, Face::Icons, ink);
         let fitted = text.fit(label, 15.0 * u, Face::Regular, row.w - 46.0 * u);
         text.draw(canvas, (row.x + 38.0 * u, by), &fitted, 15.0 * u, Face::Regular, ink);

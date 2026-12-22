@@ -2541,6 +2541,73 @@ mod tests {
         }
     }
 
+    /// A phone upright and on its side, with what its camera and its gesture bar take.
+    const PHONES: [(u32, u32, [u32; 4]); 2] =
+        [(1344, 2992, [0, 151, 0, 144]), (2992, 1344, [151, 0, 144, 0])];
+
+    #[test]
+    fn the_menus_of_a_phone_are_clear_of_its_edges_and_high_enough_for_a_thumb() {
+        for style in [UiStyle::Deck, UiStyle::Folio, UiStyle::Kart, UiStyle::Forge01] {
+            for (width, height, insets) in PHONES {
+                let (_tmp, mut front) = make_front();
+                front.home.theme.style = style;
+                let mut host = AgentHost::new(&mut front);
+                host.handle(&json!({
+                    "cmd": "resize", "width": width, "height": height, "touch": true,
+                    "scale": 3.0, "insets": insets,
+                }));
+                for (menu, group) in [("start", "Menu Item"), ("context", "Context Action")] {
+                    match menu {
+                        "start" => host.front.home.start_menu = Some(0),
+                        _ => {
+                            host.front.home.start_menu = None;
+                            host.front.home.open_game_context((9000.0, 9000.0));
+                        }
+                    }
+                    let snap = host.handle(&json!({ "cmd": "snapshot" }));
+                    let on = format!("{style:?} {width}x{height} {menu}");
+                    let modal = snap["ok"]["regions"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .rfind(|r| r["kind"] == "modal");
+                    let modal = modal.unwrap_or_else(|| panic!("{on}: no menu"));
+                    let at = |rect: &Value, i: usize| rect[i].as_f64().unwrap();
+                    let r = &modal["rect"];
+                    let [left, top, right, bottom] = insets.map(f64::from);
+                    assert!(at(r, 0) >= left && at(r, 1) >= top, "{on}: {r}");
+                    assert!(at(r, 0) + at(r, 2) <= f64::from(width) - right + 1.0, "{on}: {r}");
+                    assert!(at(r, 1) + at(r, 3) <= f64::from(height) - bottom + 1.0, "{on}: {r}");
+                    let rows = snap["ok"]["elements"].as_array().unwrap();
+                    let rows = rows.iter().filter(|e| {
+                        e["label"].as_str().is_some_and(|label| label.starts_with(group))
+                    });
+                    for row in rows {
+                        assert!(at(&row["rect"], 3) >= 40.0 * 3.0, "{on}: {row}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_back_of_a_phone_closes_what_is_open_before_it_leaves() {
+        use forge_app::shell::Flow;
+        let (_tmp, mut front) = make_front();
+        let (width, height, insets) = PHONES[0];
+        AgentHost::new(&mut front).handle(&json!({
+            "cmd": "resize", "width": width, "height": height, "touch": true,
+            "scale": 3.0, "insets": insets,
+        }));
+        front.home.systems_sheet = true;
+        assert!(matches!(front.home.close(), Flow::Stay));
+        assert!(!front.home.systems_sheet);
+        front.home.search.open = true;
+        assert!(matches!(front.home.close(), Flow::Stay));
+        assert!(!front.home.search.open);
+        assert!(matches!(front.home.close(), Flow::Leave));
+    }
+
     #[test]
     fn no_button_is_hidden_by_a_small_screen() {
         use crate::home::Layout;
