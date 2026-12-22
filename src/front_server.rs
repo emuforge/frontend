@@ -642,6 +642,7 @@ impl Front {
             || self.home.wants_stream.is_some()
             || !self.home.save_asks.is_empty()
             || self.home.rooms.asks()
+            || self.not_shown().any(|s| self.server.watches.iter().all(|w| w.server != s.id))
             || self.home.wants_download.is_some()
             || self.home.wants_cancel
             || self.home.answered.is_some()
@@ -921,16 +922,19 @@ impl Front {
         });
     }
 
+    /// The servers that this device is paired with and whose library is not the one shown.
+    fn not_shown(&self) -> impl Iterator<Item = &ServerProfile> {
+        let link = self.server.link.as_ref().map(|link| &link.server);
+        let active = self.settings.active_server.as_ref();
+        let servers = self.settings.servers.iter();
+        servers.filter(move |s| link != Some(&s.id) && active != Some(&s.id))
+    }
+
     /// Keeps an eye on the live rooms of each server that this device is paired with, and does what
     /// was chosen on their screen.
     fn rooms_woken(&mut self) {
         let mut changed = false;
-        let shown = self.server.link.as_ref().map(|link| link.server.clone());
-        let watched: Vec<ServerProfile> = (self.settings.servers.iter())
-            .filter(|s| shown.as_ref() != Some(&s.id))
-            .filter(|s| self.settings.active_server.as_ref() != Some(&s.id))
-            .cloned()
-            .collect();
+        let watched: Vec<ServerProfile> = self.not_shown().cloned().collect();
         self.server.watches.retain(|watch| {
             watched
                 .iter()
