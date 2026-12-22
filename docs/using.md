@@ -56,6 +56,16 @@ Desktop builds link zero emulator crates at compile time:
 | Toggle fullscreen | | `F11`, `Alt+Enter` | Window button |
 | Open in-game pause menu | Home / Guide | `F1`, `Escape` | Top bar / Back |
 
+## Live co-op rooms
+
+With an [emuserver](https://github.com/emuforge/emuserver), a red **LIVE** light blinks at the top of the home screen
+while people play together on a server that the app is paired with, also one whose library is not the one that is shown.
+Press it, or go up to it with the D-pad, for the list of rooms: **Ask to play** or **Ask to watch** asks the room's host,
+and **Return** goes back into a room that you were in.
+
+**Join by link** enters the room of an invite link that you copied, on any server, paired or not. On Android, the
+pairing screen takes the link too. **Live Rooms** in the start menu opens the same screen when no light is on.
+
 ## In-game pause menu
 
 While playing, pressing the gamepad Home/Guide button (or `F1` / `Escape`) pauses emulation over

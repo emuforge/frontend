@@ -230,6 +230,7 @@ fn draw_floating_topbar(home: &mut Home, canvas: &mut Canvas<'_>, bar: Rect, u: 
 
     // Search circular pill
     draw_circle_pill(home, canvas, &mut right, ui::SEARCH, Hit::Search, home.search.open, 0);
+    let right = crate::live_rooms::draw_light(home, canvas, right, cy, pill_h, u);
 
     // Center unified floating System Capsule Rail: [ LB | Favs | All | NES | SNES | ... | RB ]
     let rail_x = brand_r.x + brand_r.w + 14.0 * u;
@@ -2574,6 +2575,8 @@ pub fn draw_mobile(home: &mut Home, canvas: &mut Canvas<'_>, fm: FrameMetrics) {
     canvas.push_region(UiRegionKind::BottomBar, "deck_mobile_nav", "Mobile Navigation", nav_r);
     draw_mobile_bottom_nav(home, canvas, nav_r, size, u);
 
+    crate::live_rooms::draw_strip(home, canvas, u);
+
     // Modals & bottom sheets on top of everything.
     let full = Rect::new(0.0, 0.0, size.0, size.1);
     if home.systems_sheet {
@@ -2623,6 +2626,7 @@ pub fn draw_mobile(home: &mut Home, canvas: &mut Canvas<'_>, fm: FrameMetrics) {
     home.draw_transfer(canvas, safe, u);
     home.draw_letter(canvas, safe, u);
     home.draw_save_picker(canvas, full, safe, u);
+    crate::live_rooms::draw(home, canvas, full, safe, u);
     if let Some(yes) = home.quit_confirm {
         home.draw_quit_confirm(canvas, full, u, yes);
     }
@@ -2756,7 +2760,7 @@ fn draw_deck_mobile_topbar(
         if search_lit { c.on_accent } else { c.text },
     );
     home.hits.push((search_r, Hit::Search));
-    right = search_r.x - 7.0 * u;
+    right = crate::live_rooms::draw_light(home, canvas, search_r.x - 7.0 * u, cy, pill_h, u);
 
     // Compact floating System Capsule Rail in remaining center space!
     let rail_x = brand_r.x + brand_r.w + 7.0 * u;

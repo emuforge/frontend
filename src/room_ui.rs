@@ -806,11 +806,15 @@ impl RoomUi {
         self.input.is_some()
     }
 
-    /// Gives a controller the UI, or the game back (the co-op bar's hotkey). A hidden bar shows.
+    /// Gives a controller the UI, or the game back (the co-op bar's hotkey). A hidden bar shows, and
+    /// the card of someone who asks to come in is what is chosen first.
     pub fn toggle(&mut self) {
         self.keyed = !self.keyed;
         if self.keyed {
             self.shown = true;
+            if let Some(first) = self.knocks.first() {
+                self.focus = Some(Hit::Admit(0, Some(first.wants)));
+            }
         } else {
             self.close_all();
         }
@@ -3573,6 +3577,17 @@ mod tests {
             [UiDoes::Room(ToRoom::Admit { knock: "k2".into(), role: None })]
         );
         assert!(ui.knocks.is_empty());
+
+        // A controller that is given the bar is on the card, for what they asked.
+        let k3 = Knock { id: "k3".into(), name: "Cy".into(), wants: Role::Viewer, since: 3000 };
+        assert!(ui.hear(&FromRoom::Knocks { knocks: vec![k3] }, 1));
+        assert!(!ui.is_open(), "the game keeps its controls until then");
+        ui.toggle();
+        drawn(&mut ui, &r);
+        assert_eq!(
+            ui.press(Button::South, &r),
+            [UiDoes::Room(ToRoom::Admit { knock: "k3".into(), role: Some(Role::Viewer) })]
+        );
     }
 
     #[test]

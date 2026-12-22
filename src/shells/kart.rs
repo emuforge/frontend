@@ -307,7 +307,7 @@ fn draw_marquee_header(home: &mut Home, canvas: &mut Canvas<'_>, bar: Rect, u: f
 
     let srch_w = if compact_tools { btn_h } else { 86.0 * u };
     let srch_r = Rect::new(right - srch_w, btn_y, srch_w, btn_h);
-    right = srch_r.x - 14.0 * u;
+    right = crate::live_rooms::draw_light(home, canvas, srch_r.x - gap, cy, btn_h, u) - 7.0 * u;
 
     // Center: Optional Collection Marquee Readout + 4-View Collector Switcher.
     let avail = (right - lx).max(60.0 * u);
@@ -2537,6 +2537,7 @@ pub fn draw_mobile(home: &mut Home, canvas: &mut Canvas<'_>, fm: FrameMetrics) {
         draw_mobile_landscape(home, canvas, fm, min_touch);
     }
 
+    crate::live_rooms::draw_strip(home, canvas, u);
     if home.systems_sheet {
         draw_mobile_systems_sheet(home, canvas, fm, min_touch);
     }
@@ -2874,8 +2875,9 @@ fn draw_mobile_landscape(
         Some(TabKind::System(s)) => SYSTEMS[s].label.to_owned(),
         None => "Library".to_owned(),
     };
+    let title_r = crate::live_rooms::draw_light(home, canvas, view_r.x - 6.0 * u, cy, min_touch, u);
     let title_fit =
-        home.text.fit(&col_name, 14.5 * u, Face::Bold, (view_r.x - top_r.x - 18.0 * u).max(40.0));
+        home.text.fit(&col_name, 14.5 * u, Face::Bold, (title_r - top_r.x - 18.0 * u).max(40.0));
     home.text.draw(
         canvas,
         (top_r.x + 12.0 * u, cy + 5.0 * u),
