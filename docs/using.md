@@ -99,7 +99,8 @@ wordmark, cached game artwork, and quick access to:
 **How the app decodes a stream.** On the GPU where it can:
 
 - **Linux:** NVDEC, then VAAPI, with the FFmpeg your system has (`libavcodec` 58 to 62, from FFmpeg 4
-  to 8), which the app opens when a stream starts, and neither links nor ships.
+  to 8), which the app opens when a stream starts, and neither links nor ships. With VAAPI and FFmpeg
+  6.1 or later, the pictures go to a Wayland window from the GPU's memory, without a copy.
 - **Windows:** NVDEC, D3D11VA, then DXVA2, where FFmpeg's DLLs are on the path.
 - **macOS and iOS:** VideoToolbox, which is part of the system.
 - **Android:** `MediaCodec`, which is part of the system. Its pictures go to the screen from the GPU's
