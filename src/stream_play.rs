@@ -1556,6 +1556,15 @@ impl forge_app::shell::GameBar for NativeBar {
         }
     }
 
+    fn away(&mut self, away: bool) {
+        self.capture.ask(AskDevice::Away(away));
+        // Now, as a system may stop the app soon after.
+        if away && self.runs != (false, false) {
+            self.runs = (false, false);
+            self.say_media();
+        }
+    }
+
     fn wants_fullscreen(&mut self) -> bool {
         std::mem::take(&mut self.fullscreen)
     }
