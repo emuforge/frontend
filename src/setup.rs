@@ -3212,6 +3212,16 @@ impl Setup {
         }
     }
 
+    /// Which text field the system's keyboard on the screen is for, if one is asked for. The
+    /// folder browser jumps to what is typed, but is no field.
+    pub fn keyboard(&self) -> Option<u32> {
+        if !self.typing() {
+            return None;
+        }
+        let field = self.igdb_focus.map(|field| 1 + field as u32);
+        self.core_settings.prompt.as_ref().map_or(field, |_| Some(0))
+    }
+
     /// Whether keyboard text input should be routed to `text()`.
     pub fn typing(&self) -> bool {
         if self.confirm.is_some() || self.capturing_input() {
