@@ -18,6 +18,7 @@ use std::time::Duration;
 
 use forge_app::clock::Instant;
 use forge_app::shell::{Button, Pointer};
+use forge_app::ui_gpu::UiFrame;
 use forge_stream::room::{FromRoom, Knock, Line, Member, Role, ToRoom};
 
 use crate::draw::{Canvas, Face, Image, Rect, Rgba, Text};
@@ -221,6 +222,8 @@ enum Hit {
     CamPick(usize),
     /// The bar's own ground.
     Bar,
+    /// Out of a room that is over.
+    Leave,
     NameJoin,
     NameInput,
     /// A panel's own place: the UI's, and does nothing.
@@ -431,12 +434,18 @@ pub struct RoomUi {
     name: Option<String>,
     input: Option<Input>,
     ended: Option<String>,
+    /// Whether a room that is over was left.
+    leave: bool,
+    /// Whether the room's connection is lost, and is tried again.
+    lost: bool,
     drag: Option<Drag>,
     press: Option<Press>,
     pointer: Option<(f32, f32)>,
     /// Whether the last press was a finger's: it came without a move to its place.
     touch: bool,
     strip_scroll: f32,
+    /// Whether this person scrolled the strip. Before that, an upright phone shows their own tile.
+    strip_moved: bool,
     strip_max: f32,
     /// Where the strip shows, and which of the hits are in it, as it was drawn last.
     strip: Rect,
@@ -479,7 +488,10 @@ pub struct RoomUi {
     /// Where the games menu has the library drawn, as it was drawn last ([`RoomUi::picker`]).
     picker: Option<Rect>,
     /// Live decoded camera frames per member id.
-    faces: HashMap<u32, Arc<Image>>,
+    faces: HashMap<u32, Camera>,
+    /// Whether the GPU draws the bar, and whose camera's picture it has as it was recorded last.
+    gpu: bool,
+    faces_drawn: Vec<u32>,
     /// Whose cameras are played under the bar's picture ([`RoomUi::set_live`]).
     live: HashSet<u32>,
     /// Where they show, as they were drawn last.
@@ -543,11 +555,14 @@ impl RoomUi {
             name: None,
             input: None,
             ended: None,
+            leave: false,
+            lost: false,
             drag: None,
             press: None,
             pointer: None,
             touch: false,
             strip_scroll: 0.0,
+            strip_moved: false,
             strip_max: 0.0,
             strip: Rect::default(),
             strip_hits: 0..0,
@@ -577,6 +592,8 @@ impl RoomUi {
             art: HashMap::new(),
             picker: None,
             faces: HashMap::new(),
+            gpu: false,
+            faces_drawn: Vec::new(),
             live: HashSet::new(),
             live_tiles: Vec::new(),
             devices: None,
@@ -660,16 +677,42 @@ impl RoomUi {
         self.games
     }
 
-    /// Sets or clears a member's decoded camera image for their tile.
+    /// Sets or clears a member's decoded camera image for their tile. While the GPU draws the bar,
+    /// the next picture of a camera that shows is only uploaded ([`RoomUi::pictures`]).
     pub fn set_face(&mut self, member: u32, image: Option<Arc<Image>>) {
         let changed = match image {
-            Some(img) => {
-                self.faces.insert(member, img);
-                true
-            }
+            Some(img) => match self.faces.get_mut(&member) {
+                Some(face) if self.gpu && face.texture.dimensions() == img.dimensions() => {
+                    face.now = img;
+                    face.fresh = true;
+                    false
+                }
+                _ => {
+                    self.faces.insert(member, Camera::new(img));
+                    true
+                }
+            },
             None => self.faces.remove(&member).is_some(),
         };
         self.changed |= changed && self.shown && !self.hidden_cams.contains(&member);
+    }
+
+    /// Whether the bar is recorded for the GPU from now on ([`Canvas::recording`]), and not painted.
+    pub fn set_gpu(&mut self, on: bool) {
+        self.changed |= self.gpu != on;
+        self.gpu = on;
+    }
+
+    /// **The cameras' new pictures**, for the tiles that were recorded last: only their uploads.
+    /// Whether there are any.
+    pub fn pictures(&mut self, frame: &mut UiFrame) -> bool {
+        let before = frame.uploads.len();
+        for member in &self.faces_drawn {
+            if let Some(face) = self.faces.get_mut(member) {
+                face.upload(frame);
+            }
+        }
+        frame.uploads.len() != before
     }
 
     /// **Someone's camera is played by the page itself**, under the bar's picture, which leaves
@@ -1088,7 +1131,10 @@ impl RoomUi {
             return false;
         }
         match what {
-            Swipe::Strip => self.strip_scroll = (was - by).clamp(0.0, self.strip_max),
+            Swipe::Strip => {
+                self.strip_moved = true;
+                self.strip_scroll = (was - by).clamp(0.0, self.strip_max);
+            }
             Swipe::Chat => self.chat_scroll = (was + by).max(0.0),
             Swipe::People => self.people_scroll = (was - by).clamp(0.0, self.people_max),
             Swipe::Settings => self.settings_scroll = (was - by).clamp(0.0, self.settings_max),
@@ -1245,6 +1291,7 @@ impl RoomUi {
                 does.push(UiDoes::HideMember(id, off));
             }
             Hit::NameInput => self.input = Some(Input::Name),
+            Hit::Leave => self.leave = true,
             Hit::NameJoin => does.extend(self.join()),
             Hit::Pad(_) | Hit::Slider | Hit::Inside | Hit::SelfTile | Hit::Bar => {}
         }
@@ -1291,6 +1338,7 @@ impl RoomUi {
                 self.people_scroll = (self.people_scroll + by).clamp(0.0, self.people_max);
             }
             _ if at.1 > self.bar_y => {
+                self.strip_moved = true;
                 self.strip_scroll = (self.strip_scroll + by).clamp(0.0, self.strip_max);
             }
             _ => return true,
@@ -1465,6 +1513,7 @@ impl RoomUi {
         let left = (self.strip.x - rect.x).max(0.0);
         let right = (rect.x + rect.w - self.strip.x - self.strip.w).max(0.0);
         let by = if left > 0.0 { -left } else { right };
+        self.strip_moved = true;
         self.strip_scroll = (self.strip_scroll + by).clamp(0.0, self.strip_max);
     }
 
@@ -1502,6 +1551,17 @@ impl RoomUi {
         }
     }
 
+    /// Whether the room's connection is lost, and is tried again.
+    pub fn set_lost(&mut self, lost: bool) {
+        self.changed |= lost != self.lost;
+        self.lost = lost;
+    }
+
+    /// Whether this person chose to go out of a room that is over, once.
+    pub fn leaves(&mut self) -> bool {
+        std::mem::take(&mut self.leave)
+    }
+
     /// Draws it, in `theme`, into a canvas of the window's size that starts transparent.
     pub fn draw(&mut self, canvas: &mut Canvas<'_>, theme: &Theme, room: &RoomView) {
         let now = Instant::now();
@@ -1517,6 +1577,7 @@ impl RoomUi {
         self.lights.clear();
         self.drops.clear();
         self.live_tiles.clear();
+        self.faces_drawn.clear();
         self.self_controls.clear();
         self.settings_rows.clear();
         self.strip_hits = 0..0;
@@ -1597,6 +1658,9 @@ impl RoomUi {
         if let Some(name) = self.name.clone() {
             self.draw_name(canvas, &mut text, &p, &name, (w, h));
         }
+        if self.lost {
+            self.draw_lost(canvas, &mut text, &p, w);
+        }
         self.draw_focus(canvas, &p);
         self.draw_tip(canvas, &mut text, &p, room, (w, h));
         self.text = Some(text);
@@ -1627,7 +1691,7 @@ impl RoomUi {
             return;
         }
         let radius = self.theme.sizes.radius * s;
-        crate::style::draw_focus_ring(canvas, rect, radius, p.accent, &self.theme, s);
+        focus_ring(canvas, rect, radius, p.accent, &self.theme, s);
     }
 
     /// **The handle** that hides the bar and shows it again, which lights up while someone speaks.
@@ -1830,7 +1894,7 @@ impl RoomUi {
         };
         let radius = self.theme.sizes.panel_radius * s;
         if glow.is_some() {
-            crate::style::draw_focus_ring(canvas, r, radius, colour, &self.theme, s);
+            focus_ring(canvas, r, radius, colour, &self.theme, s);
         } else if dashed {
             dashes(canvas, r, radius, 2.0 * s, p.border_strong);
         }
@@ -1884,7 +1948,7 @@ impl RoomUi {
         crate::style::draw_surface(canvas, r, &self.theme, s, fill, lit);
         if lit {
             let radius = self.tile_radius();
-            crate::style::draw_focus_ring(canvas, r, radius, p.accent, &self.theme, s);
+            focus_ring(canvas, r, radius, p.accent, &self.theme, s);
         }
         self.hits.push((r, hit));
     }
@@ -1923,12 +1987,18 @@ impl RoomUi {
         if invites {
             widths.push(m.tile_w);
         }
+        let own = widths.len() - usize::from(invites) - people.len();
+        let own = (people.first().is_some_and(|m| m.id == room.you))
+            .then(|| widths[..=own].iter().sum::<f32>() + gap * own as f32);
         let content = widths.iter().sum::<f32>() + gap * widths.len() as f32;
         self.crowded = content + m.dock + 3.0 * m.pad > w;
         let slot = if self.crowded { m.tab } else { m.dock };
         self.strip = Rect::new(m.pad, y, w - 3.0 * m.pad - slot, m.tile_h);
         self.strip_max = (content - gap - self.strip.w).max(0.0);
-        self.strip_scroll = self.strip_scroll.min(self.strip_max);
+        if let Some(end) = own.filter(|_| w < h && !self.strip_moved) {
+            self.strip_scroll = end - self.strip.w;
+        }
+        self.strip_scroll = self.strip_scroll.min(self.strip_max).max(0.0);
         let from = self.hits.len();
         // Wide enough for the style's focus ring around a tile at the strip's edges.
         canvas.push_clip(self.strip.inset(-m.pad));
@@ -2181,6 +2251,9 @@ impl RoomUi {
         member: &Member,
         r: Rect,
     ) {
+        // On whole pixels, or a face shows under the edge of the strip with the name.
+        let (x, y) = (r.x.round(), r.y.round());
+        let r = Rect::new(x, y, (r.x + r.w).round() - x, (r.y + r.h).round() - y);
         let s = self.scale;
         let e = s * EM;
         let id = member.id;
@@ -2200,7 +2273,14 @@ impl RoomUi {
         let strip = Rect::new(r.x, r.y + r.h - m.strip, r.w, m.strip);
         let hidden = self.hidden_cams.contains(&id);
         let live = !hidden && self.live.contains(&id);
-        let face = self.faces.get(&id).filter(|_| !hidden).cloned();
+        let face =
+            self.faces.get_mut(&id).filter(|_| !hidden).map(|face| match canvas.frame_mut() {
+                Some(frame) => {
+                    self.faces_drawn.push(id);
+                    face.record(frame)
+                }
+                None => Arc::clone(&face.now),
+            });
         let picture = live || face.is_some();
         if live {
             let cut = if forge { 6.0 * s } else { radius };
@@ -3143,9 +3223,15 @@ impl RoomUi {
         let (label_h, row_h, gap) = (34.0 * s, 48.0 * s, 6.0 * s);
         let (mics, mic, cams, cam) = self.devices.clone().unwrap_or_default();
         let known = self.devices.is_some();
+        // Android has one microphone and no list: a headset's when it is plugged in.
+        let no_mics = if cfg!(target_os = "android") {
+            "The phone's own, or a headset's"
+        } else {
+            "No microphone was found."
+        };
         type Pick = fn(usize) -> Hit;
         let sections: [(&str, &str, Vec<Device>, String, Pick); 2] = [
-            ("Microphone", "No microphone was found.", mics, mic, Hit::MicPick),
+            ("Microphone", no_mics, mics, mic, Hit::MicPick),
             ("Webcam", "No webcam was found.", cams, cam, Hit::CamPick),
         ];
         // The system's own choice goes first; a list that is not there has one line in its place.
@@ -3315,6 +3401,57 @@ impl RoomUi {
                 p.muted,
             );
         }
+        let leave = Rect::new((w - 200.0 * s) / 2.0, h / 2.0 + 92.0 * s, 200.0 * s, 48.0 * s);
+        let lit = self.hovered(leave);
+        let theme = self.theme;
+        crate::style::draw_button(canvas, text, leave, None, "Leave", true, lit, &theme, 1.28 * s);
+        self.hits.push((leave, Hit::Leave));
+    }
+
+    /// Says over the game, whose picture stands still, that the connection is tried again.
+    fn draw_lost(&self, canvas: &mut Canvas<'_>, text: &mut Text, p: &Palette, w: f32) {
+        let s = self.scale;
+        let size = 16.0 * s * EM;
+        let room = w - 48.0 * s;
+        let words = text.fit("The connection was lost. Connecting again…", size, self.face_b, room);
+        let wide = text.width(&words, size, self.face_b) + 32.0 * s;
+        let high = 44.0 * s;
+        let panel = Rect::new((w - wide) / 2.0, self.bar_y / 2.0 - high / 2.0, wide, high);
+        canvas.rounded(panel, high / 2.0, Rgba(0, 0, 0, 225));
+        let base = (w / 2.0, panel.y + high / 2.0 + size * BASE);
+        text.draw_centred(canvas, base, &words, size, self.face_b, p.accent_text);
+    }
+}
+
+/// Someone's camera: its last picture, and the one whose texture shows it on the GPU, which is of
+/// the same size. All of a camera's pictures are uploaded to the one texture.
+struct Camera {
+    now: Arc<Image>,
+    texture: Arc<Image>,
+    /// Whether the texture does not have the last picture yet.
+    fresh: bool,
+}
+
+impl Camera {
+    fn new(now: Arc<Image>) -> Self {
+        Self { texture: Arc::clone(&now), now, fresh: false }
+    }
+
+    /// Uploads the last picture, if the texture does not have it yet.
+    fn upload(&mut self, frame: &mut UiFrame) {
+        if std::mem::take(&mut self.fresh) {
+            self.now.upload_over(&self.texture, frame);
+        }
+    }
+
+    /// The picture to record: its texture has the last one once the frame is drawn.
+    fn record(&mut self, frame: &mut UiFrame) -> Arc<Image> {
+        if self.texture.is_uploaded(frame.epoch) {
+            self.upload(frame);
+        } else {
+            *self = Self::new(Arc::clone(&self.now));
+        }
+        Arc::clone(&self.texture)
     }
 }
 
@@ -3343,6 +3480,24 @@ fn open_tile(canvas: &mut Canvas<'_>, r: Rect, corner: f32, cut: bool) -> Rect {
         }
     }
     shown
+}
+
+/// The style's mark around what is chosen or open. Deck's has its light around it on the GPU as well,
+/// where the views' has none.
+fn focus_ring(
+    canvas: &mut Canvas<'_>,
+    r: Rect,
+    radius: f32,
+    accent: Rgba,
+    theme: &crate::theme::Theme,
+    u: f32,
+) {
+    if theme.style == crate::theme::UiStyle::Deck && canvas.is_gpu() {
+        for (out, alpha) in [(4.0 * u, 34), (2.0 * u, 76)] {
+            canvas.outline(r.inset(-out), radius + out, (2.0 * u).max(1.5), accent.alpha(alpha));
+        }
+    }
+    crate::style::draw_focus_ring(canvas, r, radius, accent, theme, u);
 }
 
 /// A soft light around a rectangle, on what is drawn already.
@@ -3428,6 +3583,7 @@ fn dashes(canvas: &mut Canvas<'_>, r: Rect, radius: f32, width: f32, colour: Rgb
 #[cfg(test)]
 mod tests {
     use super::*;
+    use forge_app::ui_gpu::{UiCmd, UiTextureFormat, UiTextureUpload};
     use forge_stream::room::{Game, Links, RoomState};
 
     fn room(you: u32) -> RoomView {
@@ -3845,6 +4001,109 @@ mod tests {
         assert!(!ui.changed());
     }
 
+    fn recorded(ui: &mut RoomUi, room: &RoomView, frame: &mut UiFrame, epoch: u64) {
+        frame.begin((1280, 720), epoch);
+        let theme = crate::theme::ThemeSpec::default().resolve(Some(true), None);
+        ui.draw(&mut Canvas::recording(frame), &theme, room);
+    }
+
+    /// The textures that a frame uploads whole, and the first byte of each.
+    fn whole(frame: &UiFrame) -> Vec<(u64, u8)> {
+        let whole = |up: &UiTextureUpload| match up {
+            UiTextureUpload::Full { id, format: UiTextureFormat::Rgba8, pixels, .. } => {
+                Some((*id, pixels[0]))
+            }
+            _ => None,
+        };
+        frame.uploads.iter().filter_map(whole).collect()
+    }
+
+    #[test]
+    fn a_new_picture_of_a_camera_is_one_upload_and_no_drawing_on_the_gpu() {
+        let face = |shade: u8, side: u32| {
+            Some(Arc::new(Image::new(vec![shade; (side * side * 4) as usize], (side, side))))
+        };
+        let (mut ui, r, mut frame) = (RoomUi::new(), players(1), UiFrame::default());
+        ui.set_gpu(true);
+        ui.set_face(2, face(1, 8));
+        ui.set_face(3, face(2, 8));
+        recorded(&mut ui, &r, &mut frame, 1);
+        let first = whole(&frame);
+        assert_eq!(first.len(), 2);
+        let texture = first.iter().find(|(_, shade)| *shade == 1).unwrap().0;
+        let shows = |frame: &UiFrame, texture| {
+            let is = |cmd: &UiCmd| matches!(cmd, UiCmd::Image { tex_id, .. } if *tex_id == texture);
+            frame.commands.iter().any(is)
+        };
+        assert!(shows(&frame, texture));
+
+        // The next ones go to the same texture, only the last of them, and once.
+        for shade in 10..14 {
+            ui.set_face(2, face(shade, 8));
+        }
+        assert!(!ui.changed());
+        frame.begin((1280, 720), 1);
+        assert!(ui.pictures(&mut frame));
+        assert_eq!((whole(&frame), frame.uploads.len()), (vec![(texture, 13)], 1));
+        assert!(frame.commands.is_empty() && frame.releases.is_empty());
+        frame.begin((1280, 720), 1);
+        assert!(!ui.pictures(&mut frame));
+
+        // One that came before something else changed is in the frame of that.
+        ui.set_face(2, face(20, 8));
+        ui.set_speaking(3, true);
+        assert!(ui.changed());
+        recorded(&mut ui, &r, &mut frame, 1);
+        assert_eq!(whole(&frame), [(texture, 20)]);
+        assert!(shows(&frame, texture));
+
+        // A camera whose tile does not show it uploads nothing until it does.
+        ui.hidden_cams.insert(2);
+        recorded(&mut ui, &r, &mut frame, 1);
+        ui.set_face(2, face(30, 8));
+        frame.begin((1280, 720), 1);
+        assert!(!ui.pictures(&mut frame));
+        ui.hidden_cams.clear();
+        recorded(&mut ui, &r, &mut frame, 1);
+        assert_eq!(whole(&frame), [(texture, 30)]);
+
+        // A context that was lost gets the last pictures, not the first ones.
+        ui.set_face(2, face(40, 8));
+        recorded(&mut ui, &r, &mut frame, 2);
+        let mut shades: Vec<_> = whole(&frame).iter().map(|(_, shade)| *shade).collect();
+        shades.sort_unstable();
+        assert_eq!(shades, [2, 40]);
+        let texture = whole(&frame).iter().find(|(_, shade)| *shade == 40).unwrap().0;
+
+        // A picture of another size is another texture, and the one before is let go.
+        ui.set_face(2, face(50, 16));
+        assert!(ui.changed());
+        recorded(&mut ui, &r, &mut frame, 2);
+        assert_eq!(whole(&frame).len(), 1);
+        assert!(!shows(&frame, texture));
+
+        // Painted, the bar has the last picture too.
+        ui.set_face(2, face(255, 16));
+        ui.set_gpu(false);
+        assert!(ui.changed());
+        let pixels = drawn(&mut ui, &r);
+        assert!(count(&pixels, tile(&ui, 2), Rgba(255, 255, 255, 255)) > 1000);
+    }
+
+    #[test]
+    fn a_recorded_bar_uploads_its_text_once() {
+        let (mut ui, r, mut frame) = (RoomUi::new(), players(1), UiFrame::default());
+        ui.set_gpu(true);
+        recorded(&mut ui, &r, &mut frame, 1);
+        assert!(!frame.uploads.is_empty());
+        for speaks in [true, false] {
+            ui.set_speaking(2, speaks);
+            assert!(ui.changed());
+            recorded(&mut ui, &r, &mut frame, 1);
+            assert!(!frame.commands.is_empty() && frame.uploads.is_empty());
+        }
+    }
+
     #[test]
     fn the_bar_keeps_to_a_fifth_of_a_window() {
         for (w, h) in [(1280.0, 720.0), (1280.0, 832.0), (1920.0, 1080.0), (2560.0, 1440.0)] {
@@ -3938,6 +4197,45 @@ mod tests {
         ui.set_volume(0.5, false);
         ui.focus = Some(Hit::Slider);
         assert_eq!(ui.press(Button::Up, &r), [UiDoes::Volume(0.5 + VOLUME_STEP)]);
+    }
+
+    #[test]
+    fn a_room_that_is_over_is_left_by_its_button() {
+        let mut ui = RoomUi::new();
+        let r = room(1);
+        let before = drawn(&mut ui, &r);
+        ui.set_lost(true);
+        assert_ne!(drawn(&mut ui, &r), before, "a lost connection is said");
+        ui.set_lost(false);
+        ui.hear(&FromRoom::Ended { reason: "over".into() }, 1);
+        drawn(&mut ui, &r);
+        let at = centre(&ui, Hit::Leave);
+        click(&mut ui, &r, at);
+        assert!(ui.leaves());
+        assert!(!ui.leaves());
+    }
+
+    #[test]
+    fn an_upright_phone_shows_ones_own_tile_until_the_strip_is_scrolled() {
+        let (w, h) = (448u32, 899u32);
+        let mut ui = RoomUi::new();
+        let r = players(1);
+        let draw = |ui: &mut RoomUi| {
+            let mut pixels = vec![0u8; (w * h * 4) as usize];
+            let mut canvas = Canvas::new(&mut pixels, (w, h));
+            let theme = crate::theme::ThemeSpec::default().resolve(Some(true), None);
+            ui.draw(&mut canvas, &theme, &r);
+        };
+        draw(&mut ui);
+        let (tile, _) = *ui.hits.iter().find(|(_, hit)| *hit == Hit::Star(1)).expect("own tile");
+        assert!(ui.strip_scroll > 0.0);
+        assert!(tile.x >= ui.strip.x && tile.x + tile.w <= ui.strip.x + ui.strip.w + 1.0);
+        let from = (ui.strip.x + 30.0, tile.y + 2.0);
+        ui.pointer(from, Pointer::Down, &r);
+        ui.pointer((from.0 + 400.0, from.1), Pointer::Move, &r);
+        ui.pointer((from.0 + 400.0, from.1), Pointer::Up, &r);
+        draw(&mut ui);
+        assert_eq!(ui.strip_scroll, 0.0);
     }
 
     #[test]

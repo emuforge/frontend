@@ -50,36 +50,36 @@ impl Tried {
 /// What a try came to.
 enum Try {
     In(Box<FromRoom>),
-    /// The room said no, or that it ended.
-    Over,
+    /// The room said no, or that it ended, and why.
+    Over(String),
     Lost,
 }
 
-/// The room's socket again and its new welcome, from the path that opened it first; none when the
-/// room is gone or says no, when it takes too long, or when `still` is no more.
+/// The room's socket again and its new welcome, from the path that opened it first; or why it is
+/// not to be had: the room is gone or says no, it takes too long, or `still` is no more.
 pub(crate) fn again(
     address: &Address,
     path: &str,
     still: &AtomicBool,
-) -> Option<(Socket, FromRoom)> {
+) -> Result<(Socket, FromRoom), String> {
     let mut tried = Tried::new(Instant::now());
     while still.load(Ordering::Acquire) {
         match socket(address, path) {
             Ok(mut socket) => match welcome(&mut socket, still) {
-                Try::In(welcome) => return Some((socket, *welcome)),
-                Try::Over => return None,
+                Try::In(welcome) => return Ok((socket, *welcome)),
+                Try::Over(why) => return Err(why),
                 Try::Lost => {}
             },
-            Err(NotIn::Gone) => return None,
+            Err(NotIn::Gone) => return Err("The server no longer has this room".into()),
             Err(_) => {}
         }
         let all = tried.at(Instant::now());
         if all >= WITHIN {
-            return None;
+            break;
         }
         std::thread::sleep(TURNS[usize::from(all > SOON)]);
     }
-    None
+    Err("The connection to the server was lost".into())
 }
 
 fn welcome(socket: &mut Socket, still: &AtomicBool) -> Try {
@@ -90,7 +90,7 @@ fn welcome(socket: &mut Socket, still: &AtomicBool) -> Try {
                 Some(welcome @ FromRoom::Welcome { .. }) => return Try::In(Box::new(welcome)),
                 // Its host is asked first.
                 Some(FromRoom::Waiting { .. }) => until = Instant::now() + WITHIN,
-                Some(FromRoom::Ended { .. }) => return Try::Over,
+                Some(FromRoom::Ended { reason }) => return Try::Over(reason),
                 _ => return Try::Lost,
             },
             Ok(Message::Close(_)) => return Try::Lost,

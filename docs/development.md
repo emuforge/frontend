@@ -47,7 +47,7 @@ them.
 Build the app with an id and a name of its own, so that it stands beside the one that you play with:
 
 ```sh
-ANDROID_HOME=~/Android/Sdk ANDROID_INTERNET=1 ANDROID_SCAN=1 \
+ANDROID_HOME=~/Android/Sdk ANDROID_INTERNET=1 ANDROID_SCAN=1 ANDROID_ROOM=1 \
     ../forge/tools/android-apk.sh frontend org.emuforge.frontend.dev "emuforge dev" dev.apk
 ```
 

@@ -210,6 +210,8 @@ pub struct RoomLink {
     /// This device's, on their way to the socket.
     outbox: Arc<crate::room_capture::Outbox>,
     open: Arc<AtomicBool>,
+    /// Whether the connection is lost, and is tried again.
+    lost: Arc<AtomicBool>,
     /// Told when the goodbye is out.
     gone: Receiver<()>,
 }
@@ -248,6 +250,8 @@ impl RoomLink {
         let to_all = Arc::clone(&outbox);
         let open = Arc::new(AtomicBool::new(true));
         let still = Arc::clone(&open);
+        let lost = Arc::new(AtomicBool::new(false));
+        let is_lost = Arc::clone(&lost);
         let (left, gone) = channel();
         let ticket = Arc::new(Mutex::new(ticket));
         let (from, let_in) = (address.clone(), Arc::clone(&ticket));
@@ -262,6 +266,7 @@ impl RoomLink {
                 people = now;
             };
             let mut ended = false;
+            let mut why = "The room's connection closed".to_owned();
             while still.load(Ordering::Acquire) {
                 for ask in to_send.try_iter() {
                     let _ = socket.send(Message::text(ask.to_text()));
@@ -288,11 +293,17 @@ impl RoomLink {
                     Err(e) if timed_out(&e) => {}
                     Ok(Message::Close(_)) | Err(_) if !ended => {
                         log::info!(target: "server", "the room's connection was lost");
-                        let words = "The connection was lost. Connecting again…";
-                        let _ = tell.send(FromRoom::Notice { text: words.into() });
+                        is_lost.store(true, Ordering::Release);
                         wake.wake();
                         let back = crate::room_again::again(&from, &path, &still);
-                        let Some((back, welcome)) = back else { break };
+                        is_lost.store(false, Ordering::Release);
+                        let (back, welcome) = match back {
+                            Ok(back) => back,
+                            Err(e) => {
+                                why = e;
+                                break;
+                            }
+                        };
                         log::info!(target: "server", "back in the room");
                         if let FromRoom::Welcome { ticket, room, .. } = &welcome {
                             lock(&let_in).clone_from(ticket);
@@ -307,13 +318,16 @@ impl RoomLink {
                 }
             }
             still.store(false, Ordering::Release);
-            let _ = tell.send(FromRoom::Ended { reason: "The room's connection closed".into() });
+            // What the room itself said about its end stays.
+            if !ended {
+                let _ = tell.send(FromRoom::Ended { reason: why });
+            }
             wake.wake();
             let _ = socket.close(None);
             let _ = socket.flush();
             let _ = left.send(());
         });
-        Self { id, ticket, address, asks, heard, media, outbox, open, gone }
+        Self { id, ticket, address, asks, heard, media, outbox, open, lost, gone }
     }
 
     /// What the room said since the last call.
@@ -1143,6 +1157,8 @@ pub struct NativeBar {
     stats_changed: bool,
     /// When the overlay's figures were taken last.
     read_at: Instant,
+    /// The overlay's text, with its glyphs.
+    text: crate::draw::Text,
     /// This device's camera and microphone.
     capture: RoomCapture,
     /// The chosen microphone and camera, and whether they were chosen since they were taken.
@@ -1189,6 +1205,7 @@ impl NativeBar {
             mbps: None,
             stats_changed: false,
             read_at: Instant::now(),
+            text: crate::draw::Text::new(),
         }
     }
 
@@ -1298,7 +1315,7 @@ impl NativeBar {
         }
     }
 
-    /// All that is over the game now: the room's bar and the figures.
+    /// The room's bar, where there is a room, and the stats overlay.
     fn paint(&mut self, canvas: &mut crate::draw::Canvas<'_>) {
         let u = self.theme.unit(canvas.size()).max(0.75);
         if self.coop()
@@ -1310,14 +1327,13 @@ impl NativeBar {
     }
 
     /// The stats overlay, at the top left, under the bar where there is one.
-    fn draw_figures(&self, canvas: &mut crate::draw::Canvas<'_>, top: f32) {
+    fn draw_figures(&mut self, canvas: &mut crate::draw::Canvas<'_>, top: f32) {
         let Some((mode, readings)) = &self.readings else { return };
         let u = self.theme.unit(canvas.size()).max(0.75);
         let frametimes = lock(&self.playing.frametimes).0.clone();
-        let mut text = crate::draw::Text::new();
         crate::stream_hud::draw(
             canvas,
-            &mut text,
+            &mut self.text,
             *mode,
             readings,
             &frametimes,
@@ -1427,6 +1443,10 @@ impl NativeBar {
 }
 
 impl forge_app::shell::GameBar for NativeBar {
+    fn leaves(&mut self) -> bool {
+        self.bar.leaves()
+    }
+
     fn shows(&self) -> bool {
         self.coop() || lock(&self.playing.stats).0 != crate::stream_hud::Mode::Off
     }
@@ -1460,6 +1480,9 @@ impl forge_app::shell::GameBar for NativeBar {
         if self.bar.take_nag() {
             self.playing.chime();
         }
+        let link = lock(&self.playing.link);
+        self.bar.set_lost(link.as_ref().is_some_and(|link| link.lost.load(Ordering::Acquire)));
+        drop(link);
         self.hear_media();
         self.count();
         std::mem::take(&mut self.stats_changed) | self.bar.changed()
@@ -1482,6 +1505,14 @@ impl forge_app::shell::GameBar for NativeBar {
     fn draw_gpu(&mut self, frame: &mut forge_app::ui_gpu::UiFrame) -> bool {
         self.paint(&mut crate::draw::Canvas::recording(frame));
         true
+    }
+
+    fn pictures(&mut self, frame: &mut forge_app::ui_gpu::UiFrame) -> bool {
+        self.coop() && self.bar.pictures(frame)
+    }
+
+    fn set_gpu(&mut self, on: bool) {
+        self.bar.set_gpu(on);
     }
 
     fn pointer(&mut self, (x, y): (f64, f64), what: forge_app::shell::Pointer) -> bool {
@@ -1539,6 +1570,15 @@ impl forge_app::shell::GameBar for NativeBar {
                 self.stats_changed = true;
             }
             _ => {}
+        }
+    }
+
+    fn away(&mut self, away: bool) {
+        self.capture.ask(AskDevice::Away(away));
+        // Now, as a system may stop the app soon after.
+        if away && self.runs != (false, false) {
+            self.runs = (false, false);
+            self.say_media();
         }
     }
 
