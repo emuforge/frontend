@@ -2941,6 +2941,18 @@ mod tests {
                             wrong.push(format!("{on}: {want} is cut off in {:.0}", r[2]));
                         }
                     }
+                    // On a phone they are ways to play like Play, and not small print under it.
+                    let size = |want: &str| {
+                        places.iter().find(|(label, _)| *label == want).map(|(_, r)| (r[2], r[3]))
+                    };
+                    if let (true, Some(play)) = (touch, size("Play")) {
+                        for want in ["Stream", "Co-op"] {
+                            if size(want).is_some_and(|b| b.0 < play.0 * 0.6 || b.1 < play.1 * 0.9)
+                            {
+                                wrong.push(format!("{on}: {want} is small beside Play"));
+                            }
+                        }
+                    }
                     for (i, (label, a)) in places.iter().enumerate() {
                         if a[0] < -1.0
                             || a[1] < -1.0

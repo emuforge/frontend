@@ -2757,15 +2757,15 @@ impl Home {
                         let mode = self.launch_slot_mode(slot);
                         return Some(self.launch_version(None, mode));
                     }
-                    // In two rows they are before the versions, in the second.
+                    // In two rows they are the first with Play, and all else is in the second.
                     Button::Left if slot > 1 => self.focus = FocusZone::Launch(slot - 1),
-                    Button::Left if nav.details_two_rows => {}
                     Button::Left => self.focus = FocusZone::Details(0),
                     Button::Right if slot < extra => self.focus = FocusZone::Launch(slot + 1),
-                    Button::Right if nav.details_max >= 1 => {
-                        self.focus = FocusZone::Details(if nav.details_two_rows { 2 } else { 1 });
+                    Button::Right if nav.details_two_rows => {}
+                    Button::Right if nav.details_max >= 1 => self.focus = FocusZone::Details(1),
+                    Button::Down if nav.details_two_rows => {
+                        self.focus = FocusZone::Details((slot + 1).min(nav.details_max));
                     }
-                    Button::Up if nav.details_two_rows => self.focus = FocusZone::Details(0),
                     Button::Up => self.focus = FocusZone::TopBar(0),
                     Button::Down => self.focus = FocusZone::Games,
                     _ => {}
@@ -2799,15 +2799,22 @@ impl Home {
                             }
                         }
                     }
-                    _ if nav.details_two_rows => match button {
-                        Button::Left if idx == 2 && extra > 0 => {
-                            self.focus = FocusZone::Launch(extra);
+                    _ if nav.details_two_rows && extra > 0 => match (button, idx) {
+                        (Button::Right, 0) => self.focus = FocusZone::Launch(1),
+                        (Button::Down, 0) => self.focus = FocusZone::Details(1.min(max)),
+                        (Button::Up, 0) => self.focus = FocusZone::TopBar(0),
+                        (Button::Up, 1) => self.focus = FocusZone::Details(0),
+                        (Button::Up, _) => self.focus = FocusZone::Launch((idx - 1).min(extra)),
+                        (Button::Left, 2..) => self.focus = FocusZone::Details(idx - 1),
+                        (Button::Right, _) if idx < max => {
+                            self.focus = FocusZone::Details(idx + 1);
                         }
+                        (Button::Down, _) => self.focus = FocusZone::Games,
+                        _ => {}
+                    },
+                    _ if nav.details_two_rows => match button {
                         Button::Left if idx == 1 => self.focus = FocusZone::Details(0),
                         Button::Left if idx == 3 => self.focus = FocusZone::Details(2),
-                        Button::Down if idx == 0 && extra > 0 => {
-                            self.focus = FocusZone::Launch(1);
-                        }
                         Button::Right if idx == 0 && max >= 1 => {
                             self.focus = FocusZone::Details(1);
                         }

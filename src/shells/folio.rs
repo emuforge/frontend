@@ -865,7 +865,7 @@ fn draw_folio_action_row(
             lbl,
             false,
             home.focus == FocusZone::Launch(slot),
-            &theme,
+            &crate::style::launch_theme(&theme),
             u,
         );
         home.hits.push((sr, hit));

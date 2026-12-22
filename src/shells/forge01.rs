@@ -57,6 +57,12 @@ pub(crate) struct Pal {
 }
 
 impl Pal {
+    /// The colours of the ways to play beside Play, as [`crate::style::launch_theme`] has them.
+    fn launch(&self) -> Self {
+        let s2 = self.s2.lerp(self.accent, if self.light { 0.20 } else { 0.26 });
+        Self { s2, border: self.accent, border_hi: self.accent, ..*self }
+    }
+
     pub(crate) fn of(theme: &Theme) -> Self {
         let c = theme.colours;
         let light = crate::style::is_light(c.background);
@@ -1770,7 +1776,7 @@ fn draw_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, p: &Pal, u: f32
                 "",
                 false,
                 home.focus == FocusZone::Launch(*slot) && home.search.keys.is_none(),
-                p,
+                &p.launch(),
                 u,
             );
             home.hits.push((r, *hit));
@@ -2220,9 +2226,10 @@ fn draw_hero_stage(
     labels.retain(|(hit, ..)| !home.picker_hides(*hit));
     let play_w = if phone { 96.0 * u } else { 126.0 * u };
     let mut widths = vec![play_w];
-    widths.extend(labels.iter().map(|(hit, label, _)| {
+    widths.extend(labels.iter().map(|(hit, label, launch_slot)| {
         let star = if *hit == Hit::DetailFavorite { 16.0 * u } else { 0.0 };
-        (hdr_w(&home.text, label, u) + star).max(if phone { 52.0 * u } else { 0.0 })
+        let least = if launch_slot.is_some() { 66.0 } else { 52.0 };
+        (hdr_w(&home.text, label, u) + star).max(if phone { least * u } else { 0.0 })
     }));
     // In more rows where one is too short for them, which end where the one does.
     let (_, rows_h) = crate::style::flow(&widths, (left.x, 0.0), left.w, ah, 6.0 * u);
@@ -2279,6 +2286,7 @@ fn draw_hero_stage(
                 if lit { p.accent } else { p.ink },
             );
         } else {
+            let p = if launch_slot.is_some() { &p.launch() } else { p };
             hdr_btn(canvas, &mut home.text, r, label, false, focused, p, u);
         }
         home.hits.push((r, *hit));
@@ -3109,6 +3117,7 @@ fn draw_dock(home: &mut Home, canvas: &mut Canvas<'_>, r: Rect, p: &Pal, u: f32,
             detail_slot += 1;
             home.focus == FocusZone::Details(s)
         };
+        let p = if launch_slot.is_some() { &p.launch() } else { p };
         hdr_btn(
             canvas,
             &mut home.text,

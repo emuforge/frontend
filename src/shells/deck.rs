@@ -272,6 +272,29 @@ fn draw_floating_topbar(home: &mut Home, canvas: &mut Canvas<'_>, bar: Rect, u: 
     draw_system_pills_inside(home, canvas, inner, u, false);
 }
 
+/// A way to play beside PLAY (Stream, Co-op), in the accent's colour.
+#[allow(clippy::too_many_arguments)]
+fn draw_launch_pill(
+    canvas: &mut Canvas<'_>,
+    text: &mut crate::draw::Text,
+    r: Rect,
+    label: &str,
+    size: f32,
+    focused: bool,
+    theme: &crate::theme::Theme,
+    u: f32,
+) {
+    let c = crate::style::launch_theme(theme).colours;
+    canvas.rounded(r, r.h * 0.5, c.raised);
+    if focused {
+        crate::style::draw_focus_ring(canvas, r, r.h * 0.5, c.accent, theme, u);
+    } else {
+        canvas.outline(r, r.h * 0.5, 1.4, c.high);
+    }
+    let at = (r.x + r.w * 0.5, r.y + r.h * 0.5 + size * 0.36);
+    text.draw_centred(canvas, at, label, size, Face::Bold, c.text);
+}
+
 /// Renders the scrollable horizontal system capsule pills inside `inner`.
 /// Shared by both Desktop top rail and Mobile compact top rail.
 pub(crate) fn draw_system_pills_inside(
@@ -892,15 +915,24 @@ pub(crate) fn draw_deck_hero_stage(
     home.deck_nav.is_slim_grid = false;
 
     if mobile {
-        // Mobile layout (matches deck-mobile-carousel.png):
-        // Row 1: wide [▶ PLAY] + [★ Favorited]
-        // Row 2: [Versions & Core] + [... Actions]
+        // Row 1: every way to play, and the favorite beside PLAY where that is the only one.
+        // Row 2: [★ Favorite] (with several ways to play), [Versions & Core], [... Actions].
         home.deck_nav.details_two_rows = true;
         home.deck_nav.details_max = 3;
         let gap = 8.0 * u;
         let show_fav = !home.picker_hides(Hit::DetailFavorite);
         let fav_w = (home.text.width(fav_lbl, 12.5 * u, Face::Bold) + 40.0 * u).min(info_w * 0.42);
-        let play_w = if show_fav { (info_w - fav_w - gap).max(110.0 * u) } else { info_w };
+        let extra_btns = home.extra_launch_buttons();
+        // PLAY has a little more than the others, for its icon.
+        let share = (info_w - gap * extra_btns.len() as f32) / (extra_btns.len() as f32 + 1.2);
+        let fav_beside = show_fav && extra_btns.is_empty();
+        let play_w = if !extra_btns.is_empty() {
+            share * 1.2
+        } else if show_fav {
+            (info_w - fav_w - gap).max(110.0 * u)
+        } else {
+            info_w
+        };
         let (primary_hit, _) = home.primary_launch();
         let play_lbl = if primary_hit == Hit::DetailStream && !home.picker_open() {
             "Stream"
@@ -941,8 +973,16 @@ pub(crate) fn draw_deck_hero_stage(
             c.on_accent,
         );
         home.hits.push((play_r, primary_hit));
+        let mut x = play_r.x + play_r.w + gap;
+        for &(lbl, hit, slot) in &extra_btns {
+            let r = Rect::new(x, cta_y, share, cta_h);
+            let focused = home.focus == FocusZone::Launch(slot);
+            draw_launch_pill(canvas, &mut home.text, r, lbl, 14.0 * u, focused, &theme, u);
+            home.hits.push((r, hit));
+            x += share + gap;
+        }
 
-        if show_fav {
+        if fav_beside {
             let fav_r = Rect::new(play_r.x + play_r.w + gap, cta_y, fav_w, cta_h);
             let fav_foc = home.focus == FocusZone::Details(1);
             canvas.rounded(fav_r, cta_h * 0.5, if is_fav { fav_col.alpha(34) } else { glass });
@@ -976,19 +1016,14 @@ pub(crate) fn draw_deck_hero_stage(
             home.hits.push((fav_r, Hit::DetailFavorite));
         }
 
-        // The other ways to start the game are first in the second row, whose labels are short then.
         let row2_y = cta_y + cta_h + 8.0 * u;
         let row2_h = row2_h_mob;
-        let extra_btns = home.extra_launch_buttons();
-        let (v_lbl, a_lbl) = if extra_btns.is_empty() {
-            ("Versions & Core", "... Actions")
-        } else {
-            ("Versions", "...")
-        };
-        let mut row2: Vec<(&str, Hit, FocusZone)> = extra_btns
-            .into_iter()
-            .map(|(lbl, hit, slot)| (lbl, hit, FocusZone::Launch(slot)))
-            .collect();
+        let mut row2: Vec<(&str, Hit, FocusZone)> = Vec::new();
+        if show_fav && !fav_beside {
+            row2.push((fav_lbl, Hit::DetailFavorite, FocusZone::Details(1)));
+        }
+        let (v_lbl, a_lbl) =
+            if row2.is_empty() { ("Versions & Core", "... Actions") } else { ("Versions", "...") };
         row2.push((v_lbl, Hit::Versions, FocusZone::Details(2)));
         if !home.picker_hides(Hit::DetailActions) {
             row2.push((a_lbl, Hit::DetailActions, FocusZone::Details(3)));
@@ -1003,14 +1038,16 @@ pub(crate) fn draw_deck_hero_stage(
         let mut x = left_x;
         for ((lbl, hit, zone), w) in row2.into_iter().zip(widths) {
             let r = Rect::new(x, row2_y, w, row2_h);
-            canvas.rounded(r, row2_h * 0.5, glass);
+            let lit = hit == Hit::DetailFavorite && is_fav;
+            canvas.rounded(r, row2_h * 0.5, if lit { fav_col.alpha(34) } else { glass });
             if home.focus == zone {
                 crate::style::draw_focus_ring(canvas, r, row2_h * 0.5, c.accent, &theme, u);
             } else {
-                canvas.outline(r, row2_h * 0.5, 1.0, glass_border);
+                canvas.outline(r, row2_h * 0.5, 1.0, if lit { fav_col } else { glass_border });
             }
             let at = (r.x + r.w * 0.5, r.y + row2_h * 0.5 + 4.2 * u);
-            home.text.draw_centred(canvas, at, lbl, 12.5 * u, Face::Bold, ink_main);
+            let ink = if lit { fav_col } else { ink_main };
+            home.text.draw_centred(canvas, at, lbl, 12.5 * u, Face::Bold, ink);
             home.hits.push((r, hit));
             x += w + gap;
         }
@@ -1098,20 +1135,7 @@ pub(crate) fn draw_deck_hero_stage(
         for ((lbl, hit, slot), w) in extra_btns.into_iter().zip(extra_widths) {
             let r = Rect::new(cx, cta_y, w, cta_h);
             let foc = home.focus == FocusZone::Launch(slot);
-            canvas.rounded(r, cta_h * 0.5, glass);
-            if foc {
-                crate::style::draw_focus_ring(canvas, r, cta_h * 0.5, c.accent, &theme, u);
-            } else {
-                canvas.outline(r, cta_h * 0.5, 1.2, glass_border);
-            }
-            home.text.draw_centred(
-                canvas,
-                (r.x + r.w * 0.5, r.y + cta_h * 0.5 + 5.0 * u),
-                lbl,
-                13.5 * u,
-                Face::Bold,
-                ink_main,
-            );
+            draw_launch_pill(canvas, &mut home.text, r, lbl, 13.5 * u, foc, &theme, u);
             home.hits.push((r, hit));
             cx += w + 10.0 * u;
         }
@@ -1637,20 +1661,7 @@ fn draw_deck_slim_inspector(
         let sw = (home.text.width(lbl, 12.0 * u, Face::Bold) + 22.0 * u).max(58.0 * u);
         let sr = Rect::new(right - sw, btn_y, sw, btn_h);
         let foc = home.focus == FocusZone::Launch(slot);
-        canvas.rounded(sr, btn_h * 0.5, c.raised);
-        if foc {
-            crate::style::draw_focus_ring(canvas, sr, btn_h * 0.5, c.accent, &theme, u);
-        } else {
-            canvas.outline(sr, btn_h * 0.5, 1.0, c.high);
-        }
-        home.text.draw_centred(
-            canvas,
-            (sr.x + sr.w * 0.5, cy + 4.5 * u),
-            lbl,
-            12.0 * u,
-            Face::Bold,
-            c.text,
-        );
+        draw_launch_pill(canvas, &mut home.text, sr, lbl, 12.0 * u, foc, &theme, u);
         home.hits.push((sr, hit));
         right = sr.x - 6.0 * u;
     }
