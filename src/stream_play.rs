@@ -1052,6 +1052,8 @@ impl NativeBar {
                     if self.runs != (camera, mic) {
                         self.runs = (camera, mic);
                         self.playing.ask(ToRoom::Media { camera, mic });
+                        // Whoever was not told yet may have thrown its first pictures away.
+                        self.playing.outbox.want_key();
                     }
                 }
                 Said::Devices { mics, mic, cameras, camera } => {
