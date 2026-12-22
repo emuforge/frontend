@@ -6181,6 +6181,7 @@ impl InGame {
             self.ctx.android || self.ctx.mobile_mode,
         );
         self.last_fm = Some(fm);
+        self.text.set_least(fm.least_text());
         let theme = self.theme;
         // Fast-path fullscreen 1:1 touch layout editing: skip building `shown()` / core settings
         // on every drag move so button repositioning runs at locked 60 fps.
@@ -7069,6 +7070,7 @@ impl GameMenu for InGame {
             self.ctx.android || self.ctx.mobile_mode,
         );
         self.last_fm = Some(fm);
+        self.text.set_least(fm.least_text());
         let theme = self.theme;
         let shown = self.shown(game);
         let vp = InspectRect::new(0.0, 0.0, size.0 as f32, size.1 as f32);

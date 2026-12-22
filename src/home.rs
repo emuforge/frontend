@@ -4276,6 +4276,7 @@ impl Home {
             self.display,
             self.touch || self.mobile_mode,
         );
+        self.text.set_least(fm.least_text());
         if fm.mobile {
             self.draw_mobile(canvas, fm);
             return;

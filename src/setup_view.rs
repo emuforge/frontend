@@ -867,6 +867,7 @@ impl SetupView {
             self.display,
             setup.facts.android || settings.mobile_mode,
         );
+        text.set_least(fm.least_text());
         if fm.mobile {
             self.draw_mobile(canvas, text, theme, setup, settings, fm);
             return;
@@ -1687,7 +1688,7 @@ impl SetupView {
         let baseline = chip_y + chip_h * 0.5 + 5.0 * u;
         let widths: Vec<f32> = cats
             .iter()
-            .map(|cat| text.width(cat.label(), 13.5 * u, Face::Bold) + 42.0 * u)
+            .map(|cat| text.width(cat.label(), 13.5 * u, Face::Bold) + 48.0 * u)
             .collect();
         let whole: f32 = widths.iter().map(|w| w + gap).sum::<f32>() - gap;
         let view_w = (strip.w - pad * 2.0).max(40.0 * u);
