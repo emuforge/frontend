@@ -301,6 +301,7 @@ pub(crate) fn draw_overlays(home: &mut Home, canvas: &mut Canvas<'_>, overlay: R
         home.draw_versions(canvas, overlay, u);
     }
     if let Some(menu) = home.context.clone() {
+        let touch = home.is_mobile_mode().then_some(overlay);
         let mut chits = Vec::new();
         meta_ui::draw_context_menu(
             canvas,
@@ -309,6 +310,7 @@ pub(crate) fn draw_overlays(home: &mut Home, canvas: &mut Canvas<'_>, overlay: R
             u,
             Rect::new(0.0, 0.0, size.0, size.1),
             &menu,
+            touch,
             &mut chits,
         );
         for (r, h) in chits {

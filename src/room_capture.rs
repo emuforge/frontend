@@ -296,6 +296,10 @@ pub struct System;
 
 impl Sources for System {
     fn mics(&self) -> Vec<Device> {
+        // The bar offers none where none can be sent.
+        if cfg!(target_os = "android") {
+            return Vec::new();
+        }
         forge_app::mic::mics().into_iter().map(|m| Device { id: m.id, name: m.name }).collect()
     }
 

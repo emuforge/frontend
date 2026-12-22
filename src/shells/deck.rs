@@ -1032,7 +1032,9 @@ pub(crate) fn draw_deck_hero_stage(
             play_lbl
         };
         let extra_btns = home.extra_launch_buttons();
-        let play_w = bold(play_lbl, 15.0, 82.0);
+        // A gamepad's keys on the buttons, which a phone does without.
+        let keys = !home.is_mobile_mode();
+        let play_w = bold(play_lbl, 15.0, if keys { 82.0 } else { 56.0 });
         let extra_widths: Vec<f32> =
             extra_btns.iter().map(|(lbl, _, _)| bold(lbl, 13.5, 28.0)).collect();
         let extra_launch: f32 =
@@ -1071,7 +1073,7 @@ pub(crate) fn draw_deck_hero_stage(
         }
         // Where the row is short, the button's key is left out, and then its icon.
         let words = home.text.width(play_lbl, 15.0 * u, Face::Bold);
-        let (key, icon) = (play_r.w >= words + 80.0 * u, play_r.w >= words + 32.0 * u);
+        let (key, icon) = (keys && play_r.w >= words + 80.0 * u, play_r.w >= words + 32.0 * u);
         let y = play_r.y + cta_h * 0.5;
         if key {
             let at = (play_r.x + 24.0 * u, y);
@@ -1157,23 +1159,19 @@ pub(crate) fn draw_deck_hero_stage(
             } else {
                 canvas.outline(vr, cta_h * 0.5, 1.0, glass_border);
             }
-            canvas.circle(
-                (ver_x, vr.y + cta_h * 0.5),
-                9.5 * u,
-                if dark_banner_ink { Rgba(255, 255, 255, 28) } else { c.raised },
-            );
-            home.text.draw_centred(
-                canvas,
-                (ver_x, vr.y + cta_h * 0.5 + 3.8 * u),
-                "X",
-                10.5 * u,
-                Face::Bold,
-                ink_main,
-            );
+            let mid = vr.y + cta_h * 0.5;
+            if keys {
+                let fill = if dark_banner_ink { Rgba(255, 255, 255, 28) } else { c.raised };
+                canvas.circle((ver_x, mid), 9.5 * u, fill);
+                let base = (ver_x, mid + 3.8 * u);
+                home.text.draw_centred(canvas, base, "X", 10.5 * u, Face::Bold, ink_main);
+            } else {
+                home.text.draw_icon(canvas, (ver_x, mid), ui::DISC, 16.0 * u, ink_soft);
+            }
             if size < 2 {
                 home.text.draw(
                     canvas,
-                    (vr.x + 36.0 * u, vr.y + cta_h * 0.5 + 5.0 * u),
+                    (vr.x + 36.0 * u, mid + 5.0 * u),
                     if size == 0 { v_lbl } else { "Versions" },
                     13.5 * u,
                     Face::Bold,
@@ -2464,7 +2462,9 @@ pub fn draw_mobile(home: &mut Home, canvas: &mut Canvas<'_>, fm: FrameMetrics) {
 
     let wide_mobile = safe.w >= 640.0 * u;
     let top_h = if wide_mobile { 56.0 * u } else { 54.0 * u };
-    let nav_h = 62.0 * u;
+    // Over the system's keyboard on a phone on its side, the room is the results'.
+    let typing_low = home.system_keyboard && safe.h < 300.0 * u;
+    let nav_h = if typing_low { 0.0 } else { 62.0 * u };
     let safe_bottom = safe.y + safe.h;
     let nav_top = (safe_bottom - nav_h).max(safe.y + top_h + 100.0 * u);
 
@@ -2485,7 +2485,7 @@ pub fn draw_mobile(home: &mut Home, canvas: &mut Canvas<'_>, fm: FrameMetrics) {
         home.draw_mobile_search_bar(canvas, sbar, u);
         cur_y += sh + 6.0 * u;
 
-        let scope_h = 38.0 * u;
+        let scope_h = 44.0 * u;
         let scope_r = Rect::new(safe.x + pad, cur_y, safe.w - pad * 2.0, scope_h);
         home.draw_mobile_search_scope(canvas, scope_r, u);
         cur_y += scope_h + 6.0 * u;
@@ -2570,9 +2570,11 @@ pub fn draw_mobile(home: &mut Home, canvas: &mut Canvas<'_>, fm: FrameMetrics) {
     }
 
     // Persistent Thumb-Zone Bottom Navigation Bar (`Library`, `Systems`, `Search`, `Settings`).
-    let nav_r = Rect::new(safe.x, nav_top, safe.w, nav_h);
-    canvas.push_region(UiRegionKind::BottomBar, "deck_mobile_nav", "Mobile Navigation", nav_r);
-    draw_mobile_bottom_nav(home, canvas, nav_r, size, u);
+    if !typing_low {
+        let nav = Rect::new(safe.x, nav_top, safe.w, nav_h);
+        canvas.push_region(UiRegionKind::BottomBar, "deck_mobile_nav", "Mobile Navigation", nav);
+        draw_mobile_bottom_nav(home, canvas, nav, size, u);
+    }
 
     // Modals & bottom sheets on top of everything.
     let full = Rect::new(0.0, 0.0, size.0, size.1);
@@ -2584,7 +2586,16 @@ pub fn draw_mobile(home: &mut Home, canvas: &mut Canvas<'_>, fm: FrameMetrics) {
     }
     if let Some(menu) = home.context.clone() {
         let mut chits = Vec::new();
-        meta_ui::draw_context_menu(canvas, &mut home.text, &theme, u, full, &menu, &mut chits);
+        meta_ui::draw_context_menu(
+            canvas,
+            &mut home.text,
+            &theme,
+            u,
+            full,
+            &menu,
+            Some(fm.safe),
+            &mut chits,
+        );
         for (r, h) in chits {
             home.hits.push((r, Hit::Context(h)));
         }

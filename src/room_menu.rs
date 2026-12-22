@@ -81,7 +81,12 @@ impl RoomView {
             }
             FromRoom::Notice { text } => Some(text),
             FromRoom::Ended { reason } => Some(reason),
-            FromRoom::Welcome { .. } | FromRoom::Waiting { .. } | FromRoom::Knocks { .. } => None,
+            // Back after the connection was lost, as somebody new to the server.
+            FromRoom::Welcome { you, room, chat, .. } => {
+                (self.you, self.state, self.chat) = (you, room, chat);
+                None
+            }
+            FromRoom::Waiting { .. } | FromRoom::Knocks { .. } => None,
         }
     }
 

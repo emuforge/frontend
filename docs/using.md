@@ -114,7 +114,7 @@ pause leave them as they are.
 | Linux | The system's cameras (V4L2). One that only PipeWire offers is not listed | PulseAudio, or PipeWire in its place; ALSA without them |
 | Windows | Media Foundation | WASAPI |
 | macOS, iOS | AVFoundation; the system asks you first | Core Audio; the system asks you first |
-| Android | Not yet: the app has no room bar there | Not yet |
+| Android | Not yet: the bar says so. The others are seen and heard | Not yet: the bar says so |
 
 **Echo.** With headphones there is none. With speakers, the app takes an echo cancelling source of
 PulseAudio's or PipeWire's when there is one, in place of the usual microphone. On PipeWire,

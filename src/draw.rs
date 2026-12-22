@@ -3078,6 +3078,7 @@ pub struct Text {
     fonts: &'static SharedFonts,
     glyphs: HashMap<(Face, GlyphId, u32), Option<Glyph>>,
     atlas: GlyphAtlas,
+    least: f32,
 }
 
 impl Default for Text {
@@ -3089,7 +3090,17 @@ impl Default for Text {
 impl Text {
     /// Built-in fonts: Noto Sans, Noto Sans Mono, Noto Serif, Phosphor Icons, and PromptFont.
     pub fn new() -> Self {
-        Self { fonts: shared_fonts(), glyphs: HashMap::new(), atlas: GlyphAtlas::new() }
+        Self { fonts: shared_fonts(), glyphs: HashMap::new(), atlas: GlyphAtlas::new(), least: 0.0 }
+    }
+
+    /// The least size that words are drawn at from now on, in pixels, whatever is asked for: a
+    /// phone's screen is read from an arm away. It holds for what is measured too.
+    pub fn set_least(&mut self, size: f32) {
+        self.least = size;
+    }
+
+    fn size(&self, size: f32, face: Face) -> f32 {
+        if matches!(face, Face::Icons | Face::Prompts) { size } else { size.max(self.least) }
     }
 
     fn font(&self, face: Face) -> &FontRef<'static> {
@@ -3107,6 +3118,7 @@ impl Text {
 
     /// How wide `text` is at `size` pixels.
     pub fn width(&self, text: &str, size: f32, face: Face) -> f32 {
+        let size = self.size(size, face);
         let font = self.font(face).as_scaled(PxScale::from(size));
         let mut width = 0.0;
         let mut before = None;
@@ -3139,6 +3151,7 @@ impl Text {
 
     /// How far the font goes above its baseline, and below it, at `size` pixels.
     pub fn metrics(&self, size: f32, face: Face) -> (f32, f32) {
+        let size = self.size(size, face);
         let font = self.font(face).as_scaled(PxScale::from(size));
         (font.ascent(), -font.descent())
     }
@@ -3152,6 +3165,7 @@ impl Text {
         width: f32,
     ) -> std::borrow::Cow<'a, str> {
         use std::borrow::Cow;
+        let size = self.size(size, face);
         if width <= 0.0 || text.is_empty() {
             return Cow::Borrowed("");
         }
@@ -3189,6 +3203,7 @@ impl Text {
     /// Returns the rightmost slice of `text` that fits within `width` pixels so an actively edited
     /// text input keeps the typing caret visible at the end.
     pub fn fit_tail<'a>(&self, text: &'a str, size: f32, face: Face, width: f32) -> &'a str {
+        let size = self.size(size, face);
         if width <= 0.0 || text.is_empty() {
             return "";
         }
@@ -3215,6 +3230,7 @@ impl Text {
     /// `text` broken into lines no wider than `width`, at most `lines` of them; the last one is
     /// cut when there is more (linear in character count).
     pub fn wrap(&self, text: &str, size: f32, face: Face, width: f32, lines: usize) -> Vec<String> {
+        let size = self.size(size, face);
         if lines == 0 || width <= 0.0 || text.is_empty() {
             return Vec::new();
         }
@@ -3305,6 +3321,7 @@ impl Text {
         face: Face,
         color: Rgba,
     ) -> f32 {
+        let size = self.size(size, face);
         let y = if face == Face::Icons { y + size * 0.175 } else { y };
         if matches!(canvas.target, Target::Inspect(_)) {
             let w = self.width(text, size, face);
@@ -3589,6 +3606,20 @@ mod tests {
         assert_eq!(at(10, 10), 255);
         assert_eq!(at(0, 0), 0);
         assert_eq!(at(10, 0), 255);
+    }
+
+    #[test]
+    fn words_are_never_smaller_than_the_least_and_icons_are_as_asked_for() {
+        let mut text = Text::new();
+        let small = text.width("Library", 9.0, Face::Regular);
+        let icon = text.width("\u{e001}", 9.0, Face::Icons);
+        text.set_least(33.0);
+        assert_eq!(
+            text.width("Library", 9.0, Face::Regular),
+            text.width("Library", 33.0, Face::Regular)
+        );
+        assert!(text.width("Library", 9.0, Face::Regular) > small);
+        assert_eq!(text.width("\u{e001}", 9.0, Face::Icons), icon);
     }
 
     #[test]

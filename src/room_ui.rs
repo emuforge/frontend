@@ -62,9 +62,20 @@ const DRAG_FROM: f32 = 5.0;
 const SWIPE_FROM: f32 = 9.0;
 /// How much a press of Up or Down changes the stream's volume.
 const VOLUME_STEP: f32 = 0.05;
-/// The window's height and width, in points, up to which the bar has its own size. In a larger one
-/// it grows with the window, up to twice.
-const GROWS_FROM: (f32, f32) = (1920.0, 1080.0);
+/// The window's width and height, in points, at which the bar has SealSkin's sizes. In a larger one
+/// it grows, up to twice.
+const FULL_AT: (f32, f32) = (2100.0, 1180.0);
+/// The least of its sizes in a window that is lower, such as a laptop's: it keeps to about a fifth
+/// of the height, as far as its text can still be read. A phone's bar has sizes of its own.
+const LEAST: f32 = 0.74;
+
+/// How large the bar is drawn in a window of so many points, and whether it has the small layout.
+fn sized((w, h): (f32, f32)) -> (f32, bool) {
+    let small = w < 768.0 || h < 500.0;
+    let high = h / FULL_AT.1;
+    let grows = if small { 1.0 } else { high.min((w / FULL_AT.0).max(1.0)).clamp(LEAST, 2.0) };
+    (grows, small)
+}
 /// The longest name.
 const NAME_MAX: usize = 25;
 
@@ -307,10 +318,10 @@ struct Metrics {
 }
 
 impl Metrics {
-    fn of((w, h): (f32, f32), s: f32) -> Self {
-        let small = w < 768.0 * s || h < 500.0 * s;
+    fn of(h: f32, s: f32, dpr: f32, small: bool) -> Self {
         let pad = if small { 5.0 * s } else { 10.0 * s };
-        let foot = if small { 20.0 * s } else { 26.0 * s };
+        // The handle stays easy to hit in a window whose bar is drawn smaller.
+        let foot = if small { 20.0 * s } else { 26.0 * s.max(dpr) };
         let bar = if small { (h * 0.24).clamp(106.0 * s, 180.0 * s) } else { 216.0 * s };
         let tile_h = bar - pad - foot;
         let low = tile_h < 140.0 * s;
@@ -1514,11 +1525,10 @@ impl RoomUi {
         let mut text = self.text.take().unwrap_or_default();
         let p = Palette::of(&theme.colours);
         let (w, h) = canvas.size();
-        let (points_w, points_h) = (w / self.dpr, h / self.dpr);
-        let grows = (points_w / GROWS_FROM.0).min(points_h / GROWS_FROM.1).clamp(1.0, 2.0);
+        let (grows, small) = sized((w / self.dpr, h / self.dpr));
         self.scale = self.dpr * grows;
         let s = self.scale;
-        let m = Metrics::of((w, h), s);
+        let m = Metrics::of(h, s, self.dpr, small);
         self.bar_height = m.bar;
         self.bar_y = if self.shown { h - m.bar } else { h };
 
@@ -1529,10 +1539,11 @@ impl RoomUi {
             return;
         }
         // The handle, over the bar's foot, or low over the game while the bar is hidden.
+        let (wide, low) = (180.0 * s.max(self.dpr), 40.0 * s.max(self.dpr));
         let handle = if self.shown {
-            Rect::new(w / 2.0 - 90.0 * s, h - m.foot, 180.0 * s, m.foot)
+            Rect::new((w - wide) / 2.0, h - m.foot, wide, m.foot)
         } else {
-            Rect::new(w / 2.0 - 90.0 * s, h - 40.0 * s, 180.0 * s, 40.0 * s)
+            Rect::new((w - wide) / 2.0, h - low, wide, low)
         };
         let top = h - m.bar;
         // Who asks to come in is never under a panel: what is open keeps over it.
@@ -1617,7 +1628,7 @@ impl RoomUi {
 
     /// **The handle** that hides the bar and shows it again, which lights up while someone speaks.
     fn draw_handle(&mut self, canvas: &mut Canvas<'_>, p: &Palette, handle: Rect) {
-        let s = self.scale;
+        let s = self.scale.max(self.dpr);
         let lit = self.hovered(handle);
         let (width, height) = if lit { (72.0 * s, 8.0 * s) } else { (64.0 * s, 7.0 * s) };
         let (cx, cy) = (handle.x + handle.w / 2.0, handle.y + handle.h / 2.0);
@@ -2021,7 +2032,9 @@ impl RoomUi {
         ];
         let gap = if m.low { 3.0 * s } else { 4.0 * s };
         let size = if m.low { ((r.h - 2.0 * gap) / 3.0).min(32.0 * s) } else { r.w };
-        let buttons_h = 3.0 * size + 2.0 * gap;
+        // An app on a phone has the whole screen as it is.
+        let count = if cfg!(any(target_os = "android", target_os = "ios")) { 2 } else { 3 };
+        let buttons_h = count as f32 * (size + gap) - gap;
         let (slider, mut at) = if m.low {
             let slider = Rect::new(r.x, r.y, 24.0 * s, r.h);
             (slider, (r.x + r.w - size, r.y + (r.h - buttons_h) / 2.0))
@@ -2050,7 +2063,7 @@ impl RoomUi {
         canvas.circle((cx, ty), 9.5 * s, p.bg);
         canvas.circle((cx, ty), 7.5 * s, if lit { p.accent_strong } else { p.accent });
         self.hits.push((slider, Hit::Slider));
-        for (hit, glyph) in buttons {
+        for (hit, glyph) in buttons.into_iter().take(count) {
             let b = Rect::new(at.0, at.1, size, size);
             let off = hit == Hit::Mute && self.muted;
             let (fill, ink, edge) = if off {
@@ -2731,8 +2744,12 @@ impl RoomUi {
         }
         let s = self.scale;
         let e = s * EM;
-        let width = (360.0 * s).min(w - 20.0 * s);
-        let x = w - 10.0 * s - width;
+        // Beside the People panel where there is room, and else over it, as wide.
+        let (width, x) = if w >= 800.0 * s {
+            (360.0 * s, w - 370.0 * s)
+        } else {
+            ((400.0 * s).min(w - 40.0 * s), 20.0 * s)
+        };
         let mut y = bottom - 10.0 * s;
         let btn_h = 38.0 * s;
         let gap = 6.0 * s;
@@ -3470,7 +3487,7 @@ mod tests {
         let mut ui = RoomUi::new();
         let r = room(1);
         drawn(&mut ui, &r);
-        assert_eq!(ui.inset(), 216);
+        assert_eq!(ui.inset(), 160, "a bar's least height");
         let handle = centre(&ui, Hit::Handle);
         click(&mut ui, &r, handle);
         assert_eq!(ui.inset(), 0);
@@ -3596,7 +3613,9 @@ mod tests {
         ui.set_live(2, true);
         let pixels = drawn(&mut ui, &r);
         let tile = ui.live_tiles()[0];
-        assert_eq!((tile.member, tile.shown), (2, tile.rect));
+        let whole =
+            (tile.shown.w - tile.rect.w).abs() < 0.1 && (tile.shown.h - tile.rect.h).abs() < 0.1;
+        assert!(tile.member == 2 && whole);
         let at = |x: f32, y: f32| (y as usize * 1280 + x as usize) * 4 + 3;
         let middle = at(tile.rect.x + tile.rect.w / 2.0, tile.rect.y + tile.rect.h / 2.0);
         assert_eq!(pixels[middle], 0);
@@ -3812,6 +3831,16 @@ mod tests {
     }
 
     #[test]
+    fn the_bar_keeps_to_a_fifth_of_a_window() {
+        for (w, h) in [(1280.0, 720.0), (1280.0, 832.0), (1920.0, 1080.0), (2560.0, 1440.0)] {
+            let (grows, small) = sized((w, h));
+            let bar = Metrics::of(h, grows, 1.0, small).bar;
+            assert!((0.17..0.225).contains(&(bar / h)), "{w}x{h}: {bar}");
+        }
+        assert_eq!(sized((390.0, 844.0)), (1.0, true), "a phone's");
+    }
+
+    #[test]
     fn the_handle_is_easy_to_hit_and_covers_nothing() {
         for (w, h, scale) in [(1920u32, 1080u32, 1.0f32), (1100, 640, 1.0), (1170, 2532, 3.0)] {
             for shown in [true, false] {
@@ -3928,7 +3957,7 @@ mod tests {
         ui.pointer((at.0, at.1 - 90.0), Pointer::Up, &r);
         assert!((ui.people_scroll - 90.0).abs() < 1.0);
         ui.wheel(at, -1.0);
-        assert!((ui.people_scroll - 50.0).abs() < 1.0);
+        assert!((ui.people_scroll - 90.0 + 40.0 * ui.scale).abs() < 1.0);
         ui.focus = Some(Hit::People);
         ui.press(Button::Down, &r);
         assert!(ui.people && ui.people_scroll > 100.0);
@@ -4166,6 +4195,7 @@ mod pictures {
             ("1080p", (1920u32, 1080u32), 1.0f32),
             ("small", (1100, 640), 1.0),
             ("hidpi", (2560, 1440), 2.0),
+            ("laptop", (2560, 1664), 2.0),
             ("phone", (1170, 2532), 3.0),
             ("landscape", (1688, 780), 2.0),
         ];
