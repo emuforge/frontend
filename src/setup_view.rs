@@ -196,15 +196,8 @@ pub enum Hit {
     ServerClearCache,
     /// Server admin -> refresh sign-in settings, diagnostics, and logins.
     ServerRefreshSignIn,
-    /// Refresh active live rooms list on the connected server.
-    ServerRefreshRooms,
-    /// Join or knock on the live room at index (`wants`: `None` for open join, `"player"`/`"viewer"`).
-    ServerJoinRoom {
-        /// Room index inside `Setup::live_rooms`.
-        index: usize,
-        /// Requested role when knocking.
-        wants: Option<&'static str>,
-    },
+    /// Open the screen of the live rooms.
+    LiveRooms,
     /// Server admin -> test `"oidc"` or `"proxy"`.
     ServerTestSignIn(&'static str),
     /// Server admin -> edit a text/number/secret sign-in setting at index.
@@ -6530,11 +6523,7 @@ impl SetupView {
         };
         let sc_h = if connected && is_admin { 84.0 * u } else { 0.0 };
         let cache_h = if connected { 84.0 * u } else { 0.0 };
-        let rooms_h = if connected {
-            54.0 * u + setup.live_rooms.len().max(1) as f32 * (row_h + 6.0 * u) + 12.0 * u
-        } else {
-            0.0
-        };
+        let rooms_h = if connected { 84.0 * u } else { 0.0 };
         let signin_h = if connected && is_admin {
             if let Some(si) = &info.signin {
                 let diag_lines = 6.0;
@@ -7221,98 +7210,23 @@ impl SetupView {
             let rc = Rect::new(area.x, y, area.w, rooms_h);
             canvas.rounded(rc, 12.0 * u, c.panel);
             canvas.outline(rc, 12.0 * u, 1.0 * u, c.high);
-            text.draw(
-                canvas,
-                (rc.x + pad, rc.y + 30.0 * u),
-                "Live Rooms",
-                15.0 * u,
-                Face::Bold,
-                c.text,
-            );
-            let rb = Rect::new(rc.x + rc.w - pad - 76.0 * u, rc.y + 14.0 * u, 76.0 * u, 28.0 * u);
-            canvas.rounded(rb, 7.0 * u, c.raised);
-            canvas.outline(rb, 7.0 * u, 1.0 * u, c.high);
-            text.draw_centred(
-                canvas,
-                (rb.x + rb.w * 0.5, rb.y + rb.h * 0.5 + 4.0 * u),
-                "Refresh",
-                11.0 * u,
-                Face::Bold,
-                c.text,
-            );
-            self.hits.push((rb, Hit::ServerRefreshRooms));
-
-            let mut ry = rc.y + 52.0 * u;
-            if setup.live_rooms.is_empty() {
-                text.draw(
-                    canvas,
-                    (rc.x + pad, ry + 20.0 * u),
-                    "No active rooms right now.",
-                    12.5 * u,
-                    Face::Regular,
-                    c.dim,
-                );
-            } else {
-                for (idx, room) in setup.live_rooms.iter().enumerate() {
-                    let row = Rect::new(rc.x + pad, ry, rc.w - pad * 2.0, row_h);
-                    canvas.rounded(row, 8.0 * u, c.raised);
-                    let sys = room.system.to_uppercase();
-                    let label = format!(
-                        "{}  ({} · {sys} · {} playing, {} in room)",
-                        room.title, room.host, room.players, room.people
-                    );
-                    let fitted = text.fit(
-                        &label,
-                        12.0 * u,
-                        Face::Regular,
-                        (row.w - 220.0 * u).max(80.0 * u),
-                    );
-                    text.draw(
-                        canvas,
-                        (row.x + 12.0 * u, row.y + row.h * 0.5 + 4.0 * u),
-                        &fitted,
-                        12.0 * u,
-                        Face::Regular,
-                        c.text,
-                    );
-                    let mut bx = row.x + row.w - 8.0 * u;
-                    let draw_btn = |canvas: &mut Canvas<'_>,
-                                    text: &mut Text,
-                                    bx: &mut f32,
-                                    w: f32,
-                                    label: &str,
-                                    accent: bool| {
-                        *bx -= w;
-                        let r = Rect::new(*bx, row.y + (row.h - 24.0 * u) * 0.5, w, 24.0 * u);
-                        *bx -= 6.0 * u;
-                        canvas.rounded(r, 6.0 * u, if accent { c.accent } else { c.panel });
-                        if !accent {
-                            canvas.outline(r, 6.0 * u, 1.0 * u, c.high);
-                        }
-                        text.draw_centred(
-                            canvas,
-                            (r.x + r.w * 0.5, r.y + r.h * 0.5 + 3.5 * u),
-                            label,
-                            10.5 * u,
-                            Face::Bold,
-                            if accent { c.on_accent } else { c.text },
-                        );
-                        r
-                    };
-                    if room.open {
-                        let jr = draw_btn(canvas, text, &mut bx, 64.0 * u, "Join", true);
-                        self.hits.push((jr, Hit::ServerJoinRoom { index: idx, wants: None }));
-                    } else {
-                        let wr = draw_btn(canvas, text, &mut bx, 96.0 * u, "Ask to watch", false);
-                        self.hits
-                            .push((wr, Hit::ServerJoinRoom { index: idx, wants: Some("viewer") }));
-                        let pr = draw_btn(canvas, text, &mut bx, 90.0 * u, "Ask to play", true);
-                        self.hits
-                            .push((pr, Hit::ServerJoinRoom { index: idx, wants: Some("player") }));
-                    }
-                    ry += row_h + 6.0 * u;
-                }
-            }
+            let open = Rect::new(rc.x + rc.w - pad - 96.0 * u, rc.y + 24.0 * u, 96.0 * u, 36.0 * u);
+            let room = open.x - rc.x - pad - 12.0 * u;
+            let at = (rc.x + pad, rc.y + 34.0 * u);
+            text.draw(canvas, at, "Live Rooms", 15.0 * u, Face::Bold, c.text);
+            let says = match setup.live_rooms {
+                0 => "Nobody plays together right now".to_owned(),
+                1 => "1 room is live".to_owned(),
+                n => format!("{n} rooms are live"),
+            };
+            let says = text.fit(&says, 12.5 * u, Face::Regular, room);
+            let at = (rc.x + pad, rc.y + 56.0 * u);
+            text.draw(canvas, at, &says, 12.5 * u, Face::Regular, c.dim);
+            canvas.rounded(open, 8.0 * u, c.raised);
+            canvas.outline(open, 8.0 * u, 1.0 * u, c.high);
+            let at = (open.x + open.w * 0.5, open.y + open.h * 0.5 + 4.5 * u);
+            text.draw_centred(canvas, at, "Open", 12.5 * u, Face::Bold, c.text);
+            self.hits.push((open, Hit::LiveRooms));
             y += rooms_h + gap;
         }
 

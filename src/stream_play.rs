@@ -35,14 +35,14 @@ use crate::room_capture::{Ask as AskDevice, RoomCapture, Said};
 use crate::server_client::ServerClient;
 
 /// How long the server has to answer while a game is opened.
-const ANSWER: Duration = Duration::from_secs(20);
+pub(crate) const ANSWER: Duration = Duration::from_secs(20);
 
 /// Where the server is, and how this device is known to it.
 #[derive(Clone, Debug)]
 pub struct Address {
     base: String,
     accepted: Option<String>,
-    auth: String,
+    auth: Option<String>,
 }
 
 impl Address {
@@ -52,7 +52,7 @@ impl Address {
         Self {
             base: client.base_url().to_owned(),
             accepted: client.accepted().map(str::to_owned),
-            auth: client.auth_header(),
+            auth: client.has_key().then(|| client.auth_header()),
         }
     }
 }
@@ -67,11 +67,12 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 ///
 /// # Errors
 /// It could not connect, or the server refused.
-pub fn socket(address: &Address, path: &str) -> Result<Socket, String> {
+pub fn socket(address: &Address, path: &str) -> Result<Socket, NotIn> {
     let url = format!("{}{path}", address.base);
     let secure = url.starts_with("https://");
     let ws_url = url.replacen("https://", "wss://", 1).replacen("http://", "ws://", 1);
-    let mut request = ws_url.as_str().into_client_request().map_err(|e| e.to_string())?;
+    let said = |e: &dyn std::fmt::Display| NotIn::Said(e.to_string());
+    let mut request = ws_url.as_str().into_client_request().map_err(|e| said(&e))?;
     let host = request.uri().host().unwrap_or_default().trim_matches(['[', ']']).to_owned();
     let port = request.uri().port_u16().unwrap_or(if secure { 443 } else { 80 });
     let at = (host.as_str(), port)
@@ -79,24 +80,101 @@ pub fn socket(address: &Address, path: &str) -> Result<Socket, String> {
         .map_err(|e| format!("{host}: {e}"))?
         .next()
         .ok_or_else(|| format!("{host} has no address"))?;
-    let tcp = TcpStream::connect_timeout(&at, Duration::from_secs(8)).map_err(|e| e.to_string())?;
+    let tcp = TcpStream::connect_timeout(&at, Duration::from_secs(8))
+        .map_err(|_| NotIn::Said(format!("{host} does not answer")))?;
     let _ = tcp.set_nodelay(true);
-    let handle = tcp.try_clone().map_err(|e| e.to_string())?;
+    let handle = tcp.try_clone().map_err(|e| said(&e))?;
     let _ = handle.set_read_timeout(Some(ANSWER));
+    let mut unknown = None;
     let stream: Box<dyn forge_stream::native::Duplex> = if secure {
-        let (config, _) = crate::server_tls::client_config(address.accepted.as_deref())?;
-        let name = rustls::pki_types::ServerName::try_from(host).map_err(|e| e.to_string())?;
-        let conn = rustls::ClientConnection::new(config, name).map_err(|e| e.to_string())?;
+        let (config, shown) = crate::server_tls::client_config(address.accepted.as_deref())?;
+        unknown = Some(shown);
+        let name = rustls::pki_types::ServerName::try_from(host).map_err(|e| said(&e))?;
+        let conn = rustls::ClientConnection::new(config, name).map_err(|e| said(&e))?;
         Box::new(rustls::StreamOwned::new(conn, tcp))
     } else {
         Box::new(tcp)
     };
-    if let Ok(value) = address.auth.parse() {
+    // A guest who comes by a link has no key.
+    if let Some(value) = address.auth.as_ref().and_then(|auth| auth.parse().ok()) {
         request.headers_mut().insert("Authorization", value);
     }
-    let (socket, _) = tungstenite::client(request, stream).map_err(|e| format!("{path}: {e}"))?;
+    let (socket, _) = tungstenite::client(request, stream).map_err(|e| {
+        if let Some(sha256) = unknown.and_then(|shown| lock(&shown).clone()) {
+            return NotIn::Certificate(sha256);
+        }
+        // The path has the ticket or the invitation, and is not shown.
+        NotIn::Said(match e {
+            tungstenite::HandshakeError::Failure(tungstenite::Error::Http(answer)) => {
+                match answer.status().as_u16() {
+                    401 => "The server does not know this device".into(),
+                    403 => "You may not come into this room".into(),
+                    404 => return NotIn::Gone,
+                    429 => "You asked many times. Try again in a minute.".into(),
+                    status => format!("The server said no (HTTP {status})"),
+                }
+            }
+            tungstenite::HandshakeError::Failure(e) => e.to_string(),
+            tungstenite::HandshakeError::Interrupted(_) => "the server did not answer".into(),
+        })
+    })?;
     let _ = handle.set_read_timeout(Some(READ_TIMEOUT));
     Ok(socket)
+}
+
+/// Why someone is not in a room.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NotIn {
+    /// In words for them.
+    Said(String),
+    /// Nobody vouches for the server's certificate, and they were not asked yet: its SHA-256.
+    Certificate(String),
+    /// The room is not on the server, or its link is not good.
+    Gone,
+    /// They did not wait.
+    Stopped,
+}
+
+impl From<String> for NotIn {
+    fn from(why: String) -> Self {
+        Self::Said(why)
+    }
+}
+
+impl From<NotIn> for String {
+    fn from(why: NotIn) -> Self {
+        match why {
+            NotIn::Said(why) => why,
+            NotIn::Certificate(_) => "nobody vouches for the server's certificate".into(),
+            NotIn::Gone => "The room is not there any more, or the link is an old one".into(),
+            NotIn::Stopped => "it was stopped".into(),
+        }
+    }
+}
+
+/// **Someone who comes into a room**, while they wait for its host: what they are told, and
+/// whether they still want to.
+#[derive(Default)]
+pub struct Way {
+    says: Mutex<Option<String>>,
+    stopped: AtomicBool,
+}
+
+impl Way {
+    /// What the room says while they wait, once each time.
+    pub fn says(&self) -> Option<String> {
+        lock(&self.says).take()
+    }
+
+    /// They do not wait any longer. The host is not asked any more.
+    pub fn stop(&self) {
+        self.stopped.store(true, Ordering::Release);
+    }
+
+    /// Whether they stopped.
+    pub fn stopped(&self) -> bool {
+        self.stopped.load(Ordering::Acquire)
+    }
 }
 
 pub(crate) fn timed_out(error: &tungstenite::Error) -> bool {
@@ -337,7 +415,8 @@ pub struct Ask {
 pub fn open(client: &ServerClient, ask: &Ask, wake: Waker) -> Result<Prepared, String> {
     let opened = client.open_room(&ask.game_id, ask.listed, &ask.stream_settings)?;
     let room = opened["room"].as_str().ok_or("the server opened no room")?.to_owned();
-    let mut prepared = join(&Address::of(client), &room, None, None, &ask.title, wake)?;
+    let way = Way::default();
+    let mut prepared = join(&Address::of(client), &room, None, None, &ask.title, wake, &way)?;
     prepared.file.clone_from(&ask.file);
     Ok(prepared)
 }
@@ -345,7 +424,7 @@ pub fn open(client: &ServerClient, ask: &Ask, wake: Waker) -> Result<Prepared, S
 /// **Comes into a room**: by a link's invitation, or as its host or a profile of the server.
 ///
 /// # Errors
-/// What went wrong, in words for the player.
+/// They are not in, and why.
 pub fn join(
     address: &Address,
     room: &str,
@@ -353,7 +432,8 @@ pub fn join(
     wants: Option<Role>,
     title: &str,
     wake: Waker,
-) -> Result<Prepared, String> {
+    way: &Way,
+) -> Result<Prepared, NotIn> {
     let invite = invite.map_or_else(String::new, |token| format!("&invite={token}"));
     let wants = match wants {
         Some(Role::Player) => "&wants=player",
@@ -364,30 +444,42 @@ pub fn join(
     let mut socket = socket(address, &path)?;
     let mut waiting = false;
     let deadline = Instant::now() + ANSWER;
+    let said = |why: &str| NotIn::Said(why.to_owned());
     let welcome = loop {
+        if way.stopped() {
+            // The host's question goes with the socket.
+            let _ = socket.close(None);
+            let _ = socket.flush();
+            return Err(NotIn::Stopped);
+        }
         let text = match socket.read() {
             Ok(Message::Text(text)) => text.as_str().to_owned(),
-            Ok(Message::Close(_)) => return Err("the server closed it".into()),
+            Ok(Message::Close(_)) => return Err(said("The server closed the connection")),
             Ok(_) => continue,
             Err(e) if timed_out(&e) => {
                 if !waiting && Instant::now() >= deadline {
-                    return Err("the server did not answer".into());
+                    return Err(said("The server did not answer"));
                 }
                 continue;
             }
-            Err(e) => return Err(e.to_string()),
-        };
-        let msg = FromRoom::parse(&text).ok_or("the room did not let you in")?;
-        match msg {
-            FromRoom::Waiting { .. } => {
-                waiting = true;
+            Err(e) => {
+                log::info!(target: "server", "coming into a room: {e}");
+                return Err(said("The connection to the server was lost"));
             }
-            FromRoom::Ended { reason } => return Err(reason),
-            other => break other,
+        };
+        match FromRoom::parse(&text) {
+            Some(FromRoom::Waiting { text }) => {
+                waiting = true;
+                *lock(&way.says) = Some(text);
+                wake.wake();
+            }
+            Some(FromRoom::Ended { reason }) => return Err(NotIn::Said(reason)),
+            Some(other) => break other,
+            None => return Err(said("The room did not let you in")),
         }
     };
     let FromRoom::Welcome { ticket, room: state, .. } = &welcome else {
-        return Err("the room did not let you in".into());
+        return Err(said("The room did not let you in"));
     };
     let title =
         if state.game.title.is_empty() { title.to_owned() } else { state.game.title.clone() };
@@ -598,6 +690,7 @@ impl Playing {
                 FromRoom::Chat(_)
                 | FromRoom::Notice { .. }
                 | FromRoom::Waiting { .. }
+                | FromRoom::Links { .. }
                 | FromRoom::Knocks { .. } => {}
             }
             let words = lock(&self.room).as_mut().and_then(|room| room.hear(message.clone()));
