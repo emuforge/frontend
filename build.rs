@@ -6,8 +6,11 @@ fn main() {
     let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
     let args: &[&str] = match (os.as_str(), env.as_str()) {
-        // A bare Alpine has no libstdc++: it goes into the program.
-        ("linux", "musl") => &["-Wl,--push-state,-Bstatic", "-lstdc++", "-Wl,--pop-state"],
+        // A bare Alpine has no libstdc++: it goes into the program, with libgcc after it for the
+        // atomics that it calls on arm64.
+        ("linux", "musl") => {
+            &["-Wl,--push-state,-Bstatic", "-lstdc++", "-lgcc", "-Wl,--pop-state"]
+        }
         // The NDK's static libc++ leaves its ABI library to the program.
         ("android", _) => &["-lc++abi"],
         _ => &[],
