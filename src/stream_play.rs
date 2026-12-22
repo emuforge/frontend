@@ -245,6 +245,8 @@ pub struct RoomLink {
     open: Arc<AtomicBool>,
     /// Whether the connection is lost, and is tried again.
     lost: Arc<AtomicBool>,
+    /// Told when the goodbye is out.
+    gone: Receiver<()>,
 }
 
 /// What opens a room's game again, on another thread.
@@ -283,6 +285,7 @@ impl RoomLink {
         let still = Arc::clone(&open);
         let lost = Arc::new(AtomicBool::new(false));
         let is_lost = Arc::clone(&lost);
+        let (left, gone) = channel();
         let ticket = Arc::new(Mutex::new(ticket));
         let (from, let_in) = (address.clone(), Arc::clone(&ticket));
         let _ = std::thread::Builder::new().name("room".into()).spawn(move || {
@@ -354,8 +357,10 @@ impl RoomLink {
             }
             wake.wake();
             let _ = socket.close(None);
+            let _ = socket.flush();
+            let _ = left.send(());
         });
-        Self { id, ticket, address, asks, heard, media, outbox, open, lost }
+        Self { id, ticket, address, asks, heard, media, outbox, open, lost, gone }
     }
 
     /// What the room said since the last call.
@@ -378,6 +383,27 @@ impl RoomLink {
     }
 }
 
+/// The shape of a streamed game's picture and the controller that it reads, as a game that plays
+/// here has them from its core.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Look {
+    square: f64,
+    preferred: Option<f64>,
+    controller: Option<String>,
+}
+
+impl Look {
+    fn of(shape: &forge_stream::game::Shape) -> Self {
+        let controller = shape.controller.clone();
+        if shape.square > 0.0 {
+            return Self { square: shape.square, preferred: shape.preferred, controller };
+        }
+        // An older server says only how the picture is to be shown.
+        let shown = Some(shape.shape).filter(|s| *s > 0.0);
+        Self { square: shown.unwrap_or(4.0 / 3.0), preferred: shown, controller }
+    }
+}
+
 impl Opener {
     fn open_game(&self) -> Result<Opened, String> {
         let (room, ticket) = (&self.id, &self.ticket);
@@ -389,13 +415,15 @@ impl Opener {
         let media = socket(&self.address, &format!("/api/rooms/{room}/media?ticket={ticket}"))?;
         let encoding =
             Encoding { encoder: shape.encoder.clone(), hardware, zero_copy: shape.zero_copy };
-        Ok(Opened { media, game, hello, info, shape: shape.shape, encoding })
+        Ok(Opened { media, game, hello, info, look: Look::of(&shape), encoding })
     }
 }
 
 impl Drop for RoomLink {
     fn drop(&mut self) {
         self.open.store(false, Ordering::Release);
+        // An app that is closed is gone before the goodbye otherwise, and its room would wait for it.
+        let _ = self.gone.recv_timeout(Duration::from_millis(500));
     }
 }
 
@@ -408,7 +436,7 @@ pub struct Opened {
     /// The game's `info`.
     pub info: Value,
     /// The picture's width for its height.
-    pub shape: f64,
+    pub look: Look,
     /// How the server encodes the stream.
     pub encoding: Encoding,
 }
@@ -487,8 +515,9 @@ pub fn join(
         Some(Role::Viewer) => "&wants=viewer",
         _ => "",
     };
-    let path = format!("/api/rooms/{room}/ws?client=app{invite}{wants}");
-    let mut socket = socket(address, &path)?;
+    // Without what they want they come back as what they were let in as, and nobody is asked again.
+    let back = format!("/api/rooms/{room}/ws?client=app{invite}");
+    let mut socket = socket(address, &format!("{back}{wants}"))?;
     let mut waiting = false;
     let deadline = Instant::now() + ANSWER;
     let said = |why: &str| NotIn::Said(why.to_owned());
@@ -531,7 +560,7 @@ pub fn join(
     let title =
         if state.game.title.is_empty() { title.to_owned() } else { state.game.title.clone() };
     let link =
-        RoomLink::start(room.to_owned(), ticket.clone(), address.clone(), path, socket, wake);
+        RoomLink::start(room.to_owned(), ticket.clone(), address.clone(), back, socket, wake);
     let opened = link.open_game()?;
     let file = title.clone();
     Ok(Prepared { link, welcome, opened, title, file })
@@ -556,7 +585,7 @@ pub struct Playing {
     pub people: AtomicUsize,
     /// Why it cannot go on, once that is so.
     ended: Mutex<Option<String>>,
-    shape: Mutex<f64>,
+    look: Mutex<Look>,
     title: String,
     id: String,
     /// The room, which the console watches as it runs.
@@ -616,7 +645,7 @@ impl Playing {
             hosting,
             people: AtomicUsize::new(1),
             ended: Mutex::new(None),
-            shape: Mutex::new(prepared.shape),
+            look: Mutex::new(prepared.look.clone()),
             title,
             id,
             link: Mutex::new(Some(link)),
@@ -680,9 +709,7 @@ impl Playing {
             }),
             decoder: Box::new(decoder),
         };
-        if opened.shape > 0.0 {
-            *lock(&self.shape) = opened.shape;
-        }
+        *lock(&self.look) = opened.look;
         *lock(&self.encoding) = opened.encoding;
         if let Some(axes) = forge_app::mirror::axes(&opened.info) {
             *lock(&self.axes) = axes;
@@ -961,9 +988,7 @@ impl Console for StreamConsole {
             for event in stream.events() {
                 match event {
                     FromGame::Shape(shape) => {
-                        if shape.shape > 0.0 {
-                            *lock(&self.playing.shape) = shape.shape;
-                        }
+                        *lock(&self.playing.look) = Look::of(&shape);
                         let mut encoding = lock(&self.playing.encoding);
                         if !shape.encoder.is_empty() {
                             encoding.encoder = shape.encoder;
@@ -1053,7 +1078,15 @@ impl Console for StreamConsole {
     }
 
     fn square(&self) -> f64 {
-        *lock(&self.playing.shape)
+        lock(&self.playing.look).square
+    }
+
+    fn preferred_shape(&self) -> Option<f64> {
+        lock(&self.playing.look).preferred
+    }
+
+    fn controller(&self) -> Option<String> {
+        lock(&self.playing.look).controller.clone()
     }
 
     fn axes(&self) -> &'static [forge_app::standalone::Axis] {
@@ -1648,4 +1681,30 @@ fn utc_offset_minutes() -> i32 {
         }
     }
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_streamed_game_has_the_shape_and_controls_that_its_core_says() {
+        let look = |said: &str| {
+            let text = format!(r#"{{"type":"shape","width":672,"height":768,{said}}}"#);
+            let Some(FromGame::Shape(shape)) = FromGame::parse(&text) else { panic!("{text}") };
+            Look::of(&shape)
+        };
+        // An arcade game on an upright monitor, with two buttons.
+        let upright = look(r#""shape":0.75,"square":0.875,"preferred":0.75,"controller":"2""#);
+        assert_eq!(
+            upright,
+            Look { square: 0.875, preferred: Some(0.75), controller: Some("2".into()) }
+        );
+        // A console on a television: the player's Aspect setting decides.
+        let console = look(r#""shape":1.3333,"square":1.1428,"preferred":null,"controller":null"#);
+        assert_eq!(console, Look { square: 1.1428, preferred: None, controller: None });
+        // A server that only says how the picture is to be shown.
+        let older = look(r#""shape":0.75"#);
+        assert_eq!(older, Look { square: 0.75, preferred: Some(0.75), controller: None });
+    }
 }
