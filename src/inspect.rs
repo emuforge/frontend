@@ -15,6 +15,7 @@ use serde_json::json;
 use crate::SYSTEMS;
 use crate::draw::{Canvas, Text, to_inspect_rect};
 use crate::home::{FocusZone, Hit as HomeHit, Home, TabKind};
+use crate::live_rooms::{self, RoomsHit};
 use crate::meta_ui::{ArtHit, ContextHit, EditHit, ResearchHit, ScanHit};
 use crate::save_picker::{SaveHit, SavePicker};
 use crate::settings::Settings;
@@ -57,7 +58,7 @@ pub(crate) fn inspect_home(home: &mut Home, size: (u32, u32), out: &mut UiRecord
 
     let focus_zone = match home.focus {
         FocusZone::Games => "games",
-        FocusZone::TopBar(_) => "top_bar",
+        FocusZone::TopBar(_) | FocusZone::Live => "top_bar",
         FocusZone::Details(_) | FocusZone::Launch(_) => "details",
         FocusZone::Filter(_) => "filters",
         FocusZone::Row(_) => "row_actions",
@@ -114,6 +115,7 @@ pub(crate) fn inspect_home(home: &mut Home, size: (u32, u32), out: &mut UiRecord
             | HomeHit::SetLayout(_)
             | HomeHit::StartMenu
             | HomeHit::FullscreenToggle
+            | HomeHit::Rooms(RoomsHit::Light)
             | HomeHit::Settings => {
                 if rect.y > vh * 0.6 {
                     expand(&mut bot_hull, ir);
@@ -135,6 +137,7 @@ pub(crate) fn inspect_home(home: &mut Home, size: (u32, u32), out: &mut UiRecord
                 expand(&mut filter_hull, ir)
             }
             HomeHit::Hint(_) => expand(&mut bot_hull, ir),
+            HomeHit::Rooms(RoomsHit::Outside) => {}
             HomeHit::PaletteJump(_) | HomeHit::PaletteCmd(_) => expand(&mut modal_hull, ir),
             HomeHit::DetailPlay
             | HomeHit::DetailStream
@@ -154,6 +157,7 @@ pub(crate) fn inspect_home(home: &mut Home, size: (u32, u32), out: &mut UiRecord
             | HomeHit::Edit(_)
             | HomeHit::Research(_)
             | HomeHit::Saves(_)
+            | HomeHit::Rooms(_)
             | HomeHit::Art(_)
             | HomeHit::QuitPanel
             | HomeHit::QuitConfirm(_)
@@ -189,6 +193,7 @@ pub(crate) fn inspect_home(home: &mut Home, size: (u32, u32), out: &mut UiRecord
         || home.info_overlay.is_some()
         || home.start_menu.is_some()
         || home.versions.is_some()
+        || home.rooms.open()
         || home.systems_sheet;
 
     // Emit interactive elements in draw order so z-order and focus match real hit-testing.
@@ -220,6 +225,8 @@ pub(crate) fn inspect_home(home: &mut Home, size: (u32, u32), out: &mut UiRecord
 fn is_active_modal_hit(home: &Home, hit: HomeHit) -> bool {
     if home.quit_confirm.is_some() {
         matches!(hit, HomeHit::QuitConfirm(_) | HomeHit::QuitPanel | HomeHit::QuitOutside)
+    } else if home.rooms.open() {
+        matches!(hit, HomeHit::Rooms(hit) if hit != RoomsHit::Light)
     } else if home.art_modal.is_some() {
         matches!(hit, HomeHit::Art(_))
     } else if home.save_picker.is_some() {
@@ -554,6 +561,18 @@ fn describe_home_hit(
         HomeHit::RetrySource => {
             m.role = UiRole::Button;
             m.label = "Try Again".into();
+        }
+        HomeHit::Rooms(hit) => {
+            m.role = match hit {
+                RoomsHit::Outside | RoomsHit::Panel => UiRole::Backdrop,
+                _ => UiRole::Button,
+            };
+            m.label = live_rooms::describe(&home.rooms, hit);
+            m.focused = match hit {
+                RoomsHit::Light => !modal_open && home.focus == FocusZone::Live,
+                _ => live_rooms::is_chosen(&home.rooms, hit),
+            };
+            m.pad_focusable = m.role != UiRole::Backdrop;
         }
         HomeHit::EmptyPair => {
             m.role = UiRole::Button;
@@ -2520,7 +2539,10 @@ mod tests {
             .iter()
             .map(|label| {
                 let found = elements.iter().find(|e| e["label"] == *label);
-                let found = found.unwrap_or_else(|| panic!("{on} {size:?}: no {label}"));
+                let found = found.unwrap_or_else(|| {
+                    let there: Vec<_> = elements.iter().map(|e| &e["label"]).collect();
+                    panic!("{on} {size:?}: no {label} in {there:?}")
+                });
                 let rect = found["rect"].as_array().unwrap();
                 (*label, rect.iter().map(|v| v.as_f64().unwrap()).collect())
             })
@@ -2615,6 +2637,88 @@ mod tests {
     }
 
     #[test]
+    fn the_live_rooms_of_a_phone_are_clear_of_its_edges_and_for_a_thumb() {
+        use crate::home::Hit as HomeHit;
+        use crate::live_rooms::{Asking, RoomsHit};
+        use forge_app::shell::{Flow, View};
+        let certificate = Asking::Certificate {
+            server: "https://192.168.1.20:8443".into(),
+            sha256: "ab".repeat(32),
+        };
+        for style in [UiStyle::Deck, UiStyle::Folio, UiStyle::Kart, UiStyle::Forge01] {
+            // The second is a small phone.
+            for (width, height, insets, scale) in PHONES
+                .into_iter()
+                .map(|(w, h, i)| (w, h, i, 3.0))
+                .chain([(720, 1280, [0, 48, 0, 48], 2.0), (1280, 720, [48, 0, 48, 0], 2.0)])
+            {
+                let resize = json!({
+                    "cmd": "resize", "width": width, "height": height, "touch": true,
+                    "scale": scale, "insets": insets,
+                });
+                for (rooms, asking) in [
+                    (3, None),
+                    (0, None),
+                    (0, Some(certificate.clone())),
+                    (3, Some(certificate.clone())),
+                ] {
+                    let on = format!("{style:?} {width}x{height}, {rooms} rooms, {asking:?}");
+                    let (_tmp, mut front) = make_front();
+                    front.home.theme.style = style;
+                    let all = (0..rooms)
+                        .map(|at| live_room(&format!("r{at}"), "Ann", "Thwaite"))
+                        .collect();
+                    front.home.rooms.came("", "", all);
+                    let snap = |front: &mut Front| {
+                        let mut host = AgentHost::new(front);
+                        host.handle(&resize);
+                        host.handle(&json!({ "cmd": "snapshot" }))["ok"].clone()
+                    };
+                    let tall = |snap: &serde_json::Value, label: &str| -> f64 {
+                        let elements = snap["elements"].as_array().unwrap();
+                        let found = elements.iter().find(|e| e["label"].as_str() == Some(label));
+                        let found =
+                            found.unwrap_or_else(|| panic!("{on}: no {label}: {elements:?}"));
+                        found["rect"][3].as_f64().unwrap()
+                    };
+                    if rooms > 0 {
+                        assert!(
+                            tall(&snap(&mut front), "LIVE 3") >= 40.0 * scale,
+                            "{on}: the light"
+                        );
+                    }
+                    front.home.rooms.show();
+                    front.home.rooms.told(asking.clone());
+                    let snap = snap(&mut front);
+                    let is_panel = |hit| matches!(hit, HomeHit::Rooms(RoomsHit::Panel));
+                    let hits = &front.home.hits;
+                    let (panel, _) = hits.iter().rfind(|(_, hit)| is_panel(*hit)).expect("a panel");
+                    let [x, y, w, h] = [panel.x, panel.y, panel.w, panel.h].map(f64::from);
+                    let [left, top, right, bottom] = insets.map(f64::from);
+                    let clear = x >= left
+                        && y >= top
+                        && x + w <= f64::from(width) - right + 1.0
+                        && y + h <= f64::from(height) - bottom + 1.0;
+                    assert!(clear, "{on}: {:?}", [x, y, w, h]);
+                    assert!(tall(&snap, "Close") >= 40.0 * scale, "{on}");
+                    if asking.is_some() {
+                        assert!(tall(&snap, "Trust it and come in") >= 40.0 * scale, "{on}");
+                    } else if rooms > 0 {
+                        assert!(tall(&snap, "Ask to play: Thwaite") >= 40.0 * scale, "{on}");
+                    }
+                    assert_eq!(snap["lints"], json!([]), "{on}");
+                    // Back takes back what was asked first, and then closes the screen.
+                    for _ in 0..1 + usize::from(asking.is_some()) {
+                        assert!(front.home.rooms.open(), "{on}");
+                        assert!(matches!(View::close(&mut front.home), Flow::Stay), "{on}");
+                    }
+                    assert!(!front.home.rooms.open(), "{on}: Back closes it");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn the_back_of_a_phone_closes_what_is_open_before_it_leaves() {
         use forge_app::shell::{Flow, View};
         let (_tmp, mut front) = make_front();
@@ -2661,6 +2765,115 @@ mod tests {
         }
     }
 
+    fn live_room(id: &str, host: &str, title: &str) -> crate::live_rooms::Room {
+        crate::live_rooms::Room {
+            id: id.into(),
+            title: title.into(),
+            system: "nes".into(),
+            host: host.into(),
+            players: 2,
+            seats: 4,
+            people: 3,
+            viewers: 1,
+            running_for: 754,
+            listed: true,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_light_of_the_live_rooms_is_seen_and_reached_everywhere() {
+        use crate::home::Layout;
+        let sizes = SMALL.into_iter().chain([(412, 915, true), (1920, 1080, false)]);
+        let sizes: Vec<_> = sizes.collect();
+        for style in [UiStyle::Deck, UiStyle::Folio, UiStyle::Kart, UiStyle::Forge01] {
+            for layout in [Layout::Showcase, Layout::List, Layout::Tiles, Layout::Compact] {
+                let (_tmp, mut front) = make_front();
+                front.home.theme.style = style;
+                let mut spec = front.settings.theme.clone();
+                spec.style = style;
+                front.home.set_theme_spec(spec);
+                front.home.set_layout(layout);
+                front.home.server_streaming = true;
+                for &size in &sizes {
+                    let on = format!("{style:?} {layout:?} {size:?}");
+                    let (width, height, touch) = size;
+                    front.home.rooms.came("", "", Vec::new());
+                    let mut host = AgentHost::new(&mut front);
+                    host.handle(&json!({
+                        "cmd": "resize", "width": width, "height": height, "touch": touch,
+                    }));
+                    let snap = host.handle(&json!({ "cmd": "snapshot" })).to_string();
+                    assert!(!snap.contains("LIVE"), "{on}: no light without a room");
+                    drop(host);
+
+                    let rooms = vec![
+                        live_room("a", "Ann", "Contra"),
+                        live_room("b", "Ben", "Super Mario Bros"),
+                    ];
+                    front.home.rooms.came("", "", rooms);
+                    let mut host = AgentHost::new(&mut front);
+                    host.handle(&json!({
+                        "cmd": "resize", "width": width, "height": height, "touch": touch,
+                    }));
+                    assert_buttons(&mut host, size, &["LIVE 2", "Play"], &on);
+                    let snap = host.handle(&json!({ "cmd": "snapshot" }));
+                    let elements = snap["ok"]["elements"].as_array().unwrap();
+                    let labels: Vec<&str> = (elements.iter())
+                        .filter(|e| !matches!(e["role"].as_str(), Some("window_control")))
+                        .filter(|e| !matches!(e["role"].as_str(), Some("backdrop")))
+                        .filter_map(|e| e["label"].as_str())
+                        .filter(|label| *label != "LIVE 2")
+                        .collect();
+                    for label in labels {
+                        assert_buttons_apart(&snap, "LIVE 2", label, &on);
+                    }
+
+                    // The gamepad gets there from the games, and to each room.
+                    let mut there = false;
+                    let mut way = Vec::new();
+                    for _ in 0..12 {
+                        let snap = host.handle(&json!({ "cmd": "snapshot" }));
+                        way.push(snap["ok"]["state"]["focus_zone"].to_string());
+                        there = snap["ok"]["focus"]["label"] == "LIVE 2";
+                        if there {
+                            break;
+                        }
+                        host.handle(&json!({ "cmd": "pad_press", "button": "up" }));
+                    }
+                    assert!(there, "{on}: the gamepad does not reach the light: {way:?}");
+                    host.handle(&json!({ "cmd": "pad_press", "button": "south" }));
+                    let want =
+                        ["Ask to play: Contra", "Ask to watch: Contra", "Join by link", "Close"];
+                    assert_buttons(&mut host, size, &want, &on);
+                    host.handle(&json!({ "cmd": "pad_press", "button": "down" }));
+                    let want = ["Ask to play: Super Mario Bros", "Ask to watch: Super Mario Bros"];
+                    assert_buttons(&mut host, size, &want, &on);
+                    host.handle(&json!({ "cmd": "pad_press", "button": "east" }));
+                    host.handle(&json!({ "cmd": "pad_press", "button": "east" }));
+                    drop(host);
+                    assert!(!front.home.rooms.open());
+                    front.home.quit_confirm = None;
+                }
+            }
+        }
+    }
+
+    /// Whether two of the elements are beside each other.
+    fn assert_buttons_apart(snap: &serde_json::Value, one: &str, other: &str, on: &str) {
+        let place = |label: &str| -> Vec<f64> {
+            let elements = snap["ok"]["elements"].as_array().unwrap();
+            let found = elements.iter().find(|e| e["label"] == label).unwrap();
+            found["rect"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect()
+        };
+        let (a, b) = (place(one), place(other));
+        let apart = a[0] + a[2] <= b[0] + 1.0
+            || b[0] + b[2] <= a[0] + 1.0
+            || a[1] + a[3] <= b[1] + 1.0
+            || b[1] + b[3] <= a[1] + 1.0;
+        assert!(apart, "{on}: {one} {a:?} is over {other} {b:?}");
+    }
+
     /// Where a server streams, a game has two more ways to start: they are there in every view at
     /// every size, with room for their words, and over nothing else.
     #[test]
@@ -2669,20 +2882,28 @@ mod tests {
         let pictures = std::env::var("LANDING_PICTURES").ok();
         let mut wrong = Vec::new();
         for style in [UiStyle::Deck, UiStyle::Folio, UiStyle::Kart, UiStyle::Forge01] {
-            for layout in [Layout::Showcase, Layout::List, Layout::Tiles, Layout::Compact] {
+            for (layout, live) in [Layout::Showcase, Layout::List, Layout::Tiles, Layout::Compact]
+                .into_iter()
+                .flat_map(|layout| [(layout, false), (layout, true)])
+            {
                 let (_tmp, mut front) = make_front();
                 let mut spec = front.settings.theme.clone();
                 spec.style = style;
                 front.home.set_theme_spec(spec);
                 front.home.set_layout(layout);
                 front.home.server_streaming = true;
+                if live {
+                    let room = live_room("a", "Ann", "Contra");
+                    front.home.rooms.came("", "", vec![room]);
+                }
                 let mut host = AgentHost::new(&mut front);
                 for size in SMALL.into_iter().chain([(1600, 900, false), (1920, 1080, false)]) {
                     let (width, height, touch) = size;
                     host.handle(&json!({
                         "cmd": "resize", "width": width, "height": height, "touch": touch,
                     }));
-                    let on = format!("{style:?} {layout:?} {width}x{height}");
+                    let lit = if live { " LIVE" } else { "" };
+                    let on = format!("{style:?} {layout:?} {width}x{height}{lit}");
                     if let Some(folder) = &pictures {
                         let path = format!("{folder}/{}.png", on.replace(' ', "-"));
                         host.handle(&json!({ "cmd": "render_png", "path": path }));

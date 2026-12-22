@@ -79,14 +79,41 @@ impl RoomView {
                 }
                 Some(words)
             }
+            FromRoom::Links { links } => {
+                // The addresses stay, with the new tokens in them.
+                if let Some(old) = &mut self.links {
+                    for (address, token) in
+                        [(&mut old.play, links.play), (&mut old.watch, links.watch)]
+                    {
+                        let end = address.rfind('=').map_or(0, |at| at + 1);
+                        address.replace_range(end.., &token);
+                    }
+                }
+                None
+            }
             FromRoom::Notice { text } => Some(text),
             FromRoom::Ended { reason } => Some(reason),
+            // The cards to answer them are in the room's bar, which the menu covers.
+            FromRoom::Knocks { knocks } => Some(match &knocks[..] {
+                [] => String::new(),
+                [one] => {
+                    let wants = if one.wants == Role::Player { "play" } else { "watch" };
+                    format!("{} asks to {wants}: close the menu to answer", one.name)
+                }
+                [first, others @ ..] => {
+                    let others = others.len();
+                    format!(
+                        "{} and {others} more ask to come in: close the menu to answer",
+                        first.name
+                    )
+                }
+            }),
             // Back after the connection was lost, as somebody new to the server.
             FromRoom::Welcome { you, room, chat, .. } => {
                 (self.you, self.state, self.chat) = (you, room, chat);
                 None
             }
-            FromRoom::Waiting { .. } | FromRoom::Knocks { .. } => None,
+            FromRoom::Waiting { .. } => None,
         }
     }
 
@@ -107,6 +134,16 @@ impl RoomView {
 mod tests {
     use super::*;
     use forge_stream::room::Game;
+
+    #[test]
+    fn new_links_keep_their_address() {
+        let address = |token: &str| format!("https://home:8443/#room=r1&invite={token}");
+        let links = |play: &str, watch: &str| Links { play: play.into(), watch: watch.into() };
+        let mut room =
+            RoomView { links: Some(links(&address("a"), &address("b"))), ..RoomView::default() };
+        assert_eq!(room.hear(FromRoom::Links { links: links("c", "d") }), None);
+        assert_eq!(room.links, Some(links(&address("c"), &address("d"))));
+    }
 
     fn view(you: u32) -> RoomView {
         let member = |id, role| Member {
