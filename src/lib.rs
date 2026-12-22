@@ -49,6 +49,7 @@ pub mod remote;
 pub mod report;
 #[cfg(not(target_family = "wasm"))]
 mod room_again;
+#[cfg(not(target_family = "wasm"))]
 pub mod room_media;
 pub mod room_menu;
 pub mod room_ui;
