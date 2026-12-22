@@ -968,6 +968,8 @@ pub struct NativeBar {
     stats_changed: bool,
     /// When the overlay's figures were taken last.
     read_at: Instant,
+    /// The overlay's text, with its glyphs.
+    text: crate::draw::Text,
 }
 
 impl NativeBar {
@@ -993,6 +995,7 @@ impl NativeBar {
             mbps: None,
             stats_changed: false,
             read_at: Instant::now(),
+            text: crate::draw::Text::new(),
         }
     }
 
@@ -1054,15 +1057,25 @@ impl NativeBar {
         }
     }
 
+    /// The room's bar, where there is a room, and the stats overlay.
+    fn paint(&mut self, canvas: &mut crate::draw::Canvas<'_>) {
+        let u = self.theme.unit(canvas.size()).max(0.75);
+        if self.coop()
+            && let Some(room) = self.playing.room()
+        {
+            self.bar.draw(canvas, &self.theme, &room);
+        }
+        self.draw_figures(canvas, 10.0 * u);
+    }
+
     /// The stats overlay, at the top left, under the bar where there is one.
-    fn draw_figures(&self, canvas: &mut crate::draw::Canvas<'_>, top: f32) {
+    fn draw_figures(&mut self, canvas: &mut crate::draw::Canvas<'_>, top: f32) {
         let Some((mode, readings)) = &self.readings else { return };
         let u = self.theme.unit(canvas.size()).max(0.75);
         let frametimes = lock(&self.playing.frametimes).0.clone();
-        let mut text = crate::draw::Text::new();
         crate::stream_hud::draw(
             canvas,
-            &mut text,
+            &mut self.text,
             *mode,
             readings,
             &frametimes,
@@ -1228,14 +1241,20 @@ impl forge_app::shell::GameBar for NativeBar {
     }
 
     fn draw(&mut self, rgba: &mut [u8], size: (u32, u32)) {
-        let mut canvas = crate::draw::Canvas::new(rgba, size);
-        let u = self.theme.unit(canvas.size()).max(0.75);
-        if self.coop()
-            && let Some(room) = self.playing.room()
-        {
-            self.bar.draw(&mut canvas, &self.theme, &room);
-        }
-        self.draw_figures(&mut canvas, 10.0 * u);
+        self.paint(&mut crate::draw::Canvas::new(rgba, size));
+    }
+
+    fn draw_gpu(&mut self, frame: &mut forge_app::ui_gpu::UiFrame) -> bool {
+        self.paint(&mut crate::draw::Canvas::recording(frame));
+        true
+    }
+
+    fn pictures(&mut self, frame: &mut forge_app::ui_gpu::UiFrame) -> bool {
+        self.coop() && self.bar.pictures(frame)
+    }
+
+    fn set_gpu(&mut self, on: bool) {
+        self.bar.set_gpu(on);
     }
 
     fn pointer(&mut self, (x, y): (f64, f64), what: forge_app::shell::Pointer) -> bool {

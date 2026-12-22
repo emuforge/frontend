@@ -9023,6 +9023,17 @@ impl forge_app::shell::GameBar for Home {
 
     fn set_gpu(&mut self, on: bool) {
         self.picker_gpu = on;
+        if let Some(bar) = self.stream_bar.as_mut() {
+            forge_app::shell::GameBar::set_gpu(bar, on);
+        }
+    }
+
+    fn draw_gpu(&mut self, frame: &mut forge_app::ui_gpu::UiFrame) -> bool {
+        self.stream_bar.as_mut().is_some_and(|bar| forge_app::shell::GameBar::draw_gpu(bar, frame))
+    }
+
+    fn pictures(&mut self, frame: &mut forge_app::ui_gpu::UiFrame) -> bool {
+        self.stream_bar.as_mut().is_some_and(|bar| forge_app::shell::GameBar::pictures(bar, frame))
     }
 
     fn layer_changed(&mut self) -> bool {
