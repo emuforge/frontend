@@ -482,8 +482,9 @@ pub fn join(
         Some(Role::Viewer) => "&wants=viewer",
         _ => "",
     };
-    let path = format!("/api/rooms/{room}/ws?client=app{invite}{wants}");
-    let mut socket = socket(address, &path)?;
+    // Without what they want they come back as what they were let in as, and nobody is asked again.
+    let back = format!("/api/rooms/{room}/ws?client=app{invite}");
+    let mut socket = socket(address, &format!("{back}{wants}"))?;
     let mut waiting = false;
     let deadline = Instant::now() + ANSWER;
     let said = |why: &str| NotIn::Said(why.to_owned());
@@ -526,7 +527,7 @@ pub fn join(
     let title =
         if state.game.title.is_empty() { title.to_owned() } else { state.game.title.clone() };
     let link =
-        RoomLink::start(room.to_owned(), ticket.clone(), address.clone(), path, socket, wake);
+        RoomLink::start(room.to_owned(), ticket.clone(), address.clone(), back, socket, wake);
     let opened = link.open_game()?;
     let file = title.clone();
     Ok(Prepared { link, welcome, opened, title, file })
