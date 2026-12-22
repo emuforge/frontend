@@ -270,6 +270,14 @@ impl<'a> Canvas<'a> {
         matches!(self.target, Target::Gpu(_))
     }
 
+    /// The frame that this canvas records, on the GPU.
+    pub fn frame_mut(&mut self) -> Option<&mut UiFrame> {
+        match &mut self.target {
+            Target::Gpu(frame) => Some(frame),
+            _ => None,
+        }
+    }
+
     /// Returns `true` when this canvas is running a semantic inspection pass.
     #[must_use]
     pub fn is_inspecting(&self) -> bool {
@@ -1793,6 +1801,23 @@ impl Image {
             tex_id: next_tex_id(),
             uploaded_epoch: AtomicU64::new(0),
         }
+    }
+
+    /// Whether a frame that is recorded for this context finds this picture's texture there.
+    pub fn is_uploaded(&self, epoch: u64) -> bool {
+        epoch != 0 && self.uploaded_epoch.load(Ordering::Acquire) == epoch
+    }
+
+    /// Uploads these pixels to the texture of another picture of this size, which shows them from
+    /// then on where it was drawn.
+    pub fn upload_over(&self, shown: &Self, frame: &mut UiFrame) {
+        frame.uploads.push(UiTextureUpload::Full {
+            id: shown.tex_id,
+            width: self.top.0,
+            height: self.top.1,
+            format: UiTextureFormat::Rgba8,
+            pixels: self.top.2.clone(),
+        });
     }
 
     /// Ensures this image's top-level pixels are queued for upload to VRAM for `frame.epoch`,
