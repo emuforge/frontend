@@ -1290,6 +1290,10 @@ impl forge_app::shell::GameBar for NativeBar {
         std::mem::take(&mut self.fullscreen)
     }
 
+    fn set_fullscreen(&mut self, on: bool) {
+        self.bar.set_fullscreen(on);
+    }
+
     fn wants_menu(&mut self) -> bool {
         std::mem::take(&mut self.menu)
     }
