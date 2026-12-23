@@ -6,6 +6,8 @@ Requires Rust `1.100.0` (selected automatically by `rust-toolchain.toml`). On Li
 and udev development headers (`libasound2-dev libudev-dev` on Debian/Ubuntu):
 
 ```sh
+tools/check.sh
+# Or run individual steps (format, clippy, tests, docs, titles, android):
 cargo test --locked
 cargo clippy --all-targets --locked -- -D warnings
 cargo fmt --check

@@ -2,9 +2,9 @@
 
 Versioned release notes for the emuforge frontend.
 
-## 0.2.3
+## 0.2.4
 
-Faster large-library scanning, manual game identification, direct console folder detection, and server cache management.
+Faster large-library scanning, manual game identification, direct console folder detection, and server cache management. (Supersedes unpublished `0.2.3` after fixing Android `HardwarePicture` compilation against `forge`.)
 
 ### New
 
