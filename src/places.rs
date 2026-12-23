@@ -143,10 +143,158 @@ pub fn own_folder(data: &Path, system: usize) -> PathBuf {
 /// How deep in a root the systems' folders are: in itself, in its `roms`, or in a maker's there.
 const HOLDERS_DEEP: usize = 2;
 
+/// Extensions that can belong to multiple systems or archives and therefore cannot uniquely
+/// identify a console on their own.
+const AMBIGUOUS_EXTS: [&str; 9] = ["zip", "7z", "bin", "iso", "cue", "chd", "m3u", "rom", "img"];
+
+/// Maps every file extension that belongs to **exactly one** system in [`SYSTEMS`] (excluding
+/// generic archive/disc containers) to its system index.
+fn unique_extension_map() -> &'static std::collections::HashMap<String, usize> {
+    static MAP: std::sync::OnceLock<std::collections::HashMap<String, usize>> =
+        std::sync::OnceLock::new();
+    MAP.get_or_init(|| {
+        let mut counts: std::collections::HashMap<String, Option<usize>> =
+            std::collections::HashMap::new();
+        for (idx, sys) in SYSTEMS.iter().enumerate() {
+            for ext in sys.kinds() {
+                let lower = ext.to_ascii_lowercase();
+                if AMBIGUOUS_EXTS.contains(&lower.as_str()) {
+                    continue;
+                }
+                counts
+                    .entry(lower)
+                    .and_modify(|slot| {
+                        if *slot != Some(idx) {
+                            *slot = None;
+                        }
+                    })
+                    .or_insert(Some(idx));
+            }
+        }
+        counts.into_iter().filter_map(|(ext, sys)| sys.map(|s| (ext, s))).collect()
+    })
+}
+
+/// Fast, zero-extraction sanity check: returns `true` if `folder` (or one level of non-BIOS
+/// subfolders) contains at least one file matching `kinds`.
+fn folder_has_any_kind(folder: &Path, kinds: &[&str]) -> bool {
+    let mut checked = 0usize;
+    let mut subdirs = Vec::new();
+    for item in list_for_games(folder, kinds) {
+        if !item.folder {
+            let name = item.path.file_name().unwrap_or_default().to_string_lossy();
+            if !name.eq_ignore_ascii_case("noload.txt") {
+                return true;
+            }
+        } else if subdirs.len() < 16 {
+            let name = item.path.file_name().unwrap_or_default().to_string_lossy();
+            if !crate::folder_names::is_for_bios(&name) {
+                subdirs.push(item.path);
+            }
+        }
+        checked += 1;
+        if checked >= 128 {
+            break;
+        }
+    }
+    for sub in subdirs {
+        for item in list_for_games(&sub, kinds) {
+            if !item.folder {
+                let name = item.path.file_name().unwrap_or_default().to_string_lossy();
+                if !name.eq_ignore_ascii_case("noload.txt") {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Infers a console purely from unambiguous file extensions inside `folder` (and one level of
+/// subfolders), without opening or extracting any archives.
+///
+/// Returns `Some(system)` only when at least one unambiguous ROM file is present and at least 90%
+/// of unambiguous files belong to that single system.
+#[must_use]
+pub fn infer_system_from_extensions(folder: &Path) -> Option<usize> {
+    fn tally(
+        dir: &Path,
+        map: &std::collections::HashMap<String, usize>,
+        counts: &mut std::collections::HashMap<usize, usize>,
+        total: &mut usize,
+        sampled: &mut usize,
+        subdirs: Option<&mut Vec<PathBuf>>,
+    ) {
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        let mut subdirs = subdirs;
+        for entry in rd.flatten() {
+            if *sampled >= 128 {
+                break;
+            }
+            let name = entry.file_name();
+            let lossy = name.to_string_lossy();
+            if lossy.starts_with('.') {
+                continue;
+            }
+            let path = entry.path();
+            if entry.file_type().is_ok_and(|ft| ft.is_dir()) {
+                if let Some(subs) = subdirs.as_deref_mut()
+                    && subs.len() < 12
+                    && !crate::folder_names::is_for_bios(&lossy)
+                {
+                    subs.push(path);
+                }
+                continue;
+            }
+            *sampled += 1;
+            if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+                let lower = ext.to_ascii_lowercase();
+                if let Some(&sys) = map.get(&lower) {
+                    *counts.entry(sys).or_default() += 1;
+                    *total += 1;
+                }
+            }
+        }
+    }
+
+    let map = unique_extension_map();
+    let mut counts: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+    let mut total = 0usize;
+    let mut sampled = 0usize;
+    let mut subdirs = Vec::new();
+
+    tally(folder, map, &mut counts, &mut total, &mut sampled, Some(&mut subdirs));
+    if total == 0 {
+        for sub in subdirs {
+            tally(&sub, map, &mut counts, &mut total, &mut sampled, None);
+            if sampled >= 128 {
+                break;
+            }
+        }
+    }
+    if total == 0 {
+        return None;
+    }
+    let (&best_sys, &best_cnt) = counts.iter().max_by_key(|(_, c)| *c)?;
+    (best_cnt * 10 >= total * 9).then_some(best_sys)
+}
+
 /// **The systems' folders in a folder of games**, with each system's place in [`SYSTEMS`], by what
-/// they are called ([`crate::folder_names`]): those in it, in its `roms` (`roms/snes`), and in a
-/// maker's (`Nintendo/SNES`). A system can have several.
-pub fn discover_in_root(root_dir: &Path) -> Vec<(usize, PathBuf)> {
+/// they are called ([`crate::folder_names`]):
+///
+/// 1. Direct system folder: if `root_dir` itself (or `display_name`) names a console (for example
+///    `/home/james/cdgames/psx` or `/home/james/roms/nes`), maps `root_dir` directly to it.
+/// 2. Multi-console root: scans subfolders inside `root_dir`, its `roms/`, and maker folders
+///    (`Nintendo/SNES`).
+/// 3. Ancestor folder: if `root_dir` is a subfolder inside a console folder (for example
+///    `/home/james/cdgames/psx/RPGs`) and contains matching files, inherits that console.
+/// 4. Unambiguous extension fallback: if files directly inside `root_dir` have extensions unique
+///    to a single console (for example `.sfc` or `.z64`), infers that console without extracting
+///    any archives.
+pub fn discover_in_root_named(
+    root_dir: &Path,
+    display_name: Option<&str>,
+) -> Vec<(usize, PathBuf)> {
     fn look(folder: &Path, deep: usize, found: &mut Vec<(usize, PathBuf)>) {
         for item in list(folder).into_iter().filter(|item| item.folder) {
             let Some(name) = item.path.file_name().and_then(|n| n.to_str()) else { continue };
@@ -157,10 +305,80 @@ pub fn discover_in_root(root_dir: &Path) -> Vec<(usize, PathBuf)> {
             }
         }
     }
+
+    // 1. Direct console folder (e.g. `/home/james/cdgames/psx` or `/home/james/roms/nes`).
+    let own_name = display_name
+        .and_then(|n| Path::new(n).file_name().and_then(|s| s.to_str()).or(Some(n)))
+        .or_else(|| root_dir.file_name().and_then(|n| n.to_str()));
+    if let Some(name) = own_name
+        && let Some(system) = system_of(name).and_then(crate::system)
+    {
+        return vec![(system, root_dir.to_path_buf())];
+    }
+
+    // 2. Standard multi-console root scan.
     let mut found = Vec::new();
     look(root_dir, HOLDERS_DEEP, &mut found);
-    found.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    if !found.is_empty() {
+        found.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        return found;
+    }
+
+    // 3. Subfolder inside a console folder (e.g. `/home/james/cdgames/psx/RPGs`), sanity-checked
+    //    to confirm it actually holds files of that console's extensions.
+    let mut cur = root_dir.parent();
+    for _ in 0..2 {
+        let Some(anc) = cur else { break };
+        if let Some(name) = anc.file_name().and_then(|n| n.to_str())
+            && let Some(system) = system_of(name).and_then(crate::system)
+        {
+            if folder_has_any_kind(root_dir, &SYSTEMS[system].kinds()) {
+                return vec![(system, root_dir.to_path_buf())];
+            }
+            break;
+        }
+        cur = anc.parent();
+    }
+
+    // 4. Custom-named folder containing unambiguous single-console ROM extensions (no extraction).
+    if let Some(system) = infer_system_from_extensions(root_dir) {
+        return vec![(system, root_dir.to_path_buf())];
+    }
+
     found
+}
+
+/// Convenience wrapper around [`discover_in_root_named`] using `root_dir`'s path name.
+pub fn discover_in_root(root_dir: &Path) -> Vec<(usize, PathBuf)> {
+    discover_in_root_named(root_dir, None)
+}
+
+/// When `folder` is a direct single-system folder (such as `/home/james/roms/nes`), checks whether
+/// its parent directory contains other sibling console folders (such as `snes`, `md`, `psx`).
+///
+/// Returns `Some((parent_dir, sibling_system_indices))` when at least one sibling console exists.
+#[must_use]
+pub fn sibling_systems_in_parent(folder: &Path) -> Option<(PathBuf, Vec<usize>)> {
+    let discovered = discover_in_root(folder);
+    if discovered.len() != 1 || discovered[0].1 != folder {
+        return None;
+    }
+    let own_sys = discovered[0].0;
+    let parent = folder.parent()?;
+    // Never suggest filesystem roots (e.g. `/` or `C:\`).
+    parent.parent()?;
+    let mut siblings: Vec<usize> = list(parent)
+        .into_iter()
+        .filter(|item| item.folder && item.path != folder)
+        .filter_map(|item| {
+            let name = item.path.file_name()?.to_str()?;
+            system_of(name).and_then(crate::system)
+        })
+        .filter(|&sys| sys != own_sys)
+        .collect();
+    siblings.sort_unstable();
+    siblings.dedup();
+    (!siblings.is_empty()).then(|| (parent.to_path_buf(), siblings))
 }
 
 /// **The folders of every system**, by their places in [`SYSTEMS`]: the app's own folder of each,
@@ -171,7 +389,8 @@ pub fn folders(settings: &Settings, data: &Path) -> Vec<(usize, PathBuf)> {
         (0..SYSTEMS.len()).map(|at| (at, own_folder(data, at))).collect();
     for rom_root in &settings.rom_roots {
         let Some(root_path) = root(rom_root) else { continue };
-        for pair in discover_in_root(&root_path) {
+        let display = name(rom_root);
+        for pair in discover_in_root_named(&root_path, Some(&display)) {
             if !all.contains(&pair) {
                 all.push(pair);
             }
@@ -420,5 +639,60 @@ mod tests {
                 of("gb", "roms/Nintendo/Game Boy"),
             ]
         );
+    }
+
+    #[test]
+    fn direct_system_folders_ancestors_and_extensions_are_detected() {
+        let base = tempfile::tempdir().expect("tempdir");
+
+        // 1. Direct console folders (`/home/james/cdgames/psx` and `/home/james/roms/nes`).
+        let psx_dir = base.path().join("cdgames").join("psx");
+        let nes_dir = base.path().join("roms").join("nes");
+        let snes_dir = base.path().join("roms").join("snes");
+        std::fs::create_dir_all(&psx_dir).unwrap();
+        std::fs::create_dir_all(&nes_dir).unwrap();
+        std::fs::create_dir_all(&snes_dir).unwrap();
+
+        let psx_found = discover_in_root(&psx_dir);
+        assert_eq!(psx_found.len(), 1);
+        assert_eq!(SYSTEMS[psx_found[0].0].folder, "psx");
+        assert_eq!(psx_found[0].1, psx_dir);
+
+        let nes_found = discover_in_root(&nes_dir);
+        assert_eq!(nes_found.len(), 1);
+        assert_eq!(SYSTEMS[nes_found[0].0].folder, "nes");
+        assert_eq!(nes_found[0].1, nes_dir);
+
+        // Parent sibling detection sees `snes` beside `nes` in `roms/`, and nothing beside `psx`.
+        let (parent, siblings) =
+            sibling_systems_in_parent(&nes_dir).expect("snes sibling in roms/");
+        assert_eq!(parent, base.path().join("roms"));
+        assert!(siblings.iter().any(|&s| SYSTEMS[s].folder == "snes"));
+        assert!(sibling_systems_in_parent(&psx_dir).is_none());
+
+        // 2. Subfolder inside a console folder (`/home/james/cdgames/psx/RPGs`) with matching files.
+        let rpg_dir = psx_dir.join("RPGs");
+        std::fs::create_dir_all(&rpg_dir).unwrap();
+        std::fs::write(rpg_dir.join("Disc 1.chd"), b"chd").unwrap();
+        let rpg_found = discover_in_root(&rpg_dir);
+        assert_eq!(rpg_found.len(), 1);
+        assert_eq!(SYSTEMS[rpg_found[0].0].folder, "psx");
+        assert_eq!(rpg_found[0].1, rpg_dir);
+
+        // 3. Custom-named folder inferred from unambiguous extensions (no ZIP extraction).
+        let custom_dir = base.path().join("favorites_collection");
+        std::fs::create_dir_all(&custom_dir).unwrap();
+        std::fs::write(custom_dir.join("Super Metroid.sfc"), b"rom").unwrap();
+        std::fs::write(custom_dir.join("Chrono Trigger.smc"), b"rom").unwrap();
+        let ext_found = discover_in_root(&custom_dir);
+        assert_eq!(ext_found.len(), 1);
+        assert_eq!(SYSTEMS[ext_found[0].0].folder, "snes");
+        assert_eq!(ext_found[0].1, custom_dir);
+
+        // 4. Custom-named folder with only ambiguous `.zip` files returns empty rather than guessing.
+        let ambig_dir = base.path().join("mystery_zips");
+        std::fs::create_dir_all(&ambig_dir).unwrap();
+        std::fs::write(ambig_dir.join("something.zip"), b"PK").unwrap();
+        assert!(discover_in_root(&ambig_dir).is_empty());
     }
 }

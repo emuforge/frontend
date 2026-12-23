@@ -421,15 +421,21 @@ impl Front {
             .map(|place| {
                 let label = places::name(place);
                 let summary = if let Some(root_path) = places::root(place) {
-                    let discovered = places::discover_in_root(&root_path);
+                    let discovered = places::discover_in_root_named(&root_path, Some(&label));
                     let total: usize =
                         discovered.iter().map(|(_, sub)| count_of(sub.as_path())).sum();
                     let games_str = match total {
                         0 => "no games".to_owned(),
                         1 => "1 game".to_owned(),
-                        n => format!("{n} games"),
+                        n => format!("{} games", crate::library::format_count(n)),
                     };
-                    format!("{} systems  -  {games_str}", discovered.len())
+                    if discovered.is_empty() {
+                        "No console detected".to_owned()
+                    } else if discovered.len() == 1 && discovered[0].1 == root_path {
+                        format!("{}  -  {games_str}", SYSTEMS[discovered[0].0].name)
+                    } else {
+                        format!("{} systems  -  {games_str}", discovered.len())
+                    }
                 } else {
                     "Game folder".to_owned()
                 };

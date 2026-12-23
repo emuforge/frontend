@@ -1,7 +1,10 @@
 # Library, metadata and artwork
 
 emuforge treats your ROM folders as strictly read-only. It never moves, renames, alters, or
-uploads game files.
+uploads game files. **Add ROM Folder** accepts both multi-console root folders (such as `roms/`
+containing `nes/`, `snes/`, `psx/`) and direct per-console folders (such as `cdgames/psx`,
+`roms/nes`, subfolders inside a console folder like `psx/RPGs`, or custom-named folders with
+unambiguous console ROM extensions), without extracting archives during folder detection.
 
 ## Scanning, hashing, and version grouping
 

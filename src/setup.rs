@@ -5153,12 +5153,39 @@ impl Setup {
 
     /// Adds a root ROM folder, returning to Library settings.
     pub fn add_rom_root(&mut self, place: Place, settings: &mut Settings) -> Effect {
-        let added = settings.add_rom_root(place);
+        let added = settings.add_rom_root(place.clone());
         self.page = Page::Main;
         self.category = Category::Library;
         self.chosen = first_choosable(&self.rows(settings));
         if added {
-            self.said = Some("Added ROM folder and scanned matching console subfolders".into());
+            let msg = if let Some(root_path) = crate::places::root(&place) {
+                let display = crate::places::name(&place);
+                let found = crate::places::discover_in_root_named(&root_path, Some(&display));
+                if found.is_empty() {
+                    "Added folder (no console detected - add it under a console in Per-System Folders if needed)".into()
+                } else if found.len() == 1 && found[0].1 == root_path {
+                    let sys_name = SYSTEMS[found[0].0].name;
+                    if let Some((parent, siblings)) =
+                        crate::places::sibling_systems_in_parent(&root_path)
+                    {
+                        let p =
+                            parent.file_name().and_then(|n| n.to_str()).unwrap_or("parent folder");
+                        let others = if siblings.len() == 1 {
+                            "1 other console".to_owned()
+                        } else {
+                            format!("{} other consoles", siblings.len())
+                        };
+                        format!("Added {sys_name} folder ({p} also has {others})")
+                    } else {
+                        format!("Added {sys_name} folder")
+                    }
+                } else {
+                    format!("Added ROM folder ({} consoles detected)", found.len())
+                }
+            } else {
+                "Added ROM folder and scanned matching console subfolders".into()
+            };
+            self.said = Some(msg);
             Effect::Folders
         } else {
             self.said = Some("That ROM folder is already added".into());
