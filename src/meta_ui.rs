@@ -816,6 +816,52 @@ pub fn draw_scan_strip(
     text.draw(canvas, (x, by), &says, 13.5 * u, Face::Bold, c.text);
 }
 
+/// **Draws the strip for background library identification** ([`crate::library::IdentifyProgress`]),
+/// filling as files are hashed and identified so large folder scans are visible across all shells.
+pub fn draw_identify_strip(
+    canvas: &mut Canvas<'_>,
+    text: &mut Text,
+    theme: &Theme,
+    u: f32,
+    bar: Rect,
+    progress: &crate::library::IdentifyProgress,
+) {
+    let c = &theme.colours;
+    let r = 10.0 * u;
+    let tint = c.accent;
+    canvas.rounded(bar, r, c.panel);
+    let filled = bar.w * progress.share();
+    if filled > 0.0 {
+        canvas.push_clip(Rect::new(bar.x, bar.y, filled, bar.h));
+        canvas.rounded(bar, r, tint.alpha(70));
+        canvas.pop_clip();
+    }
+    canvas.outline(bar, r, 1.5 * u, tint);
+
+    let by = bar.y + bar.h * 0.5 + 4.6 * u;
+    let pct = format!("{}%", (progress.share() * 100.0).round() as u32);
+    let pw = text.width(&pct, 12.0 * u, Face::MonoBold) + 18.0 * u;
+    let pill = Rect::new(bar.x + bar.w - pw - 6.0 * u, bar.y + 6.0 * u, pw, bar.h - 12.0 * u);
+    canvas.rounded(pill, 7.0 * u, c.raised);
+    text.draw_centred(
+        canvas,
+        (pill.x + pill.w * 0.5, bar.y + bar.h * 0.5 + 4.2 * u),
+        &pct,
+        12.0 * u,
+        Face::MonoBold,
+        c.text,
+    );
+    let right = pill.x - 8.0 * u;
+
+    let x = bar.x + 12.0 * u;
+    let x = x
+        + text.draw(canvas, (x, by + 1.0 * u), ui::DATABASE, 16.0 * u, Face::Icons, tint)
+        + 8.0 * u;
+    let says = progress.says();
+    let says = text.fit(&says, 13.5 * u, Face::Bold, (right - x - 6.0 * u).max(20.0 * u));
+    text.draw(canvas, (x, by), &says, 13.5 * u, Face::Bold, c.text);
+}
+
 /// State of the **Change Artwork** picker modal (Cover / Grid, Hero Banner, Title Logo).
 #[derive(Clone)]
 pub struct ArtModal {

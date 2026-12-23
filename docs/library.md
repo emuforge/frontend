@@ -5,10 +5,12 @@ uploads game files.
 
 ## Scanning, hashing, and version grouping
 
-- **Immediate listing:** files matching any recognized extension appear as soon as a folder is
-  added. A background thread computes content hashes (ignoring cartridge headers where appropriate,
-  such as iNES headers on NES) and inspects disc headers (such as Mega CD and Xbox certificates)
-  so games are identified accurately even when filenames vary.
+- **Immediate listing and live progress:** files matching any recognized extension appear as soon
+  as a folder is added. A background thread computes content hashes (ignoring cartridge headers
+  where appropriate, such as iNES headers on NES) and inspects disc headers (such as Mega CD and
+  Xbox certificates) so games are identified accurately even when filenames vary. While
+  identification runs, a top progress banner reports the current system, file name, count, and
+  percentage across every shell and layout.
 - **Cached in SQLite:** results are stored in `library.sqlite` so each ROM is hashed once, and
   large libraries (10,000+ titles) render from O(1) cached view indices without re-scanning on
   every frame.
@@ -47,3 +49,12 @@ overwrite your customizations:
 - **Change Artwork:** open the multi-provider artwork picker to browse **Cover / Grid**,
   **Hero Banner**, and **Title Logo** galleries, import a local PNG/JPEG/WebP file, or hide/reset
   any slot cleanly.
+
+## Server cache storage
+
+When connected to an `emuserver` instance, downloaded cores, ROMs, and artwork are cached locally
+under `server_cache/`. You can inspect the total size (broken down by ROMs, cores, and artwork)
+and clear it at any time in **Settings -> Server** (even when disconnected) or via **Clear Server
+Cache** in **Settings -> Library** whenever cached server files exist. Removing a saved server
+automatically deletes its cached directory, and orphaned server cache directories are pruned on
+startup.

@@ -583,6 +583,8 @@ enum Act {
     RomRoot(Place),
     System(usize),
     LookAgain,
+    #[cfg(not(target_family = "wasm"))]
+    ClearServerCache,
     Regions,
     SearchLimit,
     Folder(Place),
@@ -2642,6 +2644,33 @@ impl Setup {
             .icon(ui::SEARCH)
             .detail("Off searches every system at once; on limits search to the selected tab"),
         );
+        #[cfg(not(target_family = "wasm"))]
+        if info.cache_bytes > 0 || info.cache_entries > 0 {
+            rows.push(Row::heading("LOCAL STORAGE"));
+            let mut parts = Vec::new();
+            if info.cache_roms_bytes > 0 {
+                parts.push(format!("ROMs: {}", crate::saves::format_bytes(info.cache_roms_bytes)));
+            }
+            if info.cache_cores_bytes > 0 {
+                parts
+                    .push(format!("Cores: {}", crate::saves::format_bytes(info.cache_cores_bytes)));
+            }
+            if info.cache_art_bytes > 0 {
+                parts.push(format!("Art: {}", crate::saves::format_bytes(info.cache_art_bytes)));
+            }
+            let count = crate::library::format_count(info.cache_entries);
+            let breakdown = if parts.is_empty() {
+                format!("{count} cached server files")
+            } else {
+                format!("{count} cached server files ({})", parts.join(", "))
+            };
+            rows.push(
+                Row::new("Clear Server Cache", Kind::Action, Act::ClearServerCache)
+                    .icon(ui::TRASH)
+                    .value(crate::saves::format_bytes(info.cache_bytes))
+                    .detail(format!("{breakdown} - select to free disk space")),
+            );
+        }
         if server {
             return rows;
         }
@@ -5228,6 +5257,8 @@ impl Setup {
                 self.said = Some("Rescanned game folders".into());
                 Effect::Folders
             }
+            #[cfg(not(target_family = "wasm"))]
+            Act::ClearServerCache if dir == 0 => Effect::ServerClearCache,
             Act::Regions if dir == 0 => {
                 self.go(Page::Regions, settings);
                 Effect::None

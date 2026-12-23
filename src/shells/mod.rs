@@ -109,9 +109,17 @@ pub fn draw_desktop(home: &mut Home, canvas: &mut Canvas<'_>) {
     draw_overlays(home, canvas, overlay_area, u);
 }
 
+/// Active top progress strip: either a user-triggered metadata scrape or background library
+/// identification.
+#[derive(Clone, Debug)]
+pub(crate) enum ScanBanner {
+    Scrape(crate::meta::ScrapeProgress),
+    Identify(crate::library::IdentifyProgress),
+}
+
 /// Reserved rects for top/bottom search and scrape chrome drawn on top of the active view.
 pub(crate) struct TopStrips {
-    scan: Option<(Rect, crate::meta::ScrapeProgress)>,
+    scan: Option<(Rect, ScanBanner)>,
     search: Option<Rect>,
     keys: Option<Rect>,
 }
@@ -411,23 +419,34 @@ pub(crate) fn draw_csd_if_windowed(
     }
 }
 
-/// The scan that is to be shown, if there is one.
-pub(crate) fn scan_of(home: &Home) -> Option<crate::meta::ScrapeProgress> {
-    home.meta.as_ref().and_then(Meta::progress).filter(|p| p.shown()).cloned()
+/// The scan or background library identification banner to show, if there is one.
+pub(crate) fn scan_of(home: &Home) -> Option<ScanBanner> {
+    if let Some(scrape) = home.meta.as_ref().and_then(Meta::progress).filter(|p| p.shown()).cloned()
+    {
+        return Some(ScanBanner::Scrape(scrape));
+    }
+    home.library.progress().map(ScanBanner::Identify)
 }
 
-/// Draws a scan's strip in `bar`, with what can be clicked in it.
+/// Draws a scan or library identification strip in `bar`, with what can be clicked in it.
 pub(crate) fn draw_scan(
     home: &mut Home,
     canvas: &mut Canvas<'_>,
     bar: Rect,
-    progress: &crate::meta::ScrapeProgress,
+    banner: &ScanBanner,
     u: f32,
 ) {
-    let mut hits = Vec::new();
     let theme = home.theme;
-    meta_ui::draw_scan_strip(canvas, &mut home.text, &theme, u, bar, progress, &mut hits);
-    home.hits.extend(hits.into_iter().map(|(r, hit)| (r, Hit::Scan(hit))));
+    match banner {
+        ScanBanner::Scrape(progress) => {
+            let mut hits = Vec::new();
+            meta_ui::draw_scan_strip(canvas, &mut home.text, &theme, u, bar, progress, &mut hits);
+            home.hits.extend(hits.into_iter().map(|(r, hit)| (r, Hit::Scan(hit))));
+        }
+        ScanBanner::Identify(progress) => {
+            meta_ui::draw_identify_strip(canvas, &mut home.text, &theme, u, bar, progress);
+        }
+    }
 }
 
 /// Returns `true` only while an active metadata scrape/scan is running.

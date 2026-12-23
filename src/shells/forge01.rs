@@ -1276,15 +1276,22 @@ fn readable_on(bg: Rgba) -> Rgba {
     if lum > 0.54 { Rgba::hex(0x0b0d10) } else { Rgba::hex(0xffffff) }
 }
 
-/// The strip of a scan ([`crate::shells::scan_of`]); it takes its height from the top of `work`.
+/// The strip of a scan or background library identification ([`crate::shells::scan_of`]); it
+/// takes its height from the top of `work`.
 fn draw_scrape_banner(home: &mut Home, canvas: &mut Canvas<'_>, work: &mut Rect, p: &Pal, u: f32) {
-    let Some(progress) = crate::shells::scan_of(home) else { return };
+    let Some(banner) = crate::shells::scan_of(home) else { return };
     let h = 42.0 * u;
     let r = Rect::new(work.x, work.y, work.w, h);
-    let tint = if progress.active { p.accent2 } else { p.accent };
+    let (active, share, says_raw) = match &banner {
+        crate::shells::ScanBanner::Scrape(progress) => {
+            (progress.active, progress.share(), progress.says())
+        }
+        crate::shells::ScanBanner::Identify(progress) => (true, progress.share(), progress.says()),
+    };
+    let tint = if active { p.accent2 } else { p.accent };
     canvas.fill(r, p.s2);
     // It fills in blocks.
-    let filled = r.w * progress.share();
+    let filled = r.w * share;
     let mut x = 0.0;
     while x < filled {
         let w = (8.0 * u).min(filled - x);
@@ -1292,22 +1299,42 @@ fn draw_scrape_banner(home: &mut Home, canvas: &mut Canvas<'_>, work: &mut Rect,
         x += 10.0 * u;
     }
     canvas.fill(Rect::new(r.x, r.y + r.h - 1.0, r.w, 1.0), tint);
-    let buttons: &[(&str, ScanHit)] = if progress.active {
-        &[("CANCEL", ScanHit::Close)]
-    } else {
-        &[("CLOSE", ScanHit::Close), ("TRY AGAIN", ScanHit::Again)]
-    };
     let mut right = r.x + r.w - 8.0 * u;
-    for &(label, hit) in buttons {
-        let w = hdr_w(&home.text, label, u);
-        let place = Rect::new(right - w, r.y + 0.5 * u, w, 36.0 * u);
-        hdr_btn(canvas, &mut home.text, place, label, hit == ScanHit::Again, false, p, u);
-        home.hits.push((place, Hit::Scan(hit)));
-        right = place.x - 6.0 * u;
+    match &banner {
+        crate::shells::ScanBanner::Scrape(progress) => {
+            let buttons: &[(&str, ScanHit)] = if progress.active {
+                &[("CANCEL", ScanHit::Close)]
+            } else {
+                &[("CLOSE", ScanHit::Close), ("TRY AGAIN", ScanHit::Again)]
+            };
+            for &(label, hit) in buttons {
+                let w = hdr_w(&home.text, label, u);
+                let place = Rect::new(right - w, r.y + 0.5 * u, w, 36.0 * u);
+                hdr_btn(canvas, &mut home.text, place, label, hit == ScanHit::Again, false, p, u);
+                home.hits.push((place, Hit::Scan(hit)));
+                right = place.x - 6.0 * u;
+            }
+        }
+        crate::shells::ScanBanner::Identify(_) => {
+            let pct = format!("{}%", (share * 100.0).round() as u32);
+            let pw = home.text.width(&pct, 11.0 * u, Face::MonoBold) + 14.0 * u;
+            let place = Rect::new(right - pw, r.y + 7.0 * u, pw, 24.0 * u);
+            canvas.fill(place, p.s3);
+            canvas.outline(place, 0.0, 1.0, p.border);
+            home.text.draw_centred(
+                canvas,
+                (place.x + place.w * 0.5, place.y + 16.0 * u),
+                &pct,
+                11.0 * u,
+                Face::MonoBold,
+                p.ink,
+            );
+            right = place.x - 8.0 * u;
+        }
     }
     let sz = 11.0 * u;
     let room = (right - r.x - 22.0 * u).max(20.0 * u);
-    let says = home.text.fit(&progress.says().to_uppercase(), sz, Face::Mono, room).into_owned();
+    let says = home.text.fit(&says_raw.to_uppercase(), sz, Face::Mono, room).into_owned();
     home.text.draw(canvas, (r.x + 14.0 * u, r.y + 22.0 * u), &says, sz, Face::Mono, p.ink);
     work.y += h;
     work.h = (work.h - h).max(60.0 * u);

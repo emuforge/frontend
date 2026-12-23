@@ -163,15 +163,20 @@ pub fn normalize_import(raw: &[u8], expected_len: Option<usize>) -> Vec<u8> {
     padded
 }
 
-/// Formats byte sizes cleanly (`8 KB`, `128 KB`, `2.0 MB`).
+/// Formats byte sizes cleanly (`8 KB`, `128 KB`, `2.0 MB`, `1.25 GB`).
 #[must_use]
 pub fn format_bytes(bytes: u64) -> String {
-    if bytes < 1024 {
+    const KB: u64 = 1024;
+    const MB: u64 = 1024 * 1024;
+    const GB: u64 = 1024 * 1024 * 1024;
+    if bytes < KB {
         format!("{bytes} B")
-    } else if bytes < 1024 * 1024 {
-        format!("{} KB", bytes / 1024)
+    } else if bytes < MB {
+        format!("{} KB", bytes / KB)
+    } else if bytes < GB {
+        format!("{:.1} MB", bytes as f64 / MB as f64)
     } else {
-        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+        format!("{:.2} GB", bytes as f64 / GB as f64)
     }
 }
 

@@ -84,6 +84,12 @@ pub(crate) fn inspect_home(home: &mut Home, size: (u32, u32), out: &mut UiRecord
             "active_tab": active_tab_label,
             "visible_games": visible.len(),
             "total_games": home.library.games.len(),
+            "identifying": home.library.progress().map(|p| json!({
+                "done": p.done,
+                "total": p.total,
+                "system": p.system,
+                "current": p.current,
+            })),
             "search_query": home.search.query,
             "theme_mode": if crate::style::is_light(home.theme.colours.background) {
                 "light"
@@ -3063,5 +3069,204 @@ mod tests {
         }
         assert_eq!(seen.len(), choosable + CARD_STOPS);
         assert_eq!(place(&front), start, "and round again");
+    }
+
+    #[test]
+    fn identify_progress_banner_renders_cleanly_across_shells_and_themes() {
+        let n64 = crate::system("n64").unwrap_or(0);
+        for style in [UiStyle::Deck, UiStyle::Kart, UiStyle::Folio, UiStyle::Forge01] {
+            for dark_mode in [true, false] {
+                for (width, height, touch) in
+                    [(1280, 720, false), (390, 844, true), (844, 390, true)]
+                {
+                    let (_tmp, mut front) = make_front();
+                    let mut spec = front.settings.theme.clone();
+                    spec.style = style;
+                    spec.mode = None;
+                    front.home.set_theme_spec(spec);
+                    front.home.library.set_working_for_test(480, 18_500, n64, "Hydro Thunder");
+                    let mut host = AgentHost::new(&mut front);
+                    host.handle(&json!({
+                        "cmd": "resize",
+                        "width": width,
+                        "height": height,
+                        "touch": touch,
+                        "dark_mode": dark_mode,
+                    }));
+                    let snap = host.handle(&json!({
+                        "cmd": "snapshot",
+                        "include_text": true,
+                    }));
+                    let extra = &snap["ok"]["state"]["extra"];
+                    assert_eq!(extra["identifying"]["done"], 480);
+                    assert_eq!(extra["identifying"]["total"], 18_500);
+                    let texts: Vec<&str> = snap["ok"]["texts"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .filter_map(|t| t["text"].as_str())
+                        .collect();
+                    assert!(
+                        texts.iter().any(|t| t.to_ascii_lowercase().contains("identifying")),
+                        "{style:?} dark={dark_mode} {width}x{height}: missing identifying banner text; got {texts:?}"
+                    );
+                    assert!(
+                        texts.contains(&"3%"),
+                        "{style:?} dark={dark_mode} {width}x{height}: missing percentage badge; got {texts:?}"
+                    );
+                    let bad_lints: Vec<&serde_json::Value> = snap["ok"]["lints"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .filter(|l| {
+                            matches!(
+                                l["kind"].as_str(),
+                                Some("low_contrast" | "modal_cutoff" | "insets_collision")
+                            )
+                        })
+                        .collect();
+                    assert!(
+                        bad_lints.is_empty(),
+                        "{style:?} dark={dark_mode} {width}x{height}: unexpected lints: {bad_lints:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn server_cache_is_visible_and_clearable_even_when_disconnected() {
+        let (tmp, mut front) = make_front();
+        let data = tmp.path().join("data");
+        let rom_dir =
+            crate::server_sync::cache_root(&data, Some("old-server")).join("roms").join("g1");
+        std::fs::create_dir_all(&rom_dir).unwrap();
+        std::fs::write(rom_dir.join("game.bin"), vec![1u8; 2 * 1024 * 1024]).unwrap();
+
+        // 1. Settings -> Library shows the server cache row while disconnected and in local mode.
+        front.open_settings(Some(crate::setup::Category::Library));
+        {
+            let mut host = AgentHost::new(&mut front);
+            for dark_mode in [true, false] {
+                for (width, height, touch) in [(1280, 720, false), (390, 844, true)] {
+                    host.handle(&json!({
+                        "cmd": "resize",
+                        "width": width,
+                        "height": height,
+                        "touch": touch,
+                        "dark_mode": dark_mode,
+                    }));
+                    let snap = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+                    let texts: Vec<&str> = snap["ok"]["texts"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .filter_map(|t| t["text"].as_str())
+                        .collect();
+                    assert!(
+                        texts.iter().any(|t| t.contains("Clear Server Cache")),
+                        "Library settings should show Clear Server Cache when cache exists; got {texts:?}"
+                    );
+                    assert!(
+                        texts.iter().any(|t| t.contains("2.0 MB")),
+                        "Library settings should show server cache size; got {texts:?}"
+                    );
+                }
+            }
+        }
+
+        // 2. Settings -> Server also shows Local Server Cache card & Clear Cache while disconnected.
+        front.open_settings(Some(crate::setup::Category::Server));
+        let clear_ref = {
+            let mut host = AgentHost::new(&mut front);
+            host.handle(&json!({
+                "cmd": "resize",
+                "width": 1280,
+                "height": 720,
+                "touch": false,
+                "dark_mode": true,
+            }));
+            let snap = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+            let texts: Vec<&str> = snap["ok"]["texts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|t| t["text"].as_str())
+                .collect();
+            assert!(
+                texts.iter().any(|t| t.contains("Local Server Cache")),
+                "Server settings should show Local Server Cache even when disconnected; got {texts:?}"
+            );
+            assert!(
+                texts.iter().any(|t| t.contains("2.0 MB")),
+                "Server settings should show 2.0 MB cache size; got {texts:?}"
+            );
+            let btn = snap["ok"]["elements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| {
+                    e["label"]
+                        .as_str()
+                        .is_some_and(|l| l.contains("ServerClearCache") || l == "Clear Cache")
+                })
+                .expect("Clear Cache button in Server settings");
+            let r = btn["id"].as_str().unwrap().to_owned();
+            host.handle(&json!({ "cmd": "click_ref", "ref": r }));
+            r
+        };
+        assert!(!clear_ref.is_empty());
+        assert_eq!(
+            crate::server_sync::disk_cache_stats(&data, None).bytes,
+            0,
+            "clicking Clear Cache removes cached server files on disk"
+        );
+        // After clearing, Library settings no longer shows the Clear Server Cache row.
+        front.open_settings(Some(crate::setup::Category::Library));
+        let rows = front.setup.as_ref().unwrap().rows(&front.settings);
+        assert!(
+            !rows.iter().any(|r| r.label == "Clear Server Cache"),
+            "Clear Server Cache row hides once cache is empty"
+        );
+
+        // 3. Removing a saved server automatically deletes its cached files on disk.
+        front.settings.servers.push(crate::settings::ServerProfile {
+            id: "home-nas".into(),
+            name: "Home NAS".into(),
+            url: "https://nas.local".into(),
+            profile: "Player".into(),
+            key: "efk_test".into(),
+        });
+        let nas_rom = crate::server_sync::cache_root(&data, Some("home-nas")).join("roms");
+        std::fs::create_dir_all(&nas_rom).unwrap();
+        std::fs::write(nas_rom.join("big.rom"), vec![9u8; 1024 * 1024]).unwrap();
+        front.open_settings(Some(crate::setup::Category::Server));
+        {
+            let mut host = AgentHost::new(&mut front);
+            host.handle(&json!({
+                "cmd": "resize",
+                "width": 1280,
+                "height": 720,
+                "touch": false,
+                "dark_mode": true,
+            }));
+            let snap = host.handle(&json!({ "cmd": "snapshot" }));
+            let remove_btn = snap["ok"]["elements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| {
+                    e["label"].as_str().is_some_and(|l| {
+                        l.contains("ServerRemoveSaved") || l.starts_with("Remove ")
+                    })
+                })
+                .expect("Remove button for saved server");
+            let r = remove_btn["id"].as_str().unwrap().to_owned();
+            host.handle(&json!({ "cmd": "click_ref", "ref": r }));
+        }
+        assert!(
+            !crate::server_sync::cache_root(&data, Some("home-nas")).exists(),
+            "removing a saved server deletes its local cache directory"
+        );
     }
 }

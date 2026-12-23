@@ -6,6 +6,7 @@
 //! crates. When a core has not been downloaded yet, lightweight header-aware fallback hashing
 //! identifies cartridges immediately so the library populates without waiting.
 
+use std::borrow::Cow;
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -187,8 +188,12 @@ fn identify_catalog(entry: &crate::cores::CatalogEntry, path: &Path) -> Result<I
         let core_id =
             crate::cores::loaded(entry.emulator_id).and_then(|found| found.identify(path).ok());
 
-        // For disc-based systems (Xbox, Mega CD, PC Engine CD), avoid hashing gigabyte images.
-        if entry.folder == "xbox" || is_disc(path) {
+        // For disc-based systems (Xbox, Mega CD, PC Engine CD, PS1, PS2, Neo Geo CD), avoid
+        // hashing gigabyte images. Skip `Disc::is_in_zip` entirely for pure cartridge systems so
+        // zipped cartridge ROMs are not opened an extra time.
+        let has_discs = entry.folder == "xbox"
+            || entry.extensions.iter().any(|e| matches!(*e, "cue" | "chd" | "iso" | "xiso"));
+        if entry.folder == "xbox" || (has_discs && is_disc(path)) {
             if let Some(id) = core_id {
                 let mut identity = Identity {
                     id: id.id,
@@ -235,7 +240,11 @@ fn identify_catalog(entry: &crate::cores::CatalogEntry, path: &Path) -> Result<I
         let file = forge_app::files::read_game(path, &exts)?;
         let data = strip_header(entry.folder, &file)?;
         let whole = Hashes::of(&file);
-        let hashed = (data != file).then(|| Hashes::of(&data));
+        let stripped = match &data {
+            Cow::Borrowed(slice) => slice.len() != file.len(),
+            Cow::Owned(vec) => vec.as_slice() != file.as_slice(),
+        };
+        let hashed = stripped.then(|| Hashes::of(&data));
 
         let id = core_id
             .as_ref()
@@ -280,22 +289,22 @@ fn is_disc(path: &Path) -> bool {
 }
 
 /// Strips standard dumper/copier headers so fallback hashes match No-Intro and core lab IDs.
-fn strip_header(folder: &str, file: &[u8]) -> Result<Vec<u8>, String> {
+fn strip_header<'a>(folder: &str, file: &'a [u8]) -> Result<Cow<'a, [u8]>, String> {
     match folder {
         "nes" => {
             if file.starts_with(b"NES\x1a") {
-                Ok(file.get(16..).ok_or("there is no game in it")?.to_vec())
+                Ok(Cow::Borrowed(file.get(16..).ok_or("there is no game in it")?))
             } else if file.len() >= 16 && (file.starts_with(b"FDS\x1a") || file.len() >= 65500) {
-                Ok(file.to_vec())
+                Ok(Cow::Borrowed(file))
             } else {
                 Err("there is no game in it".into())
             }
         }
         "snes" => {
             if file.len() % 1024 == 512 {
-                Ok(file[512..].to_vec())
+                Ok(Cow::Borrowed(&file[512..]))
             } else {
-                Ok(file.to_vec())
+                Ok(Cow::Borrowed(file))
             }
         }
         "md" => {
@@ -313,42 +322,42 @@ fn strip_header(folder: &str, file: &[u8]) -> Result<Vec<u8>, String> {
                         out.push(odd[i]);
                     }
                 }
-                Ok(out)
+                Ok(Cow::Owned(out))
             } else {
-                Ok(file.to_vec())
+                Ok(Cow::Borrowed(file))
             }
         }
         "n64" => Ok(normalize_n64(file)),
         "lynx" => {
             if file.starts_with(b"LYNX") && file.len() > 64 {
-                Ok(file[64..].to_vec())
+                Ok(Cow::Borrowed(&file[64..]))
             } else {
-                Ok(file.to_vec())
+                Ok(Cow::Borrowed(file))
             }
         }
         "pcengine" => {
             if file.len() % 1024 == 512 {
-                Ok(file[512..].to_vec())
+                Ok(Cow::Borrowed(&file[512..]))
             } else {
-                Ok(file.to_vec())
+                Ok(Cow::Borrowed(file))
             }
         }
         "atari2600" => {
             // Atari 7800 .a78 has a 128-byte header starting with "\x01ATARI7800".
             if file.len() > 128 && file.get(1..10) == Some(b"ATARI7800") {
-                Ok(file[128..].to_vec())
+                Ok(Cow::Borrowed(&file[128..]))
             } else {
-                Ok(file.to_vec())
+                Ok(Cow::Borrowed(file))
             }
         }
-        _ => Ok(file.to_vec()),
+        _ => Ok(Cow::Borrowed(file)),
     }
 }
 
 /// Converts .v64 (byte-swapped) and .n64 (word-swapped) ROMs into canonical big-endian .z64 order.
-fn normalize_n64(file: &[u8]) -> Vec<u8> {
+fn normalize_n64(file: &[u8]) -> Cow<'_, [u8]> {
     if file.len() < 4 {
-        return file.to_vec();
+        return Cow::Borrowed(file);
     }
     match &file[..4] {
         // Byte-swapped (.v64): swap every 2 bytes
@@ -357,7 +366,7 @@ fn normalize_n64(file: &[u8]) -> Vec<u8> {
             for pair in out.as_chunks_mut::<2>().0 {
                 pair.swap(0, 1);
             }
-            out
+            Cow::Owned(out)
         }
         // Little-endian (.n64): reverse every 4 bytes
         [0x40, 0x12, 0x37, 0x80] => {
@@ -365,9 +374,9 @@ fn normalize_n64(file: &[u8]) -> Vec<u8> {
             for word in out.as_chunks_mut::<4>().0 {
                 word.reverse();
             }
-            out
+            Cow::Owned(out)
         }
-        _ => file.to_vec(),
+        _ => Cow::Borrowed(file),
     }
 }
 

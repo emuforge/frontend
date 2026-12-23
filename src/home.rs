@@ -8930,9 +8930,16 @@ impl View for Home {
             self.changed = true;
         }
         let path = self.chosen_path();
-        let mut regroup = self.library.take_found();
+        let found = self.library.take_found_batch();
+        if found.updated {
+            self.changed = true;
+        }
+        let mut regroup = found.regrouped;
         let mut notice = None;
-        let mut finished_note = None;
+        let mut finished_note = found
+            .finished
+            .filter(|&total| total >= 20)
+            .map(|total| format!("Identified {} games", crate::library::format_count(total)));
         if let Some(meta) = &mut self.meta {
             let (changed, grouped) = meta.take_found();
             if changed {
@@ -8976,7 +8983,9 @@ impl View for Home {
             notice = meta.take_notice();
             // One that stopped stays on the screen until the player has read why.
             if meta.progress().is_some_and(|p| !p.active && !p.shown()) {
-                finished_note = meta.progress().and_then(|p| p.note.clone());
+                if let Some(note) = meta.progress().and_then(|p| p.note.clone()) {
+                    finished_note = Some(note);
+                }
                 meta.clear_progress();
                 self.changed = true;
             }

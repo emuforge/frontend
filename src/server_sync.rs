@@ -228,7 +228,45 @@ pub fn clear_disk_cache(data_dir: &Path, server_id: Option<&str>) -> Result<(), 
     if !root.exists() {
         return Ok(());
     }
-    std::fs::remove_dir_all(&root).map_err(|e| format!("clear cache {}: {e}", root.display()))
+    std::fs::remove_dir_all(&root).map_err(|e| format!("clear cache {}: {e}", root.display()))?;
+    if server_id.is_some() {
+        let base = cache_root(data_dir, None);
+        if std::fs::read_dir(&base).is_ok_and(|mut rd| rd.next().is_none()) {
+            let _ = std::fs::remove_dir(&base);
+        }
+    }
+    Ok(())
+}
+
+/// Removes cached server directories under `<data_dir>/server_cache/` whose server IDs are no
+/// longer present in `keep_server_ids`, returning total freed bytes.
+pub fn prune_orphan_caches(data_dir: &Path, keep_server_ids: &[&str]) -> u64 {
+    let base = cache_root(data_dir, None);
+    let Ok(rd) = std::fs::read_dir(&base) else {
+        return 0;
+    };
+    let keep: std::collections::HashSet<String> =
+        keep_server_ids.iter().map(|id| sanitize_id(id)).collect();
+    let mut freed = 0u64;
+    for entry in rd.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if keep.contains(name) {
+            continue;
+        }
+        let (_, bytes) = dir_stats(&path);
+        if std::fs::remove_dir_all(&path).is_ok() {
+            freed += bytes;
+        }
+    }
+    if std::fs::read_dir(&base).is_ok_and(|mut d| d.next().is_none()) {
+        let _ = std::fs::remove_dir(&base);
+    }
+    freed
 }
 
 /// Applies local disk cache stats onto a [`ServerInfo`] struct.
@@ -288,7 +326,7 @@ pub fn sync(data_dir: &Path, server: &ServerProfile) -> Result<ServerSyncSnapsho
     let mut info =
         (client.server_info()).map_err(|e| Failed::of(&client, &server.url, &server.key, e))?;
     let games = client.list_games()?;
-    apply_cache_stats(&mut info, disk_cache_stats(data_dir, Some(&server.id)));
+    apply_cache_stats(&mut info, disk_cache_stats(data_dir, None));
     let streams = client.stream_capabilities().ok();
     Ok(ServerSyncSnapshot { server_id: server.id.clone(), info, games, streams })
 }
@@ -344,6 +382,19 @@ mod tests {
 
         clear_disk_cache(&tmp, Some("home-nas")).unwrap();
         assert_eq!(disk_cache_stats(&tmp, Some("home-nas")), DiskCacheStats::default());
+        assert!(!cache_root(&tmp, None).exists(), "empty server_cache dir is removed");
+
+        // Orphaned server cache dirs are pruned while saved servers remain intact.
+        let kept = cache_root(&tmp, Some("keep-srv")).join("roms");
+        let orphan = cache_root(&tmp, Some("removed-srv")).join("roms");
+        std::fs::create_dir_all(&kept).unwrap();
+        std::fs::create_dir_all(&orphan).unwrap();
+        std::fs::write(kept.join("a.bin"), vec![1u8; 64]).unwrap();
+        std::fs::write(orphan.join("b.bin"), vec![2u8; 128]).unwrap();
+        let freed = prune_orphan_caches(&tmp, &["keep-srv"]);
+        assert_eq!(freed, 128);
+        assert!(cache_root(&tmp, Some("keep-srv")).exists());
+        assert!(!cache_root(&tmp, Some("removed-srv")).exists());
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

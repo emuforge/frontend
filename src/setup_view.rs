@@ -6522,7 +6522,11 @@ impl SetupView {
             0.0
         };
         let sc_h = if connected && is_admin { 84.0 * u } else { 0.0 };
-        let cache_h = if connected { 84.0 * u } else { 0.0 };
+        let show_cache = connected
+            || info.cache_entries > 0
+            || info.cache_bytes > 0
+            || !cfg!(target_family = "wasm");
+        let cache_h = if show_cache { 84.0 * u } else { 0.0 };
         let rooms_h = if connected { 84.0 * u } else { 0.0 };
         let signin_h = if connected && is_admin {
             if let Some(si) = &info.signin {
@@ -7161,30 +7165,38 @@ impl SetupView {
             y += sc_h + gap;
         }
 
-        // 7. Local Device Cache Card (available to every profile)
-        if connected {
+        // 7. Local Server Cache Card (always shown on native or whenever cache is non-empty so
+        //    disconnected players can inspect and clean up cached server ROMs, cores, and art)
+        if show_cache {
             let cc = Rect::new(area.x, y, area.w, cache_h);
             canvas.rounded(cc, 12.0 * u, c.panel);
             canvas.outline(cc, 12.0 * u, 1.0 * u, c.high);
+            let title_room = (cc.w - pad * 2.0 - 134.0 * u).max(80.0 * u);
+            let title_raw = if title_room >= 290.0 * u {
+                "Local Server Cache  (cores, ROMs & artwork)"
+            } else {
+                "Local Server Cache"
+            };
+            let title_fit = text.fit(title_raw, 15.0 * u, Face::Bold, title_room);
             text.draw(
                 canvas,
                 (cc.x + pad, cc.y + 30.0 * u),
-                "Local Cache  (cores, ROMs & artwork)",
+                &title_fit,
                 15.0 * u,
                 Face::Bold,
                 c.text,
             );
-            let mb = |b: u64| format!("{:.1} MB", b as f64 / (1024.0 * 1024.0));
+            let fmt = crate::saves::format_bytes;
             let cache_txt = if info.cache_entries == 0 && info.cache_bytes == 0 {
-                "Empty  (items cache automatically on first launch)".into()
+                "Empty  (downloaded server games, cores & artwork cache here)".into()
             } else {
                 format!(
-                    "{} items  ({})   |   Cores: {}   |   ROMs: {}   |   Art: {}",
-                    info.cache_entries,
-                    mb(info.cache_bytes),
-                    mb(info.cache_cores_bytes),
-                    mb(info.cache_roms_bytes),
-                    mb(info.cache_art_bytes),
+                    "{} items  ({})   |   ROMs: {}   |   Cores: {}   |   Art: {}",
+                    crate::library::format_count(info.cache_entries),
+                    fmt(info.cache_bytes),
+                    fmt(info.cache_roms_bytes),
+                    fmt(info.cache_cores_bytes),
+                    fmt(info.cache_art_bytes),
                 )
             };
             let cfit = text.fit(&cache_txt, 12.0 * u, Face::Regular, cc.w - pad * 2.0 - 134.0 * u);

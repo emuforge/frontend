@@ -245,6 +245,78 @@ pub(crate) fn playlist_discs(path: &Path) -> Option<Vec<(String, PathBuf)>> {
     Some((1..).map(|n| format!("Disc {n}")).zip(discs).collect())
 }
 
+/// Formats a non-negative integer with thousands separators (e.g. `17850` -> `"17,850"`).
+#[must_use]
+pub fn format_count(n: usize) -> String {
+    let s = n.to_string();
+    if s.len() <= 3 {
+        return s;
+    }
+    let mut out = String::with_capacity(s.len() + s.len() / 3);
+    let rem = s.len() % 3;
+    if rem != 0 {
+        out.push_str(&s[..rem]);
+    }
+    for chunk in s.as_bytes()[rem..].chunks(3) {
+        if !out.is_empty() {
+            out.push(',');
+        }
+        out.push_str(std::str::from_utf8(chunk).unwrap_or_default());
+    }
+    out
+}
+
+/// Live status of the background thread that identifies games in the library.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IdentifyProgress {
+    /// Games identified so far in this pass.
+    pub done: usize,
+    /// Total games queued for identification in this pass.
+    pub total: usize,
+    /// Short label of the system currently being scanned (e.g. `"N64"`).
+    pub system: &'static str,
+    /// Display name of the game currently being identified, if known.
+    pub current: String,
+}
+
+impl IdentifyProgress {
+    /// How far the pass is, from 0 to 1.
+    #[must_use]
+    pub fn share(&self) -> f32 {
+        if self.total == 0 { 0.0 } else { (self.done as f32 / self.total as f32).clamp(0.0, 1.0) }
+    }
+
+    /// What it says of itself, in one line.
+    #[must_use]
+    pub fn says(&self) -> String {
+        let label = if self.system.is_empty() {
+            "Identifying games".to_owned()
+        } else {
+            format!("Identifying {}", self.system)
+        };
+        if self.total <= 1 {
+            return if self.current.is_empty() {
+                format!("{label}...")
+            } else {
+                format!("{label}  \u{00b7}  {}", self.current)
+            };
+        }
+        let at = format!("{label}  {} / {}", format_count(self.done), format_count(self.total));
+        if self.current.is_empty() { at } else { format!("{at}  \u{00b7}  {}", self.current) }
+    }
+}
+
+/// Outcome of draining newly identified games from the background thread.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct FoundUpdate {
+    /// Whether at least one game finished identification in this drain.
+    pub updated: bool,
+    /// Whether the library was re-sorted and the caller should regroup its view.
+    pub regrouped: bool,
+    /// If the entire identification pass just finished, how many games it processed.
+    pub finished: Option<usize>,
+}
+
 /// What the thread that identifies games found out about one.
 struct Found {
     path: PathBuf,
@@ -253,6 +325,15 @@ struct Found {
     result: Result<Identity, String>,
     /// Whether its core was there to be asked.
     by_core: bool,
+}
+
+/// Short display label for a file currently being identified.
+fn identify_label(path: &Path) -> String {
+    let (name, _) = file_name_parts(path);
+    if !name.is_empty() {
+        return name;
+    }
+    path.file_stem().unwrap_or_default().to_string_lossy().into_owned()
 }
 
 /// Whether the core that knows a system's games is there.
@@ -273,6 +354,8 @@ pub struct Library {
     db: Connection,
     /// Every game that is there, in the order of [`Library::sort`].
     pub games: Vec<Entry>,
+    /// O(1) index from file path to its slot in [`Self::games`], kept in sync with [`Self::sort`].
+    path_index: HashMap<PathBuf, usize>,
     /// The games that are still to be identified.
     queue: Vec<(usize, PathBuf, u64, i64)>,
     /// The discs that were made out without their core, which says their own ids.
@@ -281,6 +364,12 @@ pub struct Library {
     results: Option<Receiver<Found>>,
     /// How many games are being identified, and how many of them are done.
     pub working: (usize, usize),
+    /// `(system_index, display_name)` of the file the identify thread is currently working on.
+    current: Arc<Mutex<Option<(usize, String)>>>,
+    /// Whether any identified game changed its display name or grouping since the last sort.
+    dirty_sort: bool,
+    /// When the library was last sorted/regrouped during an active identification pass.
+    last_sort: Instant,
     /// What wakes the app when a game was identified: it can change, as each screen has its own.
     waker: Arc<Mutex<Waker>>,
     /// Whether the thread waits, while a game is played.
@@ -306,11 +395,15 @@ impl Library {
             #[cfg(not(target_family = "wasm"))]
             db: Connection::open_in_memory().expect("in-memory sqlite"),
             games,
+            path_index: HashMap::new(),
             queue: Vec::new(),
             #[cfg(not(target_family = "wasm"))]
             unsure: Default::default(),
             results: None,
             working: (0, 0),
+            current: Arc::new(Mutex::new(None)),
+            dirty_sort: false,
+            last_sort: Instant::now(),
             waker: Arc::new(Mutex::new(Waker::none())),
             paused: Arc::new(AtomicBool::new(false)),
         };
@@ -324,6 +417,8 @@ impl Library {
         self.queue.clear();
         self.results = None;
         self.working = (0, 0);
+        *self.current.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        self.dirty_sort = false;
         self.sort();
     }
 
@@ -384,11 +479,15 @@ impl Library {
         let mut library = Self {
             db,
             games: Vec::new(),
+            path_index: HashMap::new(),
             queue: Vec::new(),
             #[cfg(not(target_family = "wasm"))]
             unsure: Default::default(),
             results: None,
             working: (0, 0),
+            current: Arc::new(Mutex::new(None)),
+            dirty_sort: false,
+            last_sort: Instant::now(),
             waker: Arc::new(Mutex::new(Waker::none())),
             paused: Arc::new(AtomicBool::new(false)),
         };
@@ -415,6 +514,8 @@ impl Library {
         // listed again.
         self.results = None;
         self.working = (0, 0);
+        *self.current.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        self.dirty_sort = false;
         self.queue.clear();
         self.scan(folders)?;
         self.start();
@@ -555,6 +656,15 @@ impl Library {
         self.games.sort_by_cached_key(|game| {
             (game.name().to_lowercase(), game.system, game.path.clone())
         });
+        self.rebuild_path_index();
+    }
+
+    fn rebuild_path_index(&mut self) {
+        self.path_index.clear();
+        self.path_index.reserve(self.games.len());
+        for (idx, game) in self.games.iter().enumerate() {
+            self.path_index.insert(game.path.clone(), idx);
+        }
     }
 
     /// What wakes the app from now on when a game was identified.
@@ -585,6 +695,11 @@ impl Library {
         let (waker, paused) = (self.waker.clone(), self.paused.clone());
         let queue = std::mem::take(&mut self.queue);
         self.working = (queue.len(), 0);
+        self.dirty_sort = false;
+        self.last_sort = Instant::now();
+        let first = queue.first().map(|(sys, path, _, _)| (*sys, identify_label(path)));
+        let current = Arc::new(Mutex::new(first));
+        self.current = current.clone();
         let (send, results): (Sender<Found>, _) = channel();
         self.results = Some(results);
         let spawned = std::thread::Builder::new().name("identify".into()).spawn(move || {
@@ -598,6 +713,8 @@ impl Library {
                 while paused.load(Ordering::Acquire) {
                     std::thread::sleep(Duration::from_millis(200));
                 }
+                *current.lock().unwrap_or_else(PoisonError::into_inner) =
+                    Some((system, identify_label(&path)));
                 #[cfg(not(target_family = "wasm"))]
                 let by_core = core_is_there(system);
                 #[cfg(target_family = "wasm")]
@@ -617,6 +734,7 @@ impl Library {
                     last_wake = Instant::now();
                 }
             }
+            *current.lock().unwrap_or_else(PoisonError::into_inner) = None;
             if since_wake > 0 {
                 waker.lock().unwrap_or_else(PoisonError::into_inner).wake();
             }
@@ -628,55 +746,63 @@ impl Library {
 
     /// **Takes what the thread found out**, keeps it, and says whether anything changed.
     pub fn take_found(&mut self) -> bool {
-        let Some(results) = &self.results else { return false };
+        self.take_found_batch().updated
+    }
+
+    /// Drains newly identified games in O(batch) time, persisting them to SQLite and throttling
+    /// full library re-sorts on large libraries so the UI stays responsive while scanning.
+    pub(crate) fn take_found_batch(&mut self) -> FoundUpdate {
+        const SMALL_LIBRARY: usize = 500;
+        const REGROUP_INTERVAL: Duration = Duration::from_secs(2);
+
+        let Some(results) = &self.results else { return FoundUpdate::default() };
         let found: Vec<Found> = results.try_iter().collect();
         if found.is_empty() {
-            return false;
+            return FoundUpdate::default();
         }
         self.working.1 += found.len();
-        if self.working.1 >= self.working.0 {
+        let finished = (self.working.1 >= self.working.0).then_some(self.working.0);
+        if finished.is_some() {
             self.results = None;
+            *self.current.lock().unwrap_or_else(PoisonError::into_inner) = None;
         }
         #[cfg(not(target_family = "wasm"))]
         if let Err(e) = self.keep(&found) {
             log::error!(target: "library", "cannot keep what was found: {e}");
         }
-        if found.len() > 4 {
-            let index: HashMap<PathBuf, usize> =
-                self.games.iter().enumerate().map(|(i, g)| (g.path.clone(), i)).collect();
-            for found in found {
-                let Some(&idx) = index.get(&found.path) else { continue };
-                let entry = &mut self.games[idx];
-                match found.result {
-                    Ok(identity) => {
-                        entry.title = titles::find(SYSTEMS[entry.system].folder, &identity.id);
-                        entry.identity = Some(identity);
-                    }
-                    Err(why) => entry.failed = Some(why),
+        for found in found {
+            let Some(&idx) = self.path_index.get(&found.path) else { continue };
+            let entry = &mut self.games[idx];
+            let old_title = entry.title.map(|t| t.id);
+            let old_label = entry.arcade_label().map(str::to_owned);
+            match found.result {
+                Ok(identity) => {
+                    entry.title = titles::find(SYSTEMS[entry.system].folder, &identity.id);
+                    entry.identity = Some(identity);
                 }
+                Err(why) => entry.failed = Some(why),
             }
-        } else {
-            for found in found {
-                let Some(entry) = self.games.iter_mut().find(|g| g.path == found.path) else {
-                    continue;
-                };
-                match found.result {
-                    Ok(identity) => {
-                        entry.title = titles::find(SYSTEMS[entry.system].folder, &identity.id);
-                        entry.identity = Some(identity);
-                    }
-                    Err(why) => entry.failed = Some(why),
-                }
+            let new_title = entry.title.map(|t| t.id);
+            let new_label = entry.arcade_label();
+            if old_title != new_title || old_label.as_deref() != new_label || entry.is_arcade() {
+                self.dirty_sort = true;
             }
         }
-        self.sort();
-        true
+        let should_regroup = finished.is_some()
+            || self.games.len() <= SMALL_LIBRARY
+            || (self.dirty_sort && self.last_sort.elapsed() >= REGROUP_INTERVAL);
+        if should_regroup {
+            if self.dirty_sort || self.games.len() <= SMALL_LIBRARY {
+                self.sort();
+            }
+            self.dirty_sort = false;
+            self.last_sort = Instant::now();
+        }
+        FoundUpdate { updated: true, regrouped: should_regroup, finished }
     }
 
     #[cfg(not(target_family = "wasm"))]
     fn keep(&mut self, found: &[Found]) -> rusqlite::Result<()> {
-        let index: Option<HashMap<&Path, usize>> = (found.len() > 4)
-            .then(|| self.games.iter().enumerate().map(|(i, g)| (g.path.as_path(), i)).collect());
         let transaction = self.db.transaction()?;
         {
             let mut insert = transaction.prepare(
@@ -687,15 +813,10 @@ impl Library {
                      ?15, ?16, ?17, ?18, ?19, ?20)",
             )?;
             for found in found {
-                let system = if let Some(ref map) = index {
-                    map.get(found.path.as_path())
-                        .map_or("", |&i| SYSTEMS[self.games[i].system].folder)
-                } else {
-                    self.games
-                        .iter()
-                        .find(|g| g.path == found.path)
-                        .map_or("", |g| SYSTEMS[g.system].folder)
-                };
+                let system = self
+                    .path_index
+                    .get(&found.path)
+                    .map_or("", |&i| SYSTEMS[self.games[i].system].folder);
                 let (identity, failed) = match &found.result {
                     Ok(identity) => (Some(identity), None),
                     Err(why) => (None, Some(why.as_str())),
@@ -751,7 +872,8 @@ impl Library {
                 log::warn!(target: "library", "cannot keep that a game was played: {e}");
             }
         }
-        if let Some(entry) = self.games.iter_mut().find(|g| g.path == path) {
+        if let Some(&idx) = self.path_index.get(path) {
+            let entry = &mut self.games[idx];
             entry.plays += 1;
             entry.played = Some(now);
         }
@@ -760,6 +882,44 @@ impl Library {
     /// Whether games are still being identified.
     pub fn is_working(&self) -> bool {
         self.results.is_some()
+    }
+
+    /// Live progress of the background identification pass, while it is running.
+    #[must_use]
+    pub fn progress(&self) -> Option<IdentifyProgress> {
+        if !self.is_working() || self.working.0 == 0 {
+            return None;
+        }
+        let (system, current) = self
+            .current
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+            .map_or(("", String::new()), |(sys, name)| {
+                (SYSTEMS.get(sys).map_or("", |s| s.label), name)
+            });
+        Some(IdentifyProgress {
+            done: self.working.1.min(self.working.0),
+            total: self.working.0,
+            system,
+            current,
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_working_for_test(
+        &mut self,
+        done: usize,
+        total: usize,
+        system: usize,
+        current: &str,
+    ) {
+        let (_send, recv) = channel();
+        self.queue.clear();
+        self.results = Some(recv);
+        self.working = (total, done);
+        *self.current.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some((system, current.to_owned()));
     }
 }
 
@@ -778,6 +938,30 @@ mod tests {
     }
 
     #[test]
+    fn format_count_and_identify_progress_format_cleanly() {
+        assert_eq!(format_count(0), "0");
+        assert_eq!(format_count(42), "42");
+        assert_eq!(format_count(999), "999");
+        assert_eq!(format_count(1000), "1,000");
+        assert_eq!(format_count(17_850), "17,850");
+        assert_eq!(format_count(1_000_000), "1,000,000");
+
+        let single =
+            IdentifyProgress { done: 0, total: 1, system: "N64", current: "Hydro Thunder".into() };
+        assert_eq!(single.share(), 0.0);
+        assert_eq!(single.says(), "Identifying N64  \u{00b7}  Hydro Thunder");
+
+        let batch = IdentifyProgress {
+            done: 480,
+            total: 18_500,
+            system: "N64",
+            current: "Hydro Thunder".into(),
+        };
+        assert!((batch.share() - (480.0 / 18_500.0)).abs() < 1e-6);
+        assert_eq!(batch.says(), "Identifying N64  480 / 18,500  \u{00b7}  Hydro Thunder");
+    }
+
+    #[test]
     fn games_are_listed_at_once_then_identified_and_known_the_next_time() {
         let home = tempfile::tempdir().expect("a folder");
         let folder = home.path().join("nes");
@@ -791,12 +975,22 @@ mod tests {
         let mut library = Library::open(&db, &folders).expect("a library");
         assert_eq!(library.games.len(), 2);
         assert!(library.games.iter().all(|g| g.identity.is_none()));
+        assert!(library.progress().is_none());
         library.start();
+        let initial = library.progress().expect("progress is visible right away");
+        assert_eq!(initial.total, 2);
+        assert_eq!(initial.system, "NES");
         let started = std::time::Instant::now();
+        let mut finished = None;
         while library.is_working() && started.elapsed().as_secs() < 10 {
-            library.take_found();
+            let update = library.take_found_batch();
+            if update.finished.is_some() {
+                finished = update.finished;
+            }
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
+        assert_eq!(finished, Some(2));
+        assert!(library.progress().is_none());
         let game = library.games.iter().find(|g| g.name() == "Some Game").expect("the game");
         assert_eq!(game.tags(), "Japan");
         let id = game.identity.clone().expect("known").id;

@@ -113,6 +113,18 @@ impl Front {
         }
         home.frontend_data = data.clone();
         home.pending_reports = crate::report::load_pending(&data).len();
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let keep: Vec<&str> = settings.servers.iter().map(|s| s.id.as_str()).collect();
+            let freed = crate::server_sync::prune_orphan_caches(&data, &keep);
+            if freed > 0 {
+                log::info!(
+                    target: "server",
+                    "pruned {} of orphaned server cache",
+                    crate::saves::format_bytes(freed)
+                );
+            }
+        }
         let updater = crate::cores::CoreUpdater::new(data.clone());
         let last_updater_version = updater.version();
         home.core_phase = updater.snapshot().phase;
@@ -451,6 +463,15 @@ impl Front {
         let regvault_limit = self.home.meta.as_ref().map_or(1000, Meta::regvault_limit);
         let core_snapshot = self.updater.snapshot();
         let pending_reports = crate::report::load_pending(&self.data);
+        #[cfg(not(target_family = "wasm"))]
+        let server_info = {
+            let mut info = self.server_info.clone();
+            let stats = crate::server_sync::disk_cache_stats(&self.data, None);
+            crate::server_sync::apply_cache_stats(&mut info, stats);
+            info
+        };
+        #[cfg(target_family = "wasm")]
+        let server_info = self.server_info.clone();
         Facts {
             data: self.data.clone(),
             android: self.android,
@@ -468,7 +489,7 @@ impl Front {
             restart_required: self.restart_required.clone(),
             game_titles,
             server_mode: self.server_mode,
-            server_info: self.server_info.clone(),
+            server_info,
         }
     }
 
@@ -832,10 +853,7 @@ impl Front {
             Effect::ServerRefreshCache => {
                 #[cfg(not(target_family = "wasm"))]
                 {
-                    let stats = crate::server_sync::disk_cache_stats(
-                        &self.data,
-                        self.settings.active_server.as_deref(),
-                    );
+                    let stats = crate::server_sync::disk_cache_stats(&self.data, None);
                     crate::server_sync::apply_cache_stats(&mut self.server_info, stats);
                     if let Some(setup) = &mut self.setup {
                         setup.facts.server_info = self.server_info.clone();
@@ -846,11 +864,12 @@ impl Front {
                 return;
             }
             Effect::ServerClearCache => {
+                let freed = self
+                    .server_info
+                    .cache_bytes
+                    .max(self.setup.as_ref().map_or(0, |s| s.facts.server_info.cache_bytes));
                 #[cfg(not(target_family = "wasm"))]
-                let _ = crate::server_sync::clear_disk_cache(
-                    &self.data,
-                    self.settings.active_server.as_deref(),
-                );
+                let _ = crate::server_sync::clear_disk_cache(&self.data, None);
                 self.server_info.cache_entries = 0;
                 self.server_info.cache_bytes = 0;
                 self.server_info.cache_cores_bytes = 0;
@@ -858,7 +877,11 @@ impl Front {
                 self.server_info.cache_art_bytes = 0;
                 if let Some(setup) = &mut self.setup {
                     setup.facts.server_info = self.server_info.clone();
-                    setup.said = Some("Cleared local cache.".into());
+                    setup.said = Some(if freed > 0 {
+                        format!("Cleared {} of server cache.", crate::saves::format_bytes(freed))
+                    } else {
+                        "Server cache is already empty.".into()
+                    });
                 }
                 self.pending_actions.push(r#"{"action":"server_clear_cache"}"#.into());
                 return;
@@ -923,7 +946,22 @@ impl Front {
                     self.leave_server();
                 }
                 #[cfg(not(target_family = "wasm"))]
-                let _ = self.settings.write(&self.data);
+                {
+                    let freed = crate::server_sync::disk_cache_stats(&self.data, Some(&id)).bytes;
+                    let _ = crate::server_sync::clear_disk_cache(&self.data, Some(&id));
+                    let stats = crate::server_sync::disk_cache_stats(&self.data, None);
+                    crate::server_sync::apply_cache_stats(&mut self.server_info, stats);
+                    if let Some(setup) = &mut self.setup {
+                        setup.facts.server_info = self.server_info.clone();
+                        if freed > 0 {
+                            setup.said = Some(format!(
+                                "Removed server and cleared {} of cached files.",
+                                crate::saves::format_bytes(freed)
+                            ));
+                        }
+                    }
+                    let _ = self.settings.write(&self.data);
+                }
                 #[cfg(target_family = "wasm")]
                 {
                     self.settings_dirty = true;
