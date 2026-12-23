@@ -2,6 +2,13 @@
 
 Versioned release notes for the emuforge frontend.
 
+## 0.2.5
+
+### Better
+
+- **Mega Drive art and descriptions:** a cartridge that is known by its file's name is looked up as a cartridge, and not
+  as a Mega CD disc. Cartridges that emuforge's lists do not have are looked up as cartridges on the other systems too.
+
 ## 0.2.4
 
 Faster large-library scanning, manual game identification, direct console folder detection, and server cache management. (Supersedes unpublished `0.2.3` after fixing Android `HardwarePicture` compilation against `forge`.)

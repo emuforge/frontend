@@ -234,7 +234,7 @@ impl Version {
     /// A library's entry, once it is known what it is.
     pub fn of(entry: &Entry) -> Option<Self> {
         let identity = entry.identity.clone()?;
-        let disc = identity.file.is_none() && !entry.is_set();
+        let disc = entry.is_disc();
         Some(Self {
             system: entry.system,
             identity,

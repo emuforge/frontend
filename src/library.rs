@@ -168,6 +168,23 @@ impl Entry {
         self.is_arcade() || self.neogeo_zip().is_some()
     }
 
+    /// Whether it is a disc, once it is known what it is. A game whose contents were read has its
+    /// file's hashes unless it is one. A name match or a manual one can have none either way: there
+    /// the kind of file says it, and for a ZIP the title.
+    pub fn is_disc(&self) -> bool {
+        let Some(identity) = &self.identity else { return false };
+        if identity.file.is_some() || self.is_set() {
+            return false;
+        }
+        match self.id_kind {
+            IdKind::Name | IdKind::Manual => {
+                crate::identify::is_disc_of(SYSTEMS[self.system].folder, &self.path)
+                    || self.title.is_some_and(|title| title.name.contains("(Mega CD)"))
+            }
+            IdKind::Hash | IdKind::None => true,
+        }
+    }
+
     /// **The name of its set**, which an arcade's catalog has it by: for the Neo Geo, whose games
     /// are in both, also that of the cartridge of a disc's game.
     pub fn set(&self) -> Option<String> {
@@ -1556,6 +1573,48 @@ mod tests {
         assert_eq!(retail2.id_kind, IdKind::Name);
         assert_eq!(custom2.id_kind, IdKind::Manual);
         assert_eq!(custom2.identity.as_ref().map(|i| i.id.as_str()), Some("manual-id-123"));
+    }
+
+    #[test]
+    fn a_cartridge_known_by_its_name_is_no_disc() {
+        let home = tempfile::tempdir().expect("a folder");
+        let dir = home.path().join("md");
+        std::fs::create_dir_all(&dir).expect("md folder");
+        for name in [
+            "007 Shitou - The Duel (Japan).md",
+            "After Burner III (USA).chd",
+            "3 Ninjas Kick Back (USA).zip",
+        ] {
+            std::fs::write(dir.join(name), b"not a game").expect("a file");
+        }
+        let md = crate::system("md").expect("md");
+        let mut library = Library::in_memory(&[(md, dir.clone())]).expect("library");
+        let asked = |library: &Library, name: &str| {
+            let entry = library.games.iter().find(|g| g.path == dir.join(name)).expect("listed");
+            let version = crate::meta::Version::of(entry).expect("known");
+            let in_list = version.title.is_some();
+            let systems =
+                crate::meta::regvault::systems_for(version.folder(), version.disc, false, in_list);
+            (entry.id_kind, systems)
+        };
+        for name in ["007 Shitou - The Duel (Japan).md", "3 Ninjas Kick Back (USA).zip"] {
+            assert_eq!(asked(&library, name), (IdKind::Name, vec!["megadrive"]), "{name}");
+        }
+        // The player says which disc a file is: one in a ZIP too, which its kind does not tell.
+        for (name, id) in [
+            ("After Burner III (USA).chd", "288c49819ecacb9e5d14d0088d37118bcfa2fcbf"),
+            ("3 Ninjas Kick Back (USA).zip", "fad9b78237767fcb0396c88ea04dda80b59cb892"),
+        ] {
+            assert!(library.set_manual_identity(&dir.join(name), id.into(), None, None));
+            assert_eq!(asked(&library, name), (IdKind::Manual, vec!["segacd"]), "{name}");
+        }
+        // Contents that were read have their hashes, and without them it is a disc.
+        let mut read = library.games[0].clone();
+        assert!(read.identity.is_some());
+        read.id_kind = IdKind::Hash;
+        assert!(read.is_disc());
+        read.identity.as_mut().expect("known").file = Some(Hashes::of(b"a cartridge"));
+        assert!(!read.is_disc());
     }
 
     #[test]

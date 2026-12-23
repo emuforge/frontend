@@ -278,7 +278,6 @@ fn identify_catalog(entry: &crate::cores::CatalogEntry, path: &Path) -> Result<I
 }
 
 /// Whether the game in `path` is a disc, whose own id only its core can read.
-#[cfg(not(target_family = "wasm"))]
 pub fn is_disc_of(folder: &str, path: &Path) -> bool {
     let end = path.extension().unwrap_or_default();
     folder == "xbox"
