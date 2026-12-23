@@ -31,12 +31,30 @@ pub struct TitleRecord {
     pub title: Title,
 }
 
-/// Each system's list, by the system's folder.
-const LISTS: [(&str, &str); 4] = [
+/// Each system's list, by the system's folder (synced from each emulator's `games.tsv` via
+/// `./harness sync-titles`).
+const LISTS: [(&str, &str); 21] = [
     ("nes", include_str!("../assets/titles/nes.tsv")),
     ("snes", include_str!("../assets/titles/snes.tsv")),
     ("md", include_str!("../assets/titles/md.tsv")),
     ("n64", include_str!("../assets/titles/n64.tsv")),
+    ("psx", include_str!("../assets/titles/psx.tsv")),
+    ("gb", include_str!("../assets/titles/gb.tsv")),
+    ("gba", include_str!("../assets/titles/gba.tsv")),
+    ("nds", include_str!("../assets/titles/nds.tsv")),
+    ("sms", include_str!("../assets/titles/sms.tsv")),
+    ("sg1000", include_str!("../assets/titles/sg1000.tsv")),
+    ("pcengine", include_str!("../assets/titles/pcengine.tsv")),
+    ("neogeo", include_str!("../assets/titles/neogeo.tsv")),
+    ("ngp", include_str!("../assets/titles/ngp.tsv")),
+    ("wonderswan", include_str!("../assets/titles/wonderswan.tsv")),
+    ("lynx", include_str!("../assets/titles/lynx.tsv")),
+    ("atari2600", include_str!("../assets/titles/atari2600.tsv")),
+    ("colecovision", include_str!("../assets/titles/colecovision.tsv")),
+    ("intellivision", include_str!("../assets/titles/intellivision.tsv")),
+    ("odyssey2", include_str!("../assets/titles/odyssey2.tsv")),
+    ("vectrex", include_str!("../assets/titles/vectrex.tsv")),
+    ("arcade", include_str!("../assets/titles/arcade.tsv")),
 ];
 
 struct SystemIndex {
@@ -368,6 +386,13 @@ mod tests {
     fn the_built_in_lists_are_read() {
         assert!(count("nes") > 1000);
         assert!(count("md") > 1000);
+        assert!(count("gb") > 1000);
+        assert!(count("gba") > 1000);
+        assert!(count("nds") > 1000);
+        assert!(count("psx") > 500);
+        assert!(count("sms") > 100);
+        assert!(count("pcengine") > 100);
+        assert!(count("arcade") > 100);
         assert_eq!(count("xbox"), 0);
     }
 

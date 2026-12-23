@@ -1,0 +1,239 @@
+# The releases that the lab runs (forge-sweep's games.rs has the format), of Bandai WonderSwan
+# and Bandai WonderSwan Color in one list. What identifies a game is the lowercase SHA-1 of its
+# raw .ws / .wsc ROM image (`wsemu-lab identify FILE`).
+# Retail licensed games only (the harness's guides/rules.md): prototypes, betas, demos, samples,
+# WonderWitch / WWGP homebrew, unlicensed, aftermarket, pirate dumps, non-game programs/utilities
+# (FreyaOS, MobileWonderGate, WonderSwan Handy Sonar, NAVI GET, mama Mitte, splash screens),
+# Not For Sale kiosks, and bad dumps are left out. Files with the same data are one release.
+# Where both sets have a title's name, the Color's is another title: its id ends with `-wsc`,
+# and its name with "(WonderSwan Color)". Made from the owner's No-Intro files by
+# tools/choose-games.py, with No-Intro's names and an article put first. It has no game data.
+99d9d7f951ae589059f34e76aea7489ae4cd79f1	alchemist-marie-elie-futari-no-atelier	japan-99d9d7f9	Alchemist Marie & Elie - Futari no Atelier			
+06447c248afce04c4f4a1c3b5f7a4ab6f383c94b	anchorz-field	japan-06447c24	Anchorz Field			
+caf4a8de853ded732b2a72619acf2784eeceafc7	another-heaven-memory-of-those-days	japan-caf4a8de	Another Heaven - Memory of those Days			
+68981c05d8118d4189100eed462ee6639328dc59	arc-the-lad-kishin-fukkatsu	japan-68981c05	Arc the Lad - Kishin Fukkatsu			
+1578669c1fcf59ab5f5e603c6a65121d7ae209b1	armored-unit	japan-1578669c	Armored Unit			
+821bb81917445b63ac663c706ab4ce27de28543f	bakusou-dekotora-densetsu-for-wonderswan	japan-821bb819	Bakusou Dekotora Densetsu for WonderSwan			
+af838bcfc5c7af3d4ffec350a102efee0602f2a7	battle-spirit-digimon-frontier	japan-af838bcf	Battle Spirit - Digimon Frontier			
+fffb1aea34e0a96113cd10ba9de515000d27bfe6	battle-spirit-digimon-frontier	japan-rev-1-fffb1aea	Battle Spirit - Digimon Frontier			
+544e76133fa53fc0ae5e00e3465b9cf634f14fd0	beatmania-for-wonderswan	japan-544e7613	beatmania for WonderSwan			
+02103fc5fc97c3a38834ced32a3cfe6523832535	blue-wing-blitz	japan-02103fc5	Blue Wing Blitz			
+35eea568f756bacf533bb9aaad7e3239ba00e411	buffers-evolution	japan-35eea568	Buffers Evolution			
+39e9a897b681b2c326b052827d7c534f22290286	cardcaptor-sakura-sakura-to-fushigi-na-clow-card	japan-39e9a897	Cardcaptor Sakura - Sakura to Fushigi na Clow Card			
+e212bba4fac51bbfcf440966da0e67b1686dcfc5	chaos-gear-michibikareshi-mono	japan-e212bba4	Chaos Gear - Michibikareshi Mono			
+a8c4f423429a8683cfebd05370ea122613349033	chocobo-no-fushigi-na-dungeon-for-wonderswan	japan-rev-1-a8c4f423	Chocobo no Fushigi na Dungeon for WonderSwan			
+3b62fd2841602f1077270848ab7a3aad58712ee9	chocobo-no-fushigi-na-dungeon-for-wonderswan	japan-rev-2-3b62fd28	Chocobo no Fushigi na Dungeon for WonderSwan			
+f7a65e95a8e97f35ec2419897ad96af1e1d49676	chocobo-no-fushigi-na-dungeon-for-wonderswan	japan-rev-3-f7a65e95	Chocobo no Fushigi na Dungeon for WonderSwan			
+eb538b82c5516fae8ce38778e41fb118aa5c830f	chou-aniki-otoko-no-tamafuda	japan-rev-4-eb538b82	Chou Aniki - Otoko no Tamafuda			
+c4436a59fd830ba6af2d63462f71e1ab1cfa3212	chou-denki-card-battle-youfu-makai	japan-rev-3-c4436a59	Chou Denki Card Battle - Youfu Makai			
+db9b3308336b59aeff7bd173d687953a37739381	clock-tower-for-wonderswan	japan-rev-1-db9b3308	Clock Tower for WonderSwan			
+a88882426bf435416616191902a26b2b066f2491	crazy-climber	japan-a8888242	Crazy Climber			
+c2188171dc0f78fb6a13bbb55b4e85bdf7b82fd5	dark-eyes-battle-gate	japan-c2188171	Dark Eyes - Battle Gate			
+d3da0ae529c6f78162682141154a95879f288ca7	densha-de-go	japan-rev-1-d3da0ae5	Densha de Go!			
+c07f776ac4374b648d1a49efd9d6fcd0db2ac1fa	densha-de-go-2	japan-c07f776a	Densha de Go! 2			
+1e4d8e8b3d16083968055cc76b604da91fa0a132	dicing-knight	japan-1e4d8e8b	Dicing Knight		Dicing Knight.	
+9a37150d3a848bfcbfd065d3f9476dbe44e919b9	dicing-knight	japan-9a37150d	Dicing Knight		Dicing Knight.	
+18d3dfe25d82964ab7bb61af363d368fd12f4d4b	digimon-adventure-02-d1-tamers	japan-18d3dfe2	Digimon Adventure 02 - D1 Tamers			
+6fbb07bfefac7832436ec56e4d95678428b0f7ba	digimon-adventure-02-d1-tamers	japan-rev-1-6fbb07bf	Digimon Adventure 02 - D1 Tamers			
+521754084afc6321ae329421b9d2ab0f0cac8c70	digimon-adventure-02-tag-tamers	japan-52175408	Digimon Adventure 02 - Tag Tamers			
+44a5502b70ea75926b87377e3f634c8093bc574a	digimon-adventure-02-tag-tamers	japan-rev-1-44a5502b	Digimon Adventure 02 - Tag Tamers			
+c49bd00c95bca49a183d59f85e81815efb1a2fb9	digimon-adventure-anode-tamer	japan-c49bd00c	Digimon Adventure - Anode Tamer			
+9db54826c2887dea07aac774bd15e092596e37af	digimon-adventure-anode-tamer	japan-rev-1-9db54826	Digimon Adventure - Anode Tamer			
+9e04575d7d8e2439489b48c426d9bf342339f955	digimon-adventure-campaign	japan-limited-version-9e04575d	Digimon Adventure Campaign			
+0b54cc1d350ab92c42ce8214784389b994562bf6	digimon-adventure-cathode-tamer	japan-0b54cc1d	Digimon Adventure - Cathode Tamer			
+7a6411cf8a4d91e8a4e0532779f11bdd25b92363	digimon-anode-tamer-cathode-tamer-veedramon-version	hong-kong-7a6411cf	Digimon - Anode Tamer & Cathode Tamer - Veedramon Version			
+c43ce28fa21b0a6725a6f0e5b2b68bcae6c508f2	digimon-anode-tamer-cathode-tamer-veedramon-version	korea-c43ce28f	Digimon - Anode Tamer & Cathode Tamer - Veedramon Version			
+757e92177385a14d979227edee1cb544b4c56bd6	digimon-tamers-battle-spirit	japan-korea-757e9217	Digimon Tamers - Battle Spirit			
+3f39ff494a3d8dd9d55a2e7cf86b47f1c8e8a156	digimon-tamers-battle-spirit-ver-1-5	japan-3f39ff49	Digimon Tamers - Battle Spirit Ver. 1.5			
+31a718cfbcff2dab56ab9606a0b5b2dfccecbbcb	digimon-tamers-brave-tamer	japan-rev-1-31a718cf	Digimon Tamers - Brave Tamer			
+8638737e5a35c6be05a888dc81e504e0d80fd756	digimon-tamers-digimon-medley	japan-8638737e	Digimon Tamers - Digimon Medley			
+6c5a2dc7e231ebd278fe22bb7f01b1a7cc3785d6	digimon-tamers-digimon-medley	japan-rev-1-6c5a2dc7	Digimon Tamers - Digimon Medley			
+5cc59ec1687fe83ec5fb048d3dfc37849747df34	digimon-ver-wonderswan	hong-kong-5cc59ec1	Digimon - Ver. WonderSwan			
+ba16a0770f7a71dd49e2879799fd04a4f04f7e60	digital-monster-card-game-ver-wonderswan-color	japan-ba16a077	Digital Monster Card Game - Ver. WonderSwan Color			
+e31bfa54cbf539a9d28090b372d8e669a93c3e28	digital-monster-card-game-ver-wonderswan-color	japan-rev-2-e31bfa54	Digital Monster Card Game - Ver. WonderSwan Color			
+3e8fffe1f607ea5f855397d9d877cecb285507f7	digital-monster-d-project	japan-3e8fffe1	Digital Monster - D-Project			
+7dab09df13e65aa778e3bc9100efffb10b93b8a9	digital-monster-d-project	japan-rev-1-7dab09df	Digital Monster - D-Project			
+016de32719e920fd9996c52d7eb81f2a60a24d7a	digital-monster-d-project	japan-rev-2-016de327	Digital Monster - D-Project			
+ecea24db6e65254ab4d6e312de0eb951c7df716f	digital-monster-ver-wonderswan	japan-rev-1-ecea24db	Digital Monster - Ver. WonderSwan			
+c622f6742ca3f0129fc12dce0a1c17d292388ffb	digital-partner	japan-c622f674	Digital Partner			
+3d5a1ed77e721908eb1145aaedef17c0ee6355ae	dokodemo-hamster	japan-3d5a1ed7	Dokodemo Hamster			
+66b4bd15ef67dc324736a1cc78d6aca335f03389	dokodemo-hamster-3-odekake-saffron	japan-rev-2-66b4bd15	Dokodemo Hamster 3 - Odekake Saffron			
+5384f9974c66e5e26129a4709976de0bb1ae1f17	dragon-ball	japan-5384f997	Dragon Ball			
+83e190af2e25fbb3e93b1d5835c52fe6f1d279ce	ds-garage-21-koubo-game-tane-o-maku-tori	japan-83e190af	D's Garage 21 Koubo Game - Tane o Maku Tori			
+f79451034b6d844f0e10c825306bbc26f26a5466	engacho-for-wonderswan	japan-f7945103	Engacho! for WonderSwan			
+f26b0215c49e04cb8ef6f031b627dff6a49d2015	fever-sankyo-koushiki-pachinko-simulation-for-wonderswan	japan-f26b0215	Fever - Sankyo Koushiki Pachinko Simulation for WonderSwan			
+26628eb76c16880b6faf2e706778d91a60144078	final-fantasy	japan-26628eb7	Final Fantasy			
+959321e3b971516e38a4cbf95b0fc3efc0b0a825	final-fantasy-ii	japan-959321e3	Final Fantasy II			
+6d707e88c85d1b5ef708631e709668006a9ee244	final-fantasy-iv	japan-6d707e88	Final Fantasy IV			
+cfcb14be6d2f1dbffdfcefb8c8d83b4f39bc102b	final-lap-2000	japan-cfcb14be	Final Lap 2000			
+4c3f092b095bdb0afdaf8d32d4c54b4d6c209c96	final-lap-special-gt-formula-machine	japan-4c3f092b	Final Lap Special - GT & Formula Machine			
+fbb745b016cc710ff6f82ec3091a181415d8de61	fire-pro-wrestling-for-wonderswan	japan-rev-5-fbb745b0	Fire Pro Wrestling for WonderSwan			
+f8f077da30f227f3793e97c7f1d656559f08b9d4	fishing-freaks-bass-rise-for-wonderswan	japan-f8f077da	Fishing Freaks - Bass Rise for WonderSwan			
+a3d6717efdb8f243fe86b4c3d869a9734a2e02d3	flash-koibito-kun	japan-a3d6717e	Flash Koibito-kun			
+221f48e97ec2c6d0046213956e1f36e923c0dec2	from-tv-animation-one-piece-chopper-no-daibouken	japan-221f48e9	From TV Animation One Piece - Chopper no Daibouken			
+01e765bf356cdcb413bfd27c6321f7449465766a	from-tv-animation-one-piece-grand-battle-swan-colosseum	japan-01e765bf	From TV Animation One Piece - Grand Battle Swan Colosseum			
+99c831c27c478064e3d3fa8f9f089cc28f0e946f	from-tv-animation-one-piece-mezase-kaizoku-ou	japan-99c831c2	From TV Animation One Piece - Mezase Kaizoku Ou!			
+2410690ad46667c52b63402df9e95fc8a75cee62	from-tv-animation-one-piece-niji-no-shima-densetsu	japan-2410690a	From TV Animation One Piece - Niji no Shima Densetsu			
+dd1e6e5467b72fcb5848f07a9747aa66bb207d45	from-tv-animation-one-piece-treasure-wars	japan-dd1e6e54	From TV Animation One Piece - Treasure Wars			
+55088795164170c24b243a1b572506f123064c0f	from-tv-animation-one-piece-treasure-wars	japan-rev-1-55088795	From TV Animation One Piece - Treasure Wars			
+b7775e8f60fd62dc07f2865f8fad29a11e12dbb5	from-tv-animation-one-piece-treasure-wars-2-buggy-land-e-youkoso	japan-b7775e8f	From TV Animation One Piece - Treasure Wars 2 - Buggy Land e Youkoso			
+3c752694ab651f9a00ccd39c334a2e3ff78f5cb2	front-mission	japan-3c752694	Front Mission			
+cbf6455e89b20a000b6121e5c485be1a20d1f726	ganso-jajamaru-kun	japan-cbf6455e	Ganso Jajamaru-kun			
+1bc1e831b9e2aefc59f2cac5f19f7d22be574fc1	gekitou-crash-gear-turbo-gear-champion-league	japan-1bc1e831	Gekitou! Crash Gear Turbo - Gear Champion League			
+adbe6e38a0bc6a2d19da64a444071977b771f14f	gensou-maden-saiyuuki-retribution-hi-no-ataru-basho-de	japan-rev-2-adbe6e38	Gensou Maden Saiyuuki Retribution - Hi no Ataru Basho de			
+837528b9d95e309f7b1e8c4ffd46ca3e2b68a5a3	glocal-hexcite	japan-837528b9	Glocal Hexcite			
+87661841ca63e99b04c0f6dc4ba3454c897e0c6d	golden-axe	japan-87661841	Golden Axe			
+0931ddec058eefb32a68a1752716ed2ba68b78bf	gomoku-narabe-reversi-touryuumon	japan-0931ddec	Gomoku Narabe & Reversi - Touryuumon			
+af3fe9da3f5ee0f5a7b06b0440223db88fcb3bf2	goraku-ou-tango	japan-rev-2-af3fe9da	Goraku Ou Tango!			
+3a4c5d1c08b74cf05b4cb64cbfd7c3dd8b1c3789	gransta-chronicle	japan-3a4c5d1c	Gransta Chronicle			
+6d8f8fd330f32374b55cf6b998196a7db2131073	guilty-gear-petit	japan-6d8f8fd3	Guilty Gear Petit			
+f7aeab6724154f7ef6a389f9f18b7100045e1064	guilty-gear-petit-2	japan-f7aeab67	Guilty Gear Petit 2			
+ee4b777f029bac9561e60c19407d08360e733822	gunpey	japan-ee4b777f	GunPey			
+1eb729aa9ab0a7df6f8a3470a6fede59d7622d4a	gunpey-ex	japan-1eb729aa	GunPey EX			
+1eda3327eb9b5a5844a95ac789f71b669f4cb6a7	hanafuda-shiyouyo	japan-1eda3327	Hanafuda Shiyouyo			
+2e3f221d6965f53b29586d2019ee81dec6d1ac30	hanjuku-hero-ah-sekai-yo-hanjuku-nare	japan-rev-1-2e3f221d	Hanjuku Hero - Ah, Sekai yo Hanjuku Nare...!!			
+1f42c5694a798de8ff3c68f63dfc7395be1669a5	harobots	japan-1f42c569	Harobots			
+ecbaf210f92c75a55df9dff4777ea364596ae0c9	harobots	japan-rev-1-ecbaf210	Harobots			
+9bd63ed48926b27be70333fbe07da2ceed56328a	hataraku-chocobo	japan-9bd63ed4	Hataraku Chocobo			
+f66335b5af87e7cb72ae311eb9b339534722f738	hunter-x-hunter-greed-island	japan-f66335b5	Hunter X Hunter - Greed Island			
+e26410d4eee4cc8cec5e2e369604aedf26d69d0c	hunter-x-hunter-greed-island	japan-rev-1-e26410d4	Hunter X Hunter - Greed Island			
+43d985b31848e1ae58d07231da80ee7aa8d3f686	hunter-x-hunter-ishi-o-tsugu-mono	japan-rev-1-43d985b3	Hunter X Hunter - Ishi o Tsugu Mono			
+57b4278fc5812f52413ca65f45225922d4f2ec3d	hunter-x-hunter-ishi-o-tsugu-mono	japan-rev-2-57b4278f	Hunter X Hunter - Ishi o Tsugu Mono			
+bc591fc24d3f8e94b70503fd8b6a35fa58151139	hunter-x-hunter-michibikareshi-mono	japan-bc591fc2	Hunter X Hunter - Michibikareshi Mono			
+2da2a9bcff4813abcb5b2c88095258d89a575378	hunter-x-hunter-sorezore-no-ketsui	japan-2da2a9bc	Hunter X Hunter - Sorezore no Ketsui			
+99d5bdde193685a1d09ea73bb79a54b4da82625d	inuyasha-fuuun-emaki	japan-99d5bdde	Inuyasha - Fuuun Emaki			
+b4fbea1a2c50d8566685f72820b360af4b54f82f	inuyasha-kagome-no-sengoku-nikki	japan-b4fbea1a	Inuyasha - Kagome no Sengoku Nikki			
+f7c8f8b6b6d036df8fc4bde72fcfac2846dffe35	inuyasha-kagome-no-yume-nikki	japan-f7c8f8b6	Inuyasha - Kagome no Yume Nikki			
+1dc66ac8ac21eb651723428657c9b18cb80d9ee0	judgement-silversword-rebirth-edition	japan-rev-4321-1dc66ac8	Judgement Silversword - Rebirth Edition			
+58c691cb31f96eea5689693fd23768d02e8b133f	judgement-silversword-rebirth-edition	japan-rev-5c21-58c691cb	Judgement Silversword - Rebirth Edition			
+b40fbc7b72921c9ac31330831c0f77e4133ec7d6	kakutou-ryouri-densetsu-bistro-recipe-wonder-battle-hen	japan-b40fbc7b	Kakutou Ryouri Densetsu Bistro Recipe - Wonder Battle Hen			
+207a3ceb9a09eabca6e455deeb7035e7e04c9795	kaze-no-klonoa-moonlight-museum	japan-207a3ceb	Kaze no Klonoa - Moonlight Museum			
+12d26522665cb8ecb3178bc242d984deae438e5c	keiba-yosou-shien-soft-yosou-shinkaron	japan-12d26522	Keiba Yosou Shien Soft - Yosou Shinkaron			
+20b671bc14a8ab6373deecc641479d09658ac21f	kidou-senshi-gundam-giren-no-yabou-tokubetsu-hen-aoki-hoshi-no	japan-20b671bc	Kidou Senshi Gundam - Giren no Yabou - Tokubetsu Hen - Aoki Hoshi no Hasha			
+e933ff8eace56a462019ae4654b0bab1b21b1d6c	kidou-senshi-gundam-seed	japan-e933ff8e	Kidou Senshi Gundam Seed			
+29e72e7f96f145a0ff56e447f577310df2ec463b	kidou-senshi-gundam-vol-1-side-7	japan-29e72e7f	Kidou Senshi Gundam Vol. 1 - Side 7			
+df1a794f7e3992b1e1e9de14141b607746202202	kidou-senshi-gundam-vol-2-jaburo	japan-df1a794f	Kidou Senshi Gundam Vol. 2 - Jaburo			
+35443e2ef8a20a0ad82da1274b2768c16239dd46	kidou-senshi-gundam-vol-3-a-baoa-qu	japan-35443e2e	Kidou Senshi Gundam Vol. 3 - A Baoa Qu			
+efcf8f92357ffc6f6ec0e4aa960cd97a5070836e	kinnikuman-ii-sei-choujin-seisenshi	japan-efcf8f92	Kinnikuman II-Sei - Choujin Seisenshi			
+81dd3124cce8a1aafd423bfe0814187fb7c646cb	kinnikuman-ii-sei-dream-tag-match	japan-81dd3124	Kinnikuman II-Sei - Dream Tag Match			
+9ef89b6fe68c5a06d34344e8c783ec24114ad959	kiss-yori-seaside-serenade	japan-rev-2-9ef89b6f	Kiss Yori... - Seaside Serenade			
+52b154a3e36d01357649a9f7f614139ce6cc46b8	kosodate-quiz-dokodemo-my-angel	japan-52b154a3	Kosodate Quiz - Dokodemo My Angel			
+9942d1b7d1c00126b9891e560e6a3e264f8fdc2e	kurupara	japan-rev-1-9942d1b7	Kurupara!			
+a309a430fbbed6c42f41d8ccaf4aba82e96d6a7b	kyousouba-ikusei-simulation-keiba	japan-rev-1-a309a430	Kyousouba Ikusei Simulation - Keiba			
+9fdf3f5821f2a4488139525fe49e87b23de4571f	langrisser-millennium-ws-the-last-century	japan-rev-1-9fdf3f58	Langrisser Millennium WS - The Last Century			
+b019f41207e396d9fe3509dccdbe1cc6e7ac46bb	last-alive	japan-b019f412	Last Alive			
+d524da01f2bfad92c2fa080950229955a3030ef2	last-stand	japan-d524da01	Last Stand			
+847f51592f181aa68061900700149b86cdba651b	lode-runner-for-wonderswan	japan-847f5159	Lode Runner for WonderSwan			
+211e051db3fd4d7ae1ea143e043f87cfbcec5f1c	macross-true-love-song	japan-211e051d	Macross - True Love Song			
+a25944969068ee495254f94c2c48dfffcb66ce8d	magical-drop-for-wonderswan	japan-a2594496	Magical Drop for WonderSwan			
+748ca335d39515a6650352449972684be749052a	mahjong-touryuumon	japan-rev-1-748ca335	Mahjong Touryuumon			
+281079b22cb213ee4dda5c304b5b5be028130929	mahjong-touryuumon	japan-rev-3-281079b2	Mahjong Touryuumon			
+6b7a9b810c932974cbda4de7178cf0ea5a90e628	makai-toushi-sa-ga	japan-6b7a9b81	Makai Toushi Sa-Ga			
+5eaeab859e5f647fac354dad285a311387ea126b	makaimura-for-wonderswan	japan-5eaeab85	Makaimura for WonderSwan			
+509e5748e5efdfb56093c78ae886153dd1838215	medarot-perfect-edition-kabuto-version	japan-509e5748	Medarot Perfect Edition - Kabuto Version			
+315061e4739e947175d6ad7f006498cd61a33f8c	medarot-perfect-edition-kuwagata-version	japan-315061e4	Medarot Perfect Edition - Kuwagata Version			
+8f3f97be31f3bd0e6922ab7795aa6f04bc5cfe2a	meitantei-conan-majutsushi-no-chousenjou	japan-8f3f97be	Meitantei Conan - Majutsushi no Chousenjou!			
+e5684789e81f9d739010db575022a12a448b5509	meitantei-conan-nishi-no-meitantei-saidai-no-kiki	japan-e5684789	Meitantei Conan - Nishi no Meitantei Saidai no Kiki!			
+36d8bc2ce7920d940943358d48f056f81055ab34	meitantei-conan-yuugure-no-oujo	japan-36d8bc2c	Meitantei Conan - Yuugure no Oujo			
+f47b4ab9197999bbec351750601baa20fbbd7177	memories-off-festa	japan-f47b4ab9	Memories Off - Festa			
+dc94e17a942acfdc1eb0c38d91bf72460a4bb8f9	metakomi-theraphy-nee-kiite	japan-dc94e17a	Metakomi Theraphy - Nee Kiite!			
+2358701531e8a38419859cd70bf2fbbd967b6745	mikeneko-holmes-ghost-panic	japan-23587015	Mikeneko Holmes - Ghost Panic			
+c7230ef709f6ceaef9a220541c8cdc05c0cd549f	mingle-magnet	japan-rev-1-c7230ef7	Mingle Magnet			
+2688ca67ac31ce3d5c3523b0e11cad55e70fa257	mobile-suit-gundam-msvs	japan-2688ca67	Mobile Suit Gundam MSVS			
+e88e659cc04fc08a04b8c881f62fe086c5cdab06	moero-pro-yakyuu-rookies	japan-e88e659c	Moero!! Pro Yakyuu Rookies			
+3ce41c90cfc1d53a89ade2c88e0b16cdc92c0268	morita-shougi-for-wonderswan	japan-3ce41c90	Morita Shougi for WonderSwan			
+209232f1e91c05140529d466c0ef6b7ad3386de1	mr-driller	japan-209232f1	Mr. Driller			
+c48569fd0a46ab7b7ceafeb5698be90420cd4fbe	namco-super-wars	japan-c48569fd	Namco Super Wars			
+dbaa50fd56e69e72fdfe49362ef5fe4437d66667	naruto-konoha-ninpouchou	japan-dbaa50fd	Naruto - Konoha Ninpouchou			
+b358c65bae818c4b3de6bf668d16c311534036c2	nazo-ou-pocket	japan-b358c65b	Nazo Ou Pocket			
+ae31488cee1c91f383efbe3083b4abec092dda36	neon-genesis-evangelion-shito-ikusei	japan-ae31488c	Neon Genesis Evangelion - Shito Ikusei			
+6a479ee45e69cd3d6cc6cdda5a60eff3077953b0	nice-on	japan-rev-1-6a479ee4	Nice On			
+4eefc5a51008c2ab33e8d04064ec9bdcbc03d036	nihon-pro-mahjong-renmei-kounin-tetsuman	japan-rev-2-4eefc5a5	Nihon Pro Mahjong Renmei Kounin - Tetsuman			
+785ebb7528f5268e1a1fc10dffbe95ccf6d39560	nobunaga-no-yabou-for-wonderswan	japan-785ebb75	Nobunaga no Yabou for WonderSwan			
+0f73d3112b1184f74e728cf1252ffbee6a146fa6	ou-chan-no-oekaki-logic	japan-0f73d311	Ou-chan no Oekaki Logic			
+fb8d0f4e58a4192989ec71eb6e392d182aaa3eec	pocket-fighter	japan-fb8d0f4e	Pocket Fighter			
+57338999b949589c36ce116a30f433e9618685e4	pocket-no-naka-no-doraemon	japan-57338999	Pocket no Naka no Doraemon			
+32013a7a745a3aa2fd63cc9427c5e1f2635655ed	pro-mahjong-kiwame-for-wonderswan	japan-rev-1-32013a7a	Pro Mahjong Kiwame for WonderSwan			
+d72c1221c2ce3e281a0ee288a3d079aa8e1b714b	puyo-puyo-tsuu	japan-d72c1221	Puyo Puyo Tsuu			
+fdb8e9f37a4b097350b7c5b1b8ee381ca51dc0b6	puzzle-bobble	japan-fdb8e9f3	Puzzle Bobble			
+759deb79a3fc3befed705d7264e4b88adbadacc7	rainbow-islands-puttys-party	japan-759deb79	Rainbow Islands - Putty's Party			
+977d5830e45c78b9020e9d06a63a9ad6bc623745	raku-jongg	japan-977d5830	Raku Jongg			
+5973306a864c3804ee10b209e45067807d39a4de	rhyme-rider-kerorican	japan-5973306a	Rhyme Rider Kerorican			
+9896d93c97381dc06b6f044de6c9bd112ca0c94b	ring-infinity	japan-9896d93c	Ring Infinity			
+a8f8d3efc9b2d5741081e05f517d746ee5437f87	riviera-yakusoku-no-chi-riviera	japan-a8f8d3ef	Riviera - Yakusoku no Chi Riviera			
+862e59fc9322b1177cfff86d405f288fa904788c	riviera-yakusoku-no-chi-riviera	japan-rev-1-862e59fc	Riviera - Yakusoku no Chi Riviera			
+2117ed92e8cb4ae61868535f1d4d16851b480890	robot-works	hong-kong-rev-1-2117ed92	Robot Works			
+4d4d4a3fde6b1dbbc8f008fbd035fb59624dfba7	robot-works	japan-4d4d4a3f	Robot Works			
+9b4786adca7b83fe66a9d4b9fd4ffaf32abe7656	rockman-exe-n1-battle	japan-rev-1-9b4786ad	Rockman EXE - N1 Battle			
+b4a3ff3b72639f27d1a6f449b0335074aeb9e603	rockman-exe-ws	japan-b4a3ff3b	Rockman EXE WS			
+9f8829aa8ea523e8370cbb2acd2acce056bb7958	rockman-forte-mirai-kara-no-chousensha	japan-9f8829aa	Rockman & Forte - Mirai Kara no Chousensha			
+06fcc9aad3ae478db6eed27621af4f56a6488a67	romancing-sa-ga	japan-06fcc9aa	Romancing Sa-Ga			
+3a41a3b8fc126da07e2a82c21056a45c15efbc98	run-dim-return-to-earth	japan-3a41a3b8	RUN=DIM - Return to Earth			
+8542649963efe0976015759382c180b7c056be9a	saint-seiya-ougon-densetsu-hen-perfect-edition	japan-85426499	Saint Seiya - Ougon Densetsu Hen - Perfect Edition			
+d064b94f31b15564c9a3dbd3a68690244ea043ac	sangokushi-for-wonderswan	japan-d064b94f	Sangokushi for WonderSwan			
+3e7492478059d142a6a41b40219eba0c688a8e3f	sangokushi-ii-for-wonderswan	japan-3e749247	Sangokushi II for WonderSwan			
+ebd4b37ade6df717f7b637747a4d3c45a6cca037	sd-gundam-eiyuu-den-kishi-densetsu	japan-ebd4b37a	SD Gundam Eiyuu Den - Kishi Densetsu			
+d8097e25431f0ad5183b2479ee0837599677a300	sd-gundam-eiyuu-den-musha-densetsu	japan-d8097e25	SD Gundam Eiyuu Den - Musha Densetsu			
+b3b4cf8e996c2a1fb149074725dc4b07922b3133	sd-gundam-emotional-jam	japan-rev-2-b3b4cf8e	SD Gundam - Emotional Jam			
+ae54a1f8916a2d37a1e0c82c5a9b5d8fe0eeae51	sd-gundam-emotional-jam	japan-rev-3-ae54a1f8	SD Gundam - Emotional Jam			
+5e5db8b066e1b41c5c12a2d4ffa97b73ed6c3f03	sd-gundam-g-generation-gather-beat	japan-5e5db8b0	SD Gundam G Generation - Gather Beat			
+016ff46509cbfe57a7440a1755d3a41ef49c048f	sd-gundam-g-generation-gather-beat-2	japan-016ff465	SD Gundam G Generation - Gather Beat 2			
+91e087056207fce21e782e25e383c203bc046897	sd-gundam-g-generation-mono-eye-gundams	japan-91e08705	SD Gundam G Generation - Mono-Eye Gundams			
+1f7c28d9d575b260d973f8526ecadda834032149	sd-gundam-g-generation-mono-eye-gundams	japan-rev-2-1f7c28d9	SD Gundam G Generation - Mono-Eye Gundams			
+80eff574c75c2168fd0991c0efd16f9a9cadc24c	sd-gundam-gashapon-senki-episode-1	japan-alt-80eff574	SD Gundam Gashapon Senki - Episode 1			
+e6899de5b53f73c8978e3330dca0f2daaf95f140	sd-gundam-gashapon-senki-episode-1	japan-e6899de5	SD Gundam Gashapon Senki - Episode 1			
+152c4d63b1b17f2c717a43efc75d718b614f9ddc	sd-gundam-operation-u-c	japan-152c4d63	SD Gundam - Operation U.C.			
+df9e831842072d9af613effbee7162229849de58	senkaiden-ni-tv-animation-senkaiden-houshin-engi-yori	japan-df9e8318	Senkaiden Ni - TV Animation Senkaiden Houshin Engi Yori			
+fc8b0b9b7efeac54812e7ae54153b7ae0cb9c12f	senkaiden-tv-animation-senkaiden-houshin-engi-yori	japan-fc8b0b9b	Senkaiden - TV Animation Senkaiden Houshin Engi Yori			
+708288e70b3186f6c0ef07acaef1b50fe6b7ab22	sennou-millennium	japan-708288e7	Sennou Millennium			
+1e735d1e83a7bfa06c5c717c7e8a386d55a8e3f0	shaman-king-asu-e-no-ishi	japan-1e735d1e	Shaman King - Asu e no Ishi			
+473195666a633573c777d3be98d7e8f46569c84b	shaman-king-asu-e-no-ishi	japan-rev-1-47319566	Shaman King - Asu e no Ishi			
+d64b9b2d567d1cea5960f64e5bdf83d4514446da	shanghai-pocket	japan-d64b9b2d	Shanghai Pocket			
+7324c5939b8b64858c96bd9726f5b5c483a11e22	shin-nihon-pro-wrestling-toukon-retsuden	japan-rev-1-7324c593	Shin Nihon Pro Wrestling - Toukon Retsuden			
+0bc88b0affa97225e22c531306e9930ddb8f8905	shougi-touryuumon	japan-0bc88b0a	Shougi Touryuumon			
+4a756dab81e0101475dc2e5494270f3df7dac1e6	side-pocket-for-wonderswan	japan-4a756dab	Side Pocket for WonderSwan			
+9a087b0e6031e7e5e6d133ac82fecb8faa30816a	slither-link	japan-9a087b0e	Slither Link			
+435f207cce79ad6ac5b564e8a37e0d4395bd3739	soccer-yarou-challenge-the-world	japan-435f207c	Soccer Yarou! - Challenge the World			
+983582fe8d18839df30b6d29fb75780a9e32f4ec	sorobang	japan-rev-1-983582fe	Sorobang			
+e461762566d529d1b103f119da50353902d180d7	sotsugyou-for-wonderswan	japan-rev-1-e4617625	Sotsugyou for WonderSwan			
+54dd6e3fe81a8a384a0ffdd7a39211a5de9174c7	space-invaders	japan-54dd6e3f	Space Invaders			
+2b2c2a0566646156bcdde2a00b728c5b8218aa23	star-hearts-hoshi-to-daichi-no-shisha	japan-2b2c2a05	Star Hearts - Hoshi to Daichi no Shisha			
+a957111681951eb6a971a6b4f75bca7f89b29628	super-robot-taisen-compact	japan-a9571116	Super Robot Taisen Compact			
+c4a21084bff1f2a63784fe7d11e046f305ad310a	super-robot-taisen-compact	japan-rev-1-c4a21084	Super Robot Taisen Compact			
+e93d58ab5819992e54223f5d1c4d5aeb6983d6a3	super-robot-taisen-compact	japan-rev-2-e93d58ab	Super Robot Taisen Compact			
+e6911e5bb0a742ba299e05b20ee81f2faa4854a5	super-robot-taisen-compact-2-dai-1-bu-chijou-gekidou-hen	japan-e6911e5b	Super Robot Taisen Compact 2 - Dai-1-bu - Chijou Gekidou Hen			
+6014ac0b8978e710f26c9cc41180cdf788584743	super-robot-taisen-compact-2-dai-2-bu-uchuu-gekishin-hen	japan-rev-4-6014ac0b	Super Robot Taisen Compact 2 - Dai-2-bu - Uchuu Gekishin Hen			
+d24d8cea57c5c487e877eaa523eefb0dd184556d	super-robot-taisen-compact-2-dai-3-bu-ginga-kessen-hen	japan-rev-2-d24d8cea	Super Robot Taisen Compact 2 - Dai-3-bu - Ginga Kessen Hen			
+b579f204be604ebef4e8238e5883152b70399c4d	super-robot-taisen-compact-3	japan-rev-5-b579f204	Super Robot Taisen Compact 3			
+dd6fe0f278cdec2670d3be8552dbb0cf6a3a2841	super-robot-taisen-compact-3	japan-rev-6-dd6fe0f2	Super Robot Taisen Compact 3			
+bf212cecbbc51ee32ee2655a072f55e7bf70b9ec	super-robot-taisen-compact-for-wonderswan-color	japan-bf212cec	Super Robot Taisen Compact for WonderSwan Color			
+636395a62d16f31cac845fef1927dda3890d3f0c	taikyoku-igo-heisei-kiin	japan-636395a6	Taikyoku Igo - Heisei Kiin			
+2f35d250b8ddeb98ca3a2704a4ad85713f4c71b0	tanjou-debut-for-wonderswan	japan-rev-1-2f35d250	Tanjou Debut for WonderSwan			
+9622c65c939f05a9dfae288919ec5bd15c348f14	tare-panda-no-gunpey	japan-9622c65c	Tare Panda no GunPey			
+96a9ce5e56dc0c9648027ad4454e6f35e88d9a07	tekken-card-challenge	japan-96a9ce5e	Tekken Card Challenge			
+c0104db6e176cfa64a95e4c9bc9382beae4d70d1	tenori-on	japan-c0104db6	Tenori-on			
+7148d750f12b5da9a0efd99f5a5a7ccadecbdf60	terrors	japan-7148d750	Terrors			
+9532113e14b03c95f034c015168e21273d42eff1	terrors-2	japan-9532113e	Terrors 2			
+1a86403d7896d60fcb7a4c09367f5a976c7ea5a5	tetris	japan-1a86403d	Tetris			
+65c4c6aaa36328bba5d56419af59af5d3420ed78	tetsujin-28-gou	japan-65c4c6aa	Tetsujin 28 Gou			
+ad77d2e8429d5ed926d514d926050086f4edbeee	time-bokan-series-bokan-densetsu-buta-mo-odaterya-doronboo	japan-ad77d2e8	Time Bokan Series - Bokan Densetsu - Buta mo Odaterya Doronboo			
+866c67737a4fbb5f09a0b13bbdb89397bcab1f55	tokyo-majin-gakuen-fuju-houroku	japan-866c6773	Tokyo Majin Gakuen - Fuju Houroku			
+fb53c28bd48174d3829467f1ab81d3f87f9a7f5b	tonpuusou	japan-fb53c28b	Tonpuusou			
+b25ff8fc79168e439ba913a2cea6195094be9ac2	trump-collection-2-bottom-up-teki-sekaiisshuu-no-tabi	japan-rev-1-b25ff8fc	Trump Collection 2 - Bottom-Up Teki Sekaiisshuu no Tabi			
+9313e6d7090e91cca0304dc450b2f2f87329ae7a	trump-collection-bottom-up-teki-trump-seikatsu	japan-rev-1-9313e6d7	Trump Collection - Bottom-Up Teki Trump Seikatsu			
+858f1f57b5522a1701cc8a0abae43cec948e26a6	turntablist-dj-battle	japan-858f1f57	Turntablist - DJ Battle			
+dd1878279a6667fb66dd1ac44a2cdb9a5acbe415	uchuu-senkan-yamato	japan-dd187827	Uchuu Senkan Yamato			
+bd107befe5ce6c5508d2da8be351b9984166ae1d	ultraman-hikari-no-kuni-no-shisha	japan-bd107bef	Ultraman - Hikari no Kuni no Shisha			
+4f739292d11a45490851eaf40c0a7081824ad75a	umizuri-ni-ikou	japan-4f739292	Umizuri ni Ikou!			
+4c8166e0632bdb8c098d586a7b1522ed7b63b5f7	uzumaki-denshi-kaiki-hen	japan-rev-4-4c8166e0	Uzumaki - Denshi Kaiki Hen			
+38f708a4c0c4fcec0cf4d6ce051d1ff76466d617	uzumaki-noroi-simulation	japan-38f708a4	Uzumaki - Noroi Simulation			
+cfb877f0988920c8fe4da5cdd7583197799df621	vaitz-blade	japan-rev-1-cfb877f0	Vaitz Blade			
+672cfc0e4547b2721d11b67476391b6e6cca81ae	wasabi-produce-street-dancer	japan-672cfc0e	Wasabi Produce - Street Dancer			
+ea878a485a20abd5251065fd66e82d9d8b8a669d	wild-card	japan-ea878a48	Wild Card			
+6a4f4a03c367ccf00aa7462191c929a2736eb44b	with-you-mitsumete-itai	japan-6a4f4a03	With You - Mitsumete Itai			
+c1ad383d337dba8a63295cfb8c7ca8470c893c67	wizardry-scenario-1-proving-grounds-of-the-mad-overlord	japan-c1ad383d	Wizardry Scenario 1 - Proving Grounds of the Mad Overlord			
+55b54944efd6e277fa7140925ed2457a8cfb40b8	wonder-classic	japan-55b54944	Wonder Classic			
+cb9454a8277bb2a7d5a6e3b4ddc84194fcbb1231	wonder-stadium	japan-cb9454a8	Wonder Stadium			
+bb138765346d9f4d77615444d090b1328a59818a	wonder-stadium-99	japan-bb138765	Wonder Stadium '99			
+c1ab4e24f261615ca59f937b866fcf7047b67796	x-card-of-fate	japan-c1ab4e24	X - Card of Fate			
+97c29917a78918a6905fd61a1466971cfd2a33c6	xi-little	japan-97c29917	XI Little			

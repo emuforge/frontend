@@ -98,5 +98,8 @@ and coming back, and turning the phone during a game.
   ended.
 - **Pictures:** a flyer is the cover. The banner is wide art that was made for the game, or else its marquee.
   **Settings -> Metadata -> Arcade Artwork** changes both for every game, and **Change Artwork** for one.
-- **Pictures that are never shown:** `assets/titles/arcade-no-pictures.txt` has the names in cabemu's
-  `apps/cabemu-lab/not-listed.tsv`. Keep the two the same.
+- **Offline title lists and blocked arcade pictures:** `assets/titles/*.tsv` and
+  `assets/titles/arcade-no-pictures.txt` are synced from every emulator's `apps/<id>-lab/games.tsv`
+  and cabemu's `apps/cabemu-lab/not-listed.tsv`. Run `./harness sync-titles` from the harness
+  repository whenever a lab's `games.tsv` or `not-listed.tsv` changes, and `./harness sync-titles
+  --check` before cutting a frontend release.

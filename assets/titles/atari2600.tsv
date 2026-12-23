@@ -1,0 +1,887 @@
+# The releases that the lab runs (forge-sweep's games.rs has the format). What identifies a
+# game is the SHA-1 of its ROM payload (stripped of any 128-byte A78 header).
+# Retail Atari 2600, 7800, and 5200 cartridges only (guides/rules.md): prototypes, betas,
+# demos, unlicensed/aftermarket, diagnostics/programs, re-release collections, and adult
+# titles are left out. Atari 7800 and 5200 titles carry -7800 / -5200 suffixes.
+# --- Atari 2600 (696 retail releases) ---
+6b163aa967e4204a5bd98a59bd8e80f159004e34	3-d-tic-tac-toe	europe-6b163aa9	3-D Tic-Tac-Toe			
+21d983f2f52b84c22ecae84b0943678ae2c31c10	3-d-tic-tac-toe	usa-21d983f2	3-D Tic-Tac-Toe			
+97ffc252438a5c9361096a1151bdbf79bd717cb3	32-in-1-game-cartridge	europe-australia-97ffc252	32 in 1 Game Cartridge			
+3fcff056232bb7dca13e84ebe9bb2dc6bb5cd5fd	4-game-in-one	europe-bit-corporation-3fcff056	4 Game in One			
+d7c62df8300a68b21ce672cfaa4d0f2f4b3d0ce1	acid-drop	europe-d7c62df8	Acid Drop			
+9e6fb047ee9fa0a454ca23673ed9693430032dc6	action-man-action-force	europe-9e6fb047	Action Man - Action Force			
+082fc914d6ebf415926fbb6cf781de209a4d052d	activision-decathlon-the	europe-082fc914	Activision Decathlon, The			
+7da9cc2383d09835d345ec7d6e76d223591d2a2a	activision-decathlon-the	france-7da9cc23	Activision Decathlon, The			
+e0d47565df935c064bc4055636f37a0432ab3727	activision-decathlon-the	usa-e0d47565	Activision Decathlon, The			
+ec23bbea83cf47277482e775ad58ac8e6d1483fe	adventure	europe-ec23bbea	Adventure			
+e07e48d463d30321239a8acc00c490f27f1f7422	adventure	usa-e07e48d4	Adventure			
+03a495c7bfa0671e24aa4d9460d232731f68cb43	adventures-of-tron	usa-03a495c7	Adventures of TRON			
+6e420544bf91f603639188824a2b570738bb7e02	adventures-on-gx-12	europe-6e420544	Adventures on GX-12			
+3b02e7dacb418c44d0d3dc77d60a9663b90b0fbc	air-raid	usa-3b02e7da	Air Raid			
+e65a0c6c5a1f9f05ebcfaaa7b2c9ee6625bf2d83	air-raiders	europe-e65a0c6c	Air Raiders			
+29f5c73d1fe806a4284547274dd73f9972a7ed70	air-raiders	usa-29f5c73d	Air Raiders			
+b96c7a509bf610f61f82377bfd506db3dba2b423	air-sea-battle	europe-b96c7a50	Air-Sea Battle			
+a746fdc82b336a9d499bf17f50b41e0193ba595e	air-sea-battle-target-fun	japan-usa-a746fdc8	Air-Sea Battle ~ Target Fun			
+a94b103806d33546aa8fac0056cd57b818bfed8c	airlock	europe-a94b1038	Airlock			
+0376c242819b785310b8af43c03b1d1156bd5f02	airlock	usa-0376c242	Airlock			
+01d99bf307262825db58631e8002dd008a42cb1e	alien	usa-01d99bf3	Alien			
+4c41379f0dd9880384fcbb46bad9fbaaf109a477	aliens-return	europe-4c41379f	Alien's Return			
+32c615956879dae5ac2a13976c9be72829e9e483	alpha-beam-with-ernie	europe-32c61595	Alpha Beam with Ernie			
+4be3ff4904fc75e047c72ec7e1b1b361c7ae6d50	alpha-beam-with-ernie	europe-alt-4be3ff49	Alpha Beam with Ernie			
+a1f660827ce291f19719a5672f2c5d277d903b03	alpha-beam-with-ernie	japan-usa-a1f66082	Alpha Beam with Ernie			
+fb9bba6556fc45904dac8750fa18155e6196b2c0	amidar	europe-fb9bba65	Amidar			
+b89a5ac6593e83fbebee1fe7d4cec81a7032c544	amidar	usa-b89a5ac6	Amidar			
+a7638a2e79524b068038f0be035b46d0ce65f7ea	angeln-i	germany-a7638a2e	Angeln I			
+ac58ac94ceab78725a1182cc7b907376c011b0c8	angriff-der-luftflotten	germany-ac58ac94	Angriff der Luftflotten			
+6122220c8fbf42fdf0437073ebe2407d6f875a40	armor-ambush	europe-6122220c	Armor Ambush			
+9b6a54969240baf64928118741c3affee148d721	armor-ambush	usa-9b6a5496	Armor Ambush			
+013142aa1338d132724876c1d55a322a1d049380	artillery-duel	europe-013142aa	Artillery Duel			
+8c249e9eaa83fc6be16039f05ec304efdf987beb	artillery-duel	usa-8c249e9e	Artillery Duel			
+eb27866f2af80d9f2e047cfbd88d59e042f08bc4	artillery-duel	usa-alt-eb27866f	Artillery Duel			
+0c03eba97df5178eec5d4d0aea4a6fe2f961c88f	assault	usa-0c03eba9	Assault			
+1cb8f057acad6dc65fef07d3202088ff4ae355cd	asteroids	europe-1cb8f057	Asteroids			
+d68937e57a367e61eaa4b44550ae8b9d69456661	asteroids	japan-usa-d68937e5	Asteroids			
+ac57033fbe5e7bca56638ffccdde76d3097f7f31	asteroids	usa-alt-ac57033f	Asteroids			
+ab8af3c4e0d8858481f3e52b59b5040b18ceb4d7	astroblast	europe-ab8af3c4	Astroblast			
+b850bd72d18906d9684e1c7251cb699588cbcf64	astroblast	usa-b850bd72	Astroblast			
+8e83fd77e198b27eb5b02a6dc02a5ab37b5a76bd	astroblast	usa-v1-1-8e83fd77	Astroblast			
+d1563c24208766cf8d28de7af995021a9f89d7e1	atari-video-cube	usa-d1563c24	Atari Video Cube			
+7b9975dc1aabc34def2d19854b39f237e4afe088	atlantis	europe-7b9975dc	Atlantis			
+c6b1dcdb2f024ab682316db45763bacc6949c33c	atlantis	usa-c6b1dcdb	Atlantis			
+f4e838de9159c149ac080ab85e4f830d5b299963	atlantis-ii	usa-f4e838de	Atlantis II			
+bda9fbd4c75c2c70ab0a6a639a0a839d0397b536	backgammon	europe-bda9fbd4	Backgammon			
+9b1da7fbd0bf6fcadf1b60c11eeb31b6a61a03c3	backgammon	usa-9b1da7fb	Backgammon			
+07a6adc78299d981cfdf2d96e708b1f8e4f7fb4b	bank-heist	europe-07a6adc7	Bank Heist			
+80d4020575b14e130f28146bf45921e001f9f649	bank-heist	usa-80d40205	Bank Heist			
+0e146b4081ae08d7a527bd0e7abd23bb1d42dffb	barnstorming	europe-0e146b40	Barnstorming			
+372663097b419ced64f44ef743fe8d0af4317f46	barnstorming	usa-37266309	Barnstorming			
+4e2ccb0afe236a76193ad500bab57abb82632a5a	base-attack	europe-4e2ccb0a	Base Attack			
+f1c850e0e7f0d6ff47dd7a64d5d04a7caa803fbb	baseball	usa-activision-anthology-remix-f1c850e0	Baseball			
+ebdc9fc929a6ef47daea8ab539b769a244243a1a	basic-math	europe-ebdc9fc9	Basic Math			
+5cc4010eb2858afe8ce77f53a89d37c7584e15b4	basic-math	usa-5cc4010e	Basic Math			
+ff4da01319153a2bde2d2cb1bb1dd900ae105e9a	basic-programming	europe-ff4da013	BASIC Programming			
+6c56fad688b2e9bb783f8a5a2360c80ad2338e47	basic-programming	usa-6c56fad6	BASIC Programming			
+9375c5c5298e81b37224dbde9bc5af151181ca27	basketball	europe-9375c5c5	Basketball			
+bffe99454cb055552e5d612f0dba25470137328d	basketball	usa-bffe9945	Basketball			
+d33a367fc4890bea8c2d9a7283d84720b20cabf8	battlezone	europe-d33a367f	Battlezone			
+e4134a3b4a065c856802bc935c12fa7e9868110a	battlezone	japan-usa-e4134a3b	Battlezone			
+0ae5d0f01e63e053baba4bdaaed8a82e59334aaf	beamrider	europe-0ae5d0f0	Beamrider			
+47619edb352f7f955f811cbb03a00746c8e099b1	beamrider	usa-47619edb	Beamrider			
+fad0c97331a525a4aeba67987552ba324629a7a0	beany-bopper	usa-fad0c973	Beany Bopper			
+c3afd7909b72b49ca7d4485465b622d5e55f8913	berenstain-bears	usa-c3afd790	Berenstain Bears			
+9a566ae9354fc94da9fe7a53db49dba57f53c260	bermuda-triangle	europe-9a566ae9	Bermuda Triangle			
+fcad0e5130de24f06b98fb86a7c3214841ca42e2	bermuda-triangle	usa-fcad0e51	Bermuda Triangle			
+afb983a2f881a017b2cfb593b0d32742093612dd	berzerk	europe-afb983a2	Berzerk			
+08bcbc8954473e8f0242b881315b0af4466998ae	berzerk	japan-usa-08bcbc89	Berzerk			
+fd9822ec54add04569b629d631182d9deac7184d	big-birds-egg-catch	europe-fd9822ec	Big Bird's Egg Catch			
+5e4517db83c061926130ab65975e3b83d9401cc9	big-birds-egg-catch	japan-usa-5e4517db	Big Bird's Egg Catch			
+d51e8f48f985557da31a70ed79b044dd52381b25	birthday-mania	usa-robert-a-tokar-d51e8f48	Birthday Mania			
+59b74bb16cb046da0fb38c28750d28c3f071f1c0	black-jack	europe-59b74bb1	Black Jack			
+edfd905a34870196f8acb2a9cd41f79f4326f88d	black-jack	usa-edfd905a	Black Jack			
+1b7bdc477b5b8488fc1c5566ca910297dc81f488	blueprint	europe-1b7bdc47	Blueprint			
+0fadef01ce28192880f745b23a5fbb64c5a96efe	blueprint	usa-0fadef01	Blueprint			
+b54ab700ec9441aeb72665d095475035a155aa22	bmx-air-master	australia-b54ab700	BMX Air Master			
+30d52041c59a240a8ebe2749e4de32bbc74988ee	bmx-air-master	europe-30d52041	BMX Air Master			
+ff25ed062dcc430448b358d2ac745787410e1169	bmx-air-master	usa-ff25ed06	BMX Air Master			
+50e26688fdd3eadcfa83240616267a8f60216c25	bobby-is-going-home	europe-50e26688	Bobby Is Going Home			
+6c4a96aec21f6cede3f43cd12842bc7238648770	bobby-is-going-home	usa-6c4a96ae	Bobby Is Going Home			
+6e3af361bbf70a4a85d6c8d4ed4070e8fed963cb	bogey-blaster	europe-6e3af361	Bogey Blaster			
+d7a079a8874dcf059d10dc49831d6d9e2db68917	boing	europe-d7a079a8	Boing!			
+d106bb41a38ed222dead608d839e8a3f0d0ecc18	boing	usa-d106bb41	Boing!			
+dd3494a1e3ffa063803b1f02716e87e89dc3c574	boom-bang	europe-dd3494a1	Boom Bang			
+da5ed7a4a100fa4830b635981774a11ba4b0a60d	bowling	europe-da5ed7a4	Bowling			
+cf6ce244b3edaad7ad5e9ca5f01668135c2f93d0	bowling	usa-cf6ce244	Bowling			
+de7137596223f0e8d0f4e6cd675ea5344892c6f4	boxen	germany-de713759	Boxen			
+4f75780608148f51eddb30ce2da0c1a40be7d37f	boxing	europe-4f757806	Boxing			
+14b9cd91188c7fb0d4566442d639870f8d6f174d	boxing	usa-14b9cd91	Boxing			
+7b9d9ac288ea1fda8e8cbbde75e84b4e2ed37a5e	brain-games	europe-7b9d9ac2	Brain Games			
+238915cafd26f69bc8a3b9aa7d880dde59f6f12d	brain-games	usa-238915ca	Brain Games			
+c5267246f9a6dab498594d938d8907717a9db90e	breakout	europe-c5267246	Breakout			
+4d37ccf1d983917ff59659b78573d1430ad4f273	breakout	europe-rev-1-4d37ccf1	Breakout			
+8d473b87b70e26890268e6c417c0bb7f01e402eb	breakout-breakaway-iv	japan-usa-8d473b87	Breakout ~ Breakaway IV			
+066193a13acbc1abfa6fdec29d41f7ad14869a5b	bridge	europe-066193a1	Bridge			
+2873eb6effd35003d13e2f8f997b76dbc85d0f64	bridge	usa-2873eb6e	Bridge			
+6df43b75ae080240d97754ab69c39c32370800a7	bridge	usa-v1-1-6df43b75	Bridge			
+70f6310a522da76c18f3dedc050ef44217efb771	buck-rogers-planet-of-zoom	europe-70f6310a	Buck Rogers - Planet of Zoom			
+a65dea2d9790f3eb308c048a01566e35e8c24549	buck-rogers-planet-of-zoom	usa-a65dea2d	Buck Rogers - Planet of Zoom			
+a8aedea627c67c38032cdde441fb98dad226916a	bugs	europe-a8aedea6	Bugs			
+67387d0d3d48a44800c44860bf15339a81f41aa9	bugs	usa-67387d0d	Bugs			
+35bc4048f58bb170313872a0bce44fb1ca3217cc	bump-n-jump	europe-35bc4048	Bump 'n' Jump			
+f3a61be1e29b42c0675db51c01f80852ad31d915	bump-n-jump	usa-f3a61be1	Bump 'n' Jump			
+79c008568167bec1426280690c45e7ba5bd71b3e	bumper-bash	europe-79c00856	Bumper Bash			
+6c199782c79686dc0cbce6d5fe805f276a86a3f5	bumper-bash	usa-6c199782	Bumper Bash			
+49e01b8048ae344cb65838f6b1c1de0e1f416f29	burgertime	usa-49e01b80	BurgerTime			
+54a44dc9b2145f40bb7398e7d031ea4c8d091afe	burgertime	usa-proper-12k-54a44dc9	BurgerTime			
+392a3216ffbb616b8f123eaab3cd3938a63e1191	cakewalk	europe-392a3216	Cakewalk			
+3f1f17cf620f462355009f5302cddffa730fa2fa	cakewalk	usa-3f1f17cf	Cakewalk			
+def9502c5a37700ae03461b2d7cf2f73e91b4cec	california-games	europe-def9502c	California Games			
+609c20365c3a71ce45cb277c66ec3ce6b2c50980	california-games	usa-609c2036	California Games			
+b89443a0029e765c2716774fe2582be37650115c	canyon-bomber	usa-b89443a0	Canyon Bomber			
+0c7ba0272ac8684105daa28843875017644dcdf9	carnival	europe-0c7ba027	Carnival			
+e1acf7a845b56e4b3d18192a75a81c7afa6f341a	carnival	usa-e1acf7a8	Carnival			
+0a7c41b4215f792e499d20ff86fd6da9c2648d17	casino	europe-0a7c41b4	Casino			
+08598101e38756916613f37581ef1b61c719016f	casino-poker-plus	usa-08598101	Casino ~ Poker Plus			
+e979de719cecab2115affd9c0552c6c596b1999a	cat-trax	usa-e979de71	Cat Trax			
+1841ce27fc14cc2aa741d67e91f64f7924e3bf3e	centipede	europe-1841ce27	Centipede			
+0b5914bc1526a9beaf54d7fd11408175cd8fcc72	centipede	japan-usa-0b5914bc	Centipede			
+b2b1bd165b3c10cde5316ed0f9f05a509aac828d	challenge	canada-b2b1bd16	Challenge			
+15ed5f1533256816980e0f315d1d1a5a43b3d5aa	challenge-of-nexar-the	europe-15ed5f15	Challenge of.... NEXAR, The			
+ac9b0c62ba0ca7a975d08fabbbc7c7448ecdf18d	challenge-of-nexar-the	usa-ac9b0c62	Challenge of.... NEXAR, The			
+c887ceedc2216f1b403df8c449c89b08334ff2f6	championship-soccer	europe-c887ceed	Championship Soccer			
+832283530f5dee332f29cf8c4854dd554f2030a0	championship-soccer-soccer	usa-83228353	Championship Soccer ~ Soccer			
+872b2f9aa7edbcbb2368de0db3696c90998ff016	chase-the-chuck-wagon	usa-872b2f9a	Chase the Chuck Wagon			
+39b5bb27a6c4cb6532bd9d4cc520415c59dac653	checkers	usa-39b5bb27	Checkers			
+c7c792c91f9fa7c3e291d0e0f0dd71a7181369a5	chess	europe-c7c792c9	Chess			
+faac85c0c61269660237978964a4cf57887cccfc	china-syndrome	europe-faac85c0	China Syndrome			
+0b1bb76769ae3f8b4936f0f95f4941d276791bde	china-syndrome	usa-0b1bb767	China Syndrome			
+a47bf3c35b47729330d3e1b0a1e0b5deec6ba213	chopper-command	europe-a47bf3c3	Chopper Command			
+51a53bbfdbcc22925515ae0af79df434df6ee68a	chopper-command	usa-51a53bbf	Chopper Command			
+1637b6b9cd1a918339ec054cf95b924e7ce4789a	chuck-norris-superkicks	usa-1637b6b9	Chuck Norris Superkicks			
+342cabe30592db8dcf692994666e40fb176c8d86	circus-atari	europe-342cabe3	Circus Atari			
+8a91ecdbd8bf9d412da051c3422abb004eab8603	circus-atari	japan-usa-8a91ecdb	Circus Atari			
+3f56d1a376702b64b3992b2d5652a3842c56ffad	coco-nuts	usa-3f56d1a3	Coco Nuts			
+0252bb61f8ca0462cc57a273d575c4bcdb5a95f2	codebreaker	europe-0252bb61	Codebreaker			
+137bd3d3f36e2549c6e1cc3a60f2a7574f767775	codebreaker	usa-137bd3d3	Codebreaker			
+53c324ae736afa92a83d619b04e4fe72182281a6	color-bar-generator	usa-53c324ae	Color Bar Generator			
+61c8a4b011b2cc31d1faa304a6b76acbd4cad25c	combat	europe-61c8a4b0	Combat			
+ce7580059e8b41cb4a1e734c9b35ce3774bf777a	combat-tank-plus	usa-ce758005	Combat ~ Tank-Plus			
+de4a12036650577b544c2fc091b981f18f771e34	commando	europe-de4a1203	Commando			
+68a7cb3ff847cd987a551f3dd9cda5f90ce0a3bf	commando	usa-68a7cb3f	Commando			
+e47de0536a874a500bd6586eb6ec819e14b47f12	commando	usa-alt-e47de053	Commando			
+bdaf4a9071109c6ecdb3d381ef92efa02c184fd8	commando-raid	europe-bdaf4a90	Commando Raid			
+8dad05085657e95e567f47836502be515b42f66b	commando-raid	usa-8dad0508	Commando Raid			
+9ab6e90c2a41684f46592b8e2b71fd19e540b055	communist-mutants-from-space	europe-9ab6e90c	Communist Mutants from Space			
+9a113bacc576d1d1f80a26622359c49df97b16bc	communist-mutants-from-space	usa-9a113bac	Communist Mutants from Space			
+2ebd0f43ee76833f75759ac1bbb45a8e0c3b86e9	condor-attack	usa-2ebd0f43	Condor Attack			
+3a77db43b6583e8689435f0f14aa04b9e57bdded	congo-bongo	usa-3a77db43	Congo Bongo			
+3e03319ac9fdb095ace67ca1586be2cd1dbbbf64	cookie-monster-munch	europe-3e03319a	Cookie Monster Munch			
+f4a62ba0ff59803c5f40d59eeed1e126fe37979b	cookie-monster-munch	usa-f4a62ba0	Cookie Monster Munch			
+187983fd14d37498437d0ef8f3fbd05675feb6ae	cosmic-ark	usa-187983fd	Cosmic Ark			
+4340fdd768d66bcae7e5464c3149d427a32a848a	cosmic-ark	usa-rev-1-4340fdd7	Cosmic Ark			
+3717c97bbb0f547e4389db8fc954d1bad992444c	cosmic-commuter	usa-3717c97b	Cosmic Commuter			
+22ff281b1e698e8a5d7a6f6173c86c46d3cd8561	cosmic-creeps	usa-22ff281b	Cosmic Creeps			
+c01354760f2ca8d6e4d01b230f31611973c6ae2d	cosmic-swarm	usa-c0135476	Cosmic Swarm			
+6ee0a26af4643ff250198dfc1c2b7c6568b4f207	crackpots	usa-6ee0a26a	Crackpots			
+73d68f32d1fb73883ceb183d5150bff5f1065de4	crash-dive	usa-73d68f32	Crash Dive			
+70e723aa67d68f8549d9bd8f96d8b1262cbdac3c	crazy-climber	usa-70e723aa	Crazy Climber			
+8a7c67d83d8e5d0f9fc0a78c17153756aa043972	cross-force	europe-8a7c67d8	Cross Force			
+b1b3d8d6afe94b73a43c36668cc756c5b6fdc1c3	cross-force	usa-b1b3d8d6	Cross Force			
+5da3d089ccda960ce244adb855975877c670e615	crossbow	usa-5da3d089	Crossbow			
+a57062f44e7ac793d4c39d1350521dc5bc2a665f	crypts-of-chaos	usa-a57062f4	Crypts of Chaos			
+3311ea53afc8901d665e487036e7da0ae1cdb276	crystal-castles	europe-3311ea53	Crystal Castles			
+2e4ee5ee040b08be1fe568602d1859664e607efb	crystal-castles	usa-2e4ee5ee	Crystal Castles			
+684275b22f2bac7d577cf48cf42fa14fa6f69678	dan-kitchens-tomcat-the-f-14-fighter-simulator	europe-684275b2	Dan Kitchen's Tomcat - The F-14 Fighter Simulator			
+5b2742281fea96ab6a3a2f30e676352bcf424390	dan-kitchens-tomcat-the-f-14-fighter-simulator	usa-5b274228	Dan Kitchen's Tomcat - The F-14 Fighter Simulator			
+85500dc5f7b083ce2d743c223c56163ff95b39e3	dancing-plate	europe-puzzy-85500dc5	Dancing Plate			
+0ae2fc87f87a5cc199c3b9a17444bf3c2f6a829b	dark-cavern	usa-0ae2fc87	Dark Cavern			
+d587811c4a11593e0d45830f04678b1c9bdb4ff3	dark-chambers	europe-d587811c	Dark Chambers			
+fbb4814973fcb4e101521515e04daa6424c45f5c	dark-chambers	usa-fbb48149	Dark Chambers			
+920cfbd517764ad3fa6a7425c031bd72dc7d927c	david-cranes-pitfall-ii-lost-caverns	usa-920cfbd5	David Crane's Pitfall II - Lost Caverns			
+68de291d5e9cbebfed72d2f9039e60581b6dbdc5	deadly-duck	usa-68de291d	Deadly Duck			
+5f710a1148740760b4ebcc42861a1f9c3384799e	death-trap	usa-5f710a11	Death Trap			
+231f0a5441c4b910474f45d7dcf9802c90393649	defender	europe-231f0a54	Defender			
+79facc1bf70e642685057999f5c2b8e94b102439	defender	usa-79facc1b	Defender			
+d7b506b84f28e1b917a2978753d5a40eb197537a	defender-ii	usa-alt-d7b506b8	Defender II			
+5aae618292a728b55ad7f00242d870736b5356d3	demolition-herby	usa-5aae6182	Demolition Herby			
+91a78b32fe6229509008be3f2fa087049f16da3c	demon-attack	europe-91a78b32	Demon Attack			
+e5011b85a0e3c148087865bebd7e9b6608c32292	demon-attack	usa-rev-1-e5011b85	Demon Attack			
+b45582de81c48b04c2bb758d69021e8088c70ce7	demons-to-diamonds	usa-b45582de	Demons to Diamonds			
+ccea2d5095441d7e1b1468e3879a6ab556dc8b7a	desert-falcon	usa-ccea2d50	Desert Falcon			
+509eeb7b113b09e7326618b74f90fa2eb1ddfc95	dice-puzzle	europe-509eeb7b	Dice Puzzle			
+81022ef30e682183d51b18bff145ce425c6f924e	dice-puzzle	usa-81022ef3	Dice Puzzle			
+79e746524520da546249149c33614fc23a4f2a51	dig-dug	usa-79e74652	Dig Dug			
+7485cf55201ef98ded201aec73c4141f9f74f863	dishaster	usa-7485cf55	Dishaster			
+b26674d6e30d1a0bb2719b9bb1b3ccfa346260cf	dodge-em	europe-b26674d6	Dodge 'Em			
+cd91323991b4b64e5338a3f71e6f405222608452	dodge-em	europe-rev-1-cd913239	Dodge 'Em			
+157117df23cb5229386d06bbdb3af20a208722e0	dodge-em-dodger-cars	usa-157117df	Dodge 'Em ~ Dodger Cars			
+e3985d759f8a8f4705f543ce7eb5e93bf63722b5	dolphin	usa-e3985d75	Dolphin			
+6e6e37ec8d66aea1c13ed444863e3db91497aa35	donkey-kong	usa-6e6e37ec	Donkey Kong			
+f64d68964bc22b6a4217b779c1d58bc204a54307	donkey-kong-junior	australia-f64d6896	Donkey Kong Junior			
+98f98ac0728c68de66afda6500cafbdffe8ab50a	donkey-kong-junior	usa-98f98ac0	Donkey Kong Junior			
+cc99dba0a78fedd171387f492e9810f3037a5f05	double-dragon	usa-cc99dba0	Double Dragon			
+78bba6d28b86f5ec080a6eae17d20ee5b25d63d7	double-dunk	europe-78bba6d2	Double Dunk			
+8e2ea320b23994dc87abe69d61249489f3a0fccc	double-dunk	usa-8e2ea320	Double Dunk			
+794625475863c52259478ebd928ead829c1aaee3	dragon-defender	europe-79462547	Dragon Defender			
+b446381fe480156077b0b3c51747d156e5dde89f	dragonfire	usa-b446381f	Dragonfire			
+d0777b4572903756c25559538ecde1a301a0b003	dragonstomper	usa-d0777b45	Dragonstomper			
+2fdad16a60cd3a49d3bdfb301b3590f2aaa71da3	dragster	europe-2fdad16a	Dragster			
+944c52de85464070a946813b050518977750e939	dragster	usa-944c52de	Dragster			
+f536dea39f64d1fd72e4ee0a98394eda39ddc3da	dschungel-boy	europe-f536dea3	Dschungel Boy			
+f8023b9e90e7f6c29451821edf00eab0f560fd6a	e-t-the-extra-terrestrial	europe-f8023b9e	E.T. - The Extra-Terrestrial			
+9e34f9ca51573c92918720f8a259b9449a0cd65e	e-t-the-extra-terrestrial	usa-9e34f9ca	E.T. - The Extra-Terrestrial			
+1f834923eac271bf04c18621ac2aada68d426917	earth-dies-screaming-the	usa-1f834923	Earth Dies Screaming, The			
+68cbfadf097ae2d1e838f315c7cc7b70bbf2ccc8	eggomania	usa-68cbfadf	Eggomania			
+475fc2b23c0ee273388539a4eeafa34f8f8d3fd8	elis-ladder	usa-475fc2b2	Eli's Ladder			
+205af4051ea39fb5a038a8545c78bff91df321b7	encounter-at-l-5	usa-205af405	Encounter at L-5			
+0a2fc2f048a9904799df26db1e17ffedad8ff302	enduro	europe-0a2fc2f0	Enduro			
+82e9b2dd6d99f15381506a76ef958a1773a7ba21	enduro	usa-82e9b2dd	Enduro			
+61adf589c19f985928b593c69864ce4107a1f618	ente-und-der-wolf-die	germany-61adf589	Ente und der Wolf, Die			
+7905aee90a6dd64d9538e0b8e772f833ba9feb83	entombed	usa-7905aee9	Entombed			
+adb24298457e15faacda532d50b7253bef0ef3b2	escape-from-the-mindmaster	usa-adb24298	Escape from the Mindmaster			
+5db168bb450dc82f618dfa60b9f271ade3a057c7	espial	usa-5db168bb	Espial			
+07b12357904ec3a4846d27b3790581f6eb5da2b7	exocet	europe-07b12357	Exocet			
+c7ba5912d40eb2992fda0f99eb7028d99edad72c	extra-terrestrials	usa-c7ba5912	Extra Terrestrials			
+6297dd336a6343f98cd142d1d3d76ce84770a488	fantastic-voyage	usa-6297dd33	Fantastic Voyage			
+63a24d4f86529974ee38f0e3bd6602470835c993	farmyard-fun	usa-63a24d4f	Farmyard Fun			
+a5614c751f29118ddb3dec9794612b98a0f00b98	fast-eddie	usa-a5614c75	Fast Eddie			
+c62a70645939480b184e3b2e378ec4bcbd484bc7	fast-food	usa-c62a7064	Fast Food			
+e2ec51e4f4fd3d73b67977950b1ea9e3d6f3f06b	fatal-run	europe-alt-e2ec51e4	Fatal Run			
+d0bb58ea1fc37e929e5f7cdead037bb14a166451	fatal-run	europe-d0bb58ea	Fatal Run			
+59d004547e693aa05bb3333f055163ade2c9ea95	fatal-run	usa-59d00454	Fatal Run			
+686427cc47b69980d292d04597270347942773ff	fathom	usa-686427cc	Fathom			
+22f6b8fc8467425bd199f3cbc9d69ce791820e25	feuerwehr-im-einsatz	germany-22f6b8fc	Feuerwehr im Einsatz			
+ba9a8ccfeb552dd756c660ea843a39619d3c77e9	final-approach	usa-ba9a8ccf	Final Approach			
+52e5067109b7e372952a7d0094cef8d16d32a939	fire-birds	europe-52e50671	Fire Birds			
+cf152600adf945d741c421f21f510c8e77ae1ecb	fire-fighter	europe-cf152600	Fire Fighter			
+f76cc14afd7aef367c5a5defbd84f3bbb2f98ba3	fire-fighter	usa-f76cc14a	Fire Fighter			
+df5420eb0f71e681e7222ede8e211a7601e7a327	fire-fly	usa-df5420eb	Fire Fly			
+e30e6195642884954bc98df2e82c3e972db49a57	fire-spinner	usa-e30e6195	Fire Spinner			
+9fa9ed2622d29636f175b8745892dde48a871fd1	fireball	usa-9fa9ed26	Fireball			
+531e995aef6cd47b0efea72ae3e56aeee449d798	fishing-derby	usa-531e995a	Fishing Derby			
+ac05f05f3365f5e348e1e618410065a1c2a88ee4	flag-capture-capture	usa-ac05f05f	Flag Capture ~ Capture			
+fb870ec3d51468fa4cf40e0efae9617e60c1c91c	flash-gordon	usa-fb870ec3	Flash Gordon			
+c6fe4ce24bc1ebd538258d98cfe829963323acca	football	usa-c6fe4ce2	Football			
+790e0a597270a5090110e3bfbdc3a076a47ced14	forest	europe-790e0a59	Forest			
+6ced6c763b9843c11af6c45ffa7ab9a295cc78bb	fox-and-goat	europe-6ced6c76	Fox & Goat			
+c6023bf73818c78b2e477a9c6dac411cdbf9c0aa	frankensteins-monster	usa-c6023bf7	Frankenstein's Monster			
+65192f51a271ecbdd0168c9d24ac3b8d64d63f49	freeway	europe-65192f51	Freeway			
+91cc7e5cd6c0d4a6f42ed66353b7ee7bb972fa3f	freeway	usa-91cc7e5c	Freeway			
+15d989e49c5f1af2a0fe114cdba8f6da39660e75	frisco	usa-15d989e4	Frisco			
+e859b935a36494f3c4b4bf5547392600fb9c96f0	frogger	usa-e859b935	Frogger			
+6b9e591cc53844795725fc66c564f0364d1fbe40	frogger-ii-threeedeep	usa-6b9e591c	Frogger II - Threeedeep!			
+f344d5a8dc895c5a2ae0288f3c6cb66650e49167	frogs-and-flies	usa-f344d5a8	Frogs and Flies			
+cf32bfcd7f2c3b7d2a6ad2f298aea2dfad8242e7	front-line	usa-cf32bfcd	Front Line			
+b9e60437e7691d5ef9002cfc7d15ae95f1c03a12	frostbite	usa-b9e60437	Frostbite			
+261b1cc497a2de5aa51483db4fd7d3c0e6fd99ef	fussball	germany-261b1cc4	Fussball			
+9cfb6288a5c2dae63ee6f5e9325200ccd21a3055	g-i-joe-cobra-strike	usa-9cfb6288	G.I. Joe - Cobra Strike			
+14c39a0426bac47a857934fe7c33df7306337e0a	galaxian	europe-14c39a04	Galaxian			
+b081b327ac32d951c36cb4b3ff812be95685d52f	galaxian	usa-b081b327	Galaxian			
+564ba5e3a70bd76dd7902fd9ee43b67429dea29c	game-of-concentration-a	europe-564ba5e3	Game of Concentration, A			
+20abf6ba6a9685627220128babf74c303b7c8d30	gamma-attack	usa-20abf6ba	Gamma-Attack			
+09c5017cff09ebb400573742cc99abc6e1577371	gangster-alley	europe-09c5017c	Gangster Alley			
+8cf49d43bd62308df788cfacbfcd80e9226c7590	gangster-alley	usa-8cf49d43	Gangster Alley			
+e919ee03e8a17fd85be1e53b4d5ff76dae54d099	gas-hog	usa-e919ee03	Gas Hog			
+73adae38d86d50360b1a247244df05892e33da46	gauntlet	usa-73adae38	Gauntlet			
+e49f6f8352163c4d0cd9271265b48ac2da566185	ghost-manor	europe-e49f6f83	Ghost Manor			
+4b533776dcd9d538f9206ad1e28b30116d08df1e	ghost-manor	usa-4b533776	Ghost Manor			
+f5d719d51550248c3039ef20a2ad4080cfdae064	ghostbusters	europe-f5d719d5	Ghostbusters			
+5ed0b2cb346d20720e3c526da331551aa16a23a4	ghostbusters	usa-5ed0b2cb	Ghostbusters			
+e032876305647a95b622e5c4971f7096ef72acdb	ghostbusters-ii	europe-e0328763	Ghostbusters II			
+3a3d7206afee36786026d6287fe956c2ebc80ea7	glacier-patrol	usa-3a3d7206	Glacier Patrol			
+7bca0f7a0f992782e4e4c90772bac976ca963a6d	glib-video-word-game	usa-7bca0f7a	Glib - Video Word Game			
+a25d52770408314dec6f41aaf5f9f0a2a3e2c18f	golf	usa-a25d5277	Golf			
+97fb489ba4ce0f8a306563063563617321352cfb	gopher	usa-97fb489b	Gopher			
+d530e73e3a44b91f0f2cf74c520edf1c258d07ce	gorf	europe-d530e73e	Gorf			
+35f8341c73c7e6e896cb065977427b3f98ae9f08	gorf	usa-35f8341c	Gorf			
+24fab817728216582b6d95558c361ace66abf96f	grand-prix	usa-24fab817	Grand Prix			
+a372d4dd3d95b3866553cae2336e4565e00cc25b	gravitar	usa-a372d4dd	Gravitar			
+8f4a00cb4ab6a6f809be0e055d97e8fe17f19e7d	great-escape	europe-8f4a00cb	Great Escape			
+ef0843c0daa171bd6c7a2a1530bafb189b59da86	great-escape	usa-ef0843c0	Great Escape			
+7a027329309e018b0d51adcb6ae13c9d13e54f4a	gremlins	usa-7a027329	Gremlins			
+7d30ff565ad7b2a3143d049c5b39e4a6ac3f9cd5	guardian	usa-7d30ff56	Guardian			
+4bd87ba8b3b6d7850e3ea41b4d494c3b12659f27	gyruss	usa-4bd87ba8	Gyruss			
+3186a670ba626127151e364f33ca1bf0e189dfea	h-e-r-o	europe-3186a670	H.E.R.O.			
+282f94817401e3725c622b73a0c05685ce761783	h-e-r-o	usa-282f9481	H.E.R.O.			
+4c72cec151f219866bf870fa7ac749a19ca501c9	halloween	usa-4c72cec1	Halloween			
+561bccf508e162bc70c42d85c170cf0d1d4691a3	hangman-spelling	usa-561bccf5	Hangman ~ Spelling			
+78f0894ab9386ff1dfb6f3e936e2473c5fa1a720	haunted-house	europe-78f0894a	Haunted House			
+1476c869619075b551b20f2c7f95b11e0d16aec1	haunted-house	usa-1476c869	Haunted House			
+65bd036bffd90ae34baa3817fee6ea70c76478ac	hell-driver	europe-65bd036b	Hell Driver			
+f275c7ca9a76fb758f52548b8597bc13245263b6	hole-hunter	usa-f275c7ca	Hole Hunter			
+f362d2b3a50e5ae3c2b412b6c08ecdcfee47a688	home-run-baseball	usa-f362d2b3	Home Run ~ Baseball			
+d4b0b2aa379893356c72414ee0065a3a91cf9f97	human-cannonball-cannon-man	usa-d4b0b2aa	Human Cannonball ~ Cannon Man			
+a6e42c63138a2fd527cdbe9b7e60f5feabdd55c8	hunt-and-score-memory-match	usa-a6e42c63	Hunt & Score ~ Memory Match			
+8483fd18dddafbdfbcbd1c43bc7de2cc05a1894d	i-q-180	usa-8483fd18	I.Q. 180			
+fa05a35de4c401704538cc256f46440f42de3ddb	i-q-memory-teaser	europe-fa05a35d	I.Q. Memory Teaser			
+f7e782214b5f9227e34c00f590be50534f1fda91	i-want-my-mommy	usa-f7e78221	I Want My Mommy			
+21de0f034e5dad03fa91eb7ae6cc081c142be35c	ice-hockey	usa-21de0f03	Ice Hockey			
+d8f7b908f60fe49667c7c55d48ce15a05ad95a28	ikari-warriors	usa-d8f7b908	Ikari Warriors			
+f6ca3ca4af6d9ac5a539f1bc4c7a3a04837c2e44	indy-500	europe-f6ca3ca4	Indy 500			
+620ab88d63cdd3f8ce67deac00a22257c7205c8b	indy-500-race	usa-620ab88d	Indy 500 ~ Race			
+922cd171ef132bf6c5bed00ad01410ada4b20729	infiltrate	usa-922cd171	Infiltrate			
+fa5bf10d9058eeb2e32ab65a25a906c17b445903	international-soccer	usa-fa5bf10d	International Soccer			
+f157de7adac8d14231d3f8e6f35df8c39bb1b75f	iq-180	usa-f157de7a	IQ 180			
+2bbc124cead9aa49b364268735dad8cb1eb6594f	james-bond-007	usa-2bbc124c	James Bond 007			
+af4d6867a8bc4818fc6bb701a765a3c907feb628	jawbreaker	usa-af4d6867	Jawbreaker			
+928eaa424b36d98078f9251d67fb13a8fddfafbd	journey-escape	usa-928eaa42	Journey Escape			
+cb94dc316cba282a0036871db2417257e960786b	joust	usa-cb94dc31	Joust			
+cd2cf245d6e924ff2100cc93d20223c4a231e160	jr-pac-man	usa-cd2cf245	Jr. Pac-Man			
+c261d75144f7ae90568010ae19025f6be4280f77	jungle-hunt	europe-c261d751	Jungle Hunt			
+83a32a2d686355438c915540cfe0bb13b76c1113	jungle-hunt	usa-83a32a2d	Jungle Hunt			
+40d4df4f8e4a69a299ae7678c17e72bedeb70105	kaboom	usa-40d4df4f	Kaboom!			
+01fd30311e028944eafb6d14bb001035f816ced7	kangaroo	usa-01fd3031	Kangaroo			
+c0db7d295e2ce5e00e00b8a83075b1103688ea15	karate	usa-c0db7d29	Karate			
+3eefc193dec3b242bcfd43f5a4d9f023e55378a4	keystone-kapers	usa-3eefc193	Keystone Kapers			
+64125e796f96aa472bb2191367c6501c657712d9	killer-satellites	usa-64125e79	Killer Satellites			
+59f485ea345cf1b9e3663b45b246f13936a32972	king-kong	usa-59f485ea	King Kong			
+4c9e218a6e1e44f0159d08241b7c6e77957613b9	klax	europe-4c9e218a	Klax			
+3162259c6dbfbb57a2ea41d849155702151ee39b	klax	usa-3162259c	Klax			
+5d5f2d98c3731f78a7442415e0a39115aaaeca2c	kleine-bar-der	germany-5d5f2d98	kleine Bar, Der			
+2f550743e237f6dc8c75c389a01b02e9a396fdad	kool-aid-man	usa-2f550743	Kool-Aid Man			
+4bdf1cf73316bdb0002606facf11b6ddcb287207	krull	usa-4bdf1cf7	Krull			
+3b93a34ba2a6b7db387ea588c48d939eee5d71a1	kung-fu-master	usa-3b93a34b	Kung-Fu Master			
+061e5196af3b559766d4158a13faef04f7365cd5	kung-fu-superkicks	europe-061e5196	Kung Fu Superkicks			
+c513703d638c01b0c26922d5e3e7bfb65ea597da	laaser-voley	europe-pirate-c513703d	Laaser Voley			
+adbc884601016ebf1b3bca03dce56d95b7a90a22	labyrinth	europe-adbc8846	Labyrinth			
+ea8ecc2f6818e1c9479f55c0a3356edcf7a4d657	laser-blast	usa-ea8ecc2f	Laser Blast			
+759eccf0cc8134a2ff787ba39087da045ddface1	laser-gates	europe-759eccf0	Laser Gates			
+cdf55b73b4322428a001e545019eaa591d3479cf	laser-gates	usa-cdf55b73	Laser Gates			
+63f4776aa4c35d124001918b733cdb4d46dfbe9b	lilly-adventure	europe-63f4776a	Lilly Adventure			
+8ff6b530c0208defac18c96a51de95fda7228be8	lilly-adventure	usa-8ff6b530	Lilly Adventure			
+fe208ad775cbf9523e7a99632b9f10f2c9c7aa87	lochjaw	usa-fe208ad7	Lochjaw			
+fc3d75d46d917457aa1701bf47844817d0ba96c3	lock-n-chase	usa-fc3d75d4	Lock 'n' Chase			
+075ec3678ceabbee46a7d576fdd199a4ab908cc0	locknchase	europe-075ec367	Lock'N'Chase			
+f92b0b83db3cd840d16ee2726011f5f0144103d5	london-blitz	usa-f92b0b83	London Blitz			
+e8492fe9d62750df682358fe59a4d4272655eb96	lost-luggage	usa-e8492fe9	Lost Luggage			
+d6e2b7765a9d30f91c9b2b8d0adf61ec5dc2b30a	m-a-d	usa-d6e2b776	M.A.D.			
+dcd96913a1c840c8b57848986242eeb928bfd2ff	m-a-s-h	usa-dcd96913	M.A.S.H			
+4c66b84ab0d25e46729bbcf23f985d59ca8520ad	magicard	usa-4c66b84a	MagiCard			
+cdc7e65d965a7a00adda1e8bedfbe6200e349497	malagai	usa-cdc7e65d	Malagai			
+ee8f9bf7cdb55f25f4d99e1a23f4c90106fadc39	mangia	usa-ee8f9bf7	Mangia'			
+249a11bb4872a24f22dff1027ff256c1408140c2	marauder	usa-249a11bb	Marauder			
+dd9e94ca96c75a212f1414aa511fd99ecdadaf44	marine-wars	usa-dd9e94ca	Marine Wars			
+919fb7d1531aa6b181e96f8648168491be7a2f20	marineflieger	europe-919fb7d1	Marineflieger			
+49425ff154b92ca048abb4ce5e8d485c24935035	mario-bros	usa-49425ff1	Mario Bros.			
+fbe7a78764407743b43a91136903ede65306f4e7	master-builder	usa-fbe7a787	Master Builder			
+6db8fa65755db86438ada3d90f4c39cc288dcf84	masters-of-the-universe-the-power-of-he-man	usa-6db8fa65	Masters of the Universe - The Power of He-Man			
+3ac92529e4c146eb15365486778052e6892bab32	math-gran-prix	europe-3ac92529	Math Gran Prix			
+18fac606400c08a0469aebd9b071ae3aec2a3cf2	math-gran-prix	usa-18fac606	Math Gran Prix			
+aba25089d87cd6fee8d206b880baa5d938aae255	maze-craze-a-game-of-cops-n-robbers-maze-mania-a-g	usa-aba25089	Maze Craze - A Game of Cops 'n Robbers ~ Maze Mania - A Game of Cops 'n Robbers			
+0ae118373c7bda97da2f8d9c113e1e09ea7e49e1	mega-force	usa-0ae11837	Mega Force			
+46977baf0e1ee6124b524258879c46f80d624fae	megaboy	usa-46977baf	MegaBoy			
+9c5748b38661dbadcbc9cd1ec6a6b0c550b0e3da	megamania-a-space-nightmare	usa-9c5748b3	MegaMania - A Space Nightmare			
+683fa09578bcdd129500c51fdc5dd059ff2f7c68	mein-weg	germany-683fa095	Mein Weg			
+5cc122f10eb1a814d047404b462b325f51f35d2c	meteor-defense	europe-5cc122f1	Meteor Defense			
+dfdcbba166396faeab1ffc40f167189498dfc113	midnight-magic	europe-dfdcbba1	Midnight Magic			
+7fcf95459ea597a332bf5b6f56c8f891307b45b4	midnight-magic	usa-7fcf9545	Midnight Magic			
+0616f0dde6d697816dda92ed9e5a4c3d77a39408	millipede	usa-0616f0dd	Millipede			
+3844b79dbec5ffc99eaa2c9f5fa4f0a26c08c06d	mind-maze	usa-3844b79d	Mind Maze			
+c44b2f87695440828d6844ae630d3f975b582385	miner-2049er-starring-bounty-bob	europe-c44b2f87	Miner 2049er - Starring Bounty Bob			
+5470afe5961f9fdd2f6388f53f682f3264a95ce9	miner-2049er-starring-bounty-bob	usa-5470afe5	Miner 2049er - Starring Bounty Bob			
+575faad92cb38944b9882ffb69073e0af9460aba	miner-2049er-volume-ii	usa-575faad9	Miner 2049er Volume II			
+34773998d7740e1e8c206b3b22a19e282ca132e1	mines-of-minos	usa-34773998	Mines of Minos			
+9feebc2f41d0013e387275be2d5d525dd81ed8df	miniature-golf	europe-9feebc2f	Miniature Golf			
+be24b42e3744a81fb217c86c4ed5ce51bff28e65	miniature-golf-arcade-golf	usa-be24b42e	Miniature Golf ~ Arcade Golf			
+56e0637c29b9cfcbd9e7b025193a80ddaeb7e0b6	missile-command	europe-56e0637c	Missile Command			
+faa06bb0643dbf556b13591c31917d277a83110b	missile-command	usa-faa06bb0	Missile Command			
+224e7a310afdb91c6915743e72b7b53b38eb5754	missile-control	europe-224e7a31	Missile Control			
+eca0764f26168424633b620a9ff9b274b236135f	missile-war-astro-war	europe-eca0764f	Missile War ~ Astro War			
+652bb092e9ba2958e242b1440acdd6c08a884ec5	mission-3-000-a-d	usa-652bb092	Mission 3,000 A.D.			
+999dc390a7a3f7be7c88022506c70bd4208b26d8	mission-3000	europe-999dc390	Mission 3000			
+93520821ce406a7aa6cc30472f76bca543805fd4	mission-survive	europe-93520821	Mission Survive			
+0b74a90a22a7a16f9c2131fabd76b7742de0473e	mogul-maniac	usa-0b74a90a	Mogul Maniac			
+7dfeb1a8ec863c1e0f297113a1cc4185c215e81c	montezumas-revenge-featuring-panama-joe	usa-7dfeb1a8	Montezuma's Revenge - Featuring Panama Joe			
+b867f98fbfed95ec7b5171edd783e7dfb62f9782	moon-patrol	europe-b867f98f	Moon Patrol			
+dce778f397a325113f035722b7769492645d69eb	moon-patrol	usa-dce778f3	Moon Patrol			
+05ab04dc30eae31b98ebf6f43fec6793a53e0a23	moonsweeper	usa-05ab04dc	Moonsweeper			
+585b9f35298b0dfb45525ea2e60c137eb378d4c3	morse-code-tutor	usa-585b9f35	Morse Code Tutor			
+bcafaa60338cf55ac72a940d04a5ad72003f7cf0	motocross	europe-quelle-bcafaa60	Motocross			
+0ec67ffe60ed91c682e0149a9e68e3a27e12de2d	motocross	europe-suntek-0ec67ffe	Motocross			
+c4d495d42ea5bd354af04e1f2b68cce0fb43175d	motocross-racer	usa-c4d495d4	Motocross Racer			
+dea1506ba107b9544cd9b179f83bc61ced9101ac	motorodeo	usa-dea1506b	MotoRodeo			
+0a84b0a6bd0e79f5fa0b1bb9112160cb564ab836	mountain-king	usa-0a84b0a6	Mountain King			
+07d954ebe8a639249b2185d2b45bc9216cae14e6	mountain-man	europe-07d954eb	Mountain Man			
+48b5cbfd0016961711777036148fa7d1b038fd18	mouse-trap	europe-48b5cbfd	Mouse Trap			
+cf6347dedcfec213c28dd92111ec6f41e74b6f64	mouse-trap	usa-cf6347de	Mouse Trap			
+e4c912199779bba25f1b9950007f14dca3d19c84	mr-do	usa-e4c91219	Mr. Do!			
+2d1c99a0159f9bf5fe727d34f46b07d93bc8341c	mr-do-s-castle	usa-2d1c99a0	Mr. Do!'s Castle			
+f9e1491d4cfea97822949349559a41d87a235d27	mr-postman	europe-f9e1491d	Mr. Postman			
+4a48548012bc977a4a51e4b1865f8c3e8029d8ac	mr-postman	usa-4a485480	Mr. Postman			
+0a24059914ac078caee857219555ae25905447d4	mr-t-moderne-ritter-der	europe-0a240599	Mr. T + moderne Ritter, Der			
+dba3fa256c1ab99566d2cfc2c7daa2908408fbff	ms-pac-man	europe-dba3fa25	Ms. Pac-Man			
+62b933cdd8844bb1816ce57889203954fe782603	ms-pac-man	usa-62b933cd	Ms. Pac-Man			
+5a641caa2ab3c7c0cd5deb027acbc58efccf8d6a	music-machine-the	usa-5a641caa	Music Machine, The			
+b2df23b1bf6df9d253ad0705592d3fce352a837b	my-golf	germany-b2df23b1	My Golf			
+2b4a0535ca83b963906eb0a5d60ce0e21f07905d	name-this-game	usa-2b4a0535	Name This Game			
+b0f04e4592fb9c55faaa69a1a465049c2a9c7cac	night-driver	europe-b0f04e45	Night Driver			
+372771aeb4e2fb2cd1dead5497e3821e4236d5fc	night-driver	usa-372771ae	Night Driver			
+2a1ee3584c3df131a97d6291c93de46b3160af54	nightmare	europe-2a1ee358	Nightmare			
+e2e8750b8856dd44d914c43a7d277188cc148e5c	no-escape	usa-e2e8750b	No Escape!			
+d3c0f973f2b31c14dc3ad2d91fe8bbbb42bce269	nuts	europe-d3c0f973	Nuts			
+ec79943f9bb42174d9adb15335ee08af5f58759b	nuts	usa-ec79943f	Nuts			
+c2f43f35d95797c06a581654406256c72e422ba4	o-monstro-marinho	europe-c2f43f35	O Monstro Marinho			
+9155f7fa57480a12a03c6a84213cc5dc7be739b5	obelix	usa-9155f7fa	Obelix			
+3d7eac42babeec172a92d1b5bc2fa6a83126865e	off-the-wall	europe-3d7eac42	Off the Wall			
+3dcfe93399044148561586056288c6f8e5c96e2b	off-the-wall	usa-3dcfe933	Off the Wall			
+f84c15579d22f2536e94f1679642b9dc73b6f2fe	official-frogger-the	usa-f84c1557	Official Frogger, The			
+ea674cf2c90d407b8f8b96eac692690b602b73f9	oink	usa-ea674cf2	Oink!			
+dcaab259e7617c7ac7d349893451896a9ca0e292	omega-race	usa-dcaab259	Omega Race			
+cc4d66da0182819a8067dbc6b73ff1bc33fc165b	open-sesame	europe-goliath-cc4d66da	Open Sesame			
+7905709fcc85cbcfc28ca2ed543ffa737a5483ae	oscars-trash-race	usa-7905709f	Oscar's Trash Race			
+bf340ef27cbc436c6f7d6fa908977830e8d17675	othello	europe-bf340ef2	Othello			
+cbecf1a32d9366a3dd4ad643916cd59cdc820a8b	othello	usa-cbecf1a3	Othello			
+344d6942723513c376a7a844779804e10f357b85	out-of-control	usa-344d6942	Out of Control			
+4a1514a7cf4279fded1b0db6f5b31818b9ff011c	outlaw	europe-4a1514a7	Outlaw			
+f8eeaaf4635ac39b4bdf7ded1348bce46313ef9f	outlaw-gunslinger	usa-f8eeaaf4	Outlaw ~ Gunslinger			
+923c969d31cef450075932436f03f1404e1cab0e	pac-kong	germany-923c969d	Pac-Kong			
+3e7ba1347755bdb313e06a54aaeca9e611eaa2b8	pac-man	europe-3e7ba134	Pac-Man			
+0940fea7f04cdb6d4b90c5ad1a7e344e68f6dbb1	pac-man	usa-0940fea7	Pac-Man			
+f07b47cd6f3362eb051eab3eca564183d0d46c0c	panda-chase	europe-f07b47cd	Panda Chase			
+385036ac98d44f2fa33a3ab11e35ca9f0151d6d2	parachute	europe-385036ac	Parachute			
+600e3a32b19b3b164aaafb538b4399eda669845a	party-mix	usa-600e3a32	Party Mix			
+89b991a7a251f78f422bcdf9cf7d4475fdf33e97	pengo	usa-89b991a7	Pengo			
+19c3ad034466c0433501a415a996ed7155d6063a	pete-rose-baseball	usa-19c3ad03	Pete Rose Baseball			
+59cc30a376901462e43bc78586495c72bab81fce	peter-penguin	europe-59cc30a3	Peter Penguin			
+959aca4b44269b1e5ac58791fc3c7c461a6a4a17	phantom-panzer-phantom-tank	germany-959aca4b	Phantom-Panzer + Phantom Tank			
+02a521354575d2270f75250e79bc18f69f666c7f	phantom-tank	europe-02a52135	Phantom Tank			
+39f96b96ee996ab4afd82c6dea35c8d86585b90c	phantom-ufo	usa-39f96b96	Phantom UFO			
+ecd9e93335ef6eda1531b0b5f03a5015054277b0	pharaohs-curse	europe-ecd9e933	Pharaoh's Curse			
+970963978d86f9b6cf6dfe0aae0c4d44a0327395	pharaohs-curse	usa-97096397	Pharaoh's Curse			
+21c255e489d126475c3744cdd0d6e8a8e618e3eb	phaser-patrol	usa-21c255e4	Phaser Patrol			
+9ee1a486ef7ceb680f49e37f1593eae427323f12	phoenix	europe-9ee1a486	Phoenix			
+010d51e3f522ba60f021d56819437d7c85897cdd	phoenix	usa-010d51e3	Phoenix			
+a5917537cf1093aa350903d85d9e271e8a11d2cf	pick-n-pile	europe-a5917537	Pick 'n' Pile			
+483fc907471c5c358fb3e624097861a2fc9c1e45	picnic	usa-483fc907	Picnic			
+57774193081acea010bd935a0449bc8f53157128	piece-o-cake	usa-57774193	Piece o' Cake			
+d08b30ca2e5e351cac3bd3fb760b87a1a30aa300	pigs-in-space-starring-miss-piggy	usa-d08b30ca	Pigs in Space - Starring Miss Piggy			
+3696575988be6814b6c0eebab2285c471f94a127	piraten-schiff	germany-36965759	Piraten Schiff			
+8d525480445d48cc48460dc666ebad78c8fb7b73	pitfall-pitfall-harrys-jungle-adventure	usa-8d525480	Pitfall! - Pitfall Harry's Jungle Adventure			
+ccfcbf52815a441158977292b719f7c5ed80c515	planet-patrol	usa-ccfcbf52	Planet Patrol			
+103398dd35ebd39450c5cac760fa332aac3f9458	plaque-attack	usa-103398dd	Plaque Attack			
+b76ab69118b579ca0acbbb8ebe8003eed5cbcb4a	polaris	usa-b76ab691	Polaris			
+b27e301c2936aab5e219dc80b09907d711885c07	pole-position	europe-b27e301c	Pole Position			
+b7122f478a343cffac17b765e9642893587e99a1	pole-position	usa-b7122f47	Pole Position			
+9885ca8f3b5612cbbc7749a32194425ba47b7ccf	pooyan	europe-9885ca8f	Pooyan			
+b7a002025c24ab2ec4a03f62212db7b96c0e5ffd	pooyan	usa-b7a00202	Pooyan			
+fbfca822962b623c3ac5a4585c8d0404b61d8ccf	popeye	europe-fbfca822	Popeye			
+1772a22df3e9a1f3842387ac63eeddff7f04b01c	popeye	usa-1772a22d	Popeye			
+70afc2cc870be546dc976fa0c6811f7e01ebc471	porkys	usa-70afc2cc	Porky's			
+8b001373be485060f88182e9a7afcf55b4d07a57	pressure-cooker	usa-8b001373	Pressure Cooker			
+1ea6bea907a6b5607c76f222730f812a99cd1015	private-eye	usa-1ea6bea9	Private Eye			
+fb0eee2a5c0b74eeaacbf4c714b20881c2f4d747	pygmy	europe-fb0eee2a	Pygmy			
+e5d0f615fed46efca3cc931a1e5f7ebcce73d586	q-bert	europe-e5d0f615	Q-bert			
+f3ef9787b4287a32e4d9ac7b9c3358edc16315b2	q-bert	usa-f3ef9787	Q-bert			
+a61be3702437b5d16e19c0d2cd92393515d42f23	q-berts-qubes	usa-a61be370	Q-bert's Qubes			
+b8d6f508edbf713e52f0cbf235d5e17add2fbf2e	quadrun	usa-b8d6f508	Quadrun			
+d83c740d2968343e6401828d62f58be6aea8e858	quest-for-quintana-roo	usa-d83c740d	Quest for Quintana Roo			
+80875ea38c58c64e787fbf1c4b9948ad6625f2c9	quick-step	europe-80875ea3	Quick Step			
+33a47f79610c4525802c9881f67ad1f3f8c1b55d	quick-step	usa-33a47f79	Quick Step			
+81654cbd6a7262ce0f1abc385ed9adc323a9b6a6	rabbit-transit	usa-81654cbd	Rabbit Transit			
+54aa264254d8dd6e237f3f62b6e9c9a21fcb4eb1	racing-car	usa-54aa2642	Racing Car			
+4af6008152f1d38626d84016a7ef753406b48b46	racquetball	usa-4af60081	Racquetball			
+5f1f2b5b407b0624b59409e02060a3a9e8eed8fc	radar	usa-5f1f2b5b	Radar			
+68b5e7c1e5d5685ec2b4c70935acc348f4d8dacd	radar-lock	europe-68b5e7c1	Radar Lock			
+33f016c941fab01e1e2d0d7ba7930e3bcd8feaa3	radar-lock	usa-33f016c9	Radar Lock			
+a79f6e0f4fd76878e5c3ba6b52d17e88acdbe9f6	raft-rider	usa-a79f6e0f	Raft Rider			
+7ae70783969709318e56f189cf03da92320a6aba	raiders-of-the-lost-ark	usa-7ae70783	Raiders of the Lost Ark			
+fd0a69c06eb3f7c9328951c890644f93c4bad6ad	ram-it	usa-fd0a69c0	Ram It			
+7bb7df255829d5fbbee0d944915e50f89a5e7075	rampage	usa-7bb7df25	Rampage!			
+d68d9ffcb6db02ea0e9299192f548e3d6594c0f3	raumpatrouille	usa-d68d9ffc	Raumpatrouille			
+5adf9b530321472380ebceb2539de2ffbb0310bc	reactor	usa-5adf9b53	Reactor			
+ace97b89b8b6ab947434dbfd263951c6c0b349ac	realsports-baseball	usa-europe-ace97b89	RealSports Baseball			
+e432a35470f87f05d37c58f2aa1536950adab19d	realsports-baseball	usa-ntsc-e432a354	RealSports Baseball			
+6b940d543284c6837a31eaa328ca458cc77c1a73	realsports-boxing	europe-6b940d54	RealSports Boxing			
+22dedbfce6cc9055a6c4caec013ca80200e51971	realsports-boxing	usa-europe-22dedbfc	RealSports Boxing			
+200d04c1e7f41a5a3730287ed0c3f9293628f195	realsports-football	usa-europe-200d04c1	RealSports Football			
+fa6e3a4840e562834bd816c1a9a8e25371b71423	realsports-soccer	europe-fa6e3a48	RealSports Soccer			
+e3d964d918b7f2c420776acd3370ec1ee62744ea	realsports-soccer	usa-europe-e3d964d9	RealSports Soccer			
+fab0a437f42336807e7b1324421386fc214c69db	realsports-tennis	europe-fab0a437	RealSports Tennis			
+702c1c7d985d0d22f935265bd284d1ed50df2527	realsports-tennis	usa-europe-702c1c7d	RealSports Tennis			
+54417214ea1b885cfff771378373b9e7f92c81e2	realsports-volleyball	europe-54417214	RealSports Volleyball			
+2025e1d868595fad36e5d9e7384ffd24c206208d	realsports-volleyball	usa-europe-2025e1d8	RealSports Volleyball			
+dd92f67873d928e98cc4a2b279b90d7db8d50f5d	red-sea-crossing	usa-dd92f678	Red Sea Crossing			
+94e94810bf6c72eee49157f9218c3c170b65c836	rescue-terra-i	usa-94e94810	Rescue Terra I			
+f8a9dd46f9bad232f74d1ee2671ccb26ea1b3029	revenge-of-the-beefsteak-tomatoes	usa-f8a9dd46	Revenge of the Beefsteak Tomatoes			
+c2bea678daa236d3f0e79b5176607cc00a83c655	riddle-of-the-sphinx	europe-c2bea678	Riddle of the Sphinx			
+acb2430b4e6c72ce13f321d9d3a38986dc4768ef	riddle-of-the-sphinx	usa-acb2430b	Riddle of the Sphinx			
+6715493dce54b22362741229078815b3360988ae	river-patrol	usa-6715493d	River Patrol			
+2cc6c98442069bf32b00cc98b2ea156a4edfecb4	river-raid	europe-2cc6c984	River Raid			
+40329780402f8247f294fe884ffc56cc3da0c62d	river-raid	usa-40329780	River Raid			
+a08c3eae3368334c937a5e03329782e95f7b57c7	river-raid-ii	usa-a08c3eae	River Raid II			
+8be5f9c2a11f78ac536e598e3e3b7d37130154ec	road-runner	usa-8be5f9c2	Road Runner			
+695343d0eb7ba0527d56d44b5fa026a3d09a147d	robin-hood	europe-695343d0	Robin Hood			
+7f9c2321c9f22cf2cdbcf1b3f0e563a1c53f68ca	robin-hood	usa-7f9c2321	Robin Hood			
+21a3ee57cb622f410ffd51986ab80acadb8d44b7	robot-tank	usa-21a3ee57	Robot Tank			
+0abf0a292d4a24df5a5ebe19a9729f3a8f883c8b	roc-n-rope	usa-0abf0a29	Roc 'n Rope			
+4be140b4e53387d280e5bf336a19d374ff314965	room-of-doom	europe-4be140b4	Room of Doom			
+fd243c480e769b20b7bf3e74bcd86e4ac99dab19	room-of-doom	usa-fd243c48	Room of Doom			
+ad2310ff6548d2972e2104f1095792b10a58f606	rubiks-cube	usa-ad2310ff	Rubik's Cube			
+8f06384fed607c5267d6f2c15a6f19cbe5c521d2	save-our-ship	europe-8f06384f	Save Our Ship			
+b9ddb41a5b44af67a6cb38a76d12905c807c0f93	save-our-ship	usa-b9ddb41a	Save Our Ship			
+cfcc4f11ace2a7408b8122dbf80ab8ec6b56af76	sea-battle	usa-cfcc4f11	Sea Battle			
+87cb2eb01f8e82fddb3a66e468fab68ae55778da	sea-hawk	usa-87cb2eb0	Sea Hawk			
+e5558ae30acc1fa5b4ffe782ae480622586a32ca	sea-hunt-scuba-diver	usa-e5558ae3	Sea Hunt ~ Scuba Diver			
+0fac0c8611fbe2803b2a95d0328260d1c03a4c8b	sea-monster	usa-0fac0c86	Sea Monster			
+b4ead7656696a983dec3192c71cc4d63e9a67825	seahawk	europe-b4ead765	Seahawk			
+7324a1ebc695a477c8884718ffcad27732a98ab0	seaquest	usa-7324a1eb	Seaquest			
+2abcd573750dd228ec7714a70ce500866beecc65	seaquest-international-edition	europe-2abcd573	Seaquest - International Edition			
+af11f1666d345267196a1c35223727e2ef93483a	secret-quest	usa-af11f166	Secret Quest			
+16987b160771e68f69464ea9540f1213c9360741	see-saw	europe-16987b16	See Saw			
+fcf5f8a7d6e59a339c2002e3d4084d87deb670fe	sentinel	usa-fcf5f8a7	Sentinel			
+cd968c2a983f9adf4d8d8d56823923b31c33980f	sesam-offne-dich	germany-cd968c2a	Sesam Offne Dich!			
+cfb4b41e318c7cd0070e75e412f67c973e124d8e	shootin-gallery	usa-cfb4b41e	Shootin' Gallery			
+08952192ea6bf0ef94373520a7e855f58bae6179	shuttle-orbiter	usa-08952192	Shuttle Orbiter			
+cfac3bbe45af5f2027abe32c3a59d2fad29ef9b4	sir-lancelot	europe-cfac3bbe	Sir Lancelot			
+fb4008b13cb9957ce5e2ce1555c7aecac9e773cc	sir-lancelot	usa-fb4008b1	Sir Lancelot			
+a26fe0b5a43fe8116ab0ae6656d6b11644d871ec	skate-boardin	usa-a26fe0b5	Skate Boardin'			
+06d634a4ab6e1cc54ca61df16244e2e1d883e638	skate-boardin	usa-activision-anthology-remix-06d634a4	Skate Boardin'			
+5ea6d2eb27c76e85f477ba6c799deb7c416ebbc3	skeet-shoot	usa-5ea6d2eb	Skeet Shoot			
+936fce1ff68113fabf3f971592e98acddcab97b7	ski-hunt	europe-936fce1f	Ski Hunt			
+6ea10b4409225b2de0f130837e7d0e3b164a1652	ski-run	europe-6ea10b44	Ski Run			
+798f59199118674cec2155c1832d797334b16904	ski-run	usa-798f5919	Ski Run			
+6581846f983b50cffb75d1c1b902238ba7dd4e92	skiing	usa-6581846f	Skiing			
+a86bf5762c4766c4de00b49b29d0df9a7ee417e0	skindiver	europe-a86bf576	Skindiver			
+12acae81097b752d2446c9456996bdccc3d625d5	sky-alien-assault	europe-12acae81	Sky Alien ~ Assault			
+0856dd930db32843b25f33459abe7e7c4895646e	sky-diver	europe-0856dd93	Sky Diver			
+4dde18d4abc139562fdd7a9d2fd49a1f00a9e64a	sky-diver-dare-diver	usa-4dde18d4	Sky Diver ~ Dare Diver			
+105f722dcf9a89b683c10ddd7f684c5966c8e1db	sky-jinks	usa-105f722d	Sky Jinks			
+ce8f0ecf27919425c4c3fa686c4569fddaa9ce26	sky-skipper	europe-ce8f0ecf	Sky Skipper			
+ef0a7ecfe8f3b5d1e67a736552a0cdc472803be9	sky-skipper	usa-ef0a7ecf	Sky Skipper			
+ceaa6868ad25ad4c06b89ef6fa4e5411ad1fcc6b	skydiver	europe-ceaa6868	Skydiver			
+7239d1c64f3dfc2a1613be325cce13803dd2baa5	slot-machine-slots	usa-7239d1c6	Slot Machine ~ Slots			
+8af04974a997a7eb72c489e69f8131d65de03b1d	slot-racers	europe-8af04974	Slot Racers			
+a2b13017d759346174e3d8dd53b6347222d3b85d	slot-racers-maze	usa-a2b13017	Slot Racers ~ Maze			
+530c7883fed4c5b9d78e35d48770b56e328999a3	smurf-rescue-in-gargamels-castle	usa-530c7883	Smurf - Rescue in Gargamel's Castle			
+c0ae3965fcfab0294f770af0af57d7d1adc17750	smurfs-save-the-day	usa-c0ae3965	Smurfs Save the Day			
+e7bf450cf3a3f40de9d24d89968a4bc89b53cb18	snail-against-squirrel	europe-e7bf450c	Snail Against Squirrel			
+843e3c2fc71af2db3f2ae98eb350fde26334cfd1	sneak-n-peek	usa-843e3c2f	Sneak 'n Peek			
+972bc0a77e76f3e4e1270ec1c2fc395e9826bc07	snoopy-and-the-red-baron	usa-972bc0a7	Snoopy and the Red Baron			
+09ea74f14db8d21ea785d0c8209ed670e4ce88be	solar-fox	usa-09ea74f1	Solar Fox			
+ec65ef9e47239a7d15db9bca7e625b166e8ac242	solar-storm	usa-ec65ef9e	Solar Storm			
+33b16fbc95c2cdc52d84d98ca471f10dae3f9dbf	solaris	usa-33b16fbc	Solaris			
+70e912379060d834aa9fb2baa2e6a438f3b5d3b6	sorcerer	usa-70e91237	Sorcerer			
+ae3009e921f23254bb71f67c8cb2d7d6de2845a5	sorcerers-apprentice	usa-ae3009e9	Sorcerer's Apprentice			
+560563613bc309a532d611f11a1cf2b9af1e2f16	space-attack	usa-56056361	Space Attack			
+b757b883ee114054c650027f3b9a8f15548cbf32	space-cavern	usa-b757b883	Space Cavern			
+82798cf199a8f4730a9305fab261d929a5780d9b	space-invaders	europe-82798cf1	Space Invaders			
+43a855d5af6e35aa77a52b03a4ecd325d7dbbb9b	space-invaders	europe-alt-43a855d5	Space Invaders			
+31d9668fe5812c3d2e076987ca327ac6b2e280bf	space-invaders	usa-31d9668f	Space Invaders			
+5bdd8af54020fa43065750bd4239a497695d403b	space-jockey	usa-5bdd8af5	Space Jockey			
+bcec5a66f8dff1a751769626b0fce305fab44ca2	space-shuttle-a-journey-into-space	usa-bcec5a66	Space Shuttle - A Journey into Space			
+a49bf74e006867b4bdd6c0e1a7af76cdad8b76ee	space-tunnel	usa-a49bf74e	Space Tunnel			
+c660247ee128bebe02ae0b0ba6478e48f572469f	space-tunnel-and-weltraum-tunnel	europe-c660247e	Space Tunnel & Weltraum-Tunnel			
+9a3210df35866f81eb2cbe8a4d677d70e755924a	space-war	europe-9a3210df	Space War			
+23510ba617431097668eaf104aa1e36233173093	space-war-space-combat	usa-23510ba6	Space War ~ Space Combat			
+b356294e35827bf81add95fee5453b0ca0f497ad	spacechase	usa-b356294e	Spacechase			
+983b1aff97ab1243e283ba62d3a6a75ad186d225	spacemaster-x-7	usa-983b1aff	SpaceMaster X-7			
+2908005895025a78302ea2840493b8e4809ea208	spider-fighter	europe-29080058	Spider Fighter			
+06820ad3c957913847f9849d920bc8725f535f11	spider-fighter	usa-06820ad3	Spider Fighter			
+6445fb2f6bbcc84468af78405570628dde97365c	spider-man	europe-6445fb2f	Spider-Man			
+912c5f5571ac59a6782da412183cdd6277345816	spider-man	usa-912c5f55	Spider-Man			
+5d6f918bba4bd046e85b707da3b7d643cc2e1f1f	spider-maze	usa-5d6f918b	Spider Maze			
+6bf52bd85e251bed8aa8e04e2fd2f1bcc41ea986	spikes-peak	europe-6bf52bd8	Spike's Peak			
+205241a12778829981e9281d9c6fa137f11e1376	spikes-peak	usa-205241a1	Spike's Peak			
+165de0ebca628eb1e9f564390c9eedfe289c7a1d	spitfire-attack	usa-165de0eb	Spitfire Attack			
+6da0aa8aa40cd9c78dc014deb9074529688d91d0	springer	usa-6da0aa8a	Springer			
+8a48eeebabd8d786ae78cde6b2cd7dc9cff89519	springteufel-die	germany-8a48eeeb	Springteufel, Die			
+c0e29b86fc1cc41a1c8afa37572c3c5698ae70b2	sprint-master	usa-c0e29b86	Sprint Master			
+1d0acf064d06a026a04b6028285db78c834e9854	spy-hunter	usa-1d0acf06	Spy Hunter			
+033148faebc97d4ed3a86c97fe0cdee21bd261f7	squeeze-box	usa-033148fa	Squeeze Box			
+87abe4ab10c9a7ca5c55d7a34a3181bbde0b0a90	squirrel-o-esquilo	usa-87abe4ab	Squirrel ~ O Esquilo			
+46aabde3074acded8890a2efa5586d6b8bd76b5d	sssnake	usa-46aabde3	Sssnake			
+277184c4e61ced14393049a21a304e941d05993f	stampede	usa-277184c4	Stampede			
+1b95e07437ddc1523d7ec21c460273e91dbf36c7	star-fox	usa-1b95e074	Star Fox			
+e10cce1a438c82bd499e1eb31a3f07d7254198f5	star-raiders	usa-e10cce1a	Star Raiders			
+878e78ed46e29c44949d0904a2198826e412ed81	star-ship-outer-space	usa-878e78ed	Star Ship ~ Outer Space			
+de05d1ca8ad1e7a85df3faf25b1aa90b159afded	star-strike	usa-de05d1ca	Star Strike			
+61a3ebbffa0bfb761295c66e189b62915f4818d9	star-trek-strategic-operations-simulator	usa-61a3ebbf	Star Trek - Strategic Operations Simulator			
+ccc5b829c4aa71acb7976e741fdbf59c8ef9eb55	star-voyager	usa-ccc5b829	Star Voyager			
+422c6544998ac6c5239083a85ce94f50f9a12a00	star-voyager	world-422c6544	Star Voyager			
+36b9edc7150311203f375c1be10d0510efde6476	star-wars-jedi-arena	usa-36b9edc7	Star Wars - Jedi Arena			
+19447d7eabdecd9984be1a2ad500ba34251c458a	star-wars-return-of-the-jedi-death-star-battle	europe-19447d7e	Star Wars - Return of the Jedi - Death Star Battle			
+2ad9db4b5aec2da36ecc3178599b02619c3c462e	star-wars-return-of-the-jedi-death-star-battle	usa-2ad9db4b	Star Wars - Return of the Jedi - Death Star Battle			
+8823fe3d8e3aeadc6b61ca51914e3b15aa13801c	star-wars-the-arcade-game	usa-8823fe3d	Star Wars - The Arcade Game			
+7276ae9e8a99618378868d8de2cf7de6ae6c1dc0	star-wars-the-empire-strikes-back	europe-7276ae9e	Star Wars - The Empire Strikes Back			
+ad5b2c9df558ab23ad2954fe49ed5b37a06009bf	star-wars-the-empire-strikes-back	usa-ad5b2c9d	Star Wars - The Empire Strikes Back			
+07920046ed55519797274117f2f8c8c7e530f623	stargate	europe-07920046	Stargate			
+4f87be0ef16a1d0389226d1fbda9b4c16b06e13e	stargate	usa-4f87be0e	Stargate			
+3359aa7a6a5fa25beaa3ae5868d0034d52de9882	stargunner	usa-3359aa7a	Stargunner			
+814876ed270114912363e4718a84123dee213b6f	starmaster	usa-814876ed	StarMaster			
+1b15da84a0e50a91ededde6ff2ef4781d0eef481	starmaster-international-edition	europe-1b15da84	Starmaster - International Edition			
+bd7f0005fa018f13ed7e942c83c1751fb746a317	steeplechase	europe-bd7f0005	Steeplechase			
+e56ef1c0313d6d04e25446c4e34f9bb7eda8efac	steeplechase	usa-e56ef1c0	Steeplechase			
+7d97d014c22a2ed3a5bc4b310f5a7be1b1d3520f	stellar-track	usa-7d97d014	Stellar Track			
+45d37e37dea763956737110770e3d33de9c873a5	stone-age	usa-45d37e37	Stone Age			
+af7cc065a40b214770bf597c7da85de9d37eb341	strahlen-der-teufelsvogel	germany-af7cc065	Strahlen der Teufelsvogel			
+9d6decda6e8ab263f7380ff662c814b8cb8caf34	strategy-x	usa-9d6decda	Strategy X			
+7ca8f9cd74cfa505c493757ff37bf127ff467bb4	strawberry-shortcake-musical-match-ups	usa-7ca8f9cd	Strawberry Shortcake - Musical Match-Ups			
+10f66b516eae5bb96193fdea46aafb36213ab3be	street-racer-speedway-ii	europe-10f66b51	Street Racer - Speedway II			
+bffb3d41916c83398624151eb00aa2a3acd23ab8	street-racer-speedway-ii	usa-bffb3d41	Street Racer - Speedway II			
+2cfe280fdbb6b5c8cda8a4620df12a5154e123be	stronghold	usa-2cfe280f	Stronghold			
+3aec7ea8af72bbe105b9d2903a92f5ad2b37bddb	stunt-man	usa-3aec7ea8	Stunt Man			
+ccd75f0141b917656ef2b86c068fba3238d18a0c	sub-scan	usa-ccd75f01	Sub-Scan			
+b22ba7cbde60a21ecbbe3953cc4a5c0bf007cc26	submarine-commander	usa-b22ba7cb	Submarine Commander			
+2abc6bbcab27985f19e42915530fd556b6b1ae23	subterranea	usa-2abc6bbc	Subterranea			
+d3919b4dbeedfabfba30126d351eab509b0c1536	suicide-mission	usa-d3919b4d	Suicide Mission			
+3b5345fa194e449b27d014cc9934b662493dc9ba	summer-games	europe-3b5345fa	Summer Games			
+65f4a708e6af565f1f75d0fbdc8942cb149cf299	summer-games	usa-65f4a708	Summer Games			
+4c83731258126ecc7044155d17995601109a6f69	super-baseball	usa-4c837312	Super Baseball			
+3a9e296950aa8e93e75218b971b8614516292f86	super-breakout	europe-3a9e2969	Super Breakout			
+ac2aad2196c155c1d87d6f42fa88891825f4fde6	super-breakout	usa-ac2aad21	Super Breakout			
+e380e243c671e954e86aa1a3a0bfeb36d5e0c3e2	super-breakout	usa-alt-e380e243	Super Breakout			
+dfce4d6436f91d8d385f8b01f0d8e3488400407b	super-challenge-baseball	usa-dfce4d64	Super Challenge Baseball			
+5c1338ec76828cfa4a85b5bd8db1c00c8095c330	super-challenge-football	usa-5c1338ec	Super Challenge Football			
+bac0a0256509f8fd1feea93d74ba4c7d82c1edc6	super-cobra	usa-bac0a025	Super Cobra			
+82a7044533f9556a9cd065881ccb9ed31f14dfd0	super-ferrari	germany-82a70445	Super-Ferrari			
+eaca6b474fd552ab4aaf75526618828165a91934	super-football	usa-eaca6b47	Super Football			
+f00bcbda3d70c0c93026234fc775daf81db8569a	superman	usa-f00bcbda	Superman			
+e754c8985ca7f5780c23a856656099b710e89919	surfers-paradise-but-danger-below	europe-e754c898	Surfer's Paradise - But Danger Below!			
+944d4e2a3edd3120b8595a7c6aad857cff044534	surround	europe-944d4e2a	Surround			
+b7988373b81992d08056560d15d3e32d9d3888bc	surround-chase	usa-b7988373	Surround ~ Chase			
+40808b7a653610359d38a0b5e84d3018edbd0f99	survival-island	usa-40808b7a	Survival Island			
+6c993b4c70cfed390f1f436fdbaa1f81495be18e	survival-run	usa-6c993b4c	Survival Run			
+d786e27062623b1141806170187040a0280cc19d	sweat-the-decathlon-game	usa-d786e270	Sweat! The Decathlon Game			
+45ab6ae206f86524e31815a736a90287cca94b70	sword-of-saros	usa-45ab6ae2	Sword of Saros			
+0d59545b22e15019a33de16999a57dae1f998283	swordfight	usa-0d59545b	Swordfight			
+3deb650ae26b86e250aea8f7ca6d0674e6498ebb	swordquest-earthworld	usa-3deb650a	SwordQuest - EarthWorld			
+5c3cf976edbea5ded66634a284787f965616d97e	swordquest-fireworld	usa-5c3cf976	SwordQuest - FireWorld			
+569fcb67ca1674b48e2f3a2e7af7077a374402de	swordquest-waterworld	usa-569fcb67	SwordQuest - WaterWorld			
+55e98fe14b07460734781a6aa2f4f1646830c0af	tac-scan	usa-55e98fe1	Tac-Scan			
+13a9d86cbde32a1478ef0c7ef412427b13bd6222	tanks-but-no-tanks	usa-13a9d86c	Tanks but No Tanks			
+d144243c0afc541df0400654ae37f38f0bdb5967	tanzende-teller	germany-d144243c	Tanzende Teller			
+ee8bc1710a67c33e9f95bb05cc3d8f841093fde2	tapeworm	usa-ee8bc171	Tapeworm			
+e986e1818e747beb9b33ce4dff1cdc6b55bdb620	tapper	usa-e986e181	Tapper			
+7aaf6be610ba6ea1205bdd5ed60838ccb8280d57	tax-avoiders	usa-7aaf6be6	Tax Avoiders			
+fa4aee79487036656aabb432d7c6e13ec21e3a3c	taz	usa-fa4aee79	Taz			
+3d30e7ed617168d852923def2000c9c0a8b728c6	tennis	usa-3d30e7ed	Tennis			
+5c8ab191ca378d9ed777e9a57da54a08caae3ea5	tennis-international-edition	europe-5c8ab191	Tennis - International Edition			
+717122a4184bc8db41e65ab7c369c40b21c048d9	texas-chainsaw-massacre-the	usa-717122a4	Texas Chainsaw Massacre, The			
+9a52fa88bd7455044f00548e9615452131d1c711	threshold	usa-9a52fa88	Threshold			
+3cc8bcc0ff5164303433f469aa4da2eb256d1ad0	thunderground	usa-3cc8bcc0	Thunderground			
+387358514964d0b6b55f9431576a59b55869f7ab	time-pilot	usa-38735851	Time Pilot			
+594db913e27509fe244c5c900b5dbf5991d19a3e	time-warp	europe-594db913	Time Warp			
+7258e8da5177f37583efca1bf43e5987c9845d4c	time-warp	usa-7258e8da	Time Warp			
+b5e9e207d02456e7eccf3ae9b7df60777bb3fb67	title-match-pro-wrestling	europe-b5e9e207	Title Match Pro Wrestling			
+979d9b0b0f32b40c0a0568be65a0bc5ef36ca6d0	title-match-pro-wrestling	usa-979d9b0b	Title Match Pro Wrestling			
+add2d8f2a5242e54f817a8e8dc99716bca86758f	title-match-pro-wrestling	usa-activision-anthology-remix-add2d8f2	Title Match Pro Wrestling			
+489c9b572535721a0516a2b759e0b9c7f7a5b3cc	tomarc-the-barbarian	usa-489c9b57	Tomarc the Barbarian			
+d85e90adbb4106b9c14ec95de4798111331e939c	tomcat-the-f-14-fighter-simulator	europe-activision-anthology-re-d85e90ad	Tomcat - The F-14 Fighter Simulator			
+d82ac7237df54cc8688e3074b58433a7dd6b7d11	tooth-protectors	usa-d82ac723	Tooth Protectors			
+e853954eae7d0b7839787f0569888a739e56cfaf	top-gun	germany-e853954e	Top Gun			
+b344b3e042447afbb3e40292dc4ca063d5d1110d	towering-inferno	usa-b344b3e0	Towering Inferno			
+005a6a53f5a856f0bdbca519af1ef236aaa1494d	track-and-field	usa-005a6a53	Track and Field			
+9a9917d82362c77b4d396f56966219fc248edf47	treasure-below	europe-9a9917d8	Treasure Below			
+d1437e291fbc1927fcce14abc21a58a423e15368	treasure-island	europe-d1437e29	Treasure Island			
+799e24a0cf4c0695e34e94847f223706a40fccac	trick-shot	europe-799e24a0	Trick Shot			
+86c563db11db9afbffbd73c55e9fae9b2f69be4f	trick-shot	usa-86c563db	Trick Shot			
+0ec58a3a5a27d1b82a5f9aabab02f9a8387b6956	tron-deadly-discs	usa-0ec58a3a	TRON - Deadly Discs			
+9a2c8ab7a3d0a4dfa18fc14f31a4082c3958db71	tunnel-de-lespace-le	europe-9a2c8ab7	Tunnel de L'Espace, Le			
+fc1a0b58765a7dcbd8e33562e1074ddd9e0ac624	tunnel-runner	usa-fc1a0b58	Tunnel Runner			
+1162fe46977f01b4d25efab813e0d05ec90aeadc	turmoil	usa-1162fe46	Turmoil			
+a4d6bac854a70d2c55946932f1511cc62db7d4aa	tutankham	usa-a4d6bac8	Tutankham			
+50fb0e27ee994a9e51b63f84434a25a0036eea62	universal-chaos	europe-50fb0e27	Universal Chaos			
+286106fb973530bc3e2af13240f28c4bcb37e642	universal-chaos	usa-286106fb	Universal Chaos			
+6bde671a50330af154ed15e73fdba3fa55f23d87	up-n-down	usa-6bde671a	Up 'n Down			
+425d27685c78667f0e7500595b6cc2e36149538c	vanguard	europe-425d2768	Vanguard			
+01475d037cb7a2a892be09d67083102fa9159216	vanguard	usa-01475d03	Vanguard			
+7752360375ac7f35c649eb81424897db56616e3d	venture	europe-77523603	Venture			
+0305dfc99bf192e53452a1e0408ccc148940afcd	venture	usa-0305dfc9	Venture			
+babae88a832b76d8c5af6ea63b8f10a0da5bb992	video-checkers-checkers	usa-babae88a	Video Checkers ~ Checkers			
+043ef523e4fcb9fc2fc2fda21f15671bf8620fc3	video-chess	usa-043ef523	Video Chess			
+1554b146d076b64776bf49136cea01f60eeba4c1	video-jogger	usa-1554b146	Video Jogger			
+3b18db73933747851eba9a0ffa3c12b9f602a95c	video-life	usa-3b18db73	Video Life			
+a91cf3f977d9ae0c505ef4e7b353ccdcb0bde56e	video-olympics	europe-a91cf3f9	Video Olympics			
+1ffe89d79d55adabc0916b95cc37e18619ef7830	video-olympics-pong-sports	usa-1ffe89d7	Video Olympics ~ Pong Sports			
+324d67f2b56517c2293e9351c713b97d3c982b0b	video-pinball	europe-324d67f2	Video Pinball			
+2c16c1a6374c8e22275d152d93dd31ffba26271f	video-pinball-arcade-pinball	usa-2c16c1a6	Video Pinball ~ Arcade Pinball			
+dec2a3e9b366dce2b63dc1c13662d3f22420a22e	video-reflex	usa-dec2a3e9	Video Reflex			
+f4f941b779bcb7902df0eb7cf6b985f56e751183	vogel-flieh	europe-f4f941b7	Vogel Flieh			
+73072295721453065d62d9136343b81310a4d225	wabbit	usa-73072295	Wabbit			
+25e2043775a08762e3fc98ecb96fbf46b20e860e	walker-schussel-der-polizistenschreck	europe-25e20437	Walker ~ Schussel, der Polizistenschreck			
+482bd349222b8c702e125c27fd516e73af13967b	wall-ball	usa-482bd349	Wall Ball			
+6ef3c2e8bb0d361d5a99afd95f4e29a69b61bc4a	wall-break	europe-6ef3c2e8	Wall Break			
+bc427ff64dd0b6e8c5f12fb8b1841d3edda0295f	wall-defender	usa-bc427ff6	Wall-Defender			
+2d7563d337cbc0cdf4fc14f69853ab6757697788	warlords	usa-2d7563d3	Warlords			
+232a370519a7fcce121e15f850d0d3671909f8b8	warplock	usa-232a3705	Warplock			
+1ce2426a1a71ebac81709c88eb30e461b29158e2	wing-war	europe-1ce2426a	Wing War			
+b5d3d0c0841697b940fe80eae249a884d6a889c8	winter-games	australia-b5d3d0c0	Winter Games			
+6850d329e8ab403bdae38850665a2eff91278e92	winter-games	usa-6850d329	Winter Games			
+088dc33fad4fd90da71e21b6f19c565ff62def1f	wizard-of-war	europe-088dc33f	Wizard of War			
+326e5e63a54ec6a0231fd38e62e352004d4719fe	wizard-of-wor	usa-326e5e63	Wizard of Wor			
+806c5a8a7b042a1a3ada1b6f29451a3446f93da3	word-zapper	usa-806c5a8a	Word Zapper			
+2ae3bf2295020192aca587aa5a4f2426543fbf80	world-championship-baseball	europe-2ae3bf22	World Championship Baseball			
+0e981d6baa7e3e218608eb46ad51fb30675babac	world-end	europe-0e981d6b	World End			
+fcf34450bfd4a36a4a2a277eff0dbe5f1318e97f	world-end	usa-fcf34450	World End			
+36a1e73eb5aa5c3cd0b01af5117d19b8c36071e4	worm-war-i	usa-36a1e73e	Worm War I			
+bc483097f94f2bf9c4d3366b3bd25200f2e2f22a	wustenschlacht	germany-bc483097	Wustenschlacht			
+160b6e36437ad6acbc2686fbde1002e2fa88c5fb	xenophobe	usa-160b6e36	Xenophobe			
+aaeb19d1e5b3164659b3f18cbf32f3db924e500c	yars-revenge	europe-aaeb19d1	Yars' Revenge			
+e2cd8996c1cf929e29130690024d1ec23d3b0bde	yars-revenge	usa-e2cd8996	Yars' Revenge			
+552e2bd37601da4961b0346353c93cce223e429e	z-tack	usa-552e2bd3	Z-Tack			
+58c2f6abc5599cd35c0e722f24bcc128ac8f9a30	zaxxon	usa-58c2f6ab	Zaxxon			
+feb6bd37e5d722bd080433587972b980afff5fa5	zoo-fun	usa-feb6bd37	Zoo Fun			
+# --- Atari 7800 (107 retail releases) ---
+c43249ba2d38441461e5ffe07ad2e0b46ab1c6df	ace-of-aces-7800	europe-c43249ba	Ace of Aces (7800)			
+efd20bd321a81d67fb6430d9ba93d23fb90d8029	ace-of-aces-7800	usa-efd20bd3	Ace of Aces (7800)			
+990711ae451d901a960af8ad9ae70813f16257b1	alien-brigade-7800	europe-990711ae	Alien Brigade (7800)			
+a8629fac962cc20b263a60bb2d2386d605713387	alien-brigade-7800	usa-a8629fac	Alien Brigade (7800)			
+d96ec4e043fcdacab367d8a69d29904b3b2896f1	asteroids-7800	usa-d96ec4e0	Asteroids (7800)			
+1aa1a508ada1521ae1d373a6860681093e3f851c	ballblazer-7800	europe-1aa1a508	Ballblazer (7800)			
+4eb5424360691a38b199d91a0e2c9095d0862dbe	ballblazer-7800	usa-4eb54243	Ballblazer (7800)			
+a5797cf7e747bbd755c99fde6936caa15fbba6b1	barnyard-blaster-7800	europe-a5797cf7	Barnyard Blaster (7800)			
+cbcde3d85c8778dea402394568677884cd781de3	barnyard-blaster-7800	usa-cbcde3d8	Barnyard Blaster (7800)			
+c44fe244206590abc26fbbd520a5726353899e35	baseball-7800	europe-c44fe244	Baseball (7800)			
+e7ef6b11bb6836ff7d11a25f8d4e2c9361fa69b3	basketbrawl-7800	europe-e7ef6b11	Basketbrawl (7800)			
+39877a4c88498bf6656451e3d1acaf7e8638bdfd	basketbrawl-7800	usa-39877a4c	Basketbrawl (7800)			
+323f9fc4fde9aa6fcbaac8ae300aaa06bafa745a	centipede-7800	europe-323f9fc4	Centipede (7800)			
+c8377ad7fb6afec5c88c14a23a68e2ecebba4e5a	centipede-7800	usa-c8377ad7	Centipede (7800)			
+f2fe1c82e5b333f4c59f76a28a9d379228596d89	choplifter-7800	europe-f2fe1c82	Choplifter! (7800)			
+6df15e73494d0a498dd044753a27544214210b14	choplifter-7800	usa-6df15e73	Choplifter! (7800)			
+2bdad24967fe4f5492ae294b1ccf8f148930a419	commando-7800	europe-2bdad249	Commando (7800)			
+f8ae7da650ad38675b81675b77096794a9cd52e8	commando-7800	usa-f8ae7da6	Commando (7800)			
+0c1a7806e431efbf0c826a11b92d74eb45e08661	cracked-7800	europe-0c1a7806	Crack'ed (7800)			
+664d267d1245d5698cbf6ff0622ee0d629da3a11	cracked-7800	usa-664d267d	Crack'ed (7800)			
+f26d292210a91a714b4b87712ff53b8e49da611e	crossbow-7800	europe-f26d2922	Crossbow (7800)			
+d5e47da88e232cd9ea059e133e7c0f13d921a04c	crossbow-7800	usa-d5e47da8	Crossbow (7800)			
+2b888c95b31109ffd0441f586ba18f21a3a4f22e	dark-chambers-7800	europe-2b888c95	Dark Chambers (7800)			
+848077f15114fec31f8290be2583566f4486fe65	dark-chambers-7800	usa-848077f1	Dark Chambers (7800)			
+185d104614e23699e074e850d5ab8c36a159071c	desert-falcon-7800	europe-185d1046	Desert Falcon (7800)			
+725f893f9a98926c627ef37eacc3f241620c3ffc	desert-falcon-7800	usa-725f893f	Desert Falcon (7800)			
+76ec76c423d88bdf739e673c051c5b9c174881c6	diagnostic-test-cartridge-7800	usa-76ec76c4	Diagnostic Test Cartridge (7800)			
+ce05d3270b0e0d36d80a4f0731d0173cb5921bce	dig-dug-7800	europe-ce05d327	Dig Dug (7800)			
+19cee8dc40fabd7022bedc27e4896c09e3cadfdd	dig-dug-7800	usa-19cee8dc	Dig Dug (7800)			
+dc69fa8fdf3fcba8557195358b8d206463652e0f	donkey-kong-7800	europe-dc69fa8f	Donkey Kong (7800)			
+820c852caa7957179bf7d6faf2e6922dde5a1a8e	donkey-kong-7800	usa-820c852c	Donkey Kong (7800)			
+2626a9cd3326b8ce0ee0e834e17a0eedae005669	donkey-kong-junior-7800	europe-2626a9cd	Donkey Kong Junior (7800)			
+e9392259fff682fcc3476009771a3cfd7d5bdb6d	donkey-kong-junior-7800	usa-e9392259	Donkey Kong Junior (7800)			
+210f3ac989549e89425e7677127715aee713af32	double-dragon-7800	europe-210f3ac9	Double Dragon (7800)			
+c3fb140836a4ed84cda7a999832703e8b72c0d21	double-dragon-7800	usa-c3fb1408	Double Dragon (7800)			
+673d912b2f9ab7a43f95e0e90bd80249b360fe0d	f-18-hornet-7800	europe-673d912b	F-18 Hornet (7800)			
+13a18a6b85db6222b01d37800e5e57db616a85a6	f-18-hornet-7800	usa-13a18a6b	F-18 Hornet (7800)			
+f23173d2e42bca0767f3d8ecb6bb1c0d23dde996	fatal-run-7800	europe-f23173d2	Fatal Run (7800)			
+69aab1e6ef332c6844c693ac41965e4c33ff822a	fatal-run-7800	usa-69aab1e6	Fatal Run (7800)			
+ded89f3a4ac0d95aa158c98302b7939e5b89e4c6	fight-night-7800	europe-ded89f3a	Fight Night (7800)			
+1e8a8704a77b15e70cbc72b0ae9bc25fb91d7c21	fight-night-7800	usa-1e8a8704	Fight Night (7800)			
+40b8e5eeb9e9ad7239963ed79dc085092ccbec4c	food-fight-7800	europe-40b8e5ee	Food Fight (7800)			
+3f5f42d5aaf6ccd4979658a1387aac5933549357	food-fight-7800	usa-3f5f42d5	Food Fight (7800)			
+f1ae5df03cf90041380d77c1b49c94611443330b	galaga-7800	europe-f1ae5df0	Galaga (7800)			
+33178d682564d70955e13d0633359e87b512253b	galaga-7800	usa-33178d68	Galaga (7800)			
+0e9fa678bb4aedc7bb7cf5d38fe27556c4c2bbbd	hat-trick-7800	europe-0e9fa678	Hat Trick (7800)			
+14c0cfd01df1c725f399c23810e4854a639fce52	hat-trick-7800	usa-14c0cfd0	Hat Trick (7800)			
+275cae6c693d9bd1906fdc684460ec596869bbad	ikari-warriors-7800	europe-275cae6c	Ikari Warriors (7800)			
+e368c6c7ffca5ffac314dec1effea4e2c809519a	ikari-warriors-7800	usa-e368c6c7	Ikari Warriors (7800)			
+9770b61472510aba1cf3ea35ceca1859c3493676	impossible-mission-7800	europe-9770b614	Impossible Mission (7800)			
+5437c0efb63a349953ec047efe6ec24144ed6914	impossible-mission-7800	usa-5437c0ef	Impossible Mission (7800)			
+eb16de0c3d5c4e769ae2314ba21c4dd3bca33c88	jinks-7800	europe-eb16de0c	Jinks (7800)			
+472bc12c437b015a9e317bac092529f3295033b8	jinks-7800	usa-472bc12c	Jinks (7800)			
+aae5b9ee00c39d577858aba9d1fd791194be2c0c	joust-7800	europe-aae5b9ee	Joust (7800)			
+1ccd7c232bcfd5a65d26b9decfe4eceadcbe314c	joust-7800	usa-1ccd7c23	Joust (7800)			
+c5f25c88eefe0c7b3571ab3c3ec5185e537eb151	karateka-7800	europe-c5f25c88	Karateka (7800)			
+9fb97bbc7dcc610251cee1695c48b82a087f32d2	karateka-7800	usa-9fb97bbc	Karateka (7800)			
+0f0e24246d9e684b7f900a362fb08878b232580c	kung-fu-master-7800	europe-0f0e2424	Kung-Fu Master (7800)			
+8824bffdf4f30a8191e581752a75259a663092ca	kung-fu-master-7800	usa-8824bffd	Kung-Fu Master (7800)			
+881beff5103713e655fed80b32e0bbd774e78ee8	mario-bros-7800	europe-881beff5	Mario Bros. (7800)			
+12e04b67094af622641c536379c69ecad2ee98ed	mario-bros-7800	usa-12e04b67	Mario Bros. (7800)			
+119bb784f1a0638cc6778841131ca1766e94a112	mat-mania-challenge-7800	europe-119bb784	Mat Mania Challenge (7800)			
+bb849b603cf1091e4f032936b209ff33fc3b714e	mat-mania-challenge-7800	usa-bb849b60	Mat Mania Challenge (7800)			
+47702ee71c64af4ada09cd41122c779c7d8d94f1	mean-18-ultimate-golf-7800	europe-47702ee7	Mean 18 Ultimate Golf (7800)			
+a3e50c0e56c9675ffb1b6439f40789bc64c606b2	mean-18-ultimate-golf-7800	usa-a3e50c0e	Mean 18 Ultimate Golf (7800)			
+ac448f369c3c6334415095e4ff344fdd73b473be	meltdown-7800	europe-ac448f36	Meltdown (7800)			
+e601c45aaa1cc25f01493867664c8b9fefeca70e	meltdown-7800	usa-e601c45a	Meltdown (7800)			
+85f0e0556df65c0732f71ab3f2bbde3615355f72	midnight-mutants-7800	europe-85f0e055	Midnight Mutants (7800)			
+db5ea4c1456f3b403f6b8978432ecbcdac89d432	midnight-mutants-7800	usa-db5ea4c1	Midnight Mutants (7800)			
+3b72d6b3e28ca9182f1f25dc57115d2ec33aa63e	motor-psycho-7800	europe-3b72d6b3	Motor Psycho (7800)			
+b9381f4d0413b6c48e27f26ed94c7a9eb1a49624	motor-psycho-7800	usa-b9381f4d	Motor Psycho (7800)			
+a5b0826a130acf8b8dbc59ef980d40b802c22b30	ms-pac-man-7800	europe-a5b0826a	Ms. Pac-Man (7800)			
+ff22e21fc953a288453c40eb6fc5378d42b871f6	ms-pac-man-7800	usa-ff22e21f	Ms. Pac-Man (7800)			
+99ce5711e38ff7ef3311216f954cf0ab70e289cf	ninja-golf-7800	europe-99ce5711	Ninja Golf (7800)			
+96d0e59e703770eea8d8d9c2c4e5a87ce6f2de76	ninja-golf-7800	usa-96d0e59e	Ninja Golf (7800)			
+01dfc5e4e615cf20ee4f07245285f85684ee445d	one-on-one-basketball-7800	europe-01dfc5e4	One-on-One Basketball (7800)			
+5173f892a8d70aeca6c324c138c56208e0db2b98	one-on-one-basketball-7800	usa-5173f892	One-on-One Basketball (7800)			
+ffb4fbed8d8f28ea71668542b7ebd019955c5a11	pete-rose-baseball-7800	usa-ffb4fbed	Pete Rose Baseball (7800)			
+f12cbb576607ec38d6111f4346412ccc5bfbcf42	planet-smashers-7800	europe-f12cbb57	Planet Smashers (7800)			
+503b975fc1f8edc16110ac2c5b884c4e8b2b6efb	planet-smashers-7800	usa-503b975f	Planet Smashers (7800)			
+268e53b5b2117bf853e0aae6adb0b2d3aad8ad5c	pole-position-ii-7800	europe-268e53b5	Pole Position II (7800)			
+ccfa6f3f83ddbed2a2fb32735fea316a718fbaaa	pole-position-ii-7800	usa-ccfa6f3f	Pole Position II (7800)			
+13745b5eaaab7e2c992f3312285e112cdeb424f6	rampage-7800	usa-13745b5e	Rampage (7800)			
+9a9f60251d049630099f56d2d3efb013828b8a2c	realsports-baseball-7800	usa-9a9f6025	RealSports Baseball (7800)			
+ccc9753cdcbd2a2f8cb7966b8227801ba0bfd41d	robotron-2084-7800	usa-ccc9753c	Robotron - 2084 (7800)			
+ebfed67cfeebc6a558dbb087e4784e5e5258c2e1	scrapyard-dog-7800	europe-ebfed67c	Scrapyard Dog (7800)			
+f2249321d0cc296b9f9e516bbc5ecc9aab56ca22	scrapyard-dog-7800	usa-f2249321	Scrapyard Dog (7800)			
+6d85a73a56d2f02ff439736eace86691aa613444	sentinel-7800	europe-6d85a73a	Sentinel (7800)			
+31d46b32a2aa8d5bd6028cff1f41037426b22409	summer-games-7800	usa-31d46b32	Summer Games (7800)			
+469e03ee1e22ef0978c8095a38d662d34a413723	super-huey-uh-ix-7800	europe-469e03ee	Super Huey UH-IX (7800)			
+29aea9e90c446942001fd08d3c4c929f4ce048d7	super-huey-uh-ix-7800	usa-29aea9e9	Super Huey UH-IX (7800)			
+fab349584af7b6b3f9b034af3034f43257e2c25f	super-skateboardin-7800	europe-fab34958	Super Skateboardin' (7800)			
+666d9383c112b66026898e6002b803801e269c51	super-skateboardin-7800	usa-666d9383	Super Skateboardin' (7800)			
+1d2975d754806416a25a821db6a9fe389bf5d946	tank-command-7800	usa-1d2975d7	Tank Command (7800)			
+7ab281c9b69692823b3b6b594856172363c507b5	title-match-pro-wrestling-7800	europe-7ab281c9	Title Match Pro Wrestling (7800)			
+80d11bcbb953ccd8bf3c3e64162711e7edb95090	title-match-pro-wrestling-7800	usa-80d11bcb	Title Match Pro Wrestling (7800)			
+825381773593365b5ca7eeca968cca00879eee71	tomcat-the-f-14-fighter-simulator-7800	europe-82538177	Tomcat - The F-14 Fighter Simulator (7800)			
+80c615fb60d0004c1accde25e42759572e030928	tomcat-the-f-14-fighter-simulator-7800	usa-80c615fb	Tomcat - The F-14 Fighter Simulator (7800)			
+364bf0fef8a67f7e66761c76a3a6a0dd186f04aa	touchdown-football-7800	usa-364bf0fe	Touchdown Football (7800)			
+56e1b795e80382edb376e4536d1dee539d4ac548	tower-toppler-7800	europe-56e1b795	Tower Toppler (7800)			
+53976013986e0ad3694ab9c021420b8172465de7	tower-toppler-7800	usa-53976013	Tower Toppler (7800)			
+621c67c2228843405445222743ba3d7c1f04a3c4	water-ski-7800	usa-621c67c2	Water Ski (7800)			
+b3725d6f0834c68ac62ce13eb9eb0d01d1124e5e	winter-games-7800	usa-b3725d6f	Winter Games (7800)			
+b2cf7d6164d6e5acd47e9f6d7cf60bb0f775b4a3	xenophobe-7800	europe-b2cf7d61	Xenophobe (7800)			
+867adbfd7539ff81e68726ed6f5ff7326409539f	xenophobe-7800	usa-867adbfd	Xenophobe (7800)			
+81647c8ce432f891328631b57dd3268dd315f8e8	xevious-7800	europe-81647c8c	Xevious (7800)			
+1d4f0335b152239553534fcbbacdca273802e3bd	xevious-7800	usa-1d4f0335	Xevious (7800)			
+# --- Atari 5200 (76 retail releases) ---
+db203973df13b071da46d52fdb078a76f4db428d	activision-decathlon-the-5200	usa-db203973	Activision Decathlon, The (5200)			
+67e405c37e55dec4071018e8166ab4faf9f21df5	astro-chase-5200	usa-67e405c3	Astro Chase (5200)			
+1dfd9cb5eb608590c84e14376291f8c02fb1ab93	ballblazer-5200	usa-1dfd9cb5	Ballblazer (5200)			
+b75d555d059ad61992f9f5a234129ecbf9504c35	beamrider-5200	usa-b75d555d	Beamrider (5200)			
+e56ccc6bf427a832ce00540b02d065a2688260dc	berzerk-5200	usa-e56ccc6b	BerZerk (5200)			
+1e1a20c104bf4d55eca0ca1e72dc5dc64fa6b1b5	blue-print-5200	usa-1e1a20c1	Blue Print (5200)			
+cfdd2f8dabb03d8784f336bb0c804270dc3a8a6c	bounty-bob-strikes-back-5200	usa-cfdd2f8d	Bounty Bob Strikes Back! (5200)			
+e394b4843856775176389b8b0b261e2ef5fda880	buck-rogers-planet-of-zoom-5200	usa-alt-e394b484	Buck Rogers - Planet of Zoom (5200)			
+bc7c81f758dd3e224e42ac8a16c1a12d69aed722	buck-rogers-planet-of-zoom-5200	usa-bc7c81f7	Buck Rogers - Planet of Zoom (5200)			
+ce9bd3b0847c5e187c3e8f667c8f5ea771c49965	carol-shaws-river-raid-5200	usa-ce9bd3b0	Carol Shaw's River Raid (5200)			
+eb343b90d3de696e69b1f039d4fb2c6afb0d80c0	centipede-5200	usa-eb343b90	Centipede (5200)			
+9f1ee191319ef0261cc7074a81c0e6d6b7464cd2	choplifter-5200	usa-9f1ee191	Choplifter! (5200)			
+e0203c2124127eba2d679be548fa257ecc5b2607	congo-bongo-5200	usa-e0203c21	Congo Bongo (5200)			
+fa6d77e6e9afd0ea42fc9f9807932bf9e8fb170e	countermeasure-5200	usa-fa6d77e6	Countermeasure (5200)			
+b051f0fb2e816787ab6eed0cb008b9f8cc9963dc	david-cranes-pitfall-ii-lost-caverns-5200	usa-b051f0fb	David Crane's Pitfall II - Lost Caverns (5200)			
+44f6dbf5013a70e646d5c5232981d517069fc449	defender-5200	usa-44f6dbf5	Defender (5200)			
+387a76ba5912251e2285b7722004ad75e9ede523	dig-dug-5200	usa-387a76ba	Dig Dug (5200)			
+ea7b40ce1106378e1d409cab6634fb2e483ff238	dreadnaught-factor-the-5200	usa-ea7b40ce	Dreadnaught Factor, The (5200)			
+d9a695757f0494aee92a50ab8a49558745e0cedf	frogger-5200	usa-d9a69575	Frogger (5200)			
+3d815594cf674694b04bb0ff90bf635d7d402fc2	frogger-ii-threeedeep-5200	usa-3d815594	Frogger II - Threeedeep! (5200)			
+0df0d7f11d89e2c5b59cc9f98d67d98e203831aa	galaxian-5200	usa-0df0d7f1	Galaxian (5200)			
+f8e9668cf272159eda191b9221189a8f928b4f75	galaxian-5200	usa-alt-f8e9668c	Galaxian (5200)			
+80926bb270ea66cb5cacc379de1fc16d8a3d814b	gorf-5200	usa-80926bb2	Gorf (5200)			
+f3c32b39580d589799dcead98bb206fbf3df0504	gremlins-5200	usa-f3c32b39	Gremlins (5200)			
+d0d8650eb07d1679004d491360c2c041e37c61cd	gyruss-5200	usa-d0d8650e	Gyruss (5200)			
+4cb97e3ddbae49f443dbbf80941c3a909c1d9d6b	gyruss-5200	usa-rev-1-4cb97e3d	Gyruss (5200)			
+d286ecb6793a0dda9c9c68f6355dbe3ade6922f9	h-e-r-o-5200	usa-d286ecb6	H.E.R.O. (5200)			
+ae765943ae8d909b6ca6ff1560ba027adeeaa515	james-bond-007-5200	usa-ae765943	James Bond 007 (5200)			
+0f74125edac90ffd1274a128df2970c239348fb5	joust-5200	usa-0f74125e	Joust (5200)			
+fa02ee04cfad90c6ccf9d9b984e3b7b3327fec12	jungle-hunt-5200	usa-fa02ee04	Jungle Hunt (5200)			
+c7eb2b4a46a197adfedf33c2ccc17d8424d681c4	k-razy-shoot-out-5200	usa-c7eb2b4a	K-Razy Shoot-Out (5200)			
+a80f876a89a8ceacc71da5d9c02b546970b17730	kaboom-5200	usa-a80f876a	Kaboom! (5200)			
+c3dbeed7adc0e282bf76332ab5a3209550e26d02	kangaroo-5200	usa-c3dbeed7	Kangaroo (5200)			
+9f31c85a13e919135438590601e33bef11a8df8a	keystone-kapers-5200	usa-9f31c85a	Keystone Kapers (5200)			
+a293b6b06050e11029d97137f2b1b36059567273	mario-bros-5200	usa-a293b6b0	Mario Bros. (5200)			
+39cd2d87c4fefd2fe12a4d6485101235fe55b070	mario-bros-5200	usa-alt-39cd2d87	Mario Bros. (5200)			
+f5512460c6b6d3a1baa0b23adf6a3a37fe308eb3	megamania-5200	usa-f5512460	MegaMania (5200)			
+32d86a381feff43149b66336dcc4ba2523273228	meteorites-5200	usa-32d86a38	Meteorites (5200)			
+0564b1867a0b570d66dfcbc11adc3e51a2c6f28c	miner-2049er-starring-bounty-bob-5200	usa-0564b186	Miner 2049er Starring Bounty Bob (5200)			
+5c8ec22e131810ccac08066ca96e9944ccfa4ecb	missile-command-5200	usa-5c8ec22e	Missile Command (5200)			
+7e2a05625598c7e6615f969aa695e64315cd9846	montezumas-revenge-featuring-panama-joe-5200	usa-7e2a0562	Montezuma's Revenge - Featuring Panama Joe (5200)			
+02dd5b9278c06ae8cbb6dacc094e238fbacf08d2	moon-patrol-5200	usa-02dd5b92	Moon Patrol (5200)			
+2e7ae57260624d1f5710d445a0936f0c280a6655	mountain-king-5200	usa-2e7ae572	Mountain King (5200)			
+002e6f8c7533b03f8041e7f1896589c0ab0e17a6	mr-do-s-castle-5200	usa-002e6f8c	Mr. Do!'s Castle (5200)			
+f93d72444d76075273e508555423936530875148	ms-pac-man-5200	usa-f93d7244	Ms. Pac-Man (5200)			
+ee4b3c6f08aa9fdfab532eec98136306b6923f75	pac-man-5200	usa-ee4b3c6f	Pac-Man (5200)			
+19ff7622dbbc2915e3e98d8d966340e7e893ff34	pengo-5200	usa-19ff7622	Pengo (5200)			
+d1c7dc3de097a4bfab82235acec69a97e6e05f18	pitfall-5200	usa-d1c7dc3d	Pitfall! (5200)			
+d504764c5894ee99c0b5e2024cbe833ebba3ab17	pole-position-5200	usa-d504764c	Pole Position (5200)			
+e615aaa0c1d56ac83b91f6087970fa708d6433bf	popeye-5200	usa-e615aaa0	Popeye (5200)			
+e6966bde5cd4167020c9d21bab613af1648b4d75	q-bert-5200	usa-e6966bde	Q-bert (5200)			
+786cdf54d1625e0d3ea8814506fdeeba5e4ece48	qix-5200	usa-786cdf54	QIX (5200)			
+17a41c5f9a32f8a71939cfaa0e96807b951aedad	quest-for-quintana-roo-5200	usa-17a41c5f	Quest for Quintana Roo (5200)			
+a94d06739fa19453fa586a836eaacae11fe93989	realsports-baseball-5200	usa-a94d0673	RealSports Baseball (5200)			
+a0dbd654ed3ba2583ca175a1356924d9529884df	realsports-football-5200	usa-a0dbd654	RealSports Football (5200)			
+c911cc914f3923d5aeb1a897e6dc4a551a9a53da	realsports-soccer-5200	usa-c911cc91	RealSports Soccer (5200)			
+2e6c7472e37926cdfd3d855a4bd37a18fa83d8cf	realsports-tennis-5200	usa-2e6c7472	RealSports Tennis (5200)			
+9253d7286cf87999474b37df242ba23b4358ef4a	rescue-on-fractalus-5200	usa-9253d728	Rescue on Fractalus! (5200)			
+9175e6daca58102ac8b9729d7b0336cf09977d12	robotron-2084-5200	usa-9175e6da	Robotron 2084 (5200)			
+127ed1c31c3e85d10212eee7b9e6d71aef7dd891	space-dungeon-5200	usa-127ed1c3	Space Dungeon (5200)			
+cf411db770217b5af5fcfa32725cc587a8b9e710	space-invaders-5200	usa-cf411db7	Space Invaders (5200)			
+5ae20e767d9819fe601f3b1ea6d4506ae2f2ceef	space-shuttle-a-journey-into-space-5200	usa-5ae20e76	Space Shuttle - A Journey Into Space (5200)			
+57dfc22c9805555f957ed51a2dc7bf35ad00c9d9	star-raiders-5200	usa-57dfc22c	Star Raiders (5200)			
+4712eb082767272fddf7a915eda7cda70f621209	star-raiders-5200	usa-alt-4712eb08	Star Raiders (5200)			
+19801454ab86f2a5cf691fcd577a71ad2b8dc7d5	star-trek-strategic-operations-simulator-5200	usa-19801454	Star Trek - Strategic Operations Simulator (5200)			
+4782c25aea59a984aedb4061dc84129711e5691e	star-trek-strategic-operations-simulator-5200	usa-alt-4782c25a	Star Trek - Strategic Operations Simulator (5200)			
+bf77048abc36ba2cba5eeeac812802d6a0eba891	star-wars-return-of-the-jedi-death-star-battl-5200	usa-bf77048a	Star Wars - Return of the Jedi - Death Star Battle (5200)			
+ab676ffe054b23bdd43cee2498afefaabbf9355b	star-wars-the-arcade-game-5200	usa-ab676ffe	Star Wars - The Arcade Game (5200)			
+f5f9c7f97bf09e5647e808d892b656f3ee1e19e0	super-breakout-5200	usa-f5f9c7f9	Super Breakout (5200)			
+8205093f5fb1fdf0ccb71d667ea0a3849fb0a0f2	super-cobra-5200	usa-8205093f	Super Cobra (5200)			
+0cb2bd6ed89ce6710ac092533a24f1248688c88c	tempest-5200	usa-atariage-0cb2bd6e	Tempest (5200)			
+6c633de50e6cc0c0c40061cd24e6f78f552a438f	vanguard-5200	usa-6c633de5	Vanguard (5200)			
+49debdf3c133fde9905d6d9137da5d8dff8d6283	wizard-of-wor-5200	usa-49debdf3	Wizard of Wor (5200)			
+4a4c4a25c8ed1b0ae79ca22684d7d311a564a7b5	zaxxon-5200	usa-4a4c4a25	Zaxxon (5200)			
+55da563b4394508c23d866fb1e543262fb45536d	zenji-5200	usa-55da563b	Zenji (5200)			
+18315bec1e62102290feeb77fb290e1266cf5bfc	zone-ranger-5200	usa-18315bec	Zone Ranger (5200)			

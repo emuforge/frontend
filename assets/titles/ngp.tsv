@@ -1,0 +1,122 @@
+# The releases that the lab runs (forge-sweep's games.rs has the format), of SNK Neo Geo Pocket
+# and SNK Neo Geo Pocket Color in one list. What identifies a game is the lowercase SHA-1 of its
+# raw .ngp / .ngc / .npc ROM image (`ngpemu-lab identify FILE`).
+# Retail licensed games only (the harness's guides/rules.md): prototypes, betas, demos, samples,
+# homebrew, unlicensed, aftermarket, pirate dumps, non-game test programs/utilities, Not For Resale
+# kiosks, BIOS dumps, and bad dumps are left out. Files with the same data are one release.
+# Where both sets have a title's name, the Color's is another title: its id ends with `-ngpc`,
+# and its name with "(Neo Geo Pocket Color)". Made from the owner's No-Intro files by
+# tools/choose-games.py, with No-Intro's names and an article put first. It has no game data.
+cf94cd3812a8905432ecba30ed874be97efc792e	bakumatsu-rouman-tokubetsu-hen-gekka-no-kenshi-tsuki-ni-saku	japan-cf94cd38	Bakumatsu Rouman Tokubetsu Hen - Gekka no Kenshi - Tsuki ni Saku Hana, Chiri Yuku Hana			
+495199cd783e7cd962eece160dbc238a648c5e39	baseball-stars-color-pocket-sports-series	world-495199cd	Baseball Stars Color - Pocket Sports Series			
+d5a53c1b18626909b58fc73740d8c566357a7812	baseball-stars-pocket-sports-series	japan-europe-d5a53c1b	Baseball Stars - Pocket Sports Series			
+5d0c956c2175d5af65c6e8595427fb1fea701ada	big-bang-pro-wrestling	japan-5d0c956c	Big Bang Pro Wrestling			
+62898d43cfc9ace86a53520ecf62abc6b0c404f3	bikkuriman-2000-viva-pocket-festival	japan-62898d43	Bikkuriman 2000 - Viva! Pocket Festival!			
+c81c21dd3536c91166181a36bee93d1803dceb07	biomotor-unitron	japan-c81c21dd	Biomotor Unitron			
+ff74d5877bf58164419710888923e46b9cfb415e	biomotor-unitron	usa-europe-ff74d587	Biomotor Unitron			
+3b102e32fccf8ff389c508be55517368d56b144f	bust-a-move-pocket	usa-3b102e32	Bust-A-Move Pocket			
+86d30070b01e822fb042daeb41d6823d4ee6060a	cool-boarders-pocket	japan-europe-86d30070	Cool Boarders Pocket			
+525b5fe7aa4bbbe767598e96c2a3904a056e702a	cool-cool-jam	japan-525b5fe7	Cool Cool Jam			
+b68e7f5f43d35feda39f0c46ebd6baadc942ac4f	crush-roller	world-b68e7f5f	Crush Roller			
+c32afc4348a1adbf9f6855b658b5eb5767e7ebcd	dark-arms-beast-buster-1999	world-c32afc43	Dark Arms - Beast Buster 1999			
+25d507f2aec336fcfcd8c8e6dfdb753e3abb351d	delta-warp	japan-25d507f2	Delta Warp			
+5ac794c0f125bfb97efe9cd06c2aca3afdf549ea	densetsu-no-ogre-battle-gaiden-zenobia-no-ouji	japan-5ac794c0	Densetsu no Ogre Battle Gaiden - Zenobia no Ouji			
+be8f5b4699e5b38f330d4ac02a1507f67544b571	densha-de-go-2-on-neogeo-pocket	japan-be8f5b46	Densha de Go! 2 on NeoGeo Pocket			
+64467acf90be6931f9aa532ed8e1fd4dc60946c6	dive-alert-beckys-version	usa-europe-64467acf	Dive Alert - Becky's Version			
+66624028ec986084a95237c74173849a8a729398	dive-alert-burn-hen	japan-66624028	Dive Alert - Burn Hen			
+0abdf64dd402a8192b0af8127a6ee214173dfe3c	dive-alert-matts-version	usa-europe-0abdf64d	Dive Alert - Matt's Version			
+ac81de4f9c1473c5ecd761dc449ae5af0e98915f	dive-alert-rebecca-hen	japan-ac81de4f	Dive Alert - Rebecca Hen			
+d7edf6bb3773a5319dfd2a20e204c70e8cc6971e	dokodemo-mahjong	japan-d7edf6bb	Dokodemo Mahjong			
+90104d5917db4cacfd1d0ef8b2b01fea09679a93	dynamite-slugger	japan-europe-90104d59	Dynamite Slugger			
+b054fffae64f3c97c6d9fb68dd68ef7c8a92053c	evolution-eternal-dungeons	europe-v03-b054fffa	Evolution - Eternal Dungeons			
+9f607095b038ccdbf98e6a8fce2dd67740ae5571	evolution-eternal-dungeons	europe-va1-9f607095	Evolution - Eternal Dungeons			
+a9d8be97ab7bab1aaa1bedd2ce6914ec7fb8cb85	fantastic-night-dreams-cotton	europe-a9d8be97	Fantastic Night Dreams - Cotton			
+935b9d671df660192d9fc215aa03d90a486e743a	fantastic-night-dreams-cotton	japan-935b9d67	Fantastic Night Dreams - Cotton			
+04a65a7529098bfb2295ab4bc3782ea45ec116ee	faselei	japan-04a65a75	Faselei!			
+48c04c8a261b25a942a9fe68abace8aad9deae23	faselei	usa-europe-48c04c8a	Faselei!			
+d33da5587a27344221a4f925867047addaafa97c	fatal-fury-f-contact-pocket-fighting-series	world-d33da558	Fatal Fury F-Contact - Pocket Fighting Series			
+bc8be263618601d5967538d125be1d58103ca7b7	ganbare-neo-poke-kun	japan-kari-bc8be263	Ganbare Neo Poke-kun			
+b0f3f57c5ad084a009631e7e0fa497451415e73b	infinity-cure	japan-b0f3f57c	Infinity Cure			
+b1ae3d5ee557821fe1be024f8b8bbbf6c8c13290	kikou-seiki-unitron-sono-tsuide-hikari-umareru-chi-yori	japan-b1ae3d5e	Kikou Seiki Unitron - Sono Tsuide. Hikari Umareru Chi Yori.			
+4a7adbcccb05b6047a38bb861523cbae7d956bfa	king-of-fighters-r-1-pocket-fighting-series	japan-europe-4a7adbcc	King of Fighters R-1 - Pocket Fighting Series			
+72d2b8f19f51b7cd5da18ebe7f3e2c90263c0a0c	king-of-fighters-r-2-pocket-fighting-series	world-72d2b8f1	King of Fighters R-2 - Pocket Fighting Series			
+4d707900c2b46f8e6f3c7fbe11d7ff347d72cfa0	koi-koi-mahjong	japan-v08-4d707900	Koi Koi Mahjong			
+d705dfa87cf26c8232cf4885f8ae326eb690df59	koi-koi-mahjong	japan-v0b-d705dfa8	Koi Koi Mahjong			
+dfde0db9026b74988eaa1bdfc2a9ea0b0f52a48a	magical-drop-pocket	japan-dfde0db9	Magical Drop Pocket			
+42717bda4f505083d51108fecd5aa37b08e904cb	magical-drop-pocket	usa-europe-42717bda	Magical Drop Pocket			
+f0353334c42730fb30c41229fb881183e11ad304	melon-chan-no-seichou-nikki	japan-f0353334	Melon-chan no Seichou Nikki			
+20e7bb3b4eafca79fe0fd78e7f6e66d979be0502	memories-off-pure	japan-20e7bb3b	Memories Off - Pure			
+df0ccb349c71d2032b02512a645a4fc760bb8834	metal-slug-1st-mission	world-df0ccb34	Metal Slug - 1st Mission			
+71e1f9bf01680e1566583dc10fc7a5556d6b82f2	metal-slug-2nd-mission	world-71e1f9bf	Metal Slug - 2nd Mission			
+030a59f990e96649001582be2d5acc9af18424fe	mezase-kanji-ou	japan-030a59f9	Mezase! Kanji Ou			
+8025d09368598951da94f8601729c16972b96830	mizuki-shigeru-no-youkai-shashinkan	japan-8025d093	Mizuki Shigeru no Youkai Shashinkan			
+98463a834e3f42dc02662b620e8e66f3856b1d4f	neo-21-pocket-casino-series	world-98463a83	Neo 21 - Pocket Casino Series			
+c13639f9206d4395d555aadfe9648427ad216c2c	neo-baccarat-pocket-casino-series	japan-europe-v11-c13639f9	Neo Baccarat - Pocket Casino Series			
+80218804eb591e50831d098b5bd213a3586849a5	neo-baccarat-pocket-casino-series	japan-europe-v16-80218804	Neo Baccarat - Pocket Casino Series			
+745ced46bb5b7c911dd808a66d3b4fcfeffefa6c	neo-cherry-master-color-pocket-casino-series	world-745ced46	Neo Cherry Master Color - Pocket Casino Series			
+30e8a0264922a050d3d674df4043c7d67ebde62b	neo-cherry-master-real-casino-series	japan-30e8a026	Neo Cherry Master - Real Casino Series			
+34ebc515977c099032fc66ff477674b945326fc8	neo-derby-champ-daiyosou	japan-34ebc515	Neo Derby Champ Daiyosou			
+b80a2ab886c80ad17a6cb0968ea3ad6218922fa1	neo-dragons-wild-real-casino-series	world-v11-b80a2ab8	Neo Dragon's Wild - Real Casino Series			
+b83f713370169e146a1687424ae8ce56b35a23da	neo-dragons-wild-real-casino-series	world-v13-b83f7133	Neo Dragon's Wild - Real Casino Series			
+0d137a2cac0a03ab55dfeb4dbaf3929477cfb5d0	neo-mystery-bonus-pocket-casino-series	world-0d137a2c	Neo Mystery Bonus - Pocket Casino Series			
+bb5dca72bc973eb8bc83952c9ba60e3247cd578a	neo-poke-pro-yakyuu	japan-v1f-bb5dca72	Neo Poke Pro Yakyuu			
+80b0037ddfb83090f13189b59c486fcd54d3276c	neo-poke-pro-yakyuu	japan-v32-80b0037d	Neo Poke Pro Yakyuu			
+308361297bd28ebb8fb60713ae5e00cee514415c	neo-turf-masters	world-30836129	Neo Turf Masters			
+445743119c65a6765a0bdc849a12e9038192840c	neogeo-cup-98	japan-europe-44574311	NeoGeo Cup '98			
+a8bb64f093b418a88e674d9fab62a34fc220ea9f	neogeo-cup-98-plus-color-pocket-sports-series	world-a8bb64f0	NeoGeo Cup '98 Plus Color - Pocket Sports Series			
+eb382b818dbbe9d1bcf88c02918ad55bfd520f33	nige-ron-pa	japan-eb382b81	Nige-ron-pa			
+c4231f90d69fc2b7d794aa9eadc59244473441e6	oekaki-puzzle	japan-c4231f90	Oekaki Puzzle			
+ec64ab4be669f9860c216151094b9eea898c64b9	pac-man	world-ec64ab4b	Pac-Man			
+449054f72eee89bd76bbcdf47ee0bc814ae8a4c0	pachi-slot-aruze-oukoku-pocket-azteca	japan-v03-449054f7	Pachi-Slot Aruze Oukoku Pocket - Azteca			
+ed9f717e629b0a55714b58df12a6a75e27d50577	pachi-slot-aruze-oukoku-pocket-azteca	japan-v04-ed9f717e	Pachi-Slot Aruze Oukoku Pocket - Azteca			
+3dd183d9b2bdf358d604331fd78de423de287160	pachi-slot-aruze-oukoku-pocket-azteca	japan-v06-3dd183d9	Pachi-Slot Aruze Oukoku Pocket - Azteca			
+7f5446cfe6535db63678d6fc26f598ed3ff73b7f	pachi-slot-aruze-oukoku-pocket-dekahel-2	japan-7f5446cf	Pachi-Slot Aruze Oukoku Pocket - Dekahel 2			
+df3da196c01be73b0dea64b86ab27ec7dde5b594	pachi-slot-aruze-oukoku-pocket-delsol-2	japan-df3da196	Pachi-Slot Aruze Oukoku Pocket - Delsol 2			
+13ae4c1513c56a62a2b670d43a3065facb251bc6	pachi-slot-aruze-oukoku-pocket-e-cup	japan-v03-13ae4c15	Pachi-Slot Aruze Oukoku Pocket - e-CUP			
+e46aa1eb7c33c2f71bb236d279ca1d7c5d841e74	pachi-slot-aruze-oukoku-pocket-e-cup	japan-v04-e46aa1eb	Pachi-Slot Aruze Oukoku Pocket - e-CUP			
+479eb217aa85f9d115682b88c21dfb8ee30ad0e7	pachi-slot-aruze-oukoku-pocket-hanabi	japan-v03-479eb217	Pachi-Slot Aruze Oukoku Pocket - Hanabi			
+710a8f700e640785675225c54349a3cd7770a975	pachi-slot-aruze-oukoku-pocket-hanabi	japan-v04-710a8f70	Pachi-Slot Aruze Oukoku Pocket - Hanabi			
+9d30e0c67851bc99e4a77e89e3fbc101b358b458	pachi-slot-aruze-oukoku-pocket-hanabi	japan-v05-9d30e0c6	Pachi-Slot Aruze Oukoku Pocket - Hanabi			
+a99e8aabefd36a5a297fef59e376cf24f8f619f8	pachi-slot-aruze-oukoku-pocket-ohanabi	japan-a99e8aab	Pachi-Slot Aruze Oukoku Pocket - Ohanabi			
+c17a535195719e0dafb5de76663c7649d209f0ff	pachi-slot-aruze-oukoku-pocket-ward-of-lights	japan-v03-c17a5351	Pachi-Slot Aruze Oukoku Pocket - Ward of Lights			
+7645e84b645223534002b13ee88e825fada4b80d	pachi-slot-aruze-oukoku-pocket-ward-of-lights	japan-v04-7645e84b	Pachi-Slot Aruze Oukoku Pocket - Ward of Lights			
+fd51a5a649cebfe5692ee498d11c48fd84661dc4	pachi-slot-aruze-oukoku-porcano-2	japan-fd51a5a6	Pachi-Slot Aruze Oukoku - Porcano 2			
+db839c56dc849b0f1924a029b4e8104bf8c738cf	pachinko-hisshou-guide-pocket-parlor	japan-db839c56	Pachinko Hisshou Guide - Pocket Parlor			
+b805c908c1bef29c0792a73b6a6a05dd27cc5ff0	party-mail	japan-b805c908	Party Mail			
+f6f4a7e412eca2235dfdd575cd0df64adaa2f476	picture-puzzle	europe-f6f4a7e4	Picture Puzzle			
+2b5d9628b7b5911f90c28321227d47a527a719ea	pocket-love-if	japan-2b5d9628	Pocket Love - if			
+e1698b96dd37aca3d0b977235234550292baaa74	pocket-reversi	europe-v03-e1698b96	Pocket Reversi			
+b7678e5e38a83ab227f320dc356a74628ea8b6e4	pocket-reversi	europe-va1-b7678e5e	Pocket Reversi			
+791d7068c9ea2f50e74524977a5bd0ab032c83ab	pocket-reversi	japan-791d7068	Pocket Reversi			
+680a1631120ae3418db9f60b16206e65e4ec9b33	pocket-tennis-color-pocket-sports-series	world-680a1631	Pocket Tennis Color - Pocket Sports Series			
+67826f4c8e488938f7e1b26e331f79ebf0aa2565	pocket-tennis-pocket-sports-series	japan-europe-67826f4c	Pocket Tennis - Pocket Sports Series			
+27c3250fb17f291832fa7189a35478d017a0ef5e	puyo-pop	japan-v05-27c3250f	Puyo Pop			
+cdc044d75b38b1e6574f6757723b9899a18dc989	puyo-pop	usa-v06-cdc044d7	Puyo Pop			
+8971d3d64e47950cf01648d7b341d4b01a2c4eb0	puyo-pop	world-v06-8971d3d6	Puyo Pop			
+0966c6ea1ae5b6ae15f769be5aae41f65acfb3f7	puzzle-bobble-mini	europe-0966c6ea	Puzzle Bobble Mini			
+0e9e5e60f60d7795430f4e3d4b655e796998f856	puzzle-bobble-mini	japan-0e9e5e60	Puzzle Bobble Mini			
+2507d1bdeb67bdb6379424817707693549efb487	puzzle-link	usa-europe-2507d1bd	Puzzle Link			
+57e44ee5168b69fd3b0ede0fe0dda44070e0aad1	puzzle-link-2	usa-europe-57e44ee5	Puzzle Link 2			
+cbe53b08d03ef684c08fc6ee28fca168a3d091a7	renketsu-puzzle-tsunagete-pon	japan-cbe53b08	Renketsu Puzzle Tsunagete Pon!			
+e8e903bc4baf5ab61726626af7c0d1a571db4a40	renketsu-puzzle-tsunagete-pon-color	japan-e8e903bc	Renketsu Puzzle Tsunagete Pon! Color			
+7aabe4ce0a81c959625f1a9e254c144893f0e16a	rockman-battle-fighters	japan-7aabe4ce	Rockman - Battle & Fighters			
+5c87a9109bb2c7c99f7dd1b9b9a7b807776862b1	samurai-shodown-2-pocket-fighting-series	world-5c87a910	Samurai Shodown! 2 - Pocket Fighting Series			
+2c6adfa69e7aeada7d4198b373436eee35b70d01	samurai-shodown-pocket-fighting-series	japan-europe-2c6adfa6	Samurai Shodown! - Pocket Fighting Series			
+3e3e625852ac4997d3e3739e59c16e9a74f40f19	shanghai-mini	world-3e3e6258	Shanghai Mini			
+61827b7a13b3efe6a6b60f314fb0589a29c1bfd2	shinki-sekai-evolution-hateshinai-dungeon	japan-61827b7a	Shinki Sekai Evolution - Hateshinai Dungeon			
+ab0c33236f72d2b317d91d034756b56cfca1b0b4	shougi-no-tatsujin	japan-ab0c3323	Shougi no Tatsujin			
+9f420d0a7cc1115f60bda1c0916247935118ce98	shougi-no-tatsujin-color	japan-9f420d0a	Shougi no Tatsujin Color			
+32b16d5200a6029f7babc5c233c91e9277550c80	snk-gals-fighters	japan-32b16d52	SNK Gals' Fighters			
+09a74b42ef9b63aca675aead5854512ad0b585a1	snk-gals-fighters	usa-europe-09a74b42	SNK Gals' Fighters			
+2c4fc8594f8ba2bf39e62fe8bcb79fc2df5a83b6	snk-vs-capcom-card-fighters-2-expand-edition	japan-2c4fc859	SNK vs. Capcom - Card Fighters 2 - Expand Edition			
+2a95ab1fe62b6a9dc30a05131ad212ba2de5c3cd	snk-vs-capcom-card-fighters-clash-capcom-version	usa-europe-2a95ab1f	SNK vs. Capcom - Card Fighters' Clash - Capcom Version			
+dfb232a527647337d6274ddf9d8b3d94281fd86d	snk-vs-capcom-card-fighters-clash-snk-version	usa-europe-dfb232a5	SNK vs. Capcom - Card Fighters' Clash - SNK Version			
+3b1d5ac5b4aaf1aa04479e46961c4d7c458d70fb	snk-vs-capcom-gekitotsu-card-fighters-capcom-supporter-version	japan-3b1d5ac5	SNK vs. Capcom - Gekitotsu Card Fighters - Capcom Supporter Version			
+551ceb97d1e3e6384221be738b11efb5d936ffd6	snk-vs-capcom-gekitotsu-card-fighters-snk-supporter-version	japan-551ceb97	SNK vs. Capcom - Gekitotsu Card Fighters - SNK Supporter Version			
+0806e4a0cff55180e158c9af0060fac17ee9243a	snk-vs-capcom-the-match-of-the-millennium	world-0806e4a0	SNK vs. Capcom - The Match of the Millennium			
+5a881d8124d902b4a98d76362ad62566a86f0aba	sonic-the-hedgehog-pocket-adventure	world-5a881d81	Sonic The Hedgehog - Pocket Adventure			
+f4a4264eaf1605086ccbc526f21da222aa6341bf	soreike-hanafuda-doujou	japan-f4a4264e	Soreike!! Hanafuda Doujou			
+c61847bca43c5387d19096a86ef109560d71ca9b	super-real-mahjong-premium-collection	japan-c61847bc	Super Real Mahjong - Premium Collection			
+8aabdd45ba2b9e24bdcd8e51f6653736257d4644	the-king-of-fighters-battle-de-paradise	japan-8aabdd45	The King of Fighters - Battle de Paradise			
+a553876c7e04498474f193508effa52c3d59614b	the-last-blade-beyond-the-destiny	usa-europe-a553876c	The Last Blade - Beyond the Destiny			
+db030e02819d50315f15c00b93c3a46f1f89d126	tsunagete-pon-2	japan-db030e02	Tsunagete Pon! 2			

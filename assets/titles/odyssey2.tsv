@@ -1,0 +1,119 @@
+# The releases that the lab runs (forge-sweep's games.rs has the format). What identifies a
+# game is the SHA-1 of its data: these cartridges have no header.
+# Retail Odyssey 2 and Philips Videopac G7000 cartridges only (the harness's guides/rules.md).
+# Prototypes, betas, unlicensed/aftermarket games and BIOS dumps are not here. It has no game data.
+0831c3212a9e0a588a242dcd2b136e350aaceac9	4-en-1-ligne	france-0831c321	4 en 1 Ligne			
+e9a8996c4fb87120d8620ab8876b90ddb48335db	4-in-1-row	europe-e9a8996c	4 in 1 Row			
+9ba0737fdee2918375725bb5230d075a2f847159	alien-invaders-plus	usa-europe-9ba0737f	Alien Invaders - Plus			
+9e7e16744b44fa83fa14c211b2365cf04604e06e	alpine-skiing	usa-europe-9e7e1674	Alpine Skiing			
+086a29eb625c935295157ce62ca9717dffff2af0	armored-encounter-sub-chase	usa-europe-086a29eb	Armored Encounter + Sub Chase			
+6975cf9fed3ee1a2567477921eb851a669d42446	atlantis	usa-europe-6975cf9f	Atlantis			
+c63ad4e9aaa903ded9fcf185caf24e76f8aaf3a9	attack-of-the-timelord	usa-c63ad4e9	Attack of the Timelord			
+14a37a38c582d8822cb78fb0aace221a2fa9a44c	baseball	usa-europe-14a37a38	Baseball			
+d12a242d273c4f4417806c3bcd868a9a0f553854	billard-electrique	france-d12a242d	Billard Electrique			
+283ae5fa1d6e89a5ac921c7f2e21a89a67dd138c	billiard-americain	france-283ae5fa	Billiard Americain			
+9ec331ce8e50ef60de93e615c18327f08b4a24fb	blackjack	france-9ec331ce	Blackjack			
+00ef6868724a6826534da620f34dad207fcb3800	blockout-breakdown	usa-europe-00ef6868	Blockout + Breakdown			
+e15f778efeb95530f8108854b14c404cf63f213a	bombardeio-submarino-tiro-ao-alvo	brazil-en-e15f778e	Bombardeio Submarino + Tiro ao Alvo			
+2630c304b6beb0f8021578277be68e837202895d	bowling-basketball	usa-europe-2630c304	Bowling + Basketball			
+8414605a62e78753e3f8474fa020035596292583	buraco-negro	brazil-en-8414605a	Buraco Negro			
+052bc62eb03e2673a802bab866dd0ab3c39fd584	casino-slot-machine	usa-europe-052bc62e	Casino Slot Machine			
+671a43595b867b7877e723be18825e9e5d5c4ee9	catch-the-ball-noughts-and-crosses	europe-671a4359	Catch the Ball + Noughts and Crosses			
+afa67f2110647753de9dfacb268d96e75d6d8657	chat-et-souris	france-afa67f21	Chat et Souris			
+7162359313f66fe759bdd8a34755a5f62f3cadfb	chess	europe-71623593	Chess			
+431bd5b4ee86e62500eab263e073a585656d16c6	chinese-logic	europe-431bd5b4	Chinese Logic			
+c07c1206db8d4fb5142b38ead52082d4682d70be	clay-pigeon	brazil-en-c07c1206	Clay Pigeon			
+e0aa46211967c880bf7ff39836fe5e73c0302460	comando-noturno	brazil-en-e0aa4621	Comando Noturno			
+c8736250ebf376543256d85cf853e825475e0af6	computer-golf	usa-c8736250	Computer Golf			
+f93c448243db428a4c9e2354596844ed07bb7530	computer-intro	usa-f93c4482	Computer Intro			
+913c1961dfa17b5873428f57429e3809580ff906	computer-programmer	europe-913c1961	Computer Programmer			
+e54fe13ee27884524255063aa6fd69e4598a5104	conflit-cosmique	canada-e54fe13e	Conflit Cosmique			
+508d1475670ba561e7ddf961a4f0cf6d139d168c	conquest-of-the-world	usa-europe-508d1475	Conquest of the World			
+a22f99dcc4aba3126f5b5bbbf2a3890878ac953b	cosmic-conflict	europe-a22f99dc	Cosmic Conflict			
+9f8f10c9e6e1a5e07eb5a6eee4e0fe19fcaee17f	cosmic-conflict	europe-alt-9f8f10c9	Cosmic Conflict			
+dccbf881e21dd02cbaf15ec049e0801118fb9c96	cosmic-conflict	usa-dccbf881	Cosmic Conflict			
+9e44ca9fc9e5def58c61b24274f0cbfb57d559ee	course-de-voitures-autodrome-cryptogramme	france-9e44ca9f	Course de Voitures + Autodrome + Cryptogramme			
+2d78ccbb56e8b43bb8101b2a1932f5e778b9dbc3	demon-attack	usa-europe-2d78ccbb	Demon Attack			
+95ccda2010f756069645e50269142a063c9aabc2	depth-charge-marksman	europe-95ccda20	Depth Charge + Marksman			
+241160f0691a394afe632b5b29969dae2d8f2d34	desafio-chines	brazil-en-241160f0	Desafio Chines			
+20c6e4035ce8dd5a8f331c18ceef1056dc9ce818	dynasty	usa-20c6e403	Dynasty			
+3a032c9be1081db58f28f906940641d74d6bae2b	electronic-table-soccer	usa-europe-3a032c9b	Electronic Table Soccer			
+a6e07b727b4f48d13ce21442911995eb46b99c5d	faire-du-ski	france-a6e07b72	Faire du ski			
+364504ffce1108bcf09a5cc784f7ea2cf141f7b8	football	usa-europe-364504ff	Football			
+d7593ade4d60a6e314e4f18711e8ea59e3c8c3ad	football-electronique-hockey-electronique	france-d7593ade	Football Electronique + Hockey Electronique			
+ad11f3fad2dfd3716445fef3b7d83d479edee0ed	freedom-fighters	usa-europe-ad11f3fa	Freedom Fighters			
+bedb714c88b9aa7a02da9ebcde12446ec8350d18	frogger	brazil-en-bedb714c	Frogger			
+0beda7b36259b3be84d34206a77a35cd3f04892f	frogger	europe-0beda7b3	Frogger			
+c2bf8d92b8827e3071d6ce4c43e34b21afc54f8d	golf	europe-c2bf8d92	Golf			
+12f08273e6c5e97e0a35c4033bd7527bb8a559d3	guerre-laser	france-12f08273	Guerre Laser			
+b5ec5ed9373372de6d70620094af06282c48968d	gunfighter	europe-b5ec5ed9	Gunfighter			
+f39c9801984f97d5a685a4b7a1accd0164a49b43	hockey-soccer	usa-europe-f39c9801	Hockey + Soccer			
+498cb0882d8a692042889e83775a83cf267a1837	i-ve-got-your-number	usa-europe-498cb088	I've Got Your Number			
+00032798bd4cc01323e663e98634b82a74b0dc53	invaders-from-hyperspace	usa-00032798	Invaders from Hyperspace			
+30cbbec570fa0872c13e89ddc312b2f74e3749fb	jeu-de-quilles-basket-ball	france-30cbbec5	Jeu de Quilles + Basket Ball			
+a44587d48e76117838cb6a4cf964321d37efcde1	jumping-acrobats	europe-a44587d4	Jumping Acrobats			
+ee5c0471fc192570fe4575ca65882d3d7b85350d	jumping-acrobats	europe-alt-ee5c0471	Jumping Acrobats			
+d273cf993dfcbca3b65cd4959b45a3009f242bc6	k-c-munchkin	usa-d273cf99	K.C. Munchkin			
+3391e48c0048a2f588d8238bb202e2ec346a6ad4	k-c-s-krazy-chase	usa-europe-3391e48c	K.C.'s Krazy Chase			
+8276ca41e571478eae2dd6add7f79bc7f8bd60de	keyboard-creations	usa-8276ca41	Keyboard Creations			
+b446a2730aefafe71394dbb9850d43c5cf01d367	killer-bees	usa-b446a273	Killer Bees			
+9b73685f7d2008467d4449a3bfedef6e763b5948	kinder-im-verkehr-1	germany-9b73685f	Kinder im Verkehr 1			
+04543bdbea8112f7cc55caef5da9445d08d65e46	la-quete-des-anneaux	france-04543bdb	La Quete des Anneaux			
+85c567c8f38239350a5d04f8cfd9dd7872f448c9	labyrinth-game-a-supermind	europe-85c567c8	Labyrinth Game, A + Supermind			
+b83463b7c40367d4310f142fa15d06d12061f3be	las-vegas	france-b83463b7	Las Vegas			
+3e10fc687b1d07612305f680f24590f99842e62b	las-vegas-blackjack	usa-europe-3e10fc68	Las Vegas Blackjack			
+3d188d49d4a2409f66ac86bcf58d90d35908032b	laser-war	europe-3d188d49	Laser War			
+908387d2446f4c62019017fe262b412dfa040d10	matchmaker-logix-buzzword	usa-908387d2	Matchmaker + Logix + Buzzword			
+4dac55de1afadc1af2ac9166d7d47c462a8e797a	math-a-magic-echo	usa-europe-4dac55de	Math-A-Magic + Echo			
+d96c65670b9a3a4feedcb720807292708951fcd5	mathematicien-echo	france-d96c6567	Mathematicien + Echo			
+6d6659539934255711357537d4fa6e969c3c4754	monkeyshines	usa-europe-6d665953	Monkeyshines			
+8431f56359d80ff6a67c83c50c12fa5d8bc46ff3	morse	europe-8431f563	Morse			
+11065dfbc22dd9ed7609cbcc7f8c6d3bc5b004ee	morse	france-11065dfb	Morse			
+83d06385fd74e3f7c19309e6908a975fa8856f32	munchkin	europe-83d06385	Munchkin			
+ff0ebe9efc275011a0534fd98ca1f4112dae3dab	mur-magique-le	france-ff0ebe9e	Mur Magique, Le			
+7445f4df9017c4d2ea94542d0db335dc18c9d7ed	musician	europe-7445f4df	Musician			
+183b3b1b70db58cc9ada575cc324353f2e89c2ce	newscaster	europe-183b3b1b	Newscaster			
+3cc218587116eb105e95ffce9eb1b5e268258d4a	nightmare	europe-3cc21858	Nightmare			
+01dd021a1bcdafb58cb2bcca051934f05e978c53	nimble-numbers-ned	usa-01dd021a	Nimble Numbers Ned			
+68de402f57eb0c8afefdbc46d80d2bc5520afc68	o-malabarista-jogo-da-velha	brazil-en-68de402f	O Malabarista + Jogo da Velha			
+ba42f5e642f5dc7be231bb0e230ffa77a766c805	o-segredo-do-farao	brazil-en-ba42f5e6	O Segredo do Farao			
+c6a79e721ee501d82d9a1c4f71f98bc23f1e7c7e	out-of-this-world-helicopter-rescue	usa-c6a79e72	Out of This World + Helicopter Rescue			
+661a73bd490cc592815f742eb33b2d3f0066be41	p-t-barnum-s-acrobats	usa-661a73bd	P.T. Barnum's Acrobats			
+ffd525d5c6023409afdcdb2afbda227bc4568304	pachinko	usa-europe-ffd525d5	Pachinko			
+7ea8e5ff3b9f86914774de2aa6f7a4652adcf47a	pairs-space-rendezvous-logic	europe-7ea8e5ff	Pairs + Space Rendezvous + Logic			
+b979ed0c2b8947f764786fcf4444463b3d3ae87d	pick-axe-pete	usa-europe-b979ed0c	Pick Axe Pete			
+8abd1057202ebac12acf3822ed4d965bba02b7de	pocket-billiards	usa-europe-8abd1057	Pocket Billiards			
+d12197942a99d5902de1352bbb5475ab4396c7d0	popeye	brazil-en-d1219794	Popeye			
+a13e7b338ba15820949f51eb862b381ddc6870af	popeye	europe-a13e7b33	Popeye			
+21931ab2b959ed532be36563cc84297fb53c8a21	power-lords	usa-alt-21931ab2	Power Lords			
+e81570282b8ade6b7c0d126c819a95c7011cd063	power-lords	usa-e8157028	Power Lords			
+2a55d179acfd9fe31b5f8f0ed0e2379b584f7c8a	prendre-l-argent-et-fuir	france-2a55d179	Prendre l'Argent et Fuir			
+80d76d5c56fc716a8f7a55166390658c320e4c34	q-bert	europe-80d76d5c	Q-Bert			
+32759c8d502cd8b959da5f03351db7cd46c8f96a	quest-for-the-rings	usa-europe-32759c8d	Quest for the Rings			
+fd354b726bd86dcbe97bcc284cf1e09485dd81ac	samurai	europe-fd354b72	Samurai			
+e0383dd98b85dc2156a859e731ff904b6ebad95b	satellite-attack	europe-e0383dd9	Satellite Attack			
+9ff434312fa9d3b7b63909a9ece01d4e3e87f3b7	secret-of-the-pharaohs	europe-9ff43431	Secret of the Pharaohs			
+7163c3e0d0e926287df670bfa5d5d5c42b5b3cf6	showdown-in-2100-a-d	usa-7163c3e0	Showdown in 2100 A.D.			
+dfed128d213d4192313f85fe2b8716579c2fc995	sid-the-spellbinder	usa-dfed128d	Sid the Spellbinder			
+fc798f3cf770e8bf5f9a4064b6a4ca66e5a4eb71	smithereens	usa-fc798f3c	Smithereens			
+29d078f587be2afa4612800c64a5af72705e5681	speedway-spin-out-crypto-logic	usa-europe-29d078f5	Speedway + Spin-out + Crypto-logic			
+50763429d12206d7bf9fad6a6bd6076a34d54b51	stone-sling	europe-50763429	Stone Sling			
+98c1f3a9726fe1ba880d43f0ba004821c4cbec6c	super-bee	brazil-en-98c1f3a9	Super Bee			
+dfcfd9c019773e703aa130bc55f5b2f972ece8f0	super-bee	europe-dfcfd9c0	Super Bee			
+46716a927b902759bfe252022f84186098fb5863	super-cobra	brazil-en-46716a92	Super Cobra			
+5521ff83e3be32c38205472b2df49eb507249dc2	super-cobra	europe-5521ff83	Super Cobra			
+8c181f4835d53a358ecb8e4385e087ee942b4b4f	take-the-money-and-run	usa-europe-8c181f48	Take the Money and Run			
+cae4e1f3ee090ec423aff89102f359b9e14dba41	the-blobbers	europe-cae4e1f3	The Blobbers			
+d54b1d5667bf90368dddab55a91955b1789f177c	the-great-wall-street-fortune-hunt	usa-europe-d54b1d56	The Great Wall Street Fortune Hunt			
+f9727e6c5a941518187c08e5f5d104460ac3b3e3	the-mousing-cat	europe-f9727e6c	The Mousing Cat			
+d0070e12d6b0f406dab6e1fa550ab01509c9362e	thunderball	usa-europe-d0070e12	Thunderball			
+1fdca749675f62212d0b79c5f0911bcabc4e4e11	turtles	europe-1fdca749	Turtles			
+ee456305397ecbd54fffa0bb7a894f53976d2a7c	turtles	usa-ee456305	Turtles			
+40458eaf84a71f509b4069775e49551ce5152697	type-tell	usa-40458eaf	Type & Tell			
+0e819a4b0f17520da24ff79901197f5397cb9a26	ufo	usa-0e819a4b	UFO			
+e90f2a33e41d9bd4c50e96eacc483bc99e53993b	verkehrsspiele-1	germany-e90f2a33	Verkehrsspiele 1			
+0904ea45c011d12857477db04b4d1c87544f27e6	verkehrsspiele-2	germany-0904ea45	Verkehrsspiele 2			
+830c9b3628f2e9c4f8c882024dd912b9d7610765	volleyball	usa-europe-830c9b36	Volleyball			
+9ea8d921ca03699f74e53e25b139632391838c7d	volleyball-electronique	france-9ea8d921	Volleyball Electronique			
+af9db337a2edbb3fe79a3d50f1b4ec1b007f4a52	wall-street	brazil-en-af9db337	Wall Street			
+e56b674c832e5a7cad977cc76779548fdd2f338e	war-of-nerves	usa-europe-e56b674c	War of Nerves			

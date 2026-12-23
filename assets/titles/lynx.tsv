@@ -1,0 +1,77 @@
+# The releases that the lab runs (forge-sweep games.rs has the format). What identifies a
+# game is the SHA-1 of its headerless ROM payload (stripping any 64-byte LNX header).
+# Retail licensed Atari Lynx cartridges only (the harness guides/rules.md).
+# Prototypes, betas, demos, unlicensed/pirate dumps, test cartridges, and BIOS dumps are left out.
+c2bf00de769895cbed03c056eb9c8fa1a7ea59ef	a-p-b	usa-europe-c2bf00de	A.P.B.			
+74441b96ce5bf2be68945fbe93bda259f97816b7	awesome-golf	usa-europe-74441b96	Awesome Golf			
+b30a1fe12dc3e69e1a179a5e4d1799d93996fc24	baseball-heroes	usa-europe-b30a1fe1	Baseball Heroes			
+46ae8e1504e2944525d535280a3ed32e0873788a	basketbrawl	usa-europe-46ae8e15	Basketbrawl			
+2e25b17a221d4d9598811fbf84ab0da3016f26e4	batman-returns	usa-europe-2e25b17a	Batman Returns			
+4577550d20a22cb685d51b411396d5085a852be6	battle-wheels	usa-europe-4577550d	Battle Wheels			
+fb50ddee638aa316c7eae6d50961e3b69b112c4f	battlezone-2000	usa-europe-fb50ddee	Battlezone 2000			
+f09ce08d93a479feaceceb79eb48b337aff49fae	bill-and-ted-s-excellent-adventure	usa-europe-f09ce08d	Bill & Ted's Excellent Adventure			
+ae177cf76953b7e0a56b03096bb5c9c9c9051177	block-out	usa-europe-ae177cf7	Block Out			
+be08076586f76db368db1769380dcbb6de2a6513	blue-lightning	world-be080765	Blue Lightning			
+cb9f78ffb02216979a03abb66301e4d3a8f01bfe	bubble-trouble	usa-europe-cb9f78ff	Bubble Trouble			
+f13e010102ca527a9c393acb52bb949a1ba93e3e	california-games	world-f13e0101	California Games			
+f115bb5f98992d98c8d11b1daa68bb1961b59660	checkered-flag	usa-europe-f115bb5f	Checkered Flag			
+6a90e6627086e13d99bacbcaafea7ab2f6aba8a0	chip-s-challenge	world-6a90e662	Chip's Challenge			
+3364bde38508c5c4fed5575295cc80c6f72edebe	crystal-mines-ii	usa-europe-3364bde3	Crystal Mines II			
+3149d8ba5661fd61dc94d518a0cb6d7b3a8f319f	desert-strike-return-to-the-gulf	usa-europe-3149d8ba	Desert Strike - Return to the Gulf			
+0dad2286934c6a317407db066f00233c27f54bbe	dinolympics	usa-europe-0dad2286	Dinolympics			
+ca856dc880663d7f105ae5aa2ff160b9fc209f92	dirty-larry-renegade-cop	usa-europe-ca856dc8	Dirty Larry - Renegade Cop			
+7fc3663bec878b138cfc51f14154823f9701c9e7	double-dragon	usa-europe-7fc3663b	Double Dragon			
+8f393f0fa8ce832e6298db72f539ce4b961700e2	dracula-the-undead	usa-europe-8f393f0f	Dracula - The Undead			
+5bd6614bc98a882ec2f465278fe4f1ed6a4e972b	electrocop	world-5bd6614b	Electrocop			
+f1d0390a36055ef2b7cb5f7ce44f622a63d82e80	european-soccer-challenge	usa-europe-f1d0390a	European Soccer Challenge			
+766ed1a28528535338e176559a145afaffacf3ef	fat-bobby	usa-europe-766ed1a2	Fat Bobby			
+4eb4d3eb29231b2e36d8ef6ede64a568f469c5fe	gates-of-zendocon	world-4eb4d3eb	Gates of Zendocon			
+41d27f0717a93d05a9d3d1110f571f791d330f55	gauntlet-the-third-encounter	world-41d27f07	Gauntlet - The Third Encounter			
+298163cf4355d0e8aaba264cd7dcd828b1fc6bec	gordo-106	usa-europe-298163cf	Gordo 106			
+6d33abd50d46f900e8762d6e64b51e647ea98b07	hard-drivin	usa-europe-6d33abd5	Hard Drivin'			
+707af2b63c75b777ec519b63f0b8e86565356357	hockey	usa-europe-707af2b6	Hockey			
+fc0c7cabf3a2ee821f7441b71d19d52205f97721	hydra	usa-europe-fc0c7cab	Hydra			
+78c295af3a57b5bd7d7e1d13ab13ad67885c4e89	ishido-the-way-of-stones	usa-europe-78c295af	Ishido - The Way of Stones			
+d9c4220653b2dfbd6b26c0a0c81c40cb3108ee85	jimmy-connors-tennis	usa-europe-d9c42206	Jimmy Connors' Tennis			
+ead01f532bcaf535065dfd66b26d04b484d0066e	joust	usa-europe-ead01f53	Joust			
+a1d2dc0771f4a30e539ab3261a21cc71adc71550	klax	world-a1d2dc07	Klax			
+20e9011c922f06d9c8823f15c71e005ac2268295	krazy-ace-miniature-golf	usa-europe-20e9011c	Krazy Ace - Miniature Golf			
+ae1bd18b30dd9ae67472c4c532f4d65d23324555	kung-food	usa-europe-ae1bd18b	Kung Food			
+4d430b1aacf207a631f81b2089688b82267d0394	lemmings	usa-europe-4d430b1a	Lemmings			
+4b82a9bc02330c9213c2bbd74d547d520c4e6fa3	lynx-casino	usa-europe-4b82a9bc	Lynx Casino			
+9c3d8037d347c0ff23d941eff8b575a4f2f051da	malibu-bikini-volleyball	usa-europe-9c3d8037	Malibu Bikini Volleyball			
+ff644034cd840f8c13b643c44ec2c685290e0326	ms-pac-man	world-ff644034	Ms. Pac-Man			
+caea445bddcf75bcbe13920718279220d1acb869	nfl-football	usa-europe-caea445b	NFL Football			
+a40b5dabff9c2f6114fdbc587c72312704d7fabb	ninja-gaiden	usa-europe-a40b5dab	Ninja Gaiden			
+37861cc3025d9addbace8d07c8f65961cba29eaa	ninja-gaiden-iii-the-ancient-ship-of-doom	usa-europe-37861cc3	Ninja Gaiden III - The Ancient Ship of Doom			
+58b57835703e3145a54e1c0ada38c9218bf4cd3d	pac-land	usa-europe-58b57835	Pac-Land			
+537bae2c336dc9925f10505d4040965ca7434f5d	paperboy	world-537bae2c	Paperboy			
+d9f911dc35a6b70ba38569d47c96da25ffc7f40e	pinball-jam	usa-europe-d9f911dc	Pinball Jam			
+30f8c7acf41a988578768b251e88b636462752cb	pit-fighter	usa-europe-30f8c7ac	Pit-Fighter			
+1ad5386f43f60d848a40ee1237e5bd153faea23f	power-factor	usa-europe-1ad5386f	Power Factor			
+30b8369ea396347d4847990691d880c313aacae7	qix	usa-europe-30b8369e	QIX			
+771dbf246386da37670324d34066671f3f43ac0e	rampage	world-771dbf24	Rampage			
+3c3a0729bb4ddecf5e5fd2d9ced4671d2e0e702e	rampart	usa-europe-3c3a0729	Rampart			
+20233381f12a48bc61b2c4b7a8f602a2c8ebc8ba	roadblasters	world-20233381	RoadBlasters			
+144e4aa67babc8f3e24c5547f8664c3c6cff8601	robo-squash	world-144e4aa6	Robo-Squash			
+04048aa47c0ff99647608d4d1ccf48ba881a0f89	robotron-2084	usa-europe-04048aa4	Robotron 2084			
+8743769af583af681fd1d96aadb533d26b1b510d	rygar	world-8743769a	Rygar			
+aa570dbbf4682da3297286fc69617c3c9aca2f18	s-t-u-n-runner	usa-europe-aa570dbb	S.T.U.N. Runner			
+df57cd7f119fa6af8f9b24942f0f12314b301075	scrapyard-dog	usa-europe-df57cd7f	Scrapyard Dog			
+8b891b5dafba71740294c8dc818717d3b00be3a5	shadow-of-the-beast	usa-europe-8b891b5d	Shadow of the Beast			
+9e67e05545934a7d375597b0e8c469468c5748a4	shanghai	world-9e67e055	Shanghai			
+773946365ecf3c862cfa21167750140e4b1adad2	steel-talons	usa-europe-77394636	Steel Talons			
+d15c7382346cae6296e83ef494a8aec3adaf949c	super-asteroids-missile-command	usa-europe-d15c7382	Super Asteroids, Missile Command			
+9bf10edfedde85467f159afb48d02f1ca43be8f4	super-off-road	usa-europe-9bf10edf	Super Off-Road			
+d6c18bf5e625cbac7434ef0d600ad0da667f24cd	super-skweek	usa-europe-d6c18bf5	Super Skweek			
+256d55e8e9478c53e340321c858df6710a9f69a6	switchblade-ii	usa-europe-256d55e8	Switchblade II			
+f6afa50f161fffe5975cf5688a9314b8039d940f	the-fidelity-ultimate-chess-challenge	usa-europe-f6afa50f	The Fidelity Ultimate Chess Challenge			
+2b9c665456d17726ea57fd06ce2754a14382dc99	todd-s-adventures-in-slime-world	world-2b9c6654	Todd's Adventures in Slime World			
+242fee76ea2ae263511df5d8bd3f7b0ddc81757d	toki	usa-europe-242fee76	Toki			
+e63cc54e34840a4e3c1aa5bbce4e406895e44534	tournament-cyberball	usa-europe-e63cc54e	Tournament Cyberball			
+1186b3216830c5bbeac6b39aab1039eef27f0785	turbo-sub	usa-europe-1186b321	Turbo Sub			
+47c32e4d816dde797b6bba2019f2e296bdad02dd	viking-child	usa-europe-47c32e4d	Viking Child			
+2c376581ac20fb5de8538b51820e1f007cca8260	warbirds	usa-europe-2c376581	Warbirds			
+40100a0db681b4efca4a491c88bf76a19105336f	world-class-soccer	usa-europe-40100a0d	World Class Soccer			
+5ff3c39a6919db6d2270bb22e80e7680550c47ba	xybots	usa-europe-5ff3c39a	Xybots			
+7005cdfa0a2e4a9611266ce50493cbb32351e069	zarlor-mercenary	world-7005cdfa	Zarlor Mercenary			

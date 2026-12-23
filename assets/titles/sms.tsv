@@ -1,0 +1,890 @@
+# The releases that the lab runs (forge-sweep's games.rs has the format). What identifies a
+# game is the SHA-1 of its data: these cartridges have no header to take off.
+# Retail games only (the harness's guides/rules.md): those licensed by Sega, Tec Toy's in Brazil
+# among them. Prototypes, betas, demos, unlicensed and aftermarket games, later re-releases (Virtual
+# Console, collections, the Mega Drive 4's and the Master System Evolution's built-in games),
+# programs (the Game Gear's "GG Portrait" photo programs too, as the owner decided) and test
+# cartridges are not here. Files with the same data are one release, named by
+# all their regions. It has no game data.
+# The Master System and Mark III. A `.sms` file runs on the console that its header is for.
+2012763dc08dedc68af8538698bd66618212785d	20-em-1	brazil-2012763d	20 em 1			
+08a79905767b8e5af8a9c9c232342e6c47588093	ace-of-aces	europe-brazil-08a79905	Ace of Aces			
+5dbcfb75958f4cfa1b61d9ea114bab67787b113e	action-fighter	japan-europe-5dbcfb75	Action Fighter			
+b462246fed3cbb9dc3909a2d5befaec65d7a0014	action-fighter	usa-europe-brazil-rev-1-b462246f	Action Fighter			
+2a9090ed365e7425ca7a59f87b942c16b376f0a3	aerial-assault	europe-brazil-2a9090ed	Aerial Assault			
+e57b1d4476ca33d18d9071e022ddc9cc702d6497	aerial-assault	usa-brazil-e57b1d44	Aerial Assault			
+51531df038783c84640a0cab93122e0b59e3b69a	after-burner	world-51531df0	After Burner			
+4edd1b62abbbf2220961a06eb139db1838fb700b	air-rescue	europe-brazil-4edd1b62	Air Rescue			
+585967f400473e289cda611e7686ae98ae43172e	aladdin	europe-brazil-585967f4	Aladdin			
+cba75b0d54df3c9a8e399851a05c194c7a05fbfe	aleste	japan-cba75b0d	Aleste			
+2d0a581da1c787b1407fb1cfefd0571e37899978	alex-kidd-high-tech-world	usa-europe-brazil-2d0a581d	Alex Kidd - High-Tech World			
+8cecf8ed0f765163b2657be1b0a3ce2a9cb767f4	alex-kidd-in-miracle-world	usa-europe-8cecf8ed	Alex Kidd in Miracle World			
+6d052e0cca3f2712434efd856f733c03011be41c	alex-kidd-in-miracle-world	usa-europe-brazil-rev-1-6d052e0c	Alex Kidd in Miracle World			
+e7c7c24e208afb986ab389883f98a1b5a8249fea	alex-kidd-in-shinobi-world	usa-europe-brazil-e7c7c24e	Alex Kidd in Shinobi World			
+62fdc25501e17b87c355378562c3b1966e5f9008	alex-kidd-no-miracle-world	japan-62fdc255	Alex Kidd no Miracle World			
+6dbf2684c3dfea7442d0b40a9ff7c8b8fc9b1b98	alex-kidd-the-lost-stars	world-6dbf2684	Alex Kidd - The Lost Stars			
+7706485b735f5d7f7a59c7d626b13b23e8696087	alf	usa-7706485b	Alf			
+be40ffc72ee19620a8bac89d5d96bbafcefc74e7	alien-3	europe-brazil-be40ffc7	Alien 3			
+aece64ecbfbe08b199b29df9bc75743773ea3d34	alien-storm	europe-brazil-aece64ec	Alien Storm			
+5d786476b275de34efb95f576dd556cf4b335a83	alien-syndrome	japan-5d786476	Alien Syndrome			
+0da0b9755b6a6ef145ec3b95e651d2a384b3f7f9	alien-syndrome	usa-europe-brazil-0da0b975	Alien Syndrome			
+413986f174799f094a8dd776d91dcf018ee17290	altered-beast	usa-europe-brazil-413986f1	Altered Beast			
+fff4006fe47de8138db246af8863e28b81718abe	american-baseball	europe-brazil-fff4006f	American Baseball			
+986b860465fc9748c6be1815c0e4c0ea94473040	american-pro-football	europe-986b8604	American Pro Football			
+81dbacad4739b98281c750d9af21606275398fc8	andre-agassi-tennis	europe-brazil-81dbacad	Andre Agassi Tennis			
+74057d3b7f384c91871a2db2fbc86d3e700c45e5	anmitsu-hime	japan-74057d3b	Anmitsu Hime			
+44ed3aeaa4c8a627b88c099b184ca99710fac0ad	arcade-smash-hits	europe-44ed3aea	Arcade Smash Hits			
+a4b63ed417380f8170091e66c0417123799a731f	argos-no-juujiken	japan-a4b63ed4	Argos no Juujiken			
+77a35c0b622786183d6703a5d7546728db44b68d	ariel-the-little-mermaid	brazil-77a35c0b	Ariel - The Little Mermaid			
+1b4f7eca8a3f04ead404e6f439a6c49a0d0500df	as-aventuras-da-tv-colosso	brazil-1b4f7eca	As Aventuras da TV Colosso			
+e9f90d63320295e4bd9a87e6078186c5efb7e84e	ashura	japan-e9f90d63	Ashura			
+835217550ecb92422d887a3353ff43890c71566b	assault-city	europe-brazil-usa-light-phaser-83521755	Assault City			
+ea46350ce4827b282b73600a7f4feadbec7c0ed4	assault-city	europe-joypad-ea46350c	Assault City			
+70e311421467acd01e55f1908eae653bf20de175	asterix	europe-brazil-70e31142	Asterix			
+ae56c708bc197f462b68c3e5ff9f0379d841c8b0	asterix	europe-brazil-rev-1-ae56c708	Asterix			
+5e409247f6a611437380b7a9f0e3cccab5dd1987	asterix-and-the-great-rescue	europe-brazil-5e409247	Asterix and the Great Rescue			
+de6a32a548551553a4b3ae332f4bf98ed22d8ab5	asterix-and-the-secret-mission	europe-brazil-de6a32a5	Asterix and the Secret Mission			
+8370957b1192349d0a610437cd5d91ea4e3892c4	astro-flash	japan-8370957b	Astro Flash			
+901697a3535ad70190647f34ad5b30b695d54542	astro-warrior	japan-usa-brazil-901697a3	Astro Warrior			
+2b3a9da256f2918b859ebcb6ffa1b36a09e7595d	astro-warrior-and-pit-pot	europe-2b3a9da2	Astro Warrior & Pit Pot			
+b6819b014168aaa03b65dae97ba6cd5fa0d7f0d9	ayrton-sennas-super-monaco-gp-ii	europe-brazil-b6819b01	Ayrton Senna's Super Monaco GP II			
+317775a17867530a8fe3a5b17b681d5ada351432	aztec-adventure	world-317775a1	Aztec Adventure			
+31af58e655e12728b01e7da64b46934979b82ecf	back-to-the-future-part-ii	europe-brazil-31af58e6	Back to the Future Part II			
+7d67dd38fea5dba4224a119cc4840f6fb8e023b9	back-to-the-future-part-iii	europe-7d67dd38	Back to the Future Part III			
+07d8f300b3a3542734fcd24fa8312fe99fbfef0e	baku-baku	brazil-07d8f300	Baku Baku			
+661bbe20f01b7afb242936d409fdd30420c6de5f	bank-panic	europe-brazil-661bbe20	Bank Panic			
+0fa1156931c83763bc6906efce75045327cdd7aa	basketball-nightmare	europe-brazil-0fa11569	Basketball Nightmare			
+0ccc0e2d91a345c39a7406e148da147a2edce979	batman-returns	europe-brazil-0ccc0e2d	Batman Returns			
+cfa8721d4fc71b1f14e9a06f2db715a6f88be7dd	battle-out-run	europe-brazil-cfa8721d	Battle Out Run			
+0854e36d3bb011e712a06633f188c0d64cd65893	battlemaniacs	brazil-0854e36d	Battlemaniacs			
+7c5524cff2de9b694e925297e8e74c7c8d292e46	black-belt	usa-europe-brazil-7c5524cf	Black Belt			
+b786d15b26b914c24cd1c36a8fca41b215c0a4e7	blade-eagle-3-d	world-b786d15b	Blade Eagle 3-D			
+77cc767bfae01e9cc81612c780c939ed954a6312	bmx-trial-alex-kidd	japan-77cc767b	BMX Trial - Alex Kidd			
+d754ef2b6e05c76502c02c71dbfcf6150ee12f6f	bomber-raid	world-d754ef2b	Bomber Raid			
+bbaedefa0bb489ece4bbd965f09a417be4b76cc7	bonanza-bros	europe-brazil-bbaedefa	Bonanza Bros.			
+e1f8da3897f0756c8764ece6605f940ce79e81ca	bonkers-wax-up	brazil-e1f8da38	Bonkers Wax Up!			
+6c9f52cdae96541020eaaa543ca6f729763f3ada	bram-stokers-dracula	europe-6c9f52cd	Bram Stoker's Dracula			
+44876b44089b4174858e54202e567e02efa76859	bubble-bobble	europe-brazil-44876b44	Bubble Bobble			
+4b1975190ac9d6281325de0925980283fdce51ca	buggy-run	europe-brazil-4b197519	Buggy Run			
+d0f8298bb2a30a3569c65372a959612df3b608db	california-games	usa-europe-brazil-d0f8298b	California Games			
+5c7d99ba54caf9a674328df787a89e0ab4730de8	california-games-ii	europe-5c7d99ba	California Games II			
+88402392e93b220632a61e0c07731a7ed087cbef	captain-silver	japan-europe-brazil-88402392	Captain Silver			
+7c2b23f4a806c89a533f27e190499243e7311c47	captain-silver	usa-7c2b23f4	Captain Silver			
+8353b86965a87c724b95bb768d00dc84eeadce96	casino-games	usa-europe-8353b869	Casino Games			
+4e40155720957a0ca7cf67d7c99bbc178e2f0fd4	castelo-ra-tim-bum	brazil-4e401557	Castelo Ra-Tim-Bum			
+c31d80429801e8c927cb0536d66a16d51788ff4f	castle-of-illusion-starring-mickey-mouse	usa-europe-brazil-c31d8042	Castle of Illusion Starring Mickey Mouse			
+c200b5e585d59f8bfcbb40fd6d4314de8abcfae3	castle-of-illusion-starring-mickey-mouse	usa-europe-brazil-rev-1-c200b5e5	Castle of Illusion Starring Mickey Mouse			
+e1d0b1b25b7d9bb423dadfe792bd177e01bc2ca2	champions-of-europe	europe-brazil-e1d0b1b2	Champions of Europe			
+d11eefe122de42a73d221d9efde1086d4a8ce147	championship-hockey	europe-d11eefe1	Championship Hockey			
+6590080f5db87afab1286f11ce77c60c3167b2b7	chapolim-x-dracula-um-duelo-assustador	brazil-6590080f	Chapolim x Dracula - Um Duelo Assustador			
+09edc943fc6da8657231b09f75d5e5c6bbbac24d	cheese-cat-astrophe-starring-speedy-gonzales	europe-brazil-09edc943	Cheese Cat-astrophe Starring Speedy Gonzales			
+856e741eec9692fcc3b22c5c5642f54482e6e00b	choplifter	usa-europe-brazil-856e741e	Choplifter			
+9f987e022090a40506b78d89523e9f88b3bb0c0b	chouon-senshi-borgman	japan-9f987e02	Chouon Senshi Borgman			
+0199c62afb5c09f09999a4815079875b480129f3	chuck-rock	europe-brazil-0199c62a	Chuck Rock			
+b966120d9eacea683bc136c405c50a81763ecab8	chuck-rock-ii-son-of-chuck	brazil-b966120d	Chuck Rock II - Son of Chuck			
+46c326d7eb73b0393de7fc40bf2ee094ebab482d	chuck-rock-ii-son-of-chuck	europe-46c326d7	Chuck Rock II - Son of Chuck			
+b936276b272d8361bca8d7b05d1ebc59f1f639bc	cloud-master	usa-europe-brazil-b936276b	Cloud Master			
+3d16b0954b5419b071de270b44d38fc6570a8439	columns	usa-europe-brazil-3d16b095	Columns			
+33c21d164fd3cdf7aa9e7e0fe1a3ae5a491bd9f5	comical-machine-gun-joe	japan-33c21d16	Comical Machine Gun Joe			
+cf36c1900d1c658cbfd974464761d145af3467c8	cool-spot	europe-cf36c190	Cool Spot			
+f46f716dd34a1a5013a2d8a59769f6ef7536a567	cosmic-spacehead	europe-f46f716d	Cosmic Spacehead			
+b6131585cb944d7fae69ad609802a1b5d51b442f	cyborg-hunter	usa-europe-brazil-b6131585	Cyborg Hunter			
+50ab645971b7d9c25a0a93080f70f3a9c6910c59	daffy-duck-in-hollywood	europe-brazil-50ab6459	Daffy Duck in Hollywood			
+c99f2562117a2bf7100a3992608e9a2bcb50df35	danan-the-jungle-fighter	europe-brazil-c99f2562	Danan - The Jungle Fighter			
+0236c5239c924b425a99367260b9ebfa8b8e0bca	dead-angle	usa-europe-brazil-0236c523	Dead Angle			
+26ec82b96650a7329b66bf90b54b869c1ec12f6b	deep-duck-trouble-starring-donald-duck	europe-brazil-26ec82b9	Deep Duck Trouble Starring Donald Duck			
+60e2b6ec69d73dd73c1ef846634942c81800655b	desert-speedtrap-starring-road-runner-and-wile-e-coyote	europe-brazil-60e2b6ec	Desert Speedtrap Starring Road Runner and Wile E. Coyote			
+e6181baef80ecc88b3eb82a46cf93793f06e01f1	desert-strike	europe-e6181bae	Desert Strike			
+b788f0394aafbc213e6fa6dcfae40ebb7659f533	dick-tracy	usa-europe-brazil-b788f039	Dick Tracy			
+c01cf44eee335d509dc20a165add8514e7fbb7c4	doki-doki-penguin-land-uchuu-daibouken	japan-c01cf44e	Doki Doki Penguin Land - Uchuu Daibouken			
+cad5532af94ed75c0ada8820a83fa04d22f7bef5	double-dragon	world-cad5532a	Double Dragon			
+d2428baf22da8a70a08ff35389d59030ce764372	double-hawk	europe-d2428baf	Double Hawk			
+51f9ce05e383983ce1fe930ec178406b277db69c	double-target-cynthia-no-nemuri	japan-51f9ce05	Double Target - Cynthia no Nemuri			
+89df035da8de68517f82bdf176d3b3f2edcd9e31	dr-robotniks-mean-bean-machine	europe-brazil-89df035d	Dr. Robotnik's Mean Bean Machine			
+021c6983fdab4b0215ca324734deef0d32c29562	dragon-crystal	europe-brazil-021c6983	Dragon Crystal			
+3d41a4e3b9ffc3e2ba87bd89baf13271f8560775	dragon-the-bruce-lee-story	europe-3d41a4e3	Dragon - The Bruce Lee Story			
+258901a74176fc78f9c669cd7d716da0c872ca67	dynamite-duke	europe-brazil-258901a7	Dynamite Duke			
+2a513aef0f0bdcdf4aaa71e7b26a15ce686db765	dynamite-dux	europe-brazil-2a513aef	Dynamite Dux			
+12877c1c9bfba6462606717cf0a94f700ac970e4	dynamite-headdy	brazil-12877c1c	Dynamite Headdy			
+075297d2f3a8ec4c399eaeab6b60e246e11b41fe	e-swat	usa-europe-brazil-075297d2	E-SWAT			
+c481b4e5ca136fbb4105ae465259125392faffd3	e-swat	usa-europe-brazil-rev-a-c481b4e5	E-SWAT			
+a1966c2d8e75ea17df461a46c4a1a8b0b5fecd4e	earthworm-jim	brazil-a1966c2d	Earthworm Jim			
+3bfdef48f27f2e53e2c31cb9626606a1541889dd	ecco-the-dolphin	europe-brazil-3bfdef48	Ecco The Dolphin		Ecco the Dolphin	
+61cef405e5bc71f1a603881c025bc245a8d14be4	ecco-the-tides-of-time	brazil-61cef405	Ecco - The Tides of Time			
+7a0216af8d4a5aeda1d42e2703f140d08b3f92f6	enduro-racer	japan-7a0216af	Enduro Racer			
+10dc132166c1aa47ca7b89fbb1f0a4e56b428359	enduro-racer	usa-europe-brazil-10dc1321	Enduro Racer			
+de63ca2f59adb94fac87623fe68de75940397449	f-16-fighter	usa-europe-brazil-de63ca2f	F-16 Fighter			
+0f60f545ce99366860a94fbb115ce7d8531ab7ba	f-16-fighting-falcon	japan-0f60f545	F-16 Fighting Falcon			
+a8f083b3db721b672b5b023d673a64577cb48ef3	f-16-fighting-falcon	usa-a8f083b3	F-16 Fighting Falcon			
+247fd74485073695a88f6813482f67516860b3a0	f1	europe-brazil-247fd744	F1			
+dfbf0186d497cf53d1f21a9430991ed4124cc4c2	family-games	japan-dfbf0186	Family Games			
+4202ce26832046c7ca8209240f097a8a0a84d981	fantastic-dizzy	europe-4202ce26	Fantastic Dizzy			
+b486d8be0cf669117e134f9e53a452bf71097479	fantasy-zone	japan-b486d8be	Fantasy Zone			
+0278cd120dc3a7707eda9314c46c7f27f9e8fdda	fantasy-zone	world-rev-1-0278cd12	Fantasy Zone			
+b84831378c7c19798b6fd560647e2941842bb80a	fantasy-zone-ii	usa-europe-brazil-b8483137	Fantasy Zone II			
+60d8135e8f15fe48f504d0ec69010a4b886dcda8	fantasy-zone-ii-opa-opa-no-namida	japan-60d8135e	Fantasy Zone II - Opa-Opa no Namida			
+a2cd356826c8116178394d8aba444cb636ef784e	fantasy-zone-the-maze	usa-europe-brazil-a2cd3568	Fantasy Zone - The Maze			
+81dd4d7f1376e639cabebecdc821e9b5a635952b	ferias-frustradas-do-pica-pau	brazil-81dd4d7f	Ferias Frustradas do Pica Pau			
+360073cb28e87a05b7f3a5922a24601981330046	fifa-international-soccer	brazil-360073cb	FIFA International Soccer			
+ab585612fddb90b5285e2804f63fd7fb7ba02900	final-bubble-bobble	japan-ab585612	Final Bubble Bobble			
+f934b35d27330cc2737d6a2d590dcef56004b983	fire-and-forget-ii	europe-f934b35d	Fire & Forget II			
+0e12ce919cda400b8681e18bdad31ba74f07a92b	fire-and-ice	brazil-0e12ce91	Fire & Ice			
+3f034429b23b6976c961595c1bcbd68826cb760d	forgotten-worlds	europe-brazil-3f034429	Forgotten Worlds			
+b1afa682b2f70bfc4ab2020d7c3047aabbaf9a24	fushigi-no-oshiro-pit-pot	japan-b1afa682	Fushigi no Oshiro Pit Pot			
+144bd2f8f6e480829c50f71baa370a838e8cec41	g-loc-air-battle	europe-brazil-144bd2f8	G-LOC - Air Battle			
+62c0ca61ad8f679f90f253ab6bbffd0c7737a8c0	gain-ground	europe-brazil-62c0ca61	Gain Ground			
+e8bcc3621e30ee445a74e6ddbe0842d0a6753f36	galactic-protector	japan-e8bcc362	Galactic Protector			
+54fe2f686fb9ec3e34b41d58778118b11f920440	galaxy-force	europe-brazil-54fe2f68	Galaxy Force			
+874289a1e8110312db48c5111fbf8e70b2426b5f	galaxy-force	usa-874289a1	Galaxy Force			
+c0ee197e93c9ec81f5b788e8d6b20b3ab57d2259	game-box-serie-esportes-radicais	brazil-c0ee197e	Game Box Serie Esportes Radicais			
+57f0972109cb6f9a74c65d70d6497bc02fdfc942	gangster-town	usa-europe-brazil-57f09721	Gangster Town			
+4e583ce9b95e20ecddc6c1dac9941c28a3e80808	gauntlet	europe-brazil-4e583ce9	Gauntlet			
+d0ddb71c6ca823c53d7e927a0de7de4b56745331	george-foremans-ko-boxing	europe-brazil-d0ddb71c	George Foreman's KO Boxing			
+d82145b582e21ae5cb562030b5042ec85d440add	geraldinho	brazil-d82145b5	Geraldinho			
+051e74c499c6792f891668a7be23a11c2c4087af	ghost-house	japan-051e74c4	Ghost House			
+cbce4c5d819be524f874ec9b60ca9442047a6681	ghost-house	usa-europe-brazil-cbce4c5d	Ghost House			
+8945a9dfc99a2081a6fb74bbabf8feaac83a7e1a	ghostbusters	usa-europe-brazil-8945a9df	Ghostbusters			
+b193e624795b2beb741249981d621cb650c658db	ghoulsn-ghosts	usa-europe-brazil-b193e624	Ghouls'n Ghosts			
+189ee1d4250a1f33e97053aa804a97b4e1467728	global-defense	usa-europe-brazil-189ee1d4	Global Defense			
+e2e2f45e43f0d4fa5974327e96d7c3ee7f057fad	global-gladiators	europe-brazil-e2e2f45e	Global Gladiators			
+77f1e788f43fb59456f982472f02f109f53c7918	gokuaku-doumei-dump-matsumoto	japan-77f1e788	Gokuaku Doumei Dump Matsumoto			
+d92538cb16a7a456255fa0da2bd8d0f588cd12ab	golden-axe	usa-europe-brazil-d92538cb	Golden Axe			
+fbda0486b393708a89756bb57d116ad6007484e4	golden-axe-warrior	usa-europe-brazil-fbda0486	Golden Axe Warrior			
+d0b964dd7cd8ccdd730de4d8e4bb2e87bea7686e	golfamania	europe-brazil-d0b964dd	Golfamania			
+cb8c2de9a8e91c0e4e60e5d4d9958e671d84da4c	golvellius-valley-of-doom	usa-europe-brazil-cb8c2de9	Golvellius - Valley of Doom			
+3083069782c7cfcf2cc1229aca38f8f2971cf284	gp-rider	europe-brazil-30830697	GP Rider			
+e6eaaec61bec32dee5161ae59a7a0902f0d05dc9	great-baseball	japan-e6eaaec6	Great Baseball			
+b332344eb529bad29dfb582633e787f7e42f71ae	great-baseball	usa-europe-b332344e	Great Baseball			
+2fdb7ebce61e316ded27b575535d4f475c9dd822	great-basketball	world-2fdb7ebc	Great Basketball			
+a768f44ce7e50083ffe8c4b5e3ac93ceb7bd3266	great-football	world-a768f44c	Great Football			
+417739aa248032f5aebe05750a5de85346e36712	great-golf	japan-417739aa	Great Golf			
+3c0b12cfb70f2515429b6e88e0753d69dbb907ab	great-golf	world-3c0b12cf	Great Golf			
+a7b76be9d3ed5d6a94917e444a188767ede1cc79	great-ice-hockey	japan-usa-a7b76be9	Great Ice Hockey			
+7d1a381be96474f18ba1dac8eaf6710010b0e481	great-soccer	europe-7d1a381b	Great Soccer			
+110536303b7bccc193bef4437ba5a9eb6fd4ac8e	great-soccer	japan-11053630	Great Soccer			
+e7f3529689cd29be3fa02f94266e4ee8e0795d7d	great-tennis	japan-e7f35296	Great Tennis			
+b9e3284c7b557eed84661c98bc733d32b46c7a07	great-volleyball	japan-b9e3284c	Great Volleyball			
+133ffdde0a5a0ce951c667a4c5d7f9d9f35e9658	great-volleyball	usa-europe-brazil-133ffdde	Great Volleyball			
+46a032004d49fec58099aa6bf0dd796997e95142	haja-no-fuuin	japan-46a03200	Haja no Fuuin			
+e601257f6477b85eb0b25a5b6d46ebc070d8a05a	hang-on	europe-e601257f	Hang On			
+43552f58f0c0c292f3e4c1b1525fd0344dc220c6	hang-on	japan-43552f58	Hang On			
+ae29f676846fc740a2cfc69756875b6480265f97	hang-on-and-astro-warrior	usa-ae29f676	Hang On & Astro Warrior			
+7c741493889788d4511979bcaa3c48708d6240ed	hang-on-and-safari-hunt	usa-7c741493	Hang On & Safari Hunt			
+7e2523061df0c08b7df7b446b5504c4eb0fea163	heavyweight-champ	europe-brazil-7e252306	Heavyweight Champ			
+16b2219a1493c06d18c973fc550ea563c3116207	heroes-of-the-lance	europe-brazil-16b2219a	Heroes of the Lance			
+d3c0aeeacccef77c45ab4219c7d6d8ed04d467cb	high-school-kimengumi	japan-d3c0aeea	High School! Kimengumi			
+26c5da3ee48bc0f8fd3d20f9408e584242edcd9d	hokuto-no-ken	japan-26c5da3e	Hokuto no Ken			
+9b9be300fdc386f864af516000ffa3a53f1613e2	home-alone	europe-9b9be300	Home Alone			
+f9ce8b80d8671db6ab38ba5b7ce46324a65ebc3d	hoshi-wo-sagashite	japan-f9ce8b80	Hoshi wo Sagashite...			
+d883f28e77e575edca6dcb1c4cd1f2b1f11393b2	impossible-mission	europe-brazil-d883f28e	Impossible Mission			
+68e23692a12628dde805ded9de356c5e19e4eba6	indiana-jones-and-the-last-crusade	europe-brazil-68e23692	Indiana Jones and the Last Crusade			
+cc3eec4da3758fe9e407ab80fa88dc952d33cdd5	james-bond-007-the-duel	brazil-cc3eec4d	James Bond 007 - The Duel			
+89f86869b90af986bee2acff44defe420e405a1e	james-bond-007-the-duel	europe-89f86869	James Bond 007 - The Duel			
+b07000feb0c74824f2e3e74fd415631a8f3c4da6	james-buster-douglas-knockout-boxing	usa-b07000fe	James 'Buster' Douglas Knockout Boxing			
+df4f55f7ff9236f65aee737743e7500c4d96cf12	james-pond-2-codename-robocod	europe-brazil-df4f55f7	James Pond 2 - Codename RoboCod			
+7452f7286cee78ce4bbd05841a4d087fdfba12e3	joe-montana-football	usa-europe-brazil-7452f728	Joe Montana Football			
+4d6c46dedfe38fcfb740e948563b8eeec3bd4305	jogos-de-verao-ii	brazil-4d6c46de	Jogos de Verao II			
+67a6e6c132362f3d9263dda68d77c279b08f1fde	jurassic-park	europe-brazil-67a6e6c1	Jurassic Park			
+cd349833ff41821635c6242a0b8cef7e071103d5	kenseiden	japan-cd349833	Kenseiden			
+3fce661d57e8bc764e7190ddbee4bf3d3e214c6c	kenseiden	usa-europe-brazil-3fce661d	Kenseiden			
+d05ae9652b85c858f4e7db0b7b7c457a4e0a6a49	kings-quest-quest-for-the-crown	usa-d05ae965	King's Quest - Quest for the Crown			
+53ae621e66d8e5f2e7276e461e8771c3c2037a7a	klax	europe-53ae621e	KLAX			
+54714a19c2d24260b117ebc5ae391d9b24ca9166	krustys-fun-house	europe-brazil-54714a19	Krusty's Fun House			
+6974d27bc31c2634bec54c4e9935a28461fb60f7	kujaku-ou	japan-6974d27b	Kujaku Ou			
+7e1c32f5abf9ff906ffe113ffab6eecd1c86b381	kung-fu-kid	usa-europe-brazil-7e1c32f5	Kung Fu Kid			
+a120f29c6bf2e733775d5b984bd3a156682699c6	land-of-illusion-starring-mickey-mouse	europe-brazil-a120f29c	Land of Illusion Starring Mickey Mouse			
+a21286d282ca994c66d8e7a91ee0a05ff69c7981	laser-ghost	europe-a21286d2	Laser Ghost			
+62adbd8e5a41d08c4745e9fbb1c51f0091c9dea6	legend-of-illusion-starring-mickey-mouse	brazil-62adbd8e	Legend of Illusion Starring Mickey Mouse			
+f3a853cce1249a0848bfc0344f3ee2db6efa4c01	lemmings	europe-brazil-f3a853cc	Lemmings			
+16f756e00314781e07af84c871e82ec8e0a68a57	les-schtroumpfs-autour-du-monde	europe-16f756e0	Les Schtroumpfs Autour du Monde			
+985f78bcaf64bb088d64517f80b0acc7f5034b24	line-of-fire	europe-brazil-985f78bc	Line of Fire			
+6a08d913fd92a213b1ecf5aa7c5630362cccc6b4	lord-of-sword	japan-6a08d913	Lord of Sword			
+a5326a0029f7c3101add3335a599a01ccd7634c5	lord-of-the-sword	usa-europe-brazil-a5326a00	Lord of the Sword			
+0ddd7448f5bd437d0d33b85a44f2bcc2bf2ea05e	loretta-no-shouzou-sherlock-holmes	japan-0ddd7448	Loretta no Shouzou - Sherlock Holmes			
+9b7cd3a25b2a1fc880683dcdca81457c93d46de5	mahjong-sengoku-jidai	japan-hong-kong-9b7cd3a2	Mahjong Sengoku Jidai			
+59d520fdb2b6cbd5736b2bd6045ad3ee3ad2e3a6	makai-retsuden	japan-59d520fd	Makai Retsuden			
+f62c5c9dea4368e6475517c4220a62e40fedd35d	maou-golvellius	japan-f62c5c9d	Maou Golvellius			
+f5efe0635e283a08f98272a9ff1bc7d37c35692c	marble-madness	europe-f5efe063	Marble Madness			
+5491cce7b9c19cb49060da94ab8f9c4331e77cb3	marksman-shooting-and-trap-shooting	usa-brazil-5491cce7	Marksman Shooting & Trap Shooting			
+eaae5c9d9de24c0991500122042b3aa2210d50d9	marksman-shooting-and-trap-shooting-and-safari-hunt	europe-eaae5c9d	Marksman Shooting & Trap Shooting & Safari Hunt			
+ed3569be5d5a49ff5a09b2b04ec0101d4edfa81e	master-of-darkness	europe-brazil-ed3569be	Master of Darkness			
+9596400394f2bb3dbf7eb4a26b820cdfe5cd6094	masters-of-combat	europe-brazil-95964003	Masters of Combat			
+6d94c2159a67f3140d0c9158b58aa8f0474eaaba	maze-hunter-3-d	usa-europe-brazil-6d94c215	Maze Hunter 3-D			
+ade756eccaf94c79e8b3636921b6f8669a163265	maze-walker	japan-ade756ec	Maze Walker			
+7bd156cf8dc2ad07c666ac58ccb3c0ff6671b93f	megumi-rescue	japan-7bd156cf	Megumi Rescue			
+f2cfad96a116bde9a91240eb1ad520dc448fa20f	mercs	europe-brazil-f2cfad96	Mercs			
+939416cebb381458d28ff628afb3d1f80293afa9	michael-jacksons-moonwalker	usa-europe-brazil-939416ce	Michael Jackson's Moonwalker			
+0b46e31f656fee2ac8d947ca9bb91881d1c72428	mickeys-ultimate-challenge	brazil-0b46e31f	Mickey's Ultimate Challenge			
+425621f350d011fd021850238c6de9999625fd69	micro-machines	europe-425621f3	Micro Machines			
+f952406bca4918ee91a89b27e949e224eae96d85	miracle-warriors-seal-of-the-dark-lord	usa-europe-brazil-f952406b	Miracle Warriors - Seal of The Dark Lord			
+86242fcc8b9f93cdad2241f40c3eebbf4c9ff213	missile-defense-3-d	usa-europe-brazil-86242fcc	Missile Defense 3-D			
+e05953a3772452f821c3815231a25940a1d93803	monica-no-castelo-do-dragao	brazil-e05953a3	Monica no Castelo do Dragao			
+8dd7bb4f666f70f7f57687823d0068c9100af8e5	monopoly	usa-europe-8dd7bb4f	Monopoly			
+6bad7176011dd4bbd007498d167399daacde173d	monopoly	usa-europe-rev-a-6bad7176	Monopoly			
+a2665093b8588d5d6f24c6b329080fb3ebee896e	montezumas-revenge-featuring-panama-joe	usa-a2665093	Montezuma's Revenge - Featuring PANAMA JOE		Montezuma's Revenge Featuring Panama Joe	
+3f67e0e702f391839b51a43125f971ae1c5fad92	mortal-kombat	europe-brazil-3f67e0e7	Mortal Kombat			
+f1f43f57982dd22caa8869a85b1a05fa61c349dd	mortal-kombat-3	brazil-f1f43f57	Mortal Kombat 3			
+12bd887efb87f410d3b65bf9e6dfe2745b345539	mortal-kombat-ii	europe-brazil-12bd887e	Mortal Kombat II			
+4dd7cb303793792edd9a4c717a727f46db857dae	ms-pac-man	europe-brazil-4dd7cb30	Ms. Pac-Man			
+7583c5fb1963c070b7bda72b447cc3fd611ddf1a	my-hero	usa-europe-brazil-7583c5fb	My Hero			
+35e882723189178c1dc811a04125daec4487e693	nekkyuu-koushien	japan-35e88272	Nekkyuu Koushien			
+e9acdae112a898f7db090fc0b8f1ce9b86637234	ninja	japan-e9acdae1	Ninja			
+4c65db563e8407444020ab7fd93fc45193ae923a	ninja-gaiden	europe-brazil-4c65db56	Ninja Gaiden			
+d3b0aa53159403c59e53e486597f882730556d96	olympic-gold	brazil-d3b0aa53	Olympic Gold			
+21d7e4d99b1d35ad7c169cc16162a0873661fcd4	olympic-gold	europe-21d7e4d9	Olympic Gold			
+38bd50181b98216c9ccf1d7dd6bc2c0a21e9a283	opa-opa	japan-38bd5018	Opa Opa			
+064040452b6bacc75443dae7916a0fd573f1600d	operation-wolf	europe-brazil-06404045	Operation Wolf			
+4f9b61b24f0d9fee0448cdbbe8fc05411dbb1102	outrun	world-4f9b61b2	OutRun			
+93c3fbe23848556fc6a737db1b5182537db5961d	outrun-3-d	europe-brazil-93c3fbe2	OutRun 3-D			
+c8fbf18eabdcf90cd70fc77444cf309ff47f5827	outrun-europa	europe-brazil-c8fbf18e	OutRun Europa			
+c0a11248bbb556b643accd3c76737be35cbada54	pac-mania	europe-c0a11248	Pac-Mania			
+e91dae35a3ca3a475e30b7863c03375d656ec734	paperboy	europe-e91dae35	Paperboy			
+736718efab4737ebf9d06221ac35fa2fcc4593ce	paperboy	usa-brazil-736718ef	Paperboy			
+06664daf208f07cb00b603b12eccfc3f01213a17	parlour-games	usa-europe-06664daf	Parlour Games			
+8762239c339a084dfb8443cc38515301476bde28	penguin-land	usa-europe-8762239c	Penguin Land			
+bdbb1337453234289fbd193d7d7fcf1ad3c3807c	pga-tour-golf	europe-bdbb1337	PGA Tour Golf			
+fd8dad6acb6fa75dc8e9bbaea2a7e9fd486fc2dd	phantasy-star	brazil-fd8dad6a	Phantasy Star			
+c9a40ddd217c58dddcd6b5c0fe66c3a50d3e68e4	phantasy-star	japan-c9a40ddd	Phantasy Star			
+b3ae447dc739256616b44cbd77cb903c9f19e980	phantasy-star	japan-rev-1-b3ae447d	Phantasy Star			
+257ca76ebcd54c75a414ca7ce968fa59ea42f150	phantasy-star	usa-europe-257ca76e	Phantasy Star			
+07fcf297be4f4c9d92cd3f119a7ac48467e06838	phantasy-star	usa-europe-rev-a-07fcf297	Phantasy Star			
+409ccca9dcb78a20f7dd917699ce2c70f87f857f	pit-fighter	brazil-409ccca9	Pit-Fighter			
+e2856b4ae331aea100984ac778b5e726f5da8709	pit-fighter	europe-e2856b4a	Pit-Fighter			
+d6142584b9796a96941b6a95bda14cf137b47085	populous	europe-brazil-d6142584	Populous			
+c177effd5fd18a082393a2b4167c49bcc5db1f64	poseidon-wars-3-d	usa-europe-brazil-c177effd	Poseidon Wars 3-D			
+f6f245c41163b15bce95368e4684b045790a1148	power-strike	usa-europe-brazil-f6f245c4	Power Strike			
+3bcffd47294f25b25cccb7f42c3a9c3f74333d73	power-strike-ii	europe-brazil-3bcffd47	Power Strike II			
+98c453f6bd397fbae5e728d095e0541ff51306df	predator-2	brazil-98c453f6	Predator 2			
+ee26c9f5fd08ac73b5e28b20f35889d24c88c6db	predator-2	europe-ee26c9f5	Predator 2			
+7ef7b4e2fcec69946844c186c62836c0ae34665f	prince-of-persia	europe-brazil-7ef7b4e2	Prince of Persia			
+b0e4832af04b4fb832092ad093d982ce11160eef	pro-wrestling	usa-europe-brazil-b0e4832a	Pro Wrestling			
+5fa54329692e680a190291d0744580968aa8b3fe	psychic-world	europe-brazil-5fa54329	Psychic World			
+278cc3853905626138e83b6cfa39c26ba8e4f632	psycho-fox	usa-europe-brazil-278cc385	Psycho Fox			
+760d330047a77b98e2fff786052741dc7e3760e8	putt-and-putter	europe-brazil-760d3300	Putt & Putter			
+08a3484e862a284f6038b7cd0dfc745a8b7c6c51	quartet	usa-europe-08a3484e	Quartet			
+418ea57fdbd06aca4285447db2ecb2b0392a178d	quest-for-the-shaven-yak-starring-ren-hoek-and-stimpy	brazil-418ea57f	Quest for the Shaven Yak Starring Ren Hoek & Stimpy			
+94cc64f6febdb0fe4e89ecd9deeca96694e5bead	r-c-grand-prix	usa-europe-brazil-94cc64f6	R.C. Grand Prix			
+08ec70a2cd98fcb2645f59857f845d41b0045115	r-type	world-08ec70a2	R-Type			
+a3958277129916a4fd32f3d5f2345b8d0fc23faf	rainbow-islands	brazil-a3958277	Rainbow Islands			
+acff4b6175aaaed9075f6e41cf387cbfd03eb330	rainbow-islands	europe-acff4b61	Rainbow Islands			
+dc44b090a01d6a4d9b5700ada764b00c62c00e91	rambo-first-blood-part-ii	usa-dc44b090	Rambo - First Blood Part II			
+6d9746c0e3c50e87fa773a64e2f0bb76f722d76c	rambo-iii	usa-europe-brazil-6d9746c0	Rambo III			
+cbf5b6f06bec42db8a99c7b9c00118521aded858	rampage	usa-europe-brazil-cbf5b6f0	Rampage			
+bfea7112a7e2eb2c5e7c20147197ffe3b06d5711	rampart	europe-bfea7112	Rampart			
+90f9ccf516db2a1cf20e199cfd5d31d4cfce0f1f	rastan	usa-europe-brazil-90f9ccf5	Rastan			
+b7c387256e58a95bd3c3c4358a8a106f2304e9f2	reggie-jackson-baseball	usa-b7c38725	Reggie Jackson Baseball			
+c07a04f3ab811b52c97b9bf850670057148de6f0	renegade	europe-brazil-c07a04f3	Renegade			
+6a561bff2f8022261708b91722caf1ec0e63f9c4	rescue-mission	usa-europe-brazil-6a561bff	Rescue Mission			
+7976e717125757b1900a540a68e0ef3083839f85	road-rash	europe-brazil-7976e717	Road Rash			
+459a01f6e240e6f81726f174fadcfe06badce841	robocop-3	europe-brazil-459a01f6	RoboCop 3			
+a5fe99ce04cb172714a431b12ce14e39fcc573e4	robocop-versus-the-terminator	europe-brazil-a5fe99ce	RoboCop Versus The Terminator		RoboCop versus The Terminator	
+8601927ca17419f5d61f757e9371ce533228f7bb	rocky	world-8601927c	Rocky			
+8f680b3a9782304a2f879f6590dc78ea4e366163	running-battle	europe-brazil-8f680b3a	Running Battle			
+2a3e859139f8ca83494bb800dc848fe4d02db82a	sagaia	europe-brazil-2a3e8591	Sagaia			
+c37c918b02eac6117f47b2e18164416d3032c39d	sapo-xule-o-mestre-do-kung-fu	brazil-c37c918b	Sapo Xule - O Mestre do Kung Fu			
+2583b9027fd2a4d84ed324ed03fc82b9eedd1ff4	sapo-xule-s-o-s-lagoa-poluida	brazil-portugal-2583b902	Sapo Xule - S.O.S. Lagoa Poluida			
+fb4205bf1c1df55455a7ab4d4a6a9c5fe7d12a0b	sapo-xule-vs-os-invasores-do-brejo	brazil-fb4205bf	Sapo Xule vs. Os Invasores do Brejo			
+88fc5596773ea31eda8ae5a8baf6f0ce5c3f7e5e	satellite-7	japan-88fc5596	Satellite 7			
+430154dc7ac1bb580c7663019ca476e5333e0508	scramble-spirits	europe-brazil-430154dc	Scramble Spirits			
+2000b3b291dd7b76c3b8801a88fb0e293ca7e278	sdi	japan-2000b3b2	SDI			
+e7a952f8bd6dddbb365870e906801021b240a533	secret-command	europe-e7a952f8	Secret Command			
+2c386825dce99b340084b28bdf90fb4ee7107317	sega-chess	europe-brazil-2c386825	Sega Chess			
+fd5a92e74a3c5fa16727637f1839b28595449bf6	sega-world-tournament-golf	europe-brazil-fd5a92e7	Sega World Tournament Golf			
+6942f38e608cc7d70cf9cc8c13ee8c22e4b81679	seishun-scandal	japan-6942f38e	Seishun Scandal			
+08b4f5b8096bc811bc9a7750deb21def67711a9f	sensible-soccer	europe-08b4f5b8	Sensible Soccer			
+99a5995f31dcf6fbbef56d3ea0d2094ef039479f	shadow-dancer-the-secret-of-shinobi	europe-brazil-99a5995f	Shadow Dancer - The Secret of Shinobi			
+45943b021cbaee80a149b80ddb6f3fb5eb8b9e43	shadow-of-the-beast	europe-brazil-45943b02	Shadow of the Beast			
+58f01556d1f2da0af9dfcddcb3ac26cb299220d3	shanghai	usa-europe-58f01556	Shanghai			
+26070deaa2d3c170d31ac395a50231204250bdf3	shinobi	japan-brazil-26070dea	Shinobi			
+7c0778c055dc9c2b0aae1d166dbdb4734e55b9d1	shinobi	usa-europe-brazil-rev-1-7c0778c0	Shinobi			
+6c22e3fa928c2aed468e925af65ea7f7c6292905	shooting-gallery	usa-europe-brazil-6c22e3fa	Shooting Gallery			
+9d626e9faa29a63ed396959894d4a481f1e7a01d	sitio-do-picapau-amarelo	brazil-9d626e9f	Sitio do Picapau Amarelo			
+6327fb7129ecfcebdcd6b9c941703fda15a8a195	slap-shot	europe-6327fb71	Slap Shot			
+2259dcf3ce702b5ddc8d0a5ed335263f45ecd2ce	slap-shot	usa-europe-brazil-2259dcf3	Slap Shot			
+875f35d0775609776ec75ea2a8fa2297643e906c	solomon-no-kagi-oujo-rihita-no-namida	japan-875f35d0	Solomon no Kagi - Oujo Rihita no Namida			
+4ad77a472e98002dc0d5c1463965720a257e1b8f	sonic-blast	brazil-4ad77a47	Sonic Blast			
+f64c8eea26a103582f09831c3e02c6045a6aff94	sonic-chaos	europe-brazil-f64c8eea	Sonic Chaos			
+a6aa8038feb54e84759fcdfced2270afbbef9bfc	sonic-spinball	europe-brazil-a6aa8038	Sonic Spinball			
+6b9677e4a9abb37765d6db4658f4324251807e07	sonic-the-hedgehog	usa-europe-brazil-6b9677e4	Sonic The Hedgehog			
+acdb0b5e8bf9c1e9c9d1a8ac6d282cb8017d091c	sonic-the-hedgehog-2	europe-brazil-acdb0b5e	Sonic The Hedgehog 2			
+689339bac11c3565dd774f8cd4d8ea1b27831118	sonic-the-hedgehog-2	europe-brazil-rev-1-689339ba	Sonic The Hedgehog 2			
+c5afd5fa7b26da55d243df6822c16dae3a401ac1	space-gun	europe-c5afd5fa	Space Gun			
+9e92d8e27fad71635c71612e8bdd632d760f9a2d	space-harrier	europe-9e92d8e2	Space Harrier			
+51ba2185a2b93957c1c51b0a2e2b80394463bed8	space-harrier	japan-usa-51ba2185	Space Harrier			
+ce3507f62563f7d4cb4b2fc6497317685626af92	space-harrier-3-d	usa-europe-brazil-ce3507f6	Space Harrier 3-D			
+7caf44ecc3de6daffedf7a494d449202888a6156	space-harrier-3d	japan-7caf44ec	Space Harrier 3D			
+8daabf51099bd2702fe4418fd202eff532bc710a	special-criminal-investigation	europe-8daabf51	Special Criminal Investigation			
+e51cbdb9b74ce4b53747215b23b54eb62f8392b3	speedball	europe-e51cbdb9	Speedball			
+a4cf72c985d0fe51ac36388774c7f0bf982c19e3	speedball	europe-rev-1-a4cf72c9	Speedball			
+4e0b456441f0acef737e463e6ee5bbcb377ea308	speedball-2	europe-4e0b4564	Speedball 2			
+eed8b01fca86dbd8291d5ca2d1e6f6ca1b60fe68	spellcaster	usa-europe-brazil-eed8b01f	SpellCaster			
+02ebee891d88bacdadd37a3e75e05763b7ad3c9b	spider-man	usa-europe-brazil-02ebee89	Spider-Man			
+5d4fbf3873af14afcda10fadfdb3f4f8919b3b1e	spider-man-return-of-the-sinister-six	europe-brazil-5d4fbf38	Spider-Man - Return of the Sinister Six			
+556d9ab4ba3c3a34440b36c6fc8e972f70f16d72	sports-pad-football	usa-556d9ab4	Sports Pad Football			
+7634ce39e87049dad1ee4f32a80d728e4bd1f81f	sports-pad-soccer	japan-7634ce39	Sports Pad Soccer			
+c5e004b34d6569e6e1d99bff6be940f308e2c39f	spy-vs-spy	japan-c5e004b3	Spy vs Spy			
+feab16dd8b807b88395e91c67e9ff52f8f7aa7e4	spy-vs-spy	usa-europe-brazil-feab16dd	Spy vs Spy			
+be75ca8ace66b72a063b4be2da2b1ed92f8449b0	star-wars	europe-brazil-be75ca8a	Star Wars			
+1866752a92abbf0eb55fbf9de1cd1b731ec62a54	street-fighter-ii	brazil-1866752a	Street Fighter II'			
+5bdec24d9ba0f6ed359dcb3b11910ec86866ec98	streets-of-rage	europe-brazil-5bdec24d	Streets of Rage			
+cc18171a860711f6ad18ff89254dd7bd05c54654	streets-of-rage-ii	europe-brazil-cc18171a	Streets of Rage II			
+051e72c8ffec7606c04409ef38244cfdd592252f	strider	usa-europe-brazil-051e72c8	Strider			
+f9d58bd9a5a99f2fd26fb411b0783fcd220249a4	strider-ii	europe-brazil-f9d58bd9	Strider II			
+44384ec8bf91e1ca5512ff88bbcf1ae1ce5a1a35	submarine-attack	europe-brazil-44384ec8	Submarine Attack			
+5cd041990c7418ba63cde54f83d3e0e323b42c3b	sukeban-deka-ii-shoujo-tekkamen-densetsu	japan-5cd04199	Sukeban Deka II - Shoujo Tekkamen Densetsu			
+f9638b693ca3a7c65cfc589aaea0bbab56fc7238	summer-games	europe-brazil-f9638b69	Summer Games			
+3cc678040b5da8a9b443dd0f459b2d395270255b	super-futebol-ii	brazil-3cc67804	Super Futebol II			
+4116e4a742e3209ca5db9887cd92219d15cf3c9a	super-kick-off	europe-brazil-4116e4a7	Super Kick Off			
+0f11b9d7d6d16b09f7be0dace3b6c7d3524da725	super-monaco-gp	europe-brazil-0f11b9d7	Super Monaco GP			
+fc933d9ec3a7e699c1e2cda89b957665e7321a80	super-monaco-gp	usa-fc933d9e	Super Monaco GP			
+804cd74bbcf452613f6c3a722be1c94338499813	super-off-road	europe-804cd74b	Super Off Road			
+442f3ba8a66a0d9c49a46091df83fcdba4b63c3a	super-racing	japan-442f3ba8	Super Racing			
+b4515aad1cad31980d041632e23d3be82aa31828	super-smash-t-v	europe-b4515aad	Super Smash T.V.			
+b28d2a9c0fe597892e21fb2611798765f5435885	super-space-invaders	europe-b28d2a9c	Super Space Invaders			
+67787f3f29a5b5e74b5f6a636428da4517a0f992	super-tennis	usa-europe-67787f3f	Super Tennis			
+f4cd1ee6f98bc77fb36e232bf755d61d88e219d7	super-wonder-boy-monster-world	japan-f4cd1ee6	Super Wonder Boy - Monster World			
+f12b0eddfc271888bbcb1de3df25072b96b024ec	superman-the-man-of-steel	europe-brazil-f12b0edd	Superman - The Man of Steel			
+cfa4a899185fced837991d14f011cdaca81e9dd7	t2-the-arcade-game	europe-cfa4a899	T2 - The Arcade Game			
+495e3ced83ccd938b549bc76905097dba0aaf32b	taito-chase-h-q	europe-495e3ced	Taito Chase H.Q.			
+36a67210ca9762f280364007fcacbd7b1416d6ee	taz-in-escape-from-mars	brazil-36a67210	Taz in Escape from Mars			
+ac98f23ddc24609cb77bb13102e0386f8c2a4a76	taz-mania	europe-brazil-ac98f23d	Taz-Mania			
+43a30da241f57cf086ab9b2ed25fe018171f2908	tecmo-world-cup-93	europe-43a30da2	Tecmo World Cup '93			
+6ae39718703dbf7126f71387ce24ad956710a315	teddy-boy	usa-europe-brazil-6ae39718	Teddy Boy			
+fb61c04f30c83733fdbf503b16e17aa8086932df	teddy-boy-blues	japan-fb61c04f	Teddy Boy Blues			
+0d202166d4a3bdfcf90514c711c77e4f20764552	tennis-ace	europe-brazil-0d202166	Tennis Ace			
+ca802b7bdbc0b458d02fda2da32c2e27e50eef19	tensai-bakabon	japan-ca802b7b	Tensai Bakabon			
+a8fe50e27fa9d44f3bd05d249a964352a32d1799	terminator-2-judgment-day	europe-a8fe50e2	Terminator 2 - Judgment Day			
+3fc6ccc556a1e4eb376f77eef8f16b1ff76a17d0	the-addams-family	europe-3fc6ccc5	The Addams Family			
+34307a745d3d52a4b814e9831b7041f25e8052d1	the-circuit	japan-34307a74	The Circuit			
+991803feb42a6f0f93ac0e97854132736def2933	the-cyber-shinobi	europe-brazil-991803fe	The Cyber Shinobi			
+1732b4c13fd00dd5efc5bf1ccb1ab6ed3889c8ba	the-flash	europe-brazil-1732b4c1	The Flash			
+a0aa76d89f6831999c328877057a99e72c6b533b	the-flintstones	europe-brazil-a0aa76d8	The Flintstones			
+94a4ba183de82fc0066a0edab2acaee5e8bdd0e7	the-incredible-crash-dummies	europe-brazil-94a4ba18	The Incredible Crash Dummies			
+235ad7d259023610d8aa59d066aaf0dba2ff8138	the-incredible-hulk	europe-brazil-235ad7d2	The Incredible Hulk			
+f65b5957b4b21bd16b4aa8a6e93fed944dd7d9ac	the-jungle-book	europe-brazil-f65b5957	The Jungle Book			
+3a64657e3523a5da1b99db9d89b1a48ed4ccc5ed	the-lion-king	europe-brazil-3a64657e	The Lion King			
+a08815d27e431f0bee70b4ebfb870a3196c2a732	the-lucky-dime-caper-starring-donald-duck	europe-brazil-a08815d2	The Lucky Dime Caper Starring Donald Duck			
+e433b21b505ed5428d1b2f07255e49c6db2edc6c	the-newzealand-story	europe-e433b21b	The NewZealand Story			
+76396a25902700e18adf6bc5c8668e2a8bdf03a9	the-ninja	usa-europe-brazil-76396a25	The Ninja			
+465e7a8cdfad8fc96587f6516770eb81a171f036	the-ottifants	europe-brazil-465e7a8c	The Ottifants			
+1ee602f8711d82d13b006984cef95512a93c7783	the-pro-yakyuu-pennant-race	japan-1ee602f8	The Pro Yakyuu - Pennant Race			
+4fa839db6de21fd589f6a91791fff25ca2ab88f4	the-simpsons-bart-vs-the-space-mutants	europe-brazil-4fa839db	The Simpsons - Bart vs. The Space Mutants			
+038920e63437e05d8431e4cbab2131dd76fb3345	the-simpsons-bart-vs-the-world	europe-brazil-038920e6	The Simpsons - Bart vs. The World			
+82f75232e195b8bdcd9c0d852076d999899cc92e	the-smurfs	europe-brazil-82f75232	The Smurfs			
+bea0a1d0271faa2273e4cf1e968241d018c81da1	the-terminator	brazil-bea0a1d0	The Terminator			
+eaf733d385e61526b90c1b194bf605078d43e2d3	the-terminator	europe-eaf733d3	The Terminator			
+535dbd339f4b5c5efd502cffbbe719d7b3e7f1c3	thunder-blade	japan-535dbd33	Thunder Blade			
+c38f3eea4e7224bc6042723e88b26c85b1a56ddc	thunder-blade	usa-europe-brazil-c38f3eea	Thunder Blade			
+89842cb30cc3ba626901a5da41481f6d157ebd15	time-soldiers	usa-europe-brazil-89842cb3	Time Soldiers			
+30224286c65beddf37dc83f688f1bd362f325227	tom-and-jerry-the-movie	europe-brazil-30224286	Tom and Jerry - The Movie			
+73273e6d44ad7aea828b642d22f6f1c138be9d2b	transbot	usa-europe-brazil-73273e6d	TransBot			
+bafaaeaa376e109db5d52a484a3efcd6ed84d4d6	trivial-pursuit-genus-edition	europe-bafaaeaa	Trivial Pursuit - Genus Edition			
+77b4ec8086d81029b596020f202df3e210df985d	turma-da-monica-em-o-resgate	brazil-77b4ec80	Turma da Monica em - O Resgate		Turma da Monica em O Resgate	
+a90e21e5961bcf2e10b715a009c04e7c2017a3b1	ultima-iv-quest-of-the-avatar	europe-brazil-a90e21e5	Ultima IV - Quest of the Avatar			
+e0adf52b6e1f54260dd6ea80e99ffb8bf76fd49a	ultimate-soccer	europe-brazil-e0adf52b	Ultimate Soccer			
+0dc37f1104508c2c0e2593b10dffc3f268ae8ff9	vigilante	usa-europe-brazil-0dc37f11	Vigilante			
+ee24af11f2066dc8ffbefb72a5048a2471576229	virtua-fighter-animation	brazil-ee24af11	Virtua Fighter Animation			
+2d1201523540ae1673fe75bd2c9d1db1cc61987d	walter-payton-football	usa-2d120152	Walter Payton Football			
+6135e4d0f76812f9d35ddb5b3e7d34d56a5458b3	wanted	usa-europe-brazil-6135e4d0	Wanted			
+c848e92899dc9b6f664e98ad247fed86c0e46a41	where-in-the-world-is-carmen-sandiego	brazil-c848e928	Where in the World is Carmen Sandiego			
+683317c8d7d8b974066d7ddb3ed64f99801aa9de	where-in-the-world-is-carmen-sandiego	usa-683317c8	Where in the World is Carmen Sandiego			
+c1b9e6983f7bef612d238183e3a2a9fc1481a967	wimbledon	brazil-c1b9e698	Wimbledon			
+07bc7896efc9eae77a9be68c190071c99eb17a8a	wimbledon	europe-07bc7896	Wimbledon			
+55dd4aaa92de4bdaa1d8b6463a34887f4a8baa28	wimbledon-ii	europe-brazil-55dd4aaa	Wimbledon II			
+758f3dc68db93f35e315fbf2fcd904484cce2ad1	winter-olympics	brazil-758f3dc6	Winter Olympics			
+20b73d53e6868957f07b1a813b853943bfb90307	winter-olympics	europe-20b73d53	Winter Olympics			
+92873f8d7b81a57114b135a2dfffc58d45643703	wolfchild	europe-brazil-92873f8d	Wolfchild			
+14210196f454b6d938f15cf7b52076796c5d0f7d	wonder-boy	japan-europe-14210196	Wonder Boy			
+63149f20bf69cd2f24d0e58841fcfcdace972f49	wonder-boy	usa-europe-brazil-rev-1-63149f20	Wonder Boy			
+99e73de2ffe5ea5d40998faec16504c226f4c1ba	wonder-boy-iii-the-dragons-trap	usa-europe-99e73de2	Wonder Boy III - The Dragon's Trap			
+51715db7a49a18452292dadb2bba0108aa6d6402	wonder-boy-in-monster-land	usa-europe-51715db7	Wonder Boy in Monster Land			
+da0acdb1b9e806aa67a0216a675cb02ed24abf8b	wonder-boy-in-monster-world	europe-da0acdb1	Wonder Boy in Monster World			
+b74078c4a3e6d20d21ca81e88c0cb3381b0c84a4	woody-pop-shinjinrui-no-block-kuzushi	japan-b74078c4	Woody Pop - Shinjinrui no Block Kuzushi			
+7bd82131944020a20167f37071ccc1dfa3ae0b3d	world-class-leaderboard	europe-brazil-7bd82131	World Class Leaderboard			
+dfa51a4f982d0bec61532e16a679edae605d0aea	world-cup-italia-90	europe-brazil-dfa51a4f	World Cup Italia '90			
+f41d81710f24b08a2a3ac28f2679338a47ca5890	world-cup-usa-94	europe-brazil-f41d8171	World Cup USA 94			
+4f3c04e40dd4b94d5d090068ba99b8461af56f51	world-games	europe-brazil-4f3c04e4	World Games			
+650f15ebbd149f5c357f089d7bd305fcb20b068f	world-grand-prix	europe-650f15eb	World Grand Prix			
+feff411732ca2dc17dab6d7868749d79326993d7	world-grand-prix	usa-brazil-feff4117	World Grand Prix			
+bd385b69805c623ab9934174a19a30371584c4b0	world-soccer	world-bd385b69	World Soccer			
+6fd4f5af0f14e1e0a934cd9e39a6bb476eda7e97	wwf-wrestlemania-steel-cage-challenge	europe-brazil-6fd4f5af	WWF Wrestlemania - Steel Cage Challenge			
+6405a2f8b6f220b4349f8006c3d75dfcdcd6db6d	x-men-mojo-world	brazil-6405a2f8	X-Men - Mojo World			
+72cb8a24f63e9e79c65c26141abdf53f96c60c0c	xenon-2-megablast	europe-72cb8a24	Xenon 2 - Megablast			
+860cff21eff077acd92b06a71d859bf3e81fe628	xenon-2-megablast	europe-rev-1-860cff21	Xenon 2 - Megablast			
+614b589080b732e17cc0d253e17216a72a268955	ys	japan-614b5890	Ys			
+e73e836c353543e9f48315410b0d72278899ff59	ys-the-vanished-omens	usa-europe-brazil-e73e836c	Ys - The Vanished Omens			
+257946fe8a230ac1308fc60a8ed43851cfe6b915	zaxxon-3-d	world-257946fe	Zaxxon 3-D			
+5dbe3ac8c4888298f3f7008ed359d0187cf46695	zillion	europe-brazil-rev-2-5dbe3ac8	Zillion			
+6a0a21426cadadb5567907d9cc4cdaf63195d5c3	zillion	japan-europe-6a0a2142	Zillion			
+3aab3e95dac0fa93612da20cf525dba4dc4ca6ba	zillion	usa-europe-rev-1-3aab3e95	Zillion			
+1e08be828ecf4cf5db787704ab8779f4b5a444b5	zillion-ii-the-tri-formation	world-1e08be82	Zillion II - The Tri Formation			
+aed98f2fc885c9a6e121982108f843388eb46304	zool-ninja-of-the-nth-dimension	europe-aed98f2f	Zool - Ninja of the 'Nth' Dimension			
+# The Game Gear: its titles' ids end with `-gg`, as some have the same name as a Master System
+# game. A `.gg` file runs on a Game Gear, and the Game Gear's cartridges that the sets have as
+# `.sms` files run as Master System games, as the app runs them.
+dc8f5848fede37a914dbf1c104c3efb5a804ccbd	5-in-one-funpak-gg	usa-dc8f5848	5 in One FunPak (Game Gear)			
+0fa7111fcd98670d4bef725d11e670e14eaaa7eb	aa-harimanada-gg	japan-0fa7111f	Aa Harimanada (Game Gear)			
+cbdbaaeb62a8483d9d5a8757b0f19233dfb9b416	aerial-assault-gg	world-cbdbaaeb	Aerial Assault (Game Gear)			
+2a91ab5817938dddf2724df2dfd95a3bc6f5156d	aerial-assault-gg	world-rev-1-2a91ab58	Aerial Assault (Game Gear)			
+7ddfd53e91d8220e4238d3994921bf18fe383717	aladdin-gg	japan-7ddfd53e	Aladdin (Game Gear)			
+20ba7f5e5c801fbe48a537d2551a3d4525eb63e7	aladdin-gg	usa-europe-brazil-20ba7f5e	Aladdin (Game Gear)			
+f09885d76ea7af75fb605261a08143d3ccdc4ca8	alien-3-gg	japan-f09885d7	Alien 3 (Game Gear)			
+f3b976fefc331f37c3e4d883791eba68890279a5	alien-3-gg	usa-europe-f3b976fe	Alien 3 (Game Gear)			
+112c7fba070eb7b6bdd41675d49caf934c17dc17	alien-syndrome-gg	europe-112c7fba	Alien Syndrome (Game Gear)			
+b72e54493bfa7f13883a608bcf8c9f315dd490ca	alien-syndrome-gg	japan-b72e5449	Alien Syndrome (Game Gear)			
+9bd46e137723795a62cca429effcdd51f3b71257	andre-agassi-tennis-gg	usa-9bd46e13	Andre Agassi Tennis (Game Gear)			
+fde19f418f4f13bbe43e6610f411065db9a6f550	arcade-classics-gg	usa-fde19f41	Arcade Classics (Game Gear)			
+9a2260a9cb9564a18f50edc8149a9e1e517bf649	arch-rivals-the-arcade-game-gg	usa-9a2260a9	Arch Rivals - The Arcade Game (Game Gear)			
+b78bc3fe6bfbc7d6f5e85d59d79be19bf7372bcc	archer-macleans-dropzone-gg	europe-b78bc3fe	Archer Maclean's Dropzone (Game Gear)			
+91e411d979789f2e31dcfe94fb7f757815f60680	arena-gg	usa-europe-91e411d9	Arena (Game Gear)			
+d2f1b95a6d0a2cacd93ed307a5a6576f954a7d56	ariel-the-little-mermaid-gg	usa-europe-brazil-d2f1b95a	Ariel - The Little Mermaid (Game Gear)			
+75a04fa483fccd12a52aa18e494d542f4486577f	arliel-crystal-densetsu-gg	japan-75a04fa4	Arliel - Crystal Densetsu (Game Gear)			
+6083f57bc33c761ebf06b7c7512d1ee10bf619c8	asterix-and-the-great-rescue-gg	europe-6083f57b	Asterix and the Great Rescue (Game Gear)			
+821a0f9087001831fb9828fe2ef193877f960db6	asterix-and-the-great-rescue-gg	usa-brazil-821a0f90	Asterix and the Great Rescue (Game Gear)			
+8ab4ea406a0503b09c1bd89e3217c5735b36ebed	asterix-and-the-secret-mission-gg	europe-8ab4ea40	Asterix and the Secret Mission (Game Gear)			
+9f5bf2973225b8ee337fcec460829724a0c63d9e	ax-battler-a-legend-of-golden-axe-gg	usa-europe-brazil-9f5bf297	Ax Battler - A Legend of Golden Axe (Game Gear)			
+ff7931d3461c69ffc3a82d892ae3bb3bb00788b3	ax-battler-golden-axe-densetsu-gg	japan-ff7931d3	Ax Battler - Golden Axe Densetsu (Game Gear)			
+44f2c2bfa6ab57c1fd533996a5e404ebaa07264b	ayrton-sennas-super-monaco-gp-ii-gg	japan-44f2c2bf	Ayrton Senna's Super Monaco GP II (Game Gear)			
+70f911386d48362669e7d0076a53aaa2f91140c3	ayrton-sennas-super-monaco-gp-ii-gg	japan-rev-1-70f91138	Ayrton Senna's Super Monaco GP II (Game Gear)			
+e6a86010a4dad0a6102783d3c00ad126e8221597	ayrton-sennas-super-monaco-gp-ii-gg	usa-europe-brazil-e6a86010	Ayrton Senna's Super Monaco GP II (Game Gear)			
+270e071342adb41406568e171df4959656ed02bf	baku-baku-animal-sekai-shiikugakari-senshu-ken-gg	japan-270e0713	Baku Baku Animal - Sekai Shiikugakari Senshu-ken (Game Gear)			
+5145967d0a3632cf6bb1a9d58b2ef04faecd40db	baku-baku-gg	europe-5145967d	Baku Baku (Game Gear)			
+f4f31d08e17b9936dea621fef9b38e1cd067bef2	baku-baku-gg	usa-f4f31d08	Baku Baku (Game Gear)			
+775ecf7ba87345c2f89f0e9d6e55544db8878786	batman-forever-gg	world-775ecf7b	Batman Forever (Game Gear)			
+85994b2f506c7bded0b02a59d96b1d949e48d518	batman-returns-gg	world-85994b2f	Batman Returns (Game Gear)			
+107496f1afff8bcebcd507226e953871fc4d80e4	batter-up-gg	usa-107496f1	Batter Up (Game Gear)			
+8f681ee130246b6cab87527259fba5d12959c6ea	battleship-the-classic-naval-combat-game-gg	usa-8f681ee1	Battleship - The Classic Naval Combat Game (Game Gear)			
+77a284b993c6f60652d88468b836d7a2ee7b4600	battletoads-gg	japan-europe-77a284b9	Battletoads (Game Gear)			
+f566a19d1cfd5c20d5b91b396f29323be2209911	battletoads-gg	usa-f566a19d	Battletoads (Game Gear)			
+dd2ea76c05d933b91f1b03140f6a04bf02f746d1	beavis-and-butt-head-gg	usa-europe-dd2ea76c	Beavis and Butt-Head (Game Gear)			
+1d58d3d8b957d33bab8b50ae60dc0c31eafc08af	berlin-no-kabe-gg	japan-1d58d3d8	Berlin no Kabe (Game Gear)			
+824e463d0be5c0e81205a475b5ad7e55c366e486	bishoujo-senshi-sailor-moon-s-gg	japan-824e463d	Bishoujo Senshi Sailor Moon S (Game Gear)			
+b98bd9467fe8bf782989172b576c7844f3666ae9	bonkers-wax-up-gg	usa-europe-b98bd946	Bonkers Wax Up! (Game Gear)			
+ea753b5dce4b319cc1709451a4c8cb55daf2b76b	bram-stokers-dracula-gg	europe-ea753b5d	Bram Stoker's Dracula (Game Gear)			
+bde7280d4feab1c27dda228ef821c7a1c63a9e07	bram-stokers-dracula-gg	usa-bde7280d	Bram Stoker's Dracula (Game Gear)			
+c2c99d798bd0d4960021743a55e74644ad9020c6	bubble-bobble-gg	usa-c2c99d79	Bubble Bobble (Game Gear)			
+a29dabb90532ff6114437f28970203e16003c11e	bugs-bunny-in-double-trouble-gg	usa-europe-a29dabb9	Bugs Bunny in Double Trouble (Game Gear)			
+e6bb5f72cffb11c8dd44ac3e378088b04cec1297	bust-a-move-gg	usa-e6bb5f72	Bust-A-Move (Game Gear)			
+5d67f38ec0c2e577a7ad88915849da696ad162aa	buster-ball-gg	japan-5d67f38e	Buster Ball (Game Gear)			
+5c87048082a95acd6bc27b98f85bda731617c739	buster-fight-gg	japan-5c870480	Buster Fight (Game Gear)			
+ce3f7d6f2df8509764f0ad06a05801ca76d6fb0a	caesars-palace-gg	usa-ce3f7d6f	Caesars Palace (Game Gear)			
+4b859174d57cc4a5a575f8aa9547a83d08e6c117	captain-america-and-the-avengers-gg	usa-4b859174	Captain America and the Avengers (Game Gear)			
+0cf691dba7080a1f8d4a181563948b188115ec89	car-licence-gg	japan-0cf691db	Car Licence (Game Gear)			
+5b512d5c3ea92498831b40cd740b99107c369b56	casino-funpak-gg	usa-5b512d5c	Casino FunPak (Game Gear)			
+06bbeb784f913b37f58c2581c66d4ecb099deace	castle-of-illusion-starring-mickey-mouse-gg	usa-europe-brazil-06bbeb78	Castle of Illusion Starring Mickey Mouse (Game Gear)			
+bdb82464147ef20792162cff7922824d4dee0dc1	chakan-gg	usa-europe-bdb82464	Chakan (Game Gear)			
+4b0bd83ee4fefc40c420413d044b91525b494f6b	championship-hockey-gg	europe-4b0bd83e	Championship Hockey (Game Gear)			
+6d6209c642b854eaa43da81b311c04a7579d9a17	chase-h-q-gg	usa-6d6209c6	Chase H.Q. (Game Gear)			
+8897ba5aa76d0e17251b2765fafbdb0df41030a6	cheese-cat-astrophe-starring-speedy-gonzales-gg	usa-europe-brazil-8897ba5a	Cheese Cat-Astrophe Starring Speedy Gonzales (Game Gear)			
+d7746e4c78aa86bc698fc25a52a791ba27a71add	chicago-syndicate-gg	usa-brazil-d7746e4c	Chicago Syndicate (Game Gear)			
+c0152f5b07b6ff47dfedda5258eda1d4e335cdbf	choplifter-iii-gg	usa-c0152f5b	Choplifter III (Game Gear)			
+2b08a3231c0504d86caca74c8508d85c8ef6a86a	chuck-rock-gg	world-2b08a323	Chuck Rock (Game Gear)			
+8ee080538e87e0f39720c9254bb4a2d85f637967	chuck-rock-ii-son-of-chuck-gg	europe-brazil-8ee08053	Chuck Rock II - Son of Chuck (Game Gear)			
+f6aa6a9a641b3a588a8091cf44e8b0a55ebbd613	chuck-rock-ii-son-of-chuck-gg	usa-f6aa6a9a	Chuck Rock II - Son of Chuck (Game Gear)			
+a60815aa0c6ec2bc5ad7f817668b74a42bb64026	cj-elephant-fugitive-gg	usa-europe-a60815aa	CJ Elephant Fugitive (Game Gear)			
+7aaf4f7afc2af8dfbf9cc84c7db48788ab1b2d83	cliffhanger-gg	usa-7aaf4f7a	Cliffhanger (Game Gear)			
+df7af6588652c3163ea6f445fa21ef76b9764cd0	clutch-hitter-gg	usa-df7af658	Clutch Hitter (Game Gear)			
+e0a6caba7d8433175a3b7f1dfb593f9ca2c67cd1	coca-cola-kid-gg	japan-e0a6caba	Coca-Cola Kid (Game Gear)		Sassou Shounen Eiyuuden - Coca-Cola Kid	
+8b39ba23132af102b8dc313c5c1c211f4a4f27e1	columns-gg	japan-8b39ba23	Columns (Game Gear)			
+d83fd16bd23c51750555a692535daa171ed41af0	columns-gg	japan-rev-1-d83fd16b	Columns (Game Gear)			
+05b73f39a90fd59e01262cbd3f4e7a21575d468a	columns-gg	usa-europe-brazil-rev-2-05b73f39	Columns (Game Gear)			
+68c94b4ebd33016c3f0b4ee2b6f5524040e5503e	cool-spot-gg	europe-68c94b4e	Cool Spot (Game Gear)			
+c5f39a81c33327dc86b41d6f416efe09b131e14d	cool-spot-gg	usa-c5f39a81	Cool Spot (Game Gear)			
+c24f48ca3fb7df3b50b4353095c7a070653f3539	cosmic-spacehead-gg	usa-europe-c24f48ca	Cosmic Spacehead (Game Gear)			
+65bcbd89637b8e6837cf36c7f1241eacf85abaa9	crayon-shin-chan-taiketsu-kantam-panic-gg	japan-65bcbd89	Crayon Shin-chan - Taiketsu! Kantam Panic!! (Game Gear)			
+6b03183b7183de17ad6fbc9938599d3d18badc1a	crystal-warriors-gg	usa-europe-6b03183b	Crystal Warriors (Game Gear)			
+95d2012c4027228fda50ef434b53ae5633a7eb8c	cutthroat-island-gg	usa-95d2012c	CutThroat Island (Game Gear)			
+2d058f3885bee45b04b74cbe16f3974d4eb2bfcf	daffy-duck-in-hollywood-gg	europe-brazil-2d058f38	Daffy Duck in Hollywood (Game Gear)			
+24485549001bc57b5cffee1449ad0af80e862773	deep-duck-trouble-starring-donald-duck-gg	usa-europe-brazil-24485549	Deep Duck Trouble Starring Donald Duck (Game Gear)			
+07c1167c3b6eea294a73272c256934406f48f9d5	defenders-of-oasis-gg	usa-europe-07c1167c	Defenders of Oasis (Game Gear)			
+a253283456010bd73d3bde209566f26b6f8c582f	desert-speedtrap-starring-road-runner-and-wile-e-coyote-gg	europe-a2532834	Desert Speedtrap Starring Road Runner and Wile E. Coyote (Game Gear)			
+6b88fb212f0556ea57e01a3a1cd5123db5631e28	desert-speedtrap-starring-road-runner-and-wile-e-coyote-gg	usa-brazil-6b88fb21	Desert Speedtrap Starring Road Runner and Wile E. Coyote (Game Gear)			
+3bb092b14c650c5ffd0370e6870878282b3d04f4	desert-strike-gg	europe-3bb092b1	Desert Strike (Game Gear)			
+80b91bdf20605d940401738202c473df632d0765	desert-strike-return-to-the-gulf-gg	usa-80b91bdf	Desert Strike - Return to the Gulf (Game Gear)			
+3eb7e6cbe74d16bb14c42e91ab6334c156071f6b	devilish-gg	europe-brazil-3eb7e6cb	Devilish (Game Gear)			
+5b1d4295920ebe4d6d9b9610764939b2aaa6c598	devilish-gg	japan-5b1d4295	Devilish (Game Gear)			
+421a416c71dd245d80b362af57d01c80547cf042	devilish-gg	usa-421a416c	Devilish (Game Gear)			
+d5e278b5c68864da7ddfd1f9cfa5b25e462496b0	donald-duck-no-4-tsu-no-hihou-gg	japan-d5e278b5	Donald Duck no 4-Tsu no Hihou (Game Gear)			
+ee70ac64973775adc2063a8cdff203965f2e7e1d	donald-duck-no-lucky-dime-gg	japan-ee70ac64	Donald Duck no Lucky Dime (Game Gear)			
+5f9afdd5720f88f7cc18715f8e50fc5635b15323	donald-no-magical-world-gg	japan-5f9afdd5	Donald no Magical World (Game Gear)			
+6976b170879767889994b1e763a52726aa62ed98	doraemon-noranosuke-no-yabou-gg	japan-6976b170	Doraemon - Noranosuke no Yabou (Game Gear)			
+495816dbd49560cf02e841b53bd996456078c36b	doraemon-waku-waku-pocket-paradise-gg	japan-495816db	Doraemon - Waku Waku Pocket Paradise (Game Gear)			
+baebe28fc7549cbb06c94fcb36a3c40231933c01	double-dragon-gg	usa-europe-baebe28f	Double Dragon (Game Gear)			
+c36bda8a86994d430506b196922ec1365622e560	dr-robotniks-mean-bean-machine-gg	usa-europe-c36bda8a	Dr. Robotnik's Mean Bean Machine (Game Gear)			
+6d53f32001d419a5b5e9c16cb62e07e548d2f44a	dragon-crystal-gg	usa-europe-6d53f320	Dragon Crystal (Game Gear)			
+ea323c4ac28d7762277039450c341d0f025093d8	dragon-crystal-tsurani-no-meikyuu-gg	japan-ea323c4a	Dragon Crystal - Tsurani no Meikyuu (Game Gear)			
+f1a90ffdff1003b4dedc61ce688591006a2d40be	dragon-the-bruce-lee-story-gg	europe-f1a90ffd	Dragon - The Bruce Lee Story (Game Gear)			
+60c7cbe782c3df094452835076b9425c329c82ee	dragon-the-bruce-lee-story-gg	usa-60c7cbe7	Dragon - The Bruce Lee Story (Game Gear)			
+7525923ba2531d5079d66b2b1156cb5e7d44c66a	dunk-kids-gg	japan-7525923b	Dunk Kids (Game Gear)			
+a8e3f447089537b52e40958c07610bfead82442d	dynamite-headdy-gg	japan-a8e3f447	Dynamite Headdy (Game Gear)			
+a8c8b5252a885d466e044e6055336513d988e661	dynamite-headdy-gg	usa-europe-a8c8b525	Dynamite Headdy (Game Gear)			
+841844e847de742fa62f2afb185aa7bea7f1951e	earthworm-jim-gg	europe-841844e8	Earthworm Jim (Game Gear)			
+dbb149da0b0373f23750ed954dbb5e08bc634615	earthworm-jim-gg	usa-dbb149da	Earthworm Jim (Game Gear)			
+5f0de698e8e0d4323b36bd78e2bd1af1c3370f3e	ecco-the-dolphin-gg	japan-5f0de698	Ecco The Dolphin (Game Gear)		Ecco the Dolphin	
+7c6c8f44d5aa799726adc3a9e21c9f35cacea87f	ecco-the-dolphin-gg	usa-europe-brazil-7c6c8f44	Ecco The Dolphin (Game Gear)		Ecco the Dolphin	
+36095f4c92f6f66ed6bc20d9b96227d6fb0dae5b	ecco-the-dolphin-ii-gg	japan-36095f4c	Ecco The Dolphin II (Game Gear)		Ecco the Dolphin II	
+61913f6803977bb54fda7c3d969dc2c0f7c6da62	ecco-the-tides-of-time-gg	usa-europe-brazil-61913f68	Ecco - The Tides of Time (Game Gear)			
+a8d75c2af514dc81ba4dc66a508384d730a77ce4	ernie-els-golf-gg	europe-a8d75c2a	Ernie Els Golf (Game Gear)			
+717b4e33cf3956e4194b912533bf1b7bf9d20725	eternal-legend-gg	japan-717b4e33	Eternal Legend (Game Gear)		Eternal Legend - Eien no Densetsu	
+3093d6e6e332c864da8473ac2eab7d17eb65b523	evander-holyfields-real-deal-boxing-gg	usa-europe-3093d6e6	Evander Holyfield's 'Real Deal' Boxing (Game Gear)			
+4bfdafa848223598ca16699ad44fe4a19a1c2ba2	f-15-strike-eagle-gg	usa-europe-4bfdafa8	F-15 Strike Eagle (Game Gear)			
+b5a1985d671e8b9e0eed7922e6db695011071e99	f1-gg	usa-europe-b5a1985d	F1 (Game Gear)			
+a42a647923a5af940ef63ab27d3100c3da53e30b	f1-world-championship-edition-gg	europe-a42a6479	F1 - World Championship Edition (Game Gear)			
+967c50a5b64adc6da7bc730900c267e45c90053a	faceball-2000-gg	japan-967c50a5	Faceball 2000 (Game Gear)			
+94beb8b6334bb9dc104ffdb0ad2bdd4964ed91a5	factory-panic-gg	europe-brazil-94beb8b6	Factory Panic (Game Gear)			
+b6a13d51c72b576738f0d7e8e328db2ffeb0b38c	fantastic-dizzy-gg	usa-europe-b6a13d51	Fantastic Dizzy (Game Gear)			
+5951d500d6f53b0537f045adb85d94068a838f32	fantasy-zone-gg	japan-europe-5951d500	Fantasy Zone (Game Gear)			
+57563b00eeffe678b2eebeafa790015f3c164262	fantasy-zone-gg	usa-brazil-57563b00	Fantasy Zone (Game Gear)			
+2d69d1a7b57f04df097cf685a84beac9947165d4	fatal-fury-special-gg	europe-2d69d1a7	Fatal Fury Special (Game Gear)			
+7ce20ca34b7bc91ba7e73f830b40830ad6bafbc8	fatal-fury-special-gg	usa-7ce20ca3	Fatal Fury Special (Game Gear)			
+70385b99320f91fef54ea88123761af9d7ff54c5	fifa-international-soccer-gg	japan-70385b99	FIFA International Soccer (Game Gear)			
+0725626fc9988b690fc1fc77b294d31b78cbfb5a	fifa-international-soccer-gg	usa-europe-0725626f	FIFA International Soccer (Game Gear)			
+f928c32acba90ed5ebca131af03e76a0efb38797	fifa-soccer-96-gg	usa-europe-f928c32a	FIFA Soccer 96 (Game Gear)			
+d7109dc1db52bb4828a01b433a4b2993ac2e59e1	foreman-for-real-gg	japan-usa-d7109dc1	Foreman for Real (Game Gear)			
+aab42351d96e32d46631c540bdfa43a621ab0e76	frank-thomas-big-hurt-baseball-gg	usa-aab42351	Frank Thomas Big Hurt Baseball (Game Gear)			
+0dc770773f651718881ce17a87f145e2f0b02fb1	fray-shugyou-hen-gg	japan-0dc77077	Fray - Shugyou Hen (Game Gear)			
+fb7b3c6652c3105497b8254daf063d25519fea61	fred-couples-golf-gg	japan-fb7b3c66	Fred Couples Golf (Game Gear)			
+fc160122f14772fd1c4476effae5a4010a6c012d	fred-couples-golf-gg	usa-fc160122	Fred Couples Golf (Game Gear)			
+bee62a373655d0ef931d8b9a4ed88fb0f4d1a8bc	from-tv-animation-slam-dunk-shouri-e-no-starting-5-gg	japan-bee62a37	From TV Animation Slam Dunk - Shouri e no Starting 5 (Game Gear)			
+ed32016476e40fde06d8a1a9777875b75d49adf6	g-loc-air-battle-gg	japan-ed320164	G-LOC - Air Battle (Game Gear)			
+033c65e52011fd6b9be86ecb0f5d8209dbbdbbca	g-loc-air-battle-gg	japan-rev-1-033c65e5	G-LOC - Air Battle (Game Gear)			
+407da6e4d0916d3f54ad1ba8d45face04dad5657	g-loc-air-battle-gg	usa-europe-brazil-407da6e4	G-LOC - Air Battle (Game Gear)			
+33b552eb21ef4bf5cf10ab18afa9f2fbcd6635cd	galaga-2-gg	europe-33b552eb	Galaga 2 (Game Gear)			
+7cd59fc473b9b1a1fdd659fdec2ae6cb1d3f471a	galaga-91-gg	japan-7cd59fc4	Galaga '91 (Game Gear)			
+d33cd19676fdb0e6180a24ed406a61cdf30f0065	gamble-panic-gg	japan-d33cd196	Gamble Panic (Game Gear)			
+ec26aa5f41f8abf1c0fa911c2031ac422f6280a6	gambler-jiko-chuushinha-gg	japan-ec26aa5f	Gambler Jiko Chuushinha (Game Gear)			
+cd3e8910a99bf6717e63aed3aa212ead0597e5cd	ganbare-gorby-gg	japan-cd3e8910	Ganbare Gorby! (Game Gear)			
+dc65f458cad3c165d0963b9b6da258d438da2ef7	garfield-caught-in-the-act-gg	usa-europe-dc65f458	Garfield - Caught in the Act (Game Gear)			
+ec2f11e28bff47d149df1987673f80da08c1af6d	garou-densetsu-special-gg	japan-ec2f11e2	Garou Densetsu Special (Game Gear)			
+10124c1ca517fa933ca0488f288d205b0cc80d9c	gear-stadium-gg	japan-10124c1c	Gear Stadium (Game Gear)			
+210fef406c4fe8e0ed995f92ea7597e8f1b7f91c	gear-stadium-heiseiban-gg	japan-210fef40	Gear Stadium Heiseiban (Game Gear)			
+dc71c749c4a78e28922e10df645d23cc8289531f	gear-works-gg	usa-dc71c749	Gear Works (Game Gear)			
+5b3e3e3b88079108a4379c2428e70007d62c7b51	george-foremans-ko-boxing-gg	usa-europe-5b3e3e3b	George Foreman's KO Boxing (Game Gear)			
+4c13dc3601a1702692c35eb6c89f0e09ab966f69	gg-aleste-gg	japan-4c13dc36	GG Aleste (Game Gear)			
+ddad863406d429acb218c75042d5e5c511bdad4f	global-gladiators-gg	europe-ddad8634	Global Gladiators (Game Gear)			
+ff3e8905635a02eb85556146225020b52506424c	gojira-kaijuu-daishingeki-gg	japan-ff3e8905	Gojira - Kaijuu Daishingeki (Game Gear)			
+b1c4315dc4afe58256f3834cff8e94c6b02bc1b6	gp-rider-gg	japan-b1c4315d	GP Rider (Game Gear)			
+7777f091c8b540d3248fd7c0fb21e742af6f0ede	gp-rider-gg	world-7777f091	GP Rider (Game Gear)			
+b5bf962000636bb1cbdf134759baa1e25b25d097	greendog-the-beached-surfer-dude-gg	usa-brazil-b5bf9620	Greendog - The Beached Surfer Dude! (Game Gear)			
+b479d977533398cef21ef9ff7cd8fc81bdbfa488	griffin-gg	japan-b479d977	Griffin (Game Gear)			
+c373d3876659095bb869ff0e4bb7ffc68123cf3e	gunstar-heroes-gg	japan-c373d387	Gunstar Heroes (Game Gear)			
+1c9932f592bb12e61acf597985e0bd5041e45da5	halley-wars-gg	japan-1c9932f5	Halley Wars (Game Gear)			
+77637e9916a774529d971370c1509eec0b7e1651	halley-wars-gg	usa-europe-brazil-77637e99	Halley Wars (Game Gear)			
+51432c7892d87b31f5f3216d3ef01eadc591b768	head-buster-gg	japan-51432c78	Head Buster (Game Gear)			
+7cfd703ebdab4b2665f402adeac0060740615b6c	heavy-weight-champ-gg	japan-7cfd703e	Heavy Weight Champ (Game Gear)			
+abad566f587affcb35102ed5b45c4e3a8ee22dc9	home-alone-gg	usa-europe-brazil-abad566f	Home Alone (Game Gear)			
+66032cc214d728b2f1c59ad2934277e378b36865	honoo-no-toukyuuji-dodge-danpei-gg	japan-66032cc2	Honoo no Toukyuuji - Dodge Danpei (Game Gear)			
+404fe95907d816b524acd34c9223c30afcd82fa4	hook-gg	europe-404fe959	Hook (Game Gear)			
+b9bd292fa4f3ef7dd86ebae9e1b5364ce6653c45	hook-gg	usa-b9bd292f	Hook (Game Gear)			
+d4f0a691f11de7d91ede6ff95d26343a50840eb1	hurricanes-gg	europe-d4f0a691	Hurricanes (Game Gear)			
+0b0270060342f4e79d58104a85a7be04426683bd	hyokkori-hyoutan-jima-hyoutan-jima-no-daikoukai-gg	japan-0b027006	Hyokkori Hyoutan-jima - Hyoutan-jima no Daikoukai (Game Gear)			
+245699bff66440b1e4483e8d68e468bbc3ba6ab3	hyper-pro-yakyuu-92-gg	japan-245699bf	Hyper Pro Yakyuu '92 (Game Gear)			
+da5116b7ed890f35506c5b33c5c9716f528169b1	in-the-wake-of-vampire-gg	japan-da5116b7	In the Wake of Vampire (Game Gear)			
+2607f99263c8dd732d199b2357400638e08402ec	indiana-jones-and-the-last-crusade-gg	usa-europe-brazil-2607f992	Indiana Jones and the Last Crusade (Game Gear)			
+609edf453719c82b044e5f6d89152241b637de77	iron-man-x-o-manowar-in-heavy-metal-gg	usa-609edf45	Iron Man X-O Manowar in Heavy Metal (Game Gear)			
+04248e53ce54c9f17daae9885fed87d39f0117b6	j-league-gg-pro-striker-94-gg	japan-04248e53	J.League GG Pro-Striker '94 (Game Gear)			
+bed727b732712f115ddc4dc5fd873e6cd3787b62	j-league-soccer-dream-eleven-gg	japan-bed727b7	J.League Soccer - Dream Eleven (Game Gear)			
+6e2124b40db7d1fc22b4f1e41565710500611d8e	james-bond-007-the-duel-gg	europe-6e2124b4	James Bond 007 - The Duel (Game Gear)			
+53790edee813a0a444b0369fd15672bb2a343780	james-pond-3-operation-starfi5h-gg	europe-53790ede	James Pond 3 - Operation Starfi5h (Game Gear)			
+e592bce01e8148081daa2edd24fd106bd61095a6	james-pond-ii-codename-robocod-gg	europe-e592bce0	James Pond II - Codename RoboCod (Game Gear)			
+6c4a9c1613bc436033b54914acaf951c62593972	james-pond-ii-codename-robocod-gg	usa-6c4a9c16	James Pond II - Codename RoboCod (Game Gear)			
+28ef5cc2689a1f3bc3bd1b24c3e4132a423fc274	jeopardy-gg	usa-28ef5cc2	Jeopardy! (Game Gear)			
+55cb5cb3c37e8403ebf4a47560f0ece416323c56	jeopardy-sports-edition-gg	usa-55cb5cb3	Jeopardy! - Sports Edition (Game Gear)			
+253196b98d83b910c289b0211b6de025c66c916c	joe-montana-football-gg	japan-brazil-rev-1-253196b9	Joe Montana Football (Game Gear)			
+24c3b2cd18967b7141850d4f63b4992c3dad3ad4	joe-montana-football-gg	usa-europe-24c3b2cd	Joe Montana Football (Game Gear)			
+ed5d1fc5ba8a47992551b0d577c1a6a06d0f7ac2	journey-from-darkness-strider-returns-gg	usa-europe-ed5d1fc5	Journey from Darkness - Strider Returns (Game Gear)			
+4c9d00faeb4454a8f538b5ccc6453b3464930afa	judge-dredd-gg	usa-europe-4c9d00fa	Judge Dredd (Game Gear)			
+70cac7959d29903ad22316e9f5edf60834381d27	junction-gg	japan-70cac795	Junction (Game Gear)			
+d2b536dd1cdd72c66faf179d6ab2f6cf420a5682	junction-gg	usa-d2b536dd	Junction (Game Gear)			
+f4a6cf19814a2b0046257f8dd1feeaf22fa6fd73	jungle-strike-gg	usa-f4a6cf19	Jungle Strike (Game Gear)			
+89486678a6a065c56102296eebc7b25c5ef32d21	jurassic-park-gg	japan-89486678	Jurassic Park (Game Gear)			
+0425dc09465a4b7be78ab7aa46107987ba61e82a	jurassic-park-gg	usa-europe-brazil-0425dc09	Jurassic Park (Game Gear)			
+3e4e7ec4a4ce5d48baed7d583ede8bb9f92a44a6	kaitou-saint-tail-gg	japan-3e4e7ec4	Kaitou Saint Tail (Game Gear)			
+7b0801c4ad6c15546f61decf2620f198b990425d	kawasaki-superbike-challenge-gg	europe-7b0801c4	Kawasaki Superbike Challenge (Game Gear)			
+ba5981fed892a62006b20b6c913dcac84573f345	kawasaki-superbike-challenge-gg	usa-ba5981fe	Kawasaki Superbike Challenge (Game Gear)			
+21b08c5c4b086e169d5f780cafc22c041e19807b	kenyuu-densetsu-yaiba-gg	japan-21b08c5c	Kenyuu Densetsu Yaiba (Game Gear)			
+d1c04a94a21684be2e83fbd0e0677bbc8ef86f57	kick-and-rush-gg	japan-d1c04a94	Kick & Rush (Game Gear)			
+7447e0ad5e8e14c3ae05a274d393ca34de044855	kinetic-connection-gg	japan-7447e0ad	Kinetic Connection (Game Gear)			
+0fb3530633070551f3d5a04839fc42babc092fbd	kishin-douji-zenki-gg	japan-0fb35306	Kishin Douji Zenki (Game Gear)			
+4705bbc862169cdfeb3b30dba6f274b094ab99b3	klax-gg	usa-europe-4705bbc8	KLAX (Game Gear)			
+a24fd153669e0c38d55ff939e1ea52b6a316ad0d	krustys-fun-house-gg	usa-europe-a24fd153	Krusty's Fun House (Game Gear)			
+497f137e0f33b45a1560f51ca06b2bfaef51484a	kuni-chan-no-game-tengoku-gg	japan-497f137e	Kuni-chan no Game Tengoku (Game Gear)			
+f11af70a52cfd96ad4d03da8ca9227ddd5bcc382	kuni-chan-no-game-tengoku-part-2-gg	japan-f11af70a	Kuni-chan no Game Tengoku Part 2 (Game Gear)			
+5975bf7d01c84b9433c2859e6d38d26545fd3bc9	land-of-illusion-starring-mickey-mouse-gg	usa-europe-brazil-5975bf7d	Land of Illusion Starring Mickey Mouse (Game Gear)			
+340e0e8ab5b4e89f6d56bc30cabf8322e79b2347	last-action-hero-gg	usa-340e0e8a	Last Action Hero (Game Gear)			
+fa1200fd34a81796222eae97175c2fb72a77e970	legend-of-illusion-starring-mickey-mouse-gg	usa-europe-fa1200fd	Legend of Illusion Starring Mickey Mouse (Game Gear)			
+5a79b6fa15b7085fc7062945f0e6d469d49871e1	lemmings-gg	world-5a79b6fa	Lemmings (Game Gear)			
+33eb8c0fde81d258ceec4c74abb20c10f6953a9d	les-schtroumpfs-autour-du-monde-gg	europe-33eb8c0f	Les Schtroumpfs Autour du Monde (Game Gear)		The Smurfs Travel the World	
+1b0cc847d31956d843cadab7d86a2f434220301e	lunar-sanposuru-gakuen-gg	japan-1b0cc847	Lunar - Sanposuru Gakuen (Game Gear)			
+49412ebef31558afd8cb534c6914f5612eaa25b1	madden-96-gg	usa-europe-49412ebe	Madden 96 (Game Gear)			
+69d900be52502a4630ebcf9073175d8af45b655d	madden-nfl-95-gg	usa-69d900be	Madden NFL 95 (Game Gear)			
+c027aa76fe0e09a2d1b982eea0df2c8b687aadf7	madou-monogatari-a-dokidoki-vacation-gg	japan-c027aa76	Madou Monogatari A - Dokidoki Vacation (Game Gear)			
+5ccd474cefcb8e086e2e1f77c0fdd5c1d2bf82e7	madou-monogatari-i-3-tsu-no-madoukyuu-gg	japan-5ccd474c	Madou Monogatari I - 3-Tsu no Madoukyuu (Game Gear)		Madou Monogatari I - 3tsu no Madoukyuu	
+deead79fa4cb2e87652a9c8a76f2a7174f48f37a	madou-monogatari-ii-arle-16-sai-gg	japan-deead79f	Madou Monogatari II - Arle 16-Sai (Game Gear)			
+dd590c9086161b1f97573c48720c32cc5506dabc	madou-monogatari-iii-kyuukyoku-joou-sama-gg	japan-dd590c90	Madou Monogatari III - Kyuukyoku Joou-sama (Game Gear)			
+673670f954176ffab28a0280aa49856a457f36b1	madou-monogatari-iii-kyuukyoku-joou-sama-gg	japan-rev-a-673670f9	Madou Monogatari III - Kyuukyoku Joou-sama (Game Gear)			
+29615d86057f3323ecda75d47102e77d364f6499	magic-knight-rayearth-2-making-of-magic-knight-gg	japan-29615d86	Magic Knight Rayearth 2 - Making of Magic Knight (Game Gear)			
+6c13e3b9bb24eafc1186c5ffa322b1f40c676b3d	magic-knight-rayearth-gg	japan-6c13e3b9	Magic Knight Rayearth (Game Gear)			
+fb939f0810d0763b9abaeec1a2bfbabacaad5441	magical-puzzle-popils-gg	world-fb939f08	Magical Puzzle Popils (Game Gear)			
+40fae12f1d565849158ff87700e25d6967038867	magical-taruruuto-kun-gg	japan-40fae12f	Magical Taruruuto-kun (Game Gear)			
+b167fda9f0e7a6a47027f782a08149e8d4f46e0c	man-overboard-gg	europe-b167fda9	Man Overboard! (Game Gear)			
+44d0b857d88a293da47dc161115422d830d81302	mappy-gg	japan-44d0b857	Mappy (Game Gear)			
+42c5cd5afebbf860a8ad80ea684f9b216762109e	marble-madness-gg	usa-europe-42c5cd5a	Marble Madness (Game Gear)			
+f255d7ea194d88a1588a2bf3ff34926de17c7ff1	markos-magic-football-gg	europe-f255d7ea	Marko's Magic Football (Game Gear)			
+f9eabdb7e925360f69b41f5357abcb36f893d72e	master-of-darkness-gg	europe-brazil-f9eabdb7	Master of Darkness (Game Gear)			
+085517c4ac940b937d0e0a900e4735a2247ca4dd	mega-man-gg	usa-085517c4	Mega Man (Game Gear)			
+d98332eba27fd4a0db82d551a54bee4fdccf41a2	megami-tensei-gaiden-last-bible-gg	japan-d98332eb	Megami Tensei Gaiden - Last Bible (Game Gear)			
+ca597064a8f0dd8221e89655584ec0cc67dbe026	megami-tensei-gaiden-last-bible-special-gg	japan-ca597064	Megami Tensei Gaiden - Last Bible Special (Game Gear)			
+cdcde96fe2a86fc2c404e7746c8670c44f8e169c	mickey-mouse-densetsu-no-oukoku-legend-of-illusion-gg	japan-cdcde96f	Mickey Mouse Densetsu no Oukoku - Legend of Illusion (Game Gear)			
+d2580137c641192d7faa98dbf8c715623e7d0bed	mickey-mouse-no-castle-illusion-gg	japan-d2580137	Mickey Mouse no Castle Illusion (Game Gear)			
+5cc1a27f801491971e20551b9b9b4388245c0478	mickey-mouse-no-mahou-no-crystal-gg	japan-5cc1a27f	Mickey Mouse no Mahou no Crystal (Game Gear)			
+f62c129b5142d3dac66392b521003111b9291b3e	mickeys-ultimate-challenge-gg	usa-f62c129b	Mickey's Ultimate Challenge (Game Gear)			
+53ad6546462638ab246b4fdd7ca4b8966dde0d96	micro-machines-2-turbo-tournament-gg	europe-53ad6546	Micro Machines 2 - Turbo Tournament (Game Gear)			
+7b2d39b68622e18eac6c27fd961133b1d002342b	micro-machines-gg	usa-europe-7b2d39b6	Micro Machines (Game Gear)			
+86c4d12257faf355623f47f8fa22da23a3b36cd9	mighty-morphin-power-rangers-gg	usa-europe-86c4d122	Mighty Morphin Power Rangers (Game Gear)			
+dfe7dc7b2df143da4f4eeb32051a6d373dddba5d	mighty-morphin-power-rangers-the-movie-gg	usa-europe-brazil-dfe7dc7b	Mighty Morphin Power Rangers - The Movie (Game Gear)			
+74c7433ae9807a0042741d1945472eafd88b48cd	mlbpa-baseball-gg	usa-74c7433a	MLBPA Baseball (Game Gear)			
+0dad260b5357b2f61d1452bb73d8321ca53d7262	moldorian-hikari-to-yami-no-sister-gg	japan-0dad260b	Moldorian - Hikari to Yami no Sister (Game Gear)			
+f493d5aebef88b44cadcb3459d214a6c3ba155c8	monster-truck-wars-gg	usa-europe-f493d5ae	Monster Truck Wars (Game Gear)			
+5c4d25432512852f48f22280544bd7d034aab744	monster-world-ii-dragon-no-wana-gg	japan-5c4d2543	Monster World II - Dragon no Wana (Game Gear)			
+034ecd615609efb4d96669dda7f32f546d5782f8	mortal-kombat-3-gg	europe-034ecd61	Mortal Kombat 3 (Game Gear)			
+ef634649b846b3f49d2c68739b36019e4fae0464	mortal-kombat-gg	usa-europe-ef634649	Mortal Kombat (Game Gear)			
+320d2b8b62ef0109621bbe609b02bd8b0769a0b9	mortal-kombat-ii-gg	world-320d2b8b	Mortal Kombat II (Game Gear)			
+f28e50f1283d7a2516267a13a16a3e6914ae0a18	mortal-kombat-shinken-kourin-densetsu-gg	japan-f28e50f1	Mortal Kombat - Shinken Kourin Densetsu (Game Gear)			
+dbba762b62e786be2c1df30a595cf3bc11b106c5	ms-pac-man-gg	usa-dbba762b	Ms. Pac-Man (Game Gear)			
+dbd511aff622c618eac0c21de36965b869362dbd	nazo-puyo-2-gg	japan-dbd511af	Nazo Puyo 2 (Game Gear)			
+20308b7389a9e860697a66510d4925d1af3b769a	nazo-puyo-arle-no-roux-gg	japan-20308b73	Nazo Puyo - Arle no Roux (Game Gear)			
+6ad654e11067ed12437022fcf22b9fea9be7ac46	nazo-puyo-gg	japan-6ad654e1	Nazo Puyo (Game Gear)			
+7b19e92a85564b166c364d990d9d44f7e1113541	nazo-puyo-gg	japan-rev-1-7b19e92a	Nazo Puyo (Game Gear)			
+b81b3740e6dbc931dc4a867a8aabdb971492e2b1	nba-action-starring-david-robinson-gg	usa-brazil-b81b3740	NBA Action Starring David Robinson (Game Gear)			
+e7c040a58c8d35bf5b5b556b2d3c55e7a5eb0550	nba-jam-gg	japan-e7c040a5	NBA Jam (Game Gear)			
+2de5991810bad1a4120a2698530c66d4dbf16f7c	nba-jam-gg	usa-europe-2de59918	NBA Jam (Game Gear)			
+30bdf6edfb1772054e15edefd69fbe16efd1797a	nba-jam-gg	usa-rev-1-30bdf6ed	NBA Jam (Game Gear)			
+c34e318852ca6f52e980c7a63721a145cd167843	nba-jam-tournament-edition-gg	world-c34e3188	NBA Jam - Tournament Edition (Game Gear)			
+c83fd440895ceb50e4da2ab9db2a29ac21555e9d	neko-daisuki-gg	japan-c83fd440	Neko Daisuki! (Game Gear)			
+d5f2b7b495794f11a9a67e2b34a44d59003f5960	nfl-95-gg	usa-d5f2b7b4	NFL '95 (Game Gear)			
+fd4167dbc780ff402ba1df2671982ab722c0b3f3	nfl-quarterback-club-96-gg	usa-fd4167db	NFL Quarterback Club 96 (Game Gear)			
+ea42bb90eea90a159f8c662743aa59d6dd6f7250	nfl-quarterback-club-gg	world-ea42bb90	NFL Quarterback Club (Game Gear)			
+9556d7a49372ebc8cfe3ab43704ceade86d5fef5	nhl-all-star-hockey-gg	usa-9556d7a4	NHL All-Star Hockey (Game Gear)			
+8f243a6011f769538349c968929a500aff7d3e6d	nhl-hockey-gg	usa-europe-8f243a60	NHL Hockey (Game Gear)			
+acedddaa928a96085544440c2bec2685a6cdf501	ninja-gaiden-gg	japan-acedddaa	Ninja Gaiden (Game Gear)			
+1a5c44e76a0e913d76f590affae3b2e24fbd0f59	ninja-gaiden-gg	usa-europe-brazil-1a5c44e7	Ninja Gaiden (Game Gear)			
+fd6452974da734fcd4292cb0cd728a0ac9aef714	ninku-2-tenkuuryuu-e-no-michi-gg	japan-fd645297	Ninku 2 - Tenkuuryuu e no Michi (Game Gear)		Ninku 2 - Tenkuuryuu-e no Michi	
+23003e39918f855bd37f58b7b8840960cc82196a	ninku-gaiden-hiroyuki-daikatsugeki-gg	japan-23003e39	Ninku Gaiden - Hiroyuki Daikatsugeki (Game Gear)			
+d22bfa865b34866568f3dd7fccec886170071c81	ninku-gg	japan-d22bfa86	Ninku (Game Gear)			
+127a7e6706f6d9b129d5cf0dd2bb417e9b108748	nomo-hideo-no-world-series-baseball-gg	japan-127a7e67	Nomo Hideo no World Series Baseball (Game Gear)			
+53fd026008be77cd0cda7080e67a87a7bad33a6a	olympic-gold-gg	europe-53fd0260	Olympic Gold (Game Gear)			
+b7e5ae436ccaa9984297b0c14969922d189cb10c	olympic-gold-gg	japan-usa-brazil-b7e5ae43	Olympic Gold (Game Gear)			
+0fb4200fa291fe57cd7be2ee73ac2d71ae3c005e	outrun-europa-gg	europe-0fb4200f	OutRun Europa (Game Gear)			
+dd842a7294eee7badf4353fbe3e5d87dd570c671	outrun-europa-gg	usa-dd842a72	OutRun Europa (Game Gear)			
+41d5f3f95ca8cd288842bad7bb5f7940c2baa86d	outrun-gg	europe-brazil-41d5f3f9	OutRun (Game Gear)			
+284a68102eb71958a3553626ea3dd56485453300	outrun-gg	japan-europe-korea-284a6810	OutRun (Game Gear)			
+e9e3d7c116e82e7fe696ac3e043d14ece51e9f8e	pac-attack-gg	usa-e9e3d7c1	Pac-Attack (Game Gear)			
+d78b6aac927692f1b67e6a4b7494e2c7e709ae17	pac-man-gg	japan-d78b6aac	Pac-Man (Game Gear)			
+ed27bae791e2b24966c282ad307a1b8d2140f55c	pac-man-gg	usa-ed27bae7	Pac-Man (Game Gear)			
+c1498f68acb234f46ab6f443f484a48ebd183f0f	panzer-dragoon-mini-gg	japan-c1498f68	Panzer Dragoon Mini (Game Gear)			
+2fa97c21bfd9d3968c473b6fa4fb7485b6dfb35d	paperboy-2-gg	usa-2fa97c21	Paperboy 2 (Game Gear)			
+b1f81f9e2b7197b2fa1475b9cd422479780ef7f2	paperboy-gg	usa-europe-b1f81f9e	Paperboy (Game Gear)			
+e42f85feb631712b8615a0b19bfbf6432633ba00	pengo-gg	europe-e42f85fe	Pengo (Game Gear)			
+5883e2d19ab7126d52abc177a97d44bc88c319de	pengo-gg	japan-5883e2d1	Pengo (Game Gear)			
+0c0bcfd06084419e7c5921f92ccb0f977058c5a3	pet-club-inu-daisuki-gg	japan-0c0bcfd0	Pet Club - Inu Daisuki! (Game Gear)			
+ab9b4c833207824efb14b712b4ec82721c8436bc	pete-sampras-tennis-gg	europe-usa-ab9b4c83	Pete Sampras Tennis (Game Gear)			
+d596edb302dc3d603e818847bdc9bba6972ee86d	pete-sampras-tennis-gg	usa-d596edb3	Pete Sampras Tennis (Game Gear)			
+dc71616c742f23979c5eb27aafa27961170e0ae8	pga-tour-96-gg	usa-europe-dc71616c	PGA Tour 96 (Game Gear)			
+34a2b521c4577e4d1699311365722745d62f10aa	pga-tour-golf-gg	usa-europe-34a2b521	PGA Tour Golf (Game Gear)			
+cddc04025a10e4351a4c63d118a74bc8b7d2b257	pga-tour-golf-gg	usa-rev-1-cddc0402	PGA Tour Golf (Game Gear)			
+871b94f1ff63e2a89bc165382110d4f79df53fa3	pga-tour-golf-ii-gg	usa-europe-871b94f1	PGA Tour Golf II (Game Gear)			
+fdd940556f7d3af14979dbf057809d5a22e46d8e	phantasy-star-adventure-gg	japan-fdd94055	Phantasy Star Adventure (Game Gear)			
+914f1e693f396794a37b5d99acaf5db54fe529c2	phantasy-star-gaiden-gg	japan-914f1e69	Phantasy Star Gaiden (Game Gear)			
+0e054455d99b6d1732abbe9d0ca1b25825b70b87	phantom-2040-gg	usa-europe-0e054455	Phantom 2040 (Game Gear)			
+1734288c1ca2d83b28b5e266998fbbba76f665f6	pinball-dreams-gg	usa-1734288c	Pinball Dreams (Game Gear)			
+5949695ae82b796d4cc141fcb57d01463e1b0ec6	pocket-jansou-gg	japan-5949695a	Pocket Jansou (Game Gear)			
+010560dee1eafae3266eb9720e2f802c0deccf40	poker-face-pauls-blackjack-gg	usa-010560de	Poker Face Paul's Blackjack (Game Gear)			
+e21d29b2864b6eed3a4eb4dcf7443f1114e92bd4	poker-face-pauls-gin-gg	usa-e21d29b2	Poker Face Paul's Gin (Game Gear)			
+c21b3a14bd560261c01eccb413b27fecf231495b	poker-face-pauls-poker-gg	usa-c21b3a14	Poker Face Paul's Poker (Game Gear)			
+141b53c7f85b50626c6619094f4f8f7bec3676d2	poker-face-pauls-solitaire-gg	usa-141b53c7	Poker Face Paul's Solitaire (Game Gear)			
+9c358504d3c106dd62bd8981132b47cdb95903de	pop-breaker-gg	japan-9c358504	Pop Breaker (Game Gear)			
+921e3922e1b550b6914fb06ba74d4661ef25a89e	popeye-no-beach-volleyball-gg	japan-921e3922	Popeye no Beach Volleyball (Game Gear)			
+c523db9fcf30d7f8af5e5a298ba01f59d124ff72	power-drive-gg	europe-c523db9f	Power Drive (Game Gear)			
+e4db2140761b43426024bd08c4372bb9b8979d3d	power-strike-ii-gg	japan-europe-e4db2140	Power Strike II (Game Gear)			
+76464809826a0ceed7cfd68a8fe5e06c06bd96fc	predator-2-gg	usa-europe-76464809	Predator 2 (Game Gear)			
+6d193840463722ed141ed503c2cfc7ae0077ce35	primal-rage-gg	usa-europe-6d193840	Primal Rage (Game Gear)			
+7820699ee6b214f3f02f724f4d7891184caf93f8	prince-of-persia-gg	usa-europe-7820699e	Prince of Persia (Game Gear)			
+faac2b420cb895aec4216d4c5ce21e5f2a4c4338	pro-yakyuu-gg-league-94-gg	japan-faac2b42	Pro Yakyuu GG League '94 (Game Gear)			
+bf78122a549ad9b016e3704690c7eea1574af140	pro-yakyuu-gg-league-gg	japan-bf78122a	Pro Yakyuu GG League (Game Gear)			
+1c0074c811ed4eb369be31c1bc7d851e40ae8797	psychic-world-gg	japan-1c0074c8	Psychic World (Game Gear)			
+3be13f79eeb26b82343afab3e740b3a1d35978eb	psychic-world-gg	usa-europe-brazil-rev-1-3be13f79	Psychic World (Game Gear)			
+2d4a72e6f5db344240c2a65141b08e57a4b52416	putt-and-putter-gg	japan-korea-2d4a72e6	Putt & Putter (Game Gear)			
+7038a6e60106eba19e0aff56c14749c2dbb5de5f	putt-and-putter-gg	usa-europe-brazil-7038a6e6	Putt & Putter (Game Gear)			
+8ea2e623858221c5d39eb1e0f6532a0b23b00305	puyo-puyo-gg	japan-8ea2e623	Puyo Puyo (Game Gear)			
+04ea9ff57faeeccd1bbb17490d22313ae94c86d6	puyo-puyo-tsuu-gg	japan-04ea9ff5	Puyo Puyo Tsuu (Game Gear)			
+34f95713ae3fbd91452eb71ce1721ead153517e5	puzzle-and-action-ichidanto-r-gg	japan-34f95713	Puzzle & Action - Ichidanto-R (Game Gear)			
+75f54793ac09e22e0be1864ea16e68b2fb4610ff	puzzle-and-action-tanto-r-gg	japan-75f54793	Puzzle & Action - Tanto-R (Game Gear)			
+15568554cf6474e1ad64401217b702a048113a2d	puzzle-bobble-gg	japan-15568554	Puzzle Bobble (Game Gear)			
+83bc52f669183f99accb078a454f786b5e320e40	quest-for-the-shaven-yak-starring-ren-hoek-and-stimpy-gg	usa-europe-83bc52f6	Quest for the Shaven Yak Starring Ren Hoek & Stimpy (Game Gear)			
+21e3800ecfb6c8210cfc1213a6cbf0bb63519633	r-b-i-baseball-94-gg	usa-21e3800e	R.B.I. Baseball '94 (Game Gear)			
+c789e7f9450c8eaa08be1bf6c39e877973216431	r-c-grand-prix-gg	usa-c789e7f9	R.C. Grand Prix (Game Gear)			
+96bf8a67919218aac91fb74cde80a16f90df77d5	rastan-saga-gg	japan-96bf8a67	Rastan Saga (Game Gear)			
+286f673b11739d624899479216e30b58efd049be	revenge-of-drancon-gg	usa-brazil-286f673b	Revenge of Drancon (Game Gear)			
+af32ad098a1bf872d5a2cef38105704d3507ed75	riddick-bowe-boxing-gg	japan-af32ad09	Riddick Bowe Boxing (Game Gear)			
+b8487bdb0a6167753fc6de82714793181d7718db	riddick-bowe-boxing-gg	usa-b8487bdb	Riddick Bowe Boxing (Game Gear)			
+9ba2f734eccf5b2ceefaa69cebdf7399bc9032d8	rise-of-the-robots-gg	usa-europe-9ba2f734	Rise of the Robots (Game Gear)			
+d0d950097471553b6a96dc9cf0fb14ddb3a7dda2	ristar-gg	world-d0d95009	Ristar (Game Gear)			
+bf5149486c64d338e5d8e0d8397d41127e456b1b	road-rash-gg	europe-bf514948	Road Rash (Game Gear)			
+2cf136b5feb786770322e1a03e7e3577a1a9eec0	road-rash-gg	usa-2cf136b5	Road Rash (Game Gear)			
+8de7c9ac95b734af9e3fbe5700ac4c6599799702	robocop-3-gg	world-8de7c9ac	RoboCop 3 (Game Gear)			
+13286df11fc66a8974a73a82e8478fa382fa2b43	robocop-versus-the-terminator-gg	usa-europe-13286df1	RoboCop Versus The Terminator (Game Gear)		RoboCop versus The Terminator	
+c1afca3ac30cb9852f508f5dded7e50e08000f86	royal-stone-hirakareshi-toki-no-tobira-gg	japan-c1afca3a	Royal Stone - Hirakareshi Toki no Tobira (Game Gear)			
+ffaa1c97c64aec30176254f1ef655c06c63e1b53	ryuukyuu-gg	japan-ffaa1c97	Ryuukyuu (Game Gear)			
+d7330f5abcadb5c199299b24c22334be0072ec80	samurai-shodown-gg	usa-d7330f5a	Samurai Shodown (Game Gear)			
+2aaf7b6f9d37275995d4a62bb8a465333d8b0bf4	samurai-spirits-gg	japan-2aaf7b6f	Samurai Spirits (Game Gear)			
+4c1d3b5057702341b5646d0a2fe65a9bda966211	scratch-golf-gg	japan-4c1d3b50	Scratch Golf (Game Gear)			
+263033b62101a4bca2a4311695cef8b7dfbbcc4b	scratch-golf-gg	usa-263033b6	Scratch Golf (Game Gear)			
+24e217098845ab5a0eb29e9dc6af2e86be1b0a84	sd-gundam-winners-history-gg	japan-24e21709	SD Gundam - Winner's History (Game Gear)			
+02fa5c6c6f81f5f4e1d78eced5a37617888404d3	sega-game-pack-4-in-1-gg	europe-02fa5c6c	Sega Game Pack 4 in 1 (Game Gear)			
+c02830156779a27b79435ec0cbf7a03cbbfda920	sensible-soccer-european-champions-gg	europe-c0283015	Sensible Soccer - European Champions (Game Gear)			
+de4b546f61dd32106247d38643849f6aaeeedb07	shadam-crusader-harukanaru-oukoku-gg	japan-de4b546f	Shadam Crusader - Harukanaru Oukoku (Game Gear)			
+5180891ec0ae08d784dd89222d9ffd7f88a59691	shanghai-ii-gg	japan-5180891e	Shanghai II (Game Gear)			
+82210b387344aaebae8cf03029967cd0c906beff	shanghai-ii-gg	japan-rev-a-82210b38	Shanghai II (Game Gear)			
+bc9d0b0dc2b22b9530660f0a04b865492766c9d0	shaq-fu-gg	usa-bc9d0b0d	Shaq Fu (Game Gear)			
+bf36130b1be4bce6c6eb7b87db00d420797c3611	shikinjou-gg	japan-bf36130b	Shikinjou (Game Gear)			
+bea1bea94ea745691ad944eaadc8a5576057ed53	shining-force-gaiden-ensei-jashin-no-kuni-e-gg	japan-bea1bea9	Shining Force Gaiden - Ensei, Jashin no Kuni e (Game Gear)			
+0d4bc152e7ae70457fa74f593e064403cd24ab72	shining-force-gaiden-final-conflict-gg	japan-0d4bc152	Shining Force Gaiden - Final Conflict (Game Gear)			
+2dd374db661315e51e9eedebf346a5a4ded0c3be	shining-force-gaiden-ii-jashin-no-kakusei-gg	japan-2dd374db	Shining Force Gaiden II - Jashin no Kakusei (Game Gear)			
+789734c4a837dffd2ad3e2c8de22cbd83836580d	shining-force-the-sword-of-hajya-gg	usa-789734c4	Shining Force - The Sword of Hajya (Game Gear)			
+2e7303f82d885cb84fa557e211954808c8ebe779	shinobi-gg	world-rev-a-2e7303f8	Shinobi (Game Gear)			
+cd57301d16202ea02d9f97bd8b17d71772782c94	shinobi-ii-the-silent-fury-gg	world-cd57301d	Shinobi II - The Silent Fury (Game Gear)			
+794775a858ff04c9da1c897b51eede4677a35c21	side-pocket-gg	usa-794775a8	Side Pocket (Game Gear)			
+0788c35636abba46beb01acebfd1697cdb54161c	skweek-gg	japan-0788c356	Skweek (Game Gear)			
+ab37b26ca62339720d1cefcb152a0aca545359aa	slider-gg	usa-europe-ab37b26c	Slider (Game Gear)			
+f1d31d734f3ef590b0aefd1b89a455e9040d102e	solitaire-funpak-gg	usa-f1d31d73	Solitaire FunPak (Game Gear)			
+7478a2f641fa371999f2c9f0a1efd9917615be5f	solitaire-poker-gg	usa-europe-7478a2f6	Solitaire Poker (Game Gear)			
+bb14ed43cf815e82f55e79753d0a7c8a24e24e7f	sonic-and-tails-2-gg	japan-bb14ed43	Sonic & Tails 2 (Game Gear)			
+e70228cbde1b54f1520804c6e3c28b4130a68c84	sonic-and-tails-gg	japan-e70228cb	Sonic & Tails (Game Gear)			
+11241be4082f6f9d057488ae75ccdd482f623f8c	sonic-blast-gg	world-11241be4	Sonic Blast (Game Gear)			
+5b5b7d9cd8adf0f8e1ee15fd4557828f91dfdca1	sonic-chaos-gg	usa-europe-brazil-5b5b7d9c	Sonic Chaos (Game Gear)			
+fe597c5cfbbc31e54f2484eb5b33c21c66cf0290	sonic-drift-2-gg	world-fe597c5c	Sonic Drift 2 (Game Gear)			
+fef5d69093df2d774ed274a4079790f8778577fc	sonic-drift-gg	japan-fef5d690	Sonic Drift (Game Gear)			
+e24bf33d8d5a79f371485f20f207b6b26f5b341e	sonic-labyrinth-gg	world-e24bf33d	Sonic Labyrinth (Game Gear)			
+df21d42b55b1b4a25704957fe323728b775eb84d	sonic-spinball-gg	usa-europe-brazil-df21d42b	Sonic Spinball (Game Gear)			
+dabb452e416b4fa9cb83d8ddd307c2a32c3a1a7f	sonic-the-hedgehog-2-gg	world-dabb452e	Sonic The Hedgehog 2 (Game Gear)			
+8923295c96b2e05da0a83a827fd709b033fc7332	sonic-the-hedgehog-gg	japan-usa-8923295c	Sonic The Hedgehog (Game Gear)			
+7dbbbca2229e74fcb8f90ec794aa6e5cb168e489	sonic-the-hedgehog-gg	world-rev-1-7dbbbca2	Sonic The Hedgehog (Game Gear)			
+4965af7ffe60382ffa805710b7c8006419cc4ac4	sonic-the-hedgehog-triple-trouble-gg	usa-europe-brazil-4965af7f	Sonic The Hedgehog - Triple Trouble (Game Gear)			
+e5865a22dc3a9714160ef14bc59d510502d39b97	soukoban-gg	japan-e5865a22	Soukoban (Game Gear)			
+d00b8ff195d4423f2a344490eb34156017f4ee64	space-harrier-gg	world-d00b8ff1	Space Harrier (Game Gear)			
+46b064b4b5a6444ce0e64e16a7e5cec2087fb4d3	spider-man-gg	usa-europe-46b064b4	Spider-Man (Game Gear)			
+37e2b3fd35138e9e939d5152d86e307f7ac06f7e	spider-man-return-of-the-sinister-six-gg	usa-europe-37e2b3fd	Spider-Man - Return of the Sinister Six (Game Gear)			
+4006a23571f194e1fcb3563557decd5d11e7b5c2	spider-man-x-men-arcades-revenge-gg	usa-4006a235	Spider-Man - X-Men - Arcade's Revenge (Game Gear)			
+c74a38e73facd557264a299e8799df480ad6d06f	sports-illustrated-championship-football-and-baseball-gg	usa-c74a38e7	Sports Illustrated - Championship Football & Baseball (Game Gear)			
+03b4e8d8afc14d8df113043c3d53130df6eb769e	sports-trivia-championship-edition-gg	usa-03b4e8d8	Sports Trivia - Championship Edition (Game Gear)			
+7787c8f0178829fc2ce25930ad91f0b712fa3625	sports-trivia-gg	usa-7787c8f0	Sports Trivia (Game Gear)			
+307e4956fd0d50f3732215574957b040937bbfca	star-trek-generations-beyond-the-nexus-gg	usa-307e4956	Star Trek Generations - Beyond the Nexus (Game Gear)			
+a508ff0ea93390e42e2440ed4aca531047281c23	star-trek-the-next-generation-the-advanced-holodeck-tutorial-gg	usa-a508ff0e	Star Trek - The Next Generation - The Advanced Holodeck Tutorial (Game Gear)			
+48c14c0c2b4e38ac122d9ccdcdc8b194e15ef032	star-wars-gg	usa-europe-alt-48c14c0c	Star Wars (Game Gear)			
+682df750f372134734d8668f08b9a5acbb4f2cfd	star-wars-gg	usa-europe-rev-1-682df750	Star Wars (Game Gear)			
+011fd49600eaef8be7cbe35ab6eeb4e1554d836c	stargate-gg	world-011fd496	Stargate (Game Gear)			
+2804b355347bda6e2903078ba30ed6b3a289ebba	streets-of-rage-2-gg	world-2804b355	Streets of Rage 2 (Game Gear)			
+ca8c8a00ee838e994b2fa17e595ddd40d898cf42	streets-of-rage-gg	world-ca8c8a00	Streets of Rage (Game Gear)			
+dc51ed36b12d1a943bcf79d9ab246505a190f795	striker-gg	europe-dc51ed36	Striker (Game Gear)			
+f827545cccd5360552e839a377c1b886e6c80176	super-battletank-gg	usa-f827545c	Super Battletank (Game Gear)			
+a1de915b0f10894bedc6ee8f0fd1f2da65bcfa68	super-columns-gg	japan-a1de915b	Super Columns (Game Gear)			
+ce59845e973b7fb7b3b2121b35a95fba5727df62	super-columns-gg	usa-europe-ce59845e	Super Columns (Game Gear)			
+9ecb48513621086ec6d5bffa1375914f21f393e4	super-golf-gg	japan-9ecb4851	Super Golf (Game Gear)			
+ed9b5e1264b4ed6d8969ba1c4e3f2d9446c3c9ca	super-golf-gg	usa-ed9b5e12	Super Golf (Game Gear)			
+cb4a08b89cc24154328309cab54bfd9d83e4754f	super-kick-off-gg	europe-cb4a08b8	Super Kick Off (Game Gear)			
+f62e0e433987f97143282d2526490cd45f3e7185	super-momotarou-dentetsu-iii-gg	japan-f62e0e43	Super Momotarou Dentetsu III (Game Gear)			
+2a61491785ad56f5bdc504c994f36ee8ea9dcf68	super-monaco-gp-gg	japan-korea-2a614917	Super Monaco GP (Game Gear)			
+d834e43d7ec6dbadf2e367afd45b7e1e4362035b	super-monaco-gp-gg	usa-europe-brazil-d834e43d	Super Monaco GP (Game Gear)			
+c5ee89f785c44784867c3b33fd6466fc72e9042c	super-off-road-gg	usa-europe-c5ee89f7	Super Off Road (Game Gear)			
+85189e29f3f6b94f95723bc75571e9424df119f9	super-smash-t-v-gg	world-85189e29	Super Smash T.V. (Game Gear)			
+3864c399f76e67ae4ff40d32a60c36ad16578988	super-space-invaders-gg	usa-europe-3864c399	Super Space Invaders (Game Gear)			
+a37858100903ad1e0224c870fe12419c25df90e0	super-star-wars-return-of-the-jedi-gg	usa-europe-a3785810	Super Star Wars - Return of the Jedi (Game Gear)			
+8e0d837cf285d8669d30ef1328453949cea70a6a	superman-the-man-of-steel-gg	europe-8e0d837c	Superman - The Man of Steel (Game Gear)			
+23e493f7c19ffb17e67392289c5a72dc9d0d6d9e	surf-ninjas-gg	usa-europe-brazil-23e493f7	Surf Ninjas (Game Gear)			
+bec44ab675bcd6b081590d4d52b6af4076c342e6	sylvan-tale-gg	japan-bec44ab6	Sylvan Tale (Game Gear)			
+a56fc1154709cae443efeed6e6310cc059396605	t2-the-arcade-game-gg	japan-a56fc115	T2 - The Arcade Game (Game Gear)			
+12b6f5542b6cebfe872096eab2a885d297eefa2f	t2-the-arcade-game-gg	usa-europe-12b6f554	T2 - The Arcade Game (Game Gear)			
+da3df145b8e9f2a2e680d2c92939084d4530ed90	tails-adventure-gg	world-da3df145	Tails Adventure (Game Gear)			
+9cb440611e9e3a7957438698fede0978d568a807	tails-no-skypatrol-gg	japan-9cb44061	Tails no Skypatrol (Game Gear)		Tails' Skypatrol	
+d290bba12f4b7341c3ce2a00be8b8d7e548327e1	taisen-gata-daisenryaku-g-gg	japan-d290bba1	Taisen-gata Daisenryaku G (Game Gear)			
+8dfd49a2e740a232efc52ceefc85f51cf292d75e	taisen-mahjong-haopai-2-gg	japan-8dfd49a2	Taisen Mahjong HaoPai 2 (Game Gear)			
+9cd50acaab1c2452e5a231e1a5646c3c38b50d9c	taisen-mahjong-haopai-gg	japan-9cd50aca	Taisen Mahjong HaoPai (Game Gear)			
+b757b45a07ae6530443862e0eca547e16c23b4a3	taito-chase-h-q-gg	japan-b757b45a	Taito Chase H.Q. (Game Gear)			
+60e5c27a07a69969ea1ba830cc82df33a5fbf227	talespin-gg	usa-europe-brazil-60e5c27a	TaleSpin (Game Gear)			
+c8bf11726a152a88f2b1d900bbd974775a8e608b	tama-and-friends-3-choume-kouen-tamalympic-gg	japan-c8bf1172	Tama & Friends - 3 Choume Kouen Tamalympic (Game Gear)			
+b8b45b2e59f5d3239984205c120421923d833505	tarot-no-yakata-gg	japan-b8b45b2e	Tarot no Yakata (Game Gear)			
+a787db71f221c71a89f39c6c3a153c43d6d5555a	tarzan-lord-of-the-jungle-gg	europe-a787db71	Tarzan - Lord of the Jungle (Game Gear)			
+8c629941ae7077862dd516283c656b5212920936	tatakae-pro-yakyuu-twin-league-gg	japan-8c629941	Tatakae! Pro Yakyuu Twin League (Game Gear)			
+1d19306b7dbcb37fd1ab62021b5054efd2d04889	taz-in-escape-from-mars-gg	usa-europe-brazil-1d19306b	Taz in Escape from Mars (Game Gear)			
+0d0285bc5350146f365dae1f271ed0828971cf4d	taz-mania-gg	usa-europe-brazil-0d0285bc	Taz-Mania (Game Gear)			
+a2d800d2836a03f81dd8f3dda23cd2d8bfff18a5	tempo-jr-gg	world-a2d800d2	Tempo Jr. (Game Gear)			
+8e1beab60e120924656d8a741a38b112abd7ef97	tengen-world-cup-soccer-gg	usa-europe-8e1beab6	Tengen World Cup Soccer (Game Gear)			
+833c94ea65a7c36349b2bb0b2b637116f54a6762	terminator-2-judgment-day-gg	world-833c94ea	Terminator 2 - Judgment Day (Game Gear)			
+173cd95b05c5e403d55b6b246aa6b61d15cdb785	tesserae-gg	usa-173cd95b	Tesserae (Game Gear)			
+3231d574e5eb0ac3a77b1d65d74f3a581819a9c7	the-addams-family-gg	world-3231d574	The Addams Family (Game Gear)			
+50e8726be1b26d066ea9e2e2b5cd7407c356187e	the-adventures-of-batman-and-robin-gg	usa-europe-brazil-50e8726b	The Adventures of Batman & Robin (Game Gear)			
+a35bef59a59df2a6d3dc4b8d3fe2e4cc79464537	the-berenstain-bears-camping-adventure-gg	usa-a35bef59	The Berenstain Bears' Camping Adventure (Game Gear)			
+daea9a76dedc080b9965cfa32e2ddb1eaaaab0b4	the-chessmaster-gg	usa-europe-brazil-daea9a76	The Chessmaster (Game Gear)			
+db3c0686715373242911f8471a1e91673811d62a	the-excellent-dizzy-collection-gg	europe-db3c0686	The Excellent Dizzy Collection (Game Gear)			
+c5e1c2329f94f0804140792a3e3d5be2ac0d5d0d	the-gg-shinobi-gg	japan-c5e1c232	The GG Shinobi (Game Gear)			
+6858554fc26f2382a262736854496e11f0925d40	the-incredible-crash-dummies-gg	world-6858554f	The Incredible Crash Dummies (Game Gear)			
+0410dafce21e5f40263ccb39871188ca84f7dd22	the-incredible-hulk-gg	usa-europe-0410dafc	The Incredible Hulk (Game Gear)			
+2d0c2be09b977cc68a7e8f0fc415d8783ad7f8ae	the-itchy-and-scratchy-game-gg	usa-europe-2d0c2be0	The Itchy & Scratchy Game (Game Gear)			
+14a5d4ea99ee91aec948d62cab56fc1c05cc7c45	the-jungle-book-gg	europe-14a5d4ea	The Jungle Book (Game Gear)			
+f9da97db661f8ef7e7af87a83d23100c2fed4fb0	the-jungle-book-gg	usa-f9da97db	The Jungle Book (Game Gear)			
+49f00887a297f70a51711fe18433bc168ec49fc9	the-lion-king-gg	europe-49f00887	The Lion King (Game Gear)			
+20e01958c3e3de905622c90838cd485a3338d7a4	the-lion-king-gg	japan-20e01958	The Lion King (Game Gear)			
+e21025b2f6d5bbc18107905ad6c0c58d061d9c17	the-lion-king-gg	usa-brazil-e21025b2	The Lion King (Game Gear)			
+1730b85fac5478da92b0905c6525e715bb4470d4	the-lost-world-jurassic-park-gg	usa-1730b85f	The Lost World - Jurassic Park (Game Gear)			
+5cc5caa887a63c580c1e3ff344a4b0ade643f24b	the-lucky-dime-caper-starring-donald-duck-gg	usa-europe-brazil-5cc5caa8	The Lucky Dime Caper Starring Donald Duck (Game Gear)			
+76f3c504d717067134a88f7f1d0ef38bd6698e50	the-majors-pro-baseball-gg	usa-76f3c504	The Majors - Pro Baseball (Game Gear)			
+e66185d8f389ea2c48842f2623349c5cc8b1463d	the-ottifants-gg	europe-e66185d8	The Ottifants (Game Gear)			
+804cfac0a7578c3fd625f0084a24afa26a2dc015	the-pro-yakyuu-91-gg	japan-804cfac0	The Pro Yakyuu '91 (Game Gear)			
+6ce8ff78d96a1a0e13997489d1a53b5a57a619c2	the-quiz-gear-fight-gg	japan-6ce8ff78	The Quiz Gear Fight!! (Game Gear)			
+c8bbc1ea5b9b60ebcd15efc2dc850e0ffd20dae0	the-simpsons-bart-vs-the-space-mutants-gg	usa-europe-c8bbc1ea	The Simpsons - Bart vs. the Space Mutants (Game Gear)			
+256672261c9a2d35e10eb06e990e8ebc46fb35c1	the-simpsons-bart-vs-the-world-gg	world-25667226	The Simpsons - Bart vs. the World (Game Gear)			
+9dd99ca1b28dbb16f5f118e2729613d1452aba73	the-simpsons-bartman-meets-radioactive-man-gg	usa-9dd99ca1	The Simpsons - Bartman Meets Radioactive Man (Game Gear)			
+faa80f644ece06b10b8e5ad035cbf518f80d609b	the-smurfs-gg	europe-faa80f64	The Smurfs (Game Gear)			
+1889d019bd9f5919517805a2e02a9691de5ef634	the-terminator-gg	usa-europe-1889d019	The Terminator (Game Gear)			
+2fdf4a953b53578befd69e9477ac6148cfa1c67c	tintin-in-tibet-gg	europe-2fdf4a95	Tintin in Tibet (Game Gear)			
+25f7e0d4b4416e4f879d289eed638d4018bedb51	tom-and-jerry-the-movie-gg	japan-brazil-25f7e0d4	Tom and Jerry - The Movie (Game Gear)			
+514f8bc2e9306f4005d5a8aa2dc49304d48bfc82	tom-and-jerry-the-movie-gg	usa-europe-514f8bc2	Tom and Jerry - The Movie (Game Gear)			
+fa87ac6b14c4b9eaa91fa8e4550b3c9049dd8ef2	torarete-tamaruka-gg	japan-fa87ac6b	Torarete Tamaruka (Game Gear)			
+7ee525e68b9f3bca2a5bdd6de14711108dcbc288	true-lies-gg	world-7ee525e6	True Lies (Game Gear)			
+7994621926628d2376a75e8d90cd066d48a4d502	ultimate-soccer-gg	japan-europe-brazil-79946219	Ultimate Soccer (Game Gear)			
+2d33d049a7f3dcde8c4f294cca5597ca590bb407	urban-strike-gg	usa-2d33d049	Urban Strike (Game Gear)			
+14e6b1e886355d902b34acdf503eced8df88afe4	vampire-master-of-darkness-gg	usa-14e6b1e8	Vampire - Master of Darkness (Game Gear)			
+222f3e49f595ceb4263af329c4021d64fc4772e6	virtua-fighter-animation-gg	usa-europe-222f3e49	Virtua Fighter Animation (Game Gear)			
+b0622ef2e58fc38af35ead0a632babc4bfe49e86	virtua-fighter-mini-gg	japan-b0622ef2	Virtua Fighter Mini (Game Gear)			
+0986935cee44541c1e24bcd4dc3d9f87f324bbbe	vr-troopers-gg	usa-europe-brazil-0986935c	VR Troopers (Game Gear)			
+6b74f3fddabd52ac6bb1b812043537154f8a43c5	wagyan-land-gg	japan-6b74f3fd	Wagyan Land (Game Gear)			
+5d3ce8b008e81bdda2e12b8036b4efb6dff69b9f	wheel-of-fortune-gg	usa-5d3ce8b0	Wheel of Fortune (Game Gear)			
+6aa588e0aa93c5c74c80f7044de49933291af4e9	wimbledon-gg	world-6aa588e0	Wimbledon (Game Gear)			
+578fc35fe155dca2c9adf17464d23aaf8205148f	winter-olympics-gg	japan-578fc35f	Winter Olympics (Game Gear)			
+6f9942792072626f1322e11835dbc5e2e94aa718	winter-olympics-gg	usa-europe-6f994279	Winter Olympics (Game Gear)			
+22c4165f41066d9a525543d716162bd70a39e9fb	wizard-pinball-gg	europe-22c4165f	Wizard Pinball (Game Gear)			
+7889b67ee0e5c884fa267688aad4b6c23849268c	wolfchild-gg	europe-7889b67e	Wolfchild (Game Gear)			
+f2c546bc87c5e89719fe01a59142bb3250861b83	wonder-boy-gg	europe-f2c546bc	Wonder Boy (Game Gear)			
+7ff0f0757c7b2e84d99a4291656d74a20ec2651d	wonder-boy-gg	japan-7ff0f075	Wonder Boy (Game Gear)			
+d98344a2c644ce9a0184e8f836271c038aa16a23	wonder-boy-the-dragons-trap-gg	europe-d98344a2	Wonder Boy - The Dragon's Trap (Game Gear)			
+9e7defda6873b7bca5650fad4426a6fb443522d8	woody-pop-gg	japan-9e7defda	Woody Pop (Game Gear)			
+4efbfa1d3234d8f1800a06ab72b2177fba6914cb	woody-pop-gg	usa-europe-brazil-4efbfa1d	Woody Pop (Game Gear)			
+23b28cf137adc947ffd1af649cf3c8d64e6fadc1	world-class-leaderboard-gg	usa-europe-23b28cf1	World Class Leaderboard (Game Gear)			
+5596ecb5b7a28027e5c0ad1c8acc73c45e7a1265	world-cup-usa-94-gg	usa-europe-brazil-5596ecb5	World Cup USA 94 (Game Gear)			
+af96e8d9470df941c7c356cc9b6e143a3c44dd86	world-derby-gg	japan-af96e8d9	World Derby (Game Gear)			
+66d31ed6bb6dfedd769bf5e6c5dcbf899f2f2c8c	world-series-baseball-95-gg	usa-66d31ed6	World Series Baseball '95 (Game Gear)			
+ccfd03edf130f28e6bb4c2764df7ace7bbe9e159	world-series-baseball-gg	usa-ccfd03ed	World Series Baseball (Game Gear)			
+333dd99f11781d6de5720043530a460a409d652b	world-series-baseball-gg	usa-rev-1-333dd99f	World Series Baseball (Game Gear)			
+585e147026bd998062e64ed3c0aaa0a07e6ee734	wwf-raw-gg	usa-europe-585e1470	WWF Raw (Game Gear)			
+59e2fab18a0244efcc9cb9ad1e4ed3a1c777948d	wwf-wrestlemania-steel-cage-challenge-gg	usa-europe-59e2fab1	WWF Wrestlemania - Steel Cage Challenge (Game Gear)			
+872596d40aae1755c9dda99180cb165166267904	x-men-gamemasters-legacy-gg	usa-europe-872596d4	X-Men - Gamemaster's Legacy (Game Gear)			
+215e5f761475ca17a091371e39f636718f213403	x-men-gg	usa-215e5f76	X-Men (Game Gear)			
+cff15c4a3e555c2868af93c55386b5ab3d3db4e3	x-men-mojo-world-gg	usa-cff15c4a	X-Men - Mojo World (Game Gear)			
+e75803c9241094f7cfe251b99cd370228cc0923c	yu-yu-hakusho-horobishimono-no-gyakushuu-gg	japan-e75803c9	Yu Yu Hakusho - Horobishimono no Gyakushuu (Game Gear)			
+140efe67e886f52aeda2089a73599f7680c89f24	yu-yu-hakusho-ii-gekitou-nanakyou-no-tatakai-gg	japan-140efe67	Yu Yu Hakusho II - Gekitou! Nanakyou no Tatakai (Game Gear)			
+115074a58606720755364eaf0a4bc60aabf18f94	zan-gear-gg	japan-115074a5	Zan Gear (Game Gear)			
+40b68abd8f2419178ea2e0d02412c29306bff46c	zool-ninja-of-the-nth-dimension-gg	europe-40b68abd	Zool - Ninja of the 'Nth' Dimension (Game Gear)			
+8143c1d5e6c677ae5dd8143620b9fd02be8873f6	zool-ninja-of-the-nth-dimension-gg	usa-8143c1d5	Zool - Ninja of the 'Nth' Dimension (Game Gear)			
+2c799ee084b858cb71cfaa7a3f6d3a4f364b6c43	zool-no-yume-bouken-gg	japan-2c799ee0	Zool no Yume Bouken (Game Gear)			
+f58359ffa7bc3ec82913be128d141e5d41926b88	zoop-gg	usa-f58359ff	Zoop (Game Gear)			

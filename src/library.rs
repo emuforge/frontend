@@ -647,10 +647,10 @@ impl Library {
                     entry.id_kind = if identity.is_some() { id_kind } else { IdKind::None };
                     entry.identity = identity;
                     entry.failed = failed;
-                    again = entry.id_kind != IdKind::Manual && disc_stale(*system, &path, by_core);
+                    again = entry.id_kind == IdKind::Hash && disc_stale(*system, &path, by_core);
                     if !by_core
                         && !again
-                        && entry.id_kind != IdKind::Manual
+                        && entry.id_kind == IdKind::Hash
                         && crate::identify::is_disc_of(sys_folder, &path)
                     {
                         self.unsure.insert((*system, path.clone()));
@@ -661,17 +661,6 @@ impl Library {
                     let is_disc = crate::identify::is_disc_of(sys_folder, &path);
                     let fast = if sys_folder == ARCADE_FOLDER || sys_folder == "xbox" {
                         None
-                    } else if let Some(hit) =
-                        titles::match_by_name(sys_folder, &stem_name, &stem_tags, is_disc)
-                    {
-                        Some((
-                            Identity {
-                                id: hit.sha1.to_owned(),
-                                label: Some(hit.title.name.to_owned()),
-                                ..Identity::default()
-                            },
-                            Some(hit.title),
-                        ))
                     } else if sys_folder == crate::identify::NEOGEO_FOLDER
                         && let Some((set, name)) = crate::identify::neogeo_set(&path)
                     {
@@ -684,6 +673,17 @@ impl Library {
                                 ..Identity::default()
                             },
                             None,
+                        ))
+                    } else if let Some(hit) =
+                        titles::match_by_name(sys_folder, &stem_name, &stem_tags, is_disc)
+                    {
+                        Some((
+                            Identity {
+                                id: hit.sha1.to_owned(),
+                                label: Some(hit.title.name.to_owned()),
+                                ..Identity::default()
+                            },
+                            Some(hit.title),
                         ))
                     } else if !is_disc
                         && !titles::has_non_retail_tag(&stem_tags)
