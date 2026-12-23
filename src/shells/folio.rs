@@ -1088,14 +1088,31 @@ fn draw_folio_spotlight_and_gallery(home: &mut Home, canvas: &mut Canvas<'_>, ar
             Face::Regular,
             c.dim,
         );
+        let mut badge_x = ix + mw + 12.0 * u;
         if let Some(st) = stage {
-            let _ = draw_compat_seal(
+            let w = draw_compat_seal(
                 canvas,
                 &mut home.text,
-                ix + mw + 12.0 * u,
+                badge_x,
                 ty - 4.0 * u,
-                (iw - mw - 12.0 * u).max(0.0),
+                (ix + iw - badge_x).max(0.0),
                 st,
+                &theme,
+                u,
+            );
+            if w > 0.0 {
+                badge_x += w + 8.0 * u;
+            }
+        }
+        if crate::remote::id_of(&game.path).is_none() {
+            let _ = crate::shells::draw_id_badge(
+                canvas,
+                &mut home.text,
+                badge_x,
+                ty - 4.0 * u,
+                (ix + iw - badge_x).max(0.0),
+                game.id_kind,
+                home.library.is_working(),
                 &theme,
                 u,
             );

@@ -5,12 +5,18 @@ uploads game files.
 
 ## Scanning, hashing, and version grouping
 
-- **Immediate listing and live progress:** files matching any recognized extension appear as soon
-  as a folder is added. A background thread computes content hashes (ignoring cartridge headers
-  where appropriate, such as iNES headers on NES) and inspects disc headers (such as Mega CD and
-  Xbox certificates) so games are identified accurately even when filenames vary. While
-  identification runs, a top progress banner reports the current system, file name, count, and
-  percentage across every shell and layout.
+- **Two-pass identification (fast name match, then deep scan):** files matching any recognized
+  extension appear as soon as a folder is added. Pass 1 matches clean retail filenames against
+  emuforge's offline title lists and cached hub catalogs in milliseconds with zero ROM
+  decompression, persisting matches immediately to `library.sqlite`. Pass 2 deep-scans only
+  unmatched, non-retail (beta/proto/hack), or disc/arcade files across a background worker pool,
+  saving partial progress continuously and resuming cleanly across restarts.
+- **Per-game status and manual identification:** every game displays its identification state
+  (`Verified`, `Name Match`, `Manual`, `Identifying`, or `Unidentified`) in details views and Game
+  Info. Open **Identify Game...** from a game's context menu or Game Info to search and manually
+  link any file to a canonical title, run a single-file **Deep Scan File**, or clear a manual
+  match. You can also run **Deep Scan Library** in **Settings -> Library** to hash-verify all
+  remaining files on demand.
 - **Cached in SQLite:** results are stored in `library.sqlite` so each ROM is hashed once, and
   large libraries (10,000+ titles) render from O(1) cached view indices without re-scanning on
   every frame.

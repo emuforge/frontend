@@ -67,6 +67,11 @@ impl RemoteGame {
             size: self.size,
             modified: self.modified,
             title: self.game.as_ref().and_then(|game| titles::find(&self.system, &game.id)),
+            id_kind: if self.game.is_some() {
+                crate::library::IdKind::Hash
+            } else {
+                crate::library::IdKind::None
+            },
             identity: self.game.clone(),
             failed: self.failed.clone(),
             plays: self.plays,
@@ -219,6 +224,7 @@ mod tests {
                 region: Some("USA".into()),
                 ..Identity::default()
             }),
+            id_kind: crate::library::IdKind::Hash,
             failed: None,
             title: titles::find("nes", known),
             plays: 0,

@@ -20,6 +20,10 @@ use crate::theme::Theme;
 pub enum ContextAction {
     /// Play the chosen game.
     Play,
+    /// Open the Identify Game modal (manual title match or deep hash scan).
+    IdentifyGame,
+    /// Run a deep content-hash / core identification scan on this single file.
+    DeepScanFile,
     /// Scrape metadata for this single title with the active provider.
     ScrapeTitle,
     /// Open the interactive Re-search Metadata dialog.
@@ -68,6 +72,8 @@ impl ContextMenu {
     ) -> Self {
         let mut items = vec![
             (ui::PLAY, "Play".into(), ContextAction::Play, false),
+            (ui::DATABASE, "Identify Game...".into(), ContextAction::IdentifyGame, false),
+            (ui::REFRESH, "Deep Scan File".into(), ContextAction::DeepScanFile, false),
             (ui::CLOUD_DOWN, "Scrape Metadata".into(), ContextAction::ScrapeTitle, false),
             (ui::SEARCH, "Re-search Metadata...".into(), ContextAction::ResearchTitle, false),
             (ui::IMAGE, "Change Artwork...".into(), ContextAction::ChangeArtwork, false),
@@ -88,6 +94,12 @@ impl ContextMenu {
                 );
             }
             None => {}
+        }
+        // Server games are identified by the server, not locally on disk.
+        if download.is_some() {
+            items.retain(|item| {
+                !matches!(item.2, ContextAction::IdentifyGame | ContextAction::DeepScanFile)
+            });
         }
         if has_versions {
             items.push((ui::SLIDERS, "Versions & Core...".into(), ContextAction::Versions, false));
@@ -751,6 +763,290 @@ pub fn draw_research_modal(
         + 4.0 * u;
     hx += text.draw(canvas, (hx, hy), prompt::B, 15.0 * u, Face::Prompts, c.dim);
     text.draw(canvas, (hx + 4.0 * u, hy), " Close", 13.0 * u, Face::Regular, c.dim);
+}
+
+/// One candidate canonical title shown in the **Identify Game** modal.
+#[derive(Clone, Debug)]
+pub struct IdentifyCandidate {
+    /// Canonical ID to assign (data SHA-1 from `games.tsv`, Neo Geo set ID, or hub slug).
+    pub id: String,
+    /// Display title name.
+    pub name: String,
+    /// Subtitle showing release/region/publisher or source catalog.
+    pub subtitle: String,
+    /// Offline [`crate::titles::Title`] record when matched from `assets/titles/*.tsv`.
+    pub title: Option<crate::titles::Title>,
+}
+
+/// State of the **Identify Game** modal (manual title match + single-file deep hash scan).
+#[derive(Clone, Debug)]
+pub struct IdentifyModal {
+    /// Path to the file being identified.
+    pub path: std::path::PathBuf,
+    /// System index in [`crate::SYSTEMS`].
+    pub system: usize,
+    /// ROM file name displayed in the modal header.
+    pub file_name: String,
+    /// Formatted ROM file size.
+    pub file_size: String,
+    /// Current identification state before changes.
+    pub current_kind: crate::library::IdKind,
+    /// Current matched label, if any.
+    pub current_label: Option<String>,
+    /// Live search query text.
+    pub query: String,
+    /// Whether keyboard text input is focused on the search box.
+    pub typing: bool,
+    /// Matching titles for [`Self::query`].
+    pub results: Vec<IdentifyCandidate>,
+    /// Selected candidate row index.
+    pub chosen: usize,
+    /// Focused footer button (`0=Deep Scan`, `1=Clear Match` when shown, last=`Close`), or `None`
+    /// when navigating the candidate list.
+    pub footer_btn: Option<usize>,
+}
+
+impl IdentifyModal {
+    /// Whether the Clear Match button is shown in the modal footer.
+    #[must_use]
+    pub fn can_clear(&self) -> bool {
+        self.current_kind.is_identified()
+    }
+
+    /// Number of footer action buttons (`2` when unidentified, `3` when already identified).
+    #[must_use]
+    pub fn footer_count(&self) -> usize {
+        if self.can_clear() { 3 } else { 2 }
+    }
+}
+
+/// Hit targets inside the **Identify Game** modal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IdentifyHit {
+    /// Clicked the search box.
+    QueryBox,
+    /// Clicked a candidate title row.
+    Candidate(usize),
+    /// Clicked the Deep Scan File button.
+    DeepScan,
+    /// Clicked the Clear Match button.
+    Clear,
+    /// Clicked Close.
+    Close,
+    /// Clicked the backdrop outside the modal.
+    Outside,
+}
+
+/// Draws the **Identify Game** modal for manual title matching and single-file deep scanning.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_identify_modal(
+    canvas: &mut Canvas<'_>,
+    text: &mut Text,
+    theme: &Theme,
+    u: f32,
+    area: Rect,
+    modal: &IdentifyModal,
+    identifying: bool,
+    hits: &mut Vec<(Rect, IdentifyHit)>,
+) {
+    let c = &theme.colours;
+    canvas.fill(area, c.shade);
+    hits.push((area, IdentifyHit::Outside));
+
+    let w = (area.w * 0.72).clamp(480.0 * u, 740.0 * u).min(area.w - 24.0 * u);
+    let h = (area.h * 0.80).clamp(360.0 * u, 580.0 * u).min(area.h - 24.0 * u);
+    let panel = Rect::new(area.x + (area.w - w) / 2.0, area.y + (area.h - h) / 2.0, w, h);
+    canvas.rounded(panel, 16.0 * u, c.panel);
+    canvas.outline(panel, 16.0 * u, 1.5 * u, c.high);
+
+    let pad = 20.0 * u;
+    let inner_w = w - pad * 2.0;
+
+    // Header: icon + title + system pill + status badge + close button
+    let close_r =
+        Rect::new(panel.x + panel.w - pad - 32.0 * u, panel.y + 14.0 * u, 32.0 * u, 32.0 * u);
+    canvas.rounded(close_r, 8.0 * u, c.raised);
+    text.draw_centred(
+        canvas,
+        (close_r.x + close_r.w * 0.5, close_r.y + 21.0 * u),
+        ui::CLOSE,
+        16.0 * u,
+        Face::Icons,
+        c.text,
+    );
+    hits.push((close_r, IdentifyHit::Close));
+
+    let mut hx = panel.x + pad;
+    let hy = panel.y + 35.0 * u;
+    hx += text.draw(canvas, (hx, hy), ui::DATABASE, 20.0 * u, Face::Icons, c.accent) + 9.0 * u;
+    hx += text.draw(canvas, (hx, hy), "Identify Game", 19.0 * u, Face::Bold, c.text) + 10.0 * u;
+
+    let sys_lbl = crate::SYSTEMS.get(modal.system).map_or("", |s| s.label);
+    if !sys_lbl.is_empty() && hx + 60.0 * u < close_r.x {
+        let sw = text.width(sys_lbl, 11.0 * u, Face::Bold) + 14.0 * u;
+        let sr = Rect::new(hx, panel.y + 20.0 * u, sw, 20.0 * u);
+        canvas.rounded(sr, 5.0 * u, c.system(modal.system));
+        text.draw_centred(
+            canvas,
+            (sr.x + sr.w * 0.5, sr.y + 14.0 * u),
+            sys_lbl,
+            11.0 * u,
+            Face::Bold,
+            Rgba::hex(0xffffff),
+        );
+        hx += sw + 8.0 * u;
+    }
+    let badge_room = (close_r.x - hx - 8.0 * u).max(0.0);
+    if badge_room > 50.0 * u {
+        let _ = crate::shells::draw_id_badge(
+            canvas,
+            text,
+            hx,
+            panel.y + 30.0 * u,
+            badge_room,
+            modal.current_kind,
+            identifying,
+            theme,
+            u,
+        );
+    }
+
+    // Sub-header: ROM filename + current match
+    let sub_raw = match &modal.current_label {
+        Some(lbl) if modal.current_kind.is_identified() => {
+            format!("{} ({})  \u{00b7}  Matched: {}", modal.file_name, modal.file_size, lbl)
+        }
+        _ => format!("{} ({})", modal.file_name, modal.file_size),
+    };
+    let sub_fit = text.fit(&sub_raw, 12.5 * u, Face::Regular, inner_w);
+    text.draw(
+        canvas,
+        (panel.x + pad, panel.y + 56.0 * u),
+        &sub_fit,
+        12.5 * u,
+        Face::Regular,
+        c.dim,
+    );
+
+    // Search input box
+    let qy = panel.y + 68.0 * u;
+    let qbox = Rect::new(panel.x + pad, qy, inner_w, 38.0 * u);
+    crate::draw::draw_text_input(
+        canvas,
+        text,
+        qbox,
+        u,
+        &modal.query,
+        "Filter system catalog by game title...",
+        modal.typing,
+        15.0 * u,
+        c,
+    );
+    hits.push((qbox, IdentifyHit::QueryBox));
+
+    // Footer action buttons (allocated from bottom up via style::dialog_buttons so nothing clips)
+    let btn_h = 36.0 * u;
+    let mut actions: Vec<(&str, &str, IdentifyHit, bool)> = vec![(
+        ui::REFRESH,
+        "Deep Scan File",
+        IdentifyHit::DeepScan,
+        !modal.current_kind.is_identified() || modal.results.is_empty(),
+    )];
+    if modal.can_clear() {
+        actions.push((ui::TRASH, "Clear Match", IdentifyHit::Clear, false));
+    }
+    actions.push((ui::CLOSE, "Close", IdentifyHit::Close, false));
+    let widths: Vec<f32> = actions
+        .iter()
+        .map(|(ic, lbl, _, _)| {
+            text.width(ic, 14.0 * u, Face::Icons) + text.width(lbl, 13.0 * u, Face::Bold) + 26.0 * u
+        })
+        .collect();
+    let (places, footer_y) = crate::style::dialog_buttons(
+        &widths,
+        actions.len(),
+        (panel.x + pad, inner_w),
+        panel.y + panel.h - pad,
+        btn_h,
+        8.0 * u,
+    );
+
+    // Scrollable candidate list
+    let list_y = qy + 46.0 * u;
+    let list_h = (footer_y - 10.0 * u - list_y).max(80.0 * u);
+    let list = Rect::new(panel.x + pad, list_y, inner_w, list_h);
+    canvas.rounded(list, 10.0 * u, c.background);
+    if modal.results.is_empty() {
+        let msg = text.wrap(
+            "No matching titles in this system's catalog. Edit the filter above or select Deep Scan File.",
+            14.0 * u,
+            Face::Regular,
+            list.w - 28.0 * u,
+            3,
+        );
+        for (i, line) in msg.iter().enumerate() {
+            text.draw_centred(
+                canvas,
+                (list.x + list.w * 0.5, list.y + list.h * 0.42 + i as f32 * 20.0 * u),
+                line,
+                14.0 * u,
+                Face::Regular,
+                c.dim,
+            );
+        }
+    } else {
+        let row_h = 50.0 * u;
+        let max_rows = (list.h / row_h).floor().max(1.0) as usize;
+        let first = modal.chosen.saturating_sub(max_rows.saturating_sub(1));
+        canvas.clip(list);
+        for (idx, cand) in modal.results.iter().enumerate().skip(first).take(max_rows) {
+            let ry = list.y + 4.0 * u + (idx - first) as f32 * row_h;
+            let row = Rect::new(list.x + 6.0 * u, ry, list.w - 12.0 * u, row_h - 4.0 * u);
+            let sel = modal.footer_btn.is_none() && idx == modal.chosen;
+            if sel {
+                canvas.rounded(row, 8.0 * u, c.high);
+            }
+            let head = text.fit(&cand.name, 15.0 * u, Face::Bold, row.w - 20.0 * u);
+            text.draw(
+                canvas,
+                (row.x + 10.0 * u, row.y + 20.0 * u),
+                &head,
+                15.0 * u,
+                Face::Bold,
+                c.text,
+            );
+            if !cand.subtitle.is_empty() {
+                let sub = text.fit(&cand.subtitle, 12.5 * u, Face::Regular, row.w - 20.0 * u);
+                text.draw(
+                    canvas,
+                    (row.x + 10.0 * u, row.y + 37.0 * u),
+                    &sub,
+                    12.5 * u,
+                    Face::Regular,
+                    c.dim,
+                );
+            }
+            hits.push((row, IdentifyHit::Candidate(idx)));
+        }
+        canvas.unclip();
+    }
+
+    // Paint footer buttons
+    for (i, ((icon, label, hit, primary), r)) in actions.iter().zip(places).enumerate() {
+        let focused = modal.footer_btn == Some(i);
+        let bg = if focused || *primary { c.accent } else { c.raised };
+        let fg = if focused || *primary { c.on_accent } else { c.text };
+        canvas.rounded(r, 8.0 * u, bg);
+        if focused {
+            canvas.outline(r, 8.0 * u, 2.0 * u, c.text);
+        }
+        let icw = text.width(icon, 14.0 * u, Face::Icons);
+        let start = r.x + (r.w - widths[i]) * 0.5 + 10.0 * u;
+        let ty = r.y + r.h * 0.65;
+        text.draw(canvas, (start, ty), icon, 14.0 * u, Face::Icons, fg);
+        text.draw(canvas, (start + icw + 6.0 * u, ty), label, 13.0 * u, Face::Bold, fg);
+        hits.push((r, *hit));
+    }
 }
 
 /// Hit targets in the strip of a scan.

@@ -481,6 +481,7 @@ impl Front {
             rom_root_summaries,
             place_names,
             system_counts,
+            id_counts: self.home.library.id_counts(),
             owned_systems,
             regvault_today,
             regvault_limit,
@@ -790,6 +791,20 @@ impl Front {
             Effect::ScrapeSystem(sys) => {
                 self.home.scrape_system(sys, true);
                 self.setup = None;
+                return;
+            }
+            Effect::DeepScanLibrary => {
+                let queued = self.home.deep_scan_library();
+                if queued > 0 {
+                    self.setup = None;
+                } else {
+                    let facts = self.facts();
+                    if let Some(setup) = &mut self.setup {
+                        setup.facts = facts;
+                        setup.said =
+                            Some("All games are already hash-verified or manually matched.".into());
+                    }
+                }
                 return;
             }
             Effect::ServerRescan => {

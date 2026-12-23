@@ -7,9 +7,9 @@
 //! - Nothing that was found is ever deleted: a file that is gone is not listed, and what is known
 //!   of it comes back with it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -32,7 +32,73 @@ use crate::titles::{self, Title};
 /// The version of the file's tables.
 const SCHEMA: i64 = 1;
 
-type CachedFileRow = (i64, i64, Option<Identity>, Option<String>, bool);
+/// How a game's identity was established.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum IdKind {
+    /// Not yet identified (queued for deep scan or unrecognized).
+    #[default]
+    None,
+    /// Fast filename match against emuforge's title catalog (zero ROM decompression).
+    Name,
+    /// Deep content-hash or core-header match (SHA-1 / MD5 / disc ID / arcade set).
+    Hash,
+    /// Manually linked by the player to a canonical title.
+    Manual,
+}
+
+impl IdKind {
+    /// Numeric representation stored in SQLite (`files.id_kind`).
+    #[must_use]
+    pub const fn as_i64(self) -> i64 {
+        match self {
+            Self::None => 0,
+            Self::Name => 1,
+            Self::Hash => 2,
+            Self::Manual => 3,
+        }
+    }
+
+    /// Decodes from SQLite (`files.id_kind`).
+    #[must_use]
+    pub const fn from_i64(raw: i64) -> Self {
+        match raw {
+            1 => Self::Name,
+            2 => Self::Hash,
+            3 => Self::Manual,
+            _ => Self::None,
+        }
+    }
+
+    /// Short UI badge label.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::None => "Unidentified",
+            Self::Name => "Name Match",
+            Self::Hash => "Verified",
+            Self::Manual => "Manual",
+        }
+    }
+
+    /// Longer explanation shown in the Game Info overlay.
+    #[must_use]
+    pub const fn description(self) -> &'static str {
+        match self {
+            Self::None => "Unidentified - open Identify to match or deep scan",
+            Self::Name => "Matched by filename (deep scan to verify content hash)",
+            Self::Hash => "Verified by content hash / core header",
+            Self::Manual => "Manually linked by player",
+        }
+    }
+
+    /// Whether the game has any established identity.
+    #[must_use]
+    pub const fn is_identified(self) -> bool {
+        !matches!(self, Self::None)
+    }
+}
+
+type CachedFileRow = (i64, i64, Option<Identity>, Option<String>, bool, IdKind);
 
 /// A game in the library.
 #[derive(Clone, Debug)]
@@ -47,6 +113,8 @@ pub struct Entry {
     pub modified: i64,
     /// What it is, once that is known.
     pub identity: Option<Identity>,
+    /// How [`Self::identity`] was obtained.
+    pub id_kind: IdKind,
     /// Why it could not be known.
     pub failed: Option<String>,
     /// Its title in emuforge's lists, if it is there.
@@ -323,6 +391,8 @@ struct Found {
     size: u64,
     modified: i64,
     result: Result<Identity, String>,
+    /// How the identity was obtained (`Hash` for deep scan, `Name` for fast filename match).
+    id_kind: IdKind,
     /// Whether its core was there to be asked.
     by_core: bool,
 }
@@ -362,8 +432,11 @@ pub struct Library {
     #[cfg(not(target_family = "wasm"))]
     unsure: std::collections::HashSet<(usize, PathBuf)>,
     results: Option<Receiver<Found>>,
-    /// How many games are being identified, and how many of them are done.
+    /// How many games are being identified in this pass, and how many of them are done.
     pub working: (usize, usize),
+    /// How many games in the library were already identified before this pass started, so
+    /// restarting mid-scan resumes the progress count instead of resetting to 0.
+    base_done: usize,
     /// `(system_index, display_name)` of the file the identify thread is currently working on.
     current: Arc<Mutex<Option<(usize, String)>>>,
     /// Whether any identified game changed its display name or grouping since the last sort.
@@ -401,6 +474,7 @@ impl Library {
             unsure: Default::default(),
             results: None,
             working: (0, 0),
+            base_done: 0,
             current: Arc::new(Mutex::new(None)),
             dirty_sort: false,
             last_sort: Instant::now(),
@@ -417,6 +491,7 @@ impl Library {
         self.queue.clear();
         self.results = None;
         self.working = (0, 0);
+        self.base_done = 0;
         *self.current.lock().unwrap_or_else(PoisonError::into_inner) = None;
         self.dirty_sort = false;
         self.sort();
@@ -463,7 +538,8 @@ impl Library {
                  data_crc32 TEXT, data_md5 TEXT, data_sha1 TEXT, data_sha256 TEXT,
                  label TEXT, serial TEXT, region TEXT, version TEXT,
                  found INTEGER NOT NULL,
-                 by_core INTEGER NOT NULL DEFAULT 0
+                 by_core INTEGER NOT NULL DEFAULT 0,
+                 id_kind INTEGER NOT NULL DEFAULT 2
              );
              CREATE TABLE IF NOT EXISTS played (
                  path TEXT PRIMARY KEY,
@@ -472,8 +548,9 @@ impl Library {
              );",
         )
         .map_err(|e| e.to_string())?;
-        // A library from before has no such column.
+        // Libraries from before have no such columns.
         let _ = db.execute("ALTER TABLE files ADD COLUMN by_core INTEGER NOT NULL DEFAULT 0", []);
+        let _ = db.execute("ALTER TABLE files ADD COLUMN id_kind INTEGER NOT NULL DEFAULT 2", []);
         db.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('schema', ?1)", [SCHEMA])
             .map_err(|e| e.to_string())?;
         let mut library = Self {
@@ -485,6 +562,7 @@ impl Library {
             unsure: Default::default(),
             results: None,
             working: (0, 0),
+            base_done: 0,
             current: Arc::new(Mutex::new(None)),
             dirty_sort: false,
             last_sort: Instant::now(),
@@ -510,10 +588,12 @@ impl Library {
     /// Lists the games in the folders, updating cached identities and play counts.
     #[cfg(not(target_family = "wasm"))]
     pub fn rescan(&mut self, folders: &[(usize, PathBuf)]) -> Result<(), String> {
-        // A thread that is still at work stops at its next game: what it did not finish is
-        // listed again.
+        // Persist any completed background identifications before restarting so partial work is
+        // never discarded when a core loads or folders change mid-scan.
+        let _ = self.take_found_batch();
         self.results = None;
         self.working = (0, 0);
+        self.base_done = 0;
         *self.current.lock().unwrap_or_else(PoisonError::into_inner) = None;
         self.dirty_sort = false;
         self.queue.clear();
@@ -522,16 +602,21 @@ impl Library {
         Ok(())
     }
 
-    /// Lists the games in the folders, hydrating cached identities and play counts in two bulk
-    /// SQLite queries instead of 2N per-file round-trips.
+    /// Lists the games in the folders, hydrating cached identities and play counts in bulk SQLite
+    /// queries, running Pass 1 instant filename matching against emuforge's title catalogs, and
+    /// queuing only unmatched or stale files for Pass 2 deep content hashing.
     #[cfg(not(target_family = "wasm"))]
     fn scan(&mut self, folders: &[(usize, PathBuf)]) -> Result<(), String> {
         let mut cached_files = self.load_cached_files().map_err(|e| e.to_string())?;
         let cached_played = self.load_cached_played().map_err(|e| e.to_string())?;
+        let hub_names = self.load_hub_name_index();
         let mut games = Vec::new();
         let mut seen = std::collections::HashSet::new();
+        let mut name_matched: Vec<(String, PathBuf, u64, i64, Identity)> = Vec::new();
         self.unsure.clear();
         for (system, folder) in folders {
+            let sys_folder = SYSTEMS[*system].folder;
+            let emu_id = SYSTEMS[*system].desktop.id;
             let kinds = SYSTEMS[*system].kinds();
             for item in games::find_items(folder, &kinds) {
                 // A folder in another one that is listed too has its games once.
@@ -546,28 +631,88 @@ impl Library {
                     size,
                     modified,
                     identity: None,
+                    id_kind: IdKind::None,
                     failed: None,
                     title: None,
                     plays: 0,
                     played: None,
                 };
                 let mut again = false;
-                if let Some((c_size, c_mod, identity, failed, by_core)) =
+                if let Some((c_size, c_mod, identity, failed, by_core, id_kind)) =
                     cached_files.remove(key.as_ref())
                     && c_size as u64 == size
                     && c_mod == modified
                 {
-                    entry.title = identity
-                        .as_ref()
-                        .and_then(|i| titles::find(SYSTEMS[*system].folder, &i.id));
+                    entry.title = identity.as_ref().and_then(|i| titles::find(sys_folder, &i.id));
+                    entry.id_kind = if identity.is_some() { id_kind } else { IdKind::None };
                     entry.identity = identity;
                     entry.failed = failed;
-                    again = disc_stale(*system, &path, by_core);
+                    again = entry.id_kind != IdKind::Manual && disc_stale(*system, &path, by_core);
                     if !by_core
                         && !again
-                        && crate::identify::is_disc_of(SYSTEMS[*system].folder, &path)
+                        && entry.id_kind != IdKind::Manual
+                        && crate::identify::is_disc_of(sys_folder, &path)
                     {
                         self.unsure.insert((*system, path.clone()));
+                    }
+                } else {
+                    // Pass 1: Instant offline name match (zero ROM decompression / hashing).
+                    let (stem_name, stem_tags) = file_name_parts(&path);
+                    let is_disc = crate::identify::is_disc_of(sys_folder, &path);
+                    let fast = if sys_folder == ARCADE_FOLDER || sys_folder == "xbox" {
+                        None
+                    } else if let Some(hit) =
+                        titles::match_by_name(sys_folder, &stem_name, &stem_tags, is_disc)
+                    {
+                        Some((
+                            Identity {
+                                id: hit.sha1.to_owned(),
+                                label: Some(hit.title.name.to_owned()),
+                                ..Identity::default()
+                            },
+                            Some(hit.title),
+                        ))
+                    } else if sys_folder == crate::identify::NEOGEO_FOLDER
+                        && let Some((set, name)) = crate::identify::neogeo_set(&path)
+                    {
+                        let id = crate::identify::set_id_neogeo(set);
+                        Some((
+                            Identity {
+                                id,
+                                label: Some(name.to_owned()),
+                                serial: Some(set.to_owned()),
+                                ..Identity::default()
+                            },
+                            None,
+                        ))
+                    } else if !is_disc
+                        && !titles::has_non_retail_tag(&stem_tags)
+                        && let Some(by_plain) = hub_names.get(emu_id)
+                        && let Some((hub_id, hub_name)) =
+                            by_plain.get(&crate::groups::plain(&stem_name))
+                    {
+                        Some((
+                            Identity {
+                                id: hub_id.clone(),
+                                label: Some(hub_name.clone()),
+                                ..Identity::default()
+                            },
+                            None,
+                        ))
+                    } else {
+                        None
+                    };
+                    if let Some((identity, title)) = fast {
+                        entry.title = title;
+                        entry.id_kind = IdKind::Name;
+                        name_matched.push((
+                            sys_folder.to_owned(),
+                            path.clone(),
+                            size,
+                            modified,
+                            identity.clone(),
+                        ));
+                        entry.identity = Some(identity);
                     }
                 }
                 if let Some(&(plays, last)) = cached_played.get(key.as_ref()) {
@@ -576,7 +721,7 @@ impl Library {
                 }
                 drop(key);
                 entry.path = path;
-                let stale = entry.arcade_stale() || again;
+                let stale = entry.id_kind != IdKind::Manual && (entry.arcade_stale() || again);
                 if stale {
                     entry.failed = None;
                 }
@@ -586,9 +731,160 @@ impl Library {
                 games.push(entry);
             }
         }
+        if !name_matched.is_empty()
+            && let Err(e) = self.keep_name_matches(&name_matched)
+        {
+            log::error!(target: "library", "cannot keep name matches: {e}");
+        }
         self.games = games;
         self.sort();
         Ok(())
+    }
+
+    /// Loads cached hub title lists (`meta_lists` `hub/<emulator>`) as a plain-name lookup map so
+    /// systems without a built-in TSV can still name-match instantly from local SQLite.
+    #[cfg(not(target_family = "wasm"))]
+    fn load_hub_name_index(&self) -> HashMap<String, HashMap<String, (String, String)>> {
+        #[derive(serde::Deserialize)]
+        struct HubTitle {
+            id: String,
+            name: String,
+        }
+        let mut out: HashMap<String, HashMap<String, (String, String)>> = HashMap::new();
+        let Ok(mut stmt) =
+            self.db.prepare("SELECT name, body FROM meta_lists WHERE name LIKE 'hub/%'")
+        else {
+            return out;
+        };
+        let Ok(rows) =
+            stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?)))
+        else {
+            return out;
+        };
+        for row in rows.flatten() {
+            let (name, body) = row;
+            let Some(emu) = name.strip_prefix("hub/") else { continue };
+            let Ok(entries) = serde_json::from_slice::<Vec<HubTitle>>(&body) else { continue };
+            let mut map: HashMap<String, Option<(String, String)>> = HashMap::new();
+            for e in entries {
+                let key = crate::groups::plain(&e.name);
+                if key.is_empty() {
+                    continue;
+                }
+                map.entry(key)
+                    .and_modify(|slot| {
+                        // Ambiguous name across two distinct hub IDs: mark None so deep scan runs.
+                        if slot.as_ref().is_some_and(|(id, _)| *id != e.id) {
+                            *slot = None;
+                        }
+                    })
+                    .or_insert_with(|| Some((e.id, e.name)));
+            }
+            let unique: HashMap<String, (String, String)> =
+                map.into_iter().filter_map(|(k, v)| v.map(|pair| (k, pair))).collect();
+            if !unique.is_empty() {
+                out.insert(emu.to_owned(), unique);
+            }
+        }
+        out
+    }
+
+    /// Searches cached hub titles (`meta_lists` `hub/<emulator>`) for manual identification on any
+    /// system, returning `(id, name, publisher)` triples.
+    #[cfg(not(target_family = "wasm"))]
+    #[must_use]
+    pub fn search_hub_titles(
+        &self,
+        system: usize,
+        query: &str,
+        limit: usize,
+    ) -> Vec<(String, String, String)> {
+        #[derive(serde::Deserialize)]
+        struct HubTitle {
+            id: String,
+            name: String,
+            #[serde(default)]
+            publisher: String,
+        }
+        let Some(sys) = SYSTEMS.get(system) else {
+            return Vec::new();
+        };
+        let list_name = format!("hub/{}", sys.desktop.id);
+        let Ok(body) =
+            self.db.query_row("SELECT body FROM meta_lists WHERE name = ?1", [&list_name], |row| {
+                row.get::<_, Vec<u8>>(0)
+            })
+        else {
+            return Vec::new();
+        };
+        let Ok(entries) = serde_json::from_slice::<Vec<HubTitle>>(&body) else {
+            return Vec::new();
+        };
+        let plain_q = crate::groups::plain(query);
+        let mut hits: Vec<(u8, u8, String, String, String)> = entries
+            .into_iter()
+            .filter_map(|e| {
+                let p = crate::groups::plain(&e.name);
+                if !plain_q.is_empty() && !crate::groups::matches_plain(&p, &plain_q) {
+                    return None;
+                }
+                let exact = u8::from(!plain_q.is_empty() && p != plain_q);
+                let close = if plain_q.is_empty() {
+                    0
+                } else {
+                    crate::groups::closeness_plain(&p, &plain_q)
+                };
+                Some((exact, close, e.id, e.name, e.publisher))
+            })
+            .collect();
+        hits.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)).then_with(|| a.3.cmp(&b.3)));
+        hits.into_iter().take(limit).map(|(_, _, id, name, pub_)| (id, name, pub_)).collect()
+    }
+
+    /// Searches cached hub titles (`meta_lists`) for manual identification (no-op on WebAssembly).
+    #[cfg(target_family = "wasm")]
+    #[must_use]
+    pub fn search_hub_titles(
+        &self,
+        _system: usize,
+        _query: &str,
+        _limit: usize,
+    ) -> Vec<(String, String, String)> {
+        Vec::new()
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn keep_name_matches(
+        &mut self,
+        matched: &[(String, PathBuf, u64, i64, Identity)],
+    ) -> rusqlite::Result<()> {
+        let transaction = self.db.transaction()?;
+        {
+            let mut insert = transaction.prepare(
+                "INSERT OR REPLACE INTO files (path, system, size, modified, id, failed,
+                     crc32, md5, sha1, sha256, data_crc32, data_md5, data_sha1, data_sha256,
+                     label, serial, region, version, found, by_core, id_kind)
+                 VALUES (?1, ?2, ?3, ?4, ?5, NULL, NULL, NULL, NULL, NULL,
+                     NULL, NULL, NULL, NULL, ?6, ?7, ?8, ?9, ?10, 0, ?11)",
+            )?;
+            let ts = now();
+            for (system, path, size, modified, identity) in matched {
+                insert.execute(params![
+                    path.to_string_lossy(),
+                    system,
+                    *size as i64,
+                    modified,
+                    &identity.id,
+                    &identity.label,
+                    &identity.serial,
+                    &identity.region,
+                    &identity.version,
+                    ts,
+                    IdKind::Name.as_i64(),
+                ])?;
+            }
+        }
+        transaction.commit()
     }
 
     #[cfg(not(target_family = "wasm"))]
@@ -596,7 +892,7 @@ impl Library {
         let mut stmt = self.db.prepare(
             "SELECT path, size, modified, id, failed, crc32, md5, sha1, sha256,
                     data_crc32, data_md5, data_sha1, data_sha256,
-                    label, serial, region, version, by_core
+                    label, serial, region, version, by_core, id_kind
              FROM files",
         )?;
         let rows = stmt.query_map([], |row| {
@@ -627,7 +923,11 @@ impl Library {
                 None => None,
             };
             let failed: Option<String> = row.get(4)?;
-            Ok((path, (row.get(1)?, row.get(2)?, identity, failed, row.get::<_, i64>(17)? != 0)))
+            let kind = IdKind::from_i64(row.get::<_, i64>(18).unwrap_or(2));
+            Ok((
+                path,
+                (row.get(1)?, row.get(2)?, identity, failed, row.get::<_, i64>(17)? != 0, kind),
+            ))
         })?;
         let mut map = HashMap::new();
         for row in rows {
@@ -686,15 +986,17 @@ impl Library {
         self.paused.store(paused, Ordering::Release);
     }
 
-    /// **Starts the thread that identifies the games that are not known yet**, if there are any.
-    /// The waker ([`Library::set_waker`]) is called when it found out about one.
+    /// **Starts the worker pool that deep-identifies games that did not match by name**, if any.
+    /// The waker ([`Library::set_waker`]) is called as batches finish.
     pub fn start(&mut self) {
         if self.queue.is_empty() {
             return;
         }
         let (waker, paused) = (self.waker.clone(), self.paused.clone());
         let queue = std::mem::take(&mut self.queue);
-        self.working = (queue.len(), 0);
+        let queued = queue.len();
+        self.base_done = self.games.len().saturating_sub(queued);
+        self.working = (queued, 0);
         self.dirty_sort = false;
         self.last_sort = Instant::now();
         let first = queue.first().map(|(sys, path, _, _)| (*sys, identify_label(path)));
@@ -702,45 +1004,77 @@ impl Library {
         self.current = current.clone();
         let (send, results): (Sender<Found>, _) = channel();
         self.results = Some(results);
-        let spawned = std::thread::Builder::new().name("identify".into()).spawn(move || {
-            const IMMEDIATE_WAKES: usize = 8;
-            const WAKE_BATCH: usize = 32;
-            const WAKE_INTERVAL: Duration = Duration::from_millis(150);
-            let mut sent = 0usize;
-            let mut since_wake = 0usize;
-            let mut last_wake = Instant::now();
-            for (system, path, size, modified) in queue {
-                while paused.load(Ordering::Acquire) {
-                    std::thread::sleep(Duration::from_millis(200));
+
+        let workers = if queued >= 16 {
+            (std::thread::available_parallelism().map_or(2, usize::from) / 2).clamp(1, 4)
+        } else {
+            1
+        };
+        let work = Arc::new(Mutex::new(VecDeque::from(queue)));
+        let sent_total = Arc::new(AtomicUsize::new(0));
+        let since_wake = Arc::new(AtomicUsize::new(0));
+        let active_workers = Arc::new(AtomicUsize::new(workers));
+        let last_wake = Arc::new(Mutex::new(Instant::now()));
+
+        for idx in 0..workers {
+            let work = work.clone();
+            let send = send.clone();
+            let waker = waker.clone();
+            let paused = paused.clone();
+            let current = current.clone();
+            let sent_total = sent_total.clone();
+            let since_wake = since_wake.clone();
+            let worker_active = active_workers.clone();
+            let last_wake = last_wake.clone();
+            let name =
+                if workers == 1 { "identify".into() } else { format!("identify-{}", idx + 1) };
+            let spawned = std::thread::Builder::new().name(name).spawn(move || {
+                const IMMEDIATE_WAKES: usize = 8;
+                const WAKE_BATCH: usize = 32;
+                const WAKE_INTERVAL: Duration = Duration::from_millis(150);
+                loop {
+                    while paused.load(Ordering::Acquire) {
+                        std::thread::sleep(Duration::from_millis(200));
+                    }
+                    let next = work.lock().unwrap_or_else(PoisonError::into_inner).pop_front();
+                    let Some((system, path, size, modified)) = next else { break };
+                    *current.lock().unwrap_or_else(PoisonError::into_inner) =
+                        Some((system, identify_label(&path)));
+                    #[cfg(not(target_family = "wasm"))]
+                    let by_core = core_is_there(system);
+                    #[cfg(target_family = "wasm")]
+                    let by_core = true;
+                    let result = crate::identify::identify(SYSTEMS[system].kind, &path);
+                    let id_kind = if result.is_ok() { IdKind::Hash } else { IdKind::None };
+                    if send.send(Found { path, size, modified, result, id_kind, by_core }).is_err()
+                    {
+                        break;
+                    }
+                    let sent = sent_total.fetch_add(1, Ordering::Relaxed) + 1;
+                    let pending = since_wake.fetch_add(1, Ordering::Relaxed) + 1;
+                    let should_wake = if sent <= IMMEDIATE_WAKES || pending >= WAKE_BATCH {
+                        true
+                    } else {
+                        let guard = last_wake.lock().unwrap_or_else(PoisonError::into_inner);
+                        guard.elapsed() >= WAKE_INTERVAL
+                    };
+                    if should_wake {
+                        since_wake.store(0, Ordering::Relaxed);
+                        *last_wake.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now();
+                        waker.lock().unwrap_or_else(PoisonError::into_inner).wake();
+                    }
                 }
-                *current.lock().unwrap_or_else(PoisonError::into_inner) =
-                    Some((system, identify_label(&path)));
-                #[cfg(not(target_family = "wasm"))]
-                let by_core = core_is_there(system);
-                #[cfg(target_family = "wasm")]
-                let by_core = true;
-                let result = crate::identify::identify(SYSTEMS[system].kind, &path);
-                if send.send(Found { path, size, modified, result, by_core }).is_err() {
-                    return;
+                if worker_active.fetch_sub(1, Ordering::AcqRel) == 1 {
+                    *current.lock().unwrap_or_else(PoisonError::into_inner) = None;
+                    if since_wake.swap(0, Ordering::Relaxed) > 0 {
+                        waker.lock().unwrap_or_else(PoisonError::into_inner).wake();
+                    }
                 }
-                sent += 1;
-                since_wake += 1;
-                if sent <= IMMEDIATE_WAKES
-                    || since_wake >= WAKE_BATCH
-                    || last_wake.elapsed() >= WAKE_INTERVAL
-                {
-                    waker.lock().unwrap_or_else(PoisonError::into_inner).wake();
-                    since_wake = 0;
-                    last_wake = Instant::now();
-                }
+            });
+            if let Err(e) = spawned {
+                active_workers.fetch_sub(1, Ordering::AcqRel);
+                log::error!(target: "library", "cannot start identifying games: {e}");
             }
-            *current.lock().unwrap_or_else(PoisonError::into_inner) = None;
-            if since_wake > 0 {
-                waker.lock().unwrap_or_else(PoisonError::into_inner).wake();
-            }
-        });
-        if let Err(e) = spawned {
-            log::error!(target: "library", "cannot start identifying games: {e}");
         }
     }
 
@@ -773,14 +1107,24 @@ impl Library {
         for found in found {
             let Some(&idx) = self.path_index.get(&found.path) else { continue };
             let entry = &mut self.games[idx];
+            if entry.id_kind == IdKind::Manual {
+                continue;
+            }
             let old_title = entry.title.map(|t| t.id);
             let old_label = entry.arcade_label().map(str::to_owned);
             match found.result {
                 Ok(identity) => {
                     entry.title = titles::find(SYSTEMS[entry.system].folder, &identity.id);
                     entry.identity = Some(identity);
+                    entry.id_kind = found.id_kind;
+                    entry.failed = None;
                 }
-                Err(why) => entry.failed = Some(why),
+                Err(why) => {
+                    if entry.identity.is_none() {
+                        entry.id_kind = IdKind::None;
+                    }
+                    entry.failed = Some(why);
+                }
             }
             let new_title = entry.title.map(|t| t.id);
             let new_label = entry.arcade_label();
@@ -808,9 +1152,9 @@ impl Library {
             let mut insert = transaction.prepare(
                 "INSERT OR REPLACE INTO files (path, system, size, modified, id, failed,
                      crc32, md5, sha1, sha256, data_crc32, data_md5, data_sha1, data_sha256,
-                     label, serial, region, version, found, by_core)
+                     label, serial, region, version, found, by_core, id_kind)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
-                     ?15, ?16, ?17, ?18, ?19, ?20)",
+                     ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
             )?;
             for found in found {
                 let system = self
@@ -847,6 +1191,7 @@ impl Library {
                     identity.and_then(|i| i.version.clone()),
                     now(),
                     found.by_core,
+                    found.id_kind.as_i64(),
                 ])?;
                 if let (false, Some(at)) = (found.by_core, crate::system(system))
                     && crate::identify::is_disc_of(system, &found.path)
@@ -856,6 +1201,132 @@ impl Library {
             }
         }
         transaction.commit()
+    }
+
+    /// Manually links `path` to a canonical title / ID and persists it as [`IdKind::Manual`].
+    pub fn set_manual_identity(
+        &mut self,
+        path: &Path,
+        id: String,
+        label: Option<String>,
+        title: Option<Title>,
+    ) -> bool {
+        let Some(&idx) = self.path_index.get(path) else { return false };
+        let (system, size, modified, existing_file, existing_data) = {
+            let entry = &self.games[idx];
+            (
+                entry.system,
+                entry.size,
+                entry.modified,
+                entry.identity.as_ref().and_then(|i| i.file.clone()),
+                entry.identity.as_ref().and_then(|i| i.data.clone()),
+            )
+        };
+        let resolved_title = title.or_else(|| titles::find(SYSTEMS[system].folder, &id));
+        let identity = Identity {
+            id,
+            file: existing_file,
+            data: existing_data,
+            label: label.or_else(|| resolved_title.map(|t| t.name.to_owned())),
+            ..Identity::default()
+        };
+        {
+            let entry = &mut self.games[idx];
+            entry.title = resolved_title;
+            entry.identity = Some(identity.clone());
+            entry.id_kind = IdKind::Manual;
+            entry.failed = None;
+        }
+        #[cfg(target_family = "wasm")]
+        let _ = (size, modified);
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let record = Found {
+                path: path.to_path_buf(),
+                size,
+                modified,
+                result: Ok(identity),
+                id_kind: IdKind::Manual,
+                by_core: true,
+            };
+            if let Err(e) = self.keep(&[record]) {
+                log::error!(target: "library", "cannot keep manual identity: {e}");
+            }
+        }
+        self.sort();
+        true
+    }
+
+    /// Clears a manual or name match on `path` and queues it for fresh deep identification.
+    pub fn clear_identity(&mut self, path: &Path) -> bool {
+        let Some(&idx) = self.path_index.get(path) else { return false };
+        {
+            let entry = &mut self.games[idx];
+            entry.identity = None;
+            entry.title = None;
+            entry.id_kind = IdKind::None;
+            entry.failed = None;
+        }
+        #[cfg(not(target_family = "wasm"))]
+        let _ = self.db.execute("DELETE FROM files WHERE path = ?1", [path.to_string_lossy()]);
+        self.deep_scan_file(path)
+    }
+
+    /// Queues a single file for immediate deep content-hash / core identification.
+    pub fn deep_scan_file(&mut self, path: &Path) -> bool {
+        let Some(&idx) = self.path_index.get(path) else { return false };
+        let (system, size, modified) = {
+            let entry = &mut self.games[idx];
+            if entry.id_kind == IdKind::Manual {
+                entry.id_kind = IdKind::None;
+            }
+            entry.failed = None;
+            (entry.system, entry.size, entry.modified)
+        };
+        if !self.queue.iter().any(|(_, p, _, _)| p == path) {
+            self.queue.push((system, path.to_path_buf(), size, modified));
+        }
+        if !self.is_working() {
+            self.start();
+        }
+        true
+    }
+
+    /// Queues every game not yet content-verified (`IdKind::None` or `IdKind::Name`) for full
+    /// background deep hashing and starts the worker pool. Returns how many files were queued.
+    pub fn deep_scan_all(&mut self) -> usize {
+        if self.is_working() {
+            let _ = self.take_found_batch();
+            self.results = None;
+            self.working = (0, 0);
+        }
+        self.queue.clear();
+        for entry in &mut self.games {
+            if matches!(entry.id_kind, IdKind::None | IdKind::Name) {
+                entry.failed = None;
+                self.queue.push((entry.system, entry.path.clone(), entry.size, entry.modified));
+            }
+        }
+        let queued = self.queue.len();
+        if queued > 0 {
+            self.start();
+        }
+        queued
+    }
+
+    /// Counts games by identification state: `(verified_hash, name_matched, manual, unidentified)`.
+    #[must_use]
+    pub fn id_counts(&self) -> (usize, usize, usize, usize) {
+        let (mut hash, mut name, mut manual, mut none) = (0, 0, 0, 0);
+        for g in &self.games {
+            match g.id_kind {
+                IdKind::Hash => hash += 1,
+                IdKind::Name => name += 1,
+                IdKind::Manual => manual += 1,
+                IdKind::None => none += 1,
+            }
+        }
+        (hash, name, manual, none)
     }
 
     /// Notes that a game was played now.
@@ -885,6 +1356,9 @@ impl Library {
     }
 
     /// Live progress of the background identification pass, while it is running.
+    ///
+    /// Includes already-identified games from prior sessions (`base_done`) so restarting mid-scan
+    /// resumes cleanly rather than appearing to reset to 0.
     #[must_use]
     pub fn progress(&self) -> Option<IdentifyProgress> {
         if !self.is_working() || self.working.0 == 0 {
@@ -899,8 +1373,8 @@ impl Library {
                 (SYSTEMS.get(sys).map_or("", |s| s.label), name)
             });
         Some(IdentifyProgress {
-            done: self.working.1.min(self.working.0),
-            total: self.working.0,
+            done: self.base_done + self.working.1.min(self.working.0),
+            total: self.base_done + self.working.0,
             system,
             current,
         })
@@ -917,9 +1391,25 @@ impl Library {
         let (_send, recv) = channel();
         self.queue.clear();
         self.results = Some(recv);
+        self.base_done = 0;
         self.working = (total, done);
         *self.current.lock().unwrap_or_else(PoisonError::into_inner) =
             Some((system, current.to_owned()));
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl Drop for Library {
+    fn drop(&mut self) {
+        // Persist any finished identifications still buffered in the channel and checkpoint WAL
+        // so closing the app mid-scan never discards completed work.
+        if let Some(results) = self.results.take() {
+            let found: Vec<Found> = results.try_iter().collect();
+            if !found.is_empty() {
+                let _ = self.keep(&found);
+            }
+        }
+        let _ = self.db.execute_batch("PRAGMA wal_checkpoint(PASSIVE);");
     }
 }
 
@@ -1006,6 +1496,69 @@ mod tests {
     }
 
     #[test]
+    fn name_match_runs_first_and_only_unmatched_games_deep_scan() {
+        let home = tempfile::tempdir().expect("a folder");
+        let n64_dir = home.path().join("n64");
+        let nes_dir = home.path().join("nes");
+        std::fs::create_dir_all(&n64_dir).expect("n64 folder");
+        std::fs::create_dir_all(&nes_dir).expect("nes folder");
+
+        // Retail No-Intro filename matches instantly in Pass 1 (zero ROM hashing).
+        let retail_path = n64_dir.join("007 - The World Is Not Enough (USA).z64");
+        std::fs::write(&retail_path, b"not-even-a-real-rom").expect("retail file");
+
+        // Non-retail / unrecognized filename skips Pass 1 and goes to Pass 2 deep scan.
+        let mut custom_rom = b"NES\x1a".to_vec();
+        custom_rom.resize(16 + 64, 7);
+        let custom_path = nes_dir.join("My Custom Homebrew (Proto).nes");
+        std::fs::write(&custom_path, &custom_rom).expect("custom file");
+
+        let db = home.path().join("library.sqlite");
+        let n64 = crate::system("n64").expect("n64");
+        let nes = crate::system("nes").expect("nes");
+        let folders = [(n64, n64_dir), (nes, nes_dir)];
+
+        let mut library = Library::open(&db, &folders).expect("library");
+        // Retail N64 game is already identified by name immediately; only the homebrew is queued!
+        let retail = library.games.iter().find(|g| g.path == retail_path).expect("retail");
+        assert_eq!(retail.id_kind, IdKind::Name);
+        assert_eq!(retail.title.expect("title").id, "007-the-world-is-not-enough");
+        assert_eq!(library.queue.len(), 1, "only unmatched files enter Pass 2 deep scan");
+
+        // Start Pass 2: progress includes the already-identified game (`base_done == 1`)!
+        library.start();
+        let prog = library.progress().expect("progress during Pass 2");
+        assert_eq!((prog.done, prog.total), (1, 2));
+
+        let started = std::time::Instant::now();
+        while library.is_working() && started.elapsed().as_secs() < 10 {
+            library.take_found_batch();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let custom = library.games.iter().find(|g| g.path == custom_path).expect("custom");
+        assert_eq!(custom.id_kind, IdKind::Hash);
+        assert_eq!(library.id_counts(), (1, 1, 0, 0));
+
+        // Manual identification persists across reopens and is never overwritten by rescans.
+        assert!(library.set_manual_identity(
+            &custom_path,
+            "manual-id-123".into(),
+            Some("My Linked Title".into()),
+            None,
+        ));
+        assert_eq!(library.id_counts(), (0, 1, 1, 0));
+        drop(library);
+
+        let reopened = Library::open(&db, &folders).expect("reopened");
+        assert!(reopened.queue.is_empty(), "all persisted work survives restart");
+        let retail2 = reopened.games.iter().find(|g| g.path == retail_path).expect("retail2");
+        let custom2 = reopened.games.iter().find(|g| g.path == custom_path).expect("custom2");
+        assert_eq!(retail2.id_kind, IdKind::Name);
+        assert_eq!(custom2.id_kind, IdKind::Manual);
+        assert_eq!(custom2.identity.as_ref().map(|i| i.id.as_str()), Some("manual-id-123"));
+    }
+
+    #[test]
     fn a_neo_geo_set_has_its_games_name() {
         let entry = |system: &str, file: &str| Entry {
             system: crate::system(system).expect("a system"),
@@ -1013,6 +1566,7 @@ mod tests {
             size: 1,
             modified: 1,
             identity: None,
+            id_kind: IdKind::None,
             failed: None,
             title: None,
             plays: 0,
@@ -1033,6 +1587,7 @@ mod tests {
             size: 1,
             modified: 1,
             identity: None,
+            id_kind: IdKind::None,
             failed: None,
             title: None,
             plays: 0,

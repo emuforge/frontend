@@ -2129,6 +2129,32 @@ fn draw_kart_catalog(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f3
                 }
             }
         }
+        if crate::remote::id_of(&game.path).is_none() && dock.w >= 760.0 * u {
+            let id_lbl =
+                if game.id_kind == crate::library::IdKind::None && home.library.is_working() {
+                    "IDENTIFYING"
+                } else {
+                    game.id_kind.label()
+                };
+            let sw =
+                home.text.width(&id_lbl.to_ascii_uppercase(), 10.0 * u, Face::MonoBold) + 22.0 * u;
+            if text_right - sw > thumb.x + thumb.w + 180.0 * u {
+                let drawn = crate::shells::draw_id_badge(
+                    canvas,
+                    &mut home.text,
+                    text_right - sw,
+                    dock.y + dock.h * 0.5,
+                    sw + 2.0,
+                    game.id_kind,
+                    home.library.is_working(),
+                    &theme,
+                    u,
+                );
+                if drawn > 0.0 {
+                    text_right -= drawn + 10.0 * u;
+                }
+            }
+        }
 
         let tx = thumb.x + thumb.w + 12.0 * u;
         let tw = (text_right - tx).max(60.0 * u);

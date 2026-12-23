@@ -220,6 +220,7 @@ mod tests {
             size: 0,
             modified: 0,
             identity: None,
+            id_kind: crate::library::IdKind::None,
             failed: None,
             title: None,
             plays: u32::from(played.is_some()),

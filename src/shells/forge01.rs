@@ -568,7 +568,15 @@ impl Dossier {
                 .as_ref()
                 .and_then(|i| i.file.as_ref().or(i.data.as_ref()))
                 .map(|h| h.crc32.to_uppercase())
-                .unwrap_or_else(|| "--------".to_owned())
+                .unwrap_or_else(|| match entry.id_kind {
+                    crate::library::IdKind::Hash => "VERIFIED".to_owned(),
+                    crate::library::IdKind::Name => "NAME MATCH".to_owned(),
+                    crate::library::IdKind::Manual => "MANUAL".to_owned(),
+                    crate::library::IdKind::None if home.library.is_working() => {
+                        "IDENTIFYING".to_owned()
+                    }
+                    crate::library::IdKind::None => "UNIDENTIFIED".to_owned(),
+                })
         };
         let scraped = home.group_scraped(group_at);
         let favorite = home.is_group_favorite(&group);

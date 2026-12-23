@@ -584,6 +584,8 @@ enum Act {
     System(usize),
     LookAgain,
     #[cfg(not(target_family = "wasm"))]
+    DeepScanLibrary,
+    #[cfg(not(target_family = "wasm"))]
     ClearServerCache,
     Regions,
     SearchLimit,
@@ -831,6 +833,8 @@ pub enum Effect {
     SaveCredentials,
     /// Trigger manual batch scrape of `Option<usize>` system (`None` = all systems).
     ScrapeSystem(Option<usize>),
+    /// Run a deep content-hash scan across all unverified/name-matched local games.
+    DeepScanLibrary,
     /// Launch Android's folder picker for a root ROMs folder.
     PickRomRoot,
     /// Launch Android's folder picker for this system.
@@ -1106,6 +1110,8 @@ pub struct Facts {
     pub place_names: Vec<(Place, String)>,
     /// Precomputed total game count per system index in [`SYSTEMS`].
     pub system_counts: Vec<usize>,
+    /// Counts of local games by identification state: `(verified, name_matched, manual, unidentified)`.
+    pub id_counts: (usize, usize, usize, usize),
     /// Systems that currently have at least one game in the library.
     pub owned_systems: Vec<usize>,
     /// REG-Vault requests made today (UTC).
@@ -2619,6 +2625,41 @@ impl Setup {
                     .icon(ui::REFRESH)
                     .detail("Check your game folders for added or removed files"),
             );
+        }
+        #[cfg(not(target_family = "wasm"))]
+        if !server {
+            let (verified, named, manual, unid) = self.facts.id_counts;
+            let total = verified + named + manual + unid;
+            if total > 0 {
+                let remaining = named + unid;
+                let value = if remaining == 0 {
+                    "All verified".to_owned()
+                } else {
+                    format!("{} unverified", crate::library::format_count(remaining))
+                };
+                let mut parts = Vec::new();
+                if verified > 0 {
+                    parts.push(format!("{} verified", crate::library::format_count(verified)));
+                }
+                if named > 0 {
+                    parts.push(format!("{} name-matched", crate::library::format_count(named)));
+                }
+                if manual > 0 {
+                    parts.push(format!("{} manual", crate::library::format_count(manual)));
+                }
+                if unid > 0 {
+                    parts.push(format!("{} unidentified", crate::library::format_count(unid)));
+                }
+                rows.push(
+                    Row::new("Deep Scan Library", Kind::Action, Act::DeepScanLibrary)
+                        .icon(ui::DATABASE)
+                        .value(value)
+                        .detail(format!(
+                            "{} - select to verify remaining files by content hash",
+                            parts.join(", ")
+                        )),
+                );
+            }
         }
         rows.push(
             Row::new("Scan Missing Title Metadata", Kind::Action, Act::ScrapeSystem(None))
@@ -5257,6 +5298,8 @@ impl Setup {
                 self.said = Some("Rescanned game folders".into());
                 Effect::Folders
             }
+            #[cfg(not(target_family = "wasm"))]
+            Act::DeepScanLibrary if dir == 0 => Effect::DeepScanLibrary,
             #[cfg(not(target_family = "wasm"))]
             Act::ClearServerCache if dir == 0 => Effect::ServerClearCache,
             Act::Regions if dir == 0 => {

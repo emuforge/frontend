@@ -21,12 +21,12 @@ use crate::draw::{Canvas, Face, Image, Rect, Rgba, Text};
 use crate::game_menu::InGame;
 use crate::groups::{self, Group};
 use crate::icons::ui;
-use crate::library::{Entry, Library};
+use crate::library::{Entry, IdKind, Library};
 use crate::live_rooms::{self, Rooms, RoomsHit};
 use crate::meta::{self, ArtChoice, ArtSlot, How, Meta, ProviderChoice};
 use crate::meta_ui::{
     self, ArtHit, ArtModal, ContextAction, ContextHit, ContextMenu, EDIT_FIELDS, EditHit,
-    EditModal, ResearchHit, ResearchModal, ScanHit,
+    EditModal, IdentifyCandidate, IdentifyHit, IdentifyModal, ResearchHit, ResearchModal, ScanHit,
 };
 use crate::save_picker::{self, SaveAsk, SaveFlow, SaveHit, SavePicker};
 use crate::theme::{DARK, Theme, ThemeSpec};
@@ -367,6 +367,7 @@ pub(crate) enum Hit {
     Context(ContextHit),
     Edit(EditHit),
     Research(ResearchHit),
+    Identify(IdentifyHit),
     Art(ArtHit),
     QuitOutside,
     QuitPanel,
@@ -478,6 +479,7 @@ pub fn favorite_key(system: usize, group_name: &str) -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum InfoBtn {
     Play,
+    Identify,
     Artwork,
     Edit,
     Favorite,
@@ -615,6 +617,7 @@ pub struct Home {
     pub(crate) context: Option<ContextMenu>,
     pub(crate) edit_modal: Option<EditModal>,
     pub(crate) research_modal: Option<ResearchModal>,
+    pub(crate) identify_modal: Option<IdentifyModal>,
     pub(crate) art_modal: Option<ArtModal>,
     wants_art_file: bool,
     pub(crate) save_picker: Option<SavePicker>,
@@ -895,6 +898,7 @@ impl Home {
             context: None,
             edit_modal: None,
             research_modal: None,
+            identify_modal: None,
             art_modal: None,
             wants_art_file: false,
             save_picker: None,
@@ -1011,6 +1015,7 @@ impl Home {
             || self.versions.is_some()
             || self.edit_modal.is_some()
             || self.research_modal.is_some()
+            || self.identify_modal.is_some()
             || self.save_picker.is_some()
             || self.art_modal.is_some()
             || self.start_menu.is_some()
@@ -3584,11 +3589,170 @@ impl Home {
         self.changed = true;
     }
 
+    /// Searches offline `assets/titles/*.tsv`, Neo Geo sets, and cached hub title lists for manual
+    /// identification candidates on `system`.
+    fn search_identify_candidates(&self, system: usize, query: &str) -> Vec<IdentifyCandidate> {
+        let folder = SYSTEMS[system].folder;
+        let mut out: Vec<IdentifyCandidate> = Vec::new();
+        let mut seen_names: std::collections::HashSet<String> = std::collections::HashSet::new();
+
+        for rec in crate::titles::search(folder, query, 60) {
+            let mut sub_parts = Vec::new();
+            let region = rec
+                .title
+                .release
+                .split('-')
+                .take_while(|tok| !tok.chars().all(|c| c.is_ascii_hexdigit()) || tok.len() < 7)
+                .collect::<Vec<_>>()
+                .join(" ");
+            if !region.is_empty() {
+                sub_parts.push(region.to_uppercase());
+            }
+            if !rec.title.publisher.is_empty() {
+                sub_parts.push(rec.title.publisher.to_owned());
+            }
+            seen_names.insert(groups::plain(rec.title.name));
+            out.push(IdentifyCandidate {
+                id: rec.sha1.to_owned(),
+                name: rec.title.name.to_owned(),
+                subtitle: sub_parts.join("  \u{00b7}  "),
+                title: Some(rec.title),
+            });
+        }
+
+        for (hub_id, hub_name, hub_pub) in self.library.search_hub_titles(system, query, 60) {
+            let plain = groups::plain(&hub_name);
+            if !seen_names.insert(plain) {
+                continue;
+            }
+            let subtitle = if hub_pub.is_empty() {
+                "emuforge hub".to_owned()
+            } else {
+                format!("{hub_pub}  \u{00b7}  emuforge hub")
+            };
+            out.push(IdentifyCandidate { id: hub_id, name: hub_name, subtitle, title: None });
+            if out.len() >= 60 {
+                break;
+            }
+        }
+        out
+    }
+
+    pub(crate) fn open_identify_modal(&mut self) {
+        let Some(group) = self.chosen_group().cloned() else { return };
+        let entry = self.entry(group.chosen()).clone();
+        if crate::remote::id_of(&entry.path).is_some() {
+            self.say("Server games are identified on the server");
+            return;
+        }
+        let (stem_name, _) = crate::library::file_name_parts(&entry.path);
+        let query = if !stem_name.is_empty() { stem_name } else { entry.name() };
+        let results = self.search_identify_candidates(entry.system, &query);
+        let file_name = entry.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        self.identify_modal = Some(IdentifyModal {
+            path: entry.path.clone(),
+            system: entry.system,
+            file_name,
+            file_size: bytes(entry.size),
+            current_kind: entry.id_kind,
+            current_label: entry
+                .identity
+                .as_ref()
+                .and_then(|i| i.label.clone())
+                .or_else(|| entry.title.map(|t| t.name.to_owned())),
+            query,
+            typing: false,
+            results,
+            chosen: 0,
+            footer_btn: None,
+        });
+        self.context = None;
+        self.info_overlay = None;
+        self.changed = true;
+    }
+
+    fn refresh_identify_results(&mut self) {
+        let Some((system, query)) =
+            self.identify_modal.as_ref().map(|m| (m.system, m.query.clone()))
+        else {
+            return;
+        };
+        let results = self.search_identify_candidates(system, &query);
+        if let Some(modal) = &mut self.identify_modal {
+            modal.results = results;
+            modal.chosen = 0;
+            if modal.results.is_empty() {
+                modal.footer_btn = Some(0);
+            }
+        }
+        self.changed = true;
+    }
+
+    fn apply_identify_candidate(&mut self, index: usize) {
+        let Some((path, cand)) = self
+            .identify_modal
+            .as_ref()
+            .and_then(|m| m.results.get(index).cloned().map(|c| (m.path.clone(), c)))
+        else {
+            return;
+        };
+        let name = cand.name.clone();
+        if self.library.set_manual_identity(&path, cand.id, Some(cand.name), cand.title) {
+            self.regroup_keeping(Some(path));
+            self.say(format!("Identified as \"{name}\""));
+        }
+        self.identify_modal = None;
+        self.changed = true;
+    }
+
+    fn deep_scan_chosen(&mut self) {
+        let path =
+            self.identify_modal.as_ref().map(|m| m.path.clone()).or_else(|| self.chosen_path());
+        let Some(path) = path else { return };
+        if crate::remote::id_of(&path).is_some() {
+            self.say("Server games are identified on the server");
+            return;
+        }
+        self.identify_modal = None;
+        if self.library.deep_scan_file(&path) {
+            self.say("Deep scanning file by content hash...");
+        }
+        self.changed = true;
+    }
+
+    fn clear_chosen_identity(&mut self) {
+        let Some(path) = self.identify_modal.as_ref().map(|m| m.path.clone()) else { return };
+        self.identify_modal = None;
+        if self.library.clear_identity(&path) {
+            self.regroup_keeping(Some(path));
+            self.say("Cleared match; re-identifying file...");
+        }
+        self.changed = true;
+    }
+
+    /// Triggers a full content-hash deep scan of all games that are currently unidentified or
+    /// filename-matched, returning how many files were queued.
+    pub fn deep_scan_library(&mut self) -> usize {
+        let queued = self.library.deep_scan_all();
+        if queued > 0 {
+            self.say(format!(
+                "Deep scanning {} games by content hash...",
+                crate::library::format_count(queued)
+            ));
+        } else {
+            self.say("All games are already hash-verified or manually matched");
+        }
+        self.changed = true;
+        queued
+    }
+
     fn run_context_action(&mut self, action: ContextAction) -> Flow {
         self.context = None;
         self.changed = true;
         match action {
             ContextAction::Play => return self.play_version(None),
+            ContextAction::IdentifyGame => self.open_identify_modal(),
+            ContextAction::DeepScanFile => self.deep_scan_chosen(),
             ContextAction::ScrapeTitle => self.scrape_chosen(),
             ContextAction::ResearchTitle => self.open_research_modal(),
             ContextAction::ChangeArtwork => self.open_art_modal(ArtSlot::Cover),
@@ -4669,6 +4833,23 @@ impl Home {
             );
             for (r, h) in rhits {
                 self.hits.push((r, Hit::Research(h)));
+            }
+        }
+        if let Some(modal) = self.identify_modal.clone() {
+            self.hits.push((full, Hit::Identify(IdentifyHit::Outside)));
+            let mut ihits = Vec::new();
+            meta_ui::draw_identify_modal(
+                canvas,
+                &mut self.text,
+                theme,
+                u,
+                safe,
+                &modal,
+                self.library.is_working(),
+                &mut ihits,
+            );
+            for (r, h) in ihits {
+                self.hits.push((r, Hit::Identify(h)));
             }
         }
         if let Some(mut modal) = self.art_modal.take() {
@@ -6865,6 +7046,9 @@ impl Home {
             .is_some_and(|g| g.versions.len() > 1 || SYSTEMS[g.system].cores.len() > 1);
         let is_fav = self.chosen_group().is_some_and(|g| self.is_group_favorite(g));
         let (_, primary_lbl) = self.primary_launch();
+        let is_local = self
+            .chosen_group()
+            .is_some_and(|g| crate::remote::id_of(&self.entry(g.chosen()).path).is_none());
         let mut btns = vec![
             (ui::PLAY, primary_lbl, InfoBtn::Play),
             (ui::IMAGE, "Artwork", InfoBtn::Artwork),
@@ -6873,6 +7057,9 @@ impl Home {
             (ui::CLOUD_DOWN, "Scrape", InfoBtn::Scrape),
             (ui::SEARCH, "Re-search", InfoBtn::Research),
         ];
+        if is_local {
+            btns.insert(1, (ui::DATABASE, "Identify", InfoBtn::Identify));
+        }
         if has_versions {
             btns.push((ui::LIST, "Versions", InfoBtn::Versions));
         }
@@ -6885,6 +7072,7 @@ impl Home {
         self.changed = true;
         match btn {
             InfoBtn::Play => return self.play_version(None),
+            InfoBtn::Identify => self.open_identify_modal(),
             InfoBtn::Artwork => self.open_art_modal(ArtSlot::Cover),
             InfoBtn::Edit => self.open_edit_modal(),
             InfoBtn::Favorite => self.toggle_favorite_chosen(),
@@ -6951,6 +7139,21 @@ impl Home {
             Face::Bold,
             Rgba::hex(0xffffff),
         );
+        let id_x = pill.x + pill.w + 8.0 * u;
+        let id_room = (panel.x + panel.w - pad - id_x).max(0.0);
+        if id_room > 50.0 * u {
+            let _ = crate::shells::draw_id_badge(
+                canvas,
+                &mut self.text,
+                id_x,
+                pill.y + pill.h * 0.5,
+                id_room,
+                game.id_kind,
+                self.library.is_working(),
+                &self.theme,
+                u,
+            );
+        }
 
         let mut y = pill.y + pill.h + 32.0 * u;
         for line in self.text.wrap(&display, 24.0 * u, Face::Bold, iw, 2) {
@@ -6979,6 +7182,17 @@ impl Home {
                 self.text.draw(canvas, (ix + 105.0 * u, y), &vf, 13.5 * u, Face::Regular, c.text);
                 y += 21.0 * u;
             }
+        }
+        if y <= btn_top - 38.0 * u {
+            self.text.draw(canvas, (ix, y), "Identity", 13.5 * u, Face::Bold, c.dim);
+            let id_desc = if game.id_kind == IdKind::None && self.library.is_working() {
+                "Identifying in background..."
+            } else {
+                game.id_kind.description()
+            };
+            let idf = self.text.fit(id_desc, 13.5 * u, Face::Regular, iw - 105.0 * u);
+            self.text.draw(canvas, (ix + 105.0 * u, y), &idf, 13.5 * u, Face::Regular, c.text);
+            y += 21.0 * u;
         }
         let file = game.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         if y <= btn_top - 16.0 * u {
@@ -7019,6 +7233,10 @@ impl Home {
         }
         if let Some((stage, _)) = facts.and_then(|f| f.stage.as_ref()) {
             under = format!("{under}  ·  {}", stage.words());
+        }
+        if game.id_kind == IdKind::None {
+            let status = if self.library.is_working() { "Identifying..." } else { "Unidentified" };
+            under = format!("{under}  ·  {status}");
         }
         under
     }
@@ -7955,6 +8173,82 @@ impl View for Home {
             return Flow::Stay;
         }
 
+        // 2b. Manual Identify Game modal
+        if let Some(modal) = &mut self.identify_modal {
+            if modal.typing {
+                match button {
+                    Button::South | Button::East => modal.typing = false,
+                    _ => {}
+                }
+                self.changed = true;
+                return Flow::Stay;
+            }
+            let fcount = modal.footer_count();
+            let can_clear = modal.can_clear();
+            match button {
+                Button::Up => {
+                    if modal.footer_btn.is_some() {
+                        if !modal.results.is_empty() {
+                            modal.footer_btn = None;
+                            modal.chosen = modal.results.len() - 1;
+                        }
+                    } else if modal.chosen > 0 {
+                        modal.chosen -= 1;
+                    } else {
+                        modal.footer_btn = Some(0);
+                    }
+                }
+                Button::Down => {
+                    if modal.footer_btn.is_some() {
+                        if !modal.results.is_empty() {
+                            modal.footer_btn = None;
+                            modal.chosen = 0;
+                        }
+                    } else if modal.chosen + 1 < modal.results.len() {
+                        modal.chosen += 1;
+                    } else {
+                        modal.footer_btn = Some(0);
+                    }
+                }
+                Button::Left => {
+                    let cur = modal.footer_btn.unwrap_or(0);
+                    modal.footer_btn = Some((cur + fcount - 1) % fcount);
+                }
+                Button::Right => {
+                    let cur = modal.footer_btn.unwrap_or(fcount - 1);
+                    modal.footer_btn = Some((cur + 1) % fcount);
+                }
+                Button::North => modal.typing = true,
+                Button::West => {
+                    self.deep_scan_chosen();
+                    return Flow::Stay;
+                }
+                Button::South => {
+                    if let Some(btn) = modal.footer_btn {
+                        if btn == 0 {
+                            self.deep_scan_chosen();
+                        } else if can_clear && btn == 1 {
+                            self.clear_chosen_identity();
+                        } else {
+                            self.identify_modal = None;
+                        }
+                        return Flow::Stay;
+                    }
+                    let idx = modal.chosen;
+                    if !modal.results.is_empty() {
+                        self.apply_identify_candidate(idx);
+                    } else {
+                        self.deep_scan_chosen();
+                    }
+                    return Flow::Stay;
+                }
+                Button::East => self.identify_modal = None,
+                _ => {}
+            }
+            self.changed = true;
+            return Flow::Stay;
+        }
+
         // 3. Context menu (Pac-Man wrapped)
         if let Some(menu) = &mut self.context {
             let n = menu.items.len();
@@ -8427,6 +8721,20 @@ impl View for Home {
                 }
                 return Flow::Stay;
             }
+            Hit::Identify(ih) => {
+                match ih {
+                    IdentifyHit::QueryBox => {
+                        if let Some(m) = &mut self.identify_modal {
+                            m.typing = true;
+                        }
+                    }
+                    IdentifyHit::Candidate(i) => self.apply_identify_candidate(i),
+                    IdentifyHit::DeepScan => self.deep_scan_chosen(),
+                    IdentifyHit::Clear => self.clear_chosen_identity(),
+                    IdentifyHit::Close | IdentifyHit::Outside => self.identify_modal = None,
+                }
+                return Flow::Stay;
+            }
             Hit::Rooms(hit) => {
                 self.wants_pair |= self.rooms.hit(hit);
                 return Flow::Stay;
@@ -8716,6 +9024,7 @@ impl View for Home {
             && self.versions.is_none()
             && self.edit_modal.is_none()
             && self.research_modal.is_none()
+            && self.identify_modal.is_none()
             && self.save_picker.is_none()
             && self.art_modal.is_none()
             && self.quit_confirm.is_none()
@@ -8858,6 +9167,7 @@ impl View for Home {
         }
         if self.edit_modal.take().is_some()
             || self.research_modal.take().is_some()
+            || self.identify_modal.take().is_some()
             || self.save_picker.take().is_some()
             || self.art_modal.take().is_some()
             || self.versions.take().is_some()
@@ -9047,6 +9357,9 @@ impl View for Home {
         if self.research_modal.as_ref().is_some_and(|m| m.typing) {
             return true;
         }
+        if self.identify_modal.as_ref().is_some_and(|m| m.typing) {
+            return true;
+        }
         self.search.open && self.versions.is_none()
     }
 
@@ -9071,6 +9384,13 @@ impl View for Home {
                 self.changed = true;
                 return Flow::Stay;
             }
+            if let Some(modal) = &mut self.identify_modal
+                && modal.typing
+            {
+                modal.query.clear();
+                self.refresh_identify_results();
+                return Flow::Stay;
+            }
             self.search.query.clear();
             self.select(0);
             return Flow::Stay;
@@ -9093,6 +9413,13 @@ impl View for Home {
             {
                 modal.query.pop();
                 self.changed = true;
+                return Flow::Stay;
+            }
+            if let Some(modal) = &mut self.identify_modal
+                && modal.typing
+            {
+                modal.query.pop();
+                self.refresh_identify_results();
                 return Flow::Stay;
             }
             self.delete();
@@ -9125,6 +9452,17 @@ impl View for Home {
             self.changed = true;
             return Flow::Stay;
         }
+        if let Some(modal) = &mut self.identify_modal
+            && modal.typing
+        {
+            for ch in text.chars() {
+                if !ch.is_control() && modal.query.chars().count() < 80 {
+                    modal.query.push(ch);
+                }
+            }
+            self.refresh_identify_results();
+            return Flow::Stay;
+        }
         self.search.keys = None;
         self.type_text(&text.to_lowercase());
         Flow::Stay
@@ -9134,6 +9472,7 @@ impl View for Home {
         if self.playing.is_none()
             && self.edit_modal.is_none()
             && self.research_modal.is_none()
+            && self.identify_modal.is_none()
             && self.save_picker.is_none()
             && self.art_modal.is_none()
         {
@@ -10316,6 +10655,7 @@ mod tests {
                 size: 32768,
                 modified: 0,
                 identity: None,
+                id_kind: crate::library::IdKind::None,
                 failed: None,
                 title: None,
                 plays: 0,

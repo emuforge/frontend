@@ -759,6 +759,29 @@ pub(crate) fn draw_deck_hero_stage(
         let vlbl = format!("{} Versions", group.versions.len());
         push_pill(canvas, home, &mut bx, &mut pill_y, &vlbl, glass, glass_border, ink_soft, None);
     }
+    if crate::remote::id_of(&game.path).is_none() {
+        use crate::library::IdKind;
+        let (id_lbl, id_col) = match game.id_kind {
+            IdKind::Hash => ("VERIFIED", Rgba::hex(0x22c55e)),
+            IdKind::Manual => ("MANUAL", c.accent),
+            IdKind::Name => ("NAME MATCH", Rgba::hex(0x38bdf8)),
+            IdKind::None if home.library.is_working() => ("IDENTIFYING", Rgba::hex(0xf59e0b)),
+            IdKind::None => ("UNIDENTIFIED", Rgba::hex(0xf59e0b)),
+        };
+        let id_fg =
+            if light && !dark_banner_ink { id_col.darken(0.32) } else { id_col.lighten(0.24) };
+        push_pill(
+            canvas,
+            home,
+            &mut bx,
+            &mut pill_y,
+            id_lbl,
+            id_col.alpha(if light && !dark_banner_ink { 28 } else { 42 }),
+            id_col.alpha(185),
+            id_fg,
+            None,
+        );
+    }
 
     // 2. Massive Display Title or Composited Transparent SteamGridDB Logo!
     let mut y = pill_y + ph + if mode == HeroMode::Compact { 6.0 * u } else { 12.0 * u } + settle_y;
@@ -2634,6 +2657,23 @@ pub fn draw_mobile(home: &mut Home, canvas: &mut Canvas<'_>, fm: FrameMetrics) {
         meta_ui::draw_research_modal(canvas, &mut home.text, &theme, u, safe, &modal, &mut rhits);
         for (r, h) in rhits {
             home.hits.push((r, Hit::Research(h)));
+        }
+    }
+    if let Some(modal) = home.identify_modal.clone() {
+        home.hits.push((full, Hit::Identify(crate::meta_ui::IdentifyHit::Outside)));
+        let mut ihits = Vec::new();
+        meta_ui::draw_identify_modal(
+            canvas,
+            &mut home.text,
+            &theme,
+            u,
+            safe,
+            &modal,
+            home.library.is_working(),
+            &mut ihits,
+        );
+        for (r, h) in ihits {
+            home.hits.push((r, Hit::Identify(h)));
         }
     }
     if let Some(mut modal) = home.art_modal.take() {

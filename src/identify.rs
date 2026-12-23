@@ -87,6 +87,11 @@ pub fn set_id(parent: &str) -> String {
     hex(&Sha1::digest(format!("cabemu:set:{}", parent.to_ascii_lowercase()).as_bytes()))
 }
 
+/// **The fallback id of a Neo Geo ZIP set** by its short MAME set name.
+pub fn set_id_neogeo(set: &str) -> String {
+    hex(&Sha1::digest(format!("neogeo:set:{set}").as_bytes()))
+}
+
 /// **What an arcade set is**: what the core says of it, with the set's name as its serial. A ZIP
 /// of chips has no hash that a catalog knows, and its name is the same in every one of them.
 ///

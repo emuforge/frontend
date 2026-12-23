@@ -40,6 +40,8 @@ pub(crate) fn inspect_home(home: &mut Home, size: (u32, u32), out: &mut UiRecord
         stack.push("saves".into());
     } else if home.research_modal.is_some() {
         stack.push("research_modal".into());
+    } else if home.identify_modal.is_some() {
+        stack.push("identify_modal".into());
     } else if home.edit_modal.is_some() {
         stack.push("edit_modal".into());
     } else if home.context.is_some() {
@@ -162,6 +164,7 @@ pub(crate) fn inspect_home(home: &mut Home, size: (u32, u32), out: &mut UiRecord
             | HomeHit::Context(ContextHit::Item(_))
             | HomeHit::Edit(_)
             | HomeHit::Research(_)
+            | HomeHit::Identify(_)
             | HomeHit::Saves(_)
             | HomeHit::Rooms(_)
             | HomeHit::Art(_)
@@ -239,6 +242,8 @@ fn is_active_modal_hit(home: &Home, hit: HomeHit) -> bool {
         matches!(hit, HomeHit::Saves(_))
     } else if home.research_modal.is_some() {
         matches!(hit, HomeHit::Research(_))
+    } else if home.identify_modal.is_some() {
+        matches!(hit, HomeHit::Identify(_))
     } else if home.edit_modal.is_some() {
         matches!(hit, HomeHit::Edit(_))
     } else if home.context.is_some() {
@@ -712,6 +717,47 @@ fn describe_home_hit(
                 m.pad_focusable = true;
             }
             ResearchHit::Outside => {
+                m.role = UiRole::Backdrop;
+                m.label = "Modal".into();
+            }
+        },
+        HomeHit::Identify(ih) => match ih {
+            crate::meta_ui::IdentifyHit::QueryBox => {
+                m.role = UiRole::Input;
+                m.label = "Identify Search".into();
+                m.pad_focusable = true;
+            }
+            crate::meta_ui::IdentifyHit::Candidate(i) => {
+                m.role = UiRole::Row;
+                m.label = format!("Match {}", i + 1);
+                m.focused = home
+                    .identify_modal
+                    .as_ref()
+                    .is_some_and(|im| im.footer_btn.is_none() && im.chosen == i);
+                m.pad_focusable = true;
+            }
+            crate::meta_ui::IdentifyHit::DeepScan => {
+                m.role = UiRole::Button;
+                m.label = "Deep Scan File".into();
+                m.focused = home.identify_modal.as_ref().is_some_and(|im| im.footer_btn == Some(0));
+                m.pad_focusable = true;
+            }
+            crate::meta_ui::IdentifyHit::Clear => {
+                m.role = UiRole::Button;
+                m.label = "Clear Match".into();
+                m.focused = home.identify_modal.as_ref().is_some_and(|im| im.footer_btn == Some(1));
+                m.pad_focusable = true;
+            }
+            crate::meta_ui::IdentifyHit::Close => {
+                m.role = UiRole::Button;
+                m.label = "Close".into();
+                m.focused = home
+                    .identify_modal
+                    .as_ref()
+                    .is_some_and(|im| im.footer_btn == Some(im.footer_count().saturating_sub(1)));
+                m.pad_focusable = true;
+            }
+            crate::meta_ui::IdentifyHit::Outside => {
                 m.role = UiRole::Backdrop;
                 m.label = "Modal".into();
             }
@@ -3267,6 +3313,74 @@ mod tests {
         assert!(
             !crate::server_sync::cache_root(&data, Some("home-nas")).exists(),
             "removing a saved server deletes its local cache directory"
+        );
+    }
+
+    #[test]
+    fn identify_modal_searches_and_links_manual_match_across_shells() {
+        for style in [UiStyle::Deck, UiStyle::Kart, UiStyle::Folio, UiStyle::Forge01] {
+            for dark_mode in [true, false] {
+                let (_tmp, mut front) = make_front();
+                let mut spec = front.settings.theme.clone();
+                spec.style = style;
+                spec.mode = None;
+                front.home.set_theme_spec(spec);
+                front.home.open_identify_modal();
+                let mut host = AgentHost::new(&mut front);
+                host.handle(&json!({
+                    "cmd": "resize",
+                    "width": 1280,
+                    "height": 720,
+                    "touch": false,
+                    "dark_mode": dark_mode,
+                }));
+                let snap = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+                assert!(
+                    snap["ok"]["state"]["screen_stack"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|s| s == "identify_modal"),
+                    "{style:?}: identify_modal should be on screen_stack"
+                );
+                let bad_lints: Vec<&serde_json::Value> = snap["ok"]["lints"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|l| {
+                        matches!(
+                            l["kind"].as_str(),
+                            Some("low_contrast" | "modal_cutoff" | "insets_collision")
+                        )
+                    })
+                    .collect();
+                assert!(
+                    bad_lints.is_empty(),
+                    "{style:?} dark={dark_mode}: unexpected lints in Identify modal: {bad_lints:?}"
+                );
+            }
+        }
+
+        // Verify clicking a match inside Identify Game applies IdKind::Manual and closes the modal.
+        let (_tmp, mut front) = make_front();
+        front.home.open_identify_modal();
+        {
+            let mut host = AgentHost::new(&mut front);
+            host.handle(&json!({ "cmd": "resize", "width": 1280, "height": 720 }));
+            let snap = host.handle(&json!({ "cmd": "snapshot" }));
+            let first_match = snap["ok"]["elements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["label"].as_str() == Some("Match 1"))
+                .expect("at least one catalog match for test ROM");
+            let id = first_match["id"].as_str().unwrap().to_owned();
+            host.handle(&json!({ "cmd": "click_ref", "ref": id }));
+        }
+        assert!(front.home.identify_modal.is_none());
+        assert!(
+            front.home.library.games.iter().any(|g| g.id_kind == crate::library::IdKind::Manual),
+            "selecting a catalog match marks the game as IdKind::Manual"
         );
     }
 }

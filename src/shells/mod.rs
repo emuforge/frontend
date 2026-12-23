@@ -347,6 +347,22 @@ pub(crate) fn draw_overlays(home: &mut Home, canvas: &mut Canvas<'_>, overlay: R
             home.hits.push((r, Hit::Research(h)));
         }
     }
+    if let Some(modal) = home.identify_modal.clone() {
+        let mut ihits = Vec::new();
+        meta_ui::draw_identify_modal(
+            canvas,
+            &mut home.text,
+            &theme,
+            u,
+            overlay,
+            &modal,
+            home.library.is_working(),
+            &mut ihits,
+        );
+        for (r, h) in ihits {
+            home.hits.push((r, Hit::Identify(h)));
+        }
+    }
     if let Some(mut modal) = home.art_modal.take() {
         let mut ahits = Vec::new();
         meta_ui::draw_art_modal(canvas, &mut home.text, &theme, u, overlay, &mut modal, &mut ahits);
@@ -524,6 +540,46 @@ pub(crate) fn draw_compat_seal(
     canvas.outline(sr, 4.0 * u, 1.0, col.alpha(if light { 185 } else { 165 }));
     canvas.circle((sr.x + 8.0 * u, sr.y + sh * 0.5), 2.8 * u, fg);
     text.draw(canvas, (sr.x + 15.0 * u, sr.y + sh * 0.5 + sz * 0.36), &lbl, sz, Face::MonoBold, fg);
+    sw
+}
+
+/// Draws a compact per-game identification status badge (`VERIFIED`, `NAME MATCH`, `MANUAL`,
+/// `IDENTIFYING`, or `UNIDENTIFIED`) at `(x, cy)` with WCAG-AA contrast in both dark and light
+/// modes, returning its painted width (`0.0` if `max_w` is too narrow).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_id_badge(
+    canvas: &mut Canvas<'_>,
+    text: &mut Text,
+    x: f32,
+    cy: f32,
+    max_w: f32,
+    kind: crate::library::IdKind,
+    identifying: bool,
+    theme: &Theme,
+    u: f32,
+) -> f32 {
+    use crate::library::IdKind;
+    let c = &theme.colours;
+    let light = crate::style::is_light(c.background);
+    let (lbl, col) = match kind {
+        IdKind::Hash => ("VERIFIED", Rgba::hex(0x22c55e)),
+        IdKind::Manual => ("MANUAL", c.accent),
+        IdKind::Name => ("NAME MATCH", Rgba::hex(0x38bdf8)),
+        IdKind::None if identifying => ("IDENTIFYING", Rgba::hex(0xf59e0b)),
+        IdKind::None => ("UNIDENTIFIED", Rgba::hex(0xf59e0b)),
+    };
+    let sz = 10.0 * u;
+    let sw = text.width(lbl, sz, Face::MonoBold) + 22.0 * u;
+    if sw > max_w {
+        return 0.0;
+    }
+    let sh = 20.0 * u;
+    let sr = Rect::new(x, cy - sh * 0.5, sw, sh);
+    let fg = if light { col.darken(0.36) } else { col.lighten(0.28) };
+    canvas.rounded(sr, 4.0 * u, col.alpha(if light { 24 } else { 30 }));
+    canvas.outline(sr, 4.0 * u, 1.0, col.alpha(if light { 185 } else { 165 }));
+    canvas.circle((sr.x + 8.0 * u, sr.y + sh * 0.5), 2.8 * u, fg);
+    text.draw(canvas, (sr.x + 15.0 * u, sr.y + sh * 0.5 + sz * 0.36), lbl, sz, Face::MonoBold, fg);
     sw
 }
 
