@@ -78,8 +78,28 @@ jobs:
           fi
           echo "skip_nightly=$skip_nightly" >> "$GITHUB_OUTPUT"
 
+  titles:
+    name: Fetch latest emulator title lists
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: frontend
+          persist-credentials: false
+      - name: Refresh games.tsv and arcade-no-pictures.txt from emulator repos
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 frontend/tools/sync-titles.py --from-github
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: titles-bundle
+          path: frontend/assets/titles/*
+          if-no-files-found: error
+          retention-days: 1
+
   linux:
     name: Linux / tests
+    needs: titles
     runs-on: ubuntu-latest
     # Beside forge, as the packages are built: Cargo.toml patches forge's crates to ../forge.
     defaults:
@@ -90,6 +110,10 @@ jobs:
         with:
           path: frontend
           persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: titles-bundle
+          path: frontend/assets/titles
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: emuforge/forge
@@ -109,7 +133,7 @@ jobs:
 
   linux-package:
     name: Linux / x86_64, glibc
-    needs: label
+    needs: [label, titles]
     if: needs.label.outputs.skip_nightly != 'true'
     runs-on: ubuntu-latest
     steps:
@@ -117,6 +141,10 @@ jobs:
         with:
           path: frontend
           persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: titles-bundle
+          path: frontend/assets/titles
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: emuforge/forge
@@ -146,7 +174,7 @@ jobs:
 
   linux-arm64-package:
     name: Linux / arm64, glibc
-    needs: label
+    needs: [label, titles]
     if: needs.label.outputs.skip_nightly != 'true'
     runs-on: ubuntu-24.04-arm
     steps:
@@ -154,6 +182,10 @@ jobs:
         with:
           path: frontend
           persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: titles-bundle
+          path: frontend/assets/titles
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: emuforge/forge
@@ -185,7 +217,7 @@ jobs:
 
   linux-musl-package:
     name: Linux / x86_64, musl
-    needs: label
+    needs: [label, titles]
     if: needs.label.outputs.skip_nightly != 'true'
     runs-on: ubuntu-latest
     steps:
@@ -193,6 +225,10 @@ jobs:
         with:
           path: frontend
           persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: titles-bundle
+          path: frontend/assets/titles
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: emuforge/forge
@@ -224,7 +260,7 @@ jobs:
 
   linux-arm64-musl-package:
     name: Linux / arm64, musl
-    needs: label
+    needs: [label, titles]
     if: needs.label.outputs.skip_nightly != 'true'
     runs-on: ubuntu-24.04-arm
     steps:
@@ -232,6 +268,10 @@ jobs:
         with:
           path: frontend
           persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: titles-bundle
+          path: frontend/assets/titles
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: emuforge/forge
@@ -263,7 +303,7 @@ jobs:
 
   apple-package:
     name: macOS universal & iOS arm64
-    needs: label
+    needs: [label, titles]
     if: needs.label.outputs.skip_nightly != 'true'
     runs-on: macos-26
     env:
@@ -273,6 +313,10 @@ jobs:
         with:
           path: frontend
           persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: titles-bundle
+          path: frontend/assets/titles
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: emuforge/forge
@@ -325,7 +369,7 @@ jobs:
 
   windows-package:
     name: Windows / x86_64
-    needs: label
+    needs: [label, titles]
     if: needs.label.outputs.skip_nightly != 'true'
     runs-on: windows-latest
     steps:
@@ -333,6 +377,10 @@ jobs:
         with:
           path: frontend
           persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: titles-bundle
+          path: frontend/assets/titles
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: emuforge/forge
@@ -356,7 +404,7 @@ jobs:
 
   android:
     name: Android / arm64
-    needs: label
+    needs: [label, titles]
     if: needs.label.outputs.skip_nightly != 'true'
     runs-on: ubuntu-latest
     steps:
@@ -364,6 +412,10 @@ jobs:
         with:
           path: frontend
           persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: titles-bundle
+          path: frontend/assets/titles
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: emuforge/forge

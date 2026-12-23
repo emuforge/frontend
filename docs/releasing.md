@@ -3,7 +3,9 @@
 emuforge frontend is built and attested automatically by GitHub Actions
 ([`.github/workflows/ci.yml`](https://github.com/emuforge/frontend/blob/main/.github/workflows/ci.yml) and
 [`.github/workflows/report.yml`](https://github.com/emuforge/frontend/blob/main/.github/workflows/report.yml)) using `forge`'s shared release
-scripts.
+scripts. Every CI run starts by refreshing `assets/titles/*.tsv` and `arcade-no-pictures.txt` from
+each emulator repository's `main` branch (`tools/sync-titles.py --from-github`) so all platform
+packages ship with the latest compatibility title lists even as databases grow or shrink.
 
 ## Release channels and filenames
 

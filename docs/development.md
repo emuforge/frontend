@@ -99,7 +99,8 @@ and coming back, and turning the phone during a game.
 - **Pictures:** a flyer is the cover. The banner is wide art that was made for the game, or else its marquee.
   **Settings -> Metadata -> Arcade Artwork** changes both for every game, and **Change Artwork** for one.
 - **Offline title lists and blocked arcade pictures:** `assets/titles/*.tsv` and
-  `assets/titles/arcade-no-pictures.txt` are synced from every emulator's `apps/<id>-lab/games.tsv`
-  and cabemu's `apps/cabemu-lab/not-listed.tsv`. Run `./harness sync-titles` from the harness
-  repository whenever a lab's `games.tsv` or `not-listed.tsv` changes, and `./harness sync-titles
-  --check` before cutting a frontend release.
+  `assets/titles/arcade-no-pictures.txt` are checked in as an offline baseline and automatically
+  refreshed from each emulator's `main` branch on every GitHub Actions build via
+  `tools/sync-titles.py --from-github`. Locally, run `./harness sync-titles` (or
+  `python3 tools/sync-titles.py --from-repos ..`) to update the checked-in copies from sibling
+  emulator checkouts.
