@@ -283,6 +283,8 @@ pub struct Settings {
     pub favorites: Vec<String>,
     /// Whether Search filters only the active tab (`true`) or searches all systems (`false`, default).
     pub search_limit_to_tab: bool,
+    /// Whether unidentified and unsupported ROMs are hidden from the library (`false`, default).
+    pub hide_unidentified: bool,
     /// Saved `emuserver` connections (local mode is active when `active_server` is `None`).
     pub servers: Vec<ServerProfile>,
     /// ID of the active `ServerProfile` (`None` = Local Library mode).
@@ -322,6 +324,7 @@ impl Default for Settings {
             core_channels: HashMap::new(),
             favorites: Vec::new(),
             search_limit_to_tab: false,
+            hide_unidentified: false,
             servers: Vec::new(),
             active_server: None,
             room_mic: String::new(),
@@ -405,6 +408,7 @@ impl Settings {
                     "fullscreen" => settings.fullscreen = value == "on",
                     "mobile_mode" => settings.mobile_mode = value == "on" || value == "true",
                     "search_limit_tab" => settings.search_limit_to_tab = value == "on",
+                    "hide_unidentified" => settings.hide_unidentified = value == "on",
                     "favorite" if !value.is_empty() => {
                         let key = value.to_owned();
                         if !settings.favorites.contains(&key) {
@@ -496,6 +500,7 @@ impl Settings {
         text.push_str(&format!("fullscreen = {}\n", on_off(self.fullscreen)));
         text.push_str(&format!("mobile_mode = {}\n", on_off(self.mobile_mode)));
         text.push_str(&format!("search_limit_tab = {}\n", on_off(self.search_limit_to_tab)));
+        text.push_str(&format!("hide_unidentified = {}\n", on_off(self.hide_unidentified)));
         text.push_str(&format!("{ONLINE} = {}\n", on_off(self.online)));
         for fav in &self.favorites {
             text.push_str(&format!("favorite = {fav}\n"));
@@ -681,6 +686,7 @@ mod tests {
         settings.online = false;
         settings.mobile_mode = true;
         settings.search_limit_to_tab = true;
+        settings.hide_unidentified = true;
         settings.favorites.push("nes:metroid".into());
         settings.move_region("japan", -3);
         let mut text = settings.text();
@@ -691,6 +697,7 @@ mod tests {
         assert!(!again.online);
         assert!(again.mobile_mode);
         assert!(again.search_limit_to_tab);
+        assert!(again.hide_unidentified);
         assert_eq!(again.favorites, ["nes:metroid"]);
         assert_eq!(again.regions, ["japan", "world", "usa", "europe"]);
         assert!(again.text().contains("theme = dark\n"));

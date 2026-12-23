@@ -19,7 +19,9 @@ unambiguous console ROM extensions), without extracting archives during folder d
   Info. Open **Identify Game...** from a game's context menu or Game Info to search and manually
   link any file to a canonical title, run a single-file **Deep Scan File**, or clear a manual
   match. You can also run **Deep Scan Library** in **Settings -> Library** to hash-verify all
-  remaining files on demand.
+  remaining files on demand, or toggle **Hide Unidentified Games** (off by default) to hide
+  unidentified and unsupported ROMs from the library until you turn it back off to inspect or
+  manually identify them.
 - **Cached in SQLite:** results are stored in `library.sqlite` so each ROM is hashed once, and
   large libraries (10,000+ titles) render from O(1) cached view indices without re-scanning on
   every frame.

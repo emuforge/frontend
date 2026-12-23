@@ -589,6 +589,7 @@ enum Act {
     ClearServerCache,
     Regions,
     SearchLimit,
+    HideUnidentified,
     Folder(Place),
     AddFolder,
     Region(String),
@@ -801,6 +802,8 @@ pub enum Effect {
     Regions,
     /// Persist and apply search scope preference.
     SearchLimit,
+    /// Persist and apply hiding unidentified and unsupported ROMs from the library.
+    HideUnidentified,
     /// Persist and apply fullscreen change.
     Fullscreen,
     /// Persist and apply mobile/touch UI mode override.
@@ -2684,6 +2687,15 @@ impl Setup {
             )
             .icon(ui::SEARCH)
             .detail("Off searches every system at once; on limits search to the selected tab"),
+        );
+        rows.push(
+            Row::new(
+                "Hide Unidentified Games",
+                Kind::Switch(settings.hide_unidentified),
+                Act::HideUnidentified,
+            )
+            .icon(ui::EYE_SLASH)
+            .detail("Hide unidentified and unsupported ROMs; turn off to inspect or manually identify them"),
         );
         #[cfg(not(target_family = "wasm"))]
         if info.cache_bytes > 0 || info.cache_entries > 0 {
@@ -5344,6 +5356,18 @@ impl Setup {
                 }
                 settings.search_limit_to_tab = next;
                 Effect::SearchLimit
+            }
+            Act::HideUnidentified => {
+                let next = match dir {
+                    -1 => false,
+                    1 => true,
+                    _ => !settings.hide_unidentified,
+                };
+                if next == settings.hide_unidentified {
+                    return Effect::None;
+                }
+                settings.hide_unidentified = next;
+                Effect::HideUnidentified
             }
             Act::AddFolder if dir == 0 => {
                 let Page::Folders(system) = self.page else { return Effect::None };

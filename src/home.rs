@@ -509,6 +509,7 @@ pub(crate) struct Logos {
 #[derive(Default)]
 struct LibraryCache {
     tabs_gen: (u64, u64),
+    tabs_hide_unidentified: bool,
     tabs_valid: bool,
     tabs: Vec<TabKind>,
     system_counts: Vec<usize>,
@@ -520,6 +521,7 @@ struct LibraryCache {
     vis_tab: usize,
     vis_query: String,
     vis_limit_to_tab: bool,
+    vis_hide_unidentified: bool,
     vis_stage_filter: usize,
     vis_sort_mode: usize,
     /// Whether the list was made for the room's games menu.
@@ -788,6 +790,8 @@ pub struct Home {
     landed_favorites: bool,
     /// Whether Search filters only the active tab (`true`) or searches all systems (`false`).
     pub search_limit_to_tab: bool,
+    /// Whether unidentified and unsupported ROMs are hidden from the library (`false`, default).
+    pub hide_unidentified: bool,
     /// Vertical scroll offset inside the mobile game detail sheet's description/facts body.
     detail_scroll: f32,
     /// Maximum vertical scroll offset inside the mobile game detail sheet.
@@ -996,6 +1000,7 @@ impl Home {
             favorites_changed: false,
             landed_favorites: false,
             search_limit_to_tab: false,
+            hide_unidentified: false,
             detail_scroll: 0.0,
             detail_max_scroll: 0.0,
             systems_sheet: false,
@@ -1260,16 +1265,52 @@ impl Home {
             .is_some_and(|names| names.contains(group.plain.as_str()))
     }
 
+    /// Whether `group` has at least one identified, non-failed version.
+    pub(crate) fn is_group_identified(&self, group: &Group) -> bool {
+        group.versions.iter().any(|&v| {
+            let entry = &self.library.games[v];
+            entry.id_kind.is_identified() && entry.failed.is_none()
+        })
+    }
+
+    /// Toggles whether unidentified and unsupported ROMs are hidden from the library.
+    pub fn set_hide_unidentified(&mut self, hide: bool) {
+        if self.hide_unidentified == hide {
+            return;
+        }
+        self.hide_unidentified = hide;
+        {
+            let mut cache = self.lib_cache.borrow_mut();
+            cache.tabs_valid = false;
+            cache.vis_valid = false;
+        }
+        let tabs_len = self.tabs().len();
+        if self.tab >= tabs_len {
+            self.tab = tabs_len.saturating_sub(1);
+        }
+        let vis_len = self.visible().len();
+        if self.chosen >= vis_len {
+            self.chosen = vis_len.saturating_sub(1);
+        }
+        self.changed = true;
+    }
+
     fn ensure_tabs_cache(&self) {
         let mut cache = self.lib_cache.borrow_mut();
         let version = (self.groups_gen, self.favorites_gen);
-        if cache.tabs_valid && cache.tabs_gen == version {
+        if cache.tabs_valid
+            && cache.tabs_gen == version
+            && cache.tabs_hide_unidentified == self.hide_unidentified
+        {
             return;
         }
         cache.system_counts.clear();
         cache.system_counts.resize(SYSTEMS.len(), 0);
         let mut fav_count = 0usize;
         for g in &self.groups {
+            if self.hide_unidentified && !self.is_group_identified(g) {
+                continue;
+            }
             if let Some(slot) = cache.system_counts.get_mut(g.system) {
                 *slot += 1;
             }
@@ -1290,6 +1331,7 @@ impl Home {
             }
         }
         cache.tabs_gen = version;
+        cache.tabs_hide_unidentified = self.hide_unidentified;
         cache.tabs_valid = true;
     }
 
@@ -1485,6 +1527,7 @@ impl Home {
                 && cache.vis_meta_gen == relevant_meta
                 && cache.vis_tab == self.tab
                 && cache.vis_limit_to_tab == self.search_limit_to_tab
+                && cache.vis_hide_unidentified == self.hide_unidentified
                 && cache.vis_stage_filter == self.stage_filter
                 && cache.vis_sort_mode == self.sort_mode
                 && cache.vis_query == self.search.query
@@ -1498,6 +1541,7 @@ impl Home {
         let tab = self.active_tab();
         let filter_by_tab = !searching || self.search_limit_to_tab;
         let mut shown: Vec<usize> = (0..self.groups.len())
+            .filter(|&at| !self.hide_unidentified || self.is_group_identified(&self.groups[at]))
             .filter(|&at| {
                 if !filter_by_tab {
                     return true;
@@ -1529,6 +1573,7 @@ impl Home {
         cache.vis_query.clear();
         cache.vis_query.push_str(&self.search.query);
         cache.vis_limit_to_tab = self.search_limit_to_tab;
+        cache.vis_hide_unidentified = self.hide_unidentified;
         cache.vis_stage_filter = self.stage_filter;
         cache.vis_sort_mode = self.sort_mode;
         cache.vis_picker = self.picker_open();
@@ -10694,5 +10739,53 @@ mod tests {
             "500 cached frame queries on 10k games should stay sub-millisecond (took {:?})",
             t0.elapsed()
         );
+    }
+
+    #[test]
+    fn hide_unidentified_filters_unidentified_and_failed_games_and_updates_tab_counts() {
+        let mut screen =
+            Home::new(Library::in_memory(&[]).expect("empty"), Vec::new(), false, None);
+        let nes = SYSTEMS.iter().position(|s| s.folder == "nes").expect("nes");
+        let arcade = SYSTEMS.iter().position(|s| s.folder == "arcade").expect("arcade");
+        let mk = |system, name: &str, id_kind: IdKind, failed: Option<&str>| Entry {
+            system,
+            path: PathBuf::from(format!("/roms/{name}")),
+            size: 1024,
+            modified: 0,
+            identity: id_kind
+                .is_identified()
+                .then(|| crate::identify::Identity { id: name.into(), ..Default::default() }),
+            id_kind,
+            failed: failed.map(str::to_owned),
+            title: None,
+            plays: 0,
+            played: None,
+        };
+        screen.library.set_entries(vec![
+            mk(nes, "Verified.nes", IdKind::Hash, None),
+            mk(nes, "NameMatched.nes", IdKind::Name, None),
+            mk(nes, "Manual.nes", IdKind::Manual, None),
+            mk(nes, "Unidentified.nes", IdKind::None, None),
+            mk(arcade, "unsupported.zip", IdKind::None, Some("cabemu does not know this set")),
+        ]);
+        screen.regroup();
+
+        // Default is off: all 5 games and both systems are visible.
+        assert!(!screen.hide_unidentified);
+        assert_eq!(screen.visible().len(), 5);
+        assert_eq!(screen.system_count(nes), 4);
+        assert_eq!(screen.system_count(arcade), 1);
+
+        // Enabling hide_unidentified hides unidentified + failed games and updates system counts.
+        screen.set_hide_unidentified(true);
+        assert_eq!(screen.visible().len(), 3);
+        assert_eq!(screen.system_count(nes), 3);
+        assert_eq!(screen.system_count(arcade), 0);
+
+        // Turning it off restores them cleanly.
+        screen.set_hide_unidentified(false);
+        assert_eq!(screen.visible().len(), 5);
+        assert_eq!(screen.system_count(nes), 4);
+        assert_eq!(screen.system_count(arcade), 1);
     }
 }

@@ -101,7 +101,7 @@ fn identify_arcade(entry: &crate::cores::CatalogEntry, path: &Path) -> Result<Id
     #[cfg(not(target_family = "wasm"))]
     if let Some(core) = crate::cores::loaded(entry.emulator_id) {
         let found = core.identify(path).map_err(|why| {
-            log::info!(target: "library", "{}: {why}", path.display());
+            log::debug!(target: "library", "{}: {why}", path.display());
             arcade_refusal(core)
         })?;
         return Ok(Identity {

@@ -104,6 +104,7 @@ impl Front {
         home.set_regions(settings.regions.clone());
         home.set_favorites(settings.favorites.clone());
         home.search_limit_to_tab = settings.search_limit_to_tab;
+        home.set_hide_unidentified(settings.hide_unidentified);
         home.is_fullscreen = settings.fullscreen;
         home.mobile_mode = settings.mobile_mode;
         home.ports = settings.port_tunings();
@@ -618,6 +619,9 @@ impl Front {
             Effect::Regions => self.home.set_regions(self.settings.regions.clone()),
             Effect::SearchLimit => {
                 self.home.search_limit_to_tab = self.settings.search_limit_to_tab;
+            }
+            Effect::HideUnidentified => {
+                self.home.set_hide_unidentified(self.settings.hide_unidentified);
             }
             Effect::Fullscreen => {
                 self.home.is_fullscreen = self.settings.fullscreen;
