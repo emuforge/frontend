@@ -2,6 +2,33 @@
 
 Versioned release notes for the emuforge frontend.
 
+## 0.2.3
+
+Faster large-library scanning, manual game identification, direct console folder detection, and server cache management.
+
+### New
+
+- **Two-pass ROM identification:** Pass 1 matches clean retail filenames against bundled offline title lists (covering all 21 emuforge systems with title lists and refreshed automatically from every emulator repository on each CI build) and cached hub catalogs in milliseconds with zero archive extraction. Pass 2 deep-scans only unmatched, non-retail (beta, proto, hack), disc, and arcade files across a parallel background worker pool, saving partial progress continuously to `library.sqlite` and resuming cleanly across restarts.
+- **Per-game status and manual identification:** Every game displays its identification state (`Verified`, `Name Match`, `Manual`, `Identifying`, or `Unidentified`) in details views and Game Info.
+  - Open **Identify Game...** from a game's context menu or Game Info to search and manually link any file to a canonical title, run a single-file **Deep Scan File**, or clear a manual match.
+  - Run **Deep Scan Library** in **Settings -> Library** to hash-verify remaining files on demand.
+- **Hide Unidentified Games:** Added a **Hide Unidentified Games** toggle (off by default, `hide_unidentified = off/on` in `settings.txt`) in **Settings -> Library** to hide unidentified and unsupported ROMs across the library, search, favorites, and system tabs until turned back off.
+- **Direct console folder detection:** **Add ROM Folder** now recognizes direct per-console folders (such as `cdgames/psx` or `roms/nes`), subfolders inside a console folder (such as `psx/RPGs`), and custom-named folders containing unambiguous console ROM extensions without extracting archives, and notes when sibling console folders exist in the parent directory.
+- **Server cache management:** Added a **Local Server Cache** size breakdown (ROMs, cores, and artwork) with one-click cleanup in **Settings -> Server** (available even when disconnected) and a **Clear Server Cache** option in **Settings -> Library** whenever cached server files exist. Removing a saved server automatically deletes its cache directory, and orphaned `server_cache/` directories are pruned on startup.
+
+### Better
+
+- **Live identification progress banner:** All four themes (**DECK**, **KART**, **FOLIO**, and **FORGE-01**, desktop and mobile) display a live progress strip while background library identification is running.
+- **Large-library scanning CPU efficiency:** Throttled UI re-sorting and regrouping during batch identification, skipped redundant ZIP disc probing for pure cartridge systems, and avoided extra buffer copies when stripping cartridge headers.
+- **Quieter arcade scanning logs:** Downgraded per-file unsupported arcade ROM set refusal messages from `INFO` to `DEBUG`.
+
+### Documentation
+
+- [Getting started and using](using.md) | [Library, metadata and artwork](library.md) |
+  [Themes and layouts](themes.md) | [Controls and touch overlay](controls.md) |
+  [Supported systems and cores](systems.md) | [Integrating emuforge cores](integrating.md) |
+  [Releasing](releasing.md)
+
 ## 0.2.2
 
 Games that run on your server, and playing them together.

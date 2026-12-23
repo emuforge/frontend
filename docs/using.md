@@ -7,12 +7,16 @@ core unpacking is required for any official emuforge system.
 
 1. Open **Settings** (`Start` on a gamepad, `Space` on a keyboard, or the **Settings** button in
    the toolbar).
-2. Open **Library** and choose **Add ROM root folder** (for an organized directory containing
-   per-system subfolders such as `nes/`, `snes/`, `md/`, `n64/`, `psx/`) or add a folder for a
-   single system.
+2. Open **Library** and choose **Add ROM Folder** for either an organized multi-console directory
+   (containing per-system subfolders such as `nes/`, `snes/`, `md/`, `n64/`, `psx/`) or a direct
+   per-console folder (such as `cdgames/psx`, `roms/nes`, a subfolder inside a console folder like
+   `psx/RPGs`, or a folder with unambiguous console ROM extensions).
 3. emuforge scans up to three directory levels deep, recognizes standard ES-DE and No-Intro folder
-   aliases automatically, and hides helper files such as individual `.bin` tracks referenced by a
-   `.cue` sheet.
+   aliases automatically, hides helper files such as individual `.bin` tracks referenced by a
+   `.cue` sheet, and identifies clean retail filenames instantly before deep-scanning unmatched,
+   non-retail, disc, or arcade files in the background with a live progress strip. Use **Identify
+   Game...** on any title to match or deep-scan a file manually, or toggle **Hide Unidentified
+   Games** (off by default) in **Settings -> Library**.
 4. Select **Scan Missing Title Metadata** in **Settings -> Library**, on any per-system folder
    page, or in **Settings -> Metadata** to fetch missing box art and descriptions for a system or
    your whole library. A strip at the top shows how far it is, and why, if it stops early.
@@ -190,6 +194,8 @@ All user configuration stays inside `<data_dir>`:
   updates).
 - `library.sqlite`: indexed games, hashes, metadata cache, and player overrides (`meta_player`).
 - `pictures/`: resized cached artwork (covers, heroes, logos, and screenshots).
+- `server_cache/`: locally cached ROMs, cores, and artwork downloaded from paired `emuserver`
+  instances (inspectable and clearable from **Settings -> Server** or **Settings -> Library**).
 - `cores/<id>/`: dynamically installed `forge-c` shared libraries and `installed.json` metadata.
 - `core_settings/`: per-core profiles and per-game overrides.
 - `credentials.toml`: optional personal API keys (for example SteamGridDB or IGDB), stored with
