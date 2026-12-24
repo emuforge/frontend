@@ -4,10 +4,21 @@ Versioned release notes for the emuforge frontend.
 
 ## 0.2.5
 
+### New
+
+- **PlayStation 2 (`ps2emu`):** full system integration across all four UI shells, folder discovery (`ps2`,
+  `Sony - PlayStation 2`), disc/ELF identification, 8 MB memory card sync, IGDB/REG-Vault metadata, and core settings
+  classification.
+- **Native-only server core schemas:** browser frontends connected to emuserver now show pre-launch Global and Per-Game
+  Core Settings for server-streamed native-only systems (`n64emu`, `xbemu`, `ps2emu`) and merged native GPU settings for
+  dual WASM+native cores (`ps1emu`).
+
 ### Better
 
 - **Mega Drive art and descriptions:** a cartridge that is known by its file's name is looked up as a cartridge, and not
   as a Mega CD disc. Cartridges that emuforge's lists do not have are looked up as cartridges on the other systems too.
+- **Core interface 0.5 (`forge`):** picks up pipelined zero-copy DMA-BUF streaming support and the descriptor cache fix
+  preventing WASM and native builds with the same version from shadowing each other's settings.
 
 ## 0.2.4
 
