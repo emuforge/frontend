@@ -27,6 +27,7 @@ No emuforge core requires a console BIOS or firmware dump. This table is generat
 | Nintendo 64 | `n64` | [n64emu](https://github.com/emuforge/n64emu) | Console | `.z64`, `.n64`, `.v64`, `.zip` |
 | Xbox | `xbox` | [xbemu](https://github.com/emuforge/xbemu) | Console | `.cci`, `.iso`, `.xiso`, `.xbe` |
 | PlayStation | `psx` | [ps1emu](https://github.com/emuforge/ps1emu) | Console | `.cue`, `.chd`, `.m3u`, `.exe`, `.zip` |
+| PlayStation 2 | `ps2` | [ps2emu](https://github.com/emuforge/ps2emu) | Console | `.iso`, `.cue`, `.chd`, `.elf` |
 | Game Boy & Game Boy Color | `gb` | [gbemu](https://github.com/emuforge/gbemu) | Handheld | `.gb`, `.gbc`, `.sgb`, `.zip` |
 | Game Boy Advance | `gba` | [gbaemu](https://github.com/emuforge/gbaemu) | Handheld | `.gba`, `.zip` |
 | Nintendo DS | `nds` | [dsemu](https://github.com/emuforge/dsemu) | Handheld | `.nds`, `.zip` |

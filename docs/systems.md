@@ -17,6 +17,7 @@ This table is generated directly from [`src/cores.rs`](../src/cores.rs) by
 | Nintendo 64 | `n64` | [n64emu](https://emuforge.org/emulators/n64emu/) | Console | `.z64`, `.n64`, `.v64`, `.zip` |
 | Xbox | `xbox` | [xbemu](https://emuforge.org/emulators/xbemu/) | Console | `.cci`, `.iso`, `.xiso`, `.xbe` |
 | PlayStation | `psx` | [ps1emu](https://emuforge.org/emulators/ps1emu/) | Console | `.cue`, `.chd`, `.m3u`, `.exe`, `.zip` |
+| PlayStation 2 | `ps2` | [ps2emu](https://emuforge.org/emulators/ps2emu/) | Console | `.iso`, `.cue`, `.chd`, `.elf` |
 | Game Boy & Game Boy Color | `gb` | [gbemu](https://emuforge.org/emulators/gbemu/) | Handheld | `.gb`, `.gbc`, `.sgb`, `.zip` |
 | Game Boy Advance | `gba` | [gbaemu](https://emuforge.org/emulators/gbaemu/) | Handheld | `.gba`, `.zip` |
 | Nintendo DS | `nds` | [dsemu](https://emuforge.org/emulators/dsemu/) | Handheld | `.nds`, `.zip` |
@@ -60,6 +61,7 @@ No-Intro and Redump, is found as it is. Several folders can be one system's: `ge
 | `n64` | `nintendo64`, `64`, `n64dd`, `64dd`, `nintendo64dd` |
 | `xbox` | `ogxbox`, `xboxog`, `originalxbox`, `xboxoriginal`, `xboxclassic` |
 | `psx` | `ps1`, `ps`, `psone`, `playstation`, `playstation1` |
+| `ps2` | `playstation2`, `sonyplaystation2` |
 | `gb` | `gameboy`, `gbc`, `gameboycolor`, `gameboycolour`, `gbgbc`, `gameboygameboycolor`, `sgb`, `supergameboy`, `gb2players`, `gbc2players`, `dmg`, `cgb` |
 | `gba` | `gameboyadvance`, `gba2players`, `agb` |
 | `nds` | `ds`, `nintendods` |
