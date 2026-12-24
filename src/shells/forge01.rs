@@ -484,6 +484,7 @@ fn bus_spec(folder: &str) -> &'static str {
         "md" => "68000 @ 7.67MHz",
         "n64" => "VR4300 @ 93MHz",
         "psx" => "R3000A @ 33MHz",
+        "ps2" => "EE @ 295MHz",
         "gba" => "ARM7TDMI @ 16MHz",
         "gb" => "LR35902 @ 4.19MHz",
         "nds" => "ARM946E @ 67MHz",

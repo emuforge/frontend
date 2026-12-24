@@ -998,6 +998,12 @@ pub const EMULATOR_THEMES: &[EmulatorPalette] = &[
         svg: include_str!("../assets/systems/ps1emu-text.svg"),
     },
     EmulatorPalette {
+        id: "ps2emu",
+        folder: "ps2",
+        label: "PlayStation 2",
+        svg: include_str!("../assets/systems/ps2emu-text.svg"),
+    },
+    EmulatorPalette {
         id: "gbemu",
         folder: "gb",
         label: "Game Boy",

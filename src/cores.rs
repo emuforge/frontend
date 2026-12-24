@@ -115,6 +115,7 @@ pub fn bundled_icon(emulator_id: &str) -> Option<&'static [u8]> {
         "n64emu" => include_bytes!("../assets/systems/n64emu.png"),
         "xbemu" => include_bytes!("../assets/systems/xbemu.png"),
         "ps1emu" => include_bytes!("../assets/systems/ps1emu.png"),
+        "ps2emu" => include_bytes!("../assets/systems/ps2emu.png"),
         "gbemu" => include_bytes!("../assets/systems/gbemu.png"),
         "gbaemu" => include_bytes!("../assets/systems/gbaemu.png"),
         "dsemu" => include_bytes!("../assets/systems/dsemu.png"),
@@ -137,7 +138,7 @@ pub fn bundled_icon(emulator_id: &str) -> Option<&'static [u8]> {
 
 /// Whether an emulator has a build for browsers.
 pub fn plays_in_browsers(id: &str) -> bool {
-    !matches!(id, "n64emu" | "xbemu")
+    !matches!(id, "n64emu" | "xbemu" | "ps2emu")
 }
 
 /// Complete catalog of all emuforge systems that this build has.
@@ -188,6 +189,14 @@ pub const CATALOG: &[CatalogEntry] = &[
         name: "PlayStation",
         emulator_id: "ps1emu",
         extensions: &["cue", "chd", "m3u", "exe", "zip"],
+        own_screen: false,
+    },
+    CatalogEntry {
+        folder: "ps2",
+        label: "PlayStation 2",
+        name: "PlayStation 2",
+        emulator_id: "ps2emu",
+        extensions: &["iso", "cue", "chd", "elf"],
         own_screen: false,
     },
     CatalogEntry {
@@ -442,6 +451,8 @@ pub struct Found {
     pub stable: Option<String>,
     /// See `stable`.
     pub nightly: Option<String>,
+    /// Whether this entry only describes a server-side native streaming core (no browser `.wasm`).
+    pub native_only: bool,
     emulator: Option<&'static forge_app::standalone::Emulator>,
     /// What was told of it.
     told: serde_json::Value,
@@ -450,10 +461,10 @@ pub struct Found {
 #[cfg(target_family = "wasm")]
 impl Found {
     /// Whether a real browser `.wasm` core is loaded and ready to run (false for `"coming"`
-    /// placeholders that have no `hello` payload yet).
+    /// placeholders and server-only streaming cores that have no browser `.wasm` build).
     #[must_use]
     pub fn is_playable(&self) -> bool {
-        self.emulator.is_some()
+        self.emulator.is_some() && !self.native_only
     }
 
     /// What can be chosen: a build of the admin's own (nothing), and the channels that have one.
@@ -497,6 +508,7 @@ pub fn set_server_cores(cores: &[serde_json::Value]) {
             own: core["own"] == true,
             stable: text(core, "stable"),
             nightly: text(core, "nightly"),
+            native_only: core["native_only"] == true,
             emulator: forge_app::mirror::emulator(hello).ok(),
             told: core.clone(),
             name,
@@ -1435,7 +1447,7 @@ mod tests {
 
     #[test]
     fn catalog_covers_all_emuforge_systems_uniquely() {
-        assert_eq!(CATALOG.len(), 22);
+        assert_eq!(CATALOG.len(), 23);
         let mut folders = std::collections::HashSet::new();
         let mut emus = std::collections::HashSet::new();
         for entry in CATALOG {

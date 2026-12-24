@@ -1300,16 +1300,18 @@ pub fn classify(
         | "stream_audio_bitrate"
         | "stream_volume" => SettingCategory::Streaming,
 
-        // Video & display settings across all 21 cores
+        // Video & display settings across all 22 cores
         "render_scale" | "widescreen" | "fxaa" | "anti_aliasing" | "anisotropy" | "tex_filter"
-        | "dots" | "palette" | "shades" | "mono_palette" | "f18a_palette" | "overscan"
-        | "crop_overscan" | "hide_left_bar" | "ntsc_filter" | "ntsc_blend" | "hires_blend"
-        | "interlace_mode" | "color_correction" | "colour_correction" | "monochrome_colours"
-        | "frame_blending" | "lcd_ghosting" | "dark_filter" | "phosphor" | "frame_mix"
-        | "gg_extended" | "glasses_3d" | "one_eye" | "tv_type" | "av_pack" | "pal60"
-        | "screen_layout" | "screen_rotation" | "screen_gap" | "swap_screens" | "rotation"
-        | "overlay" | "vector_glow" | "vector_width" | "line_width" | "brightness"
-        | "bg_layers" | "vi_filter" | "vi_aa" => SettingCategory::Video,
+        | "texture_filter" | "deinterlace" | "dots" | "palette" | "shades" | "mono_palette"
+        | "f18a_palette" | "overscan" | "crop_overscan" | "hide_left_bar" | "ntsc_filter"
+        | "ntsc_blend" | "hires_blend" | "interlace_mode" | "color_correction"
+        | "colour_correction" | "monochrome_colours" | "frame_blending" | "lcd_ghosting"
+        | "dark_filter" | "phosphor" | "frame_mix" | "gg_extended" | "glasses_3d" | "one_eye"
+        | "tv_type" | "av_pack" | "pal60" | "screen_layout" | "screen_rotation" | "screen_gap"
+        | "swap_screens" | "rotation" | "overlay" | "vector_glow" | "vector_width"
+        | "line_width" | "brightness" | "bg_layers" | "vi_filter" | "vi_aa" => {
+            SettingCategory::Video
+        }
 
         // Audio settings across all 21 cores
         "audio_enhance" | "audio_filter" | "audio_lowpass" | "audio_high_pass" | "audio_hum"
@@ -1408,7 +1410,11 @@ fn description_for(_emulator: &str, id: &str) -> &'static str {
         "widescreen" => "Render native 16:9 widescreen geometry where supported.",
         "fxaa" | "anti_aliasing" => "Smooth jagged polygon edges with post-process or hardware AA.",
         "anisotropy" => "Sharpen angled 3D textures using anisotropic filtering.",
-        "tex_filter" => "Texture sampling filter mode for 3D polygons.",
+        "tex_filter" | "texture_filter" => "Texture sampling filter mode for 3D polygons.",
+        "deinterlace" => "Deinterlacing filter for interlaced console video modes.",
+        "port1_card" | "port2_card" => {
+            "Attach or detach a PlayStation 2 8 MB memory card in this slot."
+        }
         "palette" | "shades" | "mono_palette" | "f18a_palette" => {
             "Choose the color palette or custom palette file for display output."
         }

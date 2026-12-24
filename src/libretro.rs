@@ -83,6 +83,8 @@ const OURS: &[(&str, &str)] = &[
     ("xbox", "xbox"),
     ("playstation", "psx"),
     ("psx", "psx"),
+    ("playstation_2", "ps2"),
+    ("ps2", "ps2"),
     ("game_boy", "gb"),
     ("game_boy_color", "gb"),
     ("game_boy_advance", "gba"),

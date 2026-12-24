@@ -11,7 +11,7 @@
 //! arcade's.
 
 /// The names of each system's folders, by its folder in [`crate::SYSTEMS`].
-pub const FOLDER_NAMES: [(&str, &[&str]); 22] = [
+pub const FOLDER_NAMES: [(&str, &[&str]); 23] = [
     (
         "nes",
         &[
@@ -85,6 +85,7 @@ pub const FOLDER_NAMES: [(&str, &[&str]); 22] = [
     ("n64", &["n64", "nintendo64", "64", "n64dd", "64dd", "nintendo64dd"]),
     ("xbox", &["xbox", "ogxbox", "xboxog", "originalxbox", "xboxoriginal", "xboxclassic"]),
     ("psx", &["psx", "ps1", "ps", "psone", "playstation", "playstation1"]),
+    ("ps2", &["ps2", "playstation2", "sonyplaystation2"]),
     (
         "gb",
         &[
@@ -364,7 +365,7 @@ mod tests {
     const LISTS: &str = "nes fds famicom snes snesna snes-msu1 sfc sfam satellaview sufami \
         sufami-turbo genesis megadrive megadrivejp megadrive-msu msu-md msumd segacd megacd \
         megacdjp sega32x sega32xjp sega32xna sega32 segacd32 n64 n64dd 64dd nintendo64 n64j n64u \
-        xbox psx ps ps1 psone playstation ps1j ps1u psxj psxu gb gbc gb2players gbc2players gbj gbu \
+        xbox psx ps ps1 psone playstation ps1j ps1u psxj psxu ps2 playstation2 ps2j ps2u gb gbc gb2players gbc2players gbj gbu \
         gbcj gbcu sgb gameboy gameboycolor gba gbaj gbau gba2players gameboyadvance nds ds \
         nintendods dsj dsu ndsj ndsu mastersystem sms mark3 gamegear sg-1000 sg1000 sc3000 pcengine \
         pcenginecd tg16 tg-cd tgcd turbografx-cd supergrafx neogeo neogeoaes neogeomvs neogeocd \
@@ -377,7 +378,7 @@ mod tests {
     /// Names in the same lists that are of other systems, some of which are close to ours.
     const OTHERS: &str = "3do 3ds n3ds 3dsj adam amiga amigacd32 atari800 atarijaguar \
         atarijaguarcd atarist atarixe atari8bit atomiswave naomi model2 model3 stv saturn saturnjp \
-        dreamcast dc gamecom gameandwatch gc ngc wii wiiu virtualboy vc switch ps2 ps3 ps4 psp psvita \
+        dreamcast dc gamecom gameandwatch gc ngc wii wiiu virtualboy vc switch ps3 ps4 psp psvita \
         pspj xbox360 xboxone pcfx pc-fx pc88 pc98 pc pico8 ports pokemini megaduck odyssey \
         hyper-neo-geo-64 neo-geo-x sega-pico colecoadam supervision supracan msx msx2 bios emulators \
         steam windows nintendo-dsi new-nintendo-3ds lynx-camputers saves media gamelists";
@@ -432,6 +433,7 @@ mod tests {
             ("NEC - PC Engine CD & TurboGrafx CD", "pcengine"),
             ("SNK - NeoGeo Pocket Color", "ngp"),
             ("Sony - PlayStation", "psx"),
+            ("Sony - PlayStation 2", "ps2"),
             ("Microsoft - Xbox", "xbox"),
             ("Atari - Atari 2600", "atari2600"),
             ("Atari - 7800 (A78)", "atari2600"),
@@ -445,7 +447,7 @@ mod tests {
         ] {
             assert_eq!(system_of(name), Some(system), "{name}");
         }
-        for name in ["", "bios_dumps", "Sony - PlayStation 2", "Nintendo", "Sega", "roms", "ROMs"] {
+        for name in ["", "bios_dumps", "Sony - PlayStation 3", "Nintendo", "Sega", "roms", "ROMs"] {
             assert_eq!(system_of(name), None, "{name}");
         }
         assert!(holds_systems("ROMs") && holds_systems("Nintendo") && !holds_systems("snes"));

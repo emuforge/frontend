@@ -48,7 +48,7 @@ fn places(system: &str, core: &Path, game: &str) -> Vec<Place> {
         at: At::File(core.join(format!("cards/port{slot}.sav"))),
     };
     match system {
-        "psx" => vec![card(1), card(2)],
+        "psx" | "ps2" => vec![card(1), card(2)],
         "n64" => vec![battery(), card(1), card(2)],
         // Its hard disk has a folder for each title, by its id, for saved games and for the rest.
         "xbox" if game.len() == 8 && game.bytes().all(|b| b.is_ascii_hexdigit()) => {

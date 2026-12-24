@@ -50,6 +50,7 @@ pub fn platform_ids(folder: &str, disc: bool) -> &'static [u32] {
         "n64" => &[4],
         "xbox" => &[11],
         "psx" => &[7],
+        "ps2" => &[8],
         "sms" => &[64, 35],
         "sg1000" => &[84],
         "gb" => &[33, 22],
