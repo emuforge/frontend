@@ -42,6 +42,7 @@ pub fn console_bus_code(folder: &str) -> &'static str {
         "odyssey2" => "O2-8048",
         "vectrex" => "VEX-6809",
         "arcade" => "JAMMA",
+        "nx2" => "NX2-T239",
         _ => "EMU-CORE",
     }
 }

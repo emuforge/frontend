@@ -500,6 +500,7 @@ fn bus_spec(folder: &str) -> &'static str {
         "odyssey2" => "8048 @ 1.79MHz",
         "vectrex" => "6809 @ 1.5MHz",
         "arcade" => "JAMMA 2x28",
+        "nx2" => "A78C @ 1.1GHz",
         _ => "FORGE-ABI CORE",
     }
 }

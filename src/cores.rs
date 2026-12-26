@@ -116,6 +116,7 @@ pub fn bundled_icon(emulator_id: &str) -> Option<&'static [u8]> {
         "xbemu" => include_bytes!("../assets/systems/xbemu.png"),
         "ps1emu" => include_bytes!("../assets/systems/ps1emu.png"),
         "ps2emu" => include_bytes!("../assets/systems/ps2emu.png"),
+        "nx2emu" => include_bytes!("../assets/systems/nx2emu.png"),
         "gbemu" => include_bytes!("../assets/systems/gbemu.png"),
         "gbaemu" => include_bytes!("../assets/systems/gbaemu.png"),
         "dsemu" => include_bytes!("../assets/systems/dsemu.png"),
@@ -138,7 +139,7 @@ pub fn bundled_icon(emulator_id: &str) -> Option<&'static [u8]> {
 
 /// Whether an emulator has a build for browsers.
 pub fn plays_in_browsers(id: &str) -> bool {
-    !matches!(id, "n64emu" | "xbemu" | "ps2emu")
+    !matches!(id, "n64emu" | "xbemu" | "ps2emu" | "nx2emu")
 }
 
 /// Complete catalog of all emuforge systems that this build has.
@@ -326,6 +327,14 @@ pub const CATALOG: &[CatalogEntry] = &[
         emulator_id: "cabemu",
         extensions: &["zip"],
         own_screen: false,
+    },
+    CatalogEntry {
+        folder: "nx2",
+        label: "Switch 2",
+        name: "Nintendo Switch 2",
+        emulator_id: "nx2emu",
+        extensions: &["nx", "nup"],
+        own_screen: true,
     },
 ];
 
@@ -1447,7 +1456,7 @@ mod tests {
 
     #[test]
     fn catalog_covers_all_emuforge_systems_uniquely() {
-        assert_eq!(CATALOG.len(), 23);
+        assert_eq!(CATALOG.len(), 24);
         let mut folders = std::collections::HashSet::new();
         let mut emus = std::collections::HashSet::new();
         for entry in CATALOG {

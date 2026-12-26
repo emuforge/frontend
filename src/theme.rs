@@ -1099,6 +1099,12 @@ pub const EMULATOR_THEMES: &[EmulatorPalette] = &[
         label: "Arcade",
         svg: include_str!("../assets/systems/cabemu-text.svg"),
     },
+    EmulatorPalette {
+        id: "nx2emu",
+        folder: "nx2",
+        label: "Switch 2",
+        svg: include_str!("../assets/systems/nx2emu-text.svg"),
+    },
 ];
 
 /// Looks up an emulator palette by emulator id (`"nesemu"`, `"xbemu"`, etc.).

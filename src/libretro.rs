@@ -102,6 +102,9 @@ const OURS: &[(&str, &str)] = &[
     ("colecovision", "colecovision"),
     ("intellivision", "intellivision"),
     ("odyssey2", "odyssey2"),
+    ("nintendo_switch_2", "nx2"),
+    ("switch2", "nx2"),
+    ("nx2", "nx2"),
 ];
 
 fn leak(text: String) -> &'static str {

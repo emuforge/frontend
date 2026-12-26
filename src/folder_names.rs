@@ -11,7 +11,7 @@
 //! arcade's.
 
 /// The names of each system's folders, by its folder in [`crate::SYSTEMS`].
-pub const FOLDER_NAMES: [(&str, &[&str]); 23] = [
+pub const FOLDER_NAMES: [(&str, &[&str]); 24] = [
     (
         "nes",
         &[
@@ -252,6 +252,7 @@ pub const FOLDER_NAMES: [(&str, &[&str]); 23] = [
             "namco22",
         ],
     ),
+    ("nx2", &["nx2", "nx2emu", "switch2", "nintendoswitch2", "ns2"]),
 ];
 
 /// Who made it, which can be before its name.
@@ -434,6 +435,7 @@ mod tests {
             ("SNK - NeoGeo Pocket Color", "ngp"),
             ("Sony - PlayStation", "psx"),
             ("Sony - PlayStation 2", "ps2"),
+            ("Nintendo - Switch 2", "nx2"),
             ("Microsoft - Xbox", "xbox"),
             ("Atari - Atari 2600", "atari2600"),
             ("Atari - 7800 (A78)", "atari2600"),

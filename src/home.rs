@@ -467,6 +467,7 @@ pub(crate) fn short_system_code(folder: &str) -> &'static str {
         "odyssey2" => "O2",
         "vectrex" => "VEX",
         "arcade" => "ARC",
+        "nx2" => "NS2",
         _ => "SYS",
     }
 }
