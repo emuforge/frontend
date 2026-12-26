@@ -44,6 +44,7 @@ No emuforge core requires a console BIOS or firmware dump. This table is generat
 | Odyssey 2 / Videopac | `odyssey2` | [odemu](https://github.com/emuforge/odemu) | Console | `.bin`, `.rom`, `.zip` |
 | Vectrex | `vectrex` | [vexemu](https://github.com/emuforge/vexemu) | Handheld | `.vec`, `.bin`, `.gam`, `.zip` |
 | Arcade | `arcade` | [cabemu](https://github.com/emuforge/cabemu) | Console | `.zip` |
+| Nintendo Switch 2 | `nx2` | [nx2emu](https://github.com/emuforge/nx2emu) | Handheld | `.nx`, `.nup` |
 <!-- END:SYSTEMS_TABLE -->
 
 On Linux, macOS, and Windows, you can also point `emuforge` at an existing directory of third-party

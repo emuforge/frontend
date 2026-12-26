@@ -34,6 +34,7 @@ This table is generated directly from [`src/cores.rs`](../src/cores.rs) by
 | Odyssey 2 / Videopac | `odyssey2` | [odemu](https://emuforge.org/emulators/odemu/) | Console | `.bin`, `.rom`, `.zip` |
 | Vectrex | `vectrex` | [vexemu](https://emuforge.org/emulators/vexemu/) | Handheld | `.vec`, `.bin`, `.gam`, `.zip` |
 | Arcade | `arcade` | [cabemu](https://emuforge.org/emulators/cabemu/) | Console | `.zip` |
+| Nintendo Switch 2 | `nx2` | [nx2emu](https://emuforge.org/emulators/nx2emu/) | Handheld | `.nx`, `.nup` |
 <!-- END:SYSTEMS_TABLE -->
 
 ## What a system's folder can be called
@@ -78,6 +79,7 @@ No-Intro and Redump, is found as it is. Several folders can be one system's: `ge
 | `odyssey2` | `o2`, `videopac`, `videopacg7000`, `odyssey2videopac`, `videopacplus`, `videopacg7400`, `odyssey2videopacg7000` |
 | `vectrex` | - |
 | `arcade` | `cabemu`, `mame`, `hbmame`, `advmame`, `fbneo`, `fbn`, `fba`, `fbalpha`, `finalburn`, `finalburnneo`, `finalburnalpha`, `cps`, `cps1`, `cps2`, `cps3`, `capcomplaysystem`, `capcomplaysystem1`, `capcomplaysystemi`, `capcomplaysystem2`, `capcomplaysystemii`, `capcomplaysystem3`, `capcomplaysystemiii`, `consolearcade`, `model1`, `system16`, `system18`, `system32`, `namco22` |
+| `nx2` | `nx2emu`, `switch2`, `nintendoswitch2`, `ns2` |
 <!-- END:FOLDERS_TABLE -->
 
 ## Optional desktop libretro cores
