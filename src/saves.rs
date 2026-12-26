@@ -144,10 +144,16 @@ pub fn list_importable(core_data_dir: &Path) -> Vec<SaveBackup> {
     out
 }
 
+/// How a cabemu save starts. It has a part for each version of the game, so its size varies.
+const CABEMU_SAVE: &[u8] = b"CABS";
+
 /// Adapts imported save bytes to match `expected_len` (when known) by trimming trailing RetroArch
-/// RTC trailers or zero-padding undersized raw dumps.
+/// RTC trailers or zero-padding undersized raw dumps. A cabemu save stays as it is.
 #[must_use]
 pub fn normalize_import(raw: &[u8], expected_len: Option<usize>) -> Vec<u8> {
+    if raw.starts_with(CABEMU_SAVE) {
+        return raw.to_vec();
+    }
     let Some(want) = expected_len.filter(|&n| n > 0) else {
         return raw.to_vec();
     };
@@ -663,6 +669,10 @@ mod tests {
         let mut with_rtc = data.clone();
         with_rtc.extend_from_slice(&[0xFF; 48]);
         assert_eq!(normalize_import(&with_rtc, Some(8192)), data);
+
+        let two_versions = [b"CABS\x02\x02".as_slice(), &[7; 298]].concat();
+        assert_eq!(normalize_import(&two_versions, Some(154)), two_versions);
+        assert_eq!(normalize_import(&two_versions, Some(500)), two_versions);
         delete_backup(&b).unwrap();
         assert!(list_backups(dir.path(), "game1").is_empty());
     }
