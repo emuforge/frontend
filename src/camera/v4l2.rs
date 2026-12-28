@@ -24,6 +24,7 @@ const QUERYBUF: u32 = 0xc058_5609;
 const QBUF: u32 = 0xc058_560f;
 const DQBUF: u32 = 0xc058_5611;
 const STREAMON: u32 = 0x4004_5612;
+const STREAMOFF: u32 = 0x4004_5613;
 const S_PARM: u32 = 0xc0cc_5616;
 
 const CAPTURE: u32 = 1;
@@ -33,6 +34,13 @@ const CAN_STREAM: u32 = 0x0400_0000;
 const HAS_DEVICE_CAPS: u32 = 0x8000_0000;
 /// The picture in this buffer is damaged.
 const DAMAGED: u32 = 0x40;
+/// V4L2 colorspace / YCbCr encoding / quantization constants (`linux/videodev2.h`).
+const COLORSPACE_REC709: u32 = 3;
+const COLORSPACE_JPEG: u32 = 7;
+const YCBCR_DEFAULT: u32 = 0;
+const YCBCR_709: u32 = 2;
+const YCBCR_XV709: u32 = 4;
+const QUANTIZATION_FULL: u32 = 1;
 /// How many pictures the driver has room for.
 const BUFFERS: u32 = 4;
 
@@ -83,7 +91,13 @@ struct Format {
     field: u32,
     stride: u32,
     size: u32,
-    rest: [u32; 44],
+    colorspace: u32,
+    private: u32,
+    flags: u32,
+    ycbcr_enc: u32,
+    quantization: u32,
+    xfer_func: u32,
+    rest: [u32; 38],
 }
 
 /// `v4l2_streamparm` with its camera's part.
@@ -257,26 +271,42 @@ fn words(error: &io::Error) -> String {
             "The system does not let this user open the camera (its group is often \"video\")"
                 .to_owned()
         }
-        Some(libc::ENODEV | libc::ENOENT) => "The camera is not connected".to_owned(),
+        Some(libc::ENODEV | libc::ENXIO | libc::ENOENT) => "The camera is not connected".to_owned(),
         _ => format!("The camera did not start: {error}"),
     }
 }
 
-/// Opens the camera of this id, or the first.
+/// Opens the camera of this id, or the first working one.
 pub(super) fn open(id: &str, take: Take) -> Result<Box<dyn Camera>, String> {
     let mut refused = None;
+    let mut start_error = None;
+    let mut take = Some(take);
     for path in paths() {
         match open_file(&path).and_then(|file| Ok((file.camera()?, file))) {
             Ok((Some((found, name)), file)) if id.is_empty() || found == id => {
-                log::info!(target: "camera", "{}: {name}", path.display());
-                return Ok(Box::new(start(file, take)?));
+                let current_take = take.take().expect("take is restored on failure");
+                match start(file, current_take) {
+                    Ok(running) => {
+                        log::info!(target: "camera", "{}: {name}", path.display());
+                        return Ok(Box::new(running));
+                    }
+                    Err((why, returned_take)) => {
+                        if !id.is_empty() {
+                            return Err(why);
+                        }
+                        log::debug!(target: "camera", "{}: {name}: {why}", path.display());
+                        start_error = start_error.or(Some(why));
+                        take = Some(returned_take);
+                    }
+                }
             }
             Ok(_) => {}
             Err(e) => refused = refused.or(Some(e)),
         }
     }
-    Err(match refused {
-        Some(e) if id.is_empty() => words(&e),
+    Err(match (start_error, refused) {
+        (Some(why), _) => why,
+        (None, Some(e)) if id.is_empty() => words(&e),
         _ if id.is_empty() => "No camera was found".to_owned(),
         _ => "The camera is not connected".to_owned(),
     })
@@ -350,6 +380,20 @@ struct Layout {
     width: usize,
     height: usize,
     stride: usize,
+    bt709: bool,
+    full: bool,
+}
+
+/// Matrix and range reported by a V4L2 `v4l2_pix_format`.
+fn color(format: &Format) -> (bool, bool) {
+    let bt709 = match format.ycbcr_enc {
+        YCBCR_709 | YCBCR_XV709 => true,
+        YCBCR_DEFAULT if format.colorspace == COLORSPACE_REC709 => true,
+        _ => false,
+    };
+    let full = format.quantization == QUANTIZATION_FULL
+        || (format.quantization == 0 && format.colorspace == COLORSPACE_JPEG);
+    (bt709, full)
 }
 
 /// Has the driver choose the size nearest to what is asked, and maps its buffers.
@@ -365,7 +409,13 @@ fn prepare(file: &File) -> io::Result<(Layout, Vec<Mapped>)> {
             field: 1,
             stride: 0,
             size: 0,
-            rest: [0; 44],
+            colorspace: 0,
+            private: 0,
+            flags: 0,
+            ycbcr_enc: 0,
+            quantization: 0,
+            xfer_func: 0,
+            rest: [0; 38],
         };
         file.ask(S_FMT, &mut format)?;
         if format.pixels == pixels && format.width >= 2 && format.height >= 2 {
@@ -398,11 +448,14 @@ fn prepare(file: &File) -> io::Result<(Layout, Vec<Mapped>)> {
         return Err(io::Error::other("the driver gave no buffers"));
     }
     file.ask(STREAMON, &mut (CAPTURE as c_int))?;
+    let (bt709, full) = color(&format);
     let layout = Layout {
         pixels: format.pixels,
         width: format.width as usize,
         height: format.height as usize,
         stride: format.stride as usize,
+        bt709,
+        full,
     };
     Ok((layout, buffers))
 }
@@ -425,8 +478,11 @@ fn buffer(index: u32) -> Buffer {
     }
 }
 
-fn start(file: File, mut take: Take) -> Result<Running, String> {
-    let (layout, buffers) = prepare(&file).map_err(|e| words(&e))?;
+fn start(file: File, mut take: Take) -> Result<Running, (String, Take)> {
+    let (layout, buffers) = match prepare(&file) {
+        Ok(ready) => ready,
+        Err(e) => return Err((words(&e), take)),
+    };
     log::info!(
         target: "camera", "{}x{} {}", layout.width, layout.height,
         String::from_utf8_lossy(&layout.pixels.to_le_bytes())
@@ -434,18 +490,19 @@ fn start(file: File, mut take: Take) -> Result<Running, String> {
     let stop = Arc::<AtomicBool>::default();
     let gone = Arc::<AtomicBool>::default();
     let (stops, ended) = (stop.clone(), gone.clone());
-    let thread = std::thread::Builder::new()
-        .name("camera".to_owned())
-        .spawn(move || {
-            if let Err(e) = run(&file, layout, &buffers, &stops, &mut take) {
-                log::warn!(target: "camera", "{e}");
-                ended.store(true, Relaxed);
-            }
-            // The driver stops when its file is closed, after the buffers are let go.
-            drop(buffers);
-            drop(file);
-        })
-        .map_err(|e| e.to_string())?;
+    let thread = match std::thread::Builder::new().name("camera".to_owned()).spawn(move || {
+        if let Err(e) = run(&file, layout, &buffers, &stops, &mut take) {
+            log::warn!(target: "camera", "{e}");
+            ended.store(true, Relaxed);
+        }
+        // Stop streaming before unmapping buffers and closing the device descriptor.
+        let _ = file.ask(STREAMOFF, &mut (CAPTURE as c_int));
+        drop(buffers);
+        drop(file);
+    }) {
+        Ok(thread) => thread,
+        Err(e) => return Err((e.to_string(), Box::new(|_| {}))),
+    };
     Ok(Running { stop, gone, thread: Some(thread) })
 }
 
@@ -497,11 +554,16 @@ fn run(
 fn read(layout: Layout, data: &[u8], take: &mut Take) {
     let size = (layout.width, layout.height);
     let shot = match layout.pixels {
-        YUYV => Shot::yuyv(data, layout.stride, size),
+        YUYV => Shot::yuyv(data, layout.stride, size)
+            .map(|shot| shot.with_color(layout.bt709, layout.full)),
         NV12 => data
             .split_at_checked(layout.stride * layout.height)
-            .and_then(|(y, uv)| Shot::nv12((y, layout.stride), (uv, layout.stride), size, false)),
-        YU12 => Shot::planar(data, layout.stride, size),
+            .and_then(|(y, uv)| {
+                Shot::nv12((y, layout.stride), (uv, layout.stride), size, layout.full)
+            })
+            .map(|shot| shot.with_color(layout.bt709, layout.full)),
+        YU12 => Shot::planar(data, layout.stride, size)
+            .map(|shot| shot.with_color(layout.bt709, layout.full)),
         _ => {
             if let Some((data, size)) = super::jpeg(data)
                 && let Some(shot) = Shot::jpeg(&data, size)
@@ -567,7 +629,7 @@ mod tests {
                     buffer.offset = u64::from(buffer.index * SIZE.next_multiple_of(4096));
                 }
                 QBUF => queued.0.push((*about.cast::<Buffer>()).index),
-                STREAMON => {}
+                STREAMON | STREAMOFF => {}
                 DQBUF => {
                     if queued.1 == 3 {
                         return fail(libc::ENODEV);
@@ -609,7 +671,7 @@ mod tests {
             let y = shot.planes[0];
             let _ = tell.send((y.width, y.height, y.data[0], shot.planes[1].data[0]));
         });
-        let running = start(file, take).unwrap();
+        let running = start(file, take).map_err(|(e, _)| e).unwrap();
         for n in 1..=3 {
             let shot = seen.recv_timeout(Duration::from_secs(5)).unwrap();
             assert_eq!(shot, (640, 480, 100 + n, 90));
@@ -622,5 +684,34 @@ mod tests {
     fn what_the_system_says_is_in_words() {
         assert!(words(&io::Error::from_raw_os_error(libc::EBUSY)).contains("Another program"));
         assert!(words(&io::Error::from_raw_os_error(libc::EACCES)).contains("does not let"));
+        assert!(words(&io::Error::from_raw_os_error(libc::ENXIO)).contains("not connected"));
+    }
+
+    #[test]
+    fn v4l2_colorspace_and_quantization_are_detected() {
+        let mut format = Format {
+            kind: CAPTURE,
+            padding: 0,
+            width: 640,
+            height: 480,
+            pixels: NV12,
+            field: 1,
+            stride: 640,
+            size: 640 * 480 * 3 / 2,
+            colorspace: COLORSPACE_REC709,
+            private: 0,
+            flags: 0,
+            ycbcr_enc: YCBCR_DEFAULT,
+            quantization: 0,
+            xfer_func: 0,
+            rest: [0; 38],
+        };
+        assert_eq!(color(&format), (true, false));
+        format.quantization = QUANTIZATION_FULL;
+        assert_eq!(color(&format), (true, true));
+        format.colorspace = COLORSPACE_JPEG;
+        format.ycbcr_enc = YCBCR_DEFAULT;
+        format.quantization = 0;
+        assert_eq!(color(&format), (false, true));
     }
 }

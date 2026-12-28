@@ -44,16 +44,26 @@ pub struct Plane<'a> {
     pub height: usize,
 }
 
-/// A picture as a camera gives it: brightness and two colours (BT.601, as cameras do).
+/// A picture as a camera gives it: brightness and two colours.
 #[derive(Clone, Copy, Debug)]
 pub struct Shot<'a> {
     /// Y, Cb and Cr.
     pub planes: [Plane<'a>; 3],
-    /// Whether they go from 0 to 255 (JPEG), and not from 16 to 235 and 240.
+    /// Whether they go from 0 to 255 (JPEG or full-range camera), and not from 16 to 235 and 240.
     pub full: bool,
+    /// Whether the camera's samples are already BT.709 (otherwise BT.601).
+    pub bt709: bool,
 }
 
 impl<'a> Shot<'a> {
+    /// Sets the camera's reported transfer matrix and nominal range on this picture.
+    #[must_use]
+    pub const fn with_color(mut self, bt709: bool, full: bool) -> Self {
+        self.bt709 = bt709;
+        self.full = full;
+        self
+    }
+
     /// YUYV: each two dots have their colours in common. `None` where there is too little.
     #[must_use]
     pub fn yuyv(data: &'a [u8], stride: usize, (width, height): (usize, usize)) -> Option<Self> {
@@ -63,7 +73,7 @@ impl<'a> Shot<'a> {
         }
         let chroma = |at| Plane { data: &data[at..], step: 4, stride, width: width / 2, height };
         let y = Plane { data, step: 2, stride, width: width / 2 * 2, height };
-        Some(Self { planes: [y, chroma(1), chroma(3)], full: false })
+        Some(Self { planes: [y, chroma(1), chroma(3)], full: false, bt709: false })
     }
 
     /// NV12: the brightness, then both colours in turn at half its size.
@@ -85,7 +95,7 @@ impl<'a> Shot<'a> {
         let y = Plane { data: y, step: 1, stride: y_stride, width, height };
         let chroma =
             |at| Plane { data: &uv[at..], step: 2, stride: uv_stride, width: w, height: h };
-        Some(Self { planes: [y, chroma(0), chroma(1)], full })
+        Some(Self { planes: [y, chroma(0), chroma(1)], full, bt709: false })
     }
 
     /// Three planes one after another in `data` (I420), or with the colours swapped (YV12).
@@ -99,7 +109,7 @@ impl<'a> Shot<'a> {
         let chroma =
             |at: usize| Plane { data: &data[at..], step: 1, stride: half, width: w, height: h };
         let y = Plane { data, step: 1, stride, width, height };
-        Some(Self { planes: [y, chroma(u), chroma(v)], full: false })
+        Some(Self { planes: [y, chroma(u), chroma(v)], full: false, bt709: false })
     }
 
     /// The brightness, and the colours at half its size, each with its first sample and the same
@@ -124,7 +134,7 @@ impl<'a> Shot<'a> {
         }
         let y = Plane { data: y, step: 1, stride: y_stride, width, height };
         let chroma = |data| Plane { data, step, stride, width: w, height: h };
-        Some(Self { planes: [y, chroma(u), chroma(v)], full: true })
+        Some(Self { planes: [y, chroma(u), chroma(v)], full: true, bt709: false })
     }
 
     /// Y, Cb and Cr of each dot together, from 0 to 255, as a JPEG decodes to.
@@ -134,7 +144,7 @@ impl<'a> Shot<'a> {
             return None;
         }
         let plane = |at| Plane { data: &data[at..], step: 3, stride: width * 3, width, height };
-        Some(Self { planes: [plane(0), plane(1), plane(2)], full: true })
+        Some(Self { planes: [plane(0), plane(1), plane(2)], full: true, bt709: false })
     }
 }
 
@@ -150,7 +160,7 @@ impl Turned {
     /// The picture turned clockwise by 0, 90, 180 or 270 degrees.
     pub(crate) fn take<'a>(&'a mut self, shot: &Shot<'a>, turn: u32) -> Shot<'a> {
         if turn == 0 {
-            return Shot { planes: shot.planes, full: shot.full };
+            return Shot { planes: shot.planes, full: shot.full, bt709: shot.bt709 };
         }
         let mut sizes = [(0, 0); 3];
         for ((from, to), size) in shot.planes.iter().zip(&mut self.planes).zip(&mut sizes) {
@@ -173,7 +183,7 @@ impl Turned {
             let (width, height) = sizes[at];
             Plane { data: &self.planes[at], step: 1, stride: width, width, height }
         };
-        Shot { planes: [plane(0), plane(1), plane(2)], full: shot.full }
+        Shot { planes: [plane(0), plane(1), plane(2)], full: shot.full, bt709: shot.bt709 }
     }
 }
 
@@ -214,6 +224,19 @@ impl Small {
         shrink(&shot.planes[0], (w, h), &mut self.y);
         shrink(&shot.planes[1], (w / 2, h / 2), &mut self.u);
         shrink(&shot.planes[2], (w / 2, h / 2), &mut self.v);
+        if shot.bt709 {
+            // Already BT.709; only narrow full-range samples to studio range (16..235 / 16..240).
+            if shot.full {
+                for luma in &mut self.y {
+                    *luma = (f32::from(*luma) * (219.0 / 255.0) + 16.0).round() as u8;
+                }
+                for chroma in self.u.iter_mut().chain(&mut self.v) {
+                    *chroma =
+                        ((f32::from(*chroma) - 128.0) * (224.0 / 255.0) + 128.0).round() as u8;
+                }
+            }
+            return;
+        }
         // From BT.601 to BT.709, and to the smaller range.
         let (scale_y, scale_c, least) =
             if shot.full { (219.0 / 255.0, 224.0 / 255.0, 0.0) } else { (1.0, 1.0, 16.0) };
@@ -640,5 +663,30 @@ mod tests {
         assert!(Shot::nv12((&y[1..], w), (&uv, w), (w, h), false).is_none());
         assert!(Shot::planar(&i420[1..], w, (w, h)).is_none());
         assert!(Shot::jpeg(&i420, (w, h)).is_none());
+    }
+
+    #[test]
+    fn bt709_pictures_keep_their_colours_in_both_limited_and_full_range() {
+        let (w, h) = (32usize, 24usize);
+        // Pure green in limited-range BT.709: Y=173, Cb=42, Cr=26.
+        let y_lim = vec![173u8; w * h];
+        let uv_lim: Vec<u8> = (0..w * h / 2).map(|i| if i % 2 == 0 { 42 } else { 26 }).collect();
+        let shot_lim =
+            Shot::nv12((&y_lim, w), (&uv_lim, w), (w, h), false).unwrap().with_color(true, false);
+        let mut small_lim = Small::new(16, 12);
+        small_lim.take(&shot_lim);
+        assert_eq!((small_lim.y[0], small_lim.u[0], small_lim.v[0]), (173, 42, 26));
+        let got_lim = dot(&small_lim, 8, 6);
+        assert!(got_lim[1] > 240 && got_lim[0] < 10 && got_lim[2] < 10, "{got_lim:?}");
+
+        // Pure green in full-range BT.709: Y=182, Cb=30, Cr=12.
+        let y_full = vec![182u8; w * h];
+        let uv_full: Vec<u8> = (0..w * h / 2).map(|i| if i % 2 == 0 { 30 } else { 12 }).collect();
+        let shot_full =
+            Shot::nv12((&y_full, w), (&uv_full, w), (w, h), true).unwrap().with_color(true, true);
+        let mut small_full = Small::new(16, 12);
+        small_full.take(&shot_full);
+        let got_full = dot(&small_full, 8, 6);
+        assert!(got_full[1] > 240 && got_full[0] < 10 && got_full[2] < 10, "{got_full:?}");
     }
 }
