@@ -3635,10 +3635,30 @@ mod tests {
             }
         }
 
-        // Pressing East backs out Reader -> Topics -> Systems cleanly.
+        // Verify audit_matrix reports 0 lints across all 5 presets in Reader and Topics views.
         {
             let mut host = AgentHost::new(&mut front);
+            let mat = host.handle(&json!({ "cmd": "audit_matrix" }));
+            for row in mat["ok"]["matrix"].as_array().unwrap() {
+                assert_eq!(
+                    row["lints"].as_array().unwrap().len(),
+                    0,
+                    "Docs Reader should have 0 lints on {}: {:?}",
+                    row["preset"],
+                    row["lints"]
+                );
+            }
             host.handle(&json!({ "cmd": "pad_press", "button": "east" }));
+            let mat_topics = host.handle(&json!({ "cmd": "audit_matrix" }));
+            for row in mat_topics["ok"]["matrix"].as_array().unwrap() {
+                assert_eq!(
+                    row["lints"].as_array().unwrap().len(),
+                    0,
+                    "Docs Topics should have 0 lints on {}: {:?}",
+                    row["preset"],
+                    row["lints"]
+                );
+            }
         }
         assert!(matches!(
             front.setup.as_ref().unwrap().docs.page,

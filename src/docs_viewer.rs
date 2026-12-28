@@ -996,7 +996,7 @@ fn draw_systems(
         (area.h - header_h - 18.0 * u).max(60.0 * u),
     );
     let repos = doc_repos();
-    let row_h = if mobile { 58.0 * u } else { 52.0 * u };
+    let row_h = if mobile { (58.0 * u).max(48.0) } else { 52.0 * u };
     let gap = 6.0 * u;
     let step = row_h + gap;
     let total_h = repos.len() as f32 * step;
@@ -1160,7 +1160,7 @@ fn draw_topics(
             draw_status_card(canvas, text, theme, u, body, "Could Not Load Docs", err, true, hits);
         }
         Some(LoadState::Ready(items, src)) => {
-            let row_h = if mobile { 46.0 * u } else { 40.0 * u };
+            let row_h = if mobile { (46.0 * u).max(42.0) } else { 40.0 * u };
             let sec_h = 28.0 * u;
             let gap = 5.0 * u;
             let mut layout_y = 0.0f32;
@@ -1548,11 +1548,11 @@ fn draw_header_bar(
     hits: &mut Vec<(Rect, Hit)>,
 ) -> f32 {
     let c = &theme.colours;
-    let btn_h = 30.0 * u;
+    let btn_h = (38.0 * u).max(38.0);
     let top_y = area.y + 12.0 * u;
 
     // Back button (slot 0)
-    let back_w = (text.width("Back", 12.5 * u, Face::Bold) + 34.0 * u).max(70.0 * u);
+    let back_w = (text.width("Back", 12.5 * u, Face::Bold) + 34.0 * u).max(74.0 * u);
     let back_r = Rect::new(area.x + pad, top_y, back_w, btn_h);
     let f0 = content_active && focused_btn == Some(0);
     canvas.rounded(back_r, 8.0 * u, if f0 { c.accent } else { c.raised });
@@ -1560,27 +1560,21 @@ fn draw_header_bar(
         canvas.outline(back_r, 8.0 * u, 2.0 * u, c.text);
     }
     let fg0 = if f0 { c.on_accent } else { c.text };
+    let text_mid = back_r.y + btn_h * 0.5 + 4.5 * u;
     text.draw(
         canvas,
-        (back_r.x + 10.0 * u, back_r.y + 20.0 * u),
+        (back_r.x + 10.0 * u, text_mid + 0.5 * u),
         ui::ARROW_LEFT,
         13.0 * u,
         Face::Icons,
         fg0,
     );
-    text.draw(
-        canvas,
-        (back_r.x + 28.0 * u, back_r.y + 19.5 * u),
-        "Back",
-        12.5 * u,
-        Face::Bold,
-        fg0,
-    );
+    text.draw(canvas, (back_r.x + 28.0 * u, text_mid), "Back", 12.5 * u, Face::Bold, fg0);
     hits.push((back_r, Hit::Docs(DocsHit::Back)));
 
     // Right-side buttons: Refresh (slot 1) and GitHub (slot 2)
-    let web_w = (text.width("GitHub", 12.0 * u, Face::Bold) + 22.0 * u).max(66.0 * u);
-    let ref_w = (text.width("Refresh", 12.0 * u, Face::Bold) + 22.0 * u).max(70.0 * u);
+    let web_w = (text.width("GitHub", 12.0 * u, Face::Bold) + 22.0 * u).max(68.0 * u);
+    let ref_w = (text.width("Refresh", 12.0 * u, Face::Bold) + 22.0 * u).max(74.0 * u);
     let web_r = Rect::new(area.x + area.w - pad - web_w, top_y, web_w, btn_h);
     let ref_r = Rect::new(web_r.x - 8.0 * u - ref_w, top_y, ref_w, btn_h);
 
@@ -1594,7 +1588,7 @@ fn draw_header_bar(
         }
         text.draw_centred(
             canvas,
-            (r.x + r.w * 0.5, r.y + 19.5 * u),
+            (r.x + r.w * 0.5, r.y + btn_h * 0.5 + 4.2 * u),
             lbl,
             12.0 * u,
             Face::Bold,
@@ -1646,7 +1640,8 @@ fn draw_status_card(
     hits: &mut Vec<(Rect, Hit)>,
 ) {
     let c = &theme.colours;
-    let card_h = if show_retry { 150.0 * u } else { 104.0 * u };
+    let retry_h = (38.0 * u).max(38.0);
+    let card_h = if show_retry { 164.0 * u } else { 104.0 * u };
     let card = Rect::new(body.x, body.y + 6.0 * u, body.w, card_h.min(body.h));
     canvas.rounded(card, 10.0 * u, c.raised);
     canvas.outline(card, 10.0 * u, 1.0, c.high);
@@ -1657,12 +1652,12 @@ fn draw_status_card(
         text.draw(canvas, (card.x + pad, y), &line, 13.0 * u, Face::Regular, c.dim);
         y += 19.0 * u;
     }
-    if show_retry && y + 34.0 * u <= card.y + card.h {
-        let retry_r = Rect::new(card.x + pad, y + 6.0 * u, 104.0 * u, 32.0 * u);
+    if show_retry && y + retry_h + 6.0 * u <= card.y + card.h {
+        let retry_r = Rect::new(card.x + pad, y + 6.0 * u, (108.0 * u).max(96.0), retry_h);
         canvas.rounded(retry_r, 8.0 * u, c.accent);
         text.draw_centred(
             canvas,
-            (retry_r.x + retry_r.w * 0.5, retry_r.y + 20.5 * u),
+            (retry_r.x + retry_r.w * 0.5, retry_r.y + retry_h * 0.5 + 4.5 * u),
             "Try Again",
             12.5 * u,
             Face::Bold,
