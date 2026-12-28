@@ -628,6 +628,8 @@ pub struct Home {
     versions_launch_mode: LaunchMode,
     /// When `true`, launching a multi-version title opens the Versions picker first unless pinned.
     pub ask_version_on_launch: bool,
+    /// When `true`, stepping past the first or last system tab wraps around.
+    pub wrap_navigation: bool,
     /// Per-title pinned version filename (`favorite_key(sys, plain)` -> ROM filename).
     pub pinned_versions: std::collections::HashMap<String, String>,
     pinned_versions_changed: bool,
@@ -923,6 +925,7 @@ impl Home {
             versions_focus_checkbox: false,
             versions_launch_mode: LaunchMode::Local,
             ask_version_on_launch: false,
+            wrap_navigation: true,
             pinned_versions: std::collections::HashMap::new(),
             pinned_versions_changed: false,
             start_menu: None,
@@ -1046,7 +1049,7 @@ impl Home {
         self.has_modal() || self.search.open || !self.search.query.is_empty()
     }
 
-    fn has_modal(&self) -> bool {
+    pub(crate) fn has_modal(&self) -> bool {
         self.info_overlay.is_some()
             || self.versions.is_some()
             || self.edit_modal.is_some()
@@ -1994,9 +1997,15 @@ impl Home {
                     self.focus = FocusZone::Games;
                 }
                 let next = if button == Button::L1 {
-                    (self.tab + tabs - 1) % tabs
-                } else {
+                    if self.wrap_navigation {
+                        (self.tab + tabs - 1) % tabs
+                    } else {
+                        self.tab.saturating_sub(1)
+                    }
+                } else if self.wrap_navigation {
                     (self.tab + 1) % tabs
+                } else {
+                    (self.tab + 1).min(tabs - 1)
                 };
                 self.change_tab(next);
                 Some(Flow::Stay)

@@ -21,7 +21,7 @@ use crate::controllers::{
 };
 use crate::draw::{Canvas, Face, Image, Rect, Rgba, Text};
 use crate::icons::{prompt, ui};
-use crate::settings::PortConfig;
+use crate::settings::{NavAction, NavConfig, PortConfig, pretty_nav_button};
 use crate::setup::ControllerTab;
 use crate::theme::Theme;
 
@@ -76,6 +76,15 @@ pub enum CtrlHit {
     PortDeadzone(usize, i8),
     /// Jump to Global Settings -> Core Settings for per-console controls and profiles.
     OpenCoreSettings,
+    /// Toggle a frontend navigation behavior option (`0` = swap A/B, `1` = L2/R2 letter jump,
+    /// `2` = wrap tabs/lists).
+    NavToggle(usize),
+    /// Start capturing a gamepad button to bind to frontend `NavAction`.
+    NavBind(NavAction),
+    /// Unbind a frontend `NavAction`.
+    NavUnbind(NavAction),
+    /// Reset all frontend navigation settings and bindings to defaults.
+    NavReset,
 }
 
 /// Cached decoded PNG / rasterized SVG images for controller diagrams.
@@ -309,6 +318,9 @@ pub fn draw(
     area: Rect,
     tab: ControllerTab,
     ports: &[PortConfig; 4],
+    nav: &NavConfig,
+    nav_row: usize,
+    nav_capture: Option<NavAction>,
     live_pads: &[PadSnapshot],
     editor: &ControllerEditor,
     _art: &mut ControllerArt,
@@ -319,19 +331,24 @@ pub fn draw(
     let c = &theme.colours;
     let mut y = area.y;
 
-    // --- Row 1: Physical Port Tabs + Hotkeys & Combos ---
+    // --- Row 1: Physical Port Tabs + Hotkeys + Frontend Navigation ---
     let tab_h = 34.0 * u;
+    let compact_tabs = area.w < 780.0 * u;
     let mut tx = area.x;
     let l1_w = text.width(prompt::LB, 16.0 * u, Face::Prompts);
     text.draw(canvas, (tx, y + tab_h * 0.68), prompt::LB, 16.0 * u, Face::Prompts, c.dim);
-    tx += l1_w + 6.0 * u;
+    tx += l1_w + 5.0 * u;
+    let tab_fs = if compact_tabs { 12.0 * u } else { 13.0 * u };
+    let tab_pad = if compact_tabs { 14.0 * u } else { 18.0 * u };
     for t in ControllerTab::ALL {
         let lbl = match t {
+            ControllerTab::Port(i) if compact_tabs => format!("P{}", i + 1),
             ControllerTab::Port(i) => format!("Player {}", i + 1),
-            ControllerTab::Hotkeys => "Hotkeys & Combos".into(),
+            ControllerTab::Hotkeys => "Hotkeys".into(),
+            ControllerTab::Navigation => "Navigation".into(),
         };
         let active = tab == t;
-        let tw = text.width(&lbl, 13.5 * u, Face::Bold) + 22.0 * u;
+        let tw = text.width(&lbl, tab_fs, Face::Bold) + tab_pad;
         let r = Rect::new(tx, y, tw, tab_h);
         canvas.rounded(r, 8.0 * u, if active { c.accent } else { c.raised });
         let fg = if active { c.on_accent } else { c.text };
@@ -339,17 +356,17 @@ pub fn draw(
             canvas,
             (r.x + r.w / 2.0, r.y + r.h * 0.65),
             &lbl,
-            13.5 * u,
+            tab_fs,
             Face::Bold,
             fg,
         );
         hits.push((r, CtrlHit::Tab(t)));
-        tx += tw + 6.0 * u;
+        tx += tw + 5.0 * u;
     }
     text.draw(canvas, (tx, y + tab_h * 0.68), prompt::RB, 16.0 * u, Face::Prompts, c.dim);
 
     if matches!(tab, ControllerTab::Port(_)) {
-        let rst_w = 140.0 * u;
+        let rst_w = if compact_tabs { 112.0 * u } else { 136.0 * u };
         let rst_r = Rect::new(area.x + area.w - rst_w, y, rst_w, tab_h);
         let rst_foc = !sidebar_focus && port_row == 6;
         canvas.rounded(
@@ -363,8 +380,8 @@ pub fn draw(
         text.draw_centred(
             canvas,
             (rst_r.x + rst_r.w / 2.0, rst_r.y + rst_r.h * 0.65),
-            "Restore Defaults",
-            12.5 * u,
+            if compact_tabs { "Reset All" } else { "Restore Defaults" },
+            12.0 * u,
             Face::Bold,
             c.danger,
         );
@@ -379,9 +396,27 @@ pub fn draw(
         return;
     }
 
+    // Frontend Navigation & Input Tab
+    if tab == ControllerTab::Navigation {
+        let rest = Rect::new(area.x, y, area.w, (area.y + area.h - y).max(120.0 * u));
+        draw_navigation_tab(
+            canvas,
+            text,
+            theme,
+            u,
+            rest,
+            nav,
+            nav_row,
+            nav_capture,
+            sidebar_focus,
+            hits,
+        );
+        return;
+    }
+
     let port_idx = match tab {
         ControllerTab::Port(i) => i.min(3),
-        ControllerTab::Hotkeys => 0,
+        ControllerTab::Hotkeys | ControllerTab::Navigation => 0,
     };
     let port = &ports[port_idx];
     let live_pad = live_pads.get(port_idx).or_else(|| live_pads.first());
@@ -1676,6 +1711,224 @@ fn draw_hotkeys_tab(
             if listen_p { c.on_accent } else { c.text },
         );
         hits.push((pad_r, CtrlHit::CaptureHotkeyPad(act)));
+
+        ay += a_row_h;
+    }
+}
+
+/// Draws the general Frontend Navigation & Input configuration tab (behavior toggles + bind/unbind
+/// table for all frontend navigation actions).
+#[allow(clippy::too_many_arguments)]
+fn draw_navigation_tab(
+    canvas: &mut Canvas<'_>,
+    text: &mut Text,
+    theme: &Theme,
+    u: f32,
+    area: Rect,
+    nav: &NavConfig,
+    nav_row: usize,
+    nav_capture: Option<NavAction>,
+    sidebar_focus: bool,
+    hits: &mut Vec<(Rect, CtrlHit)>,
+) {
+    let c = &theme.colours;
+    let ok_col = crate::style::ok_ink(c.background);
+    let mut y = area.y;
+
+    // Status / capture strip
+    let nr = Rect::new(area.x, y, area.w, 28.0 * u);
+    if let Some(act) = nav_capture {
+        canvas.rounded(nr, 7.0 * u, c.accent.alpha(42));
+        canvas.outline(nr, 7.0 * u, 1.5 * u, c.accent);
+        let msg = format!("Press a gamepad button to bind {} (Esc cancels)...", act.label());
+        let fit = text.fit(&msg, 12.5 * u, Face::Bold, nr.w - 90.0 * u);
+        text.draw(canvas, (nr.x + 12.0 * u, nr.y + 19.0 * u), &fit, 12.5 * u, Face::Bold, c.accent);
+        let cancel = Rect::new(nr.x + nr.w - 72.0 * u, nr.y + 3.0 * u, 64.0 * u, 22.0 * u);
+        canvas.rounded(cancel, 5.0 * u, c.panel);
+        text.draw_centred(
+            canvas,
+            (cancel.x + cancel.w * 0.5, cancel.y + 15.0 * u),
+            "Cancel",
+            11.5 * u,
+            Face::Bold,
+            c.text,
+        );
+        hits.push((cancel, CtrlHit::CancelCapture));
+    } else {
+        canvas.rounded(nr, 7.0 * u, c.panel);
+        let hint = text.fit(
+            "Customize menu navigation behavior and bind or unbind frontend gamepad inputs.",
+            11.5 * u,
+            Face::Regular,
+            nr.w - 24.0 * u,
+        );
+        text.draw(
+            canvas,
+            (nr.x + 12.0 * u, nr.y + 18.5 * u),
+            &hint,
+            11.5 * u,
+            Face::Regular,
+            c.dim,
+        );
+    }
+    y += 34.0 * u;
+
+    // Top Card: Frontend Behavior Toggles (rows 0..=2)
+    let toggles: [(&str, &str, bool); 3] = [
+        (
+            "Swap Confirm / Back (A / B)",
+            "Use East (B) to confirm and South (A) to go back across menus",
+            nav.swap_confirm_cancel,
+        ),
+        (
+            "L2 / R2 Jump by Letter",
+            "Skip forward or backward by alphabet letter in the library",
+            nav.skip_letter_triggers,
+        ),
+        (
+            "Wrap System Tab Navigation",
+            "Wrap around when stepping past the first or last console tab",
+            nav.wrap_navigation,
+        ),
+    ];
+    let row_h = 30.0 * u;
+    let top_h = 26.0 * u + toggles.len() as f32 * row_h + 8.0 * u;
+    let top_card = Rect::new(area.x, y, area.w, top_h);
+    canvas.rounded(top_card, 12.0 * u, c.panel);
+    text.draw(
+        canvas,
+        (top_card.x + 14.0 * u, top_card.y + 20.0 * u),
+        "FRONTEND NAVIGATION BEHAVIOR",
+        11.5 * u,
+        crate::setup_view::section_face(theme),
+        crate::setup_view::section_col(theme, c.dim),
+    );
+    let mut ry = top_card.y + 28.0 * u;
+    for (i, (label, detail, on)) in toggles.iter().enumerate() {
+        let r = Rect::new(top_card.x + 10.0 * u, ry, top_card.w - 20.0 * u, row_h - 3.0 * u);
+        let sel = !sidebar_focus && nav_row == i;
+        if sel {
+            canvas.rounded(r, 7.0 * u, c.raised);
+            canvas.rounded(
+                Rect::new(r.x, r.y + 5.0 * u, 3.5 * u, r.h - 10.0 * u),
+                2.0 * u,
+                c.accent,
+            );
+        }
+        let by = r.y + r.h * 0.67;
+        let lbl_w = text.draw(canvas, (r.x + 12.0 * u, by), label, 12.5 * u, Face::Bold, c.text);
+        let val_w = 56.0 * u;
+        let val_r = Rect::new(r.x + r.w - val_w - 6.0 * u, r.y + 2.0 * u, val_w, r.h - 4.0 * u);
+        let detail_room = val_r.x - (r.x + 12.0 * u + lbl_w + 14.0 * u);
+        if detail_room > 90.0 * u {
+            let dfit = text.fit(detail, 11.0 * u, Face::Regular, detail_room);
+            text.draw(
+                canvas,
+                (r.x + 12.0 * u + lbl_w + 12.0 * u, by),
+                &dfit,
+                11.0 * u,
+                Face::Regular,
+                c.dim,
+            );
+        }
+        canvas.rounded(val_r, 6.0 * u, if *on { ok_col.alpha(40) } else { c.high });
+        text.draw_centred(
+            canvas,
+            (val_r.x + val_r.w * 0.5, by),
+            if *on { "On" } else { "Off" },
+            12.0 * u,
+            Face::Bold,
+            if *on { ok_col } else { c.dim },
+        );
+        hits.push((r, CtrlHit::NavToggle(i)));
+        ry += row_h;
+    }
+    y = top_card.y + top_card.h + 10.0 * u;
+
+    // Bottom Card: Frontend Navigation Bindings (rows 3..13)
+    let bot_h = (area.y + area.h - y).max(120.0 * u);
+    let bot_card = Rect::new(area.x, y, area.w, bot_h);
+    canvas.rounded(bot_card, 12.0 * u, c.panel);
+    text.draw(
+        canvas,
+        (bot_card.x + 14.0 * u, bot_card.y + 20.0 * u),
+        "FRONTEND INPUT BINDINGS  (Select to Bind, X or Unbind to Clear)",
+        11.5 * u,
+        crate::setup_view::section_face(theme),
+        crate::setup_view::section_col(theme, c.dim),
+    );
+    let rst_w = 124.0 * u;
+    let rst_r = Rect::new(
+        bot_card.x + bot_card.w - rst_w - 10.0 * u,
+        bot_card.y + 5.0 * u,
+        rst_w,
+        22.0 * u,
+    );
+    canvas.rounded(rst_r, 6.0 * u, c.danger.alpha(30));
+    text.draw_centred(
+        canvas,
+        (rst_r.x + rst_r.w * 0.5, rst_r.y + 15.0 * u),
+        "Reset Defaults",
+        11.5 * u,
+        Face::Bold,
+        c.danger,
+    );
+    hits.push((rst_r, CtrlHit::NavReset));
+
+    let a_row_h = ((bot_card.h - 34.0 * u) / NavAction::ALL.len() as f32).clamp(21.0 * u, 29.0 * u);
+    let mut ay = bot_card.y + 28.0 * u;
+    for (idx, act) in NavAction::ALL.into_iter().enumerate() {
+        if ay + a_row_h > bot_card.y + bot_card.h - 4.0 * u {
+            break;
+        }
+        let r = Rect::new(bot_card.x + 10.0 * u, ay, bot_card.w - 20.0 * u, a_row_h - 2.0 * u);
+        let sel = !sidebar_focus && nav_row == 3 + idx;
+        if sel {
+            canvas.rounded(r, 6.0 * u, c.raised);
+            canvas.rounded(
+                Rect::new(r.x, r.y + 4.0 * u, 3.0 * u, r.h - 8.0 * u),
+                1.5 * u,
+                c.accent,
+            );
+        }
+        let by = r.y + r.h * 0.68;
+        text.draw(canvas, (r.x + 10.0 * u, by), act.label(), 12.5 * u, Face::Regular, c.text);
+
+        let unbind_w = 68.0 * u;
+        let unbind_r =
+            Rect::new(r.x + r.w - unbind_w - 4.0 * u, r.y + 1.5 * u, unbind_w, r.h - 3.0 * u);
+        let bound = nav.binding(act);
+        canvas.rounded(unbind_r, 5.0 * u, c.background);
+        text.draw_centred(
+            canvas,
+            (unbind_r.x + unbind_r.w * 0.5, by),
+            "Unbind",
+            11.0 * u,
+            Face::Bold,
+            if bound.is_some() { c.dim } else { c.high },
+        );
+        hits.push((unbind_r, CtrlHit::NavUnbind(act)));
+
+        let bind_w = 118.0 * u;
+        let bind_r = Rect::new(unbind_r.x - bind_w - 8.0 * u, r.y + 1.5 * u, bind_w, r.h - 3.0 * u);
+        let listening = nav_capture == Some(act);
+        canvas.rounded(bind_r, 5.0 * u, if listening { c.accent } else { c.high });
+        let btxt = if listening { "Press button..." } else { pretty_nav_button(bound) };
+        text.draw_centred(
+            canvas,
+            (bind_r.x + bind_r.w * 0.5, by),
+            btxt,
+            11.5 * u,
+            Face::Bold,
+            if listening {
+                c.on_accent
+            } else if bound.is_some() {
+                c.text
+            } else {
+                c.dim
+            },
+        );
+        hits.push((bind_r, CtrlHit::NavBind(act)));
 
         ay += a_row_h;
     }

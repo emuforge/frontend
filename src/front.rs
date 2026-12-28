@@ -108,6 +108,7 @@ impl Front {
         home.set_hide_unidentified(settings.hide_unidentified);
         home.ask_version_on_launch = settings.ask_version_on_launch;
         home.pinned_versions = settings.pinned_versions.clone();
+        home.wrap_navigation = settings.nav.wrap_navigation;
         home.is_fullscreen = settings.fullscreen;
         home.mobile_mode = settings.mobile_mode;
         home.ports = settings.port_tunings();
@@ -650,6 +651,9 @@ impl Front {
             Effect::Ports => {
                 self.home.ports = self.settings.port_tunings();
             }
+            Effect::Nav => {
+                self.home.wrap_navigation = self.settings.nav.wrap_navigation;
+            }
             Effect::SwitchCoreChannel(emu_id) => {
                 let Some(next) = crate::cores::next_choice(&self.settings, &emu_id) else { return };
                 if cfg!(target_family = "wasm") {
@@ -685,11 +689,13 @@ impl Front {
                 self.home.is_fullscreen = self.settings.fullscreen;
                 self.home.mobile_mode = self.settings.mobile_mode;
                 self.home.ports = self.settings.port_tunings();
+                self.home.wrap_navigation = self.settings.nav.wrap_navigation;
                 self.fullscreen = Some(self.settings.fullscreen);
                 self.trigger_core_sync();
             }
             Effect::RestoreGamepadDefaults => {
                 self.home.ports = self.settings.port_tunings();
+                self.home.wrap_navigation = self.settings.nav.wrap_navigation;
             }
             Effect::RestartApp => {
                 self.keep();
@@ -1279,6 +1285,11 @@ impl View for Front {
     }
 
     fn press(&mut self, button: Button) -> Flow {
+        let in_home_library =
+            self.setup.is_none() && !self.home.has_modal() && self.home.search.keys.is_none();
+        let Some(button) = self.settings.nav.translate_button(button, in_home_library) else {
+            return Flow::Stay;
+        };
         let Some(setup) = &mut self.setup else {
             let flow = self.home.press(button);
             return self.after_home(flow);
@@ -2168,6 +2179,7 @@ impl View for Front {
         }
         self.setup.as_ref().is_some_and(|s| {
             s.category == Category::Controllers
+                && matches!(s.controller_tab, crate::setup::ControllerTab::Port(_))
                 && !s.sidebar_focus
                 && s.controller_editor.mode == ControlUiMode::Gui
         })
@@ -2178,17 +2190,25 @@ impl View for Front {
     }
 
     fn captured_key(&mut self, key_name: &str) -> Flow {
+        let mut save = false;
         if let Some(setup) = &mut self.setup {
-            setup.captured_key(key_name);
+            save = setup.captured_key(key_name, &mut self.settings);
             self.changed = true;
+        }
+        if save {
+            self.keep();
         }
         Flow::Stay
     }
 
     fn captured_pad(&mut self, pad_name: &str) -> Flow {
+        let mut save = false;
         if let Some(setup) = &mut self.setup {
-            setup.captured_pad(pad_name);
+            save = setup.captured_pad(pad_name, &mut self.settings);
             self.changed = true;
+        }
+        if save {
+            self.keep();
         }
         Flow::Stay
     }

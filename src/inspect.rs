@@ -3731,4 +3731,86 @@ mod tests {
         assert!(persisted.ask_version_on_launch);
         assert_eq!(persisted.pinned_versions, front.settings.pinned_versions);
     }
+
+    #[test]
+    fn frontend_navigation_settings_bind_unbind_swap_and_persist() {
+        let (_tmp, mut front) = make_front();
+        front.open_settings(Some(crate::setup::Category::Controllers));
+        if let Some(setup) = &mut front.setup {
+            setup.sidebar_focus = false;
+            setup.controller_tab = crate::setup::ControllerTab::Navigation;
+        }
+
+        // 1. Render Navigation tab via AgentHost and verify 0 structural/contrast lints
+        {
+            let mut host = AgentHost::new(&mut front);
+            host.handle(&json!({ "cmd": "resize", "preset": "desktop-720p" }));
+            let snap = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+            let texts = snap["ok"]["texts"].to_string();
+            assert!(texts.contains("FRONTEND NAVIGATION BEHAVIOR"), "{texts}");
+            assert!(texts.contains("Swap Confirm / Back"), "{texts}");
+            assert!(texts.contains("FRONTEND INPUT BINDINGS"), "{texts}");
+            let bad_lints: Vec<&serde_json::Value> = snap["ok"]["lints"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|l| {
+                    matches!(
+                        l["kind"].as_str(),
+                        Some("low_contrast" | "modal_cutoff" | "insets_collision")
+                    )
+                })
+                .collect();
+            assert!(bad_lints.is_empty(), "unexpected lints on Navigation tab: {bad_lints:?}");
+
+            // Toggle "Swap Confirm / Back" (row 0) via gamepad South
+            host.handle(&json!({ "cmd": "pad_press", "button": "south" }));
+        }
+        assert!(front.settings.nav.swap_confirm_cancel);
+
+        // 2. Unbind Search via gamepad (navigate to row 6 = Search, press West/X)
+        {
+            let mut host = AgentHost::new(&mut front);
+            host.handle(&json!({ "cmd": "resize", "preset": "desktop-720p" }));
+            // Note: Swap Confirm/Back is ON now, so row 6 is 6 Down presses from row 0
+            for _ in 0..6 {
+                host.handle(&json!({ "cmd": "pad_press", "button": "down" }));
+            }
+            host.handle(&json!({ "cmd": "pad_press", "button": "west" }));
+        }
+        assert_eq!(front.settings.nav.binding(crate::settings::NavAction::Search), None);
+
+        // 3. Rebind Search to L2 via capture_pad
+        if let Some(setup) = &mut front.setup {
+            setup.nav_capture = Some(crate::settings::NavAction::Search);
+        }
+        assert!(forge_app::shell::View::capturing_input(&front));
+        forge_app::shell::View::captured_pad(&mut front, "l2");
+        assert_eq!(
+            front.settings.nav.binding(crate::settings::NavAction::Search),
+            Some(forge_app::shell::Button::L2)
+        );
+
+        // 4. Verify persistence in settings.txt and live translate_button behavior
+        let reloaded = Settings::read(&front.home.frontend_data);
+        assert!(reloaded.nav.swap_confirm_cancel);
+        assert_eq!(
+            reloaded.nav.binding(crate::settings::NavAction::Search),
+            Some(forge_app::shell::Button::L2)
+        );
+        assert_eq!(
+            reloaded.nav.translate_button(forge_app::shell::Button::East, true),
+            Some(forge_app::shell::Button::South)
+        );
+        assert_eq!(
+            reloaded.nav.translate_button(forge_app::shell::Button::South, true),
+            Some(forge_app::shell::Button::East)
+        );
+        assert_eq!(
+            reloaded.nav.translate_button(forge_app::shell::Button::L2, true),
+            Some(forge_app::shell::Button::North)
+        );
+        // Unbound North returns None (ignored!)
+        assert_eq!(reloaded.nav.translate_button(forge_app::shell::Button::North, true), None);
+    }
 }

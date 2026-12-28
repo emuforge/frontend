@@ -6235,6 +6235,9 @@ impl SetupView {
             area,
             setup.controller_tab,
             &settings.ports,
+            &settings.nav,
+            setup.nav_row,
+            setup.nav_capture,
             &setup.live_pads,
             &setup.controller_editor,
             &mut self.art,
@@ -9881,13 +9884,32 @@ fn bottom_hints(setup: &Setup, settings: &Settings) -> Vec<(&'static str, &'stat
                 (prompt::B, "Games"),
             ],
         },
-        Page::Main if setup.category == Category::Controllers => vec![
-            (prompt::LB, "Prev Port"),
-            (prompt::RB, "Next Port"),
-            (prompt::DPAD, "Navigate / Adjust"),
-            (prompt::A, "Select"),
-            (prompt::B, "Sidebar"),
-        ],
+        Page::Main if setup.category == Category::Controllers => {
+            if setup.controller_tab == ControllerTab::Navigation {
+                let mut out = vec![
+                    (prompt::LB, "Prev Tab"),
+                    (prompt::RB, "Next Tab"),
+                    (prompt::DPAD, "Navigate"),
+                ];
+                if setup.nav_row < 3 {
+                    out.push((prompt::A, "Toggle"));
+                } else {
+                    out.push((prompt::A, "Bind"));
+                    out.push((prompt::X, "Unbind"));
+                }
+                out.push((prompt::Y, "Reset"));
+                out.push((prompt::B, "Sidebar"));
+                out
+            } else {
+                vec![
+                    (prompt::LB, "Prev Port"),
+                    (prompt::RB, "Next Port"),
+                    (prompt::DPAD, "Navigate / Adjust"),
+                    (prompt::A, "Select"),
+                    (prompt::B, "Sidebar"),
+                ]
+            }
+        }
         Page::Main if setup.category == Category::About => {
             vec![(prompt::DPAD, "Navigate"), (prompt::A, "Open"), (prompt::B, "Sidebar")]
         }

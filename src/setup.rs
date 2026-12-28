@@ -153,12 +153,20 @@ pub enum ControllerTab {
     Port(usize),
     /// Global app hotkeys tab.
     Hotkeys,
+    /// General frontend navigation & input bindings / behavior tab.
+    Navigation,
 }
 
 impl ControllerTab {
     /// All tabs in order.
-    pub const ALL: [Self; 5] =
-        [Self::Port(0), Self::Port(1), Self::Port(2), Self::Port(3), Self::Hotkeys];
+    pub const ALL: [Self; 6] = [
+        Self::Port(0),
+        Self::Port(1),
+        Self::Port(2),
+        Self::Port(3),
+        Self::Hotkeys,
+        Self::Navigation,
+    ];
 
     /// Display label.
     pub fn label(self) -> &'static str {
@@ -169,6 +177,7 @@ impl ControllerTab {
             Self::Port(3) => "Player 4",
             Self::Port(_) => "Player",
             Self::Hotkeys => "Hotkeys",
+            Self::Navigation => "Navigation",
         }
     }
 }
@@ -841,6 +850,8 @@ pub enum Effect {
     Provider,
     /// Persist 4-port controller settings.
     Ports,
+    /// Persist and apply frontend navigation bindings and behavior.
+    Nav,
     /// Save IGDB credentials and run live Twitch OAuth2 + IGDB v4 test.
     TestIgdb {
         /// Twitch Client ID.
@@ -1330,6 +1341,10 @@ pub struct Setup {
     pub sgdb_testing: bool,
     /// Active tab in the Controllers view.
     pub controller_tab: ControllerTab,
+    /// Focused row index inside `ControllerTab::Navigation` (`0..=2` toggles, `3..13` bindings).
+    pub nav_row: usize,
+    /// Active input capture for rebinding a frontend [`crate::settings::NavAction`].
+    pub nav_capture: Option<crate::settings::NavAction>,
     /// Dual-mode Controller & Hotkeys editor.
     pub controller_editor: ControllerEditor,
     /// Live connected physical gamepads from `forge-app::shell`.
@@ -1435,6 +1450,8 @@ impl Setup {
             sgdb_status,
             sgdb_testing: false,
             controller_tab: ControllerTab::Port(0),
+            nav_row: 0,
+            nav_capture: None,
             controller_editor,
             live_pads: Vec::new(),
             mobile_ctrl_tab: MobileCtrlTab::Touch,
@@ -1481,6 +1498,8 @@ impl Setup {
         self.confirm = None;
         self.said = None;
         self.controller_editor.capture = None;
+        self.nav_capture = None;
+        self.nav_row = 0;
         self.core_settings.prompt = None;
         self.port_row = 0;
         self.cores_selected = 0;
@@ -3260,8 +3279,11 @@ impl Setup {
         }
     }
 
-    /// Whether raw keyboard/gamepad capture is active (rebinding a button or hotkey).
+    /// Whether raw keyboard/gamepad capture is active (rebinding a button, hotkey, or frontend nav).
     pub fn capturing_input(&self) -> bool {
+        if self.category == Category::Controllers && self.nav_capture.is_some() {
+            return true;
+        }
         let in_controls = self.category == Category::Controllers
             || (self.category == Category::CoreSettings
                 && matches!(
@@ -3271,27 +3293,62 @@ impl Setup {
         in_controls && self.controller_editor.capture.is_some()
     }
 
-    /// Delivers a captured raw keyboard key name.
-    pub fn captured_key(&mut self, key_name: &str) {
+    /// Delivers a captured raw keyboard key name. Returns `true` when `settings` changed.
+    pub fn captured_key(&mut self, key_name: &str, settings: &mut Settings) -> bool {
+        if let Some(act) = self.nav_capture {
+            if key_name.eq_ignore_ascii_case("escape") {
+                self.nav_capture = None;
+                self.said = Some("Cancelled binding".into());
+                return false;
+            }
+            if let Some(btn) = crate::settings::parse_nav_key_as_button(key_name) {
+                settings.nav.set_binding(act, Some(btn));
+                self.nav_capture = None;
+                self.said = Some(format!(
+                    "Bound {} to {}",
+                    act.label(),
+                    crate::settings::pretty_nav_button(Some(btn))
+                ));
+                return true;
+            }
+            self.said = Some("Press a gamepad button or mapped nav key (Esc cancels)".into());
+            return false;
+        }
         self.controller_editor.handle_captured_key(key_name);
         self.sync_profile_controls_if_dirty();
+        false
     }
 
-    /// Delivers a captured raw gamepad input name.
-    pub fn captured_pad(&mut self, pad_name: &str) {
+    /// Delivers a captured raw gamepad input name. Returns `true` when `settings` changed.
+    pub fn captured_pad(&mut self, pad_name: &str, settings: &mut Settings) -> bool {
+        if let Some(act) = self.nav_capture {
+            if let Some(btn) = crate::settings::parse_nav_button(pad_name) {
+                settings.nav.set_binding(act, Some(btn));
+                self.nav_capture = None;
+                self.said = Some(format!(
+                    "Bound {} to {}",
+                    act.label(),
+                    crate::settings::pretty_nav_button(Some(btn))
+                ));
+                return true;
+            }
+            self.said = Some("Use a face, shoulder, trigger, Start, or Select button".into());
+            return false;
+        }
         self.controller_editor.handle_captured_pad(pad_name);
         self.sync_profile_controls_if_dirty();
+        false
     }
 
     /// Ticks deliberate analog stick / trigger capture against the live gamepad snapshots.
     /// Returns `true` when the UI needs to repaint (binding committed or hold bar animating).
     pub fn tick_pad_capture(&mut self, now: forge_app::clock::Instant) -> bool {
-        if !self.capturing_input() {
+        if !self.capturing_input() || self.nav_capture.is_some() {
             return false;
         }
         let port_idx = match self.controller_tab {
             ControllerTab::Port(p) => p,
-            ControllerTab::Hotkeys => 0,
+            ControllerTab::Hotkeys | ControllerTab::Navigation => 0,
         };
         let changed = self.controller_editor.poll_analog_capture(&self.live_pads, port_idx, now);
         self.sync_profile_controls_if_dirty();
@@ -3310,6 +3367,7 @@ impl Setup {
             CtrlHit::Tab(tab) => {
                 self.controller_tab = tab;
                 self.controller_editor.cancel_capture(None);
+                self.nav_capture = None;
                 Effect::None
             }
             CtrlHit::Mode(mode) => {
@@ -3322,6 +3380,7 @@ impl Setup {
             }
             CtrlHit::CancelCapture => {
                 self.controller_editor.cancel_capture(Some("Cancelled"));
+                self.nav_capture = None;
                 Effect::None
             }
             CtrlHit::Scope(sc) => {
@@ -3361,7 +3420,7 @@ impl Setup {
                 if which == 0 {
                     let port_idx = match self.controller_tab {
                         ControllerTab::Port(p) => p,
-                        ControllerTab::Hotkeys => 0,
+                        ControllerTab::Hotkeys | ControllerTab::Navigation => 0,
                     };
                     return self.step_port_deadzone(port_idx, delta, settings);
                 }
@@ -3374,7 +3433,7 @@ impl Setup {
                 }
                 let port_idx = match self.controller_tab {
                     ControllerTab::Port(p) => p,
-                    ControllerTab::Hotkeys => 0,
+                    ControllerTab::Hotkeys | ControllerTab::Navigation => 0,
                 };
                 self.reset_port(port_idx, settings)
             }
@@ -3427,6 +3486,39 @@ impl Setup {
                 self.controller_editor.save_hotkeys();
                 self.controller_editor.note = Some("Hotkeys & combos reset to defaults".into());
                 Effect::None
+            }
+            CtrlHit::NavToggle(idx) => {
+                match idx {
+                    0 => settings.nav.swap_confirm_cancel = !settings.nav.swap_confirm_cancel,
+                    1 => settings.nav.skip_letter_triggers = !settings.nav.skip_letter_triggers,
+                    _ => settings.nav.wrap_navigation = !settings.nav.wrap_navigation,
+                }
+                Effect::Nav
+            }
+            CtrlHit::NavBind(act) => {
+                if right_click {
+                    settings.nav.set_binding(act, None);
+                    self.nav_capture = None;
+                    self.said = Some(format!("Unbound {}", act.label()));
+                    Effect::Nav
+                } else {
+                    self.nav_capture = Some(act);
+                    self.said =
+                        Some(format!("Press a gamepad button for {} (Esc cancels)", act.label()));
+                    Effect::None
+                }
+            }
+            CtrlHit::NavUnbind(act) => {
+                settings.nav.set_binding(act, None);
+                self.nav_capture = None;
+                self.said = Some(format!("Unbound {}", act.label()));
+                Effect::Nav
+            }
+            CtrlHit::NavReset => {
+                settings.nav = crate::settings::NavConfig::default();
+                self.nav_capture = None;
+                self.said = Some("Reset frontend navigation settings to defaults".into());
+                Effect::Nav
             }
         }
     }
@@ -3786,20 +3878,24 @@ impl Setup {
         }
         match button {
             Button::L1 | Button::L2 => {
+                let n = ControllerTab::ALL.len() as isize;
                 let cur =
                     ControllerTab::ALL.iter().position(|&t| t == self.controller_tab).unwrap_or(0)
                         as isize;
-                self.controller_tab = ControllerTab::ALL[(cur - 1).rem_euclid(5) as usize];
+                self.controller_tab = ControllerTab::ALL[(cur - 1).rem_euclid(n) as usize];
                 self.controller_editor.cancel_capture(None);
+                self.nav_capture = None;
                 self.port_row = 0;
                 return Effect::None;
             }
             Button::R1 | Button::R2 => {
+                let n = ControllerTab::ALL.len() as isize;
                 let cur =
                     ControllerTab::ALL.iter().position(|&t| t == self.controller_tab).unwrap_or(0)
                         as isize;
-                self.controller_tab = ControllerTab::ALL[(cur + 1).rem_euclid(5) as usize];
+                self.controller_tab = ControllerTab::ALL[(cur + 1).rem_euclid(n) as usize];
                 self.controller_editor.cancel_capture(None);
+                self.nav_capture = None;
                 self.port_row = 0;
                 return Effect::None;
             }
@@ -3809,9 +3905,41 @@ impl Setup {
             self.controller_editor.press_in_content(button, true);
             return Effect::None;
         }
+        if self.controller_tab == ControllerTab::Navigation {
+            let total_rows = 3 + crate::settings::NavAction::ALL.len();
+            self.nav_row = self.nav_row.min(total_rows - 1);
+            return match button {
+                Button::Up => {
+                    self.nav_row = (self.nav_row + total_rows - 1) % total_rows;
+                    Effect::None
+                }
+                Button::Down => {
+                    self.nav_row = (self.nav_row + 1) % total_rows;
+                    Effect::None
+                }
+                Button::Left => {
+                    self.sidebar_focus = true;
+                    Effect::None
+                }
+                Button::South => {
+                    if self.nav_row < 3 {
+                        self.apply_ctrl_hit(CtrlHit::NavToggle(self.nav_row), false, settings)
+                    } else {
+                        let act = crate::settings::NavAction::ALL[self.nav_row - 3];
+                        self.apply_ctrl_hit(CtrlHit::NavBind(act), false, settings)
+                    }
+                }
+                Button::West if self.nav_row >= 3 => {
+                    let act = crate::settings::NavAction::ALL[self.nav_row - 3];
+                    self.apply_ctrl_hit(CtrlHit::NavUnbind(act), false, settings)
+                }
+                Button::North => self.apply_ctrl_hit(CtrlHit::NavReset, false, settings),
+                _ => Effect::None,
+            };
+        }
         let port_idx = match self.controller_tab {
             ControllerTab::Port(p) => p.min(3),
-            ControllerTab::Hotkeys => 0,
+            ControllerTab::Hotkeys | ControllerTab::Navigation => 0,
         };
         const PORT_ROWS: usize = 7;
         self.port_row = self.port_row.min(PORT_ROWS - 1);
@@ -5468,10 +5596,13 @@ impl Setup {
                 settings.arcade_art = def.arcade_art;
                 settings.ask_version_on_launch = def.ask_version_on_launch;
                 settings.pinned_versions.clear();
+                settings.nav = crate::settings::NavConfig::default();
                 settings.core_channels.clear();
                 for i in 0..settings.ports.len() {
                     settings.ports[i] = PortConfig::for_port(i);
                 }
+                settings.nav = crate::settings::NavConfig::default();
+                self.nav_capture = None;
                 self.controller_editor.hotkeys = forge_app::hotkeys::Hotkeys::default();
                 self.controller_editor.save_hotkeys();
                 core_settings::clear_all_stores(&self.facts.data);
@@ -5488,6 +5619,8 @@ impl Setup {
                 for i in 0..settings.ports.len() {
                     settings.ports[i] = PortConfig::for_port(i);
                 }
+                settings.nav = crate::settings::NavConfig::default();
+                self.nav_capture = None;
                 self.controller_editor.hotkeys = forge_app::hotkeys::Hotkeys::default();
                 self.controller_editor.save_hotkeys();
                 self.controller_editor.note =
