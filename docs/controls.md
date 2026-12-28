@@ -7,7 +7,13 @@ emuforge supports four input methods simultaneously across every menu and game: 
 
 - Gamepads work out of the box using standard positional bindings (South = confirm/play, East =
   back, West = versions/context, North = search, `L1`/`R1` = systems, `L2`/`R2` = the next letter,
-  `Select` = cycle view, `Start` = settings, Home/Guide = in-game pause menu).
+  `Select` = cycle view, `Start` = settings, Home/Guide = in-game pause menu), including full
+  4-way gamepad navigation across every Settings category (including **Settings -> Server**) with
+  context-sensitive button hints.
+- Open **Settings -> Controllers -> Navigation** to customize general frontend navigation behavior
+  (**Swap Confirm / Back (A / B)**, **L2 / R2 Jump by Letter**, **Wrap System Tab Navigation**)
+  and rebind, unbind, or reset individual frontend navigation buttons. All changes apply live and
+  persist in `settings.txt`.
 - Up to four controller ports can be configured independently in **Settings -> Controllers** with
   per-port device selection, analog deadzones, rumble strength, and named controller profiles.
 - When no gamepads are connected, hot-plug polling sleeps at a low 2 Hz cadence so the app stays
