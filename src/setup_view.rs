@@ -5321,10 +5321,27 @@ impl SetupView {
                     Face::Bold,
                     c.text,
                 );
-                let sub = match crate::cores::loaded(emu_id) {
-                    Some(found) => format!("{}  v{}", found.name, found.version),
-                    None if cfg!(target_family = "wasm") => format!("{emu_id} (plays in the app)"),
-                    None => format!("{emu_id} (not bundled)"),
+                let core_state = setup.facts.core_snapshot.cores.get(emu_id);
+                let sub = if core_state.is_some_and(|s| s.updating) {
+                    if is_installed {
+                        format!("{emu_id}  switching channel...")
+                    } else {
+                        format!("{emu_id}  downloading...")
+                    }
+                } else {
+                    match crate::cores::loaded(emu_id) {
+                        Some(found) => {
+                            let tag = core_state
+                                .and_then(|s| s.installed.as_ref())
+                                .map(|m| m.tag.as_str())
+                                .unwrap_or(found.version.as_str());
+                            format!("{}  {tag}", found.name)
+                        }
+                        None if cfg!(target_family = "wasm") => {
+                            format!("{emu_id} (plays in the app)")
+                        }
+                        None => format!("{emu_id} (not bundled)"),
+                    }
                 };
                 let sfit = text.fit(&sub, 12.0 * u, Face::Regular, r.w - 130.0 * u);
                 text.draw(
@@ -6411,8 +6428,8 @@ impl SetupView {
                 rx = cr.x - 10.0 * u;
             }
 
-            // A page knows when the server gets another one in its place.
-            let replaced = cfg!(target_family = "wasm") && core_state.is_some_and(|s| s.updating);
+            // Show live progress while a core is downloading or switching release channels.
+            let replaced = core_state.is_some_and(|s| s.updating);
             let (badge_icon, badge_txt, badge_col) =
                 if let Some(found) = loaded.filter(|_| !replaced) {
                     let (tag, name) = (
@@ -6424,7 +6441,11 @@ impl SetupView {
                     );
                     (Some(ui::CHECK_CIRCLE), format!("{name} {tag}"), ok_col)
                 } else if core_state.is_some_and(|s| s.updating) {
-                    (Some(ui::CLOUD_DOWN), "Downloading...".into(), c.accent)
+                    (
+                        Some(ui::CLOUD_DOWN),
+                        if loaded.is_some() { "Switching..." } else { "Downloading..." }.into(),
+                        c.accent,
+                    )
                 } else if let Some(err) = core_state.and_then(|s| s.error.as_deref()) {
                     (Some(ui::WARNING), err.to_owned(), warn_col)
                 } else if let Some(id) = emu_id.filter(|id| {

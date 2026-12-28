@@ -58,7 +58,8 @@ pub struct Front {
     last_input: InputSource,
     updater: crate::cores::CoreUpdater,
     last_updater_version: u64,
-    last_loaded_cores: usize,
+    last_loaded_gen: u64,
+    switching_channel: Option<(String, crate::cores::Channel)>,
     restart_required: Vec<String>,
     wants_quit_for_restart: bool,
     window_cmd: Option<WindowCommand>,
@@ -129,7 +130,7 @@ impl Front {
         let updater = crate::cores::CoreUpdater::new(data.clone());
         let last_updater_version = updater.version();
         home.core_phase = updater.snapshot().phase;
-        let last_loaded_cores = crate::cores::loaded_count();
+        let last_loaded_gen = crate::cores::loaded_generation();
         let display =
             DisplayMetrics { scale: 1.0, insets: [0.0; 4], touch: android, dark_mode: None };
         let mut view = SetupView::default();
@@ -154,7 +155,8 @@ impl Front {
             last_input: InputSource::MouseKeyboard,
             updater,
             last_updater_version,
-            last_loaded_cores,
+            last_loaded_gen,
+            switching_channel: None,
             restart_required: Vec::new(),
             wants_quit_for_restart: false,
             window_cmd: None,
@@ -374,6 +376,7 @@ impl Front {
         self.home.rescan(&folders);
     }
 
+    #[allow(dead_code)]
     fn note_restart_required(&mut self, setting: impl Into<String>) {
         let name = setting.into();
         if !self.restart_required.contains(&name) {
@@ -652,15 +655,13 @@ impl Front {
                 }
                 let next = next.unwrap_or_default();
                 self.settings.core_channels.insert(emu_id.clone(), next);
+                self.switching_channel = Some((emu_id.clone(), next));
                 self.updater.switch_channel_async(emu_id.clone(), next);
-                self.note_restart_required(format!("{emu_id} channel ({})", next.label()));
                 let facts = self.facts();
                 if let Some(setup) = &mut self.setup {
                     setup.facts = facts;
-                    setup.said = Some(format!(
-                        "Switching {emu_id} to {} channel (restart recommended)...",
-                        next.label()
-                    ));
+                    setup.said =
+                        Some(format!("Switching {emu_id} to {} channel live...", next.label()));
                 }
             }
             Effect::RestoreGeneralDefaults => {
@@ -1832,9 +1833,9 @@ impl View for Front {
         } else {
             None
         };
-        let loaded_now = crate::cores::loaded_count();
-        if loaded_now != self.last_loaded_cores {
-            self.last_loaded_cores = loaded_now;
+        let loaded_gen = crate::cores::loaded_generation();
+        if loaded_gen != self.last_loaded_gen {
+            self.last_loaded_gen = loaded_gen;
             self.home.refresh_system_icons();
             crate::controllers::invalidate_dynamic_specs();
             self.view.clear_art();
@@ -1852,6 +1853,36 @@ impl View for Front {
         if let Some(res) = self.home.meta.as_mut().and_then(Meta::take_sgdb_test) {
             self.handle_sgdb_test(res);
         }
+        if let Some((ref emu_id, wanted)) = self.switching_channel.clone()
+            && let Some(snap) = &snap
+            && let Some(cs) = snap.cores.get(emu_id)
+            && !cs.updating
+            && !matches!(snap.phase, crate::cores::UpdatePhase::Checking)
+        {
+            self.switching_channel = None;
+            let notice = if let Some(err) = &cs.error {
+                format!("Could not switch {emu_id} to {}: {err}", wanted.label())
+            } else if let Some(inst) = &cs.installed {
+                if inst.channel == wanted {
+                    format!("Switched {emu_id} to {} ({}) live", inst.channel.label(), inst.tag)
+                } else {
+                    format!(
+                        "{emu_id} has no {} build yet; staying on {} ({})",
+                        wanted.label(),
+                        inst.channel.label(),
+                        inst.tag
+                    )
+                }
+            } else {
+                format!("{emu_id} channel set to {}", wanted.label())
+            };
+            if let Some(setup) = &mut self.setup {
+                setup.said = Some(notice);
+            } else {
+                self.home.say(notice);
+            }
+            self.changed = true;
+        }
         if let Some(setup) = &mut self.setup {
             let regvault_today = self.home.meta.as_ref().map_or(0, Meta::regvault_today);
             let regvault_limit = self.home.meta.as_ref().map_or(1000, Meta::regvault_limit);
@@ -1863,8 +1894,7 @@ impl View for Front {
                 self.changed = true;
             }
             if let Some(snap) = snap
-                && (setup.facts.core_snapshot.phase != snap.phase
-                    || setup.facts.core_snapshot.cores.len() != snap.cores.len())
+                && setup.facts.core_snapshot != snap
             {
                 setup.facts.core_snapshot = snap;
                 self.changed = true;
@@ -2585,5 +2615,25 @@ mod tests {
         front.point(search_pt, Point::Touch);
         assert!(front.setup.is_none());
         assert!(front.home.search.open);
+    }
+
+    #[test]
+    fn live_release_channel_switch_never_flags_restart_required() {
+        let data = tempfile::tempdir().expect("temp data dir");
+        let mut settings = Settings::default();
+        assert_eq!(settings.channel_for("nesemu"), crate::cores::Channel::Stable);
+        settings.core_channels.insert("nesemu".into(), crate::cores::Channel::Nightly);
+        settings.write(data.path()).unwrap();
+        let reloaded = Settings::read(data.path());
+        assert_eq!(reloaded.channel_for("nesemu"), crate::cores::Channel::Nightly);
+
+        let library = Library::from_entries(Vec::new());
+        let home = Home::new(library, Vec::new(), false, None);
+        let mut front = Front::new(home, Settings::default(), data.path().to_owned(), false);
+        front.open_settings(Some(Category::Cores));
+        // Even when core is not loaded, SwitchCoreChannel must never mark restart_required.
+        front.apply(Effect::SwitchCoreChannel("nesemu".into()));
+        assert!(front.restart_required.is_empty());
+        assert!(front.setup.as_ref().unwrap().facts.restart_required.is_empty());
     }
 }

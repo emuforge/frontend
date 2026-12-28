@@ -437,7 +437,7 @@ pub enum UpdatePhase {
 }
 
 /// Snapshot of the updater's overall status and per-emulator states.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct UpdateSnapshot {
     /// Overall phase.
     pub phase: UpdatePhase,
@@ -451,6 +451,7 @@ pub struct UpdateSnapshot {
 static REGISTRY: OnceLock<RwLock<HashMap<String, &'static Found>>> = OnceLock::new();
 #[cfg(target_family = "wasm")]
 static WASM_CORES: RwLock<Vec<&'static Found>> = RwLock::new(Vec::new());
+static REGISTRY_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static CORE_STATUS: OnceLock<RwLock<HashMap<String, String>>> = OnceLock::new();
 static CORE_DOWNLOADING: OnceLock<RwLock<std::collections::HashSet<String>>> = OnceLock::new();
 
@@ -544,6 +545,7 @@ pub fn set_server_cores(cores: &[serde_json::Value]) {
     });
     let all: Vec<&'static Found> = all.collect();
     *known = all;
+    REGISTRY_GEN.fetch_add(1, std::sync::atomic::Ordering::Release);
 }
 
 /// The server's core for browsers of this emulator, if there is one.
@@ -698,6 +700,13 @@ pub fn loaded_count() -> usize {
     }
 }
 
+/// Monotonic counter bumped whenever any core is loaded or hot-swapped (e.g. live release-channel
+/// switch), allowing the UI to refresh icons, controller specs, and core summaries immediately.
+#[must_use]
+pub fn loaded_generation() -> u64 {
+    REGISTRY_GEN.load(std::sync::atomic::Ordering::Acquire)
+}
+
 /// Lists all currently loaded `forge-c` cores.
 #[cfg(not(target_family = "wasm"))]
 #[must_use]
@@ -714,6 +723,7 @@ pub fn register(found: Found) -> &'static Found {
     let name = found.name.clone();
     let leaked: &'static Found = Box::leak(Box::new(found));
     registry().write().unwrap_or_else(PoisonError::into_inner).insert(name, leaked);
+    REGISTRY_GEN.fetch_add(1, std::sync::atomic::Ordering::Release);
     leaked
 }
 
@@ -1360,10 +1370,10 @@ fn download_and_install(
 
     let dir = cores_dir(data_dir).join(emulator_id);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let lib_name =
+    let base_name =
         format!("{emulator_id}_{}_{}.{ext}", channel.as_str(), sanitize_tag(&release.tag));
-    let final_path = dir.join(&lib_name);
-    put_library(&final_path, &lib_bytes).map_err(|e| e.to_string())?;
+    let (lib_name, final_path) =
+        put_library_or_unique(&dir, &base_name, ext, &lib_bytes).map_err(|e| e.to_string())?;
 
     // Probe the freshly extracted library to guarantee it is valid `forge-c` before activating it.
     // Remove the file if probing fails so broken or legacy libraries are not left on disk.
@@ -1405,6 +1415,28 @@ fn download_and_install(
         release.tag
     );
     Ok(meta)
+}
+
+/// Writes a core library atomically to `dir/base_name`, or to a unique sibling filename if the
+/// target is locked by a previously loaded DLL (Windows live channel switch back to an earlier tag).
+#[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
+fn put_library_or_unique(
+    dir: &Path,
+    base_name: &str,
+    ext: &str,
+    bytes: &[u8],
+) -> std::io::Result<(String, PathBuf)> {
+    let preferred = dir.join(base_name);
+    if put_library(&preferred, bytes).is_ok() {
+        return Ok((base_name.to_owned(), preferred));
+    }
+    static ALT_CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = ALT_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let stem = base_name.strip_suffix(&format!(".{ext}")).unwrap_or(base_name);
+    let alt_name = format!("{stem}_{}-{seq}.{ext}", std::process::id());
+    let alt_path = dir.join(&alt_name);
+    put_library(&alt_path, bytes)?;
+    Ok((alt_name, alt_path))
 }
 
 /// Puts a library in its place, whole: through a file that only this call writes. One that another
@@ -1618,5 +1650,19 @@ mod tests {
                 entry.emulator_id
             );
         }
+    }
+
+    #[test]
+    fn put_library_or_unique_writes_atomic_file_and_survives_overwrite() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (name1, path1) =
+            put_library_or_unique(tmp.path(), "nesemu_stable_0.0.1.so", "so", b"v1").unwrap();
+        assert_eq!(name1, "nesemu_stable_0.0.1.so");
+        assert_eq!(std::fs::read(&path1).unwrap(), b"v1");
+
+        let (name2, path2) =
+            put_library_or_unique(tmp.path(), "nesemu_stable_0.0.1.so", "so", b"v2").unwrap();
+        assert_eq!(name2, "nesemu_stable_0.0.1.so");
+        assert_eq!(std::fs::read(&path2).unwrap(), b"v2");
     }
 }
