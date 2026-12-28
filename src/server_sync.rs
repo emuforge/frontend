@@ -336,7 +336,11 @@ pub fn pair(text: &str) -> Result<ServerProfile, Failed> {
     let (client, spec) = ServerClient::from_pairing(text)?;
     let me = client.me().map_err(|e| Failed::of(&client, &spec.url, &spec.key, e))?;
     if !me.authenticated {
-        return Err(Failed::Other("the server does not take this key".into()));
+        let msg = me
+            .message
+            .filter(|m| !m.trim().is_empty())
+            .unwrap_or_else(|| "The server did not accept this server key".into());
+        return Err(Failed::Other(msg));
     }
     let name = crate::server_tls::split(&spec.url)
         .0

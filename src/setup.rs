@@ -1026,6 +1026,10 @@ pub struct ServerKeyInfo {
     pub expires_at: Option<i64>,
     /// `"active"` or `"expired"`.
     pub state: String,
+    /// Access role assigned to this key (`admin`, `user`, `kids`, `kiosk`).
+    pub role: crate::access::AccessRole,
+    /// Effective permissions scoped onto this key.
+    pub permissions: crate::access::KeyPermissions,
 }
 
 /// Live `emuserver` status displayed inside Settings -> Server.
@@ -1079,6 +1083,14 @@ pub struct ServerInfo {
     pub cache_art_bytes: u64,
     /// Sign-in configuration, diagnostics, and logins (admin only).
     pub signin: Option<ServerSignInInfo>,
+    /// Active access role for the current server session (`admin`, `user`, `kids`, `kiosk`).
+    pub role: crate::access::AccessRole,
+    /// Effective permissions for the current server session.
+    pub permissions: crate::access::KeyPermissions,
+    /// Whether a server-side Kids Mode passkey is configured.
+    pub kids_passkey_configured: bool,
+    /// Canonical game keys currently in the server's Kids catalog.
+    pub kids_games: Vec<String>,
 }
 
 /// Clickable sub-part of a row.

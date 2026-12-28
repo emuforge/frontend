@@ -17,6 +17,7 @@
 //!   for a game.
 #![deny(unsafe_code)]
 
+pub mod access;
 pub mod anim;
 pub mod browse;
 #[cfg(not(target_family = "wasm"))]

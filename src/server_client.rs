@@ -12,6 +12,10 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::access::{
+    AccessRole, CreateKeyRequest, KeyPermissions, KidsConfigReply, KidsGamesReply, KidsMutateReply,
+    KidsPasskeySetReply, KidsPasskeyVerifyReply, PatchKeyRequest,
+};
 use crate::remote::{RemoteGame, Save, SavedGame};
 use crate::setup::{ServerInfo, ServerKeyInfo, ServerProfileSummary};
 use crate::signin::SignInView;
@@ -26,6 +30,40 @@ pub struct MeReply {
     pub profile_id: Option<String>,
     #[serde(default)]
     pub is_admin: bool,
+    #[serde(default)]
+    pub role: Option<AccessRole>,
+    #[serde(default)]
+    pub permissions: Option<KeyPermissions>,
+    #[serde(default)]
+    pub key_id: Option<String>,
+    #[serde(default)]
+    pub key_name: Option<String>,
+    #[serde(default)]
+    pub shut_out: Option<String>,
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
+impl MeReply {
+    /// Resolves the effective access role, preserving backwards compatibility with older servers.
+    #[must_use]
+    pub fn effective_role(&self) -> AccessRole {
+        self.role
+            .or_else(|| self.permissions.as_ref().map(|p| p.role))
+            .unwrap_or(if self.is_admin { AccessRole::Admin } else { AccessRole::User })
+    }
+
+    /// Resolves the effective permission block, defaulting safely on older servers.
+    #[must_use]
+    pub fn effective_permissions(&self) -> KeyPermissions {
+        if let Some(perms) = &self.permissions {
+            perms.clone()
+        } else if self.is_admin {
+            KeyPermissions::unrestricted()
+        } else {
+            KeyPermissions::standard_user()
+        }
+    }
 }
 
 /// One remote `.wasm` core entry from `GET /api/cores`.
@@ -94,6 +132,10 @@ struct ApiKeyRow {
     expires_at: Option<i64>,
     #[serde(default)]
     state: String,
+    #[serde(default)]
+    role: Option<AccessRole>,
+    #[serde(default)]
+    permissions: Option<KeyPermissions>,
 }
 
 #[derive(Deserialize)]
@@ -108,6 +150,14 @@ struct ApiServerInfo {
     current_profile_name: String,
     #[serde(default)]
     is_admin: bool,
+    #[serde(default)]
+    role: Option<AccessRole>,
+    #[serde(default)]
+    permissions: Option<KeyPermissions>,
+    #[serde(default)]
+    kids_passkey_configured: bool,
+    #[serde(default)]
+    kids_games: Vec<String>,
     #[serde(default)]
     games: usize,
     #[serde(default)]
@@ -464,6 +514,14 @@ impl ServerClient {
     /// Fetches live server overview converted straight into [`ServerInfo`] for Settings -> Server.
     pub fn server_info(&self) -> Result<ServerInfo, String> {
         let raw: ApiServerInfo = self.get_json("/api/server/info")?;
+        let permissions = raw.permissions.unwrap_or_else(|| {
+            if raw.is_admin {
+                KeyPermissions::unrestricted()
+            } else {
+                KeyPermissions::standard_user()
+            }
+        });
+        let role = raw.role.unwrap_or(permissions.role);
         Ok(ServerInfo {
             version: raw.version,
             public_url: raw.public_url,
@@ -481,16 +539,25 @@ impl ServerClient {
             keys: raw
                 .keys
                 .into_iter()
-                .map(|k| ServerKeyInfo {
-                    id: k.id,
-                    name: k.name,
-                    prefix: k.prefix,
-                    profile: k.profile,
-                    client: k.client,
-                    created_at: k.created_at,
-                    last_used: k.last_used,
-                    expires_at: k.expires_at,
-                    state: if k.state.is_empty() { "active".into() } else { k.state },
+                .map(|k| {
+                    let k_perms = k.permissions.unwrap_or_else(|| KeyPermissions {
+                        role: k.role.unwrap_or(AccessRole::User),
+                        ..KeyPermissions::standard_user()
+                    });
+                    let k_role = k.role.unwrap_or(k_perms.role);
+                    ServerKeyInfo {
+                        id: k.id,
+                        name: k.name,
+                        prefix: k.prefix,
+                        profile: k.profile,
+                        client: k.client,
+                        created_at: k.created_at,
+                        last_used: k.last_used,
+                        expires_at: k.expires_at,
+                        state: if k.state.is_empty() { "active".into() } else { k.state },
+                        role: k_role,
+                        permissions: k_perms,
+                    }
                 })
                 .collect(),
             last_created_key: None,
@@ -507,6 +574,10 @@ impl ServerClient {
             cache_roms_bytes: 0,
             cache_art_bytes: 0,
             signin: None,
+            role,
+            permissions,
+            kids_passkey_configured: raw.kids_passkey_configured,
+            kids_games: raw.kids_games,
         })
     }
 
@@ -870,12 +941,158 @@ impl ServerClient {
         profile_id: Option<&str>,
         expires_days: Option<i64>,
     ) -> Result<CreatedKey, String> {
-        let body = serde_json::json!({
-            "name": name,
-            "profile_id": profile_id,
-            "expires_days": expires_days,
-        });
-        self.post_json("/api/server/keys", &body)
+        self.create_key_with(&CreateKeyRequest {
+            name: name.to_owned(),
+            profile_id: profile_id.map(str::to_owned),
+            expires_days,
+            ..CreateKeyRequest::default()
+        })
+    }
+
+    /// Mints a new scoped pairing/application key with full role/permission/kiosk/kids options.
+    pub fn create_key_with(&self, req: &CreateKeyRequest) -> Result<CreatedKey, String> {
+        self.post_json("/api/server/keys", req)
+    }
+
+    /// Updates an existing key's name, role, permissions, kiosk/kids config, or expiry in place.
+    pub fn patch_key(&self, id: &str, req: &PatchKeyRequest) -> Result<serde_json::Value, String> {
+        self.patch_json(&format!("/api/server/keys/{id}"), req)
+    }
+
+    /// Fetches Kids Mode configuration, enforcement state, and active Kids catalog keys.
+    pub fn kids_config(&self) -> Result<KidsConfigReply, String> {
+        self.get_json("/api/kids/config")
+    }
+
+    /// Sets or clears (`None`) the server-side Kids Mode passkey (admin only).
+    pub fn set_kids_passkey(
+        &self,
+        passkey: Option<&str>,
+        current_passkey: Option<&str>,
+    ) -> Result<KidsPasskeySetReply, String> {
+        let mut body = serde_json::json!({ "passkey": passkey });
+        if let Some(cur) = current_passkey {
+            body["current_passkey"] = serde_json::json!(cur);
+        }
+        self.put_json("/api/kids/passkey", &body)
+    }
+
+    /// Verifies a Kids Mode passkey (`POST /api/kids/passkey/verify`).
+    pub fn verify_kids_passkey(&self, passkey: &str) -> Result<KidsPasskeyVerifyReply, String> {
+        let path = "/api/kids/passkey/verify";
+        let payload = serde_json::to_vec(&serde_json::json!({ "passkey": passkey }))
+            .map_err(|e| format!("encode {path}: {e}"))?;
+        let mut resp = self
+            .agent
+            .post(&self.url(path))
+            .header("Authorization", &self.auth_header())
+            .header("Content-Type", "application/json")
+            .send(payload.as_slice())
+            .map_err(|e| format!("POST {path}: {e}"))?;
+        let status = resp.status().as_u16();
+        let bytes = resp
+            .body_mut()
+            .with_config()
+            .limit(1024 * 1024)
+            .read_to_vec()
+            .map_err(|e| format!("read {path}: {e}"))?;
+        if status == 200 || status == 403 {
+            return serde_json::from_slice::<KidsPasskeyVerifyReply>(&bytes)
+                .map_err(|e| format!("decode {path}: {e}"));
+        }
+        Err(format!("POST {path} returned HTTP {status}"))
+    }
+
+    /// Lists games currently in the Kids catalog (`GET /api/kids/games`).
+    pub fn list_kids_games(&self, profile_id: Option<&str>) -> Result<KidsGamesReply, String> {
+        let path = match profile_id {
+            Some(pid) if !pid.is_empty() => {
+                format!("/api/kids/games?profile_id={}", urlencode(pid))
+            }
+            _ => "/api/kids/games".to_owned(),
+        };
+        self.get_json(&path)
+    }
+
+    /// Adds a game to the Kids catalog (`POST /api/kids/games`, admin only).
+    pub fn add_kids_game(
+        &self,
+        key: Option<&str>,
+        game_id: Option<&str>,
+        system: Option<&str>,
+        title: Option<&str>,
+        profile_id: Option<&str>,
+    ) -> Result<KidsMutateReply, String> {
+        let mut body = serde_json::Map::new();
+        if let Some(k) = key {
+            body.insert("key".into(), serde_json::json!(k));
+        }
+        if let Some(g) = game_id {
+            body.insert("game_id".into(), serde_json::json!(g));
+        }
+        if let Some(s) = system {
+            body.insert("system".into(), serde_json::json!(s));
+        }
+        if let Some(t) = title {
+            body.insert("title".into(), serde_json::json!(t));
+        }
+        if let Some(p) = profile_id {
+            body.insert("profile_id".into(), serde_json::json!(p));
+        }
+        self.post_json("/api/kids/games", &body)
+    }
+
+    /// Removes a game from the Kids catalog (`DELETE /api/kids/games`, admin only).
+    pub fn remove_kids_game(
+        &self,
+        key: Option<&str>,
+        game_id: Option<&str>,
+        profile_id: Option<&str>,
+    ) -> Result<KidsMutateReply, String> {
+        let mut body = serde_json::Map::new();
+        if let Some(k) = key {
+            body.insert("key".into(), serde_json::json!(k));
+        }
+        if let Some(g) = game_id {
+            body.insert("game_id".into(), serde_json::json!(g));
+        }
+        if let Some(p) = profile_id {
+            body.insert("profile_id".into(), serde_json::json!(p));
+        }
+        let payload = serde_json::to_vec(&body).map_err(|e| format!("encode DELETE kids: {e}"))?;
+        let mut resp = self
+            .agent
+            .delete(&self.url("/api/kids/games"))
+            .header("Authorization", &self.auth_header())
+            .header("Content-Type", "application/json")
+            .force_send_body()
+            .send(payload.as_slice())
+            .map_err(|e| format!("DELETE /api/kids/games: {e}"))?;
+        let status = resp.status().as_u16();
+        if status >= 400 {
+            return Err(format!("DELETE /api/kids/games returned HTTP {status}"));
+        }
+        let bytes = resp
+            .body_mut()
+            .with_config()
+            .limit(4 * 1024 * 1024)
+            .read_to_vec()
+            .map_err(|e| format!("read DELETE /api/kids/games: {e}"))?;
+        serde_json::from_slice::<KidsMutateReply>(&bytes)
+            .map_err(|e| format!("decode DELETE /api/kids/games: {e}"))
+    }
+
+    /// Replaces the entire Kids catalog key list (`PUT /api/kids/games`, admin only).
+    pub fn set_kids_games(
+        &self,
+        keys: &[String],
+        profile_id: Option<&str>,
+    ) -> Result<KidsMutateReply, String> {
+        let mut body = serde_json::json!({ "keys": keys });
+        if let Some(p) = profile_id {
+            body["profile_id"] = serde_json::json!(p);
+        }
+        self.put_json("/api/kids/games", &body)
     }
 
     /// Revokes a pairing/application key (admin only).
@@ -999,6 +1216,59 @@ mod tests {
         assert_eq!(spec.key, "efk_abc_secret");
         let chunk = client.fetch_rom_range("g1", 4, 4).unwrap();
         assert_eq!(chunk, b"WXYZ");
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn client_decodes_permissions_and_handles_kids_passkey_403() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            for i in 0..3 {
+                let (mut sock, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 2048];
+                let n = sock.read(&mut buf).unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let (status, body) = match i {
+                    0 => {
+                        assert!(req.starts_with("GET /api/me "), "got: {req}");
+                        (
+                            "200 OK",
+                            r#"{"authenticated":true,"user":"Kid","profile_id":"p2","is_admin":false,"role":"kids","permissions":{"role":"kids","allow_web":true,"allow_app":true,"allow_stream":true,"allow_download":false,"allow_multiplayer":false,"allowed_systems":["nes"],"kiosk":null,"kids":{"passkey_configured":true,"allow_favorites_edit":false,"allow_save_delete":false}}}"#,
+                        )
+                    }
+                    1 => {
+                        assert!(req.starts_with("POST /api/kids/passkey/verify "), "got: {req}");
+                        ("403 Forbidden", r#"{"ok":false,"valid":false,"error":"invalid passkey"}"#)
+                    }
+                    _ => {
+                        assert!(req.starts_with("POST /api/kids/passkey/verify "), "got: {req}");
+                        ("200 OK", r#"{"ok":true,"valid":true}"#)
+                    }
+                };
+                let resp = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                );
+                sock.write_all(resp.as_bytes()).unwrap();
+            }
+        });
+        let client = ServerClient::new(&format!("http://{addr}"), "efk_kid_secret");
+        let me = client.me().unwrap();
+        assert!(me.authenticated);
+        assert_eq!(me.effective_role(), AccessRole::Kids);
+        let perms = me.effective_permissions();
+        assert!(!perms.allow_download);
+        assert!(!perms.allow_multiplayer);
+        assert_eq!(perms.allowed_systems.as_deref(), Some(&["nes".to_owned()][..]));
+        assert!(perms.kids.as_ref().is_some_and(|k| k.passkey_configured));
+
+        let bad = client.verify_kids_passkey("0000").unwrap();
+        assert!(!bad.valid);
+        assert_eq!(bad.error.as_deref(), Some("invalid passkey"));
+
+        let ok = client.verify_kids_passkey("1234").unwrap();
+        assert!(ok.valid);
         handle.join().unwrap();
     }
 }
