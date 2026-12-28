@@ -28,6 +28,7 @@ pub mod controllers_view;
 pub mod core_settings;
 pub mod core_settings_view;
 pub mod cores;
+pub mod docs_viewer;
 pub mod draw;
 pub mod folder_names;
 pub mod front;

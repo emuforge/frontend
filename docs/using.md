@@ -89,6 +89,15 @@ wordmark, cached game artwork, and quick access to:
 - **Core Settings:** live-applied emulator options and extras (shaders, overscan, speed, filters)
 - **Report Compatibility:** opens a pre-filled compatibility or bug report link for the running
   emulator
+
+## System documentation viewer
+
+Open **Settings -> Docs** to read documentation for `emuforge` and every official emulator
+(including *How it was made*, *Architecture*, *Status*, and hardware guides under `docs/hw/`).
+Pages are fetched on demand from GitHub (`docs/SUMMARY.md` and linked markdown files) rather than
+baked into the binary, cached locally under `<data_dir>/docs_cache/` for offline reading, and
+support mouse wheel, touch swipe, keyboard, and gamepad (`Up`/`Down`, `L1`/`R1` or `L2`/`R2`)
+scrolling.
 - **Streaming** (a game streamed from an emuserver, first in the list): the stream's own settings,
   each applied live. **Stream scaling** (Auto by default) draws the game at the size it takes on
   your screen, with sharp pixels, and its line says what the stream runs at; **Video bitrate**

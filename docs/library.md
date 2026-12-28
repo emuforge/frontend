@@ -25,10 +25,18 @@ unambiguous console ROM extensions), without extracting archives during folder d
 - **Cached in SQLite:** results are stored in `library.sqlite` so each ROM is hashed once, and
   large libraries (10,000+ titles) render from O(1) cached view indices without re-scanning on
   every frame.
-- **Automatic version grouping:** regional releases, revisions, and alternate dumps of the same
-  title are grouped into a single library entry. Pressing **Play** launches your last-played
-  version (or falls back to your preferred region order in **Settings -> Library**, defaulting to
-  World, USA, Europe, Japan). Press **X** / **C** / **Versions** to pick another revision or core.
+- **Automatic version grouping & hardware subsystems:** regional releases, revisions, and
+  alternate dumps of the same title are grouped into a single library entry while keeping games on
+  different hardware subsystems within multi-system emulators separate (such as Atari 2600 vs 5200
+  vs 7800 under `at00emu`, Mega Drive vs Sega CD vs Sega 32X under `mdemu`, PC Engine vs PC Engine
+  CD vs SuperGrafx under `pcemu`, Game Boy vs Game Boy Color vs Super Game Boy under `gbemu`,
+  Master System vs Game Gear under `msemu`, NES vs Famicom Disk System under `nesemu`, and Neo Geo
+  vs Neo Geo CD under `ngemu`). Every view, Game Info overlay, and Versions list displays the exact
+  subsystem label and file format badge (`BIN/CUE`, `CHD`, `ZIP`, `A52`, `32X`, `GBC`, `NX`, etc.)
+  so you always know what you are running.
+- **Sort by System:** switch the sort order (`TITLE A-Z`, `YEAR`, `COMPAT`, or `SYSTEM`) from the
+  Start menu, **Settings -> Library**, the FORGE-01 sort chip, or the `SYSTEM` table column header
+  in FORGE-01 and FOLIO to group titles by hardware subsystem within multi-system emulators.
 
 ## Metadata and artwork providers
 
@@ -43,7 +51,7 @@ too. Setting `online = off` in `settings.txt` sends zero network requests.
 | [emuforge hub](https://emuforge.org/hub/api/v1/emulators.json) | Emulator title lists (once per day per active system) | Compatibility stage, screenshots from verified runs, and emulator docs links |
 | [REG-Vault](https://regvault.org) | Cartridge MD5 or title name | Synopses, cover art, release year, developer, genres, and player counts |
 | [Hasheous](https://hasheous.org) | Cartridge MD5 (for titles not in local lists) | Canonical dump name, region, and year |
-| [IGDB](https://www.igdb.com) *(optional personal credentials)* | Title search | Descriptions, genres, dates, and covers |
+| [IGDB](https://www.igdb.com) *(optional personal credentials)* | Title search (default for Switch 2 / `nx2emu`, which is not on REG-Vault and has no standard hash format) | Descriptions, genres, dates, and covers |
 | [SteamGridDB API v2](https://www.steamgriddb.com/api/v2) *(optional personal API key)* | Canonical title name | Safe-for-work widescreen Hero banners, transparent title Logos, and 2:3 Grids |
 | [Arcade Italia](https://adb.arcadeitalia.net) | An arcade set's name | Descriptions, year, maker, flyers, marquees and other art of arcade games |
 

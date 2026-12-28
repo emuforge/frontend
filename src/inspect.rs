@@ -1040,6 +1040,42 @@ fn describe_setup_hit(
             };
             m.pad_focusable = true;
         }
+        SetupHit::Docs(dh) => {
+            use crate::docs_viewer::DocsHit;
+            m.role = UiRole::Button;
+            m.pad_focusable = true;
+            match dh {
+                DocsHit::Back => {
+                    m.label = "Back".into();
+                    m.focused = !setup.sidebar_focus && setup.docs.reader_btn == Some(0);
+                }
+                DocsHit::Refresh => {
+                    m.label = "Refresh".into();
+                    m.focused = !setup.sidebar_focus && setup.docs.reader_btn == Some(1);
+                }
+                DocsHit::OpenWeb => {
+                    m.label = "GitHub".into();
+                    m.focused = !setup.sidebar_focus && setup.docs.reader_btn == Some(2);
+                }
+                DocsHit::OpenRepo(idx) => {
+                    m.role = UiRole::Row;
+                    let repos = crate::docs_viewer::doc_repos();
+                    m.label = repos
+                        .get(idx)
+                        .map_or_else(|| format!("Repo {idx}"), |r| r.title.to_owned());
+                    m.focused = !setup.sidebar_focus && setup.docs.selected == idx;
+                }
+                DocsHit::OpenPage(idx) => {
+                    m.role = UiRole::Row;
+                    let pages = setup.docs.current_pages();
+                    m.label =
+                        pages.get(idx).map_or_else(|| format!("Doc {idx}"), |(t, _)| t.clone());
+                    m.focused = !setup.sidebar_focus
+                        && setup.docs.reader_btn.is_none()
+                        && setup.docs.selected == idx;
+                }
+            }
+        }
         other => {
             m.role = UiRole::Button;
             m.label = format!("{other:?}");
@@ -3395,5 +3431,226 @@ mod tests {
             front.home.library.games.iter().any(|g| g.id_kind == crate::library::IdKind::Manual),
             "selecting a catalog match marks the game as IdKind::Manual"
         );
+    }
+
+    #[test]
+    fn subsystems_format_badges_and_sort_by_system_render_cleanly() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("data");
+        let roms = tmp.path().join("roms");
+        std::fs::create_dir_all(&data).unwrap();
+        write_dummy_rom(&roms, "atari2600", "Pitfall (USA).a26", b"A260");
+        write_dummy_rom(&roms, "atari5200", "Pac-Man (USA).a52", b"A520");
+        write_dummy_rom(&roms, "atari7800", "Centipede (USA).a78", b"\x01ATARI7800");
+        write_dummy_rom(&roms, "md", "Sonic the Hedgehog (USA).md", b"SEGA");
+        write_dummy_rom(&roms, "segacd", "Lunar (USA).cue", b"FILE \"Lunar.bin\" BINARY\n");
+        write_dummy_rom(&roms, "sega32x", "Knuckles Chaotix (USA).32x", b"SEGA");
+        write_dummy_rom(&roms, "gb", "Tetris (World).gb", b"GB01");
+        write_dummy_rom(&roms, "gbc", "Pokemon Crystal (USA).gbc", b"GBC1");
+        write_dummy_rom(&roms, "pcengine", "Bonk (USA).pce", b"PCE1");
+        write_dummy_rom(&roms, "pcenginecd", "Rondo of Blood (Japan).chd", b"MComprHD");
+        write_dummy_rom(&roms, "nx2", "Sample Switch 2 Title.nx", b"NX20");
+
+        let mut settings = Settings::default();
+        settings.online = false;
+        settings.sort_mode = 3; // Sort by System
+        settings.add_rom_root(Place::Path(roms));
+        let folders = places::folders(&settings, &data);
+        let library = Library::open(&data.join("library.sqlite"), &folders).unwrap();
+        let home = Home::new(library, vec![], false, None);
+        let mut front = Front::new(home, settings, data, false);
+
+        for style in [UiStyle::Forge01, UiStyle::Deck, UiStyle::Folio, UiStyle::Kart] {
+            let mut spec = front.settings.theme.clone();
+            spec.style = style;
+            spec.mode = None;
+            front.home.set_theme_spec(spec);
+            let mut host = AgentHost::new(&mut front);
+            for dark_mode in [true, false] {
+                host.handle(&json!({
+                    "cmd": "resize",
+                    "width": 1280,
+                    "height": 720,
+                    "touch": false,
+                    "dark_mode": dark_mode,
+                }));
+                let snap = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+                let bad_lints: Vec<&serde_json::Value> = snap["ok"]["lints"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|l| {
+                        matches!(
+                            l["kind"].as_str(),
+                            Some("low_contrast" | "modal_cutoff" | "insets_collision")
+                        )
+                    })
+                    .collect();
+                assert!(
+                    bad_lints.is_empty(),
+                    "{style:?} dark={dark_mode}: unexpected lints: {bad_lints:?}"
+                );
+                if style == UiStyle::Forge01 {
+                    let texts: Vec<&str> = snap["ok"]["texts"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .filter_map(|t| t["text"].as_str())
+                        .collect();
+                    assert!(
+                        texts.iter().any(|t| t.contains("SYSTEM")),
+                        "FORGE-01 should show active SYSTEM sort chip; got {texts:?}"
+                    );
+                    assert!(
+                        texts.iter().any(|t| t.contains("BIN/CUE")
+                            || t.contains("CHD")
+                            || t.contains("A52")),
+                        "FORGE-01 should display file format details; got {texts:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn settings_docs_viewer_supports_gamepad_mouse_and_touch_scrolling() {
+        let (_tmp, mut front) = make_front();
+        front.open_settings(Some(crate::setup::Category::Docs));
+        if let Some(setup) = &mut front.setup {
+            setup.sidebar_focus = false;
+            // Preload deterministic TOC and long markdown document (simulating completed fetch).
+            setup.docs.set_toc(
+                "at00emu",
+                crate::docs_viewer::LoadState::Ready(
+                    crate::docs_viewer::parse_summary(
+                        "# Design\n- [How it was made](how-it-was-made.md)\n# Hardware\n- [TIA](hw/tia.md)\n",
+                    ),
+                    crate::docs_viewer::DocSource::Remote,
+                ),
+            );
+            let mut long_md = String::from(
+                "# How it was made\n\n> [!NOTE]\n> Fetched remotely from GitHub docs/.\n\n",
+            );
+            for i in 1..=40 {
+                long_md.push_str(&format!(
+                    "## Section {i}\n\nParagraph {i} describing Atari 2600, 5200, and 7800 hardware timing.\n\n- Bullet A for section {i}\n- Bullet B for section {i}\n\n"
+                ));
+            }
+            setup.docs.set_doc(
+                "at00emu",
+                "how-it-was-made.md",
+                crate::docs_viewer::LoadState::Ready(
+                    crate::docs_viewer::parse_markdown(&long_md),
+                    crate::docs_viewer::DocSource::Remote,
+                ),
+            );
+        }
+
+        let at00_idx = crate::docs_viewer::doc_repos()
+            .iter()
+            .position(|r| r.repo == "at00emu")
+            .expect("at00emu in doc_repos");
+
+        // Navigate Systems -> Topics -> Reader via DocsHit / gamepad and verify scrolling.
+        if let Some(setup) = &mut front.setup {
+            let _ = setup.apply_docs_hit(crate::docs_viewer::DocsHit::OpenRepo(at00_idx), false);
+            let _ = setup.apply_docs_hit(crate::docs_viewer::DocsHit::OpenPage(0), false);
+        }
+
+        for (width, height, touch) in [(1280, 720, false), (390, 844, true)] {
+            for dark_mode in [true, false] {
+                let mut host = AgentHost::new(&mut front);
+                host.handle(&json!({
+                    "cmd": "resize",
+                    "width": width,
+                    "height": height,
+                    "touch": touch,
+                    "dark_mode": dark_mode,
+                }));
+                let snap_top = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+                let texts_top: Vec<&str> = snap_top["ok"]["texts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter_map(|t| t["text"].as_str())
+                    .collect();
+                assert!(
+                    texts_top.iter().any(|t| t.contains("How it was made")),
+                    "Docs reader should display document heading"
+                );
+                let bad_lints: Vec<&serde_json::Value> = snap_top["ok"]["lints"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|l| {
+                        matches!(
+                            l["kind"].as_str(),
+                            Some("low_contrast" | "modal_cutoff" | "insets_collision")
+                        )
+                    })
+                    .collect();
+                assert!(
+                    bad_lints.is_empty(),
+                    "Docs viewer ({width}x{height} dark={dark_mode}) unexpected lints: {bad_lints:?}"
+                );
+
+                // Gamepad scroll (Down + R2) advances reader content.
+                host.handle(&json!({ "cmd": "pad_press", "button": "down" }));
+                host.handle(&json!({ "cmd": "pad_press", "button": "r2" }));
+                let snap_scrolled =
+                    host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+                let texts_after: Vec<&str> = snap_scrolled["ok"]["texts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter_map(|t| t["text"].as_str())
+                    .collect();
+                assert_ne!(
+                    texts_top, texts_after,
+                    "gamepad scrolling should move visible markdown content"
+                );
+
+                // Mouse wheel or touch swipe scrolls smoothly as well.
+                if touch {
+                    host.handle(&json!({ "cmd": "swipe", "from": [195, 620], "to": [195, 240] }));
+                } else {
+                    host.handle(&json!({ "cmd": "scroll", "by": 240.0 }));
+                }
+                let snap_more = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+                let texts_more: Vec<&str> = snap_more["ok"]["texts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter_map(|t| t["text"].as_str())
+                    .collect();
+                assert_ne!(
+                    texts_after, texts_more,
+                    "mouse/touch scrolling should advance markdown content further"
+                );
+
+                // Reset back to top for next viewport pass.
+                host.handle(&json!({ "cmd": "pad_press", "button": "l2" }));
+                host.handle(&json!({ "cmd": "pad_press", "button": "l2" }));
+                host.handle(&json!({ "cmd": "pad_press", "button": "l2" }));
+            }
+        }
+
+        // Pressing East backs out Reader -> Topics -> Systems cleanly.
+        {
+            let mut host = AgentHost::new(&mut front);
+            host.handle(&json!({ "cmd": "pad_press", "button": "east" }));
+        }
+        assert!(matches!(
+            front.setup.as_ref().unwrap().docs.page,
+            crate::docs_viewer::DocsPage::Topics { .. }
+        ));
+        {
+            let mut host = AgentHost::new(&mut front);
+            host.handle(&json!({ "cmd": "pad_press", "button": "east" }));
+        }
+        assert!(matches!(
+            front.setup.as_ref().unwrap().docs.page,
+            crate::docs_viewer::DocsPage::Systems
+        ));
     }
 }

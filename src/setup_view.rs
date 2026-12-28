@@ -128,6 +128,8 @@ pub enum Hit {
     CoreSettings(CoreSettingsHit),
     /// Saves -> battery saves, backups, import/export, and savestate slot management.
     Saves(SavesHit),
+    /// Docs -> remote system markdown documentation viewer actions.
+    Docs(crate::docs_viewer::DocsHit),
     /// About -> file a saved compatibility/bug report on GitHub.
     FilePendingReport(usize),
     /// About -> open a GitHub / help URL in the player's browser.
@@ -285,6 +287,7 @@ pub struct SetupView {
     wheel_cache: Option<WheelCache>,
     state_thumbs: crate::saves_view::StateThumbCache,
     core_summaries: std::collections::HashMap<String, String>,
+    docs_viewport_h: f32,
 }
 
 impl SetupView {
@@ -660,6 +663,27 @@ impl SetupView {
             self.scrolled = (self.scrolled + by).max(0.0);
         }
         self.follow = false;
+    }
+
+    /// Applies a gamepad or navigation scroll command inside `Settings -> Docs`.
+    pub fn apply_docs_scroll(&mut self, cmd: crate::docs_viewer::DocsScroll) {
+        let u = self.last_u.max(1.0);
+        match cmd {
+            crate::docs_viewer::DocsScroll::Top => {
+                self.scrolled = 0.0;
+                self.scroll_over.reset();
+            }
+            crate::docs_viewer::DocsScroll::Delta(px) => {
+                self.scrolled = (self.scrolled + px as f32 * u).clamp(0.0, self.max_scroll);
+                self.follow = false;
+            }
+            crate::docs_viewer::DocsScroll::PagePercent(pct) => {
+                let page_h = self.docs_viewport_h.max(240.0 * u);
+                let frac = pct as f32 / 100.0;
+                self.scrolled = (self.scrolled + page_h * frac).clamp(0.0, self.max_scroll);
+                self.follow = false;
+            }
+        }
     }
 
     /// Scroll horizontal mobile strips (category pills, touch systems, gamepad scopes).
@@ -1091,6 +1115,9 @@ impl SetupView {
                     self.draw_saves(canvas, text, theme, u, main, false, setup);
                 }
                 Category::Server => self.draw_server(canvas, text, theme, u, main, setup, settings),
+                Category::Docs => {
+                    self.draw_docs(canvas, text, theme, u, main, false, setup);
+                }
                 Category::About => self.draw_about(canvas, text, theme, u, main, setup),
             }
         } else {
@@ -1328,6 +1355,9 @@ impl SetupView {
                     self.draw_saves(canvas, text, theme, u, main, true, setup);
                 }
                 Category::Server => self.draw_server(canvas, text, theme, u, main, setup, settings),
+                Category::Docs => {
+                    self.draw_docs(canvas, text, theme, u, main, true, setup);
+                }
                 Category::About => {
                     self.draw_mobile_about(canvas, text, theme, u, main, setup);
                 }
@@ -1557,6 +1587,9 @@ impl SetupView {
                     self.draw_saves(canvas, text, theme, u, main, true, setup);
                 }
                 Category::Server => self.draw_server(canvas, text, theme, u, main, setup, settings),
+                Category::Docs => {
+                    self.draw_docs(canvas, text, theme, u, main, true, setup);
+                }
                 Category::About => {
                     self.draw_mobile_about(canvas, text, theme, u, main, setup);
                 }
@@ -8199,6 +8232,39 @@ impl SetupView {
             self.scrolled = scroll_pos.clamp(0.0, self.max_scroll);
         }
     }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_docs(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        text: &mut Text,
+        theme: &Theme,
+        u: f32,
+        area: Rect,
+        mobile: bool,
+        setup: &Setup,
+    ) {
+        self.ensure_system_icons();
+        self.docs_viewport_h = (area.h - 110.0 * u).max(160.0 * u);
+        let mut scroll_pos = self.scrolled + self.scroll_over.offset;
+        crate::docs_viewer::draw(
+            canvas,
+            text,
+            theme,
+            u,
+            area,
+            mobile,
+            setup,
+            &self.system_icons,
+            &mut scroll_pos,
+            self.follow,
+            &mut self.max_scroll,
+            &mut self.hits,
+        );
+        if self.follow {
+            self.scrolled = scroll_pos.clamp(0.0, self.max_scroll);
+        }
+    }
 }
 
 /// FORGE-01 "Neo-Retro Workbench" palette for the Settings engineering deck, derived from the
@@ -8281,6 +8347,10 @@ fn f01_section(cat: Category) -> (&'static str, &'static str) {
         Category::Server => (
             "EMUSERVER ADMIN",
             "Read-only ROM folders, pairing keys, metadata scraping and session.",
+        ),
+        Category::Docs => (
+            "SYSTEM DOCUMENTATION",
+            "Architecture, hardware notes and how each emulator was made, fetched from GitHub.",
         ),
         Category::About => {
             ("ABOUT & DIAGNOSTICS", "Version, attributions, pending reports and project links.")
@@ -8557,8 +8627,9 @@ impl SetupView {
         };
         let title_fit = text.fit(&title, 17.0 * u, Face::Bold, title_room);
         let tw = text.draw(canvas, (tx, bar.y + 28.0 * u), &title_fit, 17.0 * u, Face::Bold, f.ink);
-        let badge = "8 MODULES";
-        let bw = text.width(badge, 9.5 * u, Face::MonoBold) + 10.0 * u;
+        let mod_count = Category::visible_for(setup.facts.android, setup.facts.server_mode).len();
+        let badge = format!("{mod_count} MODULES");
+        let bw = text.width(&badge, 9.5 * u, Face::MonoBold) + 10.0 * u;
         if main_page && tw + bw + 10.0 * u <= title_room {
             let br = Rect::new(tx + tw + 9.0 * u, bar.y + 14.0 * u, bw, 17.0 * u);
             canvas.rounded(br, 2.0 * u, f.accent_soft());
@@ -8566,7 +8637,7 @@ impl SetupView {
             text.draw_centred(
                 canvas,
                 (br.x + br.w * 0.5, br.y + br.h * 0.5 + 3.4 * u),
-                badge,
+                &badge,
                 9.5 * u,
                 Face::MonoBold,
                 f.accent,
@@ -8659,6 +8730,9 @@ impl SetupView {
                     self.draw_saves(canvas, text, theme, u, main, false, setup);
                 }
                 Category::Server => self.draw_server(canvas, text, theme, u, main, setup, settings),
+                Category::Docs => {
+                    self.draw_docs(canvas, text, theme, u, main, false, setup);
+                }
                 Category::About => self.draw_about(canvas, text, theme, u, main, setup),
             }
         } else {
@@ -8763,12 +8837,13 @@ impl SetupView {
             Face::MonoBold,
             hdr_col,
         );
-        let cnt = "8/8";
-        let cw = text.width(cnt, 10.0 * u, Face::MonoBold);
+        let cats = Category::visible(setup.facts.android);
+        let cnt = format!("{}/{}", cats.len(), cats.len());
+        let cw = text.width(&cnt, 10.0 * u, Face::MonoBold);
         text.draw(
             canvas,
             (inner_x + inner_w - 8.0 * u - cw, head_y + 15.0 * u),
-            cnt,
+            &cnt,
             10.0 * u,
             Face::MonoBold,
             f.muted,
@@ -8779,7 +8854,6 @@ impl SetupView {
         let rst_h = 34.0 * u;
         let top = head_y + 32.0 * u;
         let avail = nav.y + nav.h - pad - rst_h - 10.0 * u - top;
-        let cats = Category::visible(setup.facts.android);
         let row_h = ((avail / cats.len() as f32) - 4.0 * u).clamp(30.0 * u, 40.0 * u);
         for (i, &cat) in cats.iter().enumerate() {
             let r = Rect::new(inner_x, top + i as f32 * (row_h + 4.0 * u), inner_w, row_h);
@@ -8850,8 +8924,9 @@ impl SetupView {
         canvas.fill(foot, f.surface);
         canvas.fill(Rect::new(foot.x, foot.y, foot.w, 1.0), f.border);
         let mid = foot.y + foot.h * 0.5;
-        let stat = "CONFIG SYNCED \u{b7} ALL 8 SUBSYSTEMS READY";
-        let sw = text.width(stat, 10.0 * u, Face::MonoBold);
+        let mod_count = Category::visible_for(setup.facts.android, setup.facts.server_mode).len();
+        let stat = format!("CONFIG SYNCED \u{b7} ALL {mod_count} SUBSYSTEMS READY");
+        let sw = text.width(&stat, 10.0 * u, Face::MonoBold);
         let sx = foot.x + foot.w - 16.0 * u - sw;
         let mut x = foot.x + 16.0 * u;
         if let Some(said) = &setup.said {
@@ -8880,7 +8955,7 @@ impl SetupView {
             }
         }
         canvas.fill(Rect::new(sx - 13.0 * u, mid - 3.0 * u, 6.0 * u, 6.0 * u), f.ok);
-        text.draw(canvas, (sx, mid + 3.6 * u), stat, 10.0 * u, Face::MonoBold, f.muted);
+        text.draw(canvas, (sx, mid + 3.6 * u), &stat, 10.0 * u, Face::MonoBold, f.muted);
     }
 
     /// FORGE-01 rows: grouped into machined panels with cyan mono titles and hairline rows.
@@ -9426,6 +9501,24 @@ fn bottom_hints(setup: &Setup) -> Vec<(&'static str, &'static str)> {
                 (prompt::DPAD, "Row / Action"),
                 (prompt::A, "Select"),
                 (prompt::B, "Games"),
+            ],
+        },
+        Page::Main if setup.category == Category::Docs => match &setup.docs.page {
+            crate::docs_viewer::DocsPage::Systems => {
+                vec![(prompt::DPAD, "Select Repo"), (prompt::A, "Open"), (prompt::B, "Sidebar")]
+            }
+            crate::docs_viewer::DocsPage::Topics { .. } => vec![
+                (prompt::DPAD, "Select Doc"),
+                (prompt::A, "Read"),
+                (prompt::X, "Refresh"),
+                (prompt::B, "Systems"),
+            ],
+            crate::docs_viewer::DocsPage::Reader { .. } => vec![
+                (prompt::DPAD, "Scroll"),
+                (prompt::LB, "Page Up"),
+                (prompt::RB, "Page Down"),
+                (prompt::X, "Refresh"),
+                (prompt::B, "Topics"),
             ],
         },
         Page::Main if setup.category == Category::Controllers => vec![

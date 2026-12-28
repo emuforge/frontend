@@ -2352,8 +2352,11 @@ fn draw_hero_stage(
     // Meta strip chips.
     let cy = y - 9.0 * u;
     let mut cx = left.x;
-    let sys_lbl = d.sys().label.to_uppercase();
+    let sys_lbl = d.subsystem.label.to_uppercase();
     cx += tag_chip(canvas, &mut home.text, cx, cy, &sys_lbl, Chip::Tint(d.sys_col), p, u) + 8.0 * u;
+    if cx + chip_w(&home.text, &d.format, u) < left.x + left.w {
+        cx += tag_chip(canvas, &mut home.text, cx, cy, &d.format, Chip::Plain, p, u) + 8.0 * u;
+    }
     let ver = format!("{} ({} VER)", d.region, d.versions);
     if cx + chip_w(&home.text, &ver, u) < left.x + left.w {
         cx += tag_chip(canvas, &mut home.text, cx, cy, &ver, Chip::Ver, p, u) + 8.0 * u;
@@ -2635,7 +2638,7 @@ fn draw_hero_shelf(
             p.ink,
         );
         let sy = r.y + r.h - if phone { 10.0 * u } else { 12.0 * u };
-        let sys_lbl = d.sys().label.to_uppercase();
+        let sys_lbl = format!("{} \u{b7} {}", d.subsystem.short, d.format);
         let lw = led_w(&home.text, d.stage, false, u);
         let show_led = r.w >= lw + 36.0 * u;
         let sys_room = if show_led { (r.w - 22.0 * u - lw).max(12.0 * u) } else { text_room };
@@ -2725,7 +2728,7 @@ fn draw_wall(home: &mut Home, canvas: &mut Canvas<'_>, work: Rect, p: &Pal, u: f
         cover_art(home, canvas, art, &d, p, if phone { u * 0.82 } else { u }, phone && !has_pic);
         canvas.fill(Rect::new(art.x, art.y + art.h, art.w, 1.0), p.border);
         if has_pic {
-            let pill_txt = format!("{} \u{b7} {}", d.sys().label.to_uppercase(), d.region);
+            let pill_txt = format!("{} \u{b7} {}", d.subsystem.short, d.format);
             let pf =
                 home.text.fit(&pill_txt, 9.0 * u, Face::MonoBold, (art.w - 32.0 * u).max(16.0 * u));
             let pw = home.text.width(&pf, 9.0 * u, Face::MonoBold) + 10.0 * u;
