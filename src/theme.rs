@@ -1004,6 +1004,18 @@ pub const EMULATOR_THEMES: &[EmulatorPalette] = &[
         svg: include_str!("../assets/systems/ps2emu-text.svg"),
     },
     EmulatorPalette {
+        id: "dcemu",
+        folder: "dc",
+        label: "Dreamcast",
+        svg: include_str!("../assets/systems/dcemu-text.svg"),
+    },
+    EmulatorPalette {
+        id: "gcemu",
+        folder: "gc",
+        label: "GameCube",
+        svg: include_str!("../assets/systems/gcemu-text.svg"),
+    },
+    EmulatorPalette {
         id: "gbemu",
         folder: "gb",
         label: "Game Boy",

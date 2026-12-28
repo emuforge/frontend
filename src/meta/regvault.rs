@@ -48,6 +48,8 @@ pub fn systems_for(folder: &str, disc: bool, is_32x: bool, in_list: bool) -> Vec
         "xbox" => vec!["xbox"],
         "psx" => vec!["psx"],
         "ps2" => vec!["ps2"],
+        "dc" | "dreamcast" => vec!["dreamcast"],
+        "gc" | "gamecube" => vec!["gamecube"],
         "sg1000" => vec!["sg1000"],
         "sms" => vec!["mastersystem", "gamegear"],
         "gg" | "gamegear" => vec!["gamegear"],

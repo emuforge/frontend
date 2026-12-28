@@ -116,6 +116,8 @@ pub fn bundled_icon(emulator_id: &str) -> Option<&'static [u8]> {
         "xbemu" => include_bytes!("../assets/systems/xbemu.png"),
         "ps1emu" => include_bytes!("../assets/systems/ps1emu.png"),
         "ps2emu" => include_bytes!("../assets/systems/ps2emu.png"),
+        "dcemu" => include_bytes!("../assets/systems/dcemu.png"),
+        "gcemu" => include_bytes!("../assets/systems/gcemu.png"),
         "nx2emu" => include_bytes!("../assets/systems/nx2emu.png"),
         "gbemu" => include_bytes!("../assets/systems/gbemu.png"),
         "gbaemu" => include_bytes!("../assets/systems/gbaemu.png"),
@@ -139,7 +141,7 @@ pub fn bundled_icon(emulator_id: &str) -> Option<&'static [u8]> {
 
 /// Whether an emulator has a build for browsers.
 pub fn plays_in_browsers(id: &str) -> bool {
-    !matches!(id, "n64emu" | "xbemu" | "ps2emu" | "nx2emu")
+    !matches!(id, "n64emu" | "xbemu" | "ps2emu" | "dcemu" | "gcemu" | "nx2emu")
 }
 
 /// Complete catalog of all emuforge systems that this build has.
@@ -198,6 +200,22 @@ pub const CATALOG: &[CatalogEntry] = &[
         name: "PlayStation 2",
         emulator_id: "ps2emu",
         extensions: &["iso", "cue", "chd", "elf"],
+        own_screen: false,
+    },
+    CatalogEntry {
+        folder: "dc",
+        label: "Dreamcast",
+        name: "Sega Dreamcast",
+        emulator_id: "dcemu",
+        extensions: &["gdi", "cdi", "chd", "cue", "iso", "zip", "elf", "bin"],
+        own_screen: false,
+    },
+    CatalogEntry {
+        folder: "gc",
+        label: "GameCube",
+        name: "Nintendo GameCube",
+        emulator_id: "gcemu",
+        extensions: &["rvz", "wia", "iso", "gcm", "ciso", "gcz", "dol", "elf"],
         own_screen: false,
     },
     CatalogEntry {
@@ -1456,7 +1474,7 @@ mod tests {
 
     #[test]
     fn catalog_covers_all_emuforge_systems_uniquely() {
-        assert_eq!(CATALOG.len(), 24);
+        assert_eq!(CATALOG.len(), 26);
         let mut folders = std::collections::HashSet::new();
         let mut emus = std::collections::HashSet::new();
         for entry in CATALOG {

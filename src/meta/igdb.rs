@@ -51,6 +51,8 @@ pub fn platform_ids(folder: &str, disc: bool) -> &'static [u32] {
         "xbox" => &[11],
         "psx" => &[7],
         "ps2" => &[8],
+        "dc" | "dreamcast" => &[23],
+        "gc" | "gamecube" => &[21],
         "sms" => &[64, 35],
         "sg1000" => &[84],
         "gb" => &[33, 22],

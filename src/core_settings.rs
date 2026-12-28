@@ -1335,12 +1335,14 @@ pub fn classify(
         | "tv_type"
         | "av_pack"
         | "pal60"
+        | "progressive_scan"
         | "screen_layout"
         | "screen_rotation"
         | "screen_gap"
         | "swap_screens"
         | "rotation"
         | "overlay"
+        | "vmu_overlay"
         | "vector_glow"
         | "vector_width"
         | "line_width"
@@ -1358,10 +1360,10 @@ pub fn classify(
 
         // Enhancements / Extras across all 21 cores
         "cpu_overclock" | "cpu_speed" | "no_sprite_limit" | "hd_packs" | "hd_textures"
-        | "turbo_rate" | "turbo_i" | "turbo_ii" | "turbo_cross" | "turbo_circle"
-        | "button_macros" | "fds_fast_load" | "cd_speed" | "disc_speed" | "f18a_enhanced"
-        | "force_60hz" | "hiscores" | "cache_shaders" | "performance" | "fast_forward"
-        | "fps_limit" | "async_shaders" => SettingCategory::Enhancements,
+        | "tex_upscale" | "turbo_rate" | "turbo_i" | "turbo_ii" | "turbo_cross"
+        | "turbo_circle" | "button_macros" | "fds_fast_load" | "cd_speed" | "disc_speed"
+        | "f18a_enhanced" | "force_60hz" | "hiscores" | "cache_shaders" | "performance"
+        | "fast_forward" | "fps_limit" | "async_shaders" => SettingCategory::Enhancements,
 
         // Input & Accessories
         "controllers"
@@ -1369,6 +1371,10 @@ pub fn classify(
         | "port_2"
         | "port_a"
         | "port_b"
+        | "port_a_vmu"
+        | "port_b_vmu"
+        | "slot_a_card"
+        | "slot_b_card"
         | "analog_mode"
         | "multitap"
         | "zapper_crosshair"
@@ -1389,13 +1395,12 @@ pub fn classify(
 
         // System / Hardware
         "region" | "system" | "console" | "model" | "machine" | "language" | "favorite_color"
-        | "cpu" | "gpu" | "rsp" | "mapper" | "ram_power_state" | "disk_side" | "disc-32x"
-        | "ram-cartridge" | "cd_bram" | "tmss" | "cd_model" | "cd_card" | "arcade_card"
-        | "psg_revision" | "hucard_bram" | "memcard" | "nvram_save" | "free_play"
-        | "difficulty" | "blood_violence" | "left_difficulty" | "right_difficulty" | "savekey"
-        | "xm_7800" | "sgm" | "intellivoice" | "rtc" | "rtc_mode" | "docked" | "memory_use" => {
-            SettingCategory::System
-        }
+        | "cable" | "broadcast" | "cpu" | "gpu" | "rsp" | "dsp" | "mapper" | "ram_power_state"
+        | "disk_side" | "disc-32x" | "ram-cartridge" | "cd_bram" | "tmss" | "cd_model"
+        | "cd_card" | "arcade_card" | "psg_revision" | "hucard_bram" | "memcard" | "nvram_save"
+        | "free_play" | "difficulty" | "blood_violence" | "left_difficulty"
+        | "right_difficulty" | "savekey" | "xm_7800" | "sgm" | "intellivoice" | "rtc"
+        | "rtc_mode" | "docked" | "memory_use" => SettingCategory::System,
 
         // Smart keyword fallback for newly added settings
         other => {
@@ -1453,6 +1458,19 @@ fn description_for(_emulator: &str, id: &str) -> &'static str {
         "port1_card" | "port2_card" => {
             "Attach or detach a PlayStation 2 8 MB memory card in this slot."
         }
+        "port_a_vmu" | "port_b_vmu" => {
+            "Attach or detach a Dreamcast 128 KB Visual Memory Unit in this controller port."
+        }
+        "slot_a_card" | "slot_b_card" => "Attach or detach a GameCube memory card in this slot.",
+        "progressive_scan" => {
+            "Output progressive 480p video instead of interlaced 480i where supported."
+        }
+        "pal60" => "Output 60 Hz video timing on PAL software that supports PAL60.",
+        "dsp" => "GameCube DSP audio execution mode (HLE or LLE).",
+        "cable" => "Dreamcast video output cable type (VGA 480p, RGB, or Composite).",
+        "broadcast" => "Dreamcast video broadcast timing standard (Auto, NTSC, PAL, or PAL60).",
+        "vmu_overlay" => "Display the active 48x32 VMU LCD screen as a corner HUD overlay.",
+        "tex_upscale" => "Real-time CPU pixel-art texture upscaler (EPX 2x or 4x) for 3D textures.",
         "palette" | "shades" | "mono_palette" | "f18a_palette" => {
             "Choose the color palette or custom palette file for display output."
         }

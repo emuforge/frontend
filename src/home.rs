@@ -456,6 +456,8 @@ pub(crate) fn short_system_code(folder: &str) -> &'static str {
         "xbox" => "XBOX",
         "psx" => "PS1",
         "ps2" => "PS2",
+        "dc" => "DC",
+        "gc" => "GC",
         "pcengine" => "PCE",
         "neogeo" => "NG",
         "ngp" => "NGP",

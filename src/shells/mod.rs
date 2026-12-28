@@ -25,6 +25,8 @@ pub fn console_bus_code(folder: &str) -> &'static str {
         "n64" => "N64-RCP",
         "psx" => "PSX-R3K",
         "ps2" => "PS2-EE",
+        "dc" => "DC-SH4",
+        "gc" => "GC-GEKKO",
         "gba" => "GBA-ARM",
         "gb" => "DMG-LR35",
         "nds" => "NDS-ARM9",

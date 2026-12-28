@@ -28,6 +28,8 @@ No emuforge core requires a console BIOS or firmware dump. This table is generat
 | Xbox | `xbox` | [xbemu](https://github.com/emuforge/xbemu) | Console | `.cci`, `.iso`, `.xiso`, `.xbe` |
 | PlayStation | `psx` | [ps1emu](https://github.com/emuforge/ps1emu) | Console | `.cue`, `.chd`, `.m3u`, `.exe`, `.zip` |
 | PlayStation 2 | `ps2` | [ps2emu](https://github.com/emuforge/ps2emu) | Console | `.iso`, `.cue`, `.chd`, `.elf` |
+| Sega Dreamcast | `dc` | [dcemu](https://github.com/emuforge/dcemu) | Console | `.gdi`, `.cdi`, `.chd`, `.cue`, `.iso`, `.zip`, `.elf`, `.bin` |
+| Nintendo GameCube | `gc` | [gcemu](https://github.com/emuforge/gcemu) | Console | `.rvz`, `.wia`, `.iso`, `.gcm`, `.ciso`, `.gcz`, `.dol`, `.elf` |
 | Game Boy & Game Boy Color | `gb` | [gbemu](https://github.com/emuforge/gbemu) | Handheld | `.gb`, `.gbc`, `.sgb`, `.zip` |
 | Game Boy Advance | `gba` | [gbaemu](https://github.com/emuforge/gbaemu) | Handheld | `.gba`, `.zip` |
 | Nintendo DS | `nds` | [dsemu](https://github.com/emuforge/dsemu) | Handheld | `.nds`, `.zip` |
