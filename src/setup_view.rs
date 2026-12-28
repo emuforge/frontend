@@ -211,6 +211,8 @@ pub enum Hit {
         /// Action name.
         action: &'static str,
     },
+    /// Background scrape / scan notification strip button (`Cancel`, `Close`, or `Try Again`).
+    Scan(crate::meta_ui::ScanHit),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1049,6 +1051,14 @@ impl SetupView {
                 self.hits.push((btn, Hit::RestartApp));
                 main_top += bh + 10.0 * u;
             }
+            main_top += self.draw_background_notice(
+                canvas,
+                text,
+                theme,
+                u,
+                (main_x, main_top, main_w),
+                setup,
+            );
 
             let main = Rect::new(
                 main_x,
@@ -1302,6 +1312,14 @@ impl SetupView {
                 self.hits.push((btn, Hit::RestartApp));
                 main_y += bh + 8.0 * u;
             }
+            main_y += self.draw_background_notice(
+                canvas,
+                text,
+                theme,
+                u,
+                (main_x, main_y, main_w),
+                setup,
+            );
             let main =
                 Rect::new(main_x, main_y, main_w, (safe_bottom - main_y - 8.0 * u).max(100.0 * u));
             match setup.category {
@@ -1524,6 +1542,14 @@ impl SetupView {
                 self.hits.push((btn, Hit::RestartApp));
                 cur_y += bh + 10.0 * u;
             }
+            cur_y += self.draw_background_notice(
+                canvas,
+                text,
+                theme,
+                u,
+                (safe.x + pad, cur_y + 4.0 * u, safe.w - pad * 2.0),
+                setup,
+            );
 
             let anim_settle =
                 if canvas.is_gpu() { (1.0 - self.anim.panel_fade.eased()) * 8.0 * u } else { 0.0 };
@@ -8789,6 +8815,7 @@ impl SetupView {
                     u,
                 );
             }
+            y += self.draw_background_notice(canvas, text, theme, u, (x0, y, w), setup);
 
             let main = Rect::new(x0, y, w, (body.y + body.h - 12.0 * u - y).max(160.0 * u));
             match setup.category {
@@ -8843,6 +8870,73 @@ impl SetupView {
         } else if setup.qr_open {
             self.draw_qr_modal(canvas, text, theme, u, size, setup);
         }
+    }
+
+    /// Draws active background notifications inside Settings (artwork/metadata scrape progress,
+    /// library rescan/identification progress, or core update progress), matching main play.
+    /// Returns the vertical height consumed (including spacing below the strip), or `0.0` when idle.
+    fn draw_background_notice(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        text: &mut Text,
+        theme: &Theme,
+        u: f32,
+        span: (f32, f32, f32),
+        setup: &Setup,
+    ) -> f32 {
+        let (x, y, w) = span;
+        let bh = crate::meta_ui::SCAN_STRIP_H * u;
+        let bar = Rect::new(x, y, w, bh);
+        if let Some(banner) = &setup.facts.scan_banner {
+            canvas.push_region(
+                forge_app::ui_inspect::UiRegionKind::Toast,
+                "settings_bg_notice",
+                "Background Activity",
+                bar,
+            );
+            match banner {
+                crate::meta_ui::ScanBanner::Scrape(progress) => {
+                    let mut scan_hits = Vec::new();
+                    crate::meta_ui::draw_scan_strip(
+                        canvas,
+                        text,
+                        theme,
+                        u,
+                        bar,
+                        progress,
+                        &mut scan_hits,
+                    );
+                    self.hits.extend(scan_hits.into_iter().map(|(r, h)| (r, Hit::Scan(h))));
+                }
+                crate::meta_ui::ScanBanner::Identify(progress) => {
+                    crate::meta_ui::draw_identify_strip(canvas, text, theme, u, bar, progress);
+                }
+            }
+            return bh + 10.0 * u;
+        }
+        if setup.category != Category::Cores
+            && matches!(
+                setup.facts.core_snapshot.phase,
+                crate::cores::UpdatePhase::Checking | crate::cores::UpdatePhase::Updating { .. }
+            )
+        {
+            canvas.push_region(
+                forge_app::ui_inspect::UiRegionKind::Toast,
+                "settings_bg_notice",
+                "Core Update Activity",
+                bar,
+            );
+            crate::meta_ui::draw_core_update_strip(
+                canvas,
+                text,
+                theme,
+                u,
+                bar,
+                &setup.facts.core_snapshot.phase,
+            );
+            return bh + 10.0 * u;
+        }
+        0.0
     }
 
     /// FORGE-01 "Restart required" strip; returns the next free `y`.

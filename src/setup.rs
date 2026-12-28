@@ -1246,6 +1246,8 @@ pub struct Facts {
     pub regvault_limit: u32,
     /// Snapshot of automatic dynamic core downloads & installed versions.
     pub core_snapshot: crate::cores::UpdateSnapshot,
+    /// Active background library rescan or metadata/artwork scrape notification banner.
+    pub scan_banner: Option<crate::meta_ui::ScanBanner>,
     /// Saved compatibility/bug reports waiting to be filed on GitHub.
     pub pending_reports: Vec<crate::report::PendingReport>,
     /// Names of changed frontend settings that require restarting the app to take full effect.

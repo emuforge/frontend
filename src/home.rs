@@ -3795,6 +3795,22 @@ impl Home {
         queued
     }
 
+    /// Handles clicks on the background scan/scrape notification strip (shared by Home and Settings).
+    pub(crate) fn handle_scan_hit(&mut self, hit: ScanHit) {
+        match hit {
+            ScanHit::Again => self.scrape_system(self.last_scan, true),
+            ScanHit::Close => {
+                if let Some(meta) = &mut self.meta {
+                    if meta.progress().is_some_and(|p| p.active) {
+                        self.said = Some(("Scan cancelled".into(), Instant::now()));
+                    }
+                    meta.cancel_scrape();
+                }
+            }
+        }
+        self.changed = true;
+    }
+
     fn run_context_action(&mut self, action: ContextAction) -> Flow {
         self.context = None;
         self.changed = true;
@@ -8913,15 +8929,7 @@ impl View for Home {
             Hit::DetailScrape => self.scrape_chosen(),
             Hit::DetailResearch => self.open_research_modal(),
             Hit::DetailEdit => self.open_edit_modal(),
-            Hit::Scan(ScanHit::Again) => self.scrape_system(self.last_scan, true),
-            Hit::Scan(ScanHit::Close) => {
-                if let Some(meta) = &mut self.meta {
-                    if meta.progress().is_some_and(|p| p.active) {
-                        self.said = Some(("Scan cancelled".into(), Instant::now()));
-                    }
-                    meta.cancel_scrape();
-                }
-            }
+            Hit::Scan(hit) => self.handle_scan_hit(hit),
             Hit::Key(row, unit) => {
                 self.search.keys = Some((row, unit));
                 self.press_key(Self::key_at(row, unit).1);

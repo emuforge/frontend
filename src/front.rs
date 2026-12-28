@@ -496,6 +496,7 @@ impl Front {
             regvault_today,
             regvault_limit,
             core_snapshot,
+            scan_banner: crate::shells::scan_of(&self.home),
             pending_reports,
             restart_required: self.restart_required.clone(),
             game_titles,
@@ -1711,6 +1712,18 @@ impl View for Front {
             }
             Hit::ServerDismissKey => Effect::ServerDismissKey,
             Hit::ServerClearCache => Effect::ServerClearCache,
+            Hit::Scan(scan_hit) => {
+                self.home.handle_scan_hit(scan_hit);
+                let scan_now = crate::shells::scan_of(&self.home);
+                let home_note = self.home.said.as_ref().map(|(s, _)| s.clone());
+                if let Some(setup) = &mut self.setup {
+                    setup.facts.scan_banner = scan_now;
+                    if let Some(note) = home_note {
+                        setup.said = Some(note);
+                    }
+                }
+                Effect::None
+            }
         };
         if !matches!(hit, Hit::Row(_, Part::Row)) {
             self.view.follow();
@@ -1891,6 +1904,16 @@ impl View for Front {
             {
                 setup.facts.regvault_today = regvault_today;
                 setup.facts.regvault_limit = regvault_limit;
+                self.changed = true;
+            }
+            let scan_now = crate::shells::scan_of(&self.home);
+            if setup.facts.scan_banner != scan_now {
+                setup.facts.scan_banner = scan_now;
+                self.changed = true;
+            }
+            let id_counts = self.home.library.id_counts();
+            if setup.facts.id_counts != id_counts {
+                setup.facts.id_counts = id_counts;
                 self.changed = true;
             }
             if let Some(snap) = snap

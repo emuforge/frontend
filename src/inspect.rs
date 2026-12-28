@@ -1026,6 +1026,15 @@ fn describe_setup_hit(
             m.role = UiRole::WindowControl;
             m.label = "Close".into();
         }
+        SetupHit::Scan(q) => {
+            m.role = UiRole::Button;
+            m.group = Some("background_notice".into());
+            m.label = match q {
+                crate::meta_ui::ScanHit::Close => "Cancel Scan".into(),
+                crate::meta_ui::ScanHit::Again => "Try Again".into(),
+            };
+            m.pad_focusable = true;
+        }
         SetupHit::Outside | SetupHit::Panel => {
             m.role = UiRole::Backdrop;
             m.label = "Backdrop".into();
@@ -3505,5 +3514,73 @@ mod tests {
             !text_dump.contains("Select / Change"),
             "ROM root row must not show mismatched Select / Change hint, got: {text_dump}"
         );
+    }
+
+    #[test]
+    fn settings_renders_background_notifications_for_rescan_and_artwork() {
+        for style in [UiStyle::Deck, UiStyle::Forge01] {
+            let (_tmp, mut front) = make_front();
+            let mut spec = front.settings.theme.clone();
+            spec.style = style;
+            front.home.set_theme_spec(spec);
+            front.open_settings(Some(crate::setup::Category::Library));
+
+            // 1. Background library rescan / identification progress banner
+            front.setup.as_mut().unwrap().facts.scan_banner =
+                Some(crate::meta_ui::ScanBanner::Identify(crate::library::IdentifyProgress {
+                    done: 42,
+                    total: 100,
+                    system: "SNES",
+                    current: "Super Metroid".into(),
+                }));
+            {
+                let mut host = AgentHost::new(&mut front);
+                host.handle(&json!({ "cmd": "resize", "preset": "desktop-720p" }));
+                let snap = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+                let texts = snap["ok"]["texts"].to_string();
+                assert!(
+                    texts.contains("Super Metroid") && texts.contains("42%"),
+                    "{style:?}: Identify banner missing in Settings: {texts}"
+                );
+                assert!(
+                    snap["ok"]["regions"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|r| r["id"] == "settings_bg_notice"),
+                    "{style:?}: settings_bg_notice region missing"
+                );
+            }
+
+            // 2. Background artwork / metadata scrape progress banner with Cancel button
+            front.setup.as_mut().unwrap().facts.scan_banner =
+                Some(crate::meta_ui::ScanBanner::Scrape(crate::meta::ScrapeProgress {
+                    label: "Library".into(),
+                    done: 5,
+                    total: 20,
+                    matched: 5,
+                    now: "Chrono Trigger".into(),
+                    active: true,
+                    ..Default::default()
+                }));
+            {
+                let mut host = AgentHost::new(&mut front);
+                host.handle(&json!({ "cmd": "resize", "preset": "desktop-720p" }));
+                let snap = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+                let texts = snap["ok"]["texts"].to_string();
+                assert!(
+                    texts.contains("Chrono Trigger"),
+                    "{style:?}: Scrape banner missing in Settings: {texts}"
+                );
+                assert!(
+                    snap["ok"]["elements"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|e| e["label"] == "Cancel Scan"),
+                    "{style:?}: Cancel Scan button missing in Settings scrape banner"
+                );
+            }
+        }
     }
 }

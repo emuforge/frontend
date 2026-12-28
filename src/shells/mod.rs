@@ -113,13 +113,7 @@ pub fn draw_desktop(home: &mut Home, canvas: &mut Canvas<'_>) {
     draw_overlays(home, canvas, overlay_area, u);
 }
 
-/// Active top progress strip: either a user-triggered metadata scrape or background library
-/// identification.
-#[derive(Clone, Debug)]
-pub(crate) enum ScanBanner {
-    Scrape(crate::meta::ScrapeProgress),
-    Identify(crate::library::IdentifyProgress),
-}
+pub(crate) use crate::meta_ui::ScanBanner;
 
 /// Reserved rects for top/bottom search and scrape chrome drawn on top of the active view.
 pub(crate) struct TopStrips {

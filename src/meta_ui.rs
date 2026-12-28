@@ -1049,6 +1049,16 @@ pub fn draw_identify_modal(
     }
 }
 
+/// Active top progress strip: either a user-triggered metadata/artwork scrape or background
+/// library rescan / identification.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ScanBanner {
+    /// Active or recently stopped metadata/artwork scrape progress.
+    Scrape(ScrapeProgress),
+    /// Active background library identification / rescan progress.
+    Identify(crate::library::IdentifyProgress),
+}
+
 /// Hit targets in the strip of a scan.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScanHit {
@@ -1156,6 +1166,45 @@ pub fn draw_identify_strip(
     let says = progress.says();
     let says = text.fit(&says, 13.5 * u, Face::Bold, (right - x - 6.0 * u).max(20.0 * u));
     text.draw(canvas, (x, by), &says, 13.5 * u, Face::Bold, c.text);
+}
+
+/// Draws a live progress strip for background core updates inside Settings (when not already on
+/// the `Cores` tab), matching the visual style of library identification and artwork scrape bars.
+pub fn draw_core_update_strip(
+    canvas: &mut Canvas<'_>,
+    text: &mut Text,
+    theme: &Theme,
+    u: f32,
+    bar: Rect,
+    phase: &crate::cores::UpdatePhase,
+) {
+    let c = &theme.colours;
+    let r = 10.0 * u;
+    let tint = c.accent;
+    let (icon, says, share) = match phase {
+        crate::cores::UpdatePhase::Checking => {
+            (ui::REFRESH, "Checking emuforge.org for core updates...".into(), 0.0)
+        }
+        crate::cores::UpdatePhase::Updating { current, done, total } => {
+            let pct =
+                if *total == 0 { 0.0 } else { (*done as f32 / *total as f32).clamp(0.0, 1.0) };
+            (ui::CLOUD_DOWN, format!("Updating {current} ({} of {total})...", done + 1), pct)
+        }
+        _ => return,
+    };
+    canvas.rounded(bar, r, c.panel);
+    let filled = bar.w * share;
+    if filled > 0.0 {
+        canvas.push_clip(Rect::new(bar.x, bar.y, filled, bar.h));
+        canvas.rounded(bar, r, tint.alpha(70));
+        canvas.pop_clip();
+    }
+    canvas.outline(bar, r, 1.5 * u, tint);
+    let by = bar.y + bar.h * 0.5 + 4.6 * u;
+    let x = bar.x + 12.0 * u;
+    let x = x + text.draw(canvas, (x, by + 1.0 * u), icon, 16.0 * u, Face::Icons, tint) + 8.0 * u;
+    let fit = text.fit(&says, 13.5 * u, Face::Bold, (bar.x + bar.w - x - 12.0 * u).max(20.0 * u));
+    text.draw(canvas, (x, by), &fit, 13.5 * u, Face::Bold, c.text);
 }
 
 /// State of the **Change Artwork** picker modal (Cover / Grid, Hero Banner, Title Logo).
