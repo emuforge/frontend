@@ -486,6 +486,9 @@ enum InfoBtn {
     Identify,
     Artwork,
     Edit,
+    CopyTitle,
+    CopyDescription,
+    CopyInfo,
     Favorite,
     Scrape,
     Research,
@@ -713,6 +716,10 @@ pub struct Home {
     pub wants_rescan: bool,
     /// Whether the player toggled fullscreen from the top bar or Start menu.
     pub wants_fullscreen: bool,
+    /// Text queued for host-managed clipboard copy (e.g. browser/WASM or fallback).
+    pub(crate) pending_clipboard: Option<String>,
+    /// Most recent game text copied to the clipboard (useful for tests and diagnostics).
+    pub last_copied: Option<String>,
     /// FORGE-01 stage filter (index into [`FORGE_FILTERS`]); 0 shows everything.
     pub(crate) stage_filter: usize,
     /// FORGE-01 sort order (index into [`FORGE_SORTS`]); 0 keeps the library's title order.
@@ -959,6 +966,8 @@ impl Home {
             answered: None,
             wants_rescan: false,
             wants_fullscreen: false,
+            pending_clipboard: None,
+            last_copied: None,
             stage_filter: 0,
             sort_mode: 0,
             forge_nav: ForgeNav::default(),
@@ -3620,12 +3629,13 @@ impl Home {
         let entry = self.entry(group.chosen()).clone();
         let title = self.display_name(&entry);
         let has_versions = group.versions.len() > 1 || SYSTEMS[group.system].cores.len() > 1;
-        let has_edits = self
-            .meta
+        let facts = self.facts_only_of(&entry);
+        let has_edits =
+            facts.as_ref().is_some_and(|f| f.matched.iter().any(|(_, how)| *how == How::Player));
+        let has_description = facts
             .as_ref()
-            .zip(entry.identity.as_ref())
-            .and_then(|(m, id)| m.facts(entry.system, &id.id))
-            .is_some_and(|f| f.matched.iter().any(|(_, how)| *how == How::Player));
+            .and_then(|f| f.description.as_ref())
+            .is_some_and(|d| !d.value.trim().is_empty());
         let has_saves = crate::remote::id_of(&entry.path).is_some();
         self.context = Some(ContextMenu::for_game(
             at,
@@ -3633,9 +3643,132 @@ impl Home {
             has_versions,
             has_edits,
             has_saves,
+            has_description,
             self.download_choice(&entry),
         ));
         self.changed = true;
+    }
+
+    /// Formats the chosen game's title, system, metadata facts, file details, and description into
+    /// clean plain text suitable for copying to the system clipboard.
+    #[must_use]
+    pub fn format_chosen_game_info(&self) -> Option<String> {
+        let group = self.chosen_group()?;
+        let entry = self.entry(group.chosen());
+        let display = self.display_name(entry);
+        let sys = &SYSTEMS[entry.system];
+        let facts = self.facts_only_of(entry);
+
+        let mut out = String::new();
+        out.push_str("Title: ");
+        out.push_str(&display);
+        out.push('\n');
+        out.push_str("System: ");
+        out.push_str(sys.name);
+        out.push('\n');
+        let tags = entry.tags();
+        if !tags.is_empty() {
+            out.push_str("Release: ");
+            out.push_str(&tags);
+            out.push('\n');
+        }
+        if group.versions.len() > 1 {
+            out.push_str(&format!("Versions: {}\n", group.versions.len()));
+        }
+        let publisher_known = entry.title.is_some_and(|t| !t.publisher.is_empty());
+        if let Some(t) = entry.title
+            && !t.publisher.is_empty()
+        {
+            out.push_str("Publisher: ");
+            out.push_str(t.publisher);
+            out.push('\n');
+        }
+        if let Some(f) = &facts {
+            for (k, v) in cards::lines(f, publisher_known) {
+                out.push_str(k);
+                out.push_str(": ");
+                out.push_str(&v);
+                out.push('\n');
+            }
+        }
+        out.push_str("Identity: ");
+        out.push_str(entry.id_kind.description());
+        if let Some(id) = &entry.identity
+            && !id.id.is_empty()
+        {
+            out.push_str(" (");
+            out.push_str(&id.id);
+            out.push(')');
+        }
+        out.push('\n');
+        let file = entry.path.file_name().unwrap_or_default().to_string_lossy();
+        if !file.is_empty() {
+            out.push_str(&format!("File: {file} ({})\n", bytes(entry.size)));
+        }
+        if let Some(f) = &facts
+            && let Some(desc) = &f.description
+            && !desc.value.trim().is_empty()
+        {
+            out.push('\n');
+            out.push_str(desc.value.trim());
+            if let Some(credit) = cards::credit(f) {
+                out.push('\n');
+                out.push('(');
+                out.push_str(&credit);
+                out.push(')');
+            }
+            out.push('\n');
+        }
+        Some(out.trim_end().to_owned())
+    }
+
+    fn copy_text_to_clipboard(&mut self, text: String, label: &str) {
+        self.last_copied = Some(text.clone());
+        #[cfg(not(target_family = "wasm"))]
+        {
+            if forge_app::shell::write_clipboard(&text) {
+                self.say(format!("Copied {label} to clipboard"));
+            } else {
+                self.pending_clipboard = Some(text);
+                #[cfg(any(target_os = "android", target_os = "ios"))]
+                self.say(format!("Copied {label} to clipboard"));
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                self.say(format!("Prepared {label} (no desktop clipboard helper found)"));
+            }
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.pending_clipboard = Some(text);
+            self.say(format!("Copied {label} to clipboard"));
+        }
+    }
+
+    /// Copies the chosen game's display title to the clipboard.
+    pub fn copy_chosen_title(&mut self) {
+        let Some(group) = self.chosen_group() else { return };
+        let entry = self.entry(group.chosen());
+        let title = self.display_name(entry);
+        self.copy_text_to_clipboard(title, "title");
+    }
+
+    /// Copies the chosen game's description text to the clipboard.
+    pub fn copy_chosen_description(&mut self) {
+        let Some(group) = self.chosen_group() else { return };
+        let entry = self.entry(group.chosen());
+        let desc = self
+            .facts_only_of(entry)
+            .and_then(|f| f.description.as_ref().map(|d| d.value.trim().to_owned()))
+            .filter(|d| !d.is_empty());
+        match desc {
+            Some(text) => self.copy_text_to_clipboard(text, "description"),
+            None => self.say("No description available to copy"),
+        }
+    }
+
+    /// Copies the chosen game's full title, metadata, and description to the clipboard.
+    pub fn copy_chosen_info(&mut self) {
+        let Some(text) = self.format_chosen_game_info() else { return };
+        self.copy_text_to_clipboard(text, "game info");
     }
 
     /// Searches offline `assets/titles/*.tsv`, Neo Geo sets, and cached hub title lists for manual
@@ -3822,6 +3955,9 @@ impl Home {
             ContextAction::ResearchTitle => self.open_research_modal(),
             ContextAction::ChangeArtwork => self.open_art_modal(ArtSlot::Cover),
             ContextAction::EditMetadata => self.open_edit_modal(),
+            ContextAction::CopyTitle => self.copy_chosen_title(),
+            ContextAction::CopyDescription => self.copy_chosen_description(),
+            ContextAction::CopyInfo => self.copy_chosen_info(),
             ContextAction::Versions => self.open_versions(),
             ContextAction::Saves => self.open_saves(),
             ContextAction::Download if self.downloading => self.wants_cancel = true,
@@ -7114,14 +7250,24 @@ impl Home {
         let is_local = self
             .chosen_group()
             .is_some_and(|g| crate::remote::id_of(&self.entry(g.chosen()).path).is_none());
+        let has_desc = self
+            .chosen_group()
+            .and_then(|g| self.facts_only_of(self.entry(g.chosen())))
+            .and_then(|f| f.description.as_ref().map(|d| !d.value.trim().is_empty()))
+            .unwrap_or(false);
         let mut btns = vec![
             (ui::PLAY, primary_lbl, InfoBtn::Play),
             (ui::IMAGE, "Artwork", InfoBtn::Artwork),
             (ui::EDIT, "Edit", InfoBtn::Edit),
+            (ui::PASTE, "Copy Info", InfoBtn::CopyInfo),
+            (ui::PASTE, "Copy Title", InfoBtn::CopyTitle),
             (ui::STAR, if is_fav { "Unfavorite" } else { "Favorite" }, InfoBtn::Favorite),
             (ui::CLOUD_DOWN, "Scrape", InfoBtn::Scrape),
             (ui::SEARCH, "Re-search", InfoBtn::Research),
         ];
+        if has_desc {
+            btns.insert(5, (ui::PASTE, "Copy Desc", InfoBtn::CopyDescription));
+        }
         if is_local {
             btns.insert(1, (ui::DATABASE, "Identify", InfoBtn::Identify));
         }
@@ -7140,6 +7286,9 @@ impl Home {
             InfoBtn::Identify => self.open_identify_modal(),
             InfoBtn::Artwork => self.open_art_modal(ArtSlot::Cover),
             InfoBtn::Edit => self.open_edit_modal(),
+            InfoBtn::CopyTitle => self.copy_chosen_title(),
+            InfoBtn::CopyDescription => self.copy_chosen_description(),
+            InfoBtn::CopyInfo => self.copy_chosen_info(),
             InfoBtn::Favorite => self.toggle_favorite_chosen(),
             InfoBtn::Scrape => self.scrape_chosen(),
             InfoBtn::Research => self.open_research_modal(),
@@ -8873,28 +9022,7 @@ impl View for Home {
                 self.start_menu = Some(0);
                 self.anim.on_overlay_open(self.gpu_accelerated);
             }
-            Hit::DetailActions => {
-                if let Some(group) = self.chosen_group().cloned() {
-                    let entry = self.entry(group.chosen()).clone();
-                    let title = self.display_name(&entry);
-                    let has_versions =
-                        group.versions.len() > 1 || SYSTEMS[entry.system].cores.len() > 1;
-                    let has_edits = self
-                        .facts_of(&entry)
-                        .0
-                        .is_some_and(|f| f.matched.iter().any(|(_, h)| *h == How::Player));
-                    let has_saves = crate::remote::id_of(&entry.path).is_some();
-                    let menu = ContextMenu::for_game(
-                        pos,
-                        title,
-                        has_versions,
-                        has_edits,
-                        has_saves,
-                        self.download_choice(&entry),
-                    );
-                    self.context = Some(menu);
-                }
-            }
+            Hit::DetailActions => self.open_game_context(pos),
             Hit::FullscreenToggle => self.wants_fullscreen = true,
             Hit::Settings => self.wants_settings = true,
             Hit::EmptyAddFolder => self.wants_add_rom_folder = true,

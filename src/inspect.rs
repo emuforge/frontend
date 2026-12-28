@@ -645,7 +645,10 @@ fn describe_home_hit(
         HomeHit::Context(c) => match c {
             ContextHit::Item(i) => {
                 m.role = UiRole::MenuItem;
-                m.label = format!("Context Action {}", i + 1);
+                m.label = home.context.as_ref().and_then(|ctx| ctx.items.get(i)).map_or_else(
+                    || format!("Context Action {}", i + 1),
+                    |(_, lbl, _, _)| format!("Context Action {}: {lbl}", i + 1),
+                );
                 m.focused = home.context.as_ref().is_some_and(|ctx| ctx.chosen == i);
                 m.pad_focusable = true;
             }
@@ -3582,5 +3585,56 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn copy_game_info_works_from_context_menu_and_info_overlay() {
+        let (_tmp, mut front) = make_front();
+        // Verify formatted game info includes Title, System, Identity, and File
+        let info = front.home.format_chosen_game_info().expect("chosen game info");
+        assert!(info.contains("Title:"), "missing Title line: {info}");
+        assert!(info.contains("System:"), "missing System line: {info}");
+        assert!(info.contains("File:"), "missing File line: {info}");
+
+        // Open game context menu and trigger Copy Game Info via AgentHost click_ref
+        front.home.open_game_context((200.0, 200.0));
+        {
+            let mut host = AgentHost::new(&mut front);
+            host.handle(&json!({ "cmd": "resize", "preset": "desktop-720p" }));
+            let snap = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+            let copy_info = snap["ok"]["elements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["label"].as_str().is_some_and(|l| l.contains("Copy Game Info")))
+                .expect("Copy Game Info in context menu");
+            let id = copy_info["id"].as_str().unwrap().to_owned();
+            host.handle(&json!({ "cmd": "click_ref", "ref": id }));
+        }
+        let copied = front.home.last_copied.as_deref().expect("copied game info payload");
+        assert!(
+            copied.contains("Title:") && copied.contains("System:") && copied.contains("File:")
+        );
+
+        // Verify Game Info overlay shows Copy Info and Copy Title with 0 structural lints
+        front.home.open_game_info();
+        let mut host = AgentHost::new(&mut front);
+        host.handle(&json!({ "cmd": "resize", "preset": "desktop-720p" }));
+        let snap = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+        let texts = snap["ok"]["texts"].to_string();
+        assert!(texts.contains("Copy Info"), "Copy Info button missing in Game Info overlay");
+        assert!(texts.contains("Copy Title"), "Copy Title button missing in Game Info overlay");
+        let bad_lints: Vec<&serde_json::Value> = snap["ok"]["lints"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|l| {
+                matches!(
+                    l["kind"].as_str(),
+                    Some("low_contrast" | "modal_cutoff" | "insets_collision")
+                )
+            })
+            .collect();
+        assert!(bad_lints.is_empty(), "unexpected lints in Game Info overlay: {bad_lints:?}");
     }
 }

@@ -1024,6 +1024,8 @@ impl Front {
                 return;
             }
             Effect::ServerCopy(text) => {
+                #[cfg(not(target_family = "wasm"))]
+                let _ = forge_app::shell::write_clipboard(&text);
                 self.pending_actions
                     .push(serde_json::json!({ "action": "server_copy", "text": text }).to_string());
                 if let Some(setup) = &mut self.setup {
@@ -1155,6 +1157,10 @@ impl Front {
     }
 
     fn after_home(&mut self, flow: Flow) -> Flow {
+        if let Some(text) = self.home.pending_clipboard.take() {
+            self.pending_actions
+                .push(serde_json::json!({ "action": "server_copy", "text": text }).to_string());
+        }
         if self.home.wants_fullscreen {
             self.home.wants_fullscreen = false;
             self.settings.fullscreen = !self.settings.fullscreen;

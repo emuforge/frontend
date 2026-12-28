@@ -30,8 +30,14 @@ pub enum ContextAction {
     ResearchTitle,
     /// Open the Change Artwork gallery picker (SteamGridDB + provider + local image).
     ChangeArtwork,
-    /// Open the Manual Metadata Editor dialog.
+    /// Edit metadata manually.
     EditMetadata,
+    /// Copy the game's display title to the clipboard.
+    CopyTitle,
+    /// Copy the game's description text to the clipboard.
+    CopyDescription,
+    /// Copy the game's full title, metadata, and description summary to the clipboard.
+    CopyInfo,
     /// Open the Versions & Core picker.
     Versions,
     /// Open the list of the game's saves on the server.
@@ -62,12 +68,14 @@ pub struct ContextMenu {
 impl ContextMenu {
     /// Context menu for a single game. `download` is for one of a server's: whether a download to the
     /// own library is going on.
+    #[allow(clippy::too_many_arguments)]
     pub fn for_game(
         at: (f32, f32),
         title: String,
         has_versions: bool,
         has_player_edits: bool,
         has_saves: bool,
+        has_description: bool,
         download: Option<bool>,
     ) -> Self {
         let mut items = vec![
@@ -78,7 +86,15 @@ impl ContextMenu {
             (ui::SEARCH, "Re-search Metadata...".into(), ContextAction::ResearchTitle, false),
             (ui::IMAGE, "Change Artwork...".into(), ContextAction::ChangeArtwork, false),
             (ui::EDIT, "Edit Metadata...".into(), ContextAction::EditMetadata, false),
+            (ui::PASTE, "Copy Title".into(), ContextAction::CopyTitle, false),
+            (ui::PASTE, "Copy Game Info".into(), ContextAction::CopyInfo, false),
         ];
+        if has_description {
+            items.insert(
+                8,
+                (ui::PASTE, "Copy Description".into(), ContextAction::CopyDescription, false),
+            );
+        }
         if has_saves {
             items.insert(1, (ui::DATABASE, "Saves...".into(), ContextAction::Saves, false));
         }
@@ -165,7 +181,11 @@ pub fn draw_context_menu(
         let room = viewport.h - 16.0 * u - head_h - pad * 2.0;
         crate::mobile::menu_rows(menu.items.len(), room, u)
     } else {
-        (1, 40.0 * u)
+        let room = viewport.h - 16.0 * u - head_h - pad * 2.0;
+        let row_h = 38.0 * u;
+        let max_rows = (room / row_h).floor().max(1.0) as usize;
+        let cols = if menu.items.len() > max_rows { 2 } else { 1 };
+        (cols, row_h)
     };
     let rows = menu.items.len().div_ceil(columns);
     let w = (280.0 * u * columns as f32).min(viewport.w - 24.0 * u);
