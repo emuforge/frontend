@@ -85,9 +85,14 @@ impl Provider for Hasheous {
         "hasheous"
     }
 
-    /// A cartridge that our lists do not know.
+    /// A cartridge with standard hashes that our lists do not know.
     fn wants(&self, game: &Game, _known: &[Record]) -> bool {
-        !game.first().disc && game.title().is_none() && !super::arcade::is_arcade(game)
+        let first = game.first();
+        !first.disc
+            && first.folder() != crate::identify::NX2_FOLDER
+            && !first.md5s().is_empty()
+            && game.title().is_none()
+            && !super::arcade::is_arcade(game)
     }
 
     fn look_up(

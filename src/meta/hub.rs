@@ -138,10 +138,11 @@ impl Provider for Hub {
         ask: &mut Ask<'_>,
     ) -> Result<Option<Found>, Later> {
         let system = game.first().system;
-        // A title in our lists, an Xbox title id, or a normalized title slug fallback for other systems.
+        // A title in our lists, an Xbox or Switch 2 title/program id, or a normalized title slug
+        // fallback for other systems.
         let (at, id, how) = match game.versions.iter().position(|v| v.title.is_some()) {
             Some(at) => (at, game.versions[at].title.map(|t| t.id.to_owned()), How::Hash),
-            None if SYSTEMS[system].folder == "xbox" => {
+            None if matches!(SYSTEMS[system].folder, "xbox" | crate::identify::NX2_FOLDER) => {
                 (0, Some(game.first().identity.id.clone()), How::SharedId)
             }
             None => {

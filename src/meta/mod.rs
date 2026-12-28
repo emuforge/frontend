@@ -74,11 +74,15 @@ impl ProviderChoice {
     /// The providers of a Neo Geo's cartridge, and of its discs. REG-Vault has none of them.
     pub const NEOGEO: &[Self] = &[Self::ArcadeDb, Self::Igdb];
 
+    /// Systems not on REG-Vault and without standard ROM hashes (e.g. Switch 2): IGDB name match.
+    pub const IGDB_ONLY: &[Self] = &[Self::Igdb];
+
     /// The providers that can be searched for a game, its own first.
     pub fn of_game(entry: &Entry) -> &'static [Self] {
         match SYSTEMS[entry.system].folder {
             crate::identify::ARCADE_FOLDER => Self::ARCADE,
             crate::identify::NEOGEO_FOLDER => Self::NEOGEO,
+            crate::identify::NX2_FOLDER => Self::IGDB_ONLY,
             _ => Self::CONSOLES,
         }
     }
@@ -126,6 +130,7 @@ impl ProviderChoice {
         let folder = system.map(|at| SYSTEMS[at].folder);
         match folder {
             Some(crate::identify::ARCADE_FOLDER) => arcade.short().into(),
+            Some(crate::identify::NX2_FOLDER) => Self::Igdb.short().into(),
             None if has_arcade && arcade != consoles => {
                 format!("{} + {}", consoles.short(), arcade.short())
             }
@@ -1026,6 +1031,12 @@ mod tests {
         assert_eq!(ProviderChoice::named(igdb, adb, crate::system("nes"), true), "IGDB");
         if let Some(arcade) = crate::system(crate::identify::ARCADE_FOLDER) {
             assert_eq!(ProviderChoice::named(igdb, adb, Some(arcade), true), "Arcade Italia");
+        }
+        if let Some(nx2) = crate::system(crate::identify::NX2_FOLDER) {
+            assert_eq!(
+                ProviderChoice::named(ProviderChoice::RegVault, adb, Some(nx2), true),
+                "IGDB"
+            );
         }
     }
 

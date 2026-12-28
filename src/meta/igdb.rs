@@ -53,6 +53,7 @@ pub fn platform_ids(folder: &str, disc: bool) -> &'static [u32] {
         "ps2" => &[8],
         "dc" | "dreamcast" => &[23],
         "gc" | "gamecube" => &[21],
+        "nx2" | "switch2" => &[508],
         "sms" => &[64, 35],
         "sg1000" => &[84],
         "gb" => &[33, 22],
@@ -64,7 +65,7 @@ pub fn platform_ids(folder: &str, disc: bool) -> &'static [u32] {
         "lynx" => &[61],
         "ws" => &[57, 123],
         "cv" | "colecovision" => &[68],
-        "a2600" | "atari2600" => &[59],
+        "a2600" | "atari2600" => &[59, 60, 66],
         "iv" | "intellivision" => &[67],
         "od" | "odyssey2" => &[133],
         "vex" | "vectrex" => &[70],
@@ -432,11 +433,7 @@ pub fn look_up(
     // 2. Platform-scoped name search, preferring an exact normalized title match.
     let first = game.first();
     let folder = SYSTEMS[first.system].folder;
-    let mut names: Vec<String> = Vec::new();
-    names.extend(game.title().map(|t| t.name.to_owned()));
-    names.extend(known.iter().filter_map(|r| r.titles.get("en").cloned()));
-    names.push(first.name.clone());
-    super::regvault::each_name(&mut names);
+    let names = candidate_names(game, known);
     let plats = platform_ids(folder, first.disc);
     let plat_clause = if plats.is_empty() {
         String::new()
@@ -457,8 +454,41 @@ pub fn look_up(
         {
             return Ok(Some((rec, 0)));
         }
+        // Switch 2 editions and backward-compatible Switch titles may only carry platform 130 on
+        // IGDB; allow a Switch fallback when the normalized title is an exact match.
+        if folder == crate::identify::NX2_FOLDER {
+            let sw = format!("search \"{escaped}\"; {FIELDS} where platforms = (130); limit 10;");
+            let rows = match query_games(&sw, creds, data, ask.net, ask.store) {
+                Ok(rows) => rows,
+                Err(_) => return Err(Later::Waiting),
+            };
+            if let Some(best) = pick_best(&rows, &cleaned)
+                && score_candidate(best, &cleaned) >= 10_000
+                && let Some(rec) = record(best, How::Name)
+            {
+                return Ok(Some((rec, 0)));
+            }
+        }
     }
     Ok(None)
+}
+
+/// Builds deduplicated search names for IGDB name-matching, including internal container labels
+/// (such as Switch 2 NACP titles) alongside catalog titles and cleaned filenames.
+fn candidate_names(game: &Game, known: &[Record]) -> Vec<String> {
+    let first = game.first();
+    let mut names: Vec<String> = Vec::new();
+    names.extend(game.title().map(|t| t.name.to_owned()));
+    if first.folder() == crate::identify::NX2_FOLDER {
+        names.extend(first.identity.label.clone());
+    }
+    names.extend(known.iter().filter_map(|r| r.titles.get("en").cloned()));
+    names.push(first.name.clone());
+    if first.folder() != crate::identify::NX2_FOLDER {
+        names.extend(first.identity.label.clone());
+    }
+    super::regvault::each_name(&mut names);
+    names
 }
 
 /// Turns No-Intro trailing articles (`Legend of Zelda, The`) into natural search titles
@@ -562,5 +592,12 @@ mod tests {
     fn unix_year_handles_classic_console_dates() {
         assert_eq!(unix_year(835_488_000), Some(1996));
         assert_eq!(unix_year(504_921_600), Some(1986));
+    }
+
+    #[test]
+    fn switch2_and_atari_platforms_map_for_igdb() {
+        assert_eq!(platform_ids("nx2", false), &[508]);
+        assert_eq!(platform_ids("switch2", false), &[508]);
+        assert_eq!(platform_ids("atari2600", false), &[59, 60, 66]);
     }
 }

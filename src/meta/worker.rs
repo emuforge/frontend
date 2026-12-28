@@ -513,12 +513,46 @@ fn run(store: &Store, jobs: &Receiver<(Who, Job)>, out: &Out, shared: &Shared) {
             }
             active.not_before = None;
             if let Some(game) = active.queue.front().cloned() {
+                let is_nx2 = game.first().folder() == crate::identify::NX2_FOLDER;
                 // IGDB without an account is no provider of arcade games: its own catalog is.
-                let provider = match arcade_provider {
-                    _ if !arcade::is_arcade(&game) => active.provider,
-                    ProviderChoice::Igdb if !creds.has_igdb() => ProviderChoice::ArcadeDb,
-                    provider => provider,
+                // Switch 2 is not on REG-Vault and always uses IGDB name-matching.
+                let provider = if arcade::is_arcade(&game) {
+                    match arcade_provider {
+                        ProviderChoice::Igdb if !creds.has_igdb() => ProviderChoice::ArcadeDb,
+                        provider => provider,
+                    }
+                } else if is_nx2 {
+                    ProviderChoice::Igdb
+                } else {
+                    active.provider
                 };
+                // During a whole-library REG-Vault scan with no IGDB credentials linked, skip
+                // Switch 2 titles cleanly instead of aborting the scan for other consoles.
+                if is_nx2
+                    && active.provider == ProviderChoice::RegVault
+                    && !creds.has_igdb()
+                    && active.total > 1
+                    && active
+                        .queue
+                        .iter()
+                        .any(|g| g.first().folder() != crate::identify::NX2_FOLDER)
+                {
+                    active.queue.pop_front();
+                    (active.tries, active.done, active.missed) =
+                        (0, active.done + 1, active.missed + 1);
+                    let more = !active.queue.is_empty();
+                    out.send(
+                        ALL,
+                        Back::Progress(ScrapeProgress {
+                            note: (!more).then(|| active.summary()),
+                            ..active.progress()
+                        }),
+                    );
+                    if more {
+                        batch = Some(active);
+                    }
+                    continue;
+                }
                 active.asked = provider;
                 out.send(ALL, Back::Progress(active.progress()));
                 let outcome = scrape_one(
@@ -847,9 +881,12 @@ fn scrape_one(
     }
 
     if provider == ProviderChoice::Igdb && !creds.has_igdb() {
-        return ScrapeOutcome::Stopped(
-            "IGDB credentials not linked (configure in Settings -> Metadata)".into(),
-        );
+        let msg = if system == crate::identify::NX2_FOLDER {
+            "Switch 2 metadata uses IGDB: link Twitch credentials in Settings -> Metadata"
+        } else {
+            "IGDB credentials not linked (configure in Settings -> Metadata)"
+        };
+        return ScrapeOutcome::Stopped(msg.into());
     }
 
     let mut records = local_records(game, store, system, id);

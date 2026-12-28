@@ -3373,6 +3373,8 @@ impl Home {
     fn provider_of(&self, system: Option<usize>) -> ProviderChoice {
         if system.is_some_and(|s| SYSTEMS[s].folder == crate::identify::ARCADE_FOLDER) {
             self.arcade_provider
+        } else if system.is_some_and(|s| SYSTEMS[s].folder == crate::identify::NX2_FOLDER) {
+            ProviderChoice::Igdb
         } else {
             self.provider
         }

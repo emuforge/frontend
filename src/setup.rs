@@ -2777,6 +2777,20 @@ impl Setup {
                     }),
             );
         }
+        if crate::system(crate::identify::NX2_FOLDER).is_some() {
+            rows.push(
+                Row::new("Switch 2 Provider", Kind::Fixed, Act::None)
+                    .icon(ui::DATABASE)
+                    .value(if self.igdb_linked() {
+                        "IGDB (Name Match)"
+                    } else {
+                        "IGDB (Link Twitch below)"
+                    })
+                    .detail(
+                        "Switch 2 is not on REG-Vault and has no standard hash; matched by title on IGDB",
+                    ),
+            );
+        }
         rows.push(
             Row::new("Allow Online Metadata", Kind::Switch(settings.online), Act::Online)
                 .icon(ui::CLOUD_DOWN)
