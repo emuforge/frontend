@@ -60,6 +60,28 @@ Desktop builds link zero emulator crates at compile time:
 | Toggle fullscreen | | `F11`, `Alt+Enter` | Window button |
 | Open in-game pause menu | Home / Guide | `F1`, `Escape` | Top bar / Back |
 
+## Server keys, kiosk mode, and kids mode
+
+You can connect emuforge to an [emuserver](https://github.com/emuforge/emuserver) from **Connect
+to Server** on the welcome screen or **+ Pair Server** in **Settings -> Server**:
+
+- **Manual server key sign-in:** enter your server address and server key (`efr_...` or `efk_...`)
+  directly on keyboard, touch, or gamepad without requiring clipboard paste, or paste a full pairing
+  string (`efk_...@host`, `emuforge://pair?...`, or browser link) to populate both fields
+  automatically. A loading spinner and live status line show authentication progress until your
+  library loads.
+- **Scoped key permissions:** server keys and device keys carry role (`admin`, `user`, `kids`, or
+  `kiosk`) and capability scopes (allowed systems, streaming, downloads, and multiplayer rooms).
+  Admins can create scoped keys directly in **Settings -> Server -> + Create Key**.
+- **Kiosk mode:** keys with the `kiosk` role lock down curation and settings (unless enabled) and
+  enforce the configured launch tier: **Single Game**, **Curated List**, **Selected Systems**, or
+  **Full Library**.
+- **Kids mode:** admins (and standalone local libraries) can mark titles with **Add to Kids** /
+  **Remove from Kids** from the game context menu, Game Info, or Start menu, set a Kids Mode
+  passkey in **Settings -> Server**, and enter Kids Mode to show only approved games. Exiting Kids
+  Mode or opening Settings while Kids Mode is active requires the configured passkey (verified
+  against the server when connected, or locally in standalone mode).
+
 ## Live co-op rooms
 
 With an [emuserver](https://github.com/emuforge/emuserver), a red **LIVE** light blinks at the top of the home screen

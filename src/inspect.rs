@@ -3578,4 +3578,337 @@ mod tests {
             "selecting a catalog match marks the game as IdKind::Manual"
         );
     }
+
+    #[test]
+    fn server_key_manual_entry_and_loading_spinner_clean_across_viewports() {
+        let shots_dir = std::env::var_os("EMUFORGE_LANE1_SHOTS_DIR").map(std::path::PathBuf::from);
+        for (preset, w, h, touch) in
+            [("desktop", 1280u32, 720u32, false), ("mobile", 412, 915, true)]
+        {
+            for dark_mode in [true, false] {
+                let (_tmp, mut front) = make_front();
+                front.open_settings(Some(crate::setup::Category::Server));
+                front.setup.as_mut().unwrap().open_server_pair();
+                let mut host = AgentHost::new(&mut front);
+                host.handle(&json!({
+                    "cmd": "resize",
+                    "width": w,
+                    "height": h,
+                    "touch": touch,
+                    "dark_mode": dark_mode,
+                }));
+
+                // Manual URL + Server Key entry without clipboard paste.
+                let snap = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+                assert!(
+                    snap["ok"]["state"]["screen_stack"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|s| s == "server_pair_modal"),
+                    "{preset} dark={dark_mode}: server_pair_modal should be active"
+                );
+                let url_ref = snap["ok"]["elements"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|e| e["label"] == "Server Address")
+                    .and_then(|e| e["id"].as_str())
+                    .expect("Server Address input")
+                    .to_owned();
+                let key_ref = snap["ok"]["elements"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|e| e["label"] == "Server Key")
+                    .and_then(|e| e["id"].as_str())
+                    .expect("Server Key input")
+                    .to_owned();
+
+                host.handle(&json!({ "cmd": "click_ref", "ref": url_ref }));
+                host.handle(&json!({ "cmd": "type_text", "text": "http://192.168.1.50:8080" }));
+                host.handle(&json!({ "cmd": "click_ref", "ref": key_ref }));
+                host.handle(&json!({ "cmd": "type_text", "text": "efr_demo_server_key_1234" }));
+
+                let snap_filled = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+                let bad_lints: Vec<&serde_json::Value> = snap_filled["ok"]["lints"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|l| {
+                        matches!(
+                            l["kind"].as_str(),
+                            Some(
+                                "low_contrast"
+                                    | "modal_cutoff"
+                                    | "insets_collision"
+                                    | "hit_overlap"
+                            )
+                        )
+                    })
+                    .collect();
+                assert!(
+                    bad_lints.is_empty(),
+                    "{preset} dark={dark_mode}: unexpected lints in server_pair_modal: {bad_lints:?}"
+                );
+                if preset == "desktop"
+                    && dark_mode
+                    && let Some(dir) = &shots_dir
+                {
+                    let out = dir.join("server-key-modal.png");
+                    host.handle(&json!({
+                        "cmd": "render_png",
+                        "path": out.display().to_string(),
+                        "annotate": false,
+                    }));
+                }
+            }
+        }
+
+        // Verify loading spinner state during initial key authentication.
+        let (_tmp, mut front) = make_front();
+        front.open_settings(Some(crate::setup::Category::Server));
+        {
+            let setup = front.setup.as_mut().unwrap();
+            setup.open_server_pair();
+            let prompt = setup.server_pair.as_mut().unwrap();
+            prompt.url = "http://192.168.1.50:8080".into();
+            prompt.key = "efr_demo_server_key_1234".into();
+            assert_eq!(
+                prompt.pairing_string().unwrap(),
+                "efr_demo_server_key_1234@http://192.168.1.50:8080"
+            );
+            prompt.begin_auth("Signing in with server key...");
+        }
+        let mut host = AgentHost::new(&mut front);
+        host.handle(&json!({
+            "cmd": "resize",
+            "width": 1280,
+            "height": 720,
+            "touch": false,
+            "dark_mode": true,
+        }));
+        let snap = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+        let has_spinner_text =
+            snap["ok"]["texts"].as_array().unwrap().iter().any(|t| {
+                t["text"].as_str().is_some_and(|s| s.contains("Signing in with server key"))
+            });
+        assert!(has_spinner_text, "auth loading state should display spinner status text");
+        if let Some(dir) = &shots_dir {
+            let out = dir.join("server-key-loading.png");
+            host.handle(&json!({
+                "cmd": "render_png",
+                "path": out.display().to_string(),
+                "annotate": false,
+            }));
+        }
+    }
+
+    #[test]
+    fn kiosk_mode_tiers_and_scoped_create_key_modal_enforce_permissions() {
+        let shots_dir = std::env::var_os("EMUFORGE_LANE1_SHOTS_DIR").map(std::path::PathBuf::from);
+        let (_tmp, mut front) = make_front();
+        assert_eq!(front.home.visible().len(), 6);
+
+        // 1. Kiosk Curated tier filters strictly to allowed_games intersected with allowed_systems.
+        let mut kiosk_perms =
+            crate::access::KeyPermissions::kiosk_default(crate::access::KioskTier::Curated);
+        kiosk_perms.allowed_systems = Some(vec!["nes".into(), "snes".into()]);
+        kiosk_perms.allow_stream = false;
+        kiosk_perms.allow_download = false;
+        kiosk_perms.allow_multiplayer = false;
+        kiosk_perms.kiosk.as_mut().unwrap().allowed_games =
+            vec!["nes:super mario bros".into(), "snes:super metroid".into()];
+        front.home.set_permissions(kiosk_perms);
+        assert_eq!(front.home.visible().len(), 2);
+        assert_eq!(front.home.chosen_launch_caps(), (true, false));
+
+        // Locked-down Kiosk blocks Settings and displays a clear toast instead.
+        front.home.request_settings();
+        assert!(!front.home.wants_settings, "kiosk with allow_settings=false must lock Settings");
+
+        {
+            let mut host = AgentHost::new(&mut front);
+            for dark_mode in [true, false] {
+                host.handle(&json!({
+                    "cmd": "resize",
+                    "width": 1280,
+                    "height": 720,
+                    "touch": false,
+                    "dark_mode": dark_mode,
+                }));
+                let snap = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+                assert_eq!(snap["ok"]["state"]["extra"]["role"], "kiosk");
+                assert_eq!(snap["ok"]["state"]["extra"]["visible_games"], 2);
+                let bad_lints: Vec<&serde_json::Value> = snap["ok"]["lints"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|l| {
+                        matches!(
+                            l["kind"].as_str(),
+                            Some("low_contrast" | "modal_cutoff" | "insets_collision")
+                        )
+                    })
+                    .collect();
+                assert!(
+                    bad_lints.is_empty(),
+                    "kiosk dark={dark_mode}: unexpected lints: {bad_lints:?}"
+                );
+                if dark_mode && let Some(dir) = &shots_dir {
+                    let out = dir.join("kiosk-mode.png");
+                    host.handle(&json!({
+                        "cmd": "render_png",
+                        "path": out.display().to_string(),
+                        "annotate": false,
+                    }));
+                }
+            }
+        }
+
+        // 2. SingleGame tier restricts to allowed_games[0] only.
+        let mut single =
+            crate::access::KeyPermissions::kiosk_default(crate::access::KioskTier::SingleGame);
+        single.kiosk.as_mut().unwrap().allowed_games =
+            vec!["nes:super mario bros".into(), "snes:super metroid".into()];
+        front.home.set_permissions(single);
+        assert_eq!(front.home.visible().len(), 1);
+
+        // 3. Systems tier shows all games in allowed_systems.
+        let mut sys_tier =
+            crate::access::KeyPermissions::kiosk_default(crate::access::KioskTier::Systems);
+        sys_tier.allowed_systems = Some(vec!["nes".into()]);
+        front.home.set_permissions(sys_tier);
+        assert_eq!(front.home.visible().len(), 4);
+
+        // 4. Scoped Create Key modal in Settings -> Server.
+        front.home.set_permissions(crate::access::KeyPermissions::unrestricted());
+        front.open_settings(Some(crate::setup::Category::Server));
+        front.setup.as_mut().unwrap().open_create_key();
+        {
+            let ck = front.setup.as_mut().unwrap().create_key.as_mut().unwrap();
+            ck.name = "Arcade Cabinet".into();
+            ck.set_role(crate::access::AccessRole::Kiosk);
+            ck.kiosk_tier = crate::access::KioskTier::Curated;
+            ck.systems = "nes, snes".into();
+            let req = ck.build_request().unwrap();
+            assert_eq!(req.role, Some(crate::access::AccessRole::Kiosk));
+            assert_eq!(req.kiosk.as_ref().unwrap().tier, crate::access::KioskTier::Curated);
+            assert_eq!(req.allow_download, Some(false));
+            assert_eq!(req.allowed_systems, Some(Some(vec!["nes".to_owned(), "snes".to_owned()])));
+        }
+        let mut host = AgentHost::new(&mut front);
+        host.handle(&json!({
+            "cmd": "resize",
+            "width": 1280,
+            "height": 720,
+            "touch": false,
+            "dark_mode": true,
+        }));
+        let snap = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+        assert!(
+            snap["ok"]["state"]["screen_stack"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s == "create_key_modal")
+        );
+        let bad_lints: Vec<&serde_json::Value> = snap["ok"]["lints"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|l| {
+                matches!(
+                    l["kind"].as_str(),
+                    Some("low_contrast" | "modal_cutoff" | "insets_collision" | "hit_overlap")
+                )
+            })
+            .collect();
+        assert!(bad_lints.is_empty(), "create_key_modal lints: {bad_lints:?}");
+    }
+
+    #[test]
+    fn kids_mode_add_to_kids_filtering_and_passkey_unlock_flow() {
+        let shots_dir = std::env::var_os("EMUFORGE_LANE1_SHOTS_DIR").map(std::path::PathBuf::from);
+        let (_tmp, mut front) = make_front();
+        assert_eq!(front.home.visible().len(), 6);
+
+        // 1. Add the chosen game to Kids and configure a local passkey.
+        front.home.toggle_kids_chosen();
+        assert_eq!(front.home.kids_games().len(), 1);
+        front.settings.kids_games = front.home.kids_games().to_vec();
+        front.settings.kids_passkey_hash = crate::access::hash_local_passkey("2468");
+        front.home.set_kids_mode(false, false, true);
+
+        // 2. Enter Kids Mode -> filters library strictly to the 1 Kids game.
+        front.home.request_toggle_kids_mode();
+        assert!(front.home.kids_mode);
+        assert_eq!(front.home.visible().len(), 1);
+
+        // 3. Attempting to exit Kids Mode opens the passkey prompt.
+        front.home.request_toggle_kids_mode();
+        assert!(front.home.kids_passkey_modal.is_some());
+
+        let mut host = AgentHost::new(&mut front);
+        for dark_mode in [true, false] {
+            host.handle(&json!({
+                "cmd": "resize",
+                "width": 1280,
+                "height": 720,
+                "touch": false,
+                "dark_mode": dark_mode,
+            }));
+            let snap = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+            assert_eq!(snap["ok"]["state"]["extra"]["kids_mode"], true);
+            assert!(
+                snap["ok"]["state"]["screen_stack"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|s| s == "kids_passkey_modal")
+            );
+            let bad_lints: Vec<&serde_json::Value> = snap["ok"]["lints"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|l| {
+                    matches!(
+                        l["kind"].as_str(),
+                        Some("low_contrast" | "modal_cutoff" | "insets_collision" | "hit_overlap")
+                    )
+                })
+                .collect();
+            assert!(
+                bad_lints.is_empty(),
+                "kids_passkey_modal dark={dark_mode}: unexpected lints: {bad_lints:?}"
+            );
+            if dark_mode && let Some(dir) = &shots_dir {
+                let out = dir.join("kids-passkey-modal.png");
+                host.handle(&json!({
+                    "cmd": "render_png",
+                    "path": out.display().to_string(),
+                    "annotate": false,
+                }));
+            }
+        }
+
+        // 4. Wrong passkey stays locked with an inline error; correct passkey unlocks & exits Kids Mode.
+        host.handle(&json!({ "cmd": "type_text", "text": "0000" }));
+        host.handle(&json!({ "cmd": "pad_press", "button": "south" }));
+        let snap_bad = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+        assert_eq!(snap_bad["ok"]["state"]["extra"]["kids_mode"], true);
+        assert!(
+            snap_bad["ok"]["texts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|t| t["text"].as_str().is_some_and(|s| s.contains("Incorrect passkey")))
+        );
+
+        host.handle(&json!({ "cmd": "type_text", "text": "2468" }));
+        host.handle(&json!({ "cmd": "pad_press", "button": "south" }));
+        let snap_ok = host.handle(&json!({ "cmd": "snapshot" }));
+        assert_eq!(snap_ok["ok"]["state"]["extra"]["kids_mode"], false);
+        assert_eq!(snap_ok["ok"]["state"]["extra"]["visible_games"], 6);
+    }
 }

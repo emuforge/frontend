@@ -587,6 +587,7 @@ struct LibraryCache {
     tabs_valid: bool,
     tabs: Vec<TabKind>,
     system_counts: Vec<usize>,
+    all_count: usize,
     favorite_count: usize,
     vis_valid: bool,
     vis_groups_gen: u64,
@@ -1718,6 +1719,7 @@ impl Home {
         }
         cache.system_counts.clear();
         cache.system_counts.resize(SYSTEMS.len(), 0);
+        let mut all_count = 0usize;
         let mut fav_count = 0usize;
         for g in &self.groups {
             if self.hide_unidentified && !self.is_group_identified(g) {
@@ -1726,6 +1728,7 @@ impl Home {
             if !self.group_allowed(g) {
                 continue;
             }
+            all_count += 1;
             if let Some(slot) = cache.system_counts.get_mut(g.system) {
                 *slot += 1;
             }
@@ -1733,6 +1736,7 @@ impl Home {
                 fav_count += 1;
             }
         }
+        cache.all_count = all_count;
         cache.favorite_count = fav_count;
         let LibraryCache { system_counts, tabs, .. } = &mut *cache;
         tabs.clear();
@@ -1753,6 +1757,12 @@ impl Home {
     pub(crate) fn favorite_count(&self) -> usize {
         self.ensure_tabs_cache();
         self.lib_cache.borrow().favorite_count
+    }
+
+    /// Cached count of allowed grouped games shown in the `All` tab (O(1)).
+    pub(crate) fn all_count(&self) -> usize {
+        self.ensure_tabs_cache();
+        self.lib_cache.borrow().all_count
     }
 
     /// Cached count of grouped games belonging to system `s` (O(1)).
