@@ -281,6 +281,12 @@ pub struct Settings {
     pub core_channels: HashMap<String, Channel>,
     /// Favorited game keys (`"<system_folder>:<canonical_name>"`) shown in the Favorites tab.
     pub favorites: Vec<String>,
+    /// Curated game keys (`"<system_folder>:<canonical_name>"`) visible in Kids Mode.
+    pub kids_games: Vec<String>,
+    /// Whether local Kids Mode filter is currently active.
+    pub kids_mode: bool,
+    /// Salted SHA-256 hash of the local Kids Mode passkey (empty when unset).
+    pub kids_passkey_hash: String,
     /// Whether Search filters only the active tab (`true`) or searches all systems (`false`, default).
     pub search_limit_to_tab: bool,
     /// Whether unidentified and unsupported ROMs are hidden from the library (`false`, default).
@@ -323,6 +329,9 @@ impl Default for Settings {
             ],
             core_channels: HashMap::new(),
             favorites: Vec::new(),
+            kids_games: Vec::new(),
+            kids_mode: false,
+            kids_passkey_hash: String::new(),
             search_limit_to_tab: false,
             hide_unidentified: false,
             servers: Vec::new(),
@@ -415,6 +424,14 @@ impl Settings {
                             settings.favorites.push(key);
                         }
                     }
+                    "kids_game" if !value.is_empty() => {
+                        let key = value.to_owned();
+                        if !settings.kids_games.contains(&key) {
+                            settings.kids_games.push(key);
+                        }
+                    }
+                    "kids_mode" => settings.kids_mode = value == "on" || value == "true",
+                    "kids_passkey" => settings.kids_passkey_hash = value.to_owned(),
                     ONLINE => settings.online = value != "off",
                     "libretro" if !value.is_empty() => settings.libretro = Some(value.into()),
                     "port1" => settings.ports[0] = PortConfig::parse(value, 0),
@@ -504,6 +521,15 @@ impl Settings {
         text.push_str(&format!("{ONLINE} = {}\n", on_off(self.online)));
         for fav in &self.favorites {
             text.push_str(&format!("favorite = {fav}\n"));
+        }
+        for kg in &self.kids_games {
+            text.push_str(&format!("kids_game = {kg}\n"));
+        }
+        if self.kids_mode {
+            text.push_str("kids_mode = on\n");
+        }
+        if !self.kids_passkey_hash.is_empty() {
+            text.push_str(&format!("kids_passkey = {}\n", self.kids_passkey_hash));
         }
         for (i, port) in self.ports.iter().enumerate() {
             text.push_str(&format!("port{} = {}\n", i + 1, port.text()));

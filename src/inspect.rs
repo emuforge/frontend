@@ -34,6 +34,8 @@ pub(crate) fn inspect_home(home: &mut Home, size: (u32, u32), out: &mut UiRecord
     let mut stack = vec!["home".to_owned()];
     if home.quit_confirm.is_some() {
         stack.push("quit_confirm".into());
+    } else if home.kids_passkey_modal.is_some() {
+        stack.push("kids_passkey_modal".into());
     } else if home.art_modal.is_some() {
         stack.push("art_modal".into());
     } else if home.save_picker.is_some() {
@@ -93,6 +95,9 @@ pub(crate) fn inspect_home(home: &mut Home, size: (u32, u32), out: &mut UiRecord
                 "current": p.current,
             })),
             "search_query": home.search.query,
+            "role": home.permissions.role.as_str(),
+            "kids_mode": home.kids_mode,
+            "kids_games": home.kids_games().len(),
             "theme_mode": if crate::style::is_light(home.theme.colours.background) {
                 "light"
             } else {
@@ -170,6 +175,9 @@ pub(crate) fn inspect_home(home: &mut Home, size: (u32, u32), out: &mut UiRecord
             | HomeHit::Art(_)
             | HomeHit::QuitPanel
             | HomeHit::QuitConfirm(_)
+            | HomeHit::KidsPasskeyInput
+            | HomeHit::KidsPasskeySubmit
+            | HomeHit::KidsPasskeyCancel
             | HomeHit::MobileSystemPick(_) => expand(&mut modal_hull, ir),
             _ => {}
         }
@@ -195,6 +203,7 @@ pub(crate) fn inspect_home(home: &mut Home, size: (u32, u32), out: &mut UiRecord
     }
 
     let modal_open = home.quit_confirm.is_some()
+        || home.kids_passkey_modal.is_some()
         || home.art_modal.is_some()
         || home.research_modal.is_some()
         || home.edit_modal.is_some()
@@ -234,6 +243,15 @@ pub(crate) fn inspect_home(home: &mut Home, size: (u32, u32), out: &mut UiRecord
 fn is_active_modal_hit(home: &Home, hit: HomeHit) -> bool {
     if home.quit_confirm.is_some() {
         matches!(hit, HomeHit::QuitConfirm(_) | HomeHit::QuitPanel | HomeHit::QuitOutside)
+    } else if home.kids_passkey_modal.is_some() {
+        matches!(
+            hit,
+            HomeHit::KidsPasskeyInput
+                | HomeHit::KidsPasskeySubmit
+                | HomeHit::KidsPasskeyCancel
+                | HomeHit::KidsPasskeyOutside
+                | HomeHit::InfoPanel
+        )
     } else if home.rooms.open() {
         matches!(hit, HomeHit::Rooms(hit) if hit != RoomsHit::Light)
     } else if home.art_modal.is_some() {
@@ -306,6 +324,10 @@ pub(crate) fn inspect_setup(
         stack.push("confirm_dialog".into());
     } else if setup.server_pair.is_some() {
         stack.push("server_pair_modal".into());
+    } else if setup.create_key.is_some() {
+        stack.push("create_key_modal".into());
+    } else if setup.kids_passkey_set.is_some() {
+        stack.push("kids_passkey_set_modal".into());
     } else if setup.qr_open {
         stack.push("qr_modal".into());
     }
@@ -351,7 +373,15 @@ pub(crate) fn inspect_setup(
             | SetupHit::ServerPairPaste
             | SetupHit::ServerPairScanQr
             | SetupHit::ServerPairSubmit
-            | SetupHit::ServerPairCancel => expand(&mut modal_hull, ir),
+            | SetupHit::ServerPairCancel
+            | SetupHit::CreateKeyField(_)
+            | SetupHit::CreateKeyRole(_)
+            | SetupHit::CreateKeyKioskTier(_)
+            | SetupHit::CreateKeyToggle(_)
+            | SetupHit::CreateKeySubmit
+            | SetupHit::CreateKeyCancel
+            | SetupHit::KidsPasskeySave
+            | SetupHit::KidsPasskeyCancel => expand(&mut modal_hull, ir),
             SetupHit::Outside
             | SetupHit::TitleBarDrag
             | SetupHit::WinMinimize
@@ -371,7 +401,11 @@ pub(crate) fn inspect_setup(
         out.push_region(UiRegionKind::SettingsBody, "settings_body", setup.category.label(), r);
     }
 
-    let modal_open = setup.confirm.is_some() || setup.server_pair.is_some() || setup.qr_open;
+    let modal_open = setup.confirm.is_some()
+        || setup.server_pair.is_some()
+        || setup.create_key.is_some()
+        || setup.kids_passkey_set.is_some()
+        || setup.qr_open;
     for &(rect, hit) in &view.hits {
         let ir = to_inspect_rect(rect);
         let meta = describe_setup_hit(setup, settings, &rows, hit);
@@ -909,6 +943,34 @@ fn describe_home_hit(
             m.checked = Some(home.sidebar_collapsed);
             m.pad_focusable = true;
         }
+        HomeHit::KidsPasskeyInput => {
+            m.role = UiRole::Input;
+            m.label = "Kids Passkey".into();
+            m.focused = home.kids_passkey_modal.as_ref().is_some_and(|p| !p.busy && p.typing);
+            m.pad_focusable = true;
+        }
+        HomeHit::KidsPasskeySubmit => {
+            m.role = UiRole::Button;
+            m.label = "Unlock".into();
+            m.focused = home
+                .kids_passkey_modal
+                .as_ref()
+                .is_some_and(|p| !p.busy && !p.typing && p.button == 1);
+            m.pad_focusable = true;
+        }
+        HomeHit::KidsPasskeyCancel => {
+            m.role = UiRole::Button;
+            m.label = "Cancel".into();
+            m.focused = home
+                .kids_passkey_modal
+                .as_ref()
+                .is_some_and(|p| !p.busy && !p.typing && p.button == 0);
+            m.pad_focusable = true;
+        }
+        HomeHit::KidsPasskeyOutside => {
+            m.role = UiRole::Backdrop;
+            m.label = "Backdrop".into();
+        }
     }
     if let Some(focused) = home.shell_focus_of(hit) {
         m.focused = !modal_open && home.search.keys.is_none() && focused;
@@ -1093,6 +1155,70 @@ fn describe_setup_hit(
                 .server_pair
                 .as_ref()
                 .is_some_and(|p| !p.busy && p.field.is_none() && p.button == 1);
+            m.pad_focusable = true;
+        }
+        SetupHit::CreateKeyField(field) => {
+            m.role = UiRole::Input;
+            m.label = match field {
+                crate::setup::CreateKeyField::Name => "Key Name".into(),
+                crate::setup::CreateKeyField::Systems => "Allowed Systems".into(),
+            };
+            m.focused = setup.create_key.as_ref().is_some_and(|ck| ck.field == Some(field));
+            m.pad_focusable = true;
+        }
+        SetupHit::CreateKeyRole(role) => {
+            m.role = UiRole::Choice;
+            m.label = format!("Role: {}", role.label());
+            m.selected = setup.create_key.as_ref().is_some_and(|ck| ck.role == role);
+            m.pad_focusable = true;
+        }
+        SetupHit::CreateKeyKioskTier(tier) => {
+            m.role = UiRole::Choice;
+            m.label = format!("Kiosk Tier: {}", tier.label());
+            m.selected = setup.create_key.as_ref().is_some_and(|ck| ck.kiosk_tier == tier);
+            m.pad_focusable = true;
+        }
+        SetupHit::CreateKeyToggle(idx) => {
+            m.role = UiRole::Toggle;
+            m.label = match idx {
+                0 => "Allow Stream",
+                1 => "Allow Download",
+                2 => "Allow Multiplayer",
+                3 => "Kiosk Allow Settings",
+                4 => "Kiosk Allow Save States",
+                _ => "Kiosk Auto-Launch",
+            }
+            .into();
+            m.pad_focusable = true;
+        }
+        SetupHit::CreateKeySubmit => {
+            m.role = UiRole::Button;
+            m.label = "Create Key".into();
+            m.pad_focusable = true;
+        }
+        SetupHit::CreateKeyCancel | SetupHit::KidsPasskeyCancel => {
+            m.role = UiRole::Button;
+            m.label = "Cancel".into();
+            m.pad_focusable = true;
+        }
+        SetupHit::KidsToggleMode => {
+            m.role = UiRole::Button;
+            m.label = if settings.kids_mode { "Exit Kids Mode" } else { "Enter Kids Mode" }.into();
+            m.pad_focusable = true;
+        }
+        SetupHit::KidsOpenSetPasskey => {
+            m.role = UiRole::Button;
+            m.label = "Set Passkey".into();
+            m.pad_focusable = true;
+        }
+        SetupHit::KidsClearPasskey => {
+            m.role = UiRole::Button;
+            m.label = "Clear Passkey".into();
+            m.pad_focusable = true;
+        }
+        SetupHit::KidsPasskeySave => {
+            m.role = UiRole::Button;
+            m.label = "Save Passkey".into();
             m.pad_focusable = true;
         }
         SetupHit::Outside | SetupHit::Panel => {

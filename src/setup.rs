@@ -866,6 +866,12 @@ pub enum Effect {
     ServerRemoveFolder(String),
     /// Server admin: mint a new pairing/application key with the given name.
     ServerCreateKey(String),
+    /// Server admin: mint a new scoped pairing/application key with full permissions.
+    ServerCreateKeyWith(crate::access::CreateKeyRequest),
+    /// Toggle Kids Mode on/off from Settings -> Server.
+    KidsToggleMode,
+    /// Set or clear (`None`) the Kids Mode passkey (server or local).
+    KidsSetPasskey(Option<String>),
     /// Server admin: revoke an application key by ID.
     ServerRevokeKey(String),
     /// Server admin: scrape missing metadata & artwork on the server.
@@ -1276,6 +1282,149 @@ impl ServerPairPrompt {
     }
 }
 
+/// Text field focused inside the scoped Create Key modal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CreateKeyField {
+    /// Human-readable key label.
+    Name,
+    /// Optional comma-separated allowed system folder IDs (empty = all systems).
+    Systems,
+}
+
+/// Modal state for creating a scoped key (`admin`, `user`, `kids`, `kiosk`) natively.
+#[derive(Clone, Debug)]
+pub struct CreateKeyPrompt {
+    /// Key display name.
+    pub name: String,
+    /// Selected role.
+    pub role: crate::access::AccessRole,
+    /// Kiosk launch tier (used when `role == AccessRole::Kiosk`).
+    pub kiosk_tier: crate::access::KioskTier,
+    /// Optional comma-separated allowed systems (e.g. `"nes, snes"`). Empty = all.
+    pub systems: String,
+    /// Whether streaming is permitted.
+    pub allow_stream: bool,
+    /// Whether downloading is permitted.
+    pub allow_download: bool,
+    /// Whether multiplayer rooms are permitted.
+    pub allow_multiplayer: bool,
+    /// Whether Settings access is permitted in kiosk mode.
+    pub kiosk_allow_settings: bool,
+    /// Whether savestates are permitted in kiosk mode.
+    pub kiosk_allow_save_states: bool,
+    /// Whether single-game kiosk mode auto-launches.
+    pub kiosk_auto_launch: bool,
+    /// Focused text input field (`None` = navigating controls).
+    pub field: Option<CreateKeyField>,
+    /// Inline error message.
+    pub error: Option<String>,
+}
+
+impl Default for CreateKeyPrompt {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl CreateKeyPrompt {
+    /// Opens a fresh scoped key creation prompt.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            name: String::new(),
+            role: crate::access::AccessRole::User,
+            kiosk_tier: crate::access::KioskTier::Systems,
+            systems: String::new(),
+            allow_stream: true,
+            allow_download: true,
+            allow_multiplayer: true,
+            kiosk_allow_settings: false,
+            kiosk_allow_save_states: false,
+            kiosk_auto_launch: false,
+            field: Some(CreateKeyField::Name),
+            error: None,
+        }
+    }
+
+    /// Updates role and applies sensible default toggles for that role.
+    pub fn set_role(&mut self, role: crate::access::AccessRole) {
+        self.role = role;
+        match role {
+            crate::access::AccessRole::Admin | crate::access::AccessRole::User => {
+                self.allow_stream = true;
+                self.allow_download = true;
+                self.allow_multiplayer = true;
+            }
+            crate::access::AccessRole::Kids => {
+                self.allow_stream = true;
+                self.allow_download = false;
+                self.allow_multiplayer = false;
+            }
+            crate::access::AccessRole::Kiosk => {
+                self.allow_stream = true;
+                self.allow_download = false;
+                self.allow_multiplayer = false;
+                self.kiosk_auto_launch = self.kiosk_tier == crate::access::KioskTier::SingleGame;
+            }
+        }
+    }
+
+    /// Converts the prompt into a wire [`crate::access::CreateKeyRequest`].
+    pub fn build_request(&self) -> Result<crate::access::CreateKeyRequest, String> {
+        let name = self.name.trim();
+        if name.is_empty() {
+            return Err("Enter a name for the key (for example Living Room or Kids Tablet).".into());
+        }
+        let parsed_systems: Vec<String> = self
+            .systems
+            .split([',', ' '])
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_ascii_lowercase)
+            .collect();
+        let allowed_systems =
+            if parsed_systems.is_empty() { Some(None) } else { Some(Some(parsed_systems)) };
+        let kiosk =
+            (self.role == crate::access::AccessRole::Kiosk).then(|| crate::access::KioskConfig {
+                tier: self.kiosk_tier,
+                allowed_games: Vec::new(),
+                allow_save_states: self.kiosk_allow_save_states,
+                allow_settings: self.kiosk_allow_settings,
+                auto_launch: self.kiosk_auto_launch,
+            });
+        let kids =
+            (self.role == crate::access::AccessRole::Kids).then_some(crate::access::KidsConfig {
+                passkey_configured: false,
+                allow_favorites_edit: false,
+                allow_save_delete: false,
+            });
+        Ok(crate::access::CreateKeyRequest {
+            name: name.to_owned(),
+            profile_id: None,
+            client: None,
+            expires_days: None,
+            role: Some(self.role),
+            allow_web: Some(true),
+            allow_app: Some(true),
+            allow_stream: Some(self.allow_stream),
+            allow_download: Some(self.allow_download),
+            allow_multiplayer: Some(self.allow_multiplayer),
+            allowed_systems,
+            kiosk,
+            kids,
+        })
+    }
+}
+
+/// Modal state for setting or changing the Kids Mode passkey inside Settings -> Server.
+#[derive(Clone, Debug, Default)]
+pub struct KidsPasskeySetPrompt {
+    /// New passkey input buffer.
+    pub passkey: String,
+    /// Inline validation error.
+    pub error: Option<String>,
+}
+
 /// **The settings screen state.**
 #[derive(Clone, Debug)]
 pub struct Setup {
@@ -1308,6 +1457,10 @@ pub struct Setup {
     pub confirm: Option<Confirm>,
     /// Active manual Server Key / pairing modal over Settings -> Server.
     pub server_pair: Option<ServerPairPrompt>,
+    /// Active scoped Create Key modal over Settings -> Server.
+    pub create_key: Option<CreateKeyPrompt>,
+    /// Active Kids Mode passkey setup modal over Settings -> Server.
+    pub kids_passkey_set: Option<KidsPasskeySetPrompt>,
     /// Whether the enlarged Pair Device QR modal is open over Settings -> Server.
     pub qr_open: bool,
     /// `false` = key for the app (`efk_...@url`), `true` = browser link (`url/#key=...`).
@@ -1427,6 +1580,8 @@ impl Setup {
             chosen: 1,
             confirm: None,
             server_pair: None,
+            create_key: None,
+            kids_passkey_set: None,
             qr_open: false,
             qr_browser_mode: false,
             said: None,
@@ -1479,9 +1634,60 @@ impl Setup {
     pub fn open_server_pair(&mut self) {
         self.confirm = None;
         self.qr_open = false;
+        self.create_key = None;
+        self.kids_passkey_set = None;
         self.igdb_focus = None;
         self.server_pair = Some(ServerPairPrompt::new());
         crate::draw::caret_reset();
+    }
+
+    /// Opens the native scoped Create Key modal cleanly.
+    pub fn open_create_key(&mut self) {
+        self.confirm = None;
+        self.qr_open = false;
+        self.server_pair = None;
+        self.kids_passkey_set = None;
+        self.igdb_focus = None;
+        self.create_key = Some(CreateKeyPrompt::new());
+        crate::draw::caret_reset();
+    }
+
+    /// Opens the Kids Mode passkey configuration modal cleanly.
+    pub fn open_kids_passkey_set(&mut self) {
+        self.confirm = None;
+        self.qr_open = false;
+        self.server_pair = None;
+        self.create_key = None;
+        self.igdb_focus = None;
+        self.kids_passkey_set = Some(KidsPasskeySetPrompt::default());
+        crate::draw::caret_reset();
+    }
+
+    /// Validates and submits the scoped Create Key modal.
+    pub fn submit_create_key(&mut self) -> Effect {
+        let Some(prompt) = &mut self.create_key else { return Effect::None };
+        match prompt.build_request() {
+            Ok(req) => {
+                self.create_key = None;
+                Effect::ServerCreateKeyWith(req)
+            }
+            Err(err) => {
+                prompt.error = Some(err);
+                Effect::None
+            }
+        }
+    }
+
+    /// Validates and submits the Kids Mode passkey setup modal.
+    pub fn submit_kids_passkey_set(&mut self) -> Effect {
+        let Some(prompt) = &mut self.kids_passkey_set else { return Effect::None };
+        let trimmed = prompt.passkey.trim().to_owned();
+        if trimmed.len() < 4 {
+            prompt.error = Some("Enter a passkey of at least 4 characters.".into());
+            return Effect::None;
+        }
+        self.kids_passkey_set = None;
+        Effect::KidsSetPasskey(Some(trimmed))
     }
 
     /// Validates and begins connecting from the manual Server Key modal.
@@ -1514,6 +1720,8 @@ impl Setup {
         self.custom_theme_open = false;
         self.confirm = None;
         self.server_pair = None;
+        self.create_key = None;
+        self.kids_passkey_set = None;
         self.said = None;
         self.controller_editor.capture = None;
         self.core_settings.prompt = None;
@@ -3447,6 +3655,12 @@ impl Setup {
         if let Some(prompt) = &self.server_pair {
             return prompt.field.map(|f| 10 + f as u32);
         }
+        if let Some(prompt) = &self.create_key {
+            return prompt.field.map(|f| 20 + f as u32);
+        }
+        if self.kids_passkey_set.is_some() {
+            return Some(30);
+        }
         let field = self.igdb_focus.map(|field| 1 + field as u32);
         self.core_settings.prompt.as_ref().map_or(field, |_| Some(0))
     }
@@ -3458,6 +3672,12 @@ impl Setup {
         }
         if let Some(prompt) = &self.server_pair {
             return !prompt.busy && prompt.field.is_some();
+        }
+        if let Some(prompt) = &self.create_key {
+            return prompt.field.is_some();
+        }
+        if self.kids_passkey_set.is_some() {
+            return true;
         }
         self.core_settings.prompt.is_some()
             || self.igdb_focus.is_some()
@@ -3497,6 +3717,41 @@ impl Setup {
             for ch in typed.chars() {
                 if !ch.is_control() && !ch.is_whitespace() && buf.chars().count() < 256 {
                     buf.push(ch);
+                }
+            }
+            return;
+        }
+        if let Some(prompt) = &mut self.create_key {
+            let Some(field) = prompt.field else { return };
+            prompt.error = None;
+            let buf = match field {
+                CreateKeyField::Name => &mut prompt.name,
+                CreateKeyField::Systems => &mut prompt.systems,
+            };
+            if typed == "\x15" {
+                buf.clear();
+            } else if typed == "\x08" {
+                buf.pop();
+            } else {
+                for ch in typed.chars() {
+                    if !ch.is_control() && buf.chars().count() < 120 {
+                        buf.push(ch);
+                    }
+                }
+            }
+            return;
+        }
+        if let Some(prompt) = &mut self.kids_passkey_set {
+            prompt.error = None;
+            if typed == "\x15" {
+                prompt.passkey.clear();
+            } else if typed == "\x08" {
+                prompt.passkey.pop();
+            } else {
+                for ch in typed.chars() {
+                    if !ch.is_control() && prompt.passkey.chars().count() < 32 {
+                        prompt.passkey.push(ch);
+                    }
                 }
             }
             return;
@@ -3651,6 +3906,47 @@ impl Setup {
                     }
                     _ => return Effect::None,
                 }
+            }
+        }
+
+        // Scoped Create Key modal over Settings -> Server
+        if self.create_key.is_some() {
+            match button {
+                Button::East => {
+                    self.create_key = None;
+                    return Effect::None;
+                }
+                Button::South => return self.submit_create_key(),
+                Button::L1 | Button::R1 => {
+                    if let Some(prompt) = &mut self.create_key {
+                        let next = prompt.role.next();
+                        prompt.set_role(next);
+                    }
+                    return Effect::None;
+                }
+                Button::Down | Button::Select => {
+                    if let Some(prompt) = &mut self.create_key {
+                        prompt.field = match prompt.field {
+                            Some(CreateKeyField::Name) => Some(CreateKeyField::Systems),
+                            _ => Some(CreateKeyField::Name),
+                        };
+                        crate::draw::caret_reset();
+                    }
+                    return Effect::None;
+                }
+                _ => return Effect::None,
+            }
+        }
+
+        // Kids Mode passkey setup modal over Settings -> Server
+        if self.kids_passkey_set.is_some() {
+            match button {
+                Button::East => {
+                    self.kids_passkey_set = None;
+                    return Effect::None;
+                }
+                Button::South => return self.submit_kids_passkey_set(),
+                _ => return Effect::None,
             }
         }
 

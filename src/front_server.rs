@@ -58,6 +58,14 @@ enum Done {
     Streaming(Box<Result<(Prepared, ServerProfile), String>>),
     /// Someone came into a room, or did not.
     CameIn(Arc<Way>, Box<Result<Prepared, NotIn>>),
+    /// A scoped key was minted on the server.
+    CreatedKey(Result<(crate::server_client::CreatedKey, String), String>),
+    /// Kids catalog updated on the server.
+    KidsUpdated(Result<crate::access::KidsMutateReply, String>),
+    /// Kids passkey updated on the server.
+    KidsPasskeySet(Result<crate::access::KidsPasskeySetReply, String>),
+    /// Kids passkey checked on the server.
+    KidsPasskeyVerified(Result<crate::access::KidsPasskeyVerifyReply, String>),
 }
 
 /// A room to come into.
@@ -246,6 +254,13 @@ impl Front {
         self.server.jobs.clear();
         self.server_mode = false;
         self.server_info = crate::setup::ServerInfo::default();
+        self.home.set_permissions(crate::access::KeyPermissions::unrestricted());
+        self.home.set_kids_games(self.settings.kids_games.clone());
+        self.home.set_kids_mode(
+            self.settings.kids_mode,
+            false,
+            !self.settings.kids_passkey_hash.is_empty(),
+        );
         if shown {
             match Meta::open(&self.data, &self.data.join("library.sqlite"), self.settings.online) {
                 Ok(mut meta) => {
@@ -351,6 +366,69 @@ impl Front {
                     }
                 },
                 Done::CameIn(way, came) => self.came_in(&way, *came),
+                Done::CreatedKey(res) => match res {
+                    Ok((created, fallback_name)) => {
+                        let kname = created
+                            .info
+                            .as_ref()
+                            .map(|i| i.name.clone())
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or(fallback_name);
+                        let kprof = created
+                            .info
+                            .as_ref()
+                            .map(|i| i.profile.clone())
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or_else(|| self.server_info.current_profile_name.clone());
+                        self.server_info.last_created_key = Some(created.key);
+                        self.server_info.last_created_qr = Some(created.pairing_string);
+                        self.server_info.last_created_browser_url = Some(created.browser_url);
+                        self.server_info.last_created_key_name = Some(kname.clone());
+                        self.server_info.last_created_key_profile = Some(kprof);
+                        if let Some(setup) = &mut self.setup {
+                            setup.facts.server_info = self.server_info.clone();
+                            setup.said = Some(format!("Created key \"{kname}\""));
+                        }
+                        self.sync_server();
+                        self.changed = true;
+                    }
+                    Err(e) => self.say_anywhere(format!("Could not create key: {e}")),
+                },
+                Done::KidsUpdated(res) => match res {
+                    Ok(reply) => {
+                        self.server_info.kids_games = reply.keys.clone();
+                        self.home.set_kids_games(reply.keys);
+                        if let Some(setup) = &mut self.setup {
+                            setup.facts.server_info = self.server_info.clone();
+                        }
+                        self.changed = true;
+                    }
+                    Err(e) => self.say_anywhere(format!("Could not update Kids list: {e}")),
+                },
+                Done::KidsPasskeySet(res) => match res {
+                    Ok(reply) => {
+                        self.server_info.kids_passkey_configured = reply.passkey_configured;
+                        self.home.set_kids_mode(
+                            self.home.kids_mode,
+                            self.home.kids_enforced,
+                            reply.passkey_configured,
+                        );
+                        if let Some(setup) = &mut self.setup {
+                            setup.facts.server_info = self.server_info.clone();
+                            setup.said = Some(if reply.passkey_configured {
+                                "Saved Kids Mode passkey on server.".into()
+                            } else {
+                                "Cleared Kids Mode passkey on server.".into()
+                            });
+                        }
+                        self.changed = true;
+                    }
+                    Err(e) => self.say_anywhere(format!("Could not update Kids passkey: {e}")),
+                },
+                Done::KidsPasskeyVerified(res) => match res {
+                    Ok(reply) => self.apply_kids_passkey_result(reply.valid, reply.error),
+                    Err(e) => self.apply_kids_passkey_result(false, Some(e)),
+                },
                 Done::Got { game, here, files, saves, warning } => {
                     // The player chose another game while this one was coming.
                     if self.server.coming.as_ref().is_none_or(|coming| coming.path != game) {
@@ -444,6 +522,10 @@ impl Front {
 
     /// Looks at what a game is of, to download it to the own library.
     fn download_game(&mut self, path: &Path) {
+        if !self.home.permissions.allow_download {
+            self.say_anywhere("Downloads are disabled for this server key");
+            return;
+        }
         if let Some(download) = &self.server.download {
             let name = download.name.clone();
             self.say_anywhere(format!("{name} is being downloaded: one at a time"));
@@ -650,6 +732,10 @@ impl Front {
     }
 
     fn ask_saves(&mut self, ask: SaveAsk) {
+        if matches!(ask, SaveAsk::Delete { .. }) && !self.home.permissions.allows_save_delete() {
+            self.say_anywhere("Deleting saves is disabled for this key");
+            return;
+        }
         let Some(server) = self.server() else { return };
         self.in_background(move || {
             let client = ServerClient::new(&server.url, &server.key);
@@ -784,10 +870,24 @@ impl Front {
         self.home.source = None;
         self.home.set_remote_entries(server_sync::to_entries(&found.games));
         self.server_games = found.games;
-        self.server_info = found.info;
+        let mut info = found.info;
+        // Keep one-time created key banner visible across background refreshes until dismissed.
+        if info.last_created_key.is_none() && self.server_info.last_created_key.is_some() {
+            info.last_created_key = self.server_info.last_created_key.clone();
+            info.last_created_qr = self.server_info.last_created_qr.clone();
+            info.last_created_browser_url = self.server_info.last_created_browser_url.clone();
+            info.last_created_key_name = self.server_info.last_created_key_name.clone();
+            info.last_created_key_profile = self.server_info.last_created_key_profile.clone();
+        }
+        self.home.set_permissions(info.permissions.clone());
+        self.home.set_kids_games(info.kids_games.clone());
+        let kids_enforced = info.permissions.is_kids();
+        let kids_active = kids_enforced || self.settings.kids_mode;
+        self.home.set_kids_mode(kids_active, kids_enforced, info.kids_passkey_configured);
+        self.server_info = info;
         self.server_mode = true;
         if let Some((streams, cores)) = found.streams {
-            self.home.server_streaming = streams;
+            self.home.server_streaming = streams && self.home.permissions.allow_stream;
             self.home.server_stream_cores = cores.into_iter().collect();
         }
         if let Some(setup) = &mut self.setup {
@@ -801,6 +901,14 @@ impl Front {
 
     /// Opens a game on the server, in a room that this device hosts, off the window's thread.
     fn open_stream(&mut self, ask: crate::stream_play::Ask) {
+        if !self.home.permissions.allow_stream {
+            self.say_anywhere("Streaming is disabled for this server key");
+            return;
+        }
+        if ask.listed && !self.home.permissions.allow_multiplayer {
+            self.say_anywhere("Multiplayer rooms are disabled for this server key");
+            return;
+        }
         let Some(server) = self.server() else {
             self.say_anywhere("Pair with a server first");
             return;
@@ -1132,6 +1240,56 @@ impl Front {
         self.home.rooms.told(asking);
         self.home.mark_changed();
         self.changed = true;
+    }
+
+    pub(super) fn create_server_key(&mut self, req: crate::access::CreateKeyRequest) {
+        let Some(server) = self.server() else {
+            self.say_anywhere("Pair with a server first");
+            return;
+        };
+        let fallback_name = req.name.clone();
+        self.in_background(move || {
+            let client = ServerClient::new(&server.url, &server.key);
+            Done::CreatedKey(client.create_key_with(&req).map(|c| (c, fallback_name)))
+        });
+    }
+
+    pub(super) fn sync_kids_toggle(&mut self, toggle: crate::home::KidsGameToggle) {
+        let Some(server) = self.server() else { return };
+        self.in_background(move || {
+            let client = ServerClient::new(&server.url, &server.key);
+            let res = if toggle.add {
+                client.add_kids_game(
+                    Some(&toggle.key),
+                    toggle.game_id.as_deref(),
+                    Some(&toggle.system),
+                    Some(&toggle.title),
+                    None,
+                )
+            } else {
+                client.remove_kids_game(Some(&toggle.key), toggle.game_id.as_deref(), None)
+            };
+            Done::KidsUpdated(res)
+        });
+    }
+
+    pub(super) fn set_server_kids_passkey(&mut self, passkey: Option<String>) {
+        let Some(server) = self.server() else { return };
+        self.in_background(move || {
+            let client = ServerClient::new(&server.url, &server.key);
+            Done::KidsPasskeySet(client.set_kids_passkey(passkey.as_deref(), None))
+        });
+    }
+
+    pub(super) fn verify_server_kids_passkey(&mut self, passkey: String) {
+        let Some(server) = self.server() else {
+            self.apply_kids_passkey_result(false, Some("No server connected".into()));
+            return;
+        };
+        self.in_background(move || {
+            let client = ServerClient::new(&server.url, &server.key);
+            Done::KidsPasskeyVerified(client.verify_kids_passkey(&passkey))
+        });
     }
 
     pub(super) fn refresh_signin(&mut self) {

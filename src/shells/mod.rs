@@ -306,6 +306,27 @@ pub(crate) fn draw_overlays(home: &mut Home, canvas: &mut Canvas<'_>, overlay: R
     if home.info_overlay.is_some() {
         home.draw_info_overlay(canvas, overlay, u);
     }
+    if home.kids_passkey_modal.is_some() {
+        home.draw_kids_passkey_modal(canvas, overlay, u);
+    }
+    if !home.has_modal()
+        && let Some(badge) = home.mode_badge_label()
+    {
+        let c = home.theme.colours;
+        let pad_x = 12.0 * u;
+        let bh = 24.0 * u;
+        let bw = home.text.width(&badge, 11.0 * u, Face::Bold) + pad_x * 2.0;
+        let br = Rect::new(overlay.x + (overlay.w - bw) * 0.5, overlay.y + 6.0 * u, bw, bh);
+        canvas.rounded(br, bh * 0.5, c.accent);
+        home.text.draw_centred(
+            canvas,
+            (br.x + br.w * 0.5, br.y + br.h * 0.5 + 3.5 * u),
+            &badge,
+            11.0 * u,
+            Face::Bold,
+            c.on_accent,
+        );
+    }
     if home.start_menu.is_some() {
         home.draw_start_menu(canvas, overlay, u);
     }
