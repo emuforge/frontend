@@ -135,6 +135,17 @@ impl Entry {
             return name_parts(label).0;
         }
         let (name, _) = file_name_parts(&self.path);
+        // For Switch 2 files named only by a 16-hex program ID, prefer the core's NACP title.
+        if SYSTEMS[self.system].folder == crate::identify::NX2_FOLDER
+            && is_hex_program_id(&name)
+            && let Some(label) = self
+                .identity
+                .as_ref()
+                .and_then(|i| i.label.as_deref())
+                .filter(|l| !l.trim().is_empty())
+        {
+            return label.trim().to_owned();
+        }
         if !name.is_empty() {
             return name;
         }
@@ -150,6 +161,19 @@ impl Entry {
     /// Whether it is an arcade set.
     pub fn is_arcade(&self) -> bool {
         SYSTEMS[self.system].folder == ARCADE_FOLDER
+    }
+
+    /// The exact hardware subsystem for this game (distinguishing e.g. Atari 2600 vs 5200 vs 7800,
+    /// Mega Drive vs Sega CD vs Sega 32X, Game Boy vs Game Boy Color, PC Engine vs PC Engine CD).
+    #[must_use]
+    pub fn subsystem(&self) -> crate::subsystems::Subsystem {
+        crate::subsystems::classify(self.system, &self.path, self.title, self.is_disc())
+    }
+
+    /// Short human-readable file format badge (e.g. `"BIN/CUE"`, `"CHD"`, `"ZIP"`, `"A52"`).
+    #[must_use]
+    pub fn file_format(&self) -> std::borrow::Cow<'static, str> {
+        crate::subsystems::file_format(&self.path)
     }
 
     /// The name of a Neo Geo's set, whose file has only its short one ("mslug.zip").
@@ -172,6 +196,9 @@ impl Entry {
     /// file's hashes unless it is one. A name match or a manual one can have none either way: there
     /// the kind of file says it, and for a ZIP the title.
     pub fn is_disc(&self) -> bool {
+        if SYSTEMS[self.system].folder == crate::identify::NX2_FOLDER {
+            return false;
+        }
         let Some(identity) = &self.identity else { return false };
         if identity.file.is_some() || self.is_set() {
             return false;
@@ -429,10 +456,18 @@ fn core_is_there(system: usize) -> bool {
     crate::cores::loaded(SYSTEMS[system].desktop.id).is_some()
 }
 
-/// Whether a disc was made out without its core, which is there now and knows its own id.
+/// Whether a filename stem is a bare 16-character hex program ID (e.g. `0100123456789000`).
+fn is_hex_program_id(stem: &str) -> bool {
+    stem.len() == 16 && stem.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Whether a disc or core-identified container (such as Switch 2 `.nx`/`.nup`) was fingerprinted
+/// without its core, which is now loaded and can read its canonical ID.
 #[cfg(not(target_family = "wasm"))]
 fn disc_stale(system: usize, path: &Path, by_core: bool) -> bool {
-    !by_core && crate::identify::is_disc_of(SYSTEMS[system].folder, path) && core_is_there(system)
+    !by_core
+        && crate::identify::needs_core_id(SYSTEMS[system].folder, path)
+        && core_is_there(system)
 }
 
 /// The library.
@@ -668,7 +703,7 @@ impl Library {
                     if !by_core
                         && !again
                         && entry.id_kind == IdKind::Hash
-                        && crate::identify::is_disc_of(sys_folder, &path)
+                        && crate::identify::needs_core_id(sys_folder, &path)
                     {
                         self.unsure.insert((*system, path.clone()));
                     }
@@ -676,7 +711,10 @@ impl Library {
                     // Pass 1: Instant offline name match (zero ROM decompression / hashing).
                     let (stem_name, stem_tags) = file_name_parts(&path);
                     let is_disc = crate::identify::is_disc_of(sys_folder, &path);
-                    let fast = if sys_folder == ARCADE_FOLDER || sys_folder == "xbox" {
+                    let fast = if sys_folder == ARCADE_FOLDER
+                        || sys_folder == "xbox"
+                        || sys_folder == crate::identify::NX2_FOLDER
+                    {
                         None
                     } else if sys_folder == crate::identify::NEOGEO_FOLDER
                         && let Some((set, name)) = crate::identify::neogeo_set(&path)
@@ -1211,7 +1249,7 @@ impl Library {
                     found.id_kind.as_i64(),
                 ])?;
                 if let (false, Some(at)) = (found.by_core, crate::system(system))
-                    && crate::identify::is_disc_of(system, &found.path)
+                    && crate::identify::needs_core_id(system, &found.path)
                 {
                     self.unsure.insert((at, found.path.clone()));
                 }
@@ -1703,5 +1741,33 @@ mod tests {
         ] {
             assert!(of(alone).is_empty(), "{alone}");
         }
+    }
+
+    #[test]
+    fn switch2_entries_are_not_discs_and_use_nacp_label_for_hex_filenames() {
+        let nx2 = crate::system(crate::identify::NX2_FOLDER).expect("nx2 system");
+        let entry = Entry {
+            system: nx2,
+            path: PathBuf::from("/roms/nx2/0100123456789000.nx"),
+            size: 1024,
+            modified: 1,
+            identity: Some(Identity {
+                id: "0100123456789000".into(),
+                label: Some("Mario Kart World".into()),
+                serial: Some("0100123456789000".into()),
+                ..Identity::default()
+            }),
+            id_kind: IdKind::Hash,
+            failed: None,
+            title: None,
+            plays: 0,
+            played: None,
+        };
+        assert!(!entry.is_disc());
+        assert_eq!(entry.name(), "Mario Kart World");
+        assert_eq!(
+            crate::meta::ProviderChoice::of_game(&entry),
+            crate::meta::ProviderChoice::IGDB_ONLY
+        );
     }
 }

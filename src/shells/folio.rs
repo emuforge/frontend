@@ -1030,9 +1030,11 @@ fn draw_folio_spotlight_and_gallery(home: &mut Home, canvas: &mut Canvas<'_>, ar
                 kx += drawn + 10.0 * u;
             }
         }
+        let sub = game.subsystem();
+        let fmt = game.file_format();
         let cat_id = match year {
-            Some(v) => format!("{}  ·  {v}", sys.name.to_ascii_uppercase()),
-            None => sys.name.to_ascii_uppercase(),
+            Some(v) => format!("{}  ·  {fmt}  ·  {v}", sub.label.to_ascii_uppercase()),
+            None => format!("{}  ·  {fmt}", sub.label.to_ascii_uppercase()),
         };
         let cat_fit = home.text.fit(&cat_id, 10.5 * u, Face::Mono, (ix + iw - kx).max(60.0 * u));
         home.text.draw(canvas, (kx, sp.y + 13.0 * u), &cat_fit, 10.5 * u, Face::Mono, c.dim);
@@ -1990,7 +1992,15 @@ fn draw_folio_table(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f32
         if home.sort_mode == 0 { c.accent } else { c.dim },
     );
     home.hits.push((Rect::new(col_title - 4.0, hdr.y, title_col_w, hdr_h), Hit::SortBy(0)));
-    home.text.draw(canvas, (col_sys, hbl), "SYSTEM", 10.0 * u, Face::MonoBold, c.dim);
+    home.text.draw(
+        canvas,
+        (col_sys, hbl),
+        if home.sort_mode == 3 { "SYSTEM *" } else { "SYSTEM" },
+        10.0 * u,
+        Face::MonoBold,
+        if home.sort_mode == 3 { c.accent } else { c.dim },
+    );
+    home.hits.push((Rect::new(col_sys - 4.0, hdr.y, col_sys_w, hdr_h), Hit::SortBy(3)));
     home.text.draw(
         canvas,
         (col_year, hbl),
@@ -2051,7 +2061,8 @@ fn draw_folio_table(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f32
         let tfit = home.text.fit(&name, 14.5 * u, Face::SerifBold, title_col_w);
         home.text.draw(canvas, (col_title, rbl), &tfit, 14.5 * u, Face::SerifBold, c.text);
 
-        let sfit = home.text.fit(SYSTEMS[entry.system].label, 12.0 * u, Face::Regular, col_sys_w);
+        let sys_fmt = format!("{} · {}", entry.subsystem().label, entry.file_format());
+        let sfit = home.text.fit(&sys_fmt, 12.0 * u, Face::Regular, col_sys_w);
         home.text.draw(canvas, (col_sys, rbl), &sfit, 12.0 * u, Face::Regular, c.dim);
 
         let facts = home.facts_only_of(&entry);

@@ -87,6 +87,9 @@ pub struct Front {
     /// Games cached from the active native `emuserver` session.
     #[cfg(not(target_family = "wasm"))]
     pub server_games: Vec<crate::remote::RemoteGame>,
+    /// Background remote markdown documentation fetcher & cache (`Settings -> Docs`).
+    #[cfg(not(target_family = "wasm"))]
+    docs_worker: crate::docs_viewer::DocsWorker,
 }
 
 impl Front {
@@ -108,6 +111,7 @@ impl Front {
         home.set_kids_mode(settings.kids_mode, false, !settings.kids_passkey_hash.is_empty());
         home.search_limit_to_tab = settings.search_limit_to_tab;
         home.set_hide_unidentified(settings.hide_unidentified);
+        home.set_sort_mode(settings.sort_mode);
         home.is_fullscreen = settings.fullscreen;
         home.mobile_mode = settings.mobile_mode;
         home.ports = settings.port_tunings();
@@ -130,6 +134,8 @@ impl Front {
             }
         }
         let updater = crate::cores::CoreUpdater::new(data.clone());
+        #[cfg(not(target_family = "wasm"))]
+        let docs_worker = crate::docs_viewer::DocsWorker::new(data.clone());
         let last_updater_version = updater.version();
         home.core_phase = updater.snapshot().phase;
         let last_loaded_cores = crate::cores::loaded_count();
@@ -179,6 +185,8 @@ impl Front {
             waker: Waker::none(),
             #[cfg(not(target_family = "wasm"))]
             server_games: Vec::new(),
+            #[cfg(not(target_family = "wasm"))]
+            docs_worker,
         }
     }
 
@@ -645,6 +653,9 @@ impl Front {
             Effect::HideUnidentified => {
                 self.home.set_hide_unidentified(self.settings.hide_unidentified);
             }
+            Effect::SortMode => {
+                self.home.set_sort_mode(self.settings.sort_mode);
+            }
             Effect::Fullscreen => {
                 self.home.is_fullscreen = self.settings.fullscreen;
                 self.fullscreen = Some(self.settings.fullscreen);
@@ -766,6 +777,34 @@ impl Front {
                 if let Some(setup) = &mut self.setup {
                     setup.said = Some(msg);
                 }
+                return;
+            }
+            Effect::DocsScroll(cmd) => {
+                self.view.apply_docs_scroll(cmd);
+                self.changed = true;
+                return;
+            }
+            Effect::FetchDoc(req) => {
+                self.view.apply_docs_scroll(crate::docs_viewer::DocsScroll::Top);
+                #[cfg(not(target_family = "wasm"))]
+                {
+                    self.docs_worker.fetch(req);
+                }
+                #[cfg(target_family = "wasm")]
+                if let Some(setup) = &mut self.setup {
+                    let msg = "Remote docs open on emuforge.org in browser mode - use GitHub above"
+                        .to_owned();
+                    if req.is_summary {
+                        setup.docs.set_toc(&req.repo, crate::docs_viewer::LoadState::Error(msg));
+                    } else {
+                        setup.docs.set_doc(
+                            &req.repo,
+                            &req.path,
+                            crate::docs_viewer::LoadState::Error(msg),
+                        );
+                    }
+                }
+                self.changed = true;
                 return;
             }
             Effect::OpenFolder(path) => {
@@ -1315,6 +1354,10 @@ impl Front {
             self.settings.search_limit_to_tab = self.home.search_limit_to_tab;
             self.keep();
         }
+        if self.home.sort_mode != self.settings.sort_mode {
+            self.settings.sort_mode = self.home.sort_mode;
+            self.keep();
+        }
         if self.home.take_favorites_changed() {
             self.settings.favorites = self.home.favorites().to_vec();
             self.keep();
@@ -1368,6 +1411,7 @@ impl View for Front {
         self.updater.set_waker(waker.clone());
         #[cfg(not(target_family = "wasm"))]
         {
+            self.docs_worker.set_waker(waker.clone());
             self.waker = waker.clone();
             crate::server_download::clean(&self.data);
             if !self.shows_server() {
@@ -1719,6 +1763,7 @@ impl View for Front {
                 self.view.clear_state_thumbs();
                 setup.apply_saves_hit(sh)
             }
+            Hit::Docs(dh) => setup.apply_docs_hit(dh, settings.online),
             Hit::FilePendingReport(idx) => Effect::FilePendingReport(idx),
             Hit::OpenUrl(url) => Effect::OpenUrl(url.to_owned()),
             Hit::RestartApp => Effect::RestartApp,
@@ -2110,6 +2155,20 @@ impl View for Front {
         }
         #[cfg(not(target_family = "wasm"))]
         self.server_woken();
+        #[cfg(not(target_family = "wasm"))]
+        for reply in self.docs_worker.drain() {
+            if let Some(setup) = &mut self.setup {
+                match reply {
+                    crate::docs_viewer::DocsReply::Summary { repo, state } => {
+                        setup.docs.set_toc(&repo, state);
+                    }
+                    crate::docs_viewer::DocsReply::Document { repo, path, state } => {
+                        setup.docs.set_doc(&repo, &path, state);
+                    }
+                }
+            }
+            self.changed = true;
+        }
         if let Some(res) = self.home.meta.as_mut().and_then(Meta::take_igdb_test) {
             self.handle_igdb_test(res);
         }
@@ -2155,7 +2214,14 @@ impl View for Front {
         let server = self.server_next();
         #[cfg(target_family = "wasm")]
         let server = None;
-        [home, setup_anim, caret, auth_spinner, server].into_iter().flatten().min()
+        #[cfg(not(target_family = "wasm"))]
+        let docs = self
+            .docs_worker
+            .is_busy()
+            .then(|| Instant::now() + std::time::Duration::from_millis(150));
+        #[cfg(target_family = "wasm")]
+        let docs = None;
+        [home, setup_anim, caret, auth_spinner, server, docs].into_iter().flatten().min()
     }
 
     fn close(&mut self) -> Flow {

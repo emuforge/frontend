@@ -29,6 +29,7 @@ pub mod controllers_view;
 pub mod core_settings;
 pub mod core_settings_view;
 pub mod cores;
+pub mod docs_viewer;
 pub mod draw;
 pub mod folder_names;
 pub mod front;
@@ -86,6 +87,7 @@ pub mod stream_hud;
 #[cfg(not(target_family = "wasm"))]
 pub mod stream_play;
 pub mod style;
+pub mod subsystems;
 pub mod theme;
 pub mod titles;
 #[cfg(not(target_family = "wasm"))]

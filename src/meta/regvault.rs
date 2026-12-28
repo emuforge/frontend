@@ -50,6 +50,8 @@ pub fn systems_for(folder: &str, disc: bool, is_32x: bool, in_list: bool) -> Vec
         "ps2" => vec!["ps2"],
         "dc" | "dreamcast" => vec!["dreamcast"],
         "gc" | "gamecube" => vec!["gamecube"],
+        // Switch 2 is not on REG-Vault and uses IGDB name-matching.
+        "nx2" => Vec::new(),
         "sg1000" => vec!["sg1000"],
         "sms" => vec!["mastersystem", "gamegear"],
         "gg" | "gamegear" => vec!["gamegear"],

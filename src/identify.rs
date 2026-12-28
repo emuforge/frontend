@@ -39,6 +39,10 @@ pub const ARCADE_FOLDER: &str = "arcade";
 /// The folder of the Neo Geo, whose cartridges are sets too, as MAME has them.
 pub const NEOGEO_FOLDER: &str = "neogeo";
 
+/// The folder of the Switch 2, whose containers (`.nx`, `.nup`) are identified by `nx2emu`
+/// (16-hex program id + NACP title) and matched on IGDB by title rather than standard ROM hashes.
+pub const NX2_FOLDER: &str = "nx2";
+
 /// The Neo Geo's sets, by their ZIPs' names, in the order of the list.
 fn neogeo_sets() -> &'static [(&'static str, &'static str)] {
     static SETS: std::sync::OnceLock<Vec<(&str, &str)>> = std::sync::OnceLock::new();
@@ -193,12 +197,13 @@ fn identify_catalog(entry: &crate::cores::CatalogEntry, path: &Path) -> Result<I
         let core_id =
             crate::cores::loaded(entry.emulator_id).and_then(|found| found.identify(path).ok());
 
-        // For disc-based systems (Xbox, Mega CD, PC Engine CD, PS1, PS2, Neo Geo CD), avoid
-        // hashing gigabyte images. Skip `Disc::is_in_zip` entirely for pure cartridge systems so
-        // zipped cartridge ROMs are not opened an extra time.
+        // For disc-based systems (Xbox, Mega CD, PC Engine CD, PS1, PS2, Neo Geo CD) and Switch 2
+        // containers (`.nx`, `.nup`), avoid reading/hashing gigabyte images into memory. Skip
+        // `Disc::is_in_zip` entirely for pure cartridge systems so zipped cartridge ROMs are not
+        // opened an extra time.
         let has_discs = entry.folder == "xbox"
             || entry.extensions.iter().any(|e| matches!(*e, "cue" | "chd" | "iso" | "xiso"));
-        if entry.folder == "xbox" || (has_discs && is_disc(path)) {
+        if entry.folder == "xbox" || entry.folder == NX2_FOLDER || (has_discs && is_disc(path)) {
             if let Some(id) = core_id {
                 let mut identity = Identity {
                     id: id.id,
@@ -213,7 +218,7 @@ fn identify_catalog(entry: &crate::cores::CatalogEntry, path: &Path) -> Result<I
                 }
                 return Ok(identity);
             }
-            // Fallback before the core finishes downloading: lightweight disc fingerprint.
+            // Fallback before the core finishes downloading: lightweight header/size fingerprint.
             return fallback_disc(entry.folder, path);
         }
 
@@ -275,6 +280,12 @@ fn identify_catalog(entry: &crate::cores::CatalogEntry, path: &Path) -> Result<I
 
         Ok(identity)
     }
+}
+
+/// Whether the game in `path` is identified by its core rather than by whole-file cartridge
+/// hashes (discs, Xbox images, and Switch 2 `.nx`/`.nup` containers).
+pub fn needs_core_id(folder: &str, path: &Path) -> bool {
+    folder == NX2_FOLDER || is_disc_of(folder, path)
 }
 
 /// Whether the game in `path` is a disc, whose own id only its core can read.
@@ -526,6 +537,20 @@ mod tests {
         assert_eq!(identity.label.as_deref(), Some("OVERSEAS NAME"));
         assert_eq!(identity.serial.as_deref(), Some("GM 00001009-00"));
         assert_eq!(identity.region.as_deref(), Some("JUE"));
+    }
+
+    #[test]
+    fn switch2_containers_skip_full_cartridge_hashing() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let path = folder.path().join("Sample Switch 2 Game.nx");
+        std::fs::write(&path, b"NX2-TEST-HEADER-BYTES").expect("a file");
+        let nx2 = crate::cores::by_folder(NX2_FOLDER).expect("nx2 catalog entry");
+        assert!(!is_disc_of(NX2_FOLDER, &path));
+        assert!(needs_core_id(NX2_FOLDER, &path));
+        let identity = identify(Kind::Catalog(nx2), &path).expect("nx2 identity");
+        assert!(!identity.id.is_empty());
+        assert!(identity.file.is_none(), "nx2 must not compute whole-file cartridge hashes");
+        assert!(identity.data.is_none());
     }
 }
 

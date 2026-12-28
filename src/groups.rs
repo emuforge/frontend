@@ -136,8 +136,9 @@ pub fn group_with(
         }
         at
     }
-    let mut first: HashMap<(usize, String), usize> = HashMap::new();
+    let mut first: HashMap<(usize, &'static str, String), usize> = HashMap::new();
     for (at, entry) in games.iter().enumerate() {
+        let sub_id = entry.subsystem().id;
         let mut keys = vec![format!("name:{}", plain(&entry.name()))];
         let (file, _) = crate::library::file_name_parts(&entry.path);
         if !file.is_empty() {
@@ -156,14 +157,14 @@ pub fn group_with(
             keys.push(format!("group:{group}"));
         }
         for key in keys {
-            match first.get(&(entry.system, key.clone())) {
+            match first.get(&(entry.system, sub_id, key.clone())) {
                 Some(&other) => {
                     let (a, b) = (root(&mut parent, at), root(&mut parent, other));
                     // The earlier one stays the root, so the groups keep the library's order.
                     parent[a.max(b)] = a.min(b);
                 }
                 None => {
-                    first.insert((entry.system, key), at);
+                    first.insert((entry.system, sub_id, key), at);
                 }
             }
         }
@@ -308,5 +309,22 @@ mod tests {
         let groups = group_with(&games, &USUAL_REGIONS, joined);
         assert_eq!(groups.len(), 2);
         assert_eq!(groups[0].versions, vec![1, 0], "the USA's first");
+    }
+
+    #[test]
+    fn games_on_different_subsystems_stay_in_separate_groups() {
+        let atari = crate::system("atari2600").expect("atari2600");
+        let gb = crate::system("gb").expect("gb");
+        let games = [
+            entry(atari, "/roms/atari2600/Pac-Man (USA).a26", None),
+            entry(atari, "/roms/atari5200/Pac-Man (USA).a52", None),
+            entry(atari, "/roms/atari5200/Pac-Man (Europe).a52", None),
+            entry(atari, "/roms/atari7800/Pac-Man (USA).a78", None),
+            entry(gb, "/roms/gb/Aladdin (USA).gb", None),
+            entry(gb, "/roms/gbc/Aladdin (USA).gbc", None),
+        ];
+        let groups = group(&games);
+        assert_eq!(groups.len(), 5, "each subsystem keeps its own group, while 5200 regions merge");
+        assert_eq!(groups[1].versions, vec![1, 2]);
     }
 }

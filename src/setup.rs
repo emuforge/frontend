@@ -16,6 +16,7 @@ use crate::controllers_view::CtrlHit;
 use crate::core_settings::{
     self, CoreProfileStore, MAX_PROFILE_NAME_LEN, ProfileTarget, SettingCategory,
 };
+use crate::docs_viewer::{DocsHit, DocsPage, DocsRequest, DocsScroll, DocsState, LoadState};
 use crate::icons::ui;
 use crate::meta::ProviderChoice;
 use crate::meta::creds::Credentials;
@@ -44,13 +45,15 @@ pub enum Category {
     Saves,
     /// Self-hosted emuserver administration (ROM folders, keys, scraper, sign out).
     Server,
+    /// Remote system and emulator markdown documentation fetched from GitHub.
+    Docs,
     /// Version and open-source attributions.
     About,
 }
 
 impl Category {
     /// All categories in sidebar order on desktop.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Library,
         Self::Cores,
         Self::CoreSettings,
@@ -59,15 +62,16 @@ impl Category {
         Self::Controllers,
         Self::Appearance,
         Self::Server,
+        Self::Docs,
         Self::About,
     ];
 
     /// All categories in sidebar order when connected to `emuserver`.
-    pub const SERVER_ALL: [Self; 9] = Self::ALL;
+    pub const SERVER_ALL: [Self; 10] = Self::ALL;
 
     /// Categories shown on mobile platforms (Android and iOS), where cores are bundled in the app
     /// package and cannot be downloaded or switched separately.
-    pub const MOBILE_ALL: [Self; 8] = [
+    pub const MOBILE_ALL: [Self; 9] = [
         Self::Library,
         Self::CoreSettings,
         Self::Saves,
@@ -75,6 +79,7 @@ impl Category {
         Self::Controllers,
         Self::Appearance,
         Self::Server,
+        Self::Docs,
         Self::About,
     ];
 
@@ -101,6 +106,7 @@ impl Category {
             Self::CoreSettings => "Core Settings",
             Self::Saves => "Saves",
             Self::Server => "Server",
+            Self::Docs => "Docs",
             Self::About => "About",
         }
     }
@@ -116,6 +122,7 @@ impl Category {
             Self::CoreSettings => ui::SLIDERS,
             Self::Saves => ui::DATABASE,
             Self::Server => ui::GEAR,
+            Self::Docs => ui::LIST,
             Self::About => ui::INFO,
         }
     }
@@ -590,6 +597,7 @@ enum Act {
     Regions,
     SearchLimit,
     HideUnidentified,
+    SortMode,
     Folder(Place),
     AddFolder,
     Region(String),
@@ -804,6 +812,8 @@ pub enum Effect {
     SearchLimit,
     /// Persist and apply hiding unidentified and unsupported ROMs from the library.
     HideUnidentified,
+    /// Persist and apply library sort order change.
+    SortMode,
     /// Persist and apply fullscreen change.
     Fullscreen,
     /// Persist and apply mobile/touch UI mode override.
@@ -850,6 +860,10 @@ pub enum Effect {
     FilePendingReport(usize),
     /// Open an external URL (GitHub issue, emuforge/harness docs) in the player's browser.
     OpenUrl(String),
+    /// Fetch a remote or cached markdown TOC or document in the background.
+    FetchDoc(DocsRequest),
+    /// Scroll the Settings -> Docs reader view.
+    DocsScroll(DocsScroll),
     /// Open a local folder in the desktop file manager.
     OpenFolder(PathBuf),
     /// Restore general frontend settings to defaults and apply live.
@@ -1519,6 +1533,8 @@ pub struct Setup {
     pub core_settings: CoreSettingsUi,
     /// Battery saves & savestates management UI state (`Category::Saves`).
     pub saves: SavesUi,
+    /// Remote markdown documentation viewer state (`Category::Docs`).
+    pub docs: DocsState,
     /// How many co-op rooms are live on the servers that this device knows.
     pub live_rooms: usize,
     main_chosen: usize,
@@ -1611,6 +1627,7 @@ impl Setup {
             custom_hsv: rgb_to_hsv(CustomTheme::default().get(CustomSlot::Accent)),
             core_settings: CoreSettingsUi::default(),
             saves: SavesUi::default(),
+            docs: DocsState::default(),
             live_rooms: 0,
             main_chosen: 1,
             holding: None,
@@ -1751,6 +1768,9 @@ impl Setup {
             if self.facts.server_mode {
                 self.saves.asks.push(SaveAsk::All);
             }
+        }
+        if cat == Category::Docs {
+            self.docs.reader_btn = None;
         }
         self.chosen = first_choosable(&self.rows(settings));
     }
@@ -2890,6 +2910,13 @@ impl Setup {
                 SavesPage::CoreGames { display_name, .. } => format!("Saves - {display_name}"),
                 SavesPage::GameDetail { title, .. } => format!("Saves - {title}"),
             },
+            Page::Main if self.category == Category::Docs => match &self.docs.page {
+                DocsPage::Systems => "Settings".into(),
+                DocsPage::Topics { repo_idx } => crate::docs_viewer::doc_repos()
+                    .get(*repo_idx)
+                    .map_or_else(|| "Docs".into(), |r| format!("Docs - {}", r.label)),
+                DocsPage::Reader { title, .. } => format!("Docs - {title}"),
+            },
             Page::Main => "Settings".into(),
             Page::BrowseRoot(_) => "Choose ROMs Root Folder".into(),
             Page::Folders(system) => format!("{}  -  Override Folders", SYSTEMS[*system].label),
@@ -2913,6 +2940,9 @@ impl Setup {
             return true;
         }
         if self.category == Category::Saves && !matches!(self.saves.page, SavesPage::CoreList) {
+            return true;
+        }
+        if self.category == Category::Docs && !matches!(self.docs.page, DocsPage::Systems) {
             return true;
         }
         false
@@ -2961,6 +2991,7 @@ impl Setup {
                 | Category::CoreSettings
                 | Category::Saves
                 | Category::Server
+                | Category::Docs
                 | Category::About => Vec::new(),
             },
             Page::BrowseRoot(browser) => browser_rows_root(browser),
@@ -3050,33 +3081,6 @@ impl Setup {
                 .value(self.provider_named(settings, None))
                 .detail("Download missing box art and descriptions across your library"),
         );
-        rows.push(Row::heading("VERSION SELECTION"));
-        let regions: Vec<String> =
-            settings.regions.iter().take(4).map(|r| region_name(r)).collect();
-        rows.push(
-            Row::new("Region Priority", Kind::Opens, Act::Regions)
-                .icon(ui::GLOBE)
-                .value(regions.join(", "))
-                .detail("Pick which region launches first when you have multiple copies"),
-        );
-        rows.push(
-            Row::new(
-                "Limit Search to Active Tab",
-                Kind::Switch(settings.search_limit_to_tab),
-                Act::SearchLimit,
-            )
-            .icon(ui::SEARCH)
-            .detail("Off searches every system at once; on limits search to the selected tab"),
-        );
-        rows.push(
-            Row::new(
-                "Hide Unidentified Games",
-                Kind::Switch(settings.hide_unidentified),
-                Act::HideUnidentified,
-            )
-            .icon(ui::EYE_SLASH)
-            .detail("Hide unidentified and unsupported ROMs; turn off to inspect or manually identify them"),
-        );
         #[cfg(not(target_family = "wasm"))]
         if info.cache_bytes > 0 || info.cache_entries > 0 {
             rows.push(Row::heading("LOCAL STORAGE"));
@@ -3104,6 +3108,44 @@ impl Setup {
                     .detail(format!("{breakdown} - select to free disk space")),
             );
         }
+        rows.push(Row::heading("VERSION SELECTION"));
+        let regions: Vec<String> =
+            settings.regions.iter().take(4).map(|r| region_name(r)).collect();
+        rows.push(
+            Row::new("Region Priority", Kind::Opens, Act::Regions)
+                .icon(ui::GLOBE)
+                .value(regions.join(", "))
+                .detail("Pick which region launches first when you have multiple copies"),
+        );
+        rows.push(
+            Row::new(
+                "Limit Search to Active Tab",
+                Kind::Switch(settings.search_limit_to_tab),
+                Act::SearchLimit,
+            )
+            .icon(ui::SEARCH)
+            .detail("Off searches every system at once; on limits search to the selected tab"),
+        );
+        rows.push(
+            Row::new(
+                "Hide Unidentified Games",
+                Kind::Switch(settings.hide_unidentified),
+                Act::HideUnidentified,
+            )
+            .icon(ui::EYE_SLASH)
+            .detail("Hide unidentified and unsupported ROMs; turn off to inspect or manually identify them"),
+        );
+        rows.push(
+            Row::new("Sort Order", Kind::Choice, Act::SortMode)
+                .icon(ui::LIST)
+                .value(
+                    crate::home::FORGE_SORTS
+                        .get(settings.sort_mode)
+                        .copied()
+                        .unwrap_or("TITLE A-Z"),
+                )
+                .detail("Order games by title, year, compatibility, or hardware subsystem"),
+        );
         if server {
             return rows;
         }
@@ -3155,6 +3197,20 @@ impl Setup {
                         }
                         _ => "Flyers, marquees, cabinets and history of arcade games; no account",
                     }),
+            );
+        }
+        if crate::system(crate::identify::NX2_FOLDER).is_some() {
+            rows.push(
+                Row::new("Switch 2 Provider", Kind::Fixed, Act::None)
+                    .icon(ui::DATABASE)
+                    .value(if self.igdb_linked() {
+                        "IGDB (Name Match)"
+                    } else {
+                        "IGDB (Link Twitch below)"
+                    })
+                    .detail(
+                        "Switch 2 is not on REG-Vault and has no standard hash; matched by title on IGDB",
+                    ),
             );
         }
         rows.push(
@@ -4012,7 +4068,9 @@ impl Setup {
                         || (self.category == Category::CoreSettings
                             && matches!(self.core_settings.page, CoreSettingsPage::Edit { .. }))
                         || (self.category == Category::Saves
-                            && matches!(self.saves.page, SavesPage::GameDetail { .. })));
+                            && matches!(self.saves.page, SavesPage::GameDetail { .. }))
+                        || (self.category == Category::Docs
+                            && matches!(self.docs.page, DocsPage::Reader { .. })));
                 match button {
                     Button::Start => return Effect::Close,
                     Button::East => {
@@ -4025,6 +4083,9 @@ impl Setup {
                         }
                         if self.category == Category::Saves && self.back_saves() {
                             return Effect::None;
+                        }
+                        if self.category == Category::Docs && self.back_docs() {
+                            return Effect::DocsScroll(DocsScroll::Top);
                         }
                         if !self.sidebar_focus {
                             self.sidebar_focus = true;
@@ -4099,6 +4160,7 @@ impl Setup {
                         }
                         return Effect::None;
                     }
+                    Category::Docs => return self.press_docs(button, settings.online),
                     Category::About => return self.press_about(button),
                     Category::Metadata => return self.press_metadata(button, settings),
                     Category::Library => {}
@@ -5213,6 +5275,250 @@ impl Setup {
         }
     }
 
+    /// Steps one level up inside `Category::Docs`. Returns `true` if handled.
+    pub fn back_docs(&mut self) -> bool {
+        match &self.docs.page {
+            DocsPage::Systems => false,
+            DocsPage::Topics { repo_idx } => {
+                self.docs.selected = *repo_idx;
+                self.docs.reader_btn = None;
+                self.docs.page = DocsPage::Systems;
+                true
+            }
+            DocsPage::Reader { repo_idx, .. } => {
+                let r = *repo_idx;
+                self.docs.reader_btn = None;
+                self.docs.page = DocsPage::Topics { repo_idx: r };
+                true
+            }
+        }
+    }
+
+    /// Applies a mouse, touch, or gamepad hit inside `Category::Docs`.
+    pub fn apply_docs_hit(&mut self, hit: DocsHit, online: bool) -> Effect {
+        self.sidebar_focus = false;
+        let repos = crate::docs_viewer::doc_repos();
+        match hit {
+            DocsHit::Back => {
+                if self.back_docs() {
+                    Effect::DocsScroll(DocsScroll::Top)
+                } else {
+                    Effect::None
+                }
+            }
+            DocsHit::OpenWeb => Effect::OpenUrl(self.docs.current_web_url()),
+            DocsHit::OpenRepo(idx) => {
+                let Some(repo) = repos.get(idx) else { return Effect::None };
+                self.docs.page = DocsPage::Topics { repo_idx: idx };
+                self.docs.selected = 0;
+                self.docs.reader_btn = None;
+                if matches!(self.docs.tocs.get(repo.repo), Some(LoadState::Ready(..))) {
+                    return Effect::DocsScroll(DocsScroll::Top);
+                }
+                self.docs.tocs.insert(repo.repo.to_owned(), LoadState::Loading);
+                Effect::FetchDoc(DocsRequest {
+                    repo: repo.repo.to_owned(),
+                    path: "SUMMARY.md".into(),
+                    is_summary: true,
+                    online,
+                    force_refresh: false,
+                })
+            }
+            DocsHit::OpenPage(page_idx) => {
+                let DocsPage::Topics { repo_idx } = self.docs.page else {
+                    return Effect::None;
+                };
+                let Some(repo) = repos.get(repo_idx) else { return Effect::None };
+                let pages = self.docs.current_pages();
+                let Some((title, path)) = pages.get(page_idx).cloned() else {
+                    return Effect::None;
+                };
+                self.docs.selected = page_idx;
+                self.docs.reader_btn = None;
+                self.docs.page = DocsPage::Reader { repo_idx, path: path.clone(), title };
+                let key = DocsState::doc_key(repo.repo, &path);
+                if matches!(self.docs.docs.get(&key), Some(LoadState::Ready(..))) {
+                    return Effect::DocsScroll(DocsScroll::Top);
+                }
+                self.docs.docs.insert(key, LoadState::Loading);
+                Effect::FetchDoc(DocsRequest {
+                    repo: repo.repo.to_owned(),
+                    path,
+                    is_summary: false,
+                    online,
+                    force_refresh: false,
+                })
+            }
+            DocsHit::Refresh => match &self.docs.page {
+                DocsPage::Systems => Effect::None,
+                DocsPage::Topics { repo_idx } => {
+                    let Some(repo) = repos.get(*repo_idx) else { return Effect::None };
+                    self.docs.tocs.insert(repo.repo.to_owned(), LoadState::Loading);
+                    Effect::FetchDoc(DocsRequest {
+                        repo: repo.repo.to_owned(),
+                        path: "SUMMARY.md".into(),
+                        is_summary: true,
+                        online,
+                        force_refresh: true,
+                    })
+                }
+                DocsPage::Reader { repo_idx, path, .. } => {
+                    let Some(repo) = repos.get(*repo_idx) else { return Effect::None };
+                    let path = path.clone();
+                    let key = DocsState::doc_key(repo.repo, &path);
+                    self.docs.docs.insert(key, LoadState::Loading);
+                    Effect::FetchDoc(DocsRequest {
+                        repo: repo.repo.to_owned(),
+                        path,
+                        is_summary: false,
+                        online,
+                        force_refresh: true,
+                    })
+                }
+            },
+        }
+    }
+
+    fn press_docs(&mut self, button: Button, online: bool) -> Effect {
+        match &self.docs.page {
+            DocsPage::Systems => {
+                let total = crate::docs_viewer::doc_repos().len();
+                if total == 0 {
+                    return Effect::None;
+                }
+                self.docs.selected = self.docs.selected.min(total - 1);
+                match button {
+                    Button::Up => {
+                        self.docs.selected = self.docs.selected.saturating_sub(1);
+                        Effect::None
+                    }
+                    Button::Down => {
+                        self.docs.selected = (self.docs.selected + 1).min(total - 1);
+                        Effect::None
+                    }
+                    Button::Left => {
+                        self.sidebar_focus = true;
+                        Effect::None
+                    }
+                    Button::South => {
+                        self.apply_docs_hit(DocsHit::OpenRepo(self.docs.selected), online)
+                    }
+                    _ => Effect::None,
+                }
+            }
+            DocsPage::Topics { .. } => {
+                let pages = self.docs.current_pages();
+                if let Some(slot) = self.docs.reader_btn {
+                    match button {
+                        Button::Left => {
+                            if slot > 0 {
+                                self.docs.reader_btn = Some(slot - 1);
+                            } else {
+                                self.docs.reader_btn = None;
+                                self.sidebar_focus = true;
+                            }
+                            Effect::None
+                        }
+                        Button::Right => {
+                            self.docs.reader_btn = Some((slot + 1).min(2));
+                            Effect::None
+                        }
+                        Button::Down if !pages.is_empty() => {
+                            self.docs.reader_btn = None;
+                            self.docs.selected = 0;
+                            Effect::None
+                        }
+                        Button::South => match slot {
+                            0 => self.apply_docs_hit(DocsHit::Back, online),
+                            1 => self.apply_docs_hit(DocsHit::Refresh, online),
+                            _ => self.apply_docs_hit(DocsHit::OpenWeb, online),
+                        },
+                        _ => Effect::None,
+                    }
+                } else {
+                    match button {
+                        Button::Up => {
+                            if self.docs.selected > 0 && !pages.is_empty() {
+                                self.docs.selected -= 1;
+                            } else {
+                                self.docs.reader_btn = Some(0);
+                            }
+                            Effect::None
+                        }
+                        Button::Down => {
+                            if !pages.is_empty() {
+                                self.docs.selected = (self.docs.selected + 1).min(pages.len() - 1);
+                            }
+                            Effect::None
+                        }
+                        Button::Left => {
+                            self.sidebar_focus = true;
+                            Effect::None
+                        }
+                        Button::West => self.apply_docs_hit(DocsHit::Refresh, online),
+                        Button::South => {
+                            if pages.is_empty() {
+                                self.apply_docs_hit(DocsHit::Refresh, online)
+                            } else {
+                                let idx = self.docs.selected.min(pages.len() - 1);
+                                self.apply_docs_hit(DocsHit::OpenPage(idx), online)
+                            }
+                        }
+                        _ => Effect::None,
+                    }
+                }
+            }
+            DocsPage::Reader { .. } => match button {
+                Button::Up => {
+                    self.docs.reader_btn = None;
+                    Effect::DocsScroll(DocsScroll::Delta(-72))
+                }
+                Button::Down => {
+                    self.docs.reader_btn = None;
+                    Effect::DocsScroll(DocsScroll::Delta(72))
+                }
+                Button::L1 | Button::L2 => {
+                    self.docs.reader_btn = None;
+                    Effect::DocsScroll(DocsScroll::PagePercent(-75))
+                }
+                Button::R1 | Button::R2 => {
+                    self.docs.reader_btn = None;
+                    Effect::DocsScroll(DocsScroll::PagePercent(75))
+                }
+                Button::Left => match self.docs.reader_btn {
+                    None => {
+                        self.docs.reader_btn = Some(0);
+                        Effect::None
+                    }
+                    Some(0) => {
+                        self.docs.reader_btn = None;
+                        self.sidebar_focus = true;
+                        Effect::None
+                    }
+                    Some(s) => {
+                        self.docs.reader_btn = Some(s - 1);
+                        Effect::None
+                    }
+                },
+                Button::Right => {
+                    self.docs.reader_btn = Some(match self.docs.reader_btn {
+                        None => 1,
+                        Some(s) => (s + 1).min(2),
+                    });
+                    Effect::None
+                }
+                Button::West => self.apply_docs_hit(DocsHit::Refresh, online),
+                Button::South => match self.docs.reader_btn {
+                    Some(0) => self.apply_docs_hit(DocsHit::Back, online),
+                    Some(1) => self.apply_docs_hit(DocsHit::Refresh, online),
+                    Some(2) => self.apply_docs_hit(DocsHit::OpenWeb, online),
+                    _ => Effect::DocsScroll(DocsScroll::PagePercent(50)),
+                },
+                _ => Effect::None,
+            },
+        }
+    }
+
     fn press_about(&mut self, button: Button) -> Effect {
         const URLS: [&str; 3] = [
             "https://github.com/emuforge/frontend/issues/new",
@@ -5538,6 +5844,9 @@ impl Setup {
         if matches!(self.page, Page::Main) && self.category == Category::Saves && self.back_saves()
         {
             return Effect::None;
+        }
+        if matches!(self.page, Page::Main) && self.category == Category::Docs && self.back_docs() {
+            return Effect::DocsScroll(DocsScroll::Top);
         }
         match self.page {
             Page::Main => Effect::Close,
@@ -5950,6 +6259,12 @@ impl Setup {
                 }
                 settings.hide_unidentified = next;
                 Effect::HideUnidentified
+            }
+            Act::SortMode => {
+                let len = crate::home::FORGE_SORTS.len() as isize;
+                let step = if dir == 0 { 1 } else { dir };
+                settings.sort_mode = (settings.sort_mode as isize + step).rem_euclid(len) as usize;
+                Effect::SortMode
             }
             Act::AddFolder if dir == 0 => {
                 let Page::Folders(system) = self.page else { return Effect::None };

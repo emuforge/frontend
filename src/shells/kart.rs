@@ -668,7 +668,8 @@ fn draw_shelf_cartridge(
     let year = facts.as_ref().and_then(|f| f.year.as_ref()).map(|y| y.value);
     let sys = &SYSTEMS[entry.system];
     let sys_col = c.system(entry.system);
-    let sys_code = short_system_code(sys.folder);
+    let sub = entry.subsystem();
+    let sys_code = sub.short;
     let is_fav = home.is_group_favorite(&group);
 
     let media = Rect::new(rect.x, rect.y, rect.w, art_h);
@@ -790,7 +791,9 @@ fn draw_pvm_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, u: f32) {
     let year = facts.as_ref().and_then(|f| f.year.as_ref()).map(|y| y.value);
     let sys = &SYSTEMS[game.system];
     let sys_col = c.system(game.system);
-    let sys_code = short_system_code(sys.folder);
+    let sub = game.subsystem();
+    let fmt = game.file_format();
+    let sys_code = sub.short;
     let core_name = crate::games::player_for(game.system, &game.path).name().to_owned();
     let is_fav = home.is_group_favorite(&group);
 
@@ -878,8 +881,8 @@ fn draw_pvm_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, u: f32) {
         );
         if drawn > 0.0 {
             let sys_line = year
-                .map(|yr| format!("{} · {yr}", sys.label.to_ascii_uppercase()))
-                .unwrap_or_else(|| sys.label.to_ascii_uppercase());
+                .map(|yr| format!("{} · {fmt} · {yr}", sub.label.to_ascii_uppercase()))
+                .unwrap_or_else(|| format!("{} · {fmt}", sub.label.to_ascii_uppercase()));
             let rem_w = (sw - drawn - 7.0 * u).max(0.0);
             if rem_w >= 44.0 * u {
                 let sys_fit = home.text.fit(&sys_line, 9.5 * u, Face::MonoBold, rem_w);
@@ -897,8 +900,8 @@ fn draw_pvm_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, u: f32) {
     }
     if sy_top == wi.y {
         let sys_line = year
-            .map(|yr| format!("{} · {yr}", sys.label.to_ascii_uppercase()))
-            .unwrap_or_else(|| sys.label.to_ascii_uppercase());
+            .map(|yr| format!("{} · {fmt} · {yr}", sub.label.to_ascii_uppercase()))
+            .unwrap_or_else(|| format!("{} · {fmt}", sub.label.to_ascii_uppercase()));
         let sys_fit = home.text.fit(&sys_line, 9.5 * u, Face::MonoBold, sw);
         home.text.draw(
             canvas,

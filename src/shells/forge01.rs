@@ -514,6 +514,8 @@ fn bus_spec(folder: &str) -> &'static str {
 /// Everything the FORGE-01 views print about one game.
 struct Dossier {
     entry: Entry,
+    subsystem: crate::subsystems::Subsystem,
+    format: std::borrow::Cow<'static, str>,
     title: String,
     facts: Option<std::sync::Arc<Facts>>,
     stage: Option<Stage>,
@@ -585,7 +587,11 @@ impl Dossier {
         let scraped = home.group_scraped(group_at);
         let favorite = home.is_group_favorite(&group);
         let sys_col = home.theme.colours.system(entry.system);
+        let subsystem = entry.subsystem();
+        let format = entry.file_format();
         Self {
+            subsystem,
+            format,
             title,
             stage,
             year,
@@ -612,6 +618,8 @@ impl Dossier {
 
     fn subline(&self) -> String {
         let mut parts = Vec::new();
+        parts.push(self.subsystem.label.to_owned());
+        parts.push(self.format.as_ref().to_owned());
         if !self.dev.is_empty() {
             parts.push(self.dev.clone());
         }
@@ -621,8 +629,7 @@ impl Dossier {
         if !self.genre.is_empty() {
             parts.push(self.genre.clone());
         }
-        if parts.is_empty() {
-            parts.push(self.sys().name.to_owned());
+        if self.dev.is_empty() && self.year.is_none() && self.genre.is_empty() {
             parts.push(bytes(self.entry.size));
         }
         parts.join(" \u{b7} ")
@@ -1594,7 +1601,7 @@ fn draw_game_rows(
         home.text.draw(canvas, (text_x, title_y), &title, ts, Face::Bold, p.ink);
         let ss = 10.0 * u;
         let sub_y = cy + 13.0 * u;
-        let sys_lbl = d.sys().label.to_uppercase();
+        let sys_lbl = d.subsystem.label.to_uppercase();
         let sw = home.text.draw(
             canvas,
             (text_x, sub_y),
@@ -1603,7 +1610,7 @@ fn draw_game_rows(
             Face::MonoBold,
             d.sys_col.lerp(p.ink, if p.light { 0.25 } else { 0.0 }),
         );
-        let mut rest = String::new();
+        let mut rest = format!(" \u{b7} {}", d.format);
         if let Some(y) = d.year {
             rest.push_str(&format!(" \u{b7} {y}"));
         }
@@ -2345,8 +2352,11 @@ fn draw_hero_stage(
     // Meta strip chips.
     let cy = y - 9.0 * u;
     let mut cx = left.x;
-    let sys_lbl = d.sys().label.to_uppercase();
+    let sys_lbl = d.subsystem.label.to_uppercase();
     cx += tag_chip(canvas, &mut home.text, cx, cy, &sys_lbl, Chip::Tint(d.sys_col), p, u) + 8.0 * u;
+    if cx + chip_w(&home.text, &d.format, u) < left.x + left.w {
+        cx += tag_chip(canvas, &mut home.text, cx, cy, &d.format, Chip::Plain, p, u) + 8.0 * u;
+    }
     let ver = format!("{} ({} VER)", d.region, d.versions);
     if cx + chip_w(&home.text, &ver, u) < left.x + left.w {
         cx += tag_chip(canvas, &mut home.text, cx, cy, &ver, Chip::Ver, p, u) + 8.0 * u;
@@ -2628,7 +2638,7 @@ fn draw_hero_shelf(
             p.ink,
         );
         let sy = r.y + r.h - if phone { 10.0 * u } else { 12.0 * u };
-        let sys_lbl = d.sys().label.to_uppercase();
+        let sys_lbl = format!("{} \u{b7} {}", d.subsystem.short, d.format);
         let lw = led_w(&home.text, d.stage, false, u);
         let show_led = r.w >= lw + 36.0 * u;
         let sys_room = if show_led { (r.w - 22.0 * u - lw).max(12.0 * u) } else { text_room };
@@ -2718,7 +2728,7 @@ fn draw_wall(home: &mut Home, canvas: &mut Canvas<'_>, work: Rect, p: &Pal, u: f
         cover_art(home, canvas, art, &d, p, if phone { u * 0.82 } else { u }, phone && !has_pic);
         canvas.fill(Rect::new(art.x, art.y + art.h, art.w, 1.0), p.border);
         if has_pic {
-            let pill_txt = format!("{} \u{b7} {}", d.sys().label.to_uppercase(), d.region);
+            let pill_txt = format!("{} \u{b7} {}", d.subsystem.short, d.format);
             let pf =
                 home.text.fit(&pill_txt, 9.0 * u, Face::MonoBold, (art.w - 32.0 * u).max(16.0 * u));
             let pw = home.text.width(&pf, 9.0 * u, Face::MonoBold) + 10.0 * u;
@@ -2867,6 +2877,7 @@ fn draw_table(home: &mut Home, canvas: &mut Canvas<'_>, work: Rect, p: &Pal, u: 
             "TITLE" => Some(0),
             "YEAR" => Some(1),
             "COMPATIBILITY" => Some(2),
+            "SYSTEM" => Some(3),
             _ => None,
         };
         let active = sort_key == Some(home.sort_mode);
@@ -2972,7 +2983,7 @@ fn draw_table(home: &mut Home, canvas: &mut Canvas<'_>, work: Rect, p: &Pal, u: 
                     }
                 }
                 2 => {
-                    let sys_up = d.sys().label.to_uppercase();
+                    let sys_up = format!("{} · {}", d.subsystem.label.to_uppercase(), d.format);
                     let s = home.text.fit(&sys_up, 11.0 * u, Face::MonoBold, room);
                     home.text.draw(
                         canvas,

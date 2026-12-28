@@ -728,17 +728,20 @@ pub(crate) fn draw_deck_hero_stage(
             bx += drawn + 7.0 * u;
         }
     }
+    let sub = game.subsystem();
+    let fmt = game.file_format();
     push_pill(
         canvas,
         home,
         &mut bx,
         &mut pill_y,
-        sys.label,
+        sub.label,
         glass,
         glass_border,
         ink_main,
         Some(game.system),
     );
+    push_pill(canvas, home, &mut bx, &mut pill_y, &fmt, glass, glass_border, ink_soft, None);
     if let Some(st) = stage_compat {
         let col = c.stages[st.at()];
         let lbl = st.words().to_ascii_uppercase();
@@ -2007,7 +2010,6 @@ pub(crate) fn draw_deck_couch_list_inner(
         let group = home.groups[group_at].clone();
         let is_fav = home.is_group_favorite(&group);
         let entry = home.entry(group.chosen()).clone();
-        let sys = &SYSTEMS[entry.system];
         let facts = home.facts_only_of(&entry);
         let stage = facts.as_ref().and_then(|f| f.stage.as_ref()).map(|(s, _)| *s);
         let year = facts.as_ref().and_then(|f| f.year.as_ref()).map(|y| y.value);
@@ -2111,9 +2113,9 @@ pub(crate) fn draw_deck_couch_list_inner(
             }
             right_edge -= st_col_w + 14.0 * u;
 
-            // System chip
-            let sys_col_w = 96.0 * u;
-            let scode = short_system_code(sys.folder);
+            // System / subsystem chip
+            let sys_col_w = 104.0 * u;
+            let scode = entry.subsystem().short;
             let has_ic = home.logos.systems[entry.system].is_some();
             let chip_w = (home.text.width(scode, 11.5 * u, Face::Bold)
                 + 20.0 * u
@@ -2155,10 +2157,11 @@ pub(crate) fn draw_deck_couch_list_inner(
         home.text.draw(canvas, (tx, row.y + 29.0 * u), &tfit, 15.5 * u, Face::Bold, c.text);
 
         let mut sub_parts = Vec::new();
+        let entry_sub = entry.subsystem();
+        sub_parts.push(entry_sub.label.to_owned());
+        sub_parts.push(entry.file_format().into_owned());
         if let Some(d) = dev {
             sub_parts.push(d.to_owned());
-        } else {
-            sub_parts.push(sys.label.to_owned());
         }
         if let Some(yr) = year {
             sub_parts.push(yr.to_string());
