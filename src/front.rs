@@ -63,6 +63,7 @@ pub struct Front {
     wants_quit_for_restart: bool,
     window_cmd: Option<WindowCommand>,
     last_caret_visible: bool,
+    last_spinner_tick: u64,
     #[cfg(target_family = "wasm")]
     settings_dirty: bool,
     #[cfg(target_family = "wasm")]
@@ -159,6 +160,7 @@ impl Front {
             wants_quit_for_restart: false,
             window_cmd: None,
             last_caret_visible: true,
+            last_spinner_tick: 0,
             #[cfg(target_family = "wasm")]
             settings_dirty: false,
             #[cfg(target_family = "wasm")]
@@ -928,16 +930,24 @@ impl Front {
                 let _ = text;
                 return;
             }
-            Effect::ServerPairServer => {
+            Effect::ServerPairScanQr => {
                 #[cfg(target_os = "android")]
                 {
+                    if let Some(setup) = &mut self.setup {
+                        setup.server_pair = None;
+                    }
                     self.scan = true;
                 }
-                #[cfg(not(any(target_family = "wasm", target_os = "android")))]
+                return;
+            }
+            Effect::ServerPairServer => {
+                #[cfg(not(target_family = "wasm"))]
                 {
-                    let text = forge_app::shell::read_clipboard().unwrap_or_default();
-                    self.pair(&text);
+                    if let Some(setup) = &mut self.setup {
+                        setup.open_server_pair();
+                    }
                 }
+                #[cfg(target_family = "wasm")]
                 self.pending_actions.push(r#"{"action":"server_pair"}"#.into());
                 return;
             }
@@ -1183,7 +1193,10 @@ impl Front {
         }
         #[cfg(not(target_family = "wasm"))]
         if std::mem::take(&mut self.home.wants_retry) {
-            self.home.source.iter_mut().for_each(|source| source.why = None);
+            self.home.source.iter_mut().for_each(|source| {
+                source.why = None;
+                source.started = Some(Instant::now());
+            });
             self.sync_server();
         }
         if self.home.wants_add_rom_folder {
@@ -1320,7 +1333,14 @@ impl View for Front {
                 self.view.clear_core_summaries();
                 setup.answer(yes, settings)
             }
-            Hit::Outside => setup.answer(false, settings),
+            Hit::Outside => {
+                if setup.server_pair.is_some() {
+                    setup.server_pair = None;
+                    Effect::None
+                } else {
+                    setup.answer(false, settings)
+                }
+            }
             Hit::Panel => Effect::None,
             Hit::IgdbField(f) => {
                 setup.igdb_focus = Some(f);
@@ -1617,6 +1637,39 @@ impl View for Front {
             Hit::ServerOpenMetadata => Effect::ServerOpenMetadata,
             Hit::ServerSignOut => Effect::ServerSignOut,
             Hit::ServerPairServer => Effect::ServerPairServer,
+            Hit::ServerPairField(field) => {
+                if let Some(prompt) = &mut setup.server_pair
+                    && !prompt.busy
+                {
+                    prompt.field = Some(field);
+                    crate::draw::caret_reset();
+                }
+                Effect::None
+            }
+            Hit::ServerPairReveal => {
+                if let Some(prompt) = &mut setup.server_pair {
+                    prompt.reveal_key = !prompt.reveal_key;
+                }
+                Effect::None
+            }
+            Hit::ServerPairPaste => {
+                if let Some(prompt) = &mut setup.server_pair
+                    && !prompt.busy
+                {
+                    if let Some(clip) = forge_app::shell::read_clipboard() {
+                        prompt.apply_paste(&clip);
+                    } else {
+                        prompt.error = Some("Clipboard is empty or unavailable.".into());
+                    }
+                }
+                Effect::None
+            }
+            Hit::ServerPairScanQr => Effect::ServerPairScanQr,
+            Hit::ServerPairSubmit => setup.submit_server_pair(),
+            Hit::ServerPairCancel => {
+                setup.server_pair = None;
+                Effect::None
+            }
             Hit::ServerUseLocal => Effect::ServerSelectSource(None),
             Hit::ServerSelectSaved(i) => {
                 if let Some(srv) = self.settings.servers.get(i) {
@@ -1804,6 +1857,20 @@ impl View for Front {
                 self.changed = true;
             }
         }
+        if let Some(started) = self
+            .setup
+            .as_ref()
+            .and_then(|s| s.server_pair.as_ref())
+            .filter(|p| p.busy)
+            .and_then(|p| p.started_at)
+        {
+            let step_ms = if self.home.gpu_accelerated { 50 } else { 140 };
+            let tick = started.elapsed().as_millis() as u64 / step_ms;
+            if tick != self.last_spinner_tick {
+                self.last_spinner_tick = tick;
+                self.changed = true;
+            }
+        }
         if self.setup.is_some() && self.view.tick(now, self.home.gpu_accelerated) {
             self.changed = true;
         }
@@ -1878,11 +1945,20 @@ impl View for Front {
         let setup_anim =
             self.setup.as_ref().and_then(|_| self.view.next_frame(self.home.gpu_accelerated));
         let caret = self.typing().then(|| crate::draw::next_caret_blink(Instant::now()));
+        let auth_spinner =
+            self.setup.as_ref().and_then(|s| s.server_pair.as_ref()).filter(|p| p.busy).map(|_| {
+                Instant::now()
+                    + std::time::Duration::from_millis(if self.home.gpu_accelerated {
+                        50
+                    } else {
+                        140
+                    })
+            });
         #[cfg(not(target_family = "wasm"))]
         let server = self.server_next();
         #[cfg(target_family = "wasm")]
         let server = None;
-        [home, setup_anim, caret, server].into_iter().flatten().min()
+        [home, setup_anim, caret, auth_spinner, server].into_iter().flatten().min()
     }
 
     fn close(&mut self) -> Flow {

@@ -304,6 +304,10 @@ pub(crate) fn inspect_setup(
     }
     if setup.confirm.is_some() {
         stack.push("confirm_dialog".into());
+    } else if setup.server_pair.is_some() {
+        stack.push("server_pair_modal".into());
+    } else if setup.qr_open {
+        stack.push("qr_modal".into());
     }
 
     let rows = setup.rows(settings);
@@ -340,7 +344,14 @@ pub(crate) fn inspect_setup(
         match hit {
             SetupHit::Category(_) => expand(&mut nav_hull, ir),
             SetupHit::Back | SetupHit::RestartApp => expand(&mut top_hull, ir),
-            SetupHit::Answer(_) | SetupHit::Panel => expand(&mut modal_hull, ir),
+            SetupHit::Answer(_)
+            | SetupHit::Panel
+            | SetupHit::ServerPairField(_)
+            | SetupHit::ServerPairReveal
+            | SetupHit::ServerPairPaste
+            | SetupHit::ServerPairScanQr
+            | SetupHit::ServerPairSubmit
+            | SetupHit::ServerPairCancel => expand(&mut modal_hull, ir),
             SetupHit::Outside
             | SetupHit::TitleBarDrag
             | SetupHit::WinMinimize
@@ -360,15 +371,16 @@ pub(crate) fn inspect_setup(
         out.push_region(UiRegionKind::SettingsBody, "settings_body", setup.category.label(), r);
     }
 
-    let confirm_open = setup.confirm.is_some();
+    let modal_open = setup.confirm.is_some() || setup.server_pair.is_some() || setup.qr_open;
     for &(rect, hit) in &view.hits {
         let ir = to_inspect_rect(rect);
         let meta = describe_setup_hit(setup, settings, &rows, hit);
         out.push_element(ir, vp, meta);
     }
 
-    if confirm_open && let Some(r) = modal_hull {
-        out.push_region(UiRegionKind::Modal, "confirm_dialog", "Confirm", r);
+    if modal_open && let Some(r) = modal_hull {
+        let label = out.state_mut().screen_stack.last().cloned().unwrap_or_else(|| "modal".into());
+        out.push_region(UiRegionKind::Modal, label.clone(), label, r);
     }
 }
 
@@ -587,7 +599,8 @@ fn describe_home_hit(
         }
         HomeHit::EmptyPair => {
             m.role = UiRole::Button;
-            m.label = "Pair with a Server".into();
+            m.label = "Connect to Server".into();
+            m.pad_focusable = true;
         }
         HomeHit::StartItem(i) => {
             m.role = UiRole::MenuItem;
@@ -1025,6 +1038,62 @@ fn describe_setup_hit(
         SetupHit::WinClose => {
             m.role = UiRole::WindowControl;
             m.label = "Close".into();
+        }
+        SetupHit::ServerPairField(field) => {
+            m.role = UiRole::Input;
+            m.label = match field {
+                crate::setup::ServerPairField::Url => "Server Address".into(),
+                crate::setup::ServerPairField::Key => "Server Key".into(),
+            };
+            m.focused =
+                setup.server_pair.as_ref().is_some_and(|p| !p.busy && p.field == Some(field));
+            m.pad_focusable = true;
+        }
+        SetupHit::ServerPairReveal => {
+            m.role = UiRole::Toggle;
+            m.label = "Show Server Key".into();
+            m.checked = setup.server_pair.as_ref().map(|p| p.reveal_key);
+            m.pad_focusable = true;
+        }
+        SetupHit::ServerPairPaste => {
+            m.role = UiRole::Button;
+            m.label = "Paste".into();
+            m.focused = setup
+                .server_pair
+                .as_ref()
+                .is_some_and(|p| !p.busy && p.field.is_none() && p.button == 0);
+            m.pad_focusable = true;
+        }
+        SetupHit::ServerPairScanQr => {
+            m.role = UiRole::Button;
+            m.label = "Scan QR".into();
+            m.focused = setup
+                .server_pair
+                .as_ref()
+                .is_some_and(|p| !p.busy && p.field.is_none() && p.button == 3);
+            m.pad_focusable = true;
+        }
+        SetupHit::ServerPairSubmit => {
+            m.role = UiRole::Button;
+            m.label = if setup.server_pair.as_ref().is_some_and(|p| p.busy) {
+                "Signing in...".into()
+            } else {
+                "Sign In".into()
+            };
+            m.focused = setup
+                .server_pair
+                .as_ref()
+                .is_some_and(|p| !p.busy && p.field.is_none() && p.button == 2);
+            m.pad_focusable = true;
+        }
+        SetupHit::ServerPairCancel => {
+            m.role = UiRole::Button;
+            m.label = "Cancel".into();
+            m.focused = setup
+                .server_pair
+                .as_ref()
+                .is_some_and(|p| !p.busy && p.field.is_none() && p.button == 1);
+            m.pad_focusable = true;
         }
         SetupHit::Outside | SetupHit::Panel => {
             m.role = UiRole::Backdrop;

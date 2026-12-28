@@ -878,8 +878,10 @@ pub enum Effect {
     ServerClearCache,
     /// Server admin: sign out of the current session.
     ServerSignOut,
-    /// Server / profile: prompt to pair a new `emuserver` using a QR pairing string.
+    /// Server / profile: open manual server key / pairing entry dialog.
     ServerPairServer,
+    /// Server / profile: trigger Android camera QR scanner from the server key modal.
+    ServerPairScanQr,
     /// Pair with the server that this pairing text is of.
     ServerPairWith(String),
     /// Server / profile: switch active source (`None` = Local Library, `Some(id)` = saved server).
@@ -960,7 +962,7 @@ pub struct ServerSignInLogin {
 /// Sign-in configuration, arrival diagnostics, proxy check, and logins on `emuserver`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ServerSignInInfo {
-    /// Whether root key sign-in is enabled.
+    /// Whether server key sign-in is enabled.
     pub root_sign_in: bool,
     /// Whether an admin group is configured.
     pub admins_from_provider: bool,
@@ -1147,6 +1149,133 @@ pub struct Facts {
     pub server_info: ServerInfo,
 }
 
+/// Input field inside the manual Server Key sign-in modal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ServerPairField {
+    /// Server base URL (optional when the key field already holds `@host`, `#key=`, or `emuforge://pair?`).
+    Url,
+    /// Server key (`efr_...` / `efk_...`) or full pairing string.
+    Key,
+}
+
+/// Modal state for manual server key entry and initial key authentication feedback.
+#[derive(Clone, Debug)]
+pub struct ServerPairPrompt {
+    /// Server address input buffer (e.g. `http://192.168.1.50:8080`).
+    pub url: String,
+    /// Server key or full pairing string buffer (`efr_...`, `efk_...`, `efk_...@host`).
+    pub key: String,
+    /// Active text input (`None` = bottom action buttons focused).
+    pub field: Option<ServerPairField>,
+    /// Focused bottom button when `field` is `None` (`0=Paste`, `1=Cancel`, `2=Sign In`, `3=Scan QR` on Android).
+    pub button: usize,
+    /// Whether the server key field is revealed in plaintext.
+    pub reveal_key: bool,
+    /// Whether an authentication request is currently in flight.
+    pub busy: bool,
+    /// Live status line while authenticating.
+    pub status: Option<String>,
+    /// Inline validation or authentication error.
+    pub error: Option<String>,
+    /// Monotonic timestamp when auth started (drives the loading spinner).
+    pub started_at: Option<forge_app::clock::Instant>,
+}
+
+impl Default for ServerPairPrompt {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ServerPairPrompt {
+    /// Opens a blank server key prompt focused on the server key field.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            url: String::new(),
+            key: String::new(),
+            field: Some(ServerPairField::Key),
+            button: 2,
+            reveal_key: false,
+            busy: false,
+            status: None,
+            error: None,
+            started_at: None,
+        }
+    }
+
+    /// Parses pasted text into the URL and Server Key inputs intelligently.
+    pub fn apply_paste(&mut self, raw: &str) {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            self.error = Some("Clipboard is empty".into());
+            return;
+        }
+        self.error = None;
+        if let Ok(spec) = crate::qr::parse_pairing(trimmed) {
+            self.url = spec.url;
+            self.key = spec.key;
+            self.field = Some(ServerPairField::Key);
+            return;
+        }
+        if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+            self.url = trimmed.to_owned();
+            self.field = Some(ServerPairField::Key);
+            return;
+        }
+        match self.field {
+            Some(ServerPairField::Url) => self.url = trimmed.to_owned(),
+            _ => self.key = trimmed.to_owned(),
+        }
+    }
+
+    /// Builds a normalized pairing string from the manual inputs, or explains what is missing.
+    pub fn pairing_string(&self) -> Result<String, String> {
+        let raw_key = self.key.trim();
+        let raw_url = self.url.trim();
+        if crate::qr::parse_pairing(raw_key).is_ok() {
+            return Ok(raw_key.to_owned());
+        }
+        if crate::qr::parse_pairing(raw_url).is_ok() {
+            return Ok(raw_url.to_owned());
+        }
+        if raw_key.is_empty() {
+            return Err("Enter your server key (efr_... or efk_...) or a pairing link.".into());
+        }
+        if raw_url.is_empty() {
+            return Err(
+                "Enter the server address (for example http://192.168.1.50:8080) or paste key@host."
+                    .into(),
+            );
+        }
+        let combined = crate::qr::pairing_text(raw_key, raw_url);
+        crate::qr::parse_pairing(&combined)?;
+        Ok(combined)
+    }
+
+    /// Marks an authentication request as in flight with a live spinner status.
+    pub fn begin_auth(&mut self, status: impl Into<String>) {
+        self.busy = true;
+        self.error = None;
+        self.status = Some(status.into());
+        self.started_at = Some(forge_app::clock::Instant::now());
+    }
+
+    /// Stops the loading state and records an optional inline error.
+    pub fn finish_error(&mut self, error: impl Into<String>) {
+        self.busy = false;
+        self.status = None;
+        self.started_at = None;
+        self.error = Some(error.into());
+    }
+
+    /// Seconds elapsed since auth started (0.0 when idle).
+    #[must_use]
+    pub fn elapsed_secs(&self) -> f32 {
+        self.started_at.map_or(0.0, |t| t.elapsed().as_secs_f32())
+    }
+}
+
 /// **The settings screen state.**
 #[derive(Clone, Debug)]
 pub struct Setup {
@@ -1177,6 +1306,8 @@ pub struct Setup {
     pub chosen: usize,
     /// Active confirmation dialog, if any.
     pub confirm: Option<Confirm>,
+    /// Active manual Server Key / pairing modal over Settings -> Server.
+    pub server_pair: Option<ServerPairPrompt>,
     /// Whether the enlarged Pair Device QR modal is open over Settings -> Server.
     pub qr_open: bool,
     /// `false` = key for the app (`efk_...@url`), `true` = browser link (`url/#key=...`).
@@ -1295,6 +1426,7 @@ impl Setup {
             about_selected: 0,
             chosen: 1,
             confirm: None,
+            server_pair: None,
             qr_open: false,
             qr_browser_mode: false,
             said: None,
@@ -1343,6 +1475,33 @@ impl Setup {
         self.custom_hsv = rgb_to_hsv(custom.get(self.custom_theme_slot));
     }
 
+    /// Opens the manual Server Key / pairing modal cleanly.
+    pub fn open_server_pair(&mut self) {
+        self.confirm = None;
+        self.qr_open = false;
+        self.igdb_focus = None;
+        self.server_pair = Some(ServerPairPrompt::new());
+        crate::draw::caret_reset();
+    }
+
+    /// Validates and begins connecting from the manual Server Key modal.
+    pub fn submit_server_pair(&mut self) -> Effect {
+        let Some(prompt) = &mut self.server_pair else { return Effect::None };
+        if prompt.busy {
+            return Effect::None;
+        }
+        match prompt.pairing_string() {
+            Ok(text) => {
+                prompt.begin_auth("Signing in with server key...");
+                Effect::ServerPairWith(text)
+            }
+            Err(err) => {
+                prompt.error = Some(err);
+                Effect::None
+            }
+        }
+    }
+
     /// Switches sidebar category cleanly.
     pub fn set_category(&mut self, cat: Category, settings: &Settings) {
         let cat =
@@ -1354,6 +1513,7 @@ impl Setup {
         self.touch_fullscreen = false;
         self.custom_theme_open = false;
         self.confirm = None;
+        self.server_pair = None;
         self.said = None;
         self.controller_editor.capture = None;
         self.core_settings.prompt = None;
@@ -3284,6 +3444,9 @@ impl Setup {
         if !self.typing() {
             return None;
         }
+        if let Some(prompt) = &self.server_pair {
+            return prompt.field.map(|f| 10 + f as u32);
+        }
         let field = self.igdb_focus.map(|field| 1 + field as u32);
         self.core_settings.prompt.as_ref().map_or(field, |_| Some(0))
     }
@@ -3293,13 +3456,51 @@ impl Setup {
         if self.confirm.is_some() || self.capturing_input() {
             return false;
         }
+        if let Some(prompt) = &self.server_pair {
+            return !prompt.busy && prompt.field.is_some();
+        }
         self.core_settings.prompt.is_some()
             || self.igdb_focus.is_some()
             || matches!(self.page, Page::Browse(..) | Page::BrowseRoot(..))
     }
 
-    /// Handles typed or pasted text in profile name prompts, IGDB fields, or the folder browser.
+    /// Handles typed or pasted text in server key prompts, profile name prompts, IGDB fields, or the folder browser.
     pub fn text(&mut self, typed: &str) {
+        if let Some(prompt) = &mut self.server_pair {
+            if prompt.busy {
+                return;
+            }
+            let Some(field) = prompt.field else { return };
+            prompt.error = None;
+            if typed == "\x15" {
+                match field {
+                    ServerPairField::Url => prompt.url.clear(),
+                    ServerPairField::Key => prompt.key.clear(),
+                }
+                return;
+            }
+            if typed == "\x08" {
+                match field {
+                    ServerPairField::Url => drop(prompt.url.pop()),
+                    ServerPairField::Key => drop(prompt.key.pop()),
+                }
+                return;
+            }
+            if typed.len() > 8 && crate::qr::parse_pairing(typed).is_ok() {
+                prompt.apply_paste(typed);
+                return;
+            }
+            let buf = match field {
+                ServerPairField::Url => &mut prompt.url,
+                ServerPairField::Key => &mut prompt.key,
+            };
+            for ch in typed.chars() {
+                if !ch.is_control() && !ch.is_whitespace() && buf.chars().count() < 256 {
+                    buf.push(ch);
+                }
+            }
+            return;
+        }
         if let Some(prompt) = &mut self.core_settings.prompt {
             prompt.error = None;
             if typed == "\x15" {
@@ -3378,6 +3579,79 @@ impl Setup {
                 Button::East | Button::Start => self.answer(false, settings),
                 _ => Effect::None,
             };
+        }
+
+        // Manual Server Key / pairing modal over Settings -> Server
+        if self.server_pair.is_some() {
+            let android = self.facts.android;
+            let max_btn = if android { 3 } else { 2 };
+            if let Some(prompt) = &mut self.server_pair {
+                if prompt.busy {
+                    if matches!(button, Button::East) {
+                        self.server_pair = None;
+                    }
+                    return Effect::None;
+                }
+                match button {
+                    Button::East => {
+                        self.server_pair = None;
+                        return Effect::None;
+                    }
+                    Button::Up => {
+                        prompt.field = match prompt.field {
+                            None => Some(ServerPairField::Key),
+                            Some(ServerPairField::Key) => Some(ServerPairField::Url),
+                            Some(ServerPairField::Url) => Some(ServerPairField::Url),
+                        };
+                        crate::draw::caret_reset();
+                        return Effect::None;
+                    }
+                    Button::Down | Button::Select => {
+                        prompt.field = match prompt.field {
+                            Some(ServerPairField::Url) => Some(ServerPairField::Key),
+                            Some(ServerPairField::Key) => None,
+                            None => Some(ServerPairField::Url),
+                        };
+                        crate::draw::caret_reset();
+                        return Effect::None;
+                    }
+                    Button::Left if prompt.field.is_none() => {
+                        prompt.button = prompt.button.saturating_sub(1);
+                        return Effect::None;
+                    }
+                    Button::Right if prompt.field.is_none() => {
+                        prompt.button = (prompt.button + 1).min(max_btn);
+                        return Effect::None;
+                    }
+                    Button::West => {
+                        prompt.reveal_key = !prompt.reveal_key;
+                        return Effect::None;
+                    }
+                    Button::South => {
+                        if prompt.field.is_some() {
+                            return self.submit_server_pair();
+                        }
+                        match prompt.button {
+                            0 => {
+                                if let Some(clip) = forge_app::shell::read_clipboard() {
+                                    prompt.apply_paste(&clip);
+                                } else {
+                                    prompt.error =
+                                        Some("Clipboard is empty or unavailable.".into());
+                                }
+                                return Effect::None;
+                            }
+                            1 => {
+                                self.server_pair = None;
+                                return Effect::None;
+                            }
+                            2 => return self.submit_server_pair(),
+                            _ => return Effect::ServerPairScanQr,
+                        }
+                    }
+                    _ => return Effect::None,
+                }
+            }
         }
 
         // A QR code that is shown large, wherever the focus was when it was opened.

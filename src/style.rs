@@ -1347,6 +1347,34 @@ pub fn squeeze(widths: &mut [f32], least: &[f32], room: f32) {
     }
 }
 
+/// Draws a compact 8-dot circular loading spinner centered at `center`.
+///
+/// Uses smooth continuous rotation on GPU canvases and snaps to 8 discrete octants in CPU mode
+/// so software rendering stays crisp with minimal wake-ups.
+pub fn draw_spinner(
+    canvas: &mut Canvas<'_>,
+    center: (f32, f32),
+    radius: f32,
+    elapsed_secs: f32,
+    colour: Rgba,
+) {
+    const DOTS: usize = 8;
+    let phase = if canvas.is_gpu() {
+        elapsed_secs * 1.4
+    } else {
+        (elapsed_secs * 7.0).floor() / DOTS as f32
+    };
+    let dot_r = (radius * 0.22).max(1.8);
+    for i in 0..DOTS {
+        let frac = i as f32 / DOTS as f32;
+        let angle = (frac + phase) * std::f32::consts::TAU;
+        let cx = center.0 + angle.cos() * radius;
+        let cy = center.1 + angle.sin() * radius;
+        let alpha = ((0.18 + 0.82 * frac) * f32::from(colour.3)).round().clamp(0.0, 255.0) as u8;
+        canvas.circle((cx, cy), dot_r, Rgba(colour.0, colour.1, colour.2, alpha));
+    }
+}
+
 /// The buttons at the bottom of a dialog, which end at `bottom`: in one row with the first `left`
 /// of them on the left and the others on the right, or else in rows that each are filled.
 /// Returns their places and where they start.

@@ -179,12 +179,21 @@ impl Front {
             return;
         }
         if crate::qr::parse_pairing(&text).is_err() {
-            self.say_anywhere(
-                "Copy a pairing key on the server's Settings -> Server first, then press this",
-            );
+            let msg = "Enter a valid server key and address (efr_...@host or efk_...@host).";
+            if let Some(prompt) = self.setup.as_mut().and_then(|s| s.server_pair.as_mut()) {
+                prompt.finish_error(msg);
+                self.changed = true;
+            } else {
+                self.say_anywhere(msg);
+            }
             return;
         }
-        self.say_anywhere("Pairing...");
+        if let Some(prompt) = self.setup.as_mut().and_then(|s| s.server_pair.as_mut()) {
+            prompt.begin_auth("Signing in with server key...");
+            self.changed = true;
+        } else {
+            self.say_anywhere("Signing in with server key...");
+        }
         self.in_background(move || Done::Paired(server_sync::pair(&text)));
     }
 
@@ -219,7 +228,8 @@ impl Front {
     }
 
     fn await_server(&mut self, name: &str, why: Option<String>) {
-        self.home.source = Some(AwaitedSource { name: name.to_owned(), why });
+        let started = why.is_none().then(Instant::now);
+        self.home.source = Some(AwaitedSource { name: name.to_owned(), why, started });
         self.home.mark_changed();
         self.changed = true;
     }
@@ -293,11 +303,28 @@ impl Front {
         });
         for done in all {
             match done {
-                Done::Paired(Ok(found)) => self.paired(found),
-                Done::Paired(Err(Failed::Other(e))) => {
-                    self.say_anywhere(format!("Not paired: {e}"))
+                Done::Paired(Ok(found)) => {
+                    if let Some(setup) = &mut self.setup {
+                        setup.server_pair = None;
+                    }
+                    self.paired(found);
                 }
-                Done::Paired(Err(unknown)) => self.ask_certificate(unknown),
+                Done::Paired(Err(Failed::Other(e))) => {
+                    if let Some(prompt) = self.setup.as_mut().and_then(|s| s.server_pair.as_mut()) {
+                        prompt.finish_error(e);
+                        self.changed = true;
+                    } else {
+                        self.say_anywhere(format!("Not paired: {e}"));
+                    }
+                }
+                Done::Paired(Err(unknown)) => {
+                    if let Some(prompt) = self.setup.as_mut().and_then(|s| s.server_pair.as_mut()) {
+                        prompt.busy = false;
+                        prompt.status = None;
+                        prompt.started_at = None;
+                    }
+                    self.ask_certificate(unknown);
+                }
                 Done::Synced(result) => {
                     self.server.syncing = false;
                     self.synced(*result);

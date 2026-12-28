@@ -569,6 +569,8 @@ pub struct AwaitedSource {
     pub name: String,
     /// Why not, once that is known. It is asked again all the same.
     pub why: Option<String>,
+    /// When the current connection attempt started (drives the loading spinner).
+    pub started: Option<Instant>,
 }
 
 /// The home screen.
@@ -5407,7 +5409,7 @@ impl Home {
         let stacked = fm.portrait || card_w < 380.0 * u;
         let mut buttons = vec![
             ("+ Add ROM Folder", Hit::EmptyAddFolder),
-            ("Pair with a Server", Hit::EmptyPair),
+            ("Connect to Server", Hit::EmptyPair),
             ("Open Settings", Hit::Settings),
         ];
         // A browser's library is its server's.
@@ -6395,8 +6397,8 @@ impl Home {
             Some(_) => format!("{} cannot be reached", source.name),
             None => format!("Connecting to {}...", source.name),
         };
-        let why = source.why.unwrap_or_default();
-        let lines = self.text.wrap(&why, 13.5 * u, Face::Regular, w - 36.0 * u, 3);
+        let why = source.why.as_deref().unwrap_or_default();
+        let lines = self.text.wrap(why, 13.5 * u, Face::Regular, w - 36.0 * u, 3);
         let h = (206.0 + 20.0 * lines.len() as f32) * u;
         let card = Rect::new(
             area.x + (area.w - w) * 0.5,
@@ -6407,14 +6409,25 @@ impl Home {
         canvas.rounded(card, 18.0 * u, c.panel);
         canvas.outline(card, 18.0 * u, 1.5 * u, c.high);
         let cx = card.x + w * 0.5;
-        self.text.draw_centred(
-            canvas,
-            (cx, card.y + 48.0 * u),
-            ui::CLOUD_DOWN,
-            36.0 * u,
-            Face::Icons,
-            c.accent,
-        );
+        if source.why.is_none() {
+            let elapsed = source.started.map_or(0.0, |t| t.elapsed().as_secs_f32());
+            crate::style::draw_spinner(
+                canvas,
+                (cx, card.y + 42.0 * u),
+                16.0 * u,
+                elapsed,
+                c.accent,
+            );
+        } else {
+            self.text.draw_centred(
+                canvas,
+                (cx, card.y + 48.0 * u),
+                ui::CLOUD_DOWN,
+                36.0 * u,
+                Face::Icons,
+                c.accent,
+            );
+        }
         let title = self.text.fit(&title, 20.0 * u, Face::Bold, w - 36.0 * u).into_owned();
         self.text.draw_centred(
             canvas,
@@ -6425,9 +6438,19 @@ impl Home {
             c.text,
         );
         let mut y = card.y + 114.0 * u;
-        for line in lines {
-            self.text.draw_centred(canvas, (cx, y), &line, 13.5 * u, Face::Regular, c.dim);
-            y += 20.0 * u;
+        if lines.is_empty() && source.why.is_none() {
+            let sub = self.text.fit(
+                "Signing in with server key and loading library...",
+                13.5 * u,
+                Face::Regular,
+                w - 36.0 * u,
+            );
+            self.text.draw_centred(canvas, (cx, y), &sub, 13.5 * u, Face::Regular, c.dim);
+        } else {
+            for line in lines {
+                self.text.draw_centred(canvas, (cx, y), &line, 13.5 * u, Face::Regular, c.dim);
+                y += 20.0 * u;
+            }
         }
         let gap = 10.0 * u;
         let mut buttons = vec![
@@ -6485,43 +6508,58 @@ impl Home {
         self.text.draw_centred(canvas, (cx, y), &sub2_fit, 13.5 * u, Face::Regular, c.dim);
         y += 34.0 * u;
 
-        // Primary CTA: Add ROM Folder + Secondary: Open Settings
-        let add_w = 224.0 * u;
-        let set_w = 156.0 * u;
-        let gap = 14.0 * u;
-        let total_w = add_w + gap + set_w;
-        let bx = cx - total_w / 2.0;
-        let add_btn = Rect::new(bx, y, add_w, 46.0 * u);
-        let ay = add_btn.y + add_btn.h * 0.64;
+        // Primary CTA: Add ROM Folder + Secondary: Connect to Server (native) + Open Settings
+        let mut btns: Vec<(&str, &str, Hit, bool)> = Vec::new();
         if !self.picker_hides(Hit::EmptyAddFolder) {
-            canvas.rounded(add_btn, 11.0 * u, c.accent);
-            let add_label = "Add ROM Folder";
-            let iw = self.text.width(ui::PLUS, 17.0 * u, Face::Icons);
-            let lw = self.text.width(add_label, 16.0 * u, Face::Bold);
-            let ax = add_btn.x + (add_btn.w - (iw + 8.0 * u + lw)) / 2.0;
-            self.text.draw(canvas, (ax, ay), ui::PLUS, 17.0 * u, Face::Icons, c.on_accent);
-            self.text.draw(
-                canvas,
-                (ax + iw + 8.0 * u, ay),
-                add_label,
-                16.0 * u,
-                Face::Bold,
-                c.on_accent,
-            );
-            self.hits.push((add_btn, Hit::EmptyAddFolder));
+            btns.push((ui::PLUS, "Add ROM Folder", Hit::EmptyAddFolder, true));
         }
-
+        if !cfg!(target_family = "wasm") && !self.picker_hides(Hit::EmptyPair) {
+            btns.push((ui::CLOUD_DOWN, "Connect to Server", Hit::EmptyPair, false));
+        }
         if !self.picker_hides(Hit::Settings) {
-            let set_btn = Rect::new(add_btn.x + add_btn.w + gap, y, set_w, 46.0 * u);
-            canvas.rounded(set_btn, 11.0 * u, c.raised);
-            let set_label = "Settings";
-            let sw = self.text.width(ui::GEAR, 16.0 * u, Face::Icons);
-            let slw = self.text.width(set_label, 15.0 * u, Face::Bold);
-            let sx = set_btn.x + (set_btn.w - (sw + 7.0 * u + slw)) / 2.0;
-            self.text.draw(canvas, (sx, ay), ui::GEAR, 16.0 * u, Face::Icons, c.text);
-            let at = (sx + sw + 7.0 * u, ay);
-            self.text.draw(canvas, at, set_label, 15.0 * u, Face::Bold, c.text);
-            self.hits.push((set_btn, Hit::Settings));
+            btns.push((ui::GEAR, "Settings", Hit::Settings, false));
+        }
+        let gap = 12.0 * u;
+        let btn_h = 44.0 * u;
+        let pad_x = 24.0 * u;
+        let widths: Vec<f32> = btns
+            .iter()
+            .map(|(icon, label, _, primary)| {
+                let sz = if *primary { 15.0 * u } else { 14.5 * u };
+                let iw = self.text.width(icon, 16.0 * u, Face::Icons);
+                let lw = self.text.width(label, sz, Face::Bold);
+                iw + 8.0 * u + lw + 28.0 * u
+            })
+            .collect();
+        let (places, _) = crate::style::flow(
+            &widths,
+            (card.x + pad_x, y),
+            (card.w - pad_x * 2.0).max(160.0 * u),
+            btn_h,
+            gap,
+        );
+        // Center single-row layout cleanly inside the card.
+        let one_row =
+            places.first().zip(places.last()).is_some_and(|(a, b)| (a.y - b.y).abs() < 1.0);
+        let shift_x = if one_row {
+            let right = places.last().map_or(card.x + pad_x, |r| r.x + r.w);
+            let row_w = right - (card.x + pad_x);
+            ((card.w - pad_x * 2.0 - row_w) * 0.5).max(0.0)
+        } else {
+            0.0
+        };
+        for (mut btn, (icon, label, hit, primary)) in places.into_iter().zip(btns) {
+            btn.x += shift_x;
+            let (bg, fg) = if primary { (c.accent, c.on_accent) } else { (c.raised, c.text) };
+            let sz = if primary { 15.0 * u } else { 14.5 * u };
+            canvas.rounded(btn, 11.0 * u, bg);
+            let iw = self.text.width(icon, 16.0 * u, Face::Icons);
+            let lw = self.text.width(label, sz, Face::Bold);
+            let bx = btn.x + (btn.w - (iw + 7.0 * u + lw)) * 0.5;
+            let by = btn.y + btn.h * 0.64;
+            self.text.draw(canvas, (bx, by), icon, 16.0 * u, Face::Icons, fg);
+            self.text.draw(canvas, (bx + iw + 7.0 * u, by), label, sz, Face::Bold, fg);
+            self.hits.push((btn, hit));
         }
 
         if let Some(last) = self.empty.last() {
@@ -9352,6 +9390,9 @@ impl View for Home {
         if let Some(msg) = notice {
             self.say(msg);
         }
+        if self.source.as_ref().is_some_and(|s| s.why.is_none()) {
+            self.changed = true;
+        }
         if let Some(msg) = finished_note {
             self.say(msg);
         }
@@ -9366,7 +9407,12 @@ impl View for Home {
         let said = self.said.as_ref().map(|(_, at)| *at + SAID).filter(|at| *at > now);
         let letter = self.letter.map(|(_, at)| at + LETTER).filter(|at| *at > now);
         let rooms = self.rooms.next().filter(|_| self.playing.is_none());
-        let said = said.into_iter().chain(letter).chain(rooms).min();
+        let connecting = self
+            .source
+            .as_ref()
+            .filter(|s| s.why.is_none())
+            .map(|_| now + Duration::from_millis(if self.gpu_accelerated { 50 } else { 140 }));
+        let said = said.into_iter().chain(letter).chain(rooms).chain(connecting).min();
         if !self.gpu_accelerated {
             // Software fallback disables multi-frame spring/elastic animation wakeups.
             return said;

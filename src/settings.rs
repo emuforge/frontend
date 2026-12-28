@@ -202,7 +202,7 @@ pub struct ServerProfile {
     pub url: String,
     /// Profile name reported by the server (e.g. `"Admin"` or `"Kids"`).
     pub profile: String,
-    /// Scoped application key (`efk_<id>_<secret>`) or root key.
+    /// Scoped application key (`efk_<id>_<secret>`) or server key (`efr_...`).
     pub key: String,
 }
 
