@@ -188,6 +188,7 @@ pub fn draw(home: &mut Home, canvas: &mut Canvas<'_>, u: f32) -> Rect {
     canvas.push_region(UiRegionKind::BottomBar, "kart_footer", "Instruction Strip", footer);
     let theme = home.theme;
     let toast = home.said.as_ref().map(|(s, _)| s.as_str());
+    let (_, west_short, _) = home.west_action_label();
     draw_prompt_footer(
         canvas,
         &mut home.text,
@@ -195,7 +196,7 @@ pub fn draw(home: &mut Home, canvas: &mut Canvas<'_>, u: f32) -> Rect {
         &theme,
         &[
             ("A", "Play"),
-            ("X", "Versions"),
+            ("X", west_short),
             ("Y", "Search"),
             ("Tab", "View"),
             ("Start", "Menu"),
@@ -736,6 +737,8 @@ fn draw_shelf_cartridge(
         canvas.circle(dot_c, 5.5 * u, Rgba::hex(0x0b090e));
         canvas.circle(dot_c, 4.0 * u, c.stages[st.at()]);
     }
+    let ver_count = home.groups[group_at].versions.len();
+    crate::shells::draw_versions_badge(canvas, &mut home.text, media, ver_count, false, &theme, u);
 
     // Selection / focus double trim on cartridge media.
     if focused {
@@ -1075,11 +1078,7 @@ fn draw_pvm_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, u: f32) {
         }
         y += act_h + gap;
         let ver_r = Rect::new(inner.x, y, (inner.w - fav_w - fav_gap).max(80.0 * u), act_h * 0.88);
-        let ver_lbl = if group.versions.len() > 1 {
-            format!("Versions ({})", group.versions.len())
-        } else {
-            "Options".to_owned()
-        };
+        let (ver_lbl, _, _) = home.west_action_label();
         crate::style::draw_button(
             canvas,
             &mut home.text,
@@ -1124,10 +1123,11 @@ fn draw_pvm_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, u: f32) {
         home.hits.push((play_r, Hit::DetailPlay));
 
         let ver_r = Rect::new(play_r.x + play_r.w + gap, y, ver_w, act_h);
+        let (_, ver_short, _) = home.west_action_label();
         let ver_lbl = if group.versions.len() > 1 {
             format!("Ver ({})", group.versions.len())
         } else {
-            "Options".to_owned()
+            ver_short.to_owned()
         };
         crate::style::draw_button(
             canvas,
@@ -2079,12 +2079,13 @@ fn draw_kart_catalog(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f3
         );
         home.hits.push((play_r, primary_hit));
 
+        let (_, west_short, _) = home.west_action_label();
         crate::style::draw_button(
             canvas,
             &mut home.text,
             ver_r,
             None,
-            "Versions",
+            west_short,
             false,
             home.focus == FocusZone::Details(1),
             &theme,
@@ -2996,8 +2997,10 @@ fn draw_launch_dock(
     for (lbl, hit, slot) in home.extra_launch_buttons() {
         items.push((None, lbl, false, hit, home.focus == FocusZone::Launch(slot)));
     }
+    let (_, west_short, _) = home.west_action_label();
+    let west_mob = if west_short == "Versions" { "Ver" } else { west_short };
     items.extend([
-        (None, "Ver", false, Hit::Versions, home.focus == FocusZone::Details(1)),
+        (None, west_mob, false, Hit::Versions, home.focus == FocusZone::Details(1)),
         (Some(ui::STAR), "", is_fav, Hit::DetailFavorite, home.focus == FocusZone::Details(2)),
         (Some(ui::DOTS), "", false, Hit::DetailActions, home.focus == FocusZone::Details(3)),
     ]);

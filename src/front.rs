@@ -106,6 +106,8 @@ impl Front {
         home.set_favorites(settings.favorites.clone());
         home.search_limit_to_tab = settings.search_limit_to_tab;
         home.set_hide_unidentified(settings.hide_unidentified);
+        home.ask_version_on_launch = settings.ask_version_on_launch;
+        home.pinned_versions = settings.pinned_versions.clone();
         home.is_fullscreen = settings.fullscreen;
         home.mobile_mode = settings.mobile_mode;
         home.ports = settings.port_tunings();
@@ -627,6 +629,12 @@ impl Front {
             Effect::HideUnidentified => {
                 self.home.set_hide_unidentified(self.settings.hide_unidentified);
             }
+            Effect::AskVersionOnLaunch => {
+                self.home.ask_version_on_launch = self.settings.ask_version_on_launch;
+            }
+            Effect::PinnedVersions => {
+                self.home.pinned_versions = self.settings.pinned_versions.clone();
+            }
             Effect::Fullscreen => {
                 self.home.is_fullscreen = self.settings.fullscreen;
                 self.fullscreen = Some(self.settings.fullscreen);
@@ -669,6 +677,8 @@ impl Front {
                 self.home.set_layout(self.settings.view);
                 self.home.set_theme_spec(self.settings.theme.clone());
                 self.home.set_regions(self.settings.regions.clone());
+                self.home.ask_version_on_launch = self.settings.ask_version_on_launch;
+                self.home.pinned_versions = self.settings.pinned_versions.clone();
                 self.home.set_online(self.settings.online);
                 self.home.set_provider(self.settings.provider);
                 self.home.set_arcade(self.settings.arcade_provider, self.settings.arcade_art);
@@ -1210,6 +1220,10 @@ impl Front {
         }
         if self.home.take_favorites_changed() {
             self.settings.favorites = self.home.favorites().to_vec();
+            self.keep();
+        }
+        if self.home.take_pinned_versions_changed() {
+            self.settings.pinned_versions = self.home.pinned_versions.clone();
             self.keep();
         }
         flow

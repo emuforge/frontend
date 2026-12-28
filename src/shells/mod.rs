@@ -581,6 +581,41 @@ pub(crate) fn draw_id_badge(
     sw
 }
 
+/// Draws a compact high-contrast corner pill (`"2 VER"` / `"3v"`) on a game cover card when the
+/// title has multiple versions (`count > 1`). Placed at the bottom-left (or bottom-right when
+/// `bottom_right` is `true`, e.g. DECK where bottom-left holds the system chip).
+pub(crate) fn draw_versions_badge(
+    canvas: &mut Canvas<'_>,
+    text: &mut Text,
+    frame: Rect,
+    count: usize,
+    bottom_right: bool,
+    theme: &Theme,
+    u: f32,
+) {
+    if count <= 1 || frame.w < 54.0 * u || frame.h < 54.0 * u {
+        return;
+    }
+    let c = &theme.colours;
+    let lbl = if frame.w >= 110.0 * u { format!("{count} VER") } else { format!("{count}v") };
+    let fs = 9.0 * u;
+    let bh = 17.0 * u;
+    let bw = (text.width(&lbl, fs, Face::MonoBold) + 11.0 * u).min(frame.w * 0.48);
+    let bx = if bottom_right { frame.x + frame.w - bw - 6.0 * u } else { frame.x + 6.0 * u };
+    let by = frame.y + frame.h - bh - 6.0 * u;
+    let br = Rect::new(bx, by, bw, bh);
+    canvas.rounded(br, 4.0 * u, Rgba(10, 14, 24, 224));
+    canvas.outline(br, 4.0 * u, 1.0, c.accent.alpha(200));
+    text.draw_centred(
+        canvas,
+        (br.x + br.w * 0.5, br.y + br.h * 0.5 + fs * 0.34),
+        &lbl,
+        fs,
+        Face::MonoBold,
+        Rgba::hex(0xf8fafc),
+    );
+}
+
 /// Draws a quiet keycap prompt footer bar (or displays an active inline toast message) with an
 /// optional right-aligned hint when width permits.
 #[allow(clippy::too_many_arguments)]

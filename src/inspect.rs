@@ -158,6 +158,7 @@ pub(crate) fn inspect_home(home: &mut Home, size: (u32, u32), out: &mut UiRecord
             | HomeHit::Versions => expand(&mut det_hull, ir),
             HomeHit::MobileLibraryTab | HomeHit::MobileSystemsSheet => expand(&mut bot_hull, ir),
             HomeHit::Version(_)
+            | HomeHit::VersionPinToggle
             | HomeHit::StartItem(_)
             | HomeHit::InfoAction(_)
             | HomeHit::InfoPanel
@@ -253,7 +254,7 @@ fn is_active_modal_hit(home: &Home, hit: HomeHit) -> bool {
     } else if home.start_menu.is_some() {
         matches!(hit, HomeHit::StartItem(_) | HomeHit::StartOutside)
     } else if home.versions.is_some() {
-        matches!(hit, HomeHit::Version(_) | HomeHit::Outside)
+        matches!(hit, HomeHit::Version(_) | HomeHit::VersionPinToggle | HomeHit::Outside)
     } else if home.systems_sheet {
         matches!(hit, HomeHit::MobileSystemPick(_) | HomeHit::MobileSystemsClose | HomeHit::Outside)
     } else {
@@ -445,7 +446,15 @@ fn describe_home_hit(
             m.role = UiRole::MenuItem;
             m.group = Some("version".into());
             m.label = format!("Version {}", i + 1);
-            m.focused = home.versions == Some(i);
+            m.focused = !home.versions_focus_checkbox && home.versions == Some(i);
+            m.pad_focusable = true;
+        }
+        HomeHit::VersionPinToggle => {
+            m.role = UiRole::Toggle;
+            m.group = Some("version".into());
+            m.label = "Always launch this version".into();
+            m.checked = Some(home.versions_pin_checked);
+            m.focused = home.versions_focus_checkbox;
             m.pad_focusable = true;
         }
         HomeHit::Key(row, col) => {
@@ -887,9 +896,14 @@ fn describe_home_hit(
             // Prompt bar shortcuts run the same action as the gamepad button they show.
             m.role = UiRole::Button;
             m.group = Some("prompt_bar".into());
-            m.label = crate::home::FORGE_HINTS
-                .get(i)
-                .map_or_else(|| "Hint".to_owned(), |(k, l)| format!("Hint {k}: {l}"));
+            m.label = if i == 1 {
+                let (_, short, _) = home.west_action_label();
+                format!("Hint X: {}", short.to_ascii_uppercase())
+            } else {
+                crate::home::FORGE_HINTS
+                    .get(i)
+                    .map_or_else(|| "Hint".to_owned(), |(k, l)| format!("Hint {k}: {l}"))
+            };
             m.pad_focusable = true;
         }
         HomeHit::ToggleSidebar => {
@@ -3636,5 +3650,85 @@ mod tests {
             })
             .collect();
         assert!(bad_lints.is_empty(), "unexpected lints in Game Info overlay: {bad_lints:?}");
+    }
+
+    #[test]
+    fn multi_version_indicator_dynamic_x_label_and_launch_pin_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let roms = dir.path().join("roms");
+        let nes = roms.join("nes");
+        std::fs::create_dir_all(&nes).unwrap();
+        let mut rom = b"NES\x1a".to_vec();
+        rom.resize(16 + 64, 7);
+        // Single-version title + multi-version title (USA & Europe)
+        std::fs::write(nes.join("Alpha Solo (USA).nes"), &rom).unwrap();
+        std::fs::write(nes.join("Beta Multi (USA).nes"), &rom).unwrap();
+        std::fs::write(nes.join("Beta Multi (Europe).nes"), &rom).unwrap();
+
+        let mut settings = Settings::default();
+        settings.rom_roots.push(crate::settings::Place::Path(roms));
+        settings.ask_version_on_launch = true;
+        settings.theme.style = UiStyle::Folio;
+        let folders = crate::places::folders(&settings, dir.path());
+        let lib = crate::library::Library::in_memory(&folders).unwrap();
+        let home = crate::home::Home::new(lib, settings.regions.clone(), false, None);
+        let mut front = Front::new(home, settings, dir.path().to_owned(), false);
+
+        // 1. Single-version title (Alpha Solo): X label must say "Actions", NOT "Versions & Core"
+        let mut host = AgentHost::new(&mut front);
+        host.handle(&json!({ "cmd": "resize", "preset": "desktop-720p" }));
+        let snap_single = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+        let single_texts = snap_single["ok"]["texts"].to_string();
+        assert!(
+            single_texts.contains("Actions"),
+            "Single-version title should show dynamic Actions X label: {single_texts}"
+        );
+        assert!(
+            !single_texts.contains("Versions & Core"),
+            "Single-version title must not show Versions & Core: {single_texts}"
+        );
+        // Multi-version card indicator ("2 VER") is visible on the Beta Multi card
+        assert!(
+            single_texts.contains("2 VER"),
+            "Multi-version title card should display 2 VER badge: {single_texts}"
+        );
+
+        // 2. Move selection to Beta Multi (2 versions): X label updates dynamically to Versions (2)
+        host.handle(&json!({ "cmd": "pad_press", "button": "right" }));
+        let snap_multi = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+        let multi_texts = snap_multi["ok"]["texts"].to_string();
+        assert!(
+            multi_texts.contains("Versions (2)"),
+            "Multi-version title should show dynamic Versions (2) label: {multi_texts}"
+        );
+
+        // 3. Pressing A with ask_version_on_launch=true opens the Versions picker first
+        host.handle(&json!({ "cmd": "pad_press", "button": "south" }));
+        let snap_picker = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+        let picker_texts = snap_picker["ok"]["texts"].to_string();
+        assert!(
+            picker_texts.contains("Always launch this version"),
+            "Versions picker should show 'Always launch this version' checkbox: {picker_texts}"
+        );
+        let has_cb = snap_picker["ok"]["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["label"] == "Always launch this version");
+        assert!(has_cb, "Always launch this version checkbox should be inspectable");
+
+        // 4. Toggle checkbox with Y (North) and select second version + launch -> pins version!
+        host.handle(&json!({ "cmd": "pad_press", "button": "down" }));
+        host.handle(&json!({ "cmd": "pad_press", "button": "north" }));
+        host.handle(&json!({ "cmd": "pad_press", "button": "south" }));
+        drop(host);
+        assert_eq!(
+            front.settings.pinned_versions.len(),
+            1,
+            "Launching with checkbox checked must pin the chosen version in settings"
+        );
+        let persisted = Settings::read(dir.path());
+        assert!(persisted.ask_version_on_launch);
+        assert_eq!(persisted.pinned_versions, front.settings.pinned_versions);
     }
 }

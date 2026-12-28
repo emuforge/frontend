@@ -285,6 +285,11 @@ pub struct Settings {
     pub search_limit_to_tab: bool,
     /// Whether unidentified and unsupported ROMs are hidden from the library (`false`, default).
     pub hide_unidentified: bool,
+    /// When `true`, launching a multi-version title opens the Versions picker first (unless pinned).
+    pub ask_version_on_launch: bool,
+    /// Per-title pinned version filename (`favorite_key(sys, plain)` -> ROM filename) chosen via
+    /// the "Always launch this version" checkbox in the Versions picker.
+    pub pinned_versions: HashMap<String, String>,
     /// Saved `emuserver` connections (local mode is active when `active_server` is `None`).
     pub servers: Vec<ServerProfile>,
     /// ID of the active `ServerProfile` (`None` = Local Library mode).
@@ -325,6 +330,8 @@ impl Default for Settings {
             favorites: Vec::new(),
             search_limit_to_tab: false,
             hide_unidentified: false,
+            ask_version_on_launch: false,
+            pinned_versions: HashMap::new(),
             servers: Vec::new(),
             active_server: None,
             room_mic: String::new(),
@@ -409,6 +416,19 @@ impl Settings {
                     "mobile_mode" => settings.mobile_mode = value == "on" || value == "true",
                     "search_limit_tab" => settings.search_limit_to_tab = value == "on",
                     "hide_unidentified" => settings.hide_unidentified = value == "on",
+                    "ask_version_on_launch" => {
+                        settings.ask_version_on_launch = value == "on" || value == "true";
+                    }
+                    "pinned_version" => {
+                        let Some((key, file)) = value.split_once('|') else {
+                            return false;
+                        };
+                        let (key, file) = (key.trim(), file.trim());
+                        if key.is_empty() || file.is_empty() {
+                            return false;
+                        }
+                        settings.pinned_versions.insert(key.to_owned(), file.to_owned());
+                    }
                     "favorite" if !value.is_empty() => {
                         let key = value.to_owned();
                         if !settings.favorites.contains(&key) {
@@ -501,6 +521,12 @@ impl Settings {
         text.push_str(&format!("mobile_mode = {}\n", on_off(self.mobile_mode)));
         text.push_str(&format!("search_limit_tab = {}\n", on_off(self.search_limit_to_tab)));
         text.push_str(&format!("hide_unidentified = {}\n", on_off(self.hide_unidentified)));
+        text.push_str(&format!("ask_version_on_launch = {}\n", on_off(self.ask_version_on_launch)));
+        let mut pins: Vec<(&String, &String)> = self.pinned_versions.iter().collect();
+        pins.sort_by(|a, b| a.0.cmp(b.0));
+        for (key, file) in pins {
+            text.push_str(&format!("pinned_version = {key}|{file}\n"));
+        }
         text.push_str(&format!("{ONLINE} = {}\n", on_off(self.online)));
         for fav in &self.favorites {
             text.push_str(&format!("favorite = {fav}\n"));

@@ -332,6 +332,7 @@ pub(crate) enum Hit {
     CarouselStep(isize),
     Versions,
     Version(usize),
+    VersionPinToggle,
     Key(usize, u32),
     Search,
     SearchClose,
@@ -619,6 +620,17 @@ pub struct Home {
     pub(crate) seen: (usize, usize),
     pub(crate) search: Search,
     pub(crate) versions: Option<usize>,
+    /// Whether the "Always launch this version" checkbox in the Versions picker is checked.
+    pub(crate) versions_pin_checked: bool,
+    /// Whether gamepad focus inside the Versions picker is currently on the checkbox row.
+    pub(crate) versions_focus_checkbox: bool,
+    /// Launch mode remembered when the Versions picker was opened by a launch attempt.
+    versions_launch_mode: LaunchMode,
+    /// When `true`, launching a multi-version title opens the Versions picker first unless pinned.
+    pub ask_version_on_launch: bool,
+    /// Per-title pinned version filename (`favorite_key(sys, plain)` -> ROM filename).
+    pub pinned_versions: std::collections::HashMap<String, String>,
+    pinned_versions_changed: bool,
     pub(crate) start_menu: Option<usize>,
     /// Controller / Start-menu quit confirmation nag (`false` = Cancel, `true` = Exit).
     pub(crate) quit_confirm: Option<bool>,
@@ -907,6 +919,12 @@ impl Home {
             seen: (1, 1),
             search: Search::default(),
             versions: None,
+            versions_pin_checked: false,
+            versions_focus_checkbox: false,
+            versions_launch_mode: LaunchMode::Local,
+            ask_version_on_launch: false,
+            pinned_versions: std::collections::HashMap::new(),
+            pinned_versions_changed: false,
             start_menu: None,
             quit_confirm: None,
             info_overlay: None,
@@ -1902,6 +1920,42 @@ impl Home {
         }
     }
 
+    /// Returns `true` once if the player pinned or unpinned a preferred version in the UI.
+    pub fn take_pinned_versions_changed(&mut self) -> bool {
+        std::mem::take(&mut self.pinned_versions_changed)
+    }
+
+    /// Dynamic label for the West (`X`) button and Versions CTA based on the chosen title's
+    /// version count and available cores: `(full_label, short_label, opens_versions)`.
+    #[must_use]
+    pub(crate) fn west_action_label(&self) -> (String, &'static str, bool) {
+        let Some(g) = self.chosen_group() else {
+            return ("Actions".into(), "Actions", false);
+        };
+        let multi_ver = g.versions.len() > 1;
+        let multi_core = SYSTEMS[g.system].cores.len() > 1;
+        match (multi_ver, multi_core) {
+            (true, true) => (format!("Versions ({}) & Core", g.versions.len()), "Versions", true),
+            (true, false) => (format!("Versions ({})", g.versions.len()), "Versions", true),
+            (false, true) => ("Switch Core".into(), "Core", true),
+            (false, false) => ("Actions".into(), "Actions", false),
+        }
+    }
+
+    /// Index inside `group.versions` of the player's pinned version, if any.
+    #[must_use]
+    pub(crate) fn pinned_version_index(&self, group: &Group) -> Option<usize> {
+        let key = favorite_key(group.system, &group.plain);
+        let pinned_file = self.pinned_versions.get(&key)?;
+        group.versions.iter().position(|&at| {
+            self.library
+                .games
+                .get(at)
+                .and_then(|g| g.path.file_name())
+                .is_some_and(|n| n.to_string_lossy() == pinned_file.as_str())
+        })
+    }
+
     /// Opens the Versions & Core picker when a game has multiple versions or cores, or falls back
     /// to the game actions menu when there is only one version and one core.
     pub(crate) fn versions_or_actions(&mut self, at: (f32, f32)) {
@@ -2857,7 +2911,7 @@ impl Home {
                             match idx {
                                 0 => return Some(self.play_version(None)),
                                 1 => self.toggle_favorite_chosen(),
-                                2 => self.open_versions(),
+                                2 => self.versions_or_actions((340.0, 220.0)),
                                 _ => self.open_game_context((260.0, 220.0)),
                             }
                         }
@@ -4341,7 +4395,21 @@ impl Home {
             let _ = mode;
             return Flow::Stay;
         }
-        let at = version.and_then(|v| group.versions.get(v).copied()).unwrap_or(group.chosen());
+        let group_clone = group.clone();
+        let at = if let Some(v) = version {
+            group_clone.versions.get(v).copied().unwrap_or_else(|| group_clone.chosen())
+        } else if group_clone.versions.len() > 1 {
+            if let Some(pin_idx) = self.pinned_version_index(&group_clone) {
+                group_clone.versions.get(pin_idx).copied().unwrap_or_else(|| group_clone.chosen())
+            } else if self.ask_version_on_launch {
+                self.open_versions_for_launch(mode);
+                return Flow::Stay;
+            } else {
+                group_clone.chosen()
+            }
+        } else {
+            group_clone.chosen()
+        };
         let entry_snapshot = self.entry(at).clone();
         let game = &entry_snapshot;
         let play = Play { system: game.system, path: game.path.clone(), name: game.name() };
@@ -4575,11 +4643,51 @@ impl Home {
     }
 
     fn open_versions(&mut self) {
+        self.open_versions_for_launch(LaunchMode::Local);
+    }
+
+    fn open_versions_for_launch(&mut self, mode: LaunchMode) {
         let cores = |g: &Group| SYSTEMS[g.system].cores.len();
-        if self.chosen_group().is_some_and(|g| g.versions.len() > 1 || cores(g) > 1) {
-            self.versions = Some(0);
+        let Some(group) = self.chosen_group().cloned() else { return };
+        if group.versions.len() > 1 || cores(&group) > 1 {
+            let pinned = self.pinned_version_index(&group);
+            self.versions = Some(pinned.unwrap_or(0));
+            self.versions_pin_checked = pinned.is_some();
+            self.versions_focus_checkbox = false;
+            self.versions_launch_mode = mode;
             self.anim.on_overlay_open(self.gpu_accelerated);
+            self.changed = true;
         }
+    }
+
+    fn launch_chosen_version_from_picker(&mut self, line: usize) -> Flow {
+        let mode = self.versions_launch_mode;
+        if let Some(group) = self.chosen_group().cloned()
+            && group.versions.len() > 1
+            && let Some(&entry_at) = group.versions.get(line)
+        {
+            let key = favorite_key(group.system, &group.plain);
+            let file_name = self
+                .entry(entry_at)
+                .path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            if self.versions_pin_checked {
+                if !file_name.is_empty()
+                    && self.pinned_versions.get(&key).map(String::as_str)
+                        != Some(file_name.as_str())
+                {
+                    self.pinned_versions.insert(key, file_name);
+                    self.pinned_versions_changed = true;
+                    self.say("Pinned version for future launches");
+                }
+            } else if self.pinned_versions.remove(&key).is_some() {
+                self.pinned_versions_changed = true;
+            }
+        }
+        self.versions_focus_checkbox = false;
+        self.launch_version(Some(line), mode)
     }
 
     fn next_core(&mut self, version: usize, by: isize) {
@@ -6325,14 +6433,18 @@ impl Home {
         let safe = fm.safe;
         let pad = 16.0 * u;
         let row_h = 54.0 * u;
+        let show_pin = group.versions.len() > 1;
+        let pin_h = if show_pin { 48.0 * u } else { 0.0 };
         let w = (safe.w - pad * 2.0).min(480.0 * u);
         let max_h = safe.h - 40.0 * u;
-        let h = (64.0 * u + group.versions.len() as f32 * (row_h + 8.0 * u) + pad).min(max_h);
+        let h =
+            (64.0 * u + group.versions.len() as f32 * (row_h + 8.0 * u) + pin_h + pad).min(max_h);
         let panel = Rect::new(safe.x + (safe.w - w) * 0.5, safe.y + (safe.h - h) * 0.5, w, h);
         canvas.rounded(panel, 18.0 * u, c.panel);
         canvas.outline(panel, 18.0 * u, 1.5 * u, c.high);
         self.hits.push((panel, Hit::InfoPanel));
 
+        let pinned_idx = self.pinned_version_index(&group);
         self.text.draw(
             canvas,
             (panel.x + pad, panel.y + 36.0 * u),
@@ -6341,16 +6453,21 @@ impl Home {
             Face::Bold,
             c.text,
         );
+        let list_bottom = panel.y + panel.h - pad - pin_h;
         let mut y = panel.y + 56.0 * u;
         for (line, &entry_at) in group.versions.iter().enumerate() {
-            if y + row_h > panel.y + panel.h - pad {
+            if y + row_h > list_bottom {
                 break;
             }
             let entry = self.entry(entry_at);
             let r = Rect::new(panel.x + pad, y, w - pad * 2.0, row_h);
-            let active = self.versions == Some(line);
+            let active = !self.versions_focus_checkbox && self.versions == Some(line);
             canvas.rounded(r, 12.0 * u, if active { c.accent } else { c.raised });
-            let label = entry.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            let mut label =
+                entry.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            if pinned_idx == Some(line) {
+                label = format!("{label}  (pinned)");
+            }
             let fit = self.text.fit(&label, 14.0 * u, Face::Bold, r.w - 24.0 * u);
             let fg = if active { c.on_accent } else { c.text };
             self.text.draw(
@@ -6363,6 +6480,56 @@ impl Home {
             );
             self.hits.push((r, Hit::Version(line)));
             y += row_h + 8.0 * u;
+        }
+        if show_pin {
+            let cb_r = Rect::new(
+                panel.x + pad,
+                panel.y + panel.h - pad - 40.0 * u,
+                w - pad * 2.0,
+                40.0 * u,
+            );
+            canvas.rounded(
+                cb_r,
+                10.0 * u,
+                if self.versions_focus_checkbox { c.high } else { c.raised },
+            );
+            if self.versions_focus_checkbox {
+                canvas.outline(cb_r, 10.0 * u, 1.5 * u, c.accent);
+            }
+            let box_s = 20.0 * u;
+            let bx = Rect::new(cb_r.x + 12.0 * u, cb_r.y + (cb_r.h - box_s) * 0.5, box_s, box_s);
+            canvas.rounded(bx, 5.0 * u, if self.versions_pin_checked { c.accent } else { c.panel });
+            canvas.outline(
+                bx,
+                5.0 * u,
+                1.5 * u,
+                if self.versions_pin_checked { c.accent } else { c.dim },
+            );
+            if self.versions_pin_checked {
+                self.text.draw_centred(
+                    canvas,
+                    (bx.x + bx.w * 0.5, bx.y + bx.h * 0.5 + 4.5 * u),
+                    ui::CHECK,
+                    13.0 * u,
+                    Face::Icons,
+                    c.on_accent,
+                );
+            }
+            let lbl = self.text.fit(
+                "Always launch this version",
+                13.5 * u,
+                Face::Bold,
+                cb_r.w - 46.0 * u,
+            );
+            self.text.draw(
+                canvas,
+                (bx.x + bx.w + 10.0 * u, cb_r.y + cb_r.h * 0.5 + 4.5 * u),
+                &lbl,
+                13.5 * u,
+                Face::Bold,
+                c.text,
+            );
+            self.hits.push((cb_r, Hit::VersionPinToggle));
         }
     }
 
@@ -7860,16 +8027,22 @@ impl Home {
         canvas.fill(area, c.shade);
         self.hits.push((area, Hit::Outside));
         let row_h = 58.0 * u;
-        let room = ((area.h - 140.0 * u) / row_h).floor().max(1.0) as usize;
+        let show_pin = group.versions.len() > 1;
+        let extra_h = if show_pin { 82.0 * u } else { 32.0 * u };
+        let room = ((area.h - 140.0 * u - extra_h) / row_h).floor().max(1.0) as usize;
         let shown = group.versions.len().min(room);
         let first = chosen.saturating_sub(shown - 1);
         let w = (area.w * 0.6).max(480.0 * u).min(area.w - 32.0 * u);
-        let h = 84.0 * u + shown as f32 * row_h;
+        let h = 80.0 * u + shown as f32 * row_h + extra_h;
         let panel = Rect::new(area.x + (area.w - w) / 2.0, area.y + (area.h - h) / 2.0, w, h);
         canvas.rounded(panel, 16.0 * u, c.panel);
         canvas.outline(panel, 16.0 * u, 1.5 * u, c.high);
         let name = self.entry(group.chosen()).name();
-        let title = format!("Versions of {name}");
+        let title = if group.versions.len() > 1 {
+            format!("Versions of {name}")
+        } else {
+            format!("Core for {name}")
+        };
         let title = self.text.fit(&title, 22.0 * u, Face::Bold, w - 40.0 * u);
         self.text.draw(
             canvas,
@@ -7879,16 +8052,20 @@ impl Home {
             Face::Bold,
             c.text,
         );
+        let pinned_idx = self.pinned_version_index(&group);
         for (line, &at) in group.versions.iter().enumerate().skip(first).take(shown) {
             let y = panel.y + 64.0 * u + (line - first) as f32 * row_h;
             let row = Rect::new(panel.x + 12.0 * u, y, w - 24.0 * u, row_h - 4.0 * u);
-            if line == chosen {
+            if !self.versions_focus_checkbox && line == chosen {
                 canvas.rounded(row, 10.0 * u, c.high);
+                canvas.outline(row, 10.0 * u, 1.5 * u, c.accent);
             }
             let game = self.entry(at).clone();
             let tags = game.tags();
             let mut label = if tags.is_empty() { game.name() } else { tags };
-            if line == 0 {
+            if pinned_idx == Some(line) {
+                label = format!("{label}   (pinned)");
+            } else if line == 0 && group.versions.len() > 1 {
                 label = format!("{label}   (usual)");
             }
             let label = self.text.fit(&label, 19.0 * u, Face::Regular, row.w - 32.0 * u);
@@ -7921,28 +8098,118 @@ impl Home {
             );
             self.hits.push((row, Hit::Version(line)));
         }
+        let mut foot_y = panel.y + 68.0 * u + shown as f32 * row_h;
+        if show_pin {
+            let cb_r = Rect::new(panel.x + 16.0 * u, foot_y, w - 32.0 * u, 38.0 * u);
+            canvas.rounded(
+                cb_r,
+                9.0 * u,
+                if self.versions_focus_checkbox { c.high } else { c.raised },
+            );
+            if self.versions_focus_checkbox {
+                canvas.outline(cb_r, 9.0 * u, 1.5 * u, c.accent);
+            }
+            let box_s = 18.0 * u;
+            let bx = Rect::new(cb_r.x + 12.0 * u, cb_r.y + (cb_r.h - box_s) * 0.5, box_s, box_s);
+            canvas.rounded(bx, 4.0 * u, if self.versions_pin_checked { c.accent } else { c.panel });
+            canvas.outline(
+                bx,
+                4.0 * u,
+                1.5 * u,
+                if self.versions_pin_checked { c.accent } else { c.dim },
+            );
+            if self.versions_pin_checked {
+                self.text.draw_centred(
+                    canvas,
+                    (bx.x + bx.w * 0.5, bx.y + bx.h * 0.5 + 4.0 * u),
+                    ui::CHECK,
+                    12.0 * u,
+                    Face::Icons,
+                    c.on_accent,
+                );
+            }
+            let cb_lbl = "Always launch this version";
+            self.text.draw(
+                canvas,
+                (bx.x + bx.w + 10.0 * u, cb_r.y + cb_r.h * 0.5 + 4.8 * u),
+                cb_lbl,
+                14.0 * u,
+                Face::Bold,
+                c.text,
+            );
+            self.hits.push((cb_r, Hit::VersionPinToggle));
+            foot_y += 46.0 * u;
+        }
+        let hint = if show_pin && SYSTEMS[group.system].cores.len() > 1 {
+            "A Launch   ·   Y Always launch this version   ·   Left/Right Core   ·   B Back"
+        } else if show_pin {
+            "A Launch   ·   Y Always launch this version   ·   B Back"
+        } else {
+            "A Launch   ·   Left/Right Core   ·   B Back"
+        };
+        let hint_fit = self.text.fit(hint, 12.0 * u, Face::Regular, w - 36.0 * u);
+        self.text.draw(
+            canvas,
+            (panel.x + 20.0 * u, foot_y + 16.0 * u),
+            &hint_fit,
+            12.0 * u,
+            Face::Regular,
+            c.dim,
+        );
     }
 
     fn press_versions(&mut self, button: Button, chosen: usize) -> Flow {
         let count = self.chosen_group().map_or(0, |g| g.versions.len());
+        let has_pin = count > 1;
         match button {
             Button::Up | Button::L1 | Button::L2 if count > 0 => {
-                self.versions = Some((chosen + count - 1) % count);
+                if self.versions_focus_checkbox {
+                    self.versions_focus_checkbox = false;
+                    self.versions = Some(count - 1);
+                } else if chosen == 0 && has_pin {
+                    self.versions_focus_checkbox = true;
+                } else {
+                    self.versions = Some((chosen + count - 1) % count);
+                }
             }
             Button::Down | Button::R1 | Button::R2 if count > 0 => {
-                self.versions = Some((chosen + 1) % count);
+                if self.versions_focus_checkbox {
+                    self.versions_focus_checkbox = false;
+                    self.versions = Some(0);
+                } else if chosen + 1 == count && has_pin {
+                    self.versions_focus_checkbox = true;
+                } else {
+                    self.versions = Some((chosen + 1) % count);
+                }
             }
-            Button::South | Button::Start => return self.play_version(Some(chosen)),
-            Button::Left if SYSTEMS[self.tab_system_of_chosen()].cores.len() > 1 => {
+            Button::North if has_pin => {
+                self.versions_pin_checked = !self.versions_pin_checked;
+            }
+            Button::South if self.versions_focus_checkbox && has_pin => {
+                self.versions_pin_checked = !self.versions_pin_checked;
+            }
+            Button::South | Button::Start => {
+                return self.launch_chosen_version_from_picker(chosen);
+            }
+            Button::Left
+                if !self.versions_focus_checkbox
+                    && SYSTEMS[self.tab_system_of_chosen()].cores.len() > 1 =>
+            {
                 self.next_core(chosen, -1);
             }
-            Button::Right if SYSTEMS[self.tab_system_of_chosen()].cores.len() > 1 => {
+            Button::Right
+                if !self.versions_focus_checkbox
+                    && SYSTEMS[self.tab_system_of_chosen()].cores.len() > 1 =>
+            {
                 self.next_core(chosen, 1);
             }
             Button::Select if SYSTEMS[self.tab_system_of_chosen()].cores.len() > 1 => {
                 self.core_for_system(chosen);
             }
-            _ => self.versions = None,
+            _ => {
+                self.versions = None;
+                self.versions_focus_checkbox = false;
+            }
         }
         self.changed = true;
         Flow::Stay
@@ -8975,13 +9242,18 @@ impl View for Home {
             Hit::Outside => {
                 if self.versions.is_some() {
                     self.versions = None;
+                    self.versions_focus_checkbox = false;
                 } else if self.search.open || self.search.keys.is_some() {
                     self.close_search(false);
                 }
             }
+            Hit::VersionPinToggle => {
+                self.versions_pin_checked = !self.versions_pin_checked;
+            }
             Hit::Version(line) => {
+                self.versions_focus_checkbox = false;
                 if play || self.versions == Some(line) {
-                    return self.play_version(Some(line));
+                    return self.launch_chosen_version_from_picker(line);
                 }
                 self.versions = Some(line);
             }
@@ -9062,7 +9334,7 @@ impl View for Home {
                 self.search.keys = Some((row, unit));
                 self.press_key(Self::key_at(row, unit).1);
             }
-            Hit::Versions => self.open_versions(),
+            Hit::Versions => self.versions_or_actions(pos),
             Hit::GamePlay(line) => {
                 self.select(line);
                 return self.play_version(None);

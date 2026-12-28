@@ -2244,14 +2244,11 @@ fn draw_hero_stage(
     for (lbl, hit, slot) in extra_btns {
         labels.push((hit, lbl.to_ascii_uppercase(), Some(slot)));
     }
+    let (west_full, west_short, _) = home.west_action_label();
     labels.extend([
         (
             Hit::Versions,
-            if phone {
-                format!("VER {}", d.versions)
-            } else {
-                format!("VERSIONS ({})", d.versions)
-            },
+            if phone { west_short.to_ascii_uppercase() } else { west_full.to_ascii_uppercase() },
             None,
         ),
         (Hit::DetailScrape, "SCRAPE".to_owned(), None),
@@ -2745,6 +2742,17 @@ fn draw_wall(home: &mut Home, canvas: &mut Canvas<'_>, work: Rect, p: &Pal, u: f
                 Rgba::hex(0xff9f1c),
             );
         }
+        if d.versions > 1 {
+            crate::shells::draw_versions_badge(
+                canvas,
+                &mut home.text,
+                art,
+                d.versions,
+                false,
+                &home.theme,
+                u,
+            );
+        }
         let ts = if phone { 11.0 * u } else { 12.5 * u };
         let title_y = art.y + art.h + if phone { 15.0 * u } else { 19.0 * u };
         let t = home.text.fit(&d.title, ts, Face::Bold, r.w - if phone { 12.0 } else { 18.0 } * u);
@@ -3120,14 +3128,11 @@ fn draw_dock(home: &mut Home, canvas: &mut Canvas<'_>, r: Rect, p: &Pal, u: f32,
     for (lbl, hit, slot) in home.extra_launch_buttons() {
         labels.push((hit, lbl.to_ascii_uppercase(), Some(slot), false));
     }
+    let (west_full, west_short, _) = home.west_action_label();
     labels.extend([
         (
             Hit::Versions,
-            if narrow {
-                format!("VER {}", d.versions)
-            } else {
-                format!("VERSIONS ({})", d.versions)
-            },
+            if narrow { west_short.to_ascii_uppercase() } else { west_full.to_ascii_uppercase() },
             None,
             false,
         ),
@@ -3207,13 +3212,21 @@ fn draw_dock(home: &mut Home, canvas: &mut Canvas<'_>, r: Rect, p: &Pal, u: f32,
 fn draw_touch_footer(home: &mut Home, canvas: &mut Canvas<'_>, bar: Rect, p: &Pal, u: f32) {
     canvas.fill(Rect::new(bar.x, bar.y, bar.w, 1.0), p.border);
     canvas.push_region(UiRegionKind::BottomBar, "prompt_bar", "Actions", bar);
+    let (_, west_short, _) = home.west_action_label();
+    let west_up = west_short.to_ascii_uppercase();
     let w = bar.w / FORGE_HINTS.len() as f32;
     for (i, (_, label)) in FORGE_HINTS.iter().enumerate() {
         let cell = Rect::new(bar.x + i as f32 * w, bar.y, w, bar.h);
         if i > 0 {
             canvas.fill(Rect::new(cell.x, cell.y + 12.0 * u, 1.0, cell.h - 24.0 * u), p.border);
         }
-        let label = if i == 3 { "MENU" } else { label };
+        let label = if i == 1 {
+            west_up.as_str()
+        } else if i == 3 {
+            "MENU"
+        } else {
+            label
+        };
         let label = home.text.fit(label, 11.0 * u, Face::MonoBold, w - 6.0 * u);
         let at = (cell.x + w * 0.5, mid(cell, 11.0 * u));
         home.text.draw_centred(canvas, at, &label, 11.0 * u, Face::MonoBold, p.ink);
@@ -3231,7 +3244,10 @@ fn draw_footer(home: &mut Home, canvas: &mut Canvas<'_>, bar: Rect, p: &Pal, u: 
     let mut x = bar.x + 14.0 * u;
     let limit = bar.x + bar.w - ew - 20.0 * u;
     let gap = 14.0 * u;
+    let (_, west_short, _) = home.west_action_label();
+    let west_up = west_short.to_ascii_uppercase();
     for (i, (key, label)) in FORGE_HINTS.iter().enumerate() {
+        let label = if i == 1 { west_up.as_str() } else { label };
         let kw = home.text.width(key, 10.0 * u, Face::MonoBold) + 11.0 * u;
         let lw = home.text.width(label, 10.5 * u, Face::Mono);
         let w = kw + 5.0 * u + lw;

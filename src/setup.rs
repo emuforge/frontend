@@ -590,6 +590,8 @@ enum Act {
     Regions,
     SearchLimit,
     HideUnidentified,
+    AskVersionOnLaunch,
+    ClearPinnedVersions,
     Folder(Place),
     AddFolder,
     Region(String),
@@ -825,6 +827,10 @@ pub enum Effect {
     SearchLimit,
     /// Persist and apply hiding unidentified and unsupported ROMs from the library.
     HideUnidentified,
+    /// Persist and apply the "Choose Version Before Launch" setting.
+    AskVersionOnLaunch,
+    /// Persist and apply per-title pinned version choices.
+    PinnedVersions,
     /// Persist and apply fullscreen change.
     Fullscreen,
     /// Persist and apply mobile/touch UI mode override.
@@ -2812,6 +2818,26 @@ impl Setup {
                 .value(regions.join(", "))
                 .detail("Pick which region launches first when you have multiple copies"),
         );
+        rows.push(
+            Row::new(
+                "Choose Version Before Launch",
+                Kind::Switch(settings.ask_version_on_launch),
+                Act::AskVersionOnLaunch,
+            )
+            .icon(ui::LIST)
+            .detail(
+                "Open the version picker when launching a multi-version title unless a version is pinned",
+            ),
+        );
+        if !settings.pinned_versions.is_empty() {
+            let count = settings.pinned_versions.len();
+            rows.push(
+                Row::new("Clear Pinned Versions", Kind::Action, Act::ClearPinnedVersions)
+                    .icon(ui::TRASH)
+                    .value(if count == 1 { "1 pinned".into() } else { format!("{count} pinned") })
+                    .detail("Clear all 'Always launch this version' choices"),
+            );
+        }
         rows.push(
             Row::new(
                 "Limit Search to Active Tab",
@@ -5440,6 +5466,8 @@ impl Setup {
                 settings.provider = def.provider;
                 settings.arcade_provider = def.arcade_provider;
                 settings.arcade_art = def.arcade_art;
+                settings.ask_version_on_launch = def.ask_version_on_launch;
+                settings.pinned_versions.clear();
                 settings.core_channels.clear();
                 for i in 0..settings.ports.len() {
                     settings.ports[i] = PortConfig::for_port(i);
@@ -5781,6 +5809,28 @@ impl Setup {
                 }
                 settings.hide_unidentified = next;
                 Effect::HideUnidentified
+            }
+            Act::AskVersionOnLaunch => {
+                let next = match dir {
+                    -1 => false,
+                    1 => true,
+                    _ => !settings.ask_version_on_launch,
+                };
+                if next == settings.ask_version_on_launch {
+                    return Effect::None;
+                }
+                settings.ask_version_on_launch = next;
+                Effect::AskVersionOnLaunch
+            }
+            Act::ClearPinnedVersions if dir == 0 => {
+                let n = settings.pinned_versions.len();
+                settings.pinned_versions.clear();
+                self.said = Some(if n == 1 {
+                    "Cleared 1 pinned version".into()
+                } else {
+                    format!("Cleared {n} pinned versions")
+                });
+                Effect::PinnedVersions
             }
             Act::AddFolder if dir == 0 => {
                 let Page::Folders(system) = self.page else { return Effect::None };
