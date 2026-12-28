@@ -3768,12 +3768,12 @@ mod tests {
         }
         assert!(front.settings.nav.swap_confirm_cancel);
 
-        // 2. Unbind Search via gamepad (navigate to row 6 = Search, press West/X)
+        // 2. Unbind Search via gamepad (navigate to row 7 = Search, press West/X)
         {
             let mut host = AgentHost::new(&mut front);
             host.handle(&json!({ "cmd": "resize", "preset": "desktop-720p" }));
-            // Note: Swap Confirm/Back is ON now, so row 6 is 6 Down presses from row 0
-            for _ in 0..6 {
+            // 4 behavior toggles (rows 0..=3) + Confirm(4), Back(5), Versions(6), Search(7)
+            for _ in 0..7 {
                 host.handle(&json!({ "cmd": "pad_press", "button": "down" }));
             }
             host.handle(&json!({ "cmd": "pad_press", "button": "west" }));

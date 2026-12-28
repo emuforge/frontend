@@ -6236,6 +6236,7 @@ impl SetupView {
             setup.controller_tab,
             &settings.ports,
             &settings.nav,
+            settings.ask_version_on_launch,
             setup.nav_row,
             setup.nav_capture,
             &setup.live_pads,
@@ -9891,7 +9892,7 @@ fn bottom_hints(setup: &Setup, settings: &Settings) -> Vec<(&'static str, &'stat
                     (prompt::RB, "Next Tab"),
                     (prompt::DPAD, "Navigate"),
                 ];
-                if setup.nav_row < 3 {
+                if setup.nav_row < 4 {
                     out.push((prompt::A, "Toggle"));
                 } else {
                     out.push((prompt::A, "Bind"));

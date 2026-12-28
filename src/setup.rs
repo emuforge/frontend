@@ -2831,32 +2831,19 @@ impl Setup {
         rows.push(Row::heading("VERSION SELECTION"));
         let regions: Vec<String> =
             settings.regions.iter().take(4).map(|r| region_name(r)).collect();
+        let region_summary = if settings.ask_version_on_launch {
+            format!("Ask on launch  -  {}", regions.join(", "))
+        } else {
+            regions.join(", ")
+        };
         rows.push(
-            Row::new("Region Priority", Kind::Opens, Act::Regions)
+            Row::new("Region Priority & Versions", Kind::Opens, Act::Regions)
                 .icon(ui::GLOBE)
-                .value(regions.join(", "))
-                .detail("Pick which region launches first when you have multiple copies"),
+                .value(region_summary)
+                .detail(
+                    "Choose version picker behavior, pinned versions, and default region order",
+                ),
         );
-        rows.push(
-            Row::new(
-                "Choose Version Before Launch",
-                Kind::Switch(settings.ask_version_on_launch),
-                Act::AskVersionOnLaunch,
-            )
-            .icon(ui::LIST)
-            .detail(
-                "Open the version picker when launching a multi-version title unless a version is pinned",
-            ),
-        );
-        if !settings.pinned_versions.is_empty() {
-            let count = settings.pinned_versions.len();
-            rows.push(
-                Row::new("Clear Pinned Versions", Kind::Action, Act::ClearPinnedVersions)
-                    .icon(ui::TRASH)
-                    .value(if count == 1 { "1 pinned".into() } else { format!("{count} pinned") })
-                    .detail("Clear all 'Always launch this version' choices"),
-            );
-        }
         rows.push(
             Row::new(
                 "Limit Search to Active Tab",
@@ -3102,21 +3089,39 @@ impl Setup {
     }
 
     fn region_rows(&self, settings: &Settings) -> Vec<Row> {
-        settings
-            .all_regions()
-            .into_iter()
-            .enumerate()
-            .map(|(at, region)| {
-                let held = self.holding.as_deref() == Some(region.as_str());
-                Row::new(region_name(&region), Kind::Region(at + 1, held), Act::Region(region))
-                    .icon(ui::GLOBE)
-                    .detail(if held {
-                        "Use Up/Down to move, Enter or A to place"
-                    } else {
-                        "Press Enter or A to pick up and reorder"
-                    })
-            })
-            .collect()
+        let mut rows = vec![
+            Row::heading("MULTI-VERSION LAUNCH"),
+            Row::new(
+                "Choose Version Before Launch",
+                Kind::Switch(settings.ask_version_on_launch),
+                Act::AskVersionOnLaunch,
+            )
+            .icon(ui::LIST)
+            .detail(
+                "Open the version picker when launching a multi-version title unless a version is pinned",
+            ),
+        ];
+        if !settings.pinned_versions.is_empty() {
+            let count = settings.pinned_versions.len();
+            rows.push(
+                Row::new("Clear Pinned Versions", Kind::Action, Act::ClearPinnedVersions)
+                    .icon(ui::TRASH)
+                    .value(if count == 1 { "1 pinned".into() } else { format!("{count} pinned") })
+                    .detail("Clear all 'Always launch this version' choices"),
+            );
+        }
+        rows.push(Row::heading("REGION PRIORITY"));
+        rows.extend(settings.all_regions().into_iter().enumerate().map(|(at, region)| {
+            let held = self.holding.as_deref() == Some(region.as_str());
+            Row::new(region_name(&region), Kind::Region(at + 1, held), Act::Region(region))
+                .icon(ui::GLOBE)
+                .detail(if held {
+                    "Use Up/Down to move, Enter or A to place"
+                } else {
+                    "Press Enter or A to pick up and reorder"
+                })
+        }));
+        rows
     }
 
     /// Whether a region is currently picked up for reordering on `Page::Regions`.
@@ -3487,14 +3492,24 @@ impl Setup {
                 self.controller_editor.note = Some("Hotkeys & combos reset to defaults".into());
                 Effect::None
             }
-            CtrlHit::NavToggle(idx) => {
-                match idx {
-                    0 => settings.nav.swap_confirm_cancel = !settings.nav.swap_confirm_cancel,
-                    1 => settings.nav.skip_letter_triggers = !settings.nav.skip_letter_triggers,
-                    _ => settings.nav.wrap_navigation = !settings.nav.wrap_navigation,
+            CtrlHit::NavToggle(idx) => match idx {
+                0 => {
+                    settings.nav.swap_confirm_cancel = !settings.nav.swap_confirm_cancel;
+                    Effect::Nav
                 }
-                Effect::Nav
-            }
+                1 => {
+                    settings.nav.skip_letter_triggers = !settings.nav.skip_letter_triggers;
+                    Effect::Nav
+                }
+                2 => {
+                    settings.nav.wrap_navigation = !settings.nav.wrap_navigation;
+                    Effect::Nav
+                }
+                _ => {
+                    settings.ask_version_on_launch = !settings.ask_version_on_launch;
+                    Effect::AskVersionOnLaunch
+                }
+            },
             CtrlHit::NavBind(act) => {
                 if right_click {
                     settings.nav.set_binding(act, None);
@@ -3906,7 +3921,7 @@ impl Setup {
             return Effect::None;
         }
         if self.controller_tab == ControllerTab::Navigation {
-            let total_rows = 3 + crate::settings::NavAction::ALL.len();
+            let total_rows = 4 + crate::settings::NavAction::ALL.len();
             self.nav_row = self.nav_row.min(total_rows - 1);
             return match button {
                 Button::Up => {
@@ -3922,15 +3937,15 @@ impl Setup {
                     Effect::None
                 }
                 Button::South => {
-                    if self.nav_row < 3 {
+                    if self.nav_row < 4 {
                         self.apply_ctrl_hit(CtrlHit::NavToggle(self.nav_row), false, settings)
                     } else {
-                        let act = crate::settings::NavAction::ALL[self.nav_row - 3];
+                        let act = crate::settings::NavAction::ALL[self.nav_row - 4];
                         self.apply_ctrl_hit(CtrlHit::NavBind(act), false, settings)
                     }
                 }
-                Button::West if self.nav_row >= 3 => {
-                    let act = crate::settings::NavAction::ALL[self.nav_row - 3];
+                Button::West if self.nav_row >= 4 => {
+                    let act = crate::settings::NavAction::ALL[self.nav_row - 4];
                     self.apply_ctrl_hit(CtrlHit::NavUnbind(act), false, settings)
                 }
                 Button::North => self.apply_ctrl_hit(CtrlHit::NavReset, false, settings),
@@ -5337,6 +5352,7 @@ impl Setup {
 
     fn press_regions(&mut self, button: Button, settings: &mut Settings) -> Effect {
         let rows = self.rows(settings);
+        let first_region = rows.iter().position(|r| matches!(r.act, Act::Region(_))).unwrap_or(0);
         match button {
             Button::East => {
                 if self.holding.take().is_some() {
@@ -5351,7 +5367,7 @@ impl Setup {
             Button::Up => {
                 if let Some(region) = self.holding.clone() {
                     settings.move_region(&region, -1);
-                    self.chosen = self.chosen.saturating_sub(1);
+                    self.chosen = self.chosen.saturating_sub(1).max(first_region);
                     Effect::Regions
                 } else {
                     self.move_chosen(&rows, -1);
@@ -5374,6 +5390,8 @@ impl Setup {
                 } else if let Some(Row { act: Act::Region(r), .. }) = rows.get(self.chosen) {
                     self.holding = Some(r.clone());
                     Effect::Regions
+                } else if let Some(row) = rows.get(self.chosen) {
+                    self.activate(&row.act.clone(), 0, settings)
                 } else {
                     Effect::None
                 }

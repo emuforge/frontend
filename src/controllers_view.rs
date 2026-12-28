@@ -319,6 +319,7 @@ pub fn draw(
     tab: ControllerTab,
     ports: &[PortConfig; 4],
     nav: &NavConfig,
+    ask_version_on_launch: bool,
     nav_row: usize,
     nav_capture: Option<NavAction>,
     live_pads: &[PadSnapshot],
@@ -406,6 +407,7 @@ pub fn draw(
             u,
             rest,
             nav,
+            ask_version_on_launch,
             nav_row,
             nav_capture,
             sidebar_focus,
@@ -1726,6 +1728,7 @@ fn draw_navigation_tab(
     u: f32,
     area: Rect,
     nav: &NavConfig,
+    ask_version_on_launch: bool,
     nav_row: usize,
     nav_capture: Option<NavAction>,
     sidebar_focus: bool,
@@ -1773,8 +1776,8 @@ fn draw_navigation_tab(
     }
     y += 34.0 * u;
 
-    // Top Card: Frontend Behavior Toggles (rows 0..=2)
-    let toggles: [(&str, &str, bool); 3] = [
+    // Top Card: Frontend Behavior Toggles (rows 0..=3)
+    let toggles: [(&str, &str, bool); 4] = [
         (
             "Swap Confirm / Back (A / B)",
             "Use East (B) to confirm and South (A) to go back across menus",
@@ -1790,8 +1793,13 @@ fn draw_navigation_tab(
             "Wrap around when stepping past the first or last console tab",
             nav.wrap_navigation,
         ),
+        (
+            "Choose Version Before Launch",
+            "Open the version picker when launching multi-version titles",
+            ask_version_on_launch,
+        ),
     ];
-    let row_h = 30.0 * u;
+    let row_h = 28.0 * u;
     let top_h = 26.0 * u + toggles.len() as f32 * row_h + 8.0 * u;
     let top_card = Rect::new(area.x, y, area.w, top_h);
     canvas.rounded(top_card, 12.0 * u, c.panel);
@@ -1882,7 +1890,7 @@ fn draw_navigation_tab(
             break;
         }
         let r = Rect::new(bot_card.x + 10.0 * u, ay, bot_card.w - 20.0 * u, a_row_h - 2.0 * u);
-        let sel = !sidebar_focus && nav_row == 3 + idx;
+        let sel = !sidebar_focus && nav_row == 4 + idx;
         if sel {
             canvas.rounded(r, 6.0 * u, c.raised);
             canvas.rounded(
