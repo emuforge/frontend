@@ -190,7 +190,7 @@ pub(crate) enum FocusZone {
 /// FORGE-01 library stage filters shown as chips above the game list.
 pub(crate) const FORGE_FILTERS: [&str; 4] = ["ALL", "PLAYABLE", "IN-GAME+", "UNSCRAPED"];
 /// FORGE-01 library sort orders cycled by the Sort chip.
-pub(crate) const FORGE_SORTS: [&str; 3] = ["TITLE A-Z", "YEAR", "COMPAT"];
+pub(crate) const FORGE_SORTS: [&str; 4] = ["TITLE A-Z", "YEAR", "COMPAT", "SYSTEM"];
 
 /// What the FORGE-01 shell drew this frame, so gamepad navigation follows the real geometry.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -426,6 +426,7 @@ enum StartAction {
     AddRomFolder,
     Rescan,
     SwitchView,
+    SortOrder,
     Search,
     LiveRooms,
     Settings,
@@ -1521,7 +1522,7 @@ impl Home {
 
     /// The games that are shown, by their places in `groups` (cached in O(1) across frames).
     pub(crate) fn visible(&self) -> std::sync::Arc<[usize]> {
-        let meta_matters = self.stage_filter != 0 || self.sort_mode != 0;
+        let meta_matters = self.stage_filter != 0 || matches!(self.sort_mode, 1 | 2);
         let relevant_meta = if meta_matters { self.meta_gen } else { 0 };
         {
             let cache = self.lib_cache.borrow();
@@ -1566,6 +1567,15 @@ impl Home {
             shown.sort_by_key(|&at| std::cmp::Reverse(self.group_year(at)));
         } else if self.sort_mode == 2 {
             shown.sort_by_key(|&at| std::cmp::Reverse(self.group_stage(at).map(|s| s.at())));
+        } else if self.sort_mode == 3 {
+            shown.sort_by(|&a, &b| {
+                let ga = &self.groups[a];
+                let gb = &self.groups[b];
+                let sa = self.entry(ga.chosen()).subsystem();
+                let sb = self.entry(gb.chosen()).subsystem();
+                (ga.system, sa.order, sa.label, &ga.plain)
+                    .cmp(&(gb.system, sb.order, sb.label, &gb.plain))
+            });
         }
         let arc: std::sync::Arc<[usize]> = shown.into();
         let mut cache = self.lib_cache.borrow_mut();
@@ -1654,11 +1664,24 @@ impl Home {
         self.select(0);
     }
 
-    /// Steps the FORGE-01 sort order.
+    /// Sets the library sort order (`0` = Title A-Z, `1` = Year, `2` = Compat, `3` = System).
+    pub fn set_sort_mode(&mut self, mode: usize) {
+        let clamped = mode.min(FORGE_SORTS.len() - 1);
+        if self.sort_mode == clamped {
+            return;
+        }
+        self.sort_mode = clamped;
+        self.top = 0.0;
+        self.select(0);
+        self.changed = true;
+    }
+
+    /// Steps the sort order.
     pub(crate) fn cycle_sort(&mut self) {
         self.sort_mode = (self.sort_mode + 1) % FORGE_SORTS.len();
         self.top = 0.0;
         self.select(0);
+        self.changed = true;
     }
 
     /// FORGE-01 view order: Split -> Hero -> Wall -> Table.
@@ -6590,6 +6613,12 @@ impl Home {
             view_lbl.to_owned(),
             StartAction::SwitchView,
         ));
+        items.push((
+            ui::LIST,
+            "Sort Order".into(),
+            FORGE_SORTS[self.sort_mode.min(FORGE_SORTS.len() - 1)].to_owned(),
+            StartAction::SortOrder,
+        ));
         items.push((ui::SEARCH, "Search Library".into(), String::new(), StartAction::Search));
         let live = match self.rooms.live() {
             0 => String::new(),
@@ -6662,6 +6691,13 @@ impl Home {
             }
             StartAction::SwitchView => {
                 self.cycle_layout();
+            }
+            StartAction::SortOrder => {
+                self.cycle_sort();
+                self.say(format!(
+                    "Sorted by {}",
+                    FORGE_SORTS[self.sort_mode.min(FORGE_SORTS.len() - 1)]
+                ));
             }
             StartAction::Search => {
                 self.start_menu = None;
@@ -7178,19 +7214,34 @@ impl Home {
 
         let ix = art.x + art.w + 22.0 * u;
         let iw = panel.x + panel.w - pad - ix;
-        let sys = &SYSTEMS[game.system];
-        let pill_w = self.text.width(sys.name, 13.0 * u, Face::Bold) + 20.0 * u;
+        let sub = game.subsystem();
+        let fmt = game.file_format();
+        let pill_w = self.text.width(sub.label, 13.0 * u, Face::Bold) + 20.0 * u;
         let pill = Rect::new(ix, panel.y + pad, pill_w, 24.0 * u);
         canvas.rounded(pill, 7.0 * u, c.system(game.system));
         self.text.draw_centred(
             canvas,
             (pill.x + pill.w / 2.0, pill.y + 16.5 * u),
-            sys.name,
+            sub.label,
             13.0 * u,
             Face::Bold,
             Rgba::hex(0xffffff),
         );
-        let id_x = pill.x + pill.w + 8.0 * u;
+        let fmt_w = self.text.width(&fmt, 11.5 * u, Face::MonoBold) + 16.0 * u;
+        let fmt_r = Rect::new(pill.x + pill.w + 8.0 * u, panel.y + pad, fmt_w, 24.0 * u);
+        if fmt_r.x + fmt_r.w <= panel.x + panel.w - pad {
+            canvas.rounded(fmt_r, 7.0 * u, c.raised);
+            canvas.outline(fmt_r, 7.0 * u, 1.0, c.high);
+            self.text.draw_centred(
+                canvas,
+                (fmt_r.x + fmt_r.w / 2.0, fmt_r.y + 16.0 * u),
+                &fmt,
+                11.5 * u,
+                Face::MonoBold,
+                c.text,
+            );
+        }
+        let id_x = fmt_r.x + fmt_r.w + 8.0 * u;
         let id_room = (panel.x + panel.w - pad - id_x).max(0.0);
         if id_room > 50.0 * u {
             let _ = crate::shells::draw_id_badge(
@@ -7248,7 +7299,7 @@ impl Home {
         let file = game.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         if y <= btn_top - 16.0 * u {
             self.text.draw(canvas, (ix, y), "File", 13.5 * u, Face::Bold, c.dim);
-            let file_raw = format!("{file} ({})", bytes(game.size));
+            let file_raw = format!("{fmt}  ·  {}  ·  {file}", bytes(game.size));
             let ff = self.text.fit(&file_raw, 13.5 * u, Face::Regular, iw - 105.0 * u);
             self.text.draw(canvas, (ix + 105.0 * u, y), &ff, 13.5 * u, Face::Regular, c.text);
         }
@@ -7269,8 +7320,10 @@ impl Home {
     }
 
     fn under(&self, group: &Group) -> String {
-        let mut under = SYSTEMS[group.system].label.to_owned();
         let game = self.entry(group.chosen());
+        let sub = game.subsystem();
+        let fmt = game.file_format();
+        let mut under = format!("{}  ·  {fmt}", sub.label);
         let tags = game.tags();
         if group.versions.len() > 1 {
             under = format!("{under}  ·  {} versions", group.versions.len());
@@ -7738,7 +7791,9 @@ impl Home {
                 c.text,
             );
             let file = game.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            let mut under = format!("{file}  ({})", bytes(game.size));
+            let fmt = game.file_format();
+            let sub = game.subsystem();
+            let mut under = format!("{fmt}  ·  {}  ·  {file}  ({})", sub.label, bytes(game.size));
             if SYSTEMS[game.system].cores.len() > 1 {
                 let player = crate::games::player_for(game.system, &game.path);
                 let note = player.note().map(|n| format!(" ({n})")).unwrap_or_default();
@@ -10793,5 +10848,69 @@ mod tests {
         assert_eq!(screen.visible().len(), 5);
         assert_eq!(screen.system_count(nes), 4);
         assert_eq!(screen.system_count(arcade), 1);
+    }
+
+    #[test]
+    fn sort_by_system_groups_subsystems_within_multi_system_emulators() {
+        let mut screen =
+            Home::new(Library::in_memory(&[]).expect("empty"), Vec::new(), false, None);
+        let atari = SYSTEMS.iter().position(|s| s.folder == "atari2600").expect("atari2600");
+        let md = SYSTEMS.iter().position(|s| s.folder == "md").expect("md");
+        let mk = |system, path: &str| Entry {
+            system,
+            path: PathBuf::from(path),
+            size: 1024,
+            modified: 0,
+            identity: Some(crate::identify::Identity { id: path.into(), ..Default::default() }),
+            id_kind: IdKind::Hash,
+            failed: None,
+            title: None,
+            plays: 0,
+            played: None,
+        };
+        screen.library.set_entries(vec![
+            mk(atari, "/roms/atari7800/Asteroids.a78"),
+            mk(atari, "/roms/atari5200/Berzerk.a52"),
+            mk(atari, "/roms/atari2600/Yars Revenge.a26"),
+            mk(atari, "/roms/atari5200/Aero.a52"),
+            mk(md, "/roms/sega32x/After Burner.32x"),
+            mk(md, "/roms/segacd/Lunar.cue"),
+            mk(md, "/roms/md/Zero Wing.md"),
+        ]);
+        screen.regroup();
+
+        // Sort by System (sort_mode == 3) groups by emulator then subsystem order, then title.
+        screen.set_sort_mode(3);
+        let names: Vec<(&'static str, String)> = screen
+            .visible()
+            .iter()
+            .map(|&g| {
+                let e = screen.entry(screen.groups[g].chosen());
+                (e.subsystem().label, e.name())
+            })
+            .collect();
+        let md_part: Vec<_> = names
+            .iter()
+            .filter(|(s, _)| matches!(*s, "Mega Drive" | "Sega CD" | "Sega 32X"))
+            .map(|(s, n)| (*s, n.as_str()))
+            .collect();
+        assert_eq!(
+            md_part,
+            vec![("Mega Drive", "Zero Wing"), ("Sega CD", "Lunar"), ("Sega 32X", "After Burner")]
+        );
+        let atari_part: Vec<_> = names
+            .iter()
+            .filter(|(s, _)| s.starts_with("Atari "))
+            .map(|(s, n)| (*s, n.as_str()))
+            .collect();
+        assert_eq!(
+            atari_part,
+            vec![
+                ("Atari 2600", "Yars Revenge"),
+                ("Atari 5200", "Aero"),
+                ("Atari 5200", "Berzerk"),
+                ("Atari 7800", "Asteroids"),
+            ]
+        );
     }
 }

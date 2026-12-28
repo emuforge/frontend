@@ -105,6 +105,7 @@ impl Front {
         home.set_favorites(settings.favorites.clone());
         home.search_limit_to_tab = settings.search_limit_to_tab;
         home.set_hide_unidentified(settings.hide_unidentified);
+        home.set_sort_mode(settings.sort_mode);
         home.is_fullscreen = settings.fullscreen;
         home.mobile_mode = settings.mobile_mode;
         home.ports = settings.port_tunings();
@@ -622,6 +623,9 @@ impl Front {
             }
             Effect::HideUnidentified => {
                 self.home.set_hide_unidentified(self.settings.hide_unidentified);
+            }
+            Effect::SortMode => {
+                self.home.set_sort_mode(self.settings.sort_mode);
             }
             Effect::Fullscreen => {
                 self.home.is_fullscreen = self.settings.fullscreen;
@@ -1198,6 +1202,10 @@ impl Front {
         }
         if self.home.search_limit_to_tab != self.settings.search_limit_to_tab {
             self.settings.search_limit_to_tab = self.home.search_limit_to_tab;
+            self.keep();
+        }
+        if self.home.sort_mode != self.settings.sort_mode {
+            self.settings.sort_mode = self.home.sort_mode;
             self.keep();
         }
         if self.home.take_favorites_changed() {

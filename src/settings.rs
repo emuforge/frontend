@@ -285,6 +285,8 @@ pub struct Settings {
     pub search_limit_to_tab: bool,
     /// Whether unidentified and unsupported ROMs are hidden from the library (`false`, default).
     pub hide_unidentified: bool,
+    /// Library sort order (`0` = Title A-Z, `1` = Year, `2` = Compat, `3` = System / Subsystem).
+    pub sort_mode: usize,
     /// Saved `emuserver` connections (local mode is active when `active_server` is `None`).
     pub servers: Vec<ServerProfile>,
     /// ID of the active `ServerProfile` (`None` = Local Library mode).
@@ -325,6 +327,7 @@ impl Default for Settings {
             favorites: Vec::new(),
             search_limit_to_tab: false,
             hide_unidentified: false,
+            sort_mode: 0,
             servers: Vec::new(),
             active_server: None,
             room_mic: String::new(),
@@ -409,6 +412,13 @@ impl Settings {
                     "mobile_mode" => settings.mobile_mode = value == "on" || value == "true",
                     "search_limit_tab" => settings.search_limit_to_tab = value == "on",
                     "hide_unidentified" => settings.hide_unidentified = value == "on",
+                    "sort" => match value.to_ascii_lowercase().as_str() {
+                        "title" | "0" => settings.sort_mode = 0,
+                        "year" | "1" => settings.sort_mode = 1,
+                        "compat" | "2" => settings.sort_mode = 2,
+                        "system" | "subsystem" | "3" => settings.sort_mode = 3,
+                        _ => return false,
+                    },
                     "favorite" if !value.is_empty() => {
                         let key = value.to_owned();
                         if !settings.favorites.contains(&key) {
@@ -501,6 +511,13 @@ impl Settings {
         text.push_str(&format!("mobile_mode = {}\n", on_off(self.mobile_mode)));
         text.push_str(&format!("search_limit_tab = {}\n", on_off(self.search_limit_to_tab)));
         text.push_str(&format!("hide_unidentified = {}\n", on_off(self.hide_unidentified)));
+        let sort_name = match self.sort_mode {
+            1 => "year",
+            2 => "compat",
+            3 => "system",
+            _ => "title",
+        };
+        text.push_str(&format!("sort = {sort_name}\n"));
         text.push_str(&format!("{ONLINE} = {}\n", on_off(self.online)));
         for fav in &self.favorites {
             text.push_str(&format!("favorite = {fav}\n"));

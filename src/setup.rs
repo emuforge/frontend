@@ -590,6 +590,7 @@ enum Act {
     Regions,
     SearchLimit,
     HideUnidentified,
+    SortMode,
     Folder(Place),
     AddFolder,
     Region(String),
@@ -804,6 +805,8 @@ pub enum Effect {
     SearchLimit,
     /// Persist and apply hiding unidentified and unsupported ROMs from the library.
     HideUnidentified,
+    /// Persist and apply library sort order change.
+    SortMode,
     /// Persist and apply fullscreen change.
     Fullscreen,
     /// Persist and apply mobile/touch UI mode override.
@@ -2670,33 +2673,6 @@ impl Setup {
                 .value(self.provider_named(settings, None))
                 .detail("Download missing box art and descriptions across your library"),
         );
-        rows.push(Row::heading("VERSION SELECTION"));
-        let regions: Vec<String> =
-            settings.regions.iter().take(4).map(|r| region_name(r)).collect();
-        rows.push(
-            Row::new("Region Priority", Kind::Opens, Act::Regions)
-                .icon(ui::GLOBE)
-                .value(regions.join(", "))
-                .detail("Pick which region launches first when you have multiple copies"),
-        );
-        rows.push(
-            Row::new(
-                "Limit Search to Active Tab",
-                Kind::Switch(settings.search_limit_to_tab),
-                Act::SearchLimit,
-            )
-            .icon(ui::SEARCH)
-            .detail("Off searches every system at once; on limits search to the selected tab"),
-        );
-        rows.push(
-            Row::new(
-                "Hide Unidentified Games",
-                Kind::Switch(settings.hide_unidentified),
-                Act::HideUnidentified,
-            )
-            .icon(ui::EYE_SLASH)
-            .detail("Hide unidentified and unsupported ROMs; turn off to inspect or manually identify them"),
-        );
         #[cfg(not(target_family = "wasm"))]
         if info.cache_bytes > 0 || info.cache_entries > 0 {
             rows.push(Row::heading("LOCAL STORAGE"));
@@ -2724,6 +2700,44 @@ impl Setup {
                     .detail(format!("{breakdown} - select to free disk space")),
             );
         }
+        rows.push(Row::heading("VERSION SELECTION"));
+        let regions: Vec<String> =
+            settings.regions.iter().take(4).map(|r| region_name(r)).collect();
+        rows.push(
+            Row::new("Region Priority", Kind::Opens, Act::Regions)
+                .icon(ui::GLOBE)
+                .value(regions.join(", "))
+                .detail("Pick which region launches first when you have multiple copies"),
+        );
+        rows.push(
+            Row::new(
+                "Limit Search to Active Tab",
+                Kind::Switch(settings.search_limit_to_tab),
+                Act::SearchLimit,
+            )
+            .icon(ui::SEARCH)
+            .detail("Off searches every system at once; on limits search to the selected tab"),
+        );
+        rows.push(
+            Row::new(
+                "Hide Unidentified Games",
+                Kind::Switch(settings.hide_unidentified),
+                Act::HideUnidentified,
+            )
+            .icon(ui::EYE_SLASH)
+            .detail("Hide unidentified and unsupported ROMs; turn off to inspect or manually identify them"),
+        );
+        rows.push(
+            Row::new("Sort Order", Kind::Choice, Act::SortMode)
+                .icon(ui::LIST)
+                .value(
+                    crate::home::FORGE_SORTS
+                        .get(settings.sort_mode)
+                        .copied()
+                        .unwrap_or("TITLE A-Z"),
+                )
+                .detail("Order games by title, year, compatibility, or hardware subsystem"),
+        );
         if server {
             return rows;
         }
@@ -5382,6 +5396,12 @@ impl Setup {
                 }
                 settings.hide_unidentified = next;
                 Effect::HideUnidentified
+            }
+            Act::SortMode => {
+                let len = crate::home::FORGE_SORTS.len() as isize;
+                let step = if dir == 0 { 1 } else { dir };
+                settings.sort_mode = (settings.sort_mode as isize + step).rem_euclid(len) as usize;
+                Effect::SortMode
             }
             Act::AddFolder if dir == 0 => {
                 let Page::Folders(system) = self.page else { return Effect::None };

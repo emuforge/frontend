@@ -2480,15 +2480,28 @@ mod tests {
             );
             assert_eq!(lib_mobile["ok"]["lints"].as_array().unwrap().len(), 0);
 
-            // Drill into NES folder page and verify per-system scan row.
-            let nes_ref = lib_mobile["ok"]["elements"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|e| e["label"] == "NES / Famicom")
-                .and_then(|e| e["id"].as_str())
-                .expect("NES library row")
-                .to_owned();
+            // Drill into NES folder page and verify per-system scan row (scroll if needed).
+            let find_nes = |snap: &serde_json::Value| {
+                snap["ok"]["elements"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|e| e["label"] == "NES / Famicom")
+                    .and_then(|e| e["id"].as_str())
+                    .map(str::to_owned)
+            };
+            let nes_ref = match find_nes(&lib_mobile) {
+                Some(id) => id,
+                None => {
+                    let _ = host.handle(&json!({
+                        "cmd": "swipe",
+                        "from": [195, 680],
+                        "to": [195, 320]
+                    }));
+                    let scrolled = host.handle(&json!({ "cmd": "snapshot" }));
+                    find_nes(&scrolled).expect("NES library row")
+                }
+            };
             let _ = host.handle(&json!({ "cmd": "tap_ref", "ref": nes_ref }));
             let nes_snap = host.handle(&json!({ "cmd": "snapshot" }));
             assert!(

@@ -163,6 +163,19 @@ impl Entry {
         SYSTEMS[self.system].folder == ARCADE_FOLDER
     }
 
+    /// The exact hardware subsystem for this game (distinguishing e.g. Atari 2600 vs 5200 vs 7800,
+    /// Mega Drive vs Sega CD vs Sega 32X, Game Boy vs Game Boy Color, PC Engine vs PC Engine CD).
+    #[must_use]
+    pub fn subsystem(&self) -> crate::subsystems::Subsystem {
+        crate::subsystems::classify(self.system, &self.path, self.title, self.is_disc())
+    }
+
+    /// Short human-readable file format badge (e.g. `"BIN/CUE"`, `"CHD"`, `"ZIP"`, `"A52"`).
+    #[must_use]
+    pub fn file_format(&self) -> std::borrow::Cow<'static, str> {
+        crate::subsystems::file_format(&self.path)
+    }
+
     /// The name of a Neo Geo's set, whose file has only its short one ("mslug.zip").
     fn neogeo_label(&self) -> Option<&'static str> {
         self.neogeo_zip().map(|(_, name)| name)

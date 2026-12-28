@@ -514,6 +514,8 @@ fn bus_spec(folder: &str) -> &'static str {
 /// Everything the FORGE-01 views print about one game.
 struct Dossier {
     entry: Entry,
+    subsystem: crate::subsystems::Subsystem,
+    format: std::borrow::Cow<'static, str>,
     title: String,
     facts: Option<std::sync::Arc<Facts>>,
     stage: Option<Stage>,
@@ -585,7 +587,11 @@ impl Dossier {
         let scraped = home.group_scraped(group_at);
         let favorite = home.is_group_favorite(&group);
         let sys_col = home.theme.colours.system(entry.system);
+        let subsystem = entry.subsystem();
+        let format = entry.file_format();
         Self {
+            subsystem,
+            format,
             title,
             stage,
             year,
@@ -612,6 +618,8 @@ impl Dossier {
 
     fn subline(&self) -> String {
         let mut parts = Vec::new();
+        parts.push(self.subsystem.label.to_owned());
+        parts.push(self.format.as_ref().to_owned());
         if !self.dev.is_empty() {
             parts.push(self.dev.clone());
         }
@@ -621,8 +629,7 @@ impl Dossier {
         if !self.genre.is_empty() {
             parts.push(self.genre.clone());
         }
-        if parts.is_empty() {
-            parts.push(self.sys().name.to_owned());
+        if self.dev.is_empty() && self.year.is_none() && self.genre.is_empty() {
             parts.push(bytes(self.entry.size));
         }
         parts.join(" \u{b7} ")
@@ -1594,7 +1601,7 @@ fn draw_game_rows(
         home.text.draw(canvas, (text_x, title_y), &title, ts, Face::Bold, p.ink);
         let ss = 10.0 * u;
         let sub_y = cy + 13.0 * u;
-        let sys_lbl = d.sys().label.to_uppercase();
+        let sys_lbl = d.subsystem.label.to_uppercase();
         let sw = home.text.draw(
             canvas,
             (text_x, sub_y),
@@ -1603,7 +1610,7 @@ fn draw_game_rows(
             Face::MonoBold,
             d.sys_col.lerp(p.ink, if p.light { 0.25 } else { 0.0 }),
         );
-        let mut rest = String::new();
+        let mut rest = format!(" \u{b7} {}", d.format);
         if let Some(y) = d.year {
             rest.push_str(&format!(" \u{b7} {y}"));
         }
@@ -2867,6 +2874,7 @@ fn draw_table(home: &mut Home, canvas: &mut Canvas<'_>, work: Rect, p: &Pal, u: 
             "TITLE" => Some(0),
             "YEAR" => Some(1),
             "COMPATIBILITY" => Some(2),
+            "SYSTEM" => Some(3),
             _ => None,
         };
         let active = sort_key == Some(home.sort_mode);
@@ -2972,7 +2980,7 @@ fn draw_table(home: &mut Home, canvas: &mut Canvas<'_>, work: Rect, p: &Pal, u: 
                     }
                 }
                 2 => {
-                    let sys_up = d.sys().label.to_uppercase();
+                    let sys_up = format!("{} · {}", d.subsystem.label.to_uppercase(), d.format);
                     let s = home.text.fit(&sys_up, 11.0 * u, Face::MonoBold, room);
                     home.text.draw(
                         canvas,

@@ -85,6 +85,7 @@ pub mod stream_hud;
 #[cfg(not(target_family = "wasm"))]
 pub mod stream_play;
 pub mod style;
+pub mod subsystems;
 pub mod theme;
 pub mod titles;
 #[cfg(not(target_family = "wasm"))]
