@@ -1043,10 +1043,60 @@ fn describe_setup_hit(
         other => {
             m.role = UiRole::Button;
             m.label = format!("{other:?}");
-            m.pad_focusable = matches!(
-                setup.category,
-                Category::Library | Category::Appearance | Category::Cores | Category::Metadata
-            );
+            let server_act = match other {
+                SetupHit::ServerSignOut => Some(crate::setup::ServerAction::SignOut),
+                SetupHit::ServerPairServer => Some(crate::setup::ServerAction::PairServer),
+                SetupHit::ServerUseLocal => Some(crate::setup::ServerAction::UseLocal),
+                SetupHit::ServerSelectSaved(i) => Some(crate::setup::ServerAction::SelectSaved(i)),
+                SetupHit::ServerRemoveSaved(i) => Some(crate::setup::ServerAction::RemoveSaved(i)),
+                SetupHit::ServerCreateProfile => Some(crate::setup::ServerAction::CreateProfile),
+                SetupHit::ServerSwitchProfile(i) => {
+                    Some(crate::setup::ServerAction::SwitchProfile(i))
+                }
+                SetupHit::ServerDeleteProfile(i) => {
+                    Some(crate::setup::ServerAction::DeleteProfile(i))
+                }
+                SetupHit::ServerCreateKey => Some(crate::setup::ServerAction::CreateKey),
+                SetupHit::ServerOpenQr => Some(crate::setup::ServerAction::OpenQr),
+                SetupHit::ServerCopyQr => Some(crate::setup::ServerAction::CopyQr),
+                SetupHit::ServerDismissKey => Some(crate::setup::ServerAction::DismissKey),
+                SetupHit::ServerRevokeKey(i) => Some(crate::setup::ServerAction::RevokeKey(i)),
+                SetupHit::ServerAddFolder => Some(crate::setup::ServerAction::AddFolder),
+                SetupHit::ServerRescan => Some(crate::setup::ServerAction::Rescan),
+                SetupHit::ServerRemoveFolder(i) => {
+                    Some(crate::setup::ServerAction::RemoveFolder(i))
+                }
+                SetupHit::ServerOpenMetadata => Some(crate::setup::ServerAction::OpenMetadata),
+                SetupHit::ServerScrapeMissing => Some(crate::setup::ServerAction::ScrapeMissing),
+                SetupHit::ServerClearCache => Some(crate::setup::ServerAction::ClearCache),
+                SetupHit::LiveRooms => Some(crate::setup::ServerAction::LiveRooms),
+                SetupHit::ServerTestSignIn("oidc") => Some(crate::setup::ServerAction::TestOidc),
+                SetupHit::ServerTestSignIn("proxy") => Some(crate::setup::ServerAction::TestProxy),
+                SetupHit::ServerRefreshSignIn => Some(crate::setup::ServerAction::RefreshSignIn),
+                SetupHit::ServerToggleSignIn(i) => {
+                    Some(crate::setup::ServerAction::ToggleSignIn(i))
+                }
+                SetupHit::ServerEditSignIn(i) => Some(crate::setup::ServerAction::EditSignIn(i)),
+                SetupHit::ServerPatchProfile { index, action } => {
+                    Some(crate::setup::ServerAction::PatchProfile { index, action })
+                }
+                _ => None,
+            };
+            if let Some(act) = server_act {
+                m.pad_focusable = true;
+                m.focused = !setup.sidebar_focus
+                    && setup.category == Category::Server
+                    && setup.focused_server_action(settings) == Some(act);
+            } else {
+                m.pad_focusable = matches!(
+                    setup.category,
+                    Category::Library
+                        | Category::Appearance
+                        | Category::Cores
+                        | Category::Metadata
+                        | Category::Server
+                );
+            }
         }
     }
     m
@@ -3381,6 +3431,79 @@ mod tests {
         assert!(
             front.home.library.games.iter().any(|g| g.id_kind == crate::library::IdKind::Manual),
             "selecting a catalog match marks the game as IdKind::Manual"
+        );
+    }
+
+    #[test]
+    fn server_tab_gamepad_focus_and_library_hints_are_accurate() {
+        let (_tmp, mut front) = make_front();
+        front.settings.servers.push(crate::settings::ServerProfile {
+            id: "nas".into(),
+            name: "Home NAS".into(),
+            url: "http://192.168.1.10:8080".into(),
+            profile: "Admin".into(),
+            key: "efk_test".into(),
+        });
+        front.open_settings(Some(crate::setup::Category::Server));
+        let mut host = AgentHost::new(&mut front);
+        host.handle(&json!({ "cmd": "resize", "preset": "desktop-720p" }));
+
+        // Step into Server pane from sidebar and navigate down/right across saved server buttons
+        let is_focused = |e: &&serde_json::Value| {
+            e["flags"].as_array().is_some_and(|f| f.iter().any(|v| v == "focused"))
+        };
+        host.handle(&json!({ "cmd": "pad_press", "button": "right" }));
+        let snap1 = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+        let focused1 = snap1["ok"]["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(is_focused)
+            .expect("Pair Server button should be focused");
+        assert_eq!(focused1["label"], "ServerPairServer");
+
+        host.handle(&json!({ "cmd": "pad_press", "button": "down" }));
+        let snap2 = host.handle(&json!({ "cmd": "snapshot" }));
+        let focused2 = snap2["ok"]["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(is_focused)
+            .expect("SelectSaved should be focused");
+        assert_eq!(focused2["label"], "ServerSelectSaved(0)");
+
+        host.handle(&json!({ "cmd": "pad_press", "button": "right" }));
+        let snap3 = host.handle(&json!({ "cmd": "snapshot" }));
+        let focused3 = snap3["ok"]["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(is_focused)
+            .expect("RemoveSaved should be focused");
+        assert_eq!(focused3["label"], "ServerRemoveSaved(0)");
+
+        // Verify Library hints accurately reflect X Remove Folder on a ROM root row
+        drop(host);
+        front
+            .settings
+            .rom_roots
+            .push(crate::settings::Place::Path(std::path::PathBuf::from("/tmp/test-roms")));
+        front.open_settings(Some(crate::setup::Category::Library));
+        if let Some(setup) = &mut front.setup {
+            setup.sidebar_focus = false;
+            setup.chosen = 1; // first ROM root row after GAME FOLDERS heading
+        }
+        let mut host2 = AgentHost::new(&mut front);
+        host2.handle(&json!({ "cmd": "resize", "preset": "desktop-720p" }));
+        let lib_snap = host2.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+        let text_dump = lib_snap["ok"]["texts"].to_string();
+        assert!(
+            text_dump.contains("Remove Folder"),
+            "ROM root row should show X Remove Folder hint, got: {text_dump}"
+        );
+        assert!(
+            !text_dump.contains("Select / Change"),
+            "ROM root row must not show mismatched Select / Change hint, got: {text_dump}"
         );
     }
 }

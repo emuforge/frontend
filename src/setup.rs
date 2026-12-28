@@ -654,6 +654,27 @@ impl Row {
         self
     }
 
+    /// Contextual gamepad action hint for this row: `Some((is_west_x, label))` where
+    /// `is_west_x = true` means the West (`X`) button and `false` means South (`A`).
+    #[must_use]
+    pub fn gamepad_hint(&self) -> Option<(bool, &'static str)> {
+        match (&self.kind, &self.act) {
+            (Kind::Folder, Act::RomRoot(_) | Act::Folder(_)) => Some((true, "Remove Folder")),
+            (Kind::Switch(_), _) => Some((false, "Toggle")),
+            (Kind::Opens, _) => Some((false, "Open")),
+            (Kind::Choice, _) => Some((false, "Change")),
+            (Kind::Action, Act::AddRomRoot | Act::AddFolder) => Some((false, "Add Folder")),
+            (Kind::Action, Act::LookAgain) => Some((false, "Rescan")),
+            #[cfg(not(target_family = "wasm"))]
+            (Kind::Action, Act::DeepScanLibrary) => Some((false, "Deep Scan")),
+            (Kind::Action, Act::ScrapeSystem(_)) => Some((false, "Scan")),
+            #[cfg(not(target_family = "wasm"))]
+            (Kind::Action, Act::ClearServerCache) => Some((false, "Clear Cache")),
+            (Kind::Action, _) => Some((false, "Select")),
+            _ => None,
+        }
+    }
+
     fn heading(label: &str) -> Self {
         Self::new(label, Kind::Heading, Act::None)
     }
@@ -915,6 +936,108 @@ pub enum Effect {
     },
 }
 
+/// One focusable action button inside `Settings -> Server`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ServerAction {
+    /// Sign out of the active server.
+    SignOut,
+    /// Pair a new `emuserver` instance.
+    PairServer,
+    /// Switch back to Local Library mode.
+    UseLocal,
+    /// Switch to saved server at `index`.
+    SelectSaved(usize),
+    /// Remove saved server at `index`.
+    RemoveSaved(usize),
+    /// Create a new server household profile.
+    CreateProfile,
+    /// Switch to server profile at `index`.
+    SwitchProfile(usize),
+    /// Delete server profile at `index`.
+    DeleteProfile(usize),
+    /// Create a new pairing/application key.
+    CreateKey,
+    /// Enlarge the newly created key's QR code.
+    OpenQr,
+    /// Copy the newly created key or pairing string to clipboard.
+    CopyQr,
+    /// Dismiss the one-time newly created key banner.
+    DismissKey,
+    /// Revoke key at `index`.
+    RevokeKey(usize),
+    /// Add a read-only ROM folder on the server.
+    AddFolder,
+    /// Trigger a server ROM folder rescan.
+    Rescan,
+    /// Remove server ROM folder at `index`.
+    RemoveFolder(usize),
+    /// Open Metadata providers settings.
+    OpenMetadata,
+    /// Trigger server metadata scrape for missing titles.
+    ScrapeMissing,
+    /// Clear local server cache.
+    ClearCache,
+    /// Open Live Rooms view.
+    LiveRooms,
+    /// Run OIDC sign-in test.
+    TestOidc,
+    /// Run reverse proxy sign-in test.
+    TestProxy,
+    /// Refresh sign-in settings & diagnostics.
+    RefreshSignIn,
+    /// Toggle boolean sign-in setting at `index`.
+    ToggleSignIn(usize),
+    /// Edit text sign-in setting at `index`.
+    EditSignIn(usize),
+    /// Patch a login profile (`"approve"`, `"unbind"`, `"admin"`, `"disable"`).
+    PatchProfile {
+        /// Login row index.
+        index: usize,
+        /// Action identifier.
+        action: &'static str,
+    },
+}
+
+impl ServerAction {
+    /// Short contextual hint label shown for the South (A) button when focused.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::SignOut => "Sign Out",
+            Self::PairServer => "Pair Server",
+            Self::UseLocal => "Use Local",
+            Self::SelectSaved(_) => "Switch Server",
+            Self::RemoveSaved(_) => "Remove Server",
+            Self::CreateProfile => "New Profile",
+            Self::SwitchProfile(_) => "Switch Profile",
+            Self::DeleteProfile(_) => "Delete Profile",
+            Self::CreateKey => "Create Key",
+            Self::OpenQr => "Enlarge QR",
+            Self::CopyQr => "Copy Key",
+            Self::DismissKey => "Dismiss",
+            Self::RevokeKey(_) => "Revoke Key",
+            Self::AddFolder => "Add Folder",
+            Self::Rescan => "Rescan",
+            Self::RemoveFolder(_) => "Remove Folder",
+            Self::OpenMetadata => "Providers",
+            Self::ScrapeMissing => "Scrape Missing",
+            Self::ClearCache => "Clear Cache",
+            Self::LiveRooms => "Live Rooms",
+            Self::TestOidc => "Test OIDC",
+            Self::TestProxy => "Test Proxy",
+            Self::RefreshSignIn => "Refresh",
+            Self::ToggleSignIn(_) => "Toggle",
+            Self::EditSignIn(_) => "Edit",
+            Self::PatchProfile { action, .. } => match action.as_bytes() {
+                b"approve" => "Approve",
+                b"unbind" => "Unbind",
+                b"admin" => "Toggle Admin",
+                _ => "Toggle Login",
+            },
+        }
+    }
+}
+
 /// One sign-in setting shown in Settings -> Server -> Sign-in.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ServerSignInSetting {
@@ -1161,6 +1284,10 @@ pub struct Setup {
     pub meta_card: Option<usize>,
     /// Focused item inside `About` (`0..3` links, `3..` pending reports).
     pub about_selected: usize,
+    /// Focused row index inside `Category::Server`.
+    pub server_row: usize,
+    /// Focused button column inside the focused `Category::Server` row.
+    pub server_col: usize,
     /// Selected row index on row-based pages.
     pub chosen: usize,
     /// Active confirmation dialog, if any.
@@ -1281,6 +1408,8 @@ impl Setup {
             custom_theme_row: 0,
             meta_card: None,
             about_selected: 0,
+            server_row: 0,
+            server_col: 0,
             chosen: 1,
             confirm: None,
             qr_open: false,
@@ -1351,6 +1480,8 @@ impl Setup {
         self.custom_theme_row = 0;
         self.meta_card = None;
         self.about_selected = 0;
+        self.server_row = 0;
+        self.server_col = 0;
         if cat == Category::Controllers {
             self.mobile_ctrl_tab_pinned = false;
             if !self.live_pads.is_empty() {
@@ -2941,6 +3072,12 @@ impl Setup {
             .collect()
     }
 
+    /// Whether a region is currently picked up for reordering on `Page::Regions`.
+    #[must_use]
+    pub fn is_holding_region(&self) -> bool {
+        self.holding.is_some()
+    }
+
     /// Currently highlighted row clamped to valid bounds.
     pub fn shown_chosen(&self) -> usize {
         self.chosen
@@ -3375,6 +3512,11 @@ impl Setup {
                 Button::Left | Button::Right | Button::L1 | Button::R1 => {
                     self.qr_browser_mode = !self.qr_browser_mode;
                 }
+                Button::West => {
+                    if let Some(text) = self.server_qr_copy_text() {
+                        return Effect::ServerCopy(text);
+                    }
+                }
                 _ => {}
             }
             return Effect::None;
@@ -3511,12 +3653,7 @@ impl Setup {
                     Category::Saves => return self.press_saves(button),
                     Category::Cores => return self.press_cores(button),
                     Category::Appearance => return self.press_appearance(button, settings),
-                    Category::Server => {
-                        if button == Button::Left || button == Button::East {
-                            self.sidebar_focus = true;
-                        }
-                        return Effect::None;
-                    }
+                    Category::Server => return self.press_server(button, settings),
                     Category::About => return self.press_about(button),
                     Category::Metadata => return self.press_metadata(button, settings),
                     Category::Library => {}
@@ -4628,6 +4765,280 @@ impl Setup {
                     }
                 }
             }
+        }
+    }
+
+    /// Pairing or key text currently shown in the newly created key banner / QR modal.
+    fn server_qr_copy_text(&self) -> Option<String> {
+        let info = &self.facts.server_info;
+        self.qr_browser_mode
+            .then(|| info.last_created_browser_url.clone())
+            .flatten()
+            .or_else(|| info.last_created_qr.clone())
+            .or_else(|| info.last_created_key.clone())
+    }
+
+    /// Ordered visual rows of focusable controls on `Settings -> Server` (top-to-bottom,
+    /// left-to-right within each row), shared by gamepad navigation, rendering, and `inspect.rs`.
+    #[must_use]
+    pub fn server_action_rows(&self, settings: &Settings) -> Vec<Vec<ServerAction>> {
+        let info = &self.facts.server_info;
+        let connected = self.facts.server_mode;
+        let is_admin = !connected || info.is_admin;
+        let show_local = !cfg!(target_family = "wasm");
+        let show_cache = connected
+            || info.cache_entries > 0
+            || info.cache_bytes > 0
+            || !cfg!(target_family = "wasm");
+
+        let mut rows: Vec<Vec<ServerAction>> = Vec::new();
+
+        // 1. Overview card
+        if connected {
+            rows.push(vec![ServerAction::SignOut]);
+        }
+
+        // 2. Library Source & Servers card
+        rows.push(vec![ServerAction::PairServer]);
+        if show_local {
+            let local_active = settings.active_server.is_none() && !connected;
+            if !local_active {
+                rows.push(vec![ServerAction::UseLocal]);
+            }
+        }
+        for (i, srv) in settings.servers.iter().enumerate() {
+            let active = settings.active_server.as_deref() == Some(srv.id.as_str());
+            let mut row = Vec::new();
+            if !active {
+                row.push(ServerAction::SelectSaved(i));
+            }
+            row.push(ServerAction::RemoveSaved(i));
+            rows.push(row);
+        }
+
+        // 3. Household / Player Profiles card
+        if connected {
+            if is_admin {
+                rows.push(vec![ServerAction::CreateProfile]);
+            }
+            for (i, prof) in info.profiles.iter().enumerate() {
+                let active = prof.id == info.current_profile
+                    || (info.current_profile.is_empty() && prof.id == "admin");
+                let mut row = Vec::new();
+                if !active && is_admin {
+                    row.push(ServerAction::SwitchProfile(i));
+                }
+                if is_admin && !prof.is_admin {
+                    row.push(ServerAction::DeleteProfile(i));
+                }
+                if !row.is_empty() {
+                    rows.push(row);
+                }
+            }
+        }
+
+        // 4. Application & Pairing Keys card
+        if connected && is_admin {
+            rows.push(vec![ServerAction::CreateKey]);
+            if info.last_created_key.is_some() {
+                rows.push(vec![
+                    ServerAction::OpenQr,
+                    ServerAction::CopyQr,
+                    ServerAction::DismissKey,
+                ]);
+            }
+            for i in 0..info.keys.len() {
+                rows.push(vec![ServerAction::RevokeKey(i)]);
+            }
+        }
+
+        // 5. Read-Only ROM Folders card
+        if connected && is_admin {
+            rows.push(vec![ServerAction::AddFolder, ServerAction::Rescan]);
+            for i in 0..info.folders.len() {
+                rows.push(vec![ServerAction::RemoveFolder(i)]);
+            }
+        }
+
+        // 6. Metadata & Artwork Scraper card
+        if connected && is_admin {
+            rows.push(vec![ServerAction::OpenMetadata, ServerAction::ScrapeMissing]);
+        }
+
+        // 7. Local Server Cache card
+        if show_cache {
+            rows.push(vec![ServerAction::ClearCache]);
+        }
+
+        // 7b. Live Rooms card
+        if connected {
+            rows.push(vec![ServerAction::LiveRooms]);
+        }
+
+        // 8. Sign-in & Reverse Proxy card
+        if connected && is_admin {
+            if let Some(si) = &info.signin {
+                rows.push(vec![
+                    ServerAction::TestOidc,
+                    ServerAction::TestProxy,
+                    ServerAction::RefreshSignIn,
+                ]);
+                for (s_idx, item) in si.settings.iter().enumerate() {
+                    if item.writable {
+                        rows.push(vec![if item.is_bool {
+                            ServerAction::ToggleSignIn(s_idx)
+                        } else {
+                            ServerAction::EditSignIn(s_idx)
+                        }]);
+                    }
+                }
+                for (idx, login) in si.logins.iter().enumerate() {
+                    let mut row = Vec::new();
+                    if login.held {
+                        row.push(ServerAction::PatchProfile { index: idx, action: "approve" });
+                    }
+                    if login.bound {
+                        row.push(ServerAction::PatchProfile { index: idx, action: "unbind" });
+                    }
+                    row.push(ServerAction::PatchProfile { index: idx, action: "admin" });
+                    row.push(ServerAction::PatchProfile { index: idx, action: "disable" });
+                    rows.push(row);
+                }
+            } else {
+                rows.push(vec![ServerAction::RefreshSignIn]);
+            }
+        }
+
+        rows
+    }
+
+    /// Currently focused action button on `Settings -> Server`, if any.
+    #[must_use]
+    pub fn focused_server_action(&self, settings: &Settings) -> Option<ServerAction> {
+        let rows = self.server_action_rows(settings);
+        if rows.is_empty() {
+            return None;
+        }
+        let r = self.server_row.min(rows.len() - 1);
+        let row = &rows[r];
+        let c = self.server_col.min(row.len().saturating_sub(1));
+        row.get(c).copied()
+    }
+
+    fn activate_server_action(&mut self, action: ServerAction, settings: &Settings) -> Effect {
+        let info = &self.facts.server_info;
+        match action {
+            ServerAction::SignOut => Effect::ServerSignOut,
+            ServerAction::PairServer => Effect::ServerPairServer,
+            ServerAction::UseLocal => Effect::ServerSelectSource(None),
+            ServerAction::SelectSaved(i) => settings
+                .servers
+                .get(i)
+                .map_or(Effect::None, |s| Effect::ServerSelectSource(Some(s.id.clone()))),
+            ServerAction::RemoveSaved(i) => settings
+                .servers
+                .get(i)
+                .map_or(Effect::None, |s| Effect::ServerRemoveSaved(s.id.clone())),
+            ServerAction::CreateProfile => Effect::ServerCreateProfile,
+            ServerAction::SwitchProfile(i) => info
+                .profiles
+                .get(i)
+                .map_or(Effect::None, |p| Effect::ServerSwitchProfile(p.id.clone())),
+            ServerAction::DeleteProfile(i) => info
+                .profiles
+                .get(i)
+                .map_or(Effect::None, |p| Effect::ServerDeleteProfile(p.id.clone())),
+            ServerAction::CreateKey => Effect::ServerCreateKey(String::new()),
+            ServerAction::OpenQr => {
+                self.qr_open = true;
+                Effect::None
+            }
+            ServerAction::CopyQr => {
+                self.server_qr_copy_text().map_or(Effect::None, Effect::ServerCopy)
+            }
+            ServerAction::DismissKey => Effect::ServerDismissKey,
+            ServerAction::RevokeKey(i) => {
+                info.keys.get(i).map_or(Effect::None, |k| Effect::ServerRevokeKey(k.id.clone()))
+            }
+            ServerAction::AddFolder => Effect::ServerAddFolder(String::new()),
+            ServerAction::Rescan => Effect::ServerRescan,
+            ServerAction::RemoveFolder(i) => {
+                info.folders.get(i).cloned().map_or(Effect::None, Effect::ServerRemoveFolder)
+            }
+            ServerAction::OpenMetadata => Effect::ServerOpenMetadata,
+            ServerAction::ScrapeMissing => Effect::ServerScrapeMissing,
+            ServerAction::ClearCache => Effect::ServerClearCache,
+            ServerAction::LiveRooms => Effect::LiveRooms,
+            ServerAction::TestOidc => Effect::ServerTestSignIn("oidc".to_owned()),
+            ServerAction::TestProxy => Effect::ServerTestSignIn("proxy".to_owned()),
+            ServerAction::RefreshSignIn => Effect::ServerRefreshSignIn,
+            ServerAction::ToggleSignIn(i) => info
+                .signin
+                .as_ref()
+                .and_then(|si| si.settings.get(i))
+                .map_or(Effect::None, |s| Effect::ServerToggleSignIn(s.key.clone())),
+            ServerAction::EditSignIn(i) => info
+                .signin
+                .as_ref()
+                .and_then(|si| si.settings.get(i))
+                .map_or(Effect::None, |s| Effect::ServerEditSignIn(s.key.clone())),
+            ServerAction::PatchProfile { index, action } => info
+                .signin
+                .as_ref()
+                .and_then(|si| si.logins.get(index))
+                .map_or(Effect::None, |login| Effect::ServerPatchProfile {
+                    id: login.profile_id.clone(),
+                    action: action.to_owned(),
+                }),
+        }
+    }
+
+    fn press_server(&mut self, button: Button, settings: &mut Settings) -> Effect {
+        let rows = self.server_action_rows(settings);
+        if rows.is_empty() {
+            if matches!(button, Button::Left | Button::East) {
+                self.sidebar_focus = true;
+            }
+            return Effect::None;
+        }
+        self.server_row = self.server_row.min(rows.len() - 1);
+        self.server_col = self.server_col.min(rows[self.server_row].len().saturating_sub(1));
+        match button {
+            Button::Up => {
+                self.server_row = (self.server_row + rows.len() - 1) % rows.len();
+                self.server_col =
+                    self.server_col.min(rows[self.server_row].len().saturating_sub(1));
+                Effect::None
+            }
+            Button::Down => {
+                self.server_row = (self.server_row + 1) % rows.len();
+                self.server_col =
+                    self.server_col.min(rows[self.server_row].len().saturating_sub(1));
+                Effect::None
+            }
+            Button::Left => {
+                if self.server_col > 0 {
+                    self.server_col -= 1;
+                } else {
+                    self.sidebar_focus = true;
+                }
+                Effect::None
+            }
+            Button::Right => {
+                if self.server_col + 1 < rows[self.server_row].len() {
+                    self.server_col += 1;
+                }
+                Effect::None
+            }
+            Button::South => {
+                let act = rows[self.server_row][self.server_col];
+                self.activate_server_action(act, settings)
+            }
+            Button::East => {
+                self.sidebar_focus = true;
+                Effect::None
+            }
+            _ => Effect::None,
         }
     }
 
@@ -5840,5 +6251,69 @@ mod tests {
         assert!(!setup.core_settings.prompt.as_ref().unwrap().text.is_empty());
         setup.press(Button::West, &mut settings); // backspaces
         assert!(setup.core_settings.prompt.as_ref().unwrap().text.is_empty());
+    }
+
+    #[test]
+    fn server_tab_gamepad_navigates_and_activates_all_controls() {
+        let mut settings = Settings::default();
+        settings.servers.push(crate::settings::ServerProfile {
+            id: "home".into(),
+            name: "Home NAS".into(),
+            url: "http://192.168.1.50:8080".into(),
+            profile: "Admin".into(),
+            key: "efk_test".into(),
+        });
+        let mut setup = Setup::new(facts());
+        setup.set_category(Category::Server, &settings);
+        assert!(setup.sidebar_focus);
+
+        // Entering the Server pane from the sidebar focuses "+ Pair Server"
+        setup.press(Button::Right, &mut settings);
+        assert!(!setup.sidebar_focus);
+        assert_eq!(setup.focused_server_action(&settings), Some(ServerAction::PairServer));
+        assert_eq!(setup.press(Button::South, &mut settings), Effect::ServerPairServer);
+
+        // Down moves to the saved server row (Switch, then Right moves to Remove)
+        setup.press(Button::Down, &mut settings);
+        assert_eq!(setup.focused_server_action(&settings), Some(ServerAction::SelectSaved(0)));
+        assert_eq!(
+            setup.press(Button::South, &mut settings),
+            Effect::ServerSelectSource(Some("home".into()))
+        );
+        setup.press(Button::Right, &mut settings);
+        assert_eq!(setup.focused_server_action(&settings), Some(ServerAction::RemoveSaved(0)));
+        assert_eq!(
+            setup.press(Button::South, &mut settings),
+            Effect::ServerRemoveSaved("home".into())
+        );
+
+        // Left steps back to Switch, and Left again returns to sidebar
+        setup.press(Button::Left, &mut settings);
+        assert_eq!(setup.focused_server_action(&settings), Some(ServerAction::SelectSaved(0)));
+        setup.press(Button::Left, &mut settings);
+        assert!(setup.sidebar_focus);
+
+        // Connected admin mode exposes Sign Out, profiles, keys, folders, scraper, cache, rooms
+        setup.facts.server_mode = true;
+        setup.facts.server_info.is_admin = true;
+        setup.facts.server_info.folders = vec!["/roms".into()];
+        setup.facts.server_info.last_created_key = Some("efk_new".into());
+        setup.facts.server_info.last_created_qr = Some("efk_new@http://192.168.1.50:8080".into());
+        setup.set_category(Category::Server, &settings);
+        setup.press(Button::Right, &mut settings);
+        assert_eq!(setup.focused_server_action(&settings), Some(ServerAction::SignOut));
+        assert_eq!(setup.press(Button::South, &mut settings), Effect::ServerSignOut);
+
+        let all_actions: Vec<ServerAction> =
+            setup.server_action_rows(&settings).into_iter().flatten().collect();
+        assert!(all_actions.contains(&ServerAction::CreateKey));
+        assert!(all_actions.contains(&ServerAction::OpenQr));
+        assert!(all_actions.contains(&ServerAction::CopyQr));
+        assert!(all_actions.contains(&ServerAction::AddFolder));
+        assert!(all_actions.contains(&ServerAction::Rescan));
+        assert!(all_actions.contains(&ServerAction::RemoveFolder(0)));
+        assert!(all_actions.contains(&ServerAction::ScrapeMissing));
+        assert!(all_actions.contains(&ServerAction::LiveRooms));
+        assert!(all_actions.contains(&ServerAction::RefreshSignIn));
     }
 }

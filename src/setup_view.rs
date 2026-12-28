@@ -19,7 +19,7 @@ use crate::meta::creds;
 use crate::settings::Settings;
 use crate::setup::{
     Category, ControllerTab, CoreSettingsHit, CoreSettingsPage, IgdbField, Kind, MobileCtrlTab,
-    Page, Part, ProfileEditorTab, Row, SavesHit, SavesPage, Setup,
+    Page, Part, ProfileEditorTab, Row, SavesHit, SavesPage, ServerAction, Setup,
 };
 use crate::theme::{
     CustomSlot, DARK, EMULATOR_THEMES, LIGHT, Theme, ThemeMode, Type, UiStyle, format_hex,
@@ -1124,7 +1124,7 @@ impl SetupView {
             text.draw(canvas, (22.0 * u, bby), &fitted, 14.0 * u, Face::Bold, c.accent);
         } else {
             let mut hx = 22.0 * u;
-            let hints = bottom_hints(setup);
+            let hints = bottom_hints(setup, settings);
             for (glyph, label) in hints {
                 let gw = text.width(glyph, 16.0 * u, Face::Prompts);
                 let lw = text.width(label, 14.0 * u, Face::Regular);
@@ -6579,7 +6579,41 @@ impl SetupView {
             total_h += gap + signin_h;
         }
         self.max_scroll = (total_h - area.h).max(0.0);
+        let focused_act =
+            (!setup.sidebar_focus).then(|| setup.focused_server_action(settings)).flatten();
+        if self.follow
+            && let Some(act) = focused_act
+            && let Some((fy_top, fy_bot)) = server_action_y_band(
+                act,
+                (ov_h, src_h, prof_h, k_h, f_h, sc_h, cache_h, rooms_h, qr_banner_h),
+                gap,
+                row_h,
+                u,
+                connected,
+                is_admin,
+                show_local,
+                settings,
+                info,
+            )
+        {
+            let margin = 12.0 * u;
+            if fy_top - margin < self.scrolled {
+                self.scrolled = (fy_top - margin).max(0.0);
+            } else if fy_bot + margin > self.scrolled + area.h {
+                self.scrolled = (fy_bot + margin - area.h).max(0.0);
+            }
+        }
         self.scrolled = self.scrolled.clamp(0.0, self.max_scroll);
+        let draw_focus = |canvas: &mut Canvas<'_>, r: Rect, rad: f32, active: bool| {
+            if active {
+                if canvas.is_gpu() {
+                    canvas.focus_glow(r, rad, 8.0 * u, c.accent);
+                }
+                let ring = Rect::new(r.x - 2.0 * u, r.y - 2.0 * u, r.w + 4.0 * u, r.h + 4.0 * u);
+                canvas.outline(ring, rad + 2.0 * u, 2.0 * u, c.text);
+                canvas.outline(r, rad, 1.5 * u, c.accent);
+            }
+        };
         let mut y = area.y - self.scrolled;
         let hits_start = self.hits.len();
         canvas.clip(area);
@@ -6642,6 +6676,7 @@ impl SetupView {
             let sign_out = Rect::new(ov.x + ov.w - pad - btn_w, ov.y + 25.0 * u, btn_w, btn_h);
             canvas.rounded(sign_out, 8.0 * u, c.raised);
             canvas.outline(sign_out, 8.0 * u, 1.0 * u, c.high);
+            draw_focus(canvas, sign_out, 8.0 * u, focused_act == Some(ServerAction::SignOut));
             text.draw_centred(
                 canvas,
                 (sign_out.x + sign_out.w * 0.5, sign_out.y + sign_out.h * 0.5 + 4.5 * u),
@@ -6669,6 +6704,7 @@ impl SetupView {
         let pair_btn =
             Rect::new(src_c.x + src_c.w - pad - 124.0 * u, src_c.y + 12.0 * u, 124.0 * u, 30.0 * u);
         canvas.rounded(pair_btn, 8.0 * u, c.accent);
+        draw_focus(canvas, pair_btn, 8.0 * u, focused_act == Some(ServerAction::PairServer));
         text.draw_centred(
             canvas,
             (pair_btn.x + pair_btn.w * 0.5, pair_btn.y + pair_btn.h * 0.5 + 4.0 * u),
@@ -6683,9 +6719,12 @@ impl SetupView {
         if show_local {
             let r = Rect::new(src_c.x + pad, sy, src_c.w - pad * 2.0, row_h);
             let active = settings.active_server.is_none() && !setup.facts.server_mode;
-            canvas.rounded(r, 8.0 * u, c.raised);
+            let row_focused = focused_act == Some(ServerAction::UseLocal);
+            canvas.rounded(r, 8.0 * u, if row_focused { c.high } else { c.raised });
             if active {
                 canvas.outline(r, 8.0 * u, 1.0 * u, ok_col);
+            } else if row_focused {
+                canvas.outline(r, 8.0 * u, 1.2 * u, c.accent);
             }
             text.draw(
                 canvas,
@@ -6697,6 +6736,7 @@ impl SetupView {
             );
             let badge = Rect::new(r.x + r.w - 88.0 * u, r.y + 5.0 * u, 80.0 * u, r.h - 10.0 * u);
             canvas.rounded(badge, 6.0 * u, if active { ok_col } else { c.panel });
+            draw_focus(canvas, badge, 6.0 * u, row_focused);
             text.draw_centred(
                 canvas,
                 (badge.x + badge.w * 0.5, badge.y + badge.h * 0.5 + 4.0 * u),
@@ -6723,9 +6763,14 @@ impl SetupView {
             for (i, srv) in settings.servers.iter().enumerate() {
                 let r = Rect::new(src_c.x + pad, sy, src_c.w - pad * 2.0, row_h);
                 let active = settings.active_server.as_deref() == Some(srv.id.as_str());
-                canvas.rounded(r, 8.0 * u, c.raised);
+                let sw_focused = focused_act == Some(ServerAction::SelectSaved(i));
+                let rm_focused = focused_act == Some(ServerAction::RemoveSaved(i));
+                let row_focused = sw_focused || rm_focused;
+                canvas.rounded(r, 8.0 * u, if row_focused { c.high } else { c.raised });
                 if active {
                     canvas.outline(r, 8.0 * u, 1.0 * u, ok_col);
+                } else if row_focused {
+                    canvas.outline(r, 8.0 * u, 1.2 * u, c.accent);
                 }
                 let p_tag = if srv.profile.is_empty() {
                     String::new()
@@ -6744,17 +6789,19 @@ impl SetupView {
                 );
                 let rm = Rect::new(r.x + r.w - 82.0 * u, r.y + 5.0 * u, 74.0 * u, r.h - 10.0 * u);
                 canvas.rounded(rm, 6.0 * u, c.panel);
+                draw_focus(canvas, rm, 6.0 * u, rm_focused);
                 text.draw_centred(
                     canvas,
                     (rm.x + rm.w * 0.5, rm.y + rm.h * 0.5 + 4.0 * u),
                     "Remove",
                     11.5 * u,
                     Face::Bold,
-                    c.dim,
+                    if rm_focused { c.text } else { c.dim },
                 );
                 self.hits.push((rm, Hit::ServerRemoveSaved(i)));
                 let sw = Rect::new(rm.x - 84.0 * u, r.y + 5.0 * u, 76.0 * u, r.h - 10.0 * u);
                 canvas.rounded(sw, 6.0 * u, if active { ok_col } else { c.accent });
+                draw_focus(canvas, sw, 6.0 * u, sw_focused);
                 text.draw_centred(
                     canvas,
                     (sw.x + sw.w * 0.5, sw.y + sw.h * 0.5 + 4.0 * u),
@@ -6788,6 +6835,12 @@ impl SetupView {
                 let add_p =
                     Rect::new(pc.x + pc.w - pad - 122.0 * u, pc.y + 12.0 * u, 122.0 * u, 30.0 * u);
                 canvas.rounded(add_p, 8.0 * u, c.accent);
+                draw_focus(
+                    canvas,
+                    add_p,
+                    8.0 * u,
+                    focused_act == Some(ServerAction::CreateProfile),
+                );
                 text.draw_centred(
                     canvas,
                     (add_p.x + add_p.w * 0.5, add_p.y + add_p.h * 0.5 + 4.0 * u),
@@ -6813,9 +6866,14 @@ impl SetupView {
                     let r = Rect::new(pc.x + pad, py, pc.w - pad * 2.0, row_h);
                     let active = prof.id == info.current_profile
                         || (info.current_profile.is_empty() && prof.id == "admin");
-                    canvas.rounded(r, 8.0 * u, c.raised);
+                    let sw_focused = focused_act == Some(ServerAction::SwitchProfile(i));
+                    let del_focused = focused_act == Some(ServerAction::DeleteProfile(i));
+                    let row_focused = sw_focused || del_focused;
+                    canvas.rounded(r, 8.0 * u, if row_focused { c.high } else { c.raised });
                     if active {
                         canvas.outline(r, 8.0 * u, 1.0 * u, ok_col);
+                    } else if row_focused {
+                        canvas.outline(r, 8.0 * u, 1.2 * u, c.accent);
                     }
                     let role = if prof.is_admin { "admin" } else { "player" };
                     let label = format!("{}   [{}]", prof.name, role);
@@ -6835,13 +6893,14 @@ impl SetupView {
                             r.h - 10.0 * u,
                         );
                         canvas.rounded(del, 6.0 * u, c.panel);
+                        draw_focus(canvas, del, 6.0 * u, del_focused);
                         text.draw_centred(
                             canvas,
                             (del.x + del.w * 0.5, del.y + del.h * 0.5 + 4.0 * u),
                             "Delete",
                             11.5 * u,
                             Face::Bold,
-                            c.dim,
+                            if del_focused { c.text } else { c.dim },
                         );
                         self.hits.push((del, Hit::ServerDeleteProfile(i)));
                     }
@@ -6852,6 +6911,7 @@ impl SetupView {
                     };
                     let sw = Rect::new(sw_x, r.y + 5.0 * u, 76.0 * u, r.h - 10.0 * u);
                     canvas.rounded(sw, 6.0 * u, if active { ok_col } else { c.panel });
+                    draw_focus(canvas, sw, 6.0 * u, sw_focused);
                     text.draw_centred(
                         canvas,
                         (sw.x + sw.w * 0.5, sw.y + sw.h * 0.5 + 4.0 * u),
@@ -6885,6 +6945,7 @@ impl SetupView {
             let new_k =
                 Rect::new(kc.x + kc.w - pad - 122.0 * u, kc.y + 12.0 * u, 122.0 * u, 30.0 * u);
             canvas.rounded(new_k, 8.0 * u, c.accent);
+            draw_focus(canvas, new_k, 8.0 * u, focused_act == Some(ServerAction::CreateKey));
             text.draw_centred(
                 canvas,
                 (new_k.x + new_k.w * 0.5, new_k.y + new_k.h * 0.5 + 4.0 * u),
@@ -6943,6 +7004,7 @@ impl SetupView {
 
                 let enlarge = Rect::new(tx, banner.y + 76.0 * u, 112.0 * u, 28.0 * u);
                 canvas.rounded(enlarge, 6.0 * u, ok_col);
+                draw_focus(canvas, enlarge, 6.0 * u, focused_act == Some(ServerAction::OpenQr));
                 text.draw_centred(
                     canvas,
                     (enlarge.x + enlarge.w * 0.5, enlarge.y + enlarge.h * 0.5 + 4.0 * u),
@@ -6961,6 +7023,7 @@ impl SetupView {
                 );
                 canvas.rounded(copy, 6.0 * u, c.panel);
                 canvas.outline(copy, 6.0 * u, 1.0 * u, ok_col);
+                draw_focus(canvas, copy, 6.0 * u, focused_act == Some(ServerAction::CopyQr));
                 text.draw_centred(
                     canvas,
                     (copy.x + copy.w * 0.5, copy.y + copy.h * 0.5 + 4.0 * u),
@@ -6974,13 +7037,15 @@ impl SetupView {
                 let dismiss =
                     Rect::new(copy.x + copy.w + 8.0 * u, banner.y + 76.0 * u, 88.0 * u, 28.0 * u);
                 canvas.rounded(dismiss, 6.0 * u, c.panel);
+                let dismiss_focused = focused_act == Some(ServerAction::DismissKey);
+                draw_focus(canvas, dismiss, 6.0 * u, dismiss_focused);
                 text.draw_centred(
                     canvas,
                     (dismiss.x + dismiss.w * 0.5, dismiss.y + dismiss.h * 0.5 + 4.0 * u),
                     "Dismiss",
                     11.5 * u,
                     Face::Bold,
-                    c.dim,
+                    if dismiss_focused { c.text } else { c.dim },
                 );
                 self.hits.push((dismiss, Hit::ServerDismissKey));
 
@@ -6998,7 +7063,11 @@ impl SetupView {
             } else {
                 for (i, k) in info.keys.iter().enumerate() {
                     let r = Rect::new(kc.x + pad, ky, kc.w - pad * 2.0, row_h);
-                    canvas.rounded(r, 8.0 * u, c.raised);
+                    let rv_focused = focused_act == Some(ServerAction::RevokeKey(i));
+                    canvas.rounded(r, 8.0 * u, if rv_focused { c.high } else { c.raised });
+                    if rv_focused {
+                        canvas.outline(r, 8.0 * u, 1.2 * u, c.accent);
+                    }
                     let prof = if k.profile.is_empty() { "Admin" } else { &k.profile };
                     let state_tag = if k.state == "expired" { " · EXPIRED" } else { "" };
                     let label = format!("{}  [{}]  ({}){}", k.name, prof, k.prefix, state_tag);
@@ -7014,13 +7083,14 @@ impl SetupView {
                     let rv =
                         Rect::new(r.x + r.w - 82.0 * u, r.y + 5.0 * u, 74.0 * u, r.h - 10.0 * u);
                     canvas.rounded(rv, 6.0 * u, c.panel);
+                    draw_focus(canvas, rv, 6.0 * u, rv_focused);
                     text.draw_centred(
                         canvas,
                         (rv.x + rv.w * 0.5, rv.y + rv.h * 0.5 + 4.0 * u),
                         "Revoke",
                         11.5 * u,
                         Face::Bold,
-                        c.dim,
+                        if rv_focused { c.text } else { c.dim },
                     );
                     self.hits.push((rv, Hit::ServerRevokeKey(i)));
                     ky += row_h + 6.0 * u;
@@ -7045,6 +7115,7 @@ impl SetupView {
             let rescan_r =
                 Rect::new(fc.x + fc.w - pad - 104.0 * u, fc.y + 12.0 * u, 104.0 * u, 30.0 * u);
             canvas.rounded(rescan_r, 8.0 * u, c.accent);
+            draw_focus(canvas, rescan_r, 8.0 * u, focused_act == Some(ServerAction::Rescan));
             text.draw_centred(
                 canvas,
                 (rescan_r.x + rescan_r.w * 0.5, rescan_r.y + rescan_r.h * 0.5 + 4.0 * u),
@@ -7057,6 +7128,7 @@ impl SetupView {
             let add_f = Rect::new(rescan_r.x - 114.0 * u, fc.y + 12.0 * u, 106.0 * u, 30.0 * u);
             canvas.rounded(add_f, 8.0 * u, c.raised);
             canvas.outline(add_f, 8.0 * u, 1.0 * u, c.high);
+            draw_focus(canvas, add_f, 8.0 * u, focused_act == Some(ServerAction::AddFolder));
             text.draw_centred(
                 canvas,
                 (add_f.x + add_f.w * 0.5, add_f.y + add_f.h * 0.5 + 4.0 * u),
@@ -7080,7 +7152,11 @@ impl SetupView {
             } else {
                 for (i, folder) in info.folders.iter().enumerate() {
                     let r = Rect::new(fc.x + pad, fy, fc.w - pad * 2.0, row_h);
-                    canvas.rounded(r, 8.0 * u, c.raised);
+                    let rm_focused = focused_act == Some(ServerAction::RemoveFolder(i));
+                    canvas.rounded(r, 8.0 * u, if rm_focused { c.high } else { c.raised });
+                    if rm_focused {
+                        canvas.outline(r, 8.0 * u, 1.2 * u, c.accent);
+                    }
                     let fit = text.fit(folder, 12.5 * u, Face::Mono, r.w - 102.0 * u);
                     text.draw(
                         canvas,
@@ -7093,13 +7169,14 @@ impl SetupView {
                     let rm =
                         Rect::new(r.x + r.w - 82.0 * u, r.y + 5.0 * u, 74.0 * u, r.h - 10.0 * u);
                     canvas.rounded(rm, 6.0 * u, c.panel);
+                    draw_focus(canvas, rm, 6.0 * u, rm_focused);
                     text.draw_centred(
                         canvas,
                         (rm.x + rm.w * 0.5, rm.y + rm.h * 0.5 + 4.0 * u),
                         "Remove",
                         11.5 * u,
                         Face::Bold,
-                        c.dim,
+                        if rm_focused { c.text } else { c.dim },
                     );
                     self.hits.push((rm, Hit::ServerRemoveFolder(i)));
                     fy += row_h + 6.0 * u;
@@ -7140,6 +7217,12 @@ impl SetupView {
             let scrape_btn =
                 Rect::new(sc.x + sc.w - pad - 132.0 * u, sc.y + 24.0 * u, 132.0 * u, 34.0 * u);
             canvas.rounded(scrape_btn, 8.0 * u, c.accent);
+            draw_focus(
+                canvas,
+                scrape_btn,
+                8.0 * u,
+                focused_act == Some(ServerAction::ScrapeMissing),
+            );
             text.draw_centred(
                 canvas,
                 (scrape_btn.x + scrape_btn.w * 0.5, scrape_btn.y + scrape_btn.h * 0.5 + 4.5 * u),
@@ -7153,6 +7236,7 @@ impl SetupView {
                 Rect::new(scrape_btn.x - 130.0 * u, sc.y + 24.0 * u, 120.0 * u, 34.0 * u);
             canvas.rounded(meta_btn, 8.0 * u, c.raised);
             canvas.outline(meta_btn, 8.0 * u, 1.0 * u, c.high);
+            draw_focus(canvas, meta_btn, 8.0 * u, focused_act == Some(ServerAction::OpenMetadata));
             text.draw_centred(
                 canvas,
                 (meta_btn.x + meta_btn.w * 0.5, meta_btn.y + meta_btn.h * 0.5 + 4.5 * u),
@@ -7205,6 +7289,7 @@ impl SetupView {
                 Rect::new(cc.x + cc.w - pad - 116.0 * u, cc.y + 24.0 * u, 116.0 * u, 34.0 * u);
             canvas.rounded(clr_btn, 8.0 * u, c.raised);
             canvas.outline(clr_btn, 8.0 * u, 1.0 * u, c.high);
+            draw_focus(canvas, clr_btn, 8.0 * u, focused_act == Some(ServerAction::ClearCache));
             text.draw_centred(
                 canvas,
                 (clr_btn.x + clr_btn.w * 0.5, clr_btn.y + clr_btn.h * 0.5 + 4.5 * u),
@@ -7236,6 +7321,7 @@ impl SetupView {
             text.draw(canvas, at, &says, 12.5 * u, Face::Regular, c.dim);
             canvas.rounded(open, 8.0 * u, c.raised);
             canvas.outline(open, 8.0 * u, 1.0 * u, c.high);
+            draw_focus(canvas, open, 8.0 * u, focused_act == Some(ServerAction::LiveRooms));
             let at = (open.x + open.w * 0.5, open.y + open.h * 0.5 + 4.5 * u);
             text.draw_centred(canvas, at, "Open", 12.5 * u, Face::Bold, c.text);
             self.hits.push((open, Hit::LiveRooms));
@@ -7261,12 +7347,14 @@ impl SetupView {
                        bx: &mut f32,
                        y: f32,
                        w: f32,
-                       label: &str| {
+                       label: &str,
+                       focused: bool| {
                 *bx -= w;
                 let r = Rect::new(*bx, y, w, 28.0 * u);
                 *bx -= 6.0 * u;
                 canvas.rounded(r, 7.0 * u, c.raised);
                 canvas.outline(r, 7.0 * u, 1.0 * u, c.high);
+                draw_focus(canvas, r, 7.0 * u, focused);
                 text.draw_centred(
                     canvas,
                     (r.x + r.w * 0.5, r.y + r.h * 0.5 + 4.0 * u),
@@ -7277,12 +7365,36 @@ impl SetupView {
                 );
                 r
             };
-            let ref_btn = btn(canvas, text, &mut bx, sc.y + 14.0 * u, 76.0 * u, "Refresh");
+            let ref_btn = btn(
+                canvas,
+                text,
+                &mut bx,
+                sc.y + 14.0 * u,
+                76.0 * u,
+                "Refresh",
+                focused_act == Some(ServerAction::RefreshSignIn),
+            );
             self.hits.push((ref_btn, Hit::ServerRefreshSignIn));
             if let Some(si) = &info.signin {
-                let tp_btn = btn(canvas, text, &mut bx, sc.y + 14.0 * u, 86.0 * u, "Test Proxy");
+                let tp_btn = btn(
+                    canvas,
+                    text,
+                    &mut bx,
+                    sc.y + 14.0 * u,
+                    86.0 * u,
+                    "Test Proxy",
+                    focused_act == Some(ServerAction::TestProxy),
+                );
                 self.hits.push((tp_btn, Hit::ServerTestSignIn("proxy")));
-                let to_btn = btn(canvas, text, &mut bx, sc.y + 14.0 * u, 82.0 * u, "Test OIDC");
+                let to_btn = btn(
+                    canvas,
+                    text,
+                    &mut bx,
+                    sc.y + 14.0 * u,
+                    82.0 * u,
+                    "Test OIDC",
+                    focused_act == Some(ServerAction::TestOidc),
+                );
                 self.hits.push((to_btn, Hit::ServerTestSignIn("oidc")));
 
                 let mut sy = sc.y + 58.0 * u;
@@ -7328,7 +7440,12 @@ impl SetupView {
                 sy += 20.0 * u;
                 for (s_idx, item) in si.settings.iter().enumerate() {
                     let row = Rect::new(sc.x + pad, sy, sc.w - pad * 2.0, row_h);
-                    canvas.rounded(row, 8.0 * u, c.raised);
+                    let row_focused = focused_act == Some(ServerAction::ToggleSignIn(s_idx))
+                        || focused_act == Some(ServerAction::EditSignIn(s_idx));
+                    canvas.rounded(row, 8.0 * u, if row_focused { c.high } else { c.raised });
+                    if row_focused {
+                        canvas.outline(row, 8.0 * u, 1.2 * u, c.accent);
+                    }
                     let src_tag = if item.from == "page" { "page" } else { "env" };
                     let shown = if item.value.is_empty() { "-" } else { &item.value };
                     let line = format!("{}: {}  [{}]", item.label, shown, src_tag);
@@ -7350,6 +7467,7 @@ impl SetupView {
                         );
                         canvas.rounded(act_btn, 6.0 * u, c.panel);
                         canvas.outline(act_btn, 6.0 * u, 1.0 * u, c.high);
+                        draw_focus(canvas, act_btn, 6.0 * u, row_focused);
                         let lbl = if item.is_bool {
                             if item.bool_val { "Turn Off" } else { "Turn On" }
                         } else {
@@ -7394,7 +7512,19 @@ impl SetupView {
                 } else {
                     for (idx, login) in si.logins.iter().enumerate() {
                         let row = Rect::new(sc.x + pad, sy, sc.w - pad * 2.0, row_h);
-                        canvas.rounded(row, 8.0 * u, c.raised);
+                        let dis_foc = focused_act
+                            == Some(ServerAction::PatchProfile { index: idx, action: "disable" });
+                        let adm_foc = focused_act
+                            == Some(ServerAction::PatchProfile { index: idx, action: "admin" });
+                        let unb_foc = focused_act
+                            == Some(ServerAction::PatchProfile { index: idx, action: "unbind" });
+                        let app_foc = focused_act
+                            == Some(ServerAction::PatchProfile { index: idx, action: "approve" });
+                        let row_focused = dis_foc || adm_foc || unb_foc || app_foc;
+                        canvas.rounded(row, 8.0 * u, if row_focused { c.high } else { c.raised });
+                        if row_focused {
+                            canvas.outline(row, 8.0 * u, 1.2 * u, c.accent);
+                        }
                         let mut tags = Vec::new();
                         if !login.via.is_empty() {
                             tags.push(login.via.as_str());
@@ -7427,23 +7557,39 @@ impl SetupView {
                         );
                         let mut lx = row.x + row.w - 6.0 * u;
                         let dis_lbl = if login.disabled { "Enable" } else { "Disable" };
-                        let db = btn(canvas, text, &mut lx, row.y + 4.0 * u, 60.0 * u, dis_lbl);
+                        let db =
+                            btn(canvas, text, &mut lx, row.y + 4.0 * u, 60.0 * u, dis_lbl, dis_foc);
                         self.hits
                             .push((db, Hit::ServerPatchProfile { index: idx, action: "disable" }));
-                        let ab = btn(canvas, text, &mut lx, row.y + 4.0 * u, 56.0 * u, "Admin");
+                        let ab =
+                            btn(canvas, text, &mut lx, row.y + 4.0 * u, 56.0 * u, "Admin", adm_foc);
                         self.hits
                             .push((ab, Hit::ServerPatchProfile { index: idx, action: "admin" }));
                         if login.bound {
-                            let ub =
-                                btn(canvas, text, &mut lx, row.y + 4.0 * u, 58.0 * u, "Unbind");
+                            let ub = btn(
+                                canvas,
+                                text,
+                                &mut lx,
+                                row.y + 4.0 * u,
+                                58.0 * u,
+                                "Unbind",
+                                unb_foc,
+                            );
                             self.hits.push((
                                 ub,
                                 Hit::ServerPatchProfile { index: idx, action: "unbind" },
                             ));
                         }
                         if login.held {
-                            let ap =
-                                btn(canvas, text, &mut lx, row.y + 4.0 * u, 64.0 * u, "Approve");
+                            let ap = btn(
+                                canvas,
+                                text,
+                                &mut lx,
+                                row.y + 4.0 * u,
+                                64.0 * u,
+                                "Approve",
+                                app_foc,
+                            );
                             self.hits.push((
                                 ap,
                                 Hit::ServerPatchProfile { index: idx, action: "approve" },
@@ -7456,7 +7602,7 @@ impl SetupView {
                 text.draw(
                     canvas,
                     (sc.x + pad, sc.y + 58.0 * u),
-                    "Click Refresh to load sign-in settings, arrival diagnostics, and logins.",
+                    "Select Refresh to load sign-in settings, arrival diagnostics, and logins.",
                     12.0 * u,
                     Face::Regular,
                     c.dim,
@@ -8311,32 +8457,20 @@ fn f01_chip_text(glyph: &str) -> &'static str {
 }
 
 /// FORGE-01 footer prompts: `(chip, label, accent)`.
-fn f01_hints(setup: &Setup) -> Vec<(String, String, bool)> {
+fn f01_hints(setup: &Setup, settings: &Settings) -> Vec<(String, String, bool)> {
     let main = matches!(setup.page, Page::Main);
     if main && setup.sidebar_focus {
         return vec![
             ("B".into(), "BACK TO LIBRARY".into(), true),
-            ("A".into(), "OPEN MODULE".into(), false),
+            (
+                "A".into(),
+                if setup.sidebar_restore_focus { "RESTORE DEFAULTS" } else { "OPEN MODULE" }.into(),
+                false,
+            ),
             ("LB/RB".into(), "CATEGORY".into(), false),
         ];
     }
-    if main
-        && matches!(
-            setup.category,
-            Category::Library
-                | Category::Metadata
-                | Category::Appearance
-                | Category::Server
-                | Category::About
-        )
-    {
-        return vec![
-            ("B".into(), "SUBSYSTEMS".into(), true),
-            ("A".into(), "TOGGLE / EDIT".into(), false),
-            ("LB/RB".into(), "CATEGORY".into(), false),
-        ];
-    }
-    let hints = bottom_hints(setup);
+    let hints = bottom_hints(setup, settings);
     let mut out: Vec<(String, String, bool)> = Vec::with_capacity(hints.len());
     let mut i = 0;
     while i < hints.len() {
@@ -8583,7 +8717,7 @@ impl SetupView {
         // ---- Footer prompt bar -----------------------------------------------------------
         let foot_h = 30.0 * u;
         let foot = Rect::new(0.0, size.1 - foot_h, size.0, foot_h);
-        self.draw_f01_footer(canvas, text, &f, setup, foot, u);
+        self.draw_f01_footer(canvas, text, &f, setup, settings, foot, u);
 
         let body = Rect::new(0.0, bar.h, size.0, foot.y - bar.h);
 
@@ -8838,12 +8972,14 @@ impl SetupView {
     }
 
     /// FORGE-01 30px footer: kbd chip prompts left, config telemetry right (or a toast).
+    #[allow(clippy::too_many_arguments)]
     fn draw_f01_footer(
         &mut self,
         canvas: &mut Canvas<'_>,
         text: &mut Text,
         f: &F01,
         setup: &Setup,
+        settings: &Settings,
         foot: Rect,
         u: f32,
     ) {
@@ -8867,7 +9003,7 @@ impl SetupView {
                 f.accent,
             );
         } else {
-            for (chip, label, accent) in f01_hints(setup) {
+            for (chip, label, accent) in f01_hints(setup, settings) {
                 let lw = text.width(&label, 10.0 * u, Face::Mono);
                 let chip_w = text.width(&chip, 10.0 * u, Face::MonoBold) + 10.0 * u;
                 if x + chip_w + 6.0 * u + lw > sx - 24.0 * u {
@@ -9376,11 +9512,213 @@ impl SetupView {
     }
 }
 
-/// Controller prompts shown in the Settings bottom bar for the current page and focus.
-fn bottom_hints(setup: &Setup) -> Vec<(&'static str, &'static str)> {
+/// Content-space `(top, bottom)` band of a [`ServerAction`] inside [`SetupView::draw_server`],
+/// used to keep gamepad focus scrolled smoothly into view.
+#[allow(clippy::too_many_arguments)]
+fn server_action_y_band(
+    act: ServerAction,
+    heights: (f32, f32, f32, f32, f32, f32, f32, f32, f32),
+    gap: f32,
+    row_h: f32,
+    u: f32,
+    connected: bool,
+    is_admin: bool,
+    show_local: bool,
+    _settings: &Settings,
+    info: &crate::setup::ServerInfo,
+) -> Option<(f32, f32)> {
+    let (ov_h, src_h, prof_h, k_h, f_h, sc_h, cache_h, rooms_h, qr_banner_h) = heights;
+    let mut y = 0.0;
+
+    // 1. Overview card
+    if matches!(act, ServerAction::SignOut) {
+        return Some((y + 25.0 * u, y + 59.0 * u));
+    }
+    y += ov_h + gap;
+
+    // 2. Saved sources card
+    match act {
+        ServerAction::PairServer => return Some((y + 12.0 * u, y + 42.0 * u)),
+        ServerAction::UseLocal => {
+            let sy = y + 52.0 * u;
+            return Some((sy, sy + row_h));
+        }
+        ServerAction::SelectSaved(i) | ServerAction::RemoveSaved(i) => {
+            let offset = usize::from(show_local) + i;
+            let sy = y + 52.0 * u + offset as f32 * (row_h + 6.0 * u);
+            return Some((sy, sy + row_h));
+        }
+        _ => {}
+    }
+    y += src_h + gap;
+
+    // 3. Profiles card
+    if prof_h > 0.0 {
+        match act {
+            ServerAction::CreateProfile => return Some((y + 12.0 * u, y + 42.0 * u)),
+            ServerAction::SwitchProfile(i) | ServerAction::DeleteProfile(i) => {
+                let py = y + 52.0 * u + i as f32 * (row_h + 6.0 * u);
+                return Some((py, py + row_h));
+            }
+            _ => {}
+        }
+        y += prof_h + gap;
+    }
+
+    // 4. Keys card
+    if k_h > 0.0 {
+        match act {
+            ServerAction::CreateKey => return Some((y + 12.0 * u, y + 42.0 * u)),
+            ServerAction::OpenQr | ServerAction::CopyQr | ServerAction::DismissKey => {
+                let ky = y + 52.0 * u;
+                return Some((ky, ky + 114.0 * u));
+            }
+            ServerAction::RevokeKey(i) => {
+                let ky = y + 52.0 * u + qr_banner_h + i as f32 * (row_h + 6.0 * u);
+                return Some((ky, ky + row_h));
+            }
+            _ => {}
+        }
+        y += k_h + gap;
+    }
+
+    // 5. Folders card
+    if f_h > 0.0 {
+        match act {
+            ServerAction::AddFolder | ServerAction::Rescan => {
+                return Some((y + 12.0 * u, y + 42.0 * u));
+            }
+            ServerAction::RemoveFolder(i) => {
+                let fy = y + 52.0 * u + i as f32 * (row_h + 6.0 * u);
+                return Some((fy, fy + row_h));
+            }
+            _ => {}
+        }
+        y += f_h + gap;
+    }
+
+    // 6. Scraper card
+    if sc_h > 0.0 {
+        if matches!(act, ServerAction::OpenMetadata | ServerAction::ScrapeMissing) {
+            return Some((y + 24.0 * u, y + 58.0 * u));
+        }
+        y += sc_h + gap;
+    }
+
+    // 7. Cache card
+    if cache_h > 0.0 {
+        if matches!(act, ServerAction::ClearCache) {
+            return Some((y + 24.0 * u, y + 58.0 * u));
+        }
+        y += cache_h + gap;
+    }
+
+    // 7b. Live Rooms card
+    if rooms_h > 0.0 {
+        if matches!(act, ServerAction::LiveRooms) {
+            return Some((y + 24.0 * u, y + 60.0 * u));
+        }
+        y += rooms_h + gap;
+    }
+
+    // 8. Sign-in card
+    if connected && is_admin {
+        match act {
+            ServerAction::RefreshSignIn | ServerAction::TestProxy | ServerAction::TestOidc => {
+                return Some((y + 14.0 * u, y + 42.0 * u));
+            }
+            ServerAction::ToggleSignIn(s_idx) | ServerAction::EditSignIn(s_idx) => {
+                let sy =
+                    y + 58.0 * u + 6.0 * 20.0 * u + 26.0 * u + s_idx as f32 * (row_h + 4.0 * u);
+                return Some((sy, sy + row_h));
+            }
+            ServerAction::PatchProfile { index, .. } => {
+                let s_len = info.signin.as_ref().map_or(0, |si| si.settings.len());
+                let sy = y
+                    + 58.0 * u
+                    + 6.0 * 20.0 * u
+                    + 26.0 * u
+                    + s_len as f32 * (row_h + 4.0 * u)
+                    + 26.0 * u
+                    + index as f32 * (row_h + 4.0 * u);
+                return Some((sy, sy + row_h));
+            }
+            _ => {}
+        }
+    }
+
+    None
+}
+
+/// Controller prompts shown in the Settings bottom bar for the current page, focus, and row.
+fn bottom_hints(setup: &Setup, settings: &Settings) -> Vec<(&'static str, &'static str)> {
+    if setup.confirm.is_some() {
+        return vec![(prompt::DPAD, "Choose"), (prompt::A, "Confirm"), (prompt::B, "Cancel")];
+    }
+    if setup.qr_open {
+        return vec![(prompt::DPAD, "App / Browser"), (prompt::X, "Copy"), (prompt::B, "Close")];
+    }
     match setup.page {
         Page::Main if setup.sidebar_focus => {
-            vec![(prompt::DPAD, "Categories"), (prompt::A, "Enter"), (prompt::B, "Close")]
+            let enter = if setup.sidebar_restore_focus { "Restore Defaults" } else { "Enter" };
+            vec![(prompt::DPAD, "Categories"), (prompt::A, enter), (prompt::B, "Close")]
+        }
+        Page::Main if setup.category == Category::Library => {
+            let rows = setup.rows(settings);
+            let mut out = vec![(prompt::DPAD, "Navigate")];
+            if let Some((is_x, label)) = rows.get(setup.chosen).and_then(Row::gamepad_hint) {
+                out.push((if is_x { prompt::X } else { prompt::A }, label));
+            }
+            out.push((prompt::B, "Sidebar"));
+            out
+        }
+        Page::Main if setup.category == Category::Server => {
+            let mut out = vec![(prompt::DPAD, "Navigate")];
+            if let Some(act) = setup.focused_server_action(settings) {
+                out.push((prompt::A, act.label()));
+            }
+            out.push((prompt::B, "Sidebar"));
+            out
+        }
+        Page::Main if setup.category == Category::Cores => {
+            let mut out = vec![(prompt::DPAD, "Navigate")];
+            if setup.cores_selected == 0 {
+                if setup.chooses_cores() {
+                    out.push((prompt::A, "Check Updates"));
+                }
+            } else {
+                let order = setup.ordered_core_indices();
+                let can_switch = order
+                    .get(setup.cores_selected - 1)
+                    .and_then(|&i| SYSTEMS.get(i))
+                    .and_then(|s| s.emulator_id())
+                    .and_then(|id| crate::cores::choices(settings, id))
+                    .is_some();
+                if can_switch && setup.chooses_cores() {
+                    out.push((prompt::A, "Switch Channel"));
+                }
+            }
+            out.push((prompt::B, "Sidebar"));
+            out
+        }
+        Page::Main if setup.category == Category::Metadata => {
+            let mut out = vec![(prompt::DPAD, "Navigate")];
+            if setup.meta_card.is_some() {
+                out.push((prompt::A, "Select"));
+            } else {
+                let rows = setup.rows(settings);
+                if let Some(row) = rows.get(setup.chosen) {
+                    match row.kind {
+                        Kind::Switch(_) => out.push((prompt::A, "Toggle")),
+                        Kind::Choice => out.push((prompt::A, "Change")),
+                        Kind::Action => out.push((prompt::A, "Select")),
+                        Kind::Opens => out.push((prompt::A, "Open")),
+                        _ => {}
+                    }
+                }
+            }
+            out.push((prompt::B, "Sidebar"));
+            out
         }
         Page::Main if setup.category == Category::CoreSettings => match &setup.core_settings.page {
             CoreSettingsPage::CoreList => {
@@ -9435,8 +9773,11 @@ fn bottom_hints(setup: &Setup) -> Vec<(&'static str, &'static str)> {
             (prompt::A, "Select"),
             (prompt::B, "Sidebar"),
         ],
+        Page::Main if setup.category == Category::About => {
+            vec![(prompt::DPAD, "Navigate"), (prompt::A, "Open"), (prompt::B, "Sidebar")]
+        }
         Page::Main => {
-            vec![(prompt::DPAD, "Navigate"), (prompt::A, "Select / Change"), (prompt::B, "Back")]
+            vec![(prompt::DPAD, "Navigate"), (prompt::A, "Select / Change"), (prompt::B, "Sidebar")]
         }
         Page::Browse(..) | Page::BrowseRoot(..) => vec![
             (prompt::A, "Open"),
@@ -9445,9 +9786,21 @@ fn bottom_hints(setup: &Setup) -> Vec<(&'static str, &'static str)> {
             (prompt::B, "Back"),
         ],
         Page::Folders(_) => {
-            vec![(prompt::A, "Choose"), (prompt::X, "Remove"), (prompt::B, "Back")]
+            let rows = setup.rows(settings);
+            let mut out = vec![(prompt::LB, "Prev Console"), (prompt::RB, "Next Console")];
+            if let Some((is_x, label)) = rows.get(setup.chosen).and_then(Row::gamepad_hint) {
+                out.push((if is_x { prompt::X } else { prompt::A }, label));
+            }
+            out.push((prompt::B, "Back"));
+            out
         }
-        Page::Regions => vec![(prompt::A, "Move / Place"), (prompt::B, "Back")],
+        Page::Regions => {
+            if setup.is_holding_region() {
+                vec![(prompt::DPAD, "Move"), (prompt::A, "Place"), (prompt::B, "Cancel")]
+            } else {
+                vec![(prompt::DPAD, "Navigate"), (prompt::A, "Pick Up"), (prompt::B, "Back")]
+            }
+        }
     }
 }
 
