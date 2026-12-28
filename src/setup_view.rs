@@ -158,6 +158,28 @@ pub enum Hit {
     ServerRemoveFolder(usize),
     /// Server admin -> mint a new pairing/application key.
     ServerCreateKey,
+    /// Scoped Create Key modal -> focus Name or Systems input.
+    CreateKeyField(crate::setup::CreateKeyField),
+    /// Scoped Create Key modal -> choose role.
+    CreateKeyRole(crate::access::AccessRole),
+    /// Scoped Create Key modal -> choose kiosk tier.
+    CreateKeyKioskTier(crate::access::KioskTier),
+    /// Scoped Create Key modal -> toggle capability (`0=stream, 1=download, 2=multiplayer, 3=kiosk_settings, 4=kiosk_states, 5=kiosk_auto`).
+    CreateKeyToggle(usize),
+    /// Scoped Create Key modal -> submit key creation.
+    CreateKeySubmit,
+    /// Scoped Create Key modal -> cancel.
+    CreateKeyCancel,
+    /// Kids Mode card -> enter or exit Kids Mode.
+    KidsToggleMode,
+    /// Kids Mode card -> open Set/Change Passkey modal.
+    KidsOpenSetPasskey,
+    /// Kids Mode card -> clear configured passkey.
+    KidsClearPasskey,
+    /// Kids Passkey modal -> submit new passkey.
+    KidsPasskeySave,
+    /// Kids Passkey modal -> cancel.
+    KidsPasskeyCancel,
     /// Server admin -> revoke pairing/application key at index.
     ServerRevokeKey(usize),
     /// Server admin -> scrape missing metadata & artwork on the server.
@@ -166,8 +188,20 @@ pub enum Hit {
     ServerOpenMetadata,
     /// Server admin -> sign out of the current session.
     ServerSignOut,
-    /// Server / profile -> pair a new `emuserver` using a QR pairing string.
+    /// Server / profile -> pair a new `emuserver` using a QR pairing string or manual server key.
     ServerPairServer,
+    /// Server key modal -> focus Server Address or Server Key text input.
+    ServerPairField(crate::setup::ServerPairField),
+    /// Server key modal -> reveal or mask the server key input.
+    ServerPairReveal,
+    /// Server key modal -> paste server key or pairing link from clipboard.
+    ServerPairPaste,
+    /// Server key modal -> launch Android QR camera scanner.
+    ServerPairScanQr,
+    /// Server key modal -> submit and authenticate with the server key.
+    ServerPairSubmit,
+    /// Server key modal -> cancel and close the modal.
+    ServerPairCancel,
     /// Server / profile -> switch to Local Library mode (native only).
     ServerUseLocal,
     /// Server / profile -> switch to saved server at index.
@@ -1137,6 +1171,12 @@ impl SetupView {
 
         if let Some(confirm) = &setup.confirm {
             self.draw_confirm(canvas, text, theme, u, size, confirm);
+        } else if let Some(pair) = &setup.server_pair {
+            self.draw_server_pair_modal(canvas, text, theme, u, size, setup, pair);
+        } else if let Some(ck) = &setup.create_key {
+            self.draw_create_key_modal(canvas, text, theme, u, size, ck);
+        } else if let Some(kp) = &setup.kids_passkey_set {
+            self.draw_kids_passkey_set_modal(canvas, text, theme, u, size, kp);
         } else if setup.qr_open {
             self.draw_qr_modal(canvas, text, theme, u, size, setup);
         }
@@ -1355,6 +1395,14 @@ impl SetupView {
             }
             if let Some(confirm) = &setup.confirm {
                 self.draw_mobile_confirm(canvas, text, theme, fm, confirm);
+            } else if let Some(pair) = &setup.server_pair {
+                self.draw_server_pair_modal(canvas, text, theme, u, size, setup, pair);
+            } else if let Some(ck) = &setup.create_key {
+                self.draw_create_key_modal(canvas, text, theme, u, size, ck);
+            } else if let Some(kp) = &setup.kids_passkey_set {
+                self.draw_kids_passkey_set_modal(canvas, text, theme, u, size, kp);
+            } else if setup.qr_open {
+                self.draw_qr_modal(canvas, text, theme, u, size, setup);
             }
             return;
         }
@@ -1657,6 +1705,14 @@ impl SetupView {
 
         if let Some(confirm) = &setup.confirm {
             self.draw_mobile_confirm(canvas, text, theme, fm, confirm);
+        } else if let Some(pair) = &setup.server_pair {
+            self.draw_server_pair_modal(canvas, text, theme, u, size, setup, pair);
+        } else if let Some(ck) = &setup.create_key {
+            self.draw_create_key_modal(canvas, text, theme, u, size, ck);
+        } else if let Some(kp) = &setup.kids_passkey_set {
+            self.draw_kids_passkey_set_modal(canvas, text, theme, u, size, kp);
+        } else if setup.qr_open {
+            self.draw_qr_modal(canvas, text, theme, u, size, setup);
         }
     }
 
@@ -6556,7 +6612,13 @@ impl SetupView {
             0.0
         };
 
+        let show_kids_card = !connected || is_admin || info.role == crate::access::AccessRole::Kids;
+        let kids_h = if show_kids_card { 112.0 * u } else { 0.0 };
+
         let mut total_h = ov_h + gap + src_h + 8.0 * u;
+        if kids_h > 0.0 {
+            total_h += gap + kids_h;
+        }
         if prof_h > 0.0 {
             total_h += gap + prof_h;
         }
@@ -6606,7 +6668,8 @@ impl SetupView {
                 &info.current_profile_name
             };
             let ver = if info.version.is_empty() { "0.1.0" } else { &info.version };
-            format!("emuserver {ver}  -  signed in as {prof}")
+            let role_summary = info.permissions.summary();
+            format!("emuserver {ver}  -  {prof}  [{role_summary}]")
         } else if let Some(server) = awaited {
             format!("{} does not answer", server.name)
         } else {
@@ -6770,6 +6833,92 @@ impl SetupView {
             }
         }
         y += src_h + gap;
+
+        // 2b. Kids Mode & Passkey Card
+        if show_kids_card {
+            let kdc = Rect::new(area.x, y, area.w, kids_h);
+            canvas.rounded(kdc, 12.0 * u, c.panel);
+            canvas.outline(kdc, 12.0 * u, 1.0 * u, c.high);
+            let kids_count =
+                if connected { info.kids_games.len() } else { settings.kids_games.len() };
+            let passkey_set = if connected {
+                info.kids_passkey_configured
+            } else {
+                !settings.kids_passkey_hash.is_empty()
+            };
+            let kids_active = if connected {
+                info.role == crate::access::AccessRole::Kids || settings.kids_mode
+            } else {
+                settings.kids_mode
+            };
+            text.draw(
+                canvas,
+                (kdc.x + pad, kdc.y + 30.0 * u),
+                "Kids Mode  (passkey & curated catalog)",
+                15.0 * u,
+                Face::Bold,
+                c.text,
+            );
+            let ksub = format!(
+                "Status: {}   |   Kids games: {}   |   Passkey: {}",
+                if kids_active { "Active" } else { "Off" },
+                kids_count,
+                if passkey_set { "Set" } else { "Not set" }
+            );
+            let ksub_fit = text.fit(&ksub, 12.0 * u, Face::Regular, kdc.w - pad * 2.0);
+            text.draw(
+                canvas,
+                (kdc.x + pad, kdc.y + 52.0 * u),
+                &ksub_fit,
+                12.0 * u,
+                Face::Regular,
+                c.dim,
+            );
+
+            let mut kbtns: Vec<(&str, Hit, bool)> = Vec::new();
+            if info.role != crate::access::AccessRole::Kids {
+                kbtns.push((
+                    if kids_active { "Exit Kids Mode" } else { "Enter Kids Mode" },
+                    Hit::KidsToggleMode,
+                    true,
+                ));
+            }
+            if is_admin {
+                kbtns.push((
+                    if passkey_set { "Change Passkey" } else { "Set Passkey" },
+                    Hit::KidsOpenSetPasskey,
+                    false,
+                ));
+                if passkey_set {
+                    kbtns.push(("Clear Passkey", Hit::KidsClearPasskey, false));
+                }
+            }
+            let by = kdc.y + 66.0 * u;
+            let bh = 32.0 * u;
+            let mut bx = kdc.x + pad;
+            for (lbl, hit, primary) in kbtns {
+                let bw = (text.width(lbl, 11.5 * u, Face::Bold) + 24.0 * u).min(kdc.w - pad * 2.0);
+                if bx + bw > kdc.x + kdc.w - pad {
+                    break;
+                }
+                let br = Rect::new(bx, by, bw, bh);
+                canvas.rounded(br, 7.0 * u, if primary { c.accent } else { c.raised });
+                if !primary {
+                    canvas.outline(br, 7.0 * u, 1.0 * u, c.high);
+                }
+                text.draw_centred(
+                    canvas,
+                    (br.x + br.w * 0.5, br.y + br.h * 0.5 + 4.0 * u),
+                    lbl,
+                    11.5 * u,
+                    Face::Bold,
+                    if primary { c.on_accent } else { c.text },
+                );
+                self.hits.push((br, hit));
+                bx += bw + 8.0 * u;
+            }
+            y += kids_h + gap;
+        }
 
         // 3. Household / Player Profiles Card
         if connected {
@@ -7000,8 +7149,10 @@ impl SetupView {
                     let r = Rect::new(kc.x + pad, ky, kc.w - pad * 2.0, row_h);
                     canvas.rounded(r, 8.0 * u, c.raised);
                     let prof = if k.profile.is_empty() { "Admin" } else { &k.profile };
+                    let scope = k.permissions.summary();
                     let state_tag = if k.state == "expired" { " · EXPIRED" } else { "" };
-                    let label = format!("{}  [{}]  ({}){}", k.name, prof, k.prefix, state_tag);
+                    let label =
+                        format!("{}  [{} · {}]  ({}){}", k.name, prof, scope, k.prefix, state_tag);
                     let fit = text.fit(&label, 12.0 * u, Face::Mono, r.w - 102.0 * u);
                     text.draw(
                         canvas,
@@ -7300,7 +7451,7 @@ impl SetupView {
                         if si.trusted_proxies.is_empty() { "none" } else { &si.trusted_proxies },
                     ),
                     format!(
-                        "Root sign-in: {}   |   Admins from provider: {}   |   Proxy check: {}{}",
+                        "Server key sign-in: {}   |   Admins from provider: {}   |   Proxy check: {}{}",
                         if si.root_sign_in { "on" } else { "off (env)" },
                         if si.admins_from_provider { "yes" } else { "no" },
                         si.proxy_state,
@@ -7485,6 +7636,510 @@ impl SetupView {
                 idx += 1;
             }
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_server_pair_modal(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        text: &mut Text,
+        theme: &Theme,
+        u: f32,
+        size: (f32, f32),
+        setup: &Setup,
+        pair: &crate::setup::ServerPairPrompt,
+    ) {
+        self.hits.clear();
+        let c = &theme.colours;
+        let (w, h) = size;
+        let vp = Rect::new(0.0, 0.0, w, h);
+        canvas.fill(vp, Rgba(c.background.0, c.background.1, c.background.2, 224));
+        self.hits.push((vp, Hit::Outside));
+
+        let mw = (w - 28.0 * u).min(560.0 * u).max(280.0 * u);
+        let pad = 20.0 * u;
+        let inner_w = mw - pad * 2.0;
+        let gap = 10.0 * u;
+        let btn_h = if self.display.touch { 44.0 * u } else { 38.0 * u };
+
+        let mut btn_labels: Vec<(&str, Hit, usize, bool)> = vec![
+            ("Paste", Hit::ServerPairPaste, 0, false),
+            ("Cancel", Hit::ServerPairCancel, 1, false),
+            (if pair.busy { "Signing in..." } else { "Sign In" }, Hit::ServerPairSubmit, 2, true),
+        ];
+        if setup.facts.android {
+            btn_labels.insert(1, ("Scan QR", Hit::ServerPairScanQr, 3, false));
+        }
+        let widths: Vec<f32> = btn_labels
+            .iter()
+            .map(|(lbl, _, _, _)| (text.width(lbl, 13.0 * u, Face::Bold) + 28.0 * u).max(84.0 * u))
+            .collect();
+        let left_count = if setup.facts.android { 2 } else { 1 };
+        let (_, buttons_top_rel) =
+            crate::style::dialog_buttons(&widths, left_count, (0.0, inner_w), 0.0, btn_h, gap);
+        let buttons_h = -buttons_top_rel;
+
+        let sub = "Enter your server address and server key (efr_... or efk_...), or paste a pairing link.";
+        let sub_lines = text.wrap(sub, 12.5 * u, Face::Regular, inner_w, 2);
+        let status_h = 34.0 * u;
+        let mh = (pad
+            + 30.0 * u
+            + sub_lines.len() as f32 * 18.0 * u
+            + 12.0 * u
+            + 20.0 * u
+            + 40.0 * u
+            + 14.0 * u
+            + 20.0 * u
+            + 40.0 * u
+            + 12.0 * u
+            + status_h
+            + 14.0 * u
+            + buttons_h
+            + pad)
+            .min(h - 24.0 * u);
+
+        let card = Rect::new((w - mw) * 0.5, (h - mh) * 0.45, mw, mh);
+        canvas.rounded(card, 16.0 * u, c.panel);
+        canvas.outline(card, 16.0 * u, 1.5 * u, c.accent);
+        self.hits.push((card, Hit::Panel));
+
+        let x = card.x + pad;
+        let mut y = card.y + pad;
+        text.draw(
+            canvas,
+            (x, y + 18.0 * u),
+            &text.fit("Connect with Server Key", 18.0 * u, Face::Bold, inner_w),
+            18.0 * u,
+            Face::Bold,
+            c.text,
+        );
+        y += 30.0 * u;
+        for line in &sub_lines {
+            text.draw(canvas, (x, y + 12.0 * u), line, 12.5 * u, Face::Regular, c.dim);
+            y += 18.0 * u;
+        }
+        y += 12.0 * u;
+
+        // 1. Server Address input
+        text.draw(
+            canvas,
+            (x, y + 12.0 * u),
+            "Server Address (optional when key includes @host)",
+            12.0 * u,
+            Face::Bold,
+            c.dim,
+        );
+        y += 20.0 * u;
+        let url_rect = Rect::new(x, y, inner_w, 40.0 * u);
+        let url_focused = !pair.busy && pair.field == Some(crate::setup::ServerPairField::Url);
+        crate::draw::draw_text_input(
+            canvas,
+            text,
+            url_rect,
+            u,
+            &pair.url,
+            "http://192.168.1.50:8080",
+            url_focused,
+            13.5 * u,
+            c,
+        );
+        self.hits.push((url_rect, Hit::ServerPairField(crate::setup::ServerPairField::Url)));
+        y += 54.0 * u;
+
+        // 2. Server Key input + Show/Hide toggle
+        text.draw(canvas, (x, y + 12.0 * u), "Server Key", 12.0 * u, Face::Bold, c.dim);
+        y += 20.0 * u;
+        let reveal_w = 68.0 * u;
+        let key_rect = Rect::new(x, y, (inner_w - reveal_w - 8.0 * u).max(120.0 * u), 40.0 * u);
+        let key_focused = !pair.busy && pair.field == Some(crate::setup::ServerPairField::Key);
+        let shown_key: String = if pair.reveal_key || pair.key.is_empty() {
+            pair.key.clone()
+        } else {
+            "\u{2022}".repeat(pair.key.chars().count().min(48))
+        };
+        crate::draw::draw_text_input(
+            canvas,
+            text,
+            key_rect,
+            u,
+            &shown_key,
+            "efr_... or efk_...@host",
+            key_focused,
+            13.5 * u,
+            c,
+        );
+        self.hits.push((key_rect, Hit::ServerPairField(crate::setup::ServerPairField::Key)));
+
+        let rev_rect = Rect::new(key_rect.x + key_rect.w + 8.0 * u, y, reveal_w, 40.0 * u);
+        canvas.rounded(rev_rect, 8.0 * u, c.raised);
+        canvas.outline(rev_rect, 8.0 * u, 1.0 * u, c.high);
+        text.draw_centred(
+            canvas,
+            (rev_rect.x + rev_rect.w * 0.5, rev_rect.y + rev_rect.h * 0.5 + 4.5 * u),
+            if pair.reveal_key { "Hide" } else { "Show" },
+            12.0 * u,
+            Face::Bold,
+            c.text,
+        );
+        self.hits.push((rev_rect, Hit::ServerPairReveal));
+        y += 52.0 * u;
+
+        // 3. Loading spinner / status / inline error line
+        if pair.busy {
+            let spinner_r = 10.0 * u;
+            crate::style::draw_spinner(
+                canvas,
+                (x + spinner_r + 2.0 * u, y + status_h * 0.5),
+                spinner_r,
+                pair.elapsed_secs(),
+                c.accent,
+            );
+            let msg = pair.status.as_deref().unwrap_or("Signing in with server key...");
+            let fit = text.fit(msg, 13.0 * u, Face::Bold, inner_w - spinner_r * 2.0 - 16.0 * u);
+            text.draw(
+                canvas,
+                (x + spinner_r * 2.0 + 12.0 * u, y + status_h * 0.5 + 4.5 * u),
+                &fit,
+                13.0 * u,
+                Face::Bold,
+                c.accent,
+            );
+        } else if let Some(err) = &pair.error {
+            let fit = text.fit(err, 12.5 * u, Face::Bold, inner_w);
+            text.draw(
+                canvas,
+                (x, y + status_h * 0.5 + 4.0 * u),
+                &fit,
+                12.5 * u,
+                Face::Bold,
+                c.danger,
+            );
+        } else {
+            let hint = "Type manually or press Paste · Enter signs in · Esc cancels";
+            let fit = text.fit(hint, 12.0 * u, Face::Regular, inner_w);
+            text.draw(
+                canvas,
+                (x, y + status_h * 0.5 + 4.0 * u),
+                &fit,
+                12.0 * u,
+                Face::Regular,
+                c.dim,
+            );
+        }
+
+        // 4. Bottom action buttons
+        let (places, _) = crate::style::dialog_buttons(
+            &widths,
+            left_count,
+            (x, inner_w),
+            card.y + card.h - pad,
+            btn_h,
+            gap,
+        );
+        for (rect, (label, hit, btn_idx, primary)) in places.into_iter().zip(btn_labels) {
+            let focused = !pair.busy && pair.field.is_none() && pair.button == btn_idx;
+            let fill = if (primary && !pair.busy) || focused { c.accent } else { c.raised };
+            let fg = if fill == c.accent { c.on_accent } else { c.text };
+            canvas.rounded(rect, 9.0 * u, fill);
+            if focused {
+                canvas.outline(rect, 9.0 * u, 2.0 * u, c.text);
+            } else if !primary {
+                canvas.outline(rect, 9.0 * u, 1.0 * u, c.high);
+            }
+            text.draw_centred(
+                canvas,
+                (rect.x + rect.w * 0.5, rect.y + rect.h * 0.5 + 4.5 * u),
+                label,
+                13.0 * u,
+                Face::Bold,
+                fg,
+            );
+            if !pair.busy || hit == Hit::ServerPairCancel {
+                self.hits.push((rect, hit));
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_create_key_modal(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        text: &mut Text,
+        theme: &Theme,
+        u: f32,
+        size: (f32, f32),
+        ck: &crate::setup::CreateKeyPrompt,
+    ) {
+        self.hits.clear();
+        let c = &theme.colours;
+        let (w, h) = size;
+        let vp = Rect::new(0.0, 0.0, w, h);
+        canvas.fill(vp, Rgba(c.background.0, c.background.1, c.background.2, 224));
+        self.hits.push((vp, Hit::Outside));
+
+        let mw = (w - 28.0 * u).min(580.0 * u).max(280.0 * u);
+        let pad = 20.0 * u;
+        let inner_w = mw - pad * 2.0;
+        let is_kiosk = ck.role == crate::access::AccessRole::Kiosk;
+        let mh = (if is_kiosk { 454.0 * u } else { 378.0 * u }).min(h - 24.0 * u);
+        let card = Rect::new((w - mw) * 0.5, (h - mh) * 0.5, mw, mh);
+        canvas.rounded(card, 16.0 * u, c.panel);
+        canvas.outline(card, 16.0 * u, 1.5 * u, c.accent);
+        self.hits.push((card, Hit::Panel));
+
+        let x = card.x + pad;
+        let mut y = card.y + pad;
+        text.draw(canvas, (x, y + 18.0 * u), "Create Scoped Key", 18.0 * u, Face::Bold, c.text);
+        y += 32.0 * u;
+
+        // Key label
+        text.draw(canvas, (x, y + 12.0 * u), "Key Name", 12.0 * u, Face::Bold, c.dim);
+        y += 18.0 * u;
+        let name_r = Rect::new(x, y, inner_w, 38.0 * u);
+        crate::draw::draw_text_input(
+            canvas,
+            text,
+            name_r,
+            u,
+            &ck.name,
+            "Living Room TV, Kids Tablet, Cabinet...",
+            ck.field == Some(crate::setup::CreateKeyField::Name),
+            13.0 * u,
+            c,
+        );
+        self.hits.push((name_r, Hit::CreateKeyField(crate::setup::CreateKeyField::Name)));
+        y += 48.0 * u;
+
+        // Role selector pills
+        text.draw(canvas, (x, y + 12.0 * u), "Role", 12.0 * u, Face::Bold, c.dim);
+        y += 18.0 * u;
+        let role_gap = 8.0 * u;
+        let role_w = (inner_w - role_gap * 3.0) / 4.0;
+        for (i, role) in crate::access::AccessRole::ALL.into_iter().enumerate() {
+            let r = Rect::new(x + i as f32 * (role_w + role_gap), y, role_w, 32.0 * u);
+            let active = ck.role == role;
+            canvas.rounded(r, 8.0 * u, if active { c.accent } else { c.raised });
+            if !active {
+                canvas.outline(r, 8.0 * u, 1.0 * u, c.high);
+            }
+            text.draw_centred(
+                canvas,
+                (r.x + r.w * 0.5, r.y + r.h * 0.5 + 4.0 * u),
+                role.label(),
+                12.0 * u,
+                Face::Bold,
+                if active { c.on_accent } else { c.text },
+            );
+            self.hits.push((r, Hit::CreateKeyRole(role)));
+        }
+        y += 44.0 * u;
+
+        // Kiosk tier selector (only when Kiosk role selected)
+        if is_kiosk {
+            text.draw(canvas, (x, y + 12.0 * u), "Kiosk Launch Tier", 12.0 * u, Face::Bold, c.dim);
+            y += 18.0 * u;
+            let tw = (inner_w - role_gap * 3.0) / 4.0;
+            for (i, tier) in crate::access::KioskTier::ALL.into_iter().enumerate() {
+                let r = Rect::new(x + i as f32 * (tw + role_gap), y, tw, 30.0 * u);
+                let active = ck.kiosk_tier == tier;
+                canvas.rounded(r, 7.0 * u, if active { c.accent } else { c.raised });
+                if !active {
+                    canvas.outline(r, 7.0 * u, 1.0 * u, c.high);
+                }
+                let fit = text.fit(tier.label(), 11.0 * u, Face::Bold, r.w - 8.0 * u);
+                text.draw_centred(
+                    canvas,
+                    (r.x + r.w * 0.5, r.y + r.h * 0.5 + 4.0 * u),
+                    &fit,
+                    11.0 * u,
+                    Face::Bold,
+                    if active { c.on_accent } else { c.text },
+                );
+                self.hits.push((r, Hit::CreateKeyKioskTier(tier)));
+            }
+            y += 42.0 * u;
+        }
+
+        // Allowed systems input
+        text.draw(
+            canvas,
+            (x, y + 12.0 * u),
+            "Allowed Systems (optional comma list, e.g. nes, snes; blank = all)",
+            11.5 * u,
+            Face::Bold,
+            c.dim,
+        );
+        y += 18.0 * u;
+        let sys_r = Rect::new(x, y, inner_w, 36.0 * u);
+        crate::draw::draw_text_input(
+            canvas,
+            text,
+            sys_r,
+            u,
+            &ck.systems,
+            "All systems",
+            ck.field == Some(crate::setup::CreateKeyField::Systems),
+            12.5 * u,
+            c,
+        );
+        self.hits.push((sys_r, Hit::CreateKeyField(crate::setup::CreateKeyField::Systems)));
+        y += 46.0 * u;
+
+        // Capability toggles
+        let mut toggles: Vec<(&str, bool, usize)> = vec![
+            ("Stream", ck.allow_stream, 0),
+            ("Download", ck.allow_download, 1),
+            ("Co-op", ck.allow_multiplayer, 2),
+        ];
+        if is_kiosk {
+            toggles.push(("Settings", ck.kiosk_allow_settings, 3));
+            toggles.push(("States", ck.kiosk_allow_save_states, 4));
+            toggles.push(("Auto-Launch", ck.kiosk_auto_launch, 5));
+        }
+        let widths: Vec<f32> = toggles
+            .iter()
+            .map(|(lbl, on, _)| {
+                let s = format!("{lbl}: {}", if *on { "On" } else { "Off" });
+                text.width(&s, 11.5 * u, Face::Bold) + 20.0 * u
+            })
+            .collect();
+        let (places, used_h) = crate::style::flow(&widths, (x, y), inner_w, 28.0 * u, 8.0 * u);
+        for (rect, (lbl, on, idx)) in places.into_iter().zip(toggles) {
+            canvas.rounded(rect, 7.0 * u, if on { c.accent } else { c.raised });
+            if !on {
+                canvas.outline(rect, 7.0 * u, 1.0 * u, c.high);
+            }
+            let s = format!("{lbl}: {}", if on { "On" } else { "Off" });
+            text.draw_centred(
+                canvas,
+                (rect.x + rect.w * 0.5, rect.y + rect.h * 0.5 + 4.0 * u),
+                &s,
+                11.5 * u,
+                Face::Bold,
+                if on { c.on_accent } else { c.text },
+            );
+            self.hits.push((rect, Hit::CreateKeyToggle(idx)));
+        }
+        y += used_h + 10.0 * u;
+
+        if let Some(err) = &ck.error {
+            let efit = text.fit(err, 12.0 * u, Face::Bold, inner_w);
+            text.draw(canvas, (x, y + 12.0 * u), &efit, 12.0 * u, Face::Bold, c.danger);
+        }
+
+        let btn_h = 36.0 * u;
+        let gap = 10.0 * u;
+        let bw = (inner_w - gap) * 0.5;
+        let by = card.y + card.h - pad - btn_h;
+        let cancel_r = Rect::new(x, by, bw, btn_h);
+        let save_r = Rect::new(x + bw + gap, by, bw, btn_h);
+        canvas.rounded(cancel_r, 8.0 * u, c.raised);
+        canvas.outline(cancel_r, 8.0 * u, 1.0 * u, c.high);
+        text.draw_centred(
+            canvas,
+            (cancel_r.x + cancel_r.w * 0.5, cancel_r.y + cancel_r.h * 0.5 + 4.5 * u),
+            "Cancel",
+            13.0 * u,
+            Face::Bold,
+            c.text,
+        );
+        self.hits.push((cancel_r, Hit::CreateKeyCancel));
+        canvas.rounded(save_r, 8.0 * u, c.accent);
+        text.draw_centred(
+            canvas,
+            (save_r.x + save_r.w * 0.5, save_r.y + save_r.h * 0.5 + 4.5 * u),
+            "Create Key",
+            13.0 * u,
+            Face::Bold,
+            c.on_accent,
+        );
+        self.hits.push((save_r, Hit::CreateKeySubmit));
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_kids_passkey_set_modal(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        text: &mut Text,
+        theme: &Theme,
+        u: f32,
+        size: (f32, f32),
+        kp: &crate::setup::KidsPasskeySetPrompt,
+    ) {
+        self.hits.clear();
+        let c = &theme.colours;
+        let (w, h) = size;
+        let vp = Rect::new(0.0, 0.0, w, h);
+        canvas.fill(vp, Rgba(c.background.0, c.background.1, c.background.2, 224));
+        self.hits.push((vp, Hit::Outside));
+
+        let mw = (w - 28.0 * u).min(420.0 * u).max(260.0 * u);
+        let pad = 20.0 * u;
+        let inner_w = mw - pad * 2.0;
+        let mh = 236.0 * u;
+        let card = Rect::new((w - mw) * 0.5, (h - mh) * 0.46, mw, mh);
+        canvas.rounded(card, 16.0 * u, c.panel);
+        canvas.outline(card, 16.0 * u, 1.5 * u, c.accent);
+        self.hits.push((card, Hit::Panel));
+
+        let x = card.x + pad;
+        let mut y = card.y + pad;
+        text.draw(canvas, (x, y + 18.0 * u), "Set Kids Mode Passkey", 18.0 * u, Face::Bold, c.text);
+        y += 30.0 * u;
+        let sub = "Required to exit Kids Mode or open Settings while Kids Mode is active.";
+        for line in text.wrap(sub, 12.0 * u, Face::Regular, inner_w, 2) {
+            text.draw(canvas, (x, y + 12.0 * u), &line, 12.0 * u, Face::Regular, c.dim);
+            y += 17.0 * u;
+        }
+        y += 10.0 * u;
+
+        let inp = Rect::new(x, y, inner_w, 40.0 * u);
+        let masked = "\u{2022}".repeat(kp.passkey.chars().count().min(32));
+        crate::draw::draw_text_input(
+            canvas,
+            text,
+            inp,
+            u,
+            &masked,
+            "At least 4 characters (e.g. 1234)",
+            true,
+            14.0 * u,
+            c,
+        );
+        y += 50.0 * u;
+
+        if let Some(err) = &kp.error {
+            let efit = text.fit(err, 12.0 * u, Face::Bold, inner_w);
+            text.draw(canvas, (x, y + 12.0 * u), &efit, 12.0 * u, Face::Bold, c.danger);
+        }
+
+        let btn_h = 36.0 * u;
+        let gap = 10.0 * u;
+        let bw = (inner_w - gap) * 0.5;
+        let by = card.y + card.h - pad - btn_h;
+        let cancel_r = Rect::new(x, by, bw, btn_h);
+        let save_r = Rect::new(x + bw + gap, by, bw, btn_h);
+        canvas.rounded(cancel_r, 8.0 * u, c.raised);
+        canvas.outline(cancel_r, 8.0 * u, 1.0 * u, c.high);
+        text.draw_centred(
+            canvas,
+            (cancel_r.x + cancel_r.w * 0.5, cancel_r.y + cancel_r.h * 0.5 + 4.5 * u),
+            "Cancel",
+            13.0 * u,
+            Face::Bold,
+            c.text,
+        );
+        self.hits.push((cancel_r, Hit::KidsPasskeyCancel));
+        canvas.rounded(save_r, 8.0 * u, c.accent);
+        text.draw_centred(
+            canvas,
+            (save_r.x + save_r.w * 0.5, save_r.y + save_r.h * 0.5 + 4.5 * u),
+            "Save Passkey",
+            13.0 * u,
+            Face::Bold,
+            c.on_accent,
+        );
+        self.hits.push((save_r, Hit::KidsPasskeySave));
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -8685,6 +9340,12 @@ impl SetupView {
 
         if let Some(confirm) = &setup.confirm {
             self.draw_confirm(canvas, text, theme, u, size, confirm);
+        } else if let Some(pair) = &setup.server_pair {
+            self.draw_server_pair_modal(canvas, text, theme, u, size, setup, pair);
+        } else if let Some(ck) = &setup.create_key {
+            self.draw_create_key_modal(canvas, text, theme, u, size, ck);
+        } else if let Some(kp) = &setup.kids_passkey_set {
+            self.draw_kids_passkey_set_modal(canvas, text, theme, u, size, kp);
         } else if setup.qr_open {
             self.draw_qr_modal(canvas, text, theme, u, size, setup);
         }

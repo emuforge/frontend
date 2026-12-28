@@ -192,7 +192,7 @@ pub fn picture(text: &str, words: [&str; 2]) -> Option<Vec<u8>> {
 pub struct PairingSpec {
     /// Normalized server base URL (e.g. `http://192.168.1.50:8080`).
     pub url: String,
-    /// Raw application key (`efk_<id>_<secret>` or root key).
+    /// Raw application key (`efk_<id>_<secret>`) or server key (`efr_...`).
     pub key: String,
     /// Optional human-readable server label.
     pub name: Option<String>,

@@ -306,6 +306,32 @@ pub(crate) fn draw_overlays(home: &mut Home, canvas: &mut Canvas<'_>, overlay: R
     if home.info_overlay.is_some() {
         home.draw_info_overlay(canvas, overlay, u);
     }
+    if home.kids_passkey_modal.is_some() {
+        home.draw_kids_passkey_modal(canvas, overlay, u);
+    }
+    if !home.has_modal()
+        && let Some(badge) = home.mode_badge_label()
+    {
+        let c = home.theme.colours;
+        let pad_x = 12.0 * u;
+        let bh = 24.0 * u;
+        let bw = home.text.width(&badge, 11.0 * u, Face::Bold) + pad_x * 2.0;
+        let br = Rect::new(
+            overlay.x + overlay.w - bw - 18.0 * u,
+            overlay.y + overlay.h - bh - 14.0 * u,
+            bw,
+            bh,
+        );
+        canvas.rounded(br, bh * 0.5, c.accent);
+        home.text.draw_centred(
+            canvas,
+            (br.x + br.w * 0.5, br.y + br.h * 0.5 + 3.5 * u),
+            &badge,
+            11.0 * u,
+            Face::Bold,
+            c.on_accent,
+        );
+    }
     if home.start_menu.is_some() {
         home.draw_start_menu(canvas, overlay, u);
     }
@@ -756,7 +782,7 @@ pub(crate) fn draw_keycap(
 pub(crate) fn tab_info(home: &Home, kind: TabKind) -> (String, usize, Option<&Image>, bool) {
     match kind {
         TabKind::Favorites => ("Favorites".to_owned(), home.favorite_count(), None, true),
-        TabKind::All => ("All Games".to_owned(), home.groups.len(), None, false),
+        TabKind::All => ("All Games".to_owned(), home.all_count(), None, false),
         TabKind::System(s) => {
             let cnt = home.system_count(s);
             (SYSTEMS[s].label.to_owned(), cnt, home.logos.systems[s].as_ref(), false)

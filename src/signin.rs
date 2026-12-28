@@ -188,8 +188,8 @@ pub struct SignInView {
     /// Configured logins.
     #[serde(default)]
     pub logins: Vec<SignInLogin>,
-    /// Whether root key sign-in is enabled.
-    #[serde(default)]
+    /// Whether server key sign-in is enabled.
+    #[serde(default, alias = "server_key_sign_in")]
     pub root_sign_in: bool,
     /// Whether an admin group is configured.
     #[serde(default)]

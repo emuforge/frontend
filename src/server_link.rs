@@ -170,7 +170,7 @@ fn listen(client: &ServerClient, state: &State, tells: &Tells) {
                                     teller.connected();
                                 }
                             }
-                            "library" => {
+                            "library" | "kids" => {
                                 state.library.store(true, Ordering::Release);
                                 tells.wake();
                             }

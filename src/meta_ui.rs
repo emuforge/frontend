@@ -38,6 +38,8 @@ pub enum ContextAction {
     Saves,
     /// Download the game to the own library, or stop doing so.
     Download,
+    /// Add or remove this game from the Kids Mode catalog.
+    ToggleKids,
     /// Clear manual player edits for this title.
     ResetEdits,
     /// Scrape missing metadata for one system (or all systems if `None`).
@@ -108,6 +110,32 @@ impl ContextMenu {
             items.push((ui::TRASH, "Reset Manual Edits".into(), ContextAction::ResetEdits, true));
         }
         Self { at, heading: title, items, chosen: 0 }
+    }
+
+    /// Applies role/kiosk/kids access restrictions and optional "Add to Kids" toggle to a game menu.
+    #[must_use]
+    pub fn with_access(mut self, allow_curation: bool, kids_state: Option<bool>) -> Self {
+        if !allow_curation {
+            self.items.retain(|item| {
+                !matches!(
+                    item.2,
+                    ContextAction::IdentifyGame
+                        | ContextAction::DeepScanFile
+                        | ContextAction::ScrapeTitle
+                        | ContextAction::ResearchTitle
+                        | ContextAction::ChangeArtwork
+                        | ContextAction::EditMetadata
+                        | ContextAction::ResetEdits
+                )
+            });
+        }
+        if let Some(in_kids) = kids_state {
+            let label = if in_kids { "Remove from Kids" } else { "Add to Kids" };
+            let insert_at = self.items.len().min(1);
+            self.items
+                .insert(insert_at, (ui::STAR, label.into(), ContextAction::ToggleKids, false));
+        }
+        self
     }
 
     /// Context menu for a system tab (or All Games when `system` is `None`).

@@ -29,6 +29,10 @@ unambiguous console ROM extensions), without extracting archives during folder d
   title are grouped into a single library entry. Pressing **Play** launches your last-played
   version (or falls back to your preferred region order in **Settings -> Library**, defaulting to
   World, USA, Europe, Japan). Press **X** / **C** / **Versions** to pick another revision or core.
+- **Scoped visibility (Kiosk & Kids Mode):** when connected with a scoped `emuserver` key or when
+  Kids Mode is active, library tabs and visible game lists filter in O(1) by allowed systems,
+  kiosk launch tier (`single_game`, `curated`, `systems`, `full`), and the curated Kids catalog
+  managed via **Add to Kids**.
 
 ## Metadata and artwork providers
 
