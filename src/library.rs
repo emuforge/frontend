@@ -98,6 +98,93 @@ impl IdKind {
     }
 }
 
+/// Summary of a completed library rescan (local or server), formatted into Settings notifications.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RescanSummary {
+    /// Total games present in the library after rescanning.
+    pub total: usize,
+    /// Number of newly discovered games compared to before the rescan.
+    pub added: usize,
+    /// Number of games removed compared to before the rescan.
+    pub removed: usize,
+    /// Non-fatal warnings (such as an unreadable or missing configured ROM folder).
+    pub warnings: Vec<String>,
+}
+
+impl RescanSummary {
+    /// Formats a clear user-facing completion summary with counts and any folder warnings.
+    #[must_use]
+    pub fn format_message(&self) -> String {
+        let total = format_count(self.total);
+        let noun = if self.total == 1 { "game" } else { "games" };
+        let base = if self.added == 0 && self.removed == 0 {
+            format!("Rescan complete: {total} {noun} (no changes)")
+        } else {
+            format!(
+                "Rescan complete: {total} {noun} ({} added, {} removed)",
+                format_count(self.added),
+                format_count(self.removed)
+            )
+        };
+        if self.warnings.is_empty() {
+            base
+        } else if self.warnings.len() == 1 {
+            format!("{base} - warning: {}", self.warnings[0])
+        } else {
+            format!("{base} - {} folder warnings", self.warnings.len())
+        }
+    }
+}
+
+/// Filesystem walk result produced on a background thread so local rescans never stall the UI.
+#[cfg(not(target_family = "wasm"))]
+#[derive(Clone, Debug, Default)]
+pub struct LocalWalk {
+    /// `(system_index, item)` discovered across all configured folders (deduplicated by path).
+    pub items: Vec<(usize, crate::places::Item)>,
+    /// Explicitly configured folders that were missing or unreadable during the walk.
+    pub warnings: Vec<String>,
+}
+
+/// Walks `folders` on any thread to discover game files and check explicitly configured folders
+/// (`check_roots`) for missing or unreadable paths.
+#[cfg(not(target_family = "wasm"))]
+#[must_use]
+pub fn walk_folders(folders: &[(usize, PathBuf)], check_roots: &[PathBuf]) -> LocalWalk {
+    let mut warnings = Vec::new();
+    for root in check_roots {
+        #[cfg(target_os = "android")]
+        if root.starts_with(crate::places::ANDROID_PREFIX) {
+            continue;
+        }
+        if let Err(e) = std::fs::read_dir(root) {
+            let reason = match e.kind() {
+                std::io::ErrorKind::NotFound => "folder not found".to_owned(),
+                std::io::ErrorKind::PermissionDenied => "permission denied".to_owned(),
+                _ => e.to_string(),
+            };
+            let label = root
+                .file_name()
+                .and_then(|n| n.to_str())
+                .filter(|n| !n.is_empty())
+                .map_or_else(|| root.display().to_string(), str::to_owned);
+            warnings.push(format!("{label}: {reason}"));
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut items = Vec::new();
+    for (system, folder) in folders {
+        let kinds = SYSTEMS[*system].kinds();
+        for item in games::find_items(folder, &kinds) {
+            // A folder in another one that is listed too has its games once.
+            if seen.insert(item.path.clone()) {
+                items.push((*system, item));
+            }
+        }
+    }
+    LocalWalk { items, warnings }
+}
+
 type CachedFileRow = (i64, i64, Option<Identity>, Option<String>, bool, IdKind);
 
 /// A game in the library.
@@ -640,18 +727,34 @@ impl Library {
     /// Lists the games in the folders, updating cached identities and play counts.
     #[cfg(not(target_family = "wasm"))]
     pub fn rescan(&mut self, folders: &[(usize, PathBuf)]) -> Result<(), String> {
+        let walk = walk_folders(folders, &[]);
+        self.apply_walk(walk).map(|_| ())
+    }
+
+    /// Applies a completed filesystem [`LocalWalk`], returning exact added/removed/total counts
+    /// and restarting Pass 2 background identification for any unmatched files.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn apply_walk(&mut self, walk: LocalWalk) -> Result<RescanSummary, String> {
         // Persist any completed background identifications before restarting so partial work is
         // never discarded when a core loads or folders change mid-scan.
         let _ = self.take_found_batch();
+        let prev_paths: std::collections::HashSet<PathBuf> =
+            self.games.iter().map(|g| g.path.clone()).collect();
         self.results = None;
         self.working = (0, 0);
         self.base_done = 0;
         *self.current.lock().unwrap_or_else(PoisonError::into_inner) = None;
         self.dirty_sort = false;
         self.queue.clear();
-        self.scan(folders)?;
+        let LocalWalk { items, warnings } = walk;
+        self.scan_items(items)?;
+        let new_paths: std::collections::HashSet<PathBuf> =
+            self.games.iter().map(|g| g.path.clone()).collect();
+        let added = new_paths.difference(&prev_paths).count();
+        let removed = prev_paths.difference(&new_paths).count();
+        let total = self.games.len();
         self.start();
-        Ok(())
+        Ok(RescanSummary { total, added, removed, warnings })
     }
 
     /// Lists the games in the folders, hydrating cached identities and play counts in bulk SQLite
@@ -659,132 +762,130 @@ impl Library {
     /// queuing only unmatched or stale files for Pass 2 deep content hashing.
     #[cfg(not(target_family = "wasm"))]
     fn scan(&mut self, folders: &[(usize, PathBuf)]) -> Result<(), String> {
+        let walk = walk_folders(folders, &[]);
+        self.scan_items(walk.items)
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn scan_items(&mut self, items: Vec<(usize, crate::places::Item)>) -> Result<(), String> {
         let mut cached_files = self.load_cached_files().map_err(|e| e.to_string())?;
         let cached_played = self.load_cached_played().map_err(|e| e.to_string())?;
         let hub_names = self.load_hub_name_index();
         let mut games = Vec::new();
-        let mut seen = std::collections::HashSet::new();
         let mut name_matched: Vec<(String, PathBuf, u64, i64, Identity)> = Vec::new();
         self.unsure.clear();
-        for (system, folder) in folders {
-            let sys_folder = SYSTEMS[*system].folder;
-            let emu_id = SYSTEMS[*system].desktop.id;
-            let kinds = SYSTEMS[*system].kinds();
-            for item in games::find_items(folder, &kinds) {
-                // A folder in another one that is listed too has its games once.
-                if !seen.insert(item.path.clone()) {
-                    continue;
-                }
-                let (path, size, modified) = (item.path, item.size, item.modified);
-                let key = path.to_string_lossy();
-                let mut entry = Entry {
-                    system: *system,
-                    path: PathBuf::new(),
-                    size,
-                    modified,
-                    identity: None,
-                    id_kind: IdKind::None,
-                    failed: None,
-                    title: None,
-                    plays: 0,
-                    played: None,
-                };
-                let mut again = false;
-                if let Some((c_size, c_mod, identity, failed, by_core, id_kind)) =
-                    cached_files.remove(key.as_ref())
-                    && c_size as u64 == size
-                    && c_mod == modified
+        for (system, item) in items {
+            let sys_folder = SYSTEMS[system].folder;
+            let emu_id = SYSTEMS[system].desktop.id;
+            let (path, size, modified) = (item.path, item.size, item.modified);
+            let key = path.to_string_lossy();
+            let mut entry = Entry {
+                system,
+                path: PathBuf::new(),
+                size,
+                modified,
+                identity: None,
+                id_kind: IdKind::None,
+                failed: None,
+                title: None,
+                plays: 0,
+                played: None,
+            };
+            let mut again = false;
+            if let Some((c_size, c_mod, identity, failed, by_core, id_kind)) =
+                cached_files.remove(key.as_ref())
+                && c_size as u64 == size
+                && c_mod == modified
+            {
+                entry.title = identity.as_ref().and_then(|i| titles::find(sys_folder, &i.id));
+                entry.id_kind = if identity.is_some() { id_kind } else { IdKind::None };
+                entry.identity = identity;
+                entry.failed = failed;
+                again = entry.id_kind == IdKind::Hash && disc_stale(system, &path, by_core);
+                if !by_core
+                    && !again
+                    && entry.id_kind == IdKind::Hash
+                    && crate::identify::needs_core_id(sys_folder, &path)
                 {
-                    entry.title = identity.as_ref().and_then(|i| titles::find(sys_folder, &i.id));
-                    entry.id_kind = if identity.is_some() { id_kind } else { IdKind::None };
-                    entry.identity = identity;
-                    entry.failed = failed;
-                    again = entry.id_kind == IdKind::Hash && disc_stale(*system, &path, by_core);
-                    if !by_core
-                        && !again
-                        && entry.id_kind == IdKind::Hash
-                        && crate::identify::needs_core_id(sys_folder, &path)
-                    {
-                        self.unsure.insert((*system, path.clone()));
-                    }
+                    self.unsure.insert((system, path.clone()));
+                }
+            } else {
+                // Pass 1: Instant offline name match (zero ROM decompression / hashing).
+                let (stem_name, stem_tags) = file_name_parts(&path);
+                let is_disc = crate::identify::is_disc_of(sys_folder, &path);
+                let fast = if sys_folder == ARCADE_FOLDER
+                    || sys_folder == "xbox"
+                    || sys_folder == crate::identify::NX2_FOLDER
+                {
+                    None
+                } else if sys_folder == crate::identify::NEOGEO_FOLDER
+                    && let Some((set, name)) = crate::identify::neogeo_set(&path)
+                {
+                    let id = crate::identify::set_id_neogeo(set);
+                    Some((
+                        Identity {
+                            id,
+                            label: Some(name.to_owned()),
+                            serial: Some(set.to_owned()),
+                            ..Identity::default()
+                        },
+                        None,
+                    ))
+                } else if let Some(hit) =
+                    titles::match_by_name(sys_folder, &stem_name, &stem_tags, is_disc)
+                {
+                    Some((
+                        Identity {
+                            id: hit.sha1.to_owned(),
+                            label: Some(hit.title.name.to_owned()),
+                            ..Identity::default()
+                        },
+                        Some(hit.title),
+                    ))
+                } else if !is_disc
+                    && !titles::has_non_retail_tag(&stem_tags)
+                    && let Some(by_plain) = hub_names.get(emu_id)
+                    && let Some((hub_id, hub_name)) =
+                        by_plain.get(&crate::groups::plain(&stem_name))
+                {
+                    Some((
+                        Identity {
+                            id: hub_id.clone(),
+                            label: Some(hub_name.clone()),
+                            ..Identity::default()
+                        },
+                        None,
+                    ))
                 } else {
-                    // Pass 1: Instant offline name match (zero ROM decompression / hashing).
-                    let (stem_name, stem_tags) = file_name_parts(&path);
-                    let is_disc = crate::identify::is_disc_of(sys_folder, &path);
-                    let fast = if sys_folder == ARCADE_FOLDER
-                        || sys_folder == "xbox"
-                        || sys_folder == crate::identify::NX2_FOLDER
-                    {
-                        None
-                    } else if sys_folder == crate::identify::NEOGEO_FOLDER
-                        && let Some((set, name)) = crate::identify::neogeo_set(&path)
-                    {
-                        let id = crate::identify::set_id_neogeo(set);
-                        Some((
-                            Identity {
-                                id,
-                                label: Some(name.to_owned()),
-                                serial: Some(set.to_owned()),
-                                ..Identity::default()
-                            },
-                            None,
-                        ))
-                    } else if let Some(hit) =
-                        titles::match_by_name(sys_folder, &stem_name, &stem_tags, is_disc)
-                    {
-                        Some((
-                            Identity {
-                                id: hit.sha1.to_owned(),
-                                label: Some(hit.title.name.to_owned()),
-                                ..Identity::default()
-                            },
-                            Some(hit.title),
-                        ))
-                    } else if !is_disc
-                        && !titles::has_non_retail_tag(&stem_tags)
-                        && let Some(by_plain) = hub_names.get(emu_id)
-                        && let Some((hub_id, hub_name)) =
-                            by_plain.get(&crate::groups::plain(&stem_name))
-                    {
-                        Some((
-                            Identity {
-                                id: hub_id.clone(),
-                                label: Some(hub_name.clone()),
-                                ..Identity::default()
-                            },
-                            None,
-                        ))
-                    } else {
-                        None
-                    };
-                    if let Some((identity, title)) = fast {
-                        entry.title = title;
-                        entry.id_kind = IdKind::Name;
-                        name_matched.push((
-                            sys_folder.to_owned(),
-                            path.clone(),
-                            size,
-                            modified,
-                            identity.clone(),
-                        ));
-                        entry.identity = Some(identity);
-                    }
+                    None
+                };
+                if let Some((identity, title)) = fast {
+                    entry.title = title;
+                    entry.id_kind = IdKind::Name;
+                    name_matched.push((
+                        sys_folder.to_owned(),
+                        path.clone(),
+                        size,
+                        modified,
+                        identity.clone(),
+                    ));
+                    entry.identity = Some(identity);
                 }
-                if let Some(&(plays, last)) = cached_played.get(key.as_ref()) {
-                    entry.plays = plays;
-                    entry.played = Some(last);
-                }
-                drop(key);
-                entry.path = path;
-                let stale = entry.id_kind != IdKind::Manual && (entry.arcade_stale() || again);
-                if stale {
-                    entry.failed = None;
-                }
-                if stale || (entry.identity.is_none() && entry.failed.is_none()) {
-                    self.queue.push((*system, entry.path.clone(), size, modified));
-                }
-                games.push(entry);
             }
+            if let Some(&(plays, last)) = cached_played.get(key.as_ref()) {
+                entry.plays = plays;
+                entry.played = Some(last);
+            }
+            drop(key);
+            entry.path = path;
+            let stale = entry.id_kind != IdKind::Manual && (entry.arcade_stale() || again);
+            if stale {
+                entry.failed = None;
+            }
+            if stale || (entry.identity.is_none() && entry.failed.is_none()) {
+                self.queue.push((system, entry.path.clone(), size, modified));
+            }
+            games.push(entry);
         }
         if !name_matched.is_empty()
             && let Err(e) = self.keep_name_matches(&name_matched)

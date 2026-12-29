@@ -834,6 +834,8 @@ pub enum Effect {
     Close,
     /// Rescan library folders and persist settings.
     Folders,
+    /// User-triggered local library rescan with live scanning feedback and completion summary.
+    RescanLocal,
     /// Persist and apply layout change.
     View,
     /// Persist and apply color scheme change.
@@ -1308,6 +1310,10 @@ pub struct Facts {
     pub core_snapshot: crate::cores::UpdateSnapshot,
     /// Active background library rescan or metadata/artwork scrape notification banner.
     pub scan_banner: Option<crate::meta_ui::ScanBanner>,
+    /// Live status of a user-triggered local or server library rescan.
+    pub rescan_notice: Option<crate::meta_ui::RescanNotice>,
+    /// Animation phase in seconds for an active rescan spinner.
+    pub rescan_phase_secs: f32,
     /// Saved compatibility/bug reports waiting to be filed on GitHub.
     pub pending_reports: Vec<crate::report::PendingReport>,
     /// Names of changed frontend settings that require restarting the app to take full effect.
@@ -3201,11 +3207,19 @@ impl Setup {
                     .icon(ui::PLUS)
                     .detail("Choose a folder containing your games"),
             );
-            rows.push(
-                Row::new("Rescan All Folders", Kind::Action, Act::LookAgain)
-                    .icon(ui::REFRESH)
-                    .detail("Check your game folders for added or removed files"),
-            );
+            let rescan_val = match &self.facts.rescan_notice {
+                Some(crate::meta_ui::RescanNotice::Running { .. }) => "Scanning...",
+                Some(crate::meta_ui::RescanNotice::Done { is_error: true, .. }) => "Warning",
+                Some(crate::meta_ui::RescanNotice::Done { is_error: false, .. }) => "Done",
+                None => "",
+            };
+            let mut rescan_row = Row::new("Rescan All Folders", Kind::Action, Act::LookAgain)
+                .icon(ui::REFRESH)
+                .detail("Check your game folders for added or removed files");
+            if !rescan_val.is_empty() {
+                rescan_row = rescan_row.value(rescan_val);
+            }
+            rows.push(rescan_row);
         }
         #[cfg(not(target_family = "wasm"))]
         if !server {
@@ -3515,11 +3529,19 @@ impl Setup {
                 .icon(ui::PLUS)
                 .detail("Pick another folder containing ROMs for this console"),
         );
-        rows.push(
-            Row::new("Rescan Folders", Kind::Action, Act::LookAgain)
-                .icon(ui::REFRESH)
-                .detail("Scan these folders now"),
-        );
+        let rescan_val = match &self.facts.rescan_notice {
+            Some(crate::meta_ui::RescanNotice::Running { .. }) => "Scanning...",
+            Some(crate::meta_ui::RescanNotice::Done { is_error: true, .. }) => "Warning",
+            Some(crate::meta_ui::RescanNotice::Done { is_error: false, .. }) => "Done",
+            None => "",
+        };
+        let mut rescan_row = Row::new("Rescan Folders", Kind::Action, Act::LookAgain)
+            .icon(ui::REFRESH)
+            .detail("Scan these folders now");
+        if !rescan_val.is_empty() {
+            rescan_row = rescan_row.value(rescan_val);
+        }
+        rows.push(rescan_row);
         rows.push(
             Row::new(
                 format!("Scan Missing {} Metadata", SYSTEMS[system].label),
@@ -6854,10 +6876,7 @@ impl Setup {
                 self.go(Page::Folders(*system), settings);
                 Effect::None
             }
-            Act::LookAgain if dir == 0 => {
-                self.said = Some("Rescanned game folders".into());
-                Effect::Folders
-            }
+            Act::LookAgain if dir == 0 => Effect::RescanLocal,
             #[cfg(not(target_family = "wasm"))]
             Act::DeepScanLibrary if dir == 0 => Effect::DeepScanLibrary,
             #[cfg(not(target_family = "wasm"))]

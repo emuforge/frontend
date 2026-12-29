@@ -1097,6 +1097,102 @@ pub fn draw_identify_modal(
     }
 }
 
+/// Live status of a user-triggered library rescan (local or server), displayed inside Settings
+/// so rescan triggers always show immediate scanning feedback and a clear completion summary.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RescanNotice {
+    /// Rescan is actively running (animated spinner + status text).
+    Running {
+        /// Status message while scanning (e.g. `"Scanning game folders..."`).
+        label: String,
+    },
+    /// Rescan completed (or failed) with a concrete summary shown for several seconds.
+    Done {
+        /// Completion summary or error message.
+        message: String,
+        /// `true` when the rescan failed or reported unreadable folder warnings.
+        is_error: bool,
+    },
+}
+
+/// Draws a live status strip for user-triggered library rescans (active spinner while scanning,
+/// check/warning icon with concrete counts upon completion).
+pub fn draw_rescan_strip(
+    canvas: &mut Canvas<'_>,
+    text: &mut Text,
+    theme: &Theme,
+    u: f32,
+    bar: Rect,
+    notice: &RescanNotice,
+    phase_secs: f32,
+) {
+    let c = &theme.colours;
+    let r = 10.0 * u;
+    let (tint, bg_tint) = match notice {
+        RescanNotice::Running { .. } => (c.accent, c.accent.alpha(34)),
+        RescanNotice::Done { is_error: false, .. } => {
+            let ok = crate::style::ok_ink(c.panel);
+            (ok, ok.alpha(34))
+        }
+        RescanNotice::Done { is_error: true, .. } => (c.danger, c.danger.alpha(36)),
+    };
+    canvas.rounded(bar, r, c.panel);
+    canvas.rounded(bar, r, bg_tint);
+    canvas.outline(bar, r, 1.5 * u, tint);
+
+    let by = bar.y + bar.h * 0.5 + 4.6 * u;
+    match notice {
+        RescanNotice::Running { label } => {
+            // Animated 8-dot radial spinner on the left side of the strip.
+            let cx = bar.x + 20.0 * u;
+            let cy = bar.y + bar.h * 0.5;
+            let rad = 6.5 * u;
+            let step = ((phase_secs * 10.0) as i32).rem_euclid(8);
+            for i in 0..8 {
+                let angle = (i as f32) * std::f32::consts::TAU / 8.0;
+                let dist = (step - i).rem_euclid(8);
+                let alpha = match dist {
+                    0 => 255,
+                    1 => 200,
+                    2 => 145,
+                    3 => 95,
+                    _ => 48,
+                };
+                let px = cx + angle.cos() * rad;
+                let py = cy + angle.sin() * rad;
+                canvas.circle((px, py), 1.8 * u, tint.alpha(alpha));
+            }
+            let badge = "Scanning...";
+            let bw = text.width(badge, 12.0 * u, Face::MonoBold) + 18.0 * u;
+            let pill =
+                Rect::new(bar.x + bar.w - bw - 6.0 * u, bar.y + 6.0 * u, bw, bar.h - 12.0 * u);
+            canvas.rounded(pill, 7.0 * u, c.raised);
+            text.draw_centred(
+                canvas,
+                (pill.x + pill.w * 0.5, bar.y + bar.h * 0.5 + 4.2 * u),
+                badge,
+                12.0 * u,
+                Face::MonoBold,
+                c.text,
+            );
+            let x = bar.x + 36.0 * u;
+            let max_w = (pill.x - x - 10.0 * u).max(20.0 * u);
+            let fit = text.fit(label, 13.5 * u, Face::Bold, max_w);
+            text.draw(canvas, (x, by), &fit, 13.5 * u, Face::Bold, c.text);
+        }
+        RescanNotice::Done { message, is_error } => {
+            let icon = if *is_error { ui::WARNING } else { ui::CHECK };
+            let x = bar.x + 12.0 * u;
+            let x = x
+                + text.draw(canvas, (x, by + 1.0 * u), icon, 16.0 * u, Face::Icons, tint)
+                + 8.0 * u;
+            let max_w = (bar.x + bar.w - x - 12.0 * u).max(20.0 * u);
+            let fit = text.fit(message, 13.5 * u, Face::Bold, max_w);
+            text.draw(canvas, (x, by), &fit, 13.5 * u, Face::Bold, c.text);
+        }
+    }
+}
+
 /// Active top progress strip: either a user-triggered metadata/artwork scrape or background
 /// library rescan / identification.
 #[derive(Clone, Debug, PartialEq, Eq)]

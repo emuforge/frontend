@@ -4709,4 +4709,174 @@ mod tests {
         // Unbound North returns None (ignored!)
         assert_eq!(reloaded.nav.translate_button(forge_app::shell::Button::North, true), None);
     }
+
+    #[test]
+    fn rescan_all_folders_shows_immediate_status_and_completion_counts_in_settings() {
+        let (tmp, mut front) = make_front();
+        front.open_settings(Some(crate::setup::Category::Library));
+
+        // 1. Trigger local "Rescan All Folders" via click_ref inside Settings -> Library.
+        let rescan_ref = {
+            let mut host = AgentHost::new(&mut front);
+            host.handle(&json!({ "cmd": "resize", "preset": "desktop-720p", "dark_mode": true }));
+            let snap = host.handle(&json!({ "cmd": "snapshot" }));
+            snap["ok"]["elements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["label"] == "Rescan All Folders")
+                .and_then(|e| e["id"].as_str())
+                .expect("Rescan All Folders row")
+                .to_owned()
+        };
+        {
+            let mut host = AgentHost::new(&mut front);
+            host.handle(&json!({ "cmd": "click_ref", "ref": rescan_ref }));
+        }
+        // Wait briefly for the background walk thread to finish and apply in woken().
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while std::time::Instant::now() < deadline {
+            let _ = forge_app::shell::View::woken(&mut front);
+            if matches!(
+                front.setup.as_ref().and_then(|s| s.facts.rescan_notice.as_ref()),
+                Some(crate::meta_ui::RescanNotice::Done { .. })
+            ) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+
+        // Verify no-change completion notice renders cleanly in Settings with 0 lints.
+        {
+            let mut host = AgentHost::new(&mut front);
+            for dark_mode in [true, false] {
+                host.handle(&json!({
+                    "cmd": "resize",
+                    "preset": "desktop-720p",
+                    "dark_mode": dark_mode,
+                }));
+                let snap = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+                let texts = snap["ok"]["texts"].to_string();
+                assert!(
+                    texts.contains("Rescan complete: 6 games (no changes)"),
+                    "dark={dark_mode}: expected completion count in Settings: {texts}"
+                );
+                assert!(
+                    snap["ok"]["regions"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|r| r["id"] == "settings_bg_notice"),
+                    "settings_bg_notice region missing"
+                );
+                assert_eq!(
+                    snap["ok"]["lints"].as_array().unwrap().len(),
+                    0,
+                    "dark={dark_mode}: unexpected lints: {:?}",
+                    snap["ok"]["lints"]
+                );
+            }
+        }
+
+        // 2. Add a new ROM file on disk and trigger Rescan All Folders again -> reports "1 added, 0 removed".
+        write_dummy_rom(&tmp.path().join("roms"), "nes", "Metroid (USA).nes", b"NES\x1aMETROID");
+        {
+            let mut host = AgentHost::new(&mut front);
+            host.handle(&json!({ "cmd": "resize", "preset": "desktop-720p", "dark_mode": true }));
+            let snap = host.handle(&json!({ "cmd": "snapshot" }));
+            let id = snap["ok"]["elements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["label"] == "Rescan All Folders")
+                .and_then(|e| e["id"].as_str())
+                .unwrap()
+                .to_owned();
+            host.handle(&json!({ "cmd": "click_ref", "ref": id }));
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while std::time::Instant::now() < deadline {
+            let _ = forge_app::shell::View::woken(&mut front);
+            if matches!(
+                front.setup.as_ref().and_then(|s| s.facts.rescan_notice.as_ref()),
+                Some(crate::meta_ui::RescanNotice::Done { message, .. })
+                    if message.contains("7 games")
+            ) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        {
+            let mut host = AgentHost::new(&mut front);
+            let snap = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+            let texts = snap["ok"]["texts"].to_string();
+            assert!(
+                texts.contains("Rescan complete: 7 games (1 added, 0 removed)"),
+                "expected updated diff counts after adding ROM: {texts}"
+            );
+        }
+
+        // 3. Server rescan flow (immediate scanning status + WASM/SSE completion & error updates).
+        front.server_mode = true;
+        front.server_info.is_admin = true;
+        front.pending_actions.clear();
+        front.open_settings(Some(crate::setup::Category::Server));
+        front.apply_server_rescan_status("scanning", None, None, None, None);
+        {
+            let mut host = AgentHost::new(&mut front);
+            for dark_mode in [true, false] {
+                host.handle(&json!({
+                    "cmd": "resize",
+                    "preset": "desktop-720p",
+                    "dark_mode": dark_mode,
+                }));
+                let snap = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+                let texts = snap["ok"]["texts"].to_string();
+                assert!(
+                    texts.contains("Rescanning server folders...") && texts.contains("Scanning..."),
+                    "dark={dark_mode}: expected live scanning banner + button state: {texts}"
+                );
+                assert_eq!(
+                    snap["ok"]["lints"].as_array().unwrap().len(),
+                    0,
+                    "dark={dark_mode}: unexpected lints while scanning: {:?}",
+                    snap["ok"]["lints"]
+                );
+            }
+        }
+        front.apply_server_rescan_status("complete", Some(1435), Some(3), Some(0), None);
+        {
+            let mut host = AgentHost::new(&mut front);
+            let snap = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+            let texts = snap["ok"]["texts"].to_string();
+            assert!(
+                texts.contains("Rescan complete: 1,435 games (3 added, 0 removed)"),
+                "expected server rescan completion summary: {texts}"
+            );
+            assert_eq!(snap["ok"]["lints"].as_array().unwrap().len(), 0);
+        }
+        front.apply_server_rescan_status(
+            "error",
+            None,
+            None,
+            None,
+            Some("ROM folder unavailable".into()),
+        );
+        {
+            let mut host = AgentHost::new(&mut front);
+            let snap = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+            let texts = snap["ok"]["texts"].to_string();
+            assert!(
+                texts.contains("Rescan failed: ROM folder unavailable"),
+                "expected server rescan error banner: {texts}"
+            );
+            assert_eq!(snap["ok"]["lints"].as_array().unwrap().len(), 0);
+        }
+
+        // 4. Missing/unreadable configured ROM root surfaces a clear warning.
+        let missing = tmp.path().join("does-not-exist-roms");
+        let walk = crate::library::walk_folders(&[], std::slice::from_ref(&missing));
+        assert_eq!(walk.warnings.len(), 1);
+        assert!(walk.warnings[0].contains("folder not found"), "{:?}", walk.warnings);
+    }
 }

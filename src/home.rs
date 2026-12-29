@@ -1848,6 +1848,23 @@ impl Home {
         if let Err(e) = self.library.rescan(folders) {
             self.say(format!("The library: {e}"));
         }
+        self.finish_rescan_view(path);
+    }
+
+    /// Applies a background filesystem walk to the library, refreshing groupings and returning
+    /// exact added/removed/total counts and folder warnings.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn apply_rescan_walk(
+        &mut self,
+        walk: crate::library::LocalWalk,
+    ) -> Result<crate::library::RescanSummary, String> {
+        let path = self.chosen_path();
+        let res = self.library.apply_walk(walk);
+        self.finish_rescan_view(path);
+        res
+    }
+
+    fn finish_rescan_view(&mut self, path: Option<PathBuf>) {
         self.regroup_keeping(path);
         if !self.landed_favorites && self.favorite_count() > 0 {
             self.tab = 0;

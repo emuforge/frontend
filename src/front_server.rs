@@ -66,6 +66,8 @@ enum Done {
     KidsPasskeySet(Result<crate::access::KidsPasskeySetReply, String>),
     /// Kids passkey checked on the server.
     KidsPasskeyVerified(Result<crate::access::KidsPasskeyVerifyReply, String>),
+    /// Server library rescan completed with counts or error.
+    Rescanned(Result<crate::server_client::RescanResult, String>),
 }
 
 /// A room to come into.
@@ -308,6 +310,9 @@ impl Front {
         if due || self.server.link.as_ref().is_some_and(ServerLink::library_changed) {
             self.sync_server();
         }
+        if let Some(ev) = self.server.link.as_ref().and_then(ServerLink::take_rescan_event) {
+            self.apply_server_rescan_status(&ev.status, ev.total, ev.added, ev.removed, ev.message);
+        }
         let mut all = Vec::new();
         self.server.jobs.retain(|job| match job.try_recv() {
             Ok(done) => {
@@ -428,6 +433,15 @@ impl Front {
                 Done::KidsPasskeyVerified(res) => match res {
                     Ok(reply) => self.apply_kids_passkey_result(reply.valid, reply.error),
                     Err(e) => self.apply_kids_passkey_result(false, Some(e)),
+                },
+                Done::Rescanned(res) => match res {
+                    Ok(summary) => {
+                        self.finish_rescan(summary.format_message(), false);
+                        self.sync_server();
+                    }
+                    Err(e) => {
+                        self.finish_rescan(format!("Rescan failed: {e}"), true);
+                    }
                 },
                 Done::Got { game, here, files, saves, warning } => {
                     // The player chose another game while this one was coming.
@@ -1289,6 +1303,17 @@ impl Front {
         self.in_background(move || {
             let client = ServerClient::new(&server.url, &server.key);
             Done::KidsPasskeyVerified(client.verify_kids_passkey(&passkey))
+        });
+    }
+
+    pub(super) fn rescan_server(&mut self) {
+        let Some(server) = self.server() else {
+            self.finish_rescan("No server connected".into(), true);
+            return;
+        };
+        self.in_background(move || {
+            let client = ServerClient::new(&server.url, &server.key);
+            Done::Rescanned(client.rescan())
         });
     }
 

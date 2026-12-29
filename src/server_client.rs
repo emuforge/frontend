@@ -924,14 +924,60 @@ impl ServerClient {
         let _: Ack = self.post_json(&format!("/api/plays/{game_id}"), &serde_json::json!({}))?;
         Ok(())
     }
+}
 
-    /// Triggers a read-only library rescan on the server.
-    pub fn rescan(&self) -> Result<usize, String> {
-        #[derive(Deserialize)]
-        struct Res {
-            games: usize,
+/// Outcome returned by `POST /api/library/rescan` (or `/api/server/rescan`).
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct RescanResult {
+    /// Whether the server completed the rescan without error.
+    #[serde(default)]
+    pub ok: bool,
+    /// Legacy total game count field (`games`).
+    #[serde(default)]
+    pub games: usize,
+    /// Total game count field (`total`, falls back to `games` when 0).
+    #[serde(default)]
+    pub total: usize,
+    /// Number of games added during this rescan.
+    #[serde(default)]
+    pub added: usize,
+    /// Number of games removed during this rescan.
+    #[serde(default)]
+    pub removed: usize,
+    /// Human-readable server summary message if provided.
+    #[serde(default)]
+    pub message: Option<String>,
+    /// Server error text if `ok == false`.
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+impl RescanResult {
+    /// Formats a consistent completion summary using server counts or message.
+    #[must_use]
+    pub fn format_message(&self) -> String {
+        if let Some(msg) = self.message.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
+            return msg.to_owned();
         }
-        Ok(self.post_json::<_, Res>("/api/library/rescan", &serde_json::json!({}))?.games)
+        let total = if self.total > 0 { self.total } else { self.games };
+        crate::library::RescanSummary {
+            total,
+            added: self.added,
+            removed: self.removed,
+            warnings: Vec::new(),
+        }
+        .format_message()
+    }
+}
+
+impl ServerClient {
+    /// Triggers a read-only library rescan on the server and returns counts/status.
+    pub fn rescan(&self) -> Result<RescanResult, String> {
+        let res: RescanResult = self.post_json("/api/library/rescan", &serde_json::json!({}))?;
+        if let Some(err) = res.error.as_deref().filter(|e| !res.ok && !e.is_empty()) {
+            return Err(err.to_owned());
+        }
+        Ok(res)
     }
 
     /// Mints a new scoped pairing/application key (admin only).
@@ -1300,5 +1346,25 @@ mod tests {
         let ok = client.verify_kids_passkey("1234").unwrap();
         assert!(ok.valid);
         handle.join().unwrap();
+    }
+
+    #[test]
+    fn rescan_result_decodes_v2_and_legacy_payloads() {
+        let v2: RescanResult = serde_json::from_str(
+            r#"{"ok":true,"games":1435,"total":1435,"added":3,"removed":1,"message":"Rescan complete: 1,435 games (3 added, 1 removed)"}"#,
+        )
+        .unwrap();
+        assert!(v2.ok);
+        assert_eq!(v2.total, 1435);
+        assert_eq!(v2.added, 3);
+        assert_eq!(v2.removed, 1);
+        assert_eq!(v2.format_message(), "Rescan complete: 1,435 games (3 added, 1 removed)");
+
+        let counts_only: RescanResult =
+            serde_json::from_str(r#"{"ok":true,"total":12,"added":2,"removed":0}"#).unwrap();
+        assert_eq!(counts_only.format_message(), "Rescan complete: 12 games (2 added, 0 removed)");
+
+        let legacy: RescanResult = serde_json::from_str(r#"{"games":1}"#).unwrap();
+        assert_eq!(legacy.format_message(), "Rescan complete: 1 game (no changes)");
     }
 }

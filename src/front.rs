@@ -65,6 +65,12 @@ pub struct Front {
     window_cmd: Option<WindowCommand>,
     last_caret_visible: bool,
     last_spinner_tick: u64,
+    rescan_notice: Option<crate::meta_ui::RescanNotice>,
+    rescan_started: Option<Instant>,
+    rescan_expires: Option<Instant>,
+    last_rescan_tick: u64,
+    #[cfg(not(target_family = "wasm"))]
+    local_rescan: Option<std::sync::mpsc::Receiver<crate::library::LocalWalk>>,
     #[cfg(target_family = "wasm")]
     settings_dirty: bool,
     #[cfg(target_family = "wasm")]
@@ -174,6 +180,12 @@ impl Front {
             window_cmd: None,
             last_caret_visible: true,
             last_spinner_tick: 0,
+            rescan_notice: None,
+            rescan_started: None,
+            rescan_expires: None,
+            last_rescan_tick: 0,
+            #[cfg(not(target_family = "wasm"))]
+            local_rescan: None,
             #[cfg(target_family = "wasm")]
             settings_dirty: false,
             #[cfg(target_family = "wasm")]
@@ -409,6 +421,138 @@ impl Front {
         self.home.rescan(&folders);
     }
 
+    /// Marks a library rescan (local or server) as actively running, showing an immediate
+    /// animated notification strip inside Settings and on the Rescan button/row.
+    pub(crate) fn begin_rescan(&mut self, label: impl Into<String>) {
+        let label = label.into();
+        let notice = crate::meta_ui::RescanNotice::Running { label: label.clone() };
+        self.rescan_notice = Some(notice.clone());
+        self.rescan_started = Some(Instant::now());
+        self.rescan_expires = None;
+        self.last_rescan_tick = 0;
+        if let Some(setup) = &mut self.setup {
+            setup.facts.rescan_notice = Some(notice);
+            setup.facts.rescan_phase_secs = 0.0;
+            setup.said = Some(label);
+        } else {
+            self.home.say(label);
+        }
+        self.changed = true;
+    }
+
+    /// Records completion (or failure) of a library rescan, keeping the status notification strip
+    /// visible for several seconds inside Settings and refreshing folder/game counts.
+    pub(crate) fn finish_rescan(&mut self, message: String, is_error: bool) {
+        const RESCAN_NOTICE_TTL: std::time::Duration = std::time::Duration::from_secs(6);
+        let notice = crate::meta_ui::RescanNotice::Done { message: message.clone(), is_error };
+        self.rescan_notice = Some(notice.clone());
+        self.rescan_started = None;
+        self.rescan_expires = Some(Instant::now() + RESCAN_NOTICE_TTL);
+        if self.setup.is_some() {
+            let facts = self.facts();
+            if let Some(setup) = &mut self.setup {
+                setup.facts = facts;
+                setup.facts.rescan_notice = Some(notice);
+                setup.said = Some(message);
+            }
+        } else {
+            self.home.say(message);
+        }
+        self.changed = true;
+    }
+
+    /// Applies a server rescan status update from a WASM/browser host (`POST /api/server/rescan`
+    /// response or SSE `"rescan"` event) or native SSE stream.
+    ///
+    /// `status` is `"scanning"`, `"complete"`, or `"error"`.
+    pub fn apply_server_rescan_status(
+        &mut self,
+        status: &str,
+        total: Option<usize>,
+        added: Option<usize>,
+        removed: Option<usize>,
+        message: Option<String>,
+    ) {
+        let trimmed = message.as_deref().map(str::trim).filter(|m| !m.is_empty());
+        match status {
+            "scanning" => {
+                self.begin_rescan(trimmed.unwrap_or("Rescanning server folders..."));
+            }
+            "error" => {
+                let msg = trimmed.map_or_else(
+                    || "Rescan failed".to_owned(),
+                    |m| {
+                        if m.to_ascii_lowercase().starts_with("rescan failed") {
+                            m.to_owned()
+                        } else {
+                            format!("Rescan failed: {m}")
+                        }
+                    },
+                );
+                self.finish_rescan(msg, true);
+            }
+            _ => {
+                let msg = if let Some(m) = trimmed {
+                    m.to_owned()
+                } else {
+                    crate::library::RescanSummary {
+                        total: total.unwrap_or(self.home.library.games.len()),
+                        added: added.unwrap_or(0),
+                        removed: removed.unwrap_or(0),
+                        warnings: Vec::new(),
+                    }
+                    .format_message()
+                };
+                self.finish_rescan(msg, false);
+            }
+        }
+    }
+
+    /// Starts a user-triggered local ROM folder rescan on a background thread so Settings shows
+    /// immediate scanning feedback and reports exact added/removed/total counts on completion.
+    fn start_local_rescan(&mut self) {
+        #[cfg(target_family = "wasm")]
+        {
+            self.apply(Effect::ServerRescan);
+            return;
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            if self.shows_server() || self.home.source.is_some() {
+                self.apply(Effect::ServerRescan);
+                return;
+            }
+            if self.local_rescan.is_some() {
+                return;
+            }
+            self.begin_rescan("Scanning game folders...");
+            let folders = places::folders(&self.settings, &self.data);
+            let mut check_roots: Vec<PathBuf> = self
+                .settings
+                .rom_roots
+                .iter()
+                .filter_map(places::root)
+                .chain(self.settings.folders.iter().filter_map(|f| places::root(&f.place)))
+                .collect();
+            check_roots.sort();
+            check_roots.dedup();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let waker = self.waker.clone();
+            let spawned =
+                std::thread::Builder::new().name("local-rescan".into()).spawn(move || {
+                    let walk = crate::library::walk_folders(&folders, &check_roots);
+                    let _ = tx.send(walk);
+                    waker.wake();
+                });
+            match spawned {
+                Ok(_) => self.local_rescan = Some(rx),
+                Err(e) => {
+                    self.finish_rescan(format!("Rescan failed: {e}"), true);
+                }
+            }
+        }
+    }
+
     #[allow(dead_code)]
     fn note_restart_required(&mut self, setting: impl Into<String>) {
         let name = setting.into();
@@ -530,6 +674,8 @@ impl Front {
             regvault_limit,
             core_snapshot,
             scan_banner: crate::shells::scan_of(&self.home),
+            rescan_notice: self.rescan_notice.clone(),
+            rescan_phase_secs: self.rescan_started.map_or(0.0, |t| t.elapsed().as_secs_f32()),
             pending_reports,
             restart_required: self.restart_required.clone(),
             game_titles,
@@ -650,6 +796,10 @@ impl Front {
                 if let Some(setup) = &mut self.setup {
                     setup.facts = facts;
                 }
+            }
+            Effect::RescanLocal => {
+                self.start_local_rescan();
+                return;
             }
             Effect::View => self.home.set_layout(self.settings.view),
             Effect::Scheme => self.home.set_theme_spec(self.settings.theme.clone()),
@@ -897,8 +1047,9 @@ impl Front {
                 return;
             }
             Effect::ServerRescan => {
+                self.begin_rescan("Rescanning server folders...");
                 #[cfg(not(target_family = "wasm"))]
-                self.ask_server("The server listed its games again", |c| c.rescan().map(|_| ()));
+                self.rescan_server();
                 self.pending_actions.push(r#"{"action":"server_rescan"}"#.into());
                 return;
             }
@@ -1337,16 +1488,10 @@ impl Front {
         }
         if self.home.wants_rescan {
             self.home.wants_rescan = false;
-            #[cfg(target_family = "wasm")]
-            {
-                self.rescan_requested = true;
-                self.home.say("Rescanning server ROM folders...");
-            }
-            #[cfg(not(target_family = "wasm"))]
-            {
-                self.rescan_own();
-                self.trigger_core_sync();
-                self.home.say("Rescanned ROM folders");
+            if self.server_mode {
+                self.apply(Effect::ServerRescan);
+            } else {
+                self.start_local_rescan();
             }
         }
         if std::mem::take(&mut self.home.wants_pair) {
@@ -2158,6 +2303,44 @@ impl View for Front {
                 self.changed = true;
             }
         }
+        if let Some(started) = self.rescan_started {
+            let step_ms = if self.home.gpu_accelerated { 50 } else { 140 };
+            let tick = started.elapsed().as_millis() as u64 / step_ms;
+            if tick != self.last_rescan_tick {
+                self.last_rescan_tick = tick;
+                self.changed = true;
+            }
+        }
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(rx) = &self.local_rescan {
+            match rx.try_recv() {
+                Ok(walk) => {
+                    self.local_rescan = None;
+                    match self.home.apply_rescan_walk(walk) {
+                        Ok(summary) => {
+                            self.trigger_core_sync();
+                            let has_warnings = !summary.warnings.is_empty();
+                            self.finish_rescan(summary.format_message(), has_warnings);
+                        }
+                        Err(e) => {
+                            self.finish_rescan(format!("Rescan failed: {e}"), true);
+                        }
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.local_rescan = None;
+                    self.finish_rescan("Rescan failed: scanner stopped unexpectedly".into(), true);
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        if let Some(exp) = self.rescan_expires
+            && now >= exp
+        {
+            self.rescan_expires = None;
+            self.rescan_notice = None;
+            self.changed = true;
+        }
         if self.setup.is_some() && self.view.tick(now, self.home.gpu_accelerated) {
             self.changed = true;
         }
@@ -2265,6 +2448,13 @@ impl View for Front {
                 setup.facts.scan_banner = scan_now;
                 self.changed = true;
             }
+            if setup.facts.rescan_notice != self.rescan_notice {
+                setup.facts.rescan_notice = self.rescan_notice.clone();
+                self.changed = true;
+            }
+            if let Some(started) = self.rescan_started {
+                setup.facts.rescan_phase_secs = started.elapsed().as_secs_f32();
+            }
             let id_counts = self.home.library.id_counts();
             if setup.facts.id_counts != id_counts {
                 setup.facts.id_counts = id_counts;
@@ -2305,7 +2495,22 @@ impl View for Front {
             .then(|| Instant::now() + std::time::Duration::from_millis(150));
         #[cfg(target_family = "wasm")]
         let docs = None;
-        [home, setup_anim, caret, auth_spinner, server, docs].into_iter().flatten().min()
+        let rescan_tick = if self.rescan_started.is_some() {
+            Some(
+                Instant::now()
+                    + std::time::Duration::from_millis(if self.home.gpu_accelerated {
+                        50
+                    } else {
+                        140
+                    }),
+            )
+        } else {
+            self.rescan_expires
+        };
+        [home, setup_anim, caret, auth_spinner, rescan_tick, server, docs]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     fn close(&mut self) -> Flow {

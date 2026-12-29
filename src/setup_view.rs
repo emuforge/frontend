@@ -6762,7 +6762,7 @@ impl SetupView {
         };
         let mut y = area.y - self.scrolled;
         let hits_start = self.hits.len();
-        canvas.clip(area);
+        canvas.push_scroll_clip(area);
 
         // 1. Connection & Overview Card
         let ov = Rect::new(area.x, y, area.w, ov_h);
@@ -7359,10 +7359,18 @@ impl SetupView {
                 Rect::new(fc.x + fc.w - pad - 104.0 * u, fc.y + 12.0 * u, 104.0 * u, 30.0 * u);
             canvas.rounded(rescan_r, 8.0 * u, c.accent);
             draw_focus(canvas, rescan_r, 8.0 * u, focused_act == Some(ServerAction::Rescan));
+            let rescan_lbl = if matches!(
+                setup.facts.rescan_notice,
+                Some(crate::meta_ui::RescanNotice::Running { .. })
+            ) {
+                "Scanning..."
+            } else {
+                "Rescan"
+            };
             text.draw_centred(
                 canvas,
                 (rescan_r.x + rescan_r.w * 0.5, rescan_r.y + rescan_r.h * 0.5 + 4.0 * u),
-                "Rescan",
+                rescan_lbl,
                 12.0 * u,
                 Face::Bold,
                 c.on_accent,
@@ -7853,7 +7861,7 @@ impl SetupView {
             }
         }
 
-        canvas.unclip();
+        canvas.pop_clip();
         let top = area.y;
         let bot = area.y + area.h;
         let mut idx = hits_start;
@@ -9634,6 +9642,24 @@ impl SetupView {
         let (x, y, w) = span;
         let bh = crate::meta_ui::SCAN_STRIP_H * u;
         let bar = Rect::new(x, y, w, bh);
+        if let Some(notice) = &setup.facts.rescan_notice {
+            canvas.push_region(
+                forge_app::ui_inspect::UiRegionKind::Toast,
+                "settings_bg_notice",
+                "Library Rescan Status",
+                bar,
+            );
+            crate::meta_ui::draw_rescan_strip(
+                canvas,
+                text,
+                theme,
+                u,
+                bar,
+                notice,
+                setup.facts.rescan_phase_secs,
+            );
+            return bh + 10.0 * u;
+        }
         if let Some(banner) = &setup.facts.scan_banner {
             canvas.push_region(
                 forge_app::ui_inspect::UiRegionKind::Toast,

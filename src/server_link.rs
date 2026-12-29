@@ -10,6 +10,8 @@ use std::time::Duration;
 
 use forge_app::standalone::Waker;
 
+use serde::Deserialize;
+
 use crate::live_rooms::{Line, Room};
 use crate::meta::link::{Asks, Pictures, Remote, Teller};
 use crate::server_client::ServerClient;
@@ -18,12 +20,34 @@ use crate::server_sync;
 /// The waits before it connects again, in seconds, the last one again and again.
 const AGAIN: [u64; 5] = [1, 2, 5, 10, 30];
 
+/// Server-sent rescan progress or completion event (`event: rescan` on `GET /api/events`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct ServerRescanEvent {
+    /// `"scanning"`, `"complete"`, or `"error"`.
+    #[serde(default)]
+    pub status: String,
+    /// Total games on the server after rescanning.
+    #[serde(default)]
+    pub total: Option<usize>,
+    /// Newly added games count.
+    #[serde(default)]
+    pub added: Option<usize>,
+    /// Removed games count.
+    #[serde(default)]
+    pub removed: Option<usize>,
+    /// Server-formatted summary or error message.
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
 #[derive(Default)]
 struct State {
     /// What the server knows this connection by, while there is one.
     number: Mutex<Option<String>>,
     /// Whether the list of games there is a new one.
     library: AtomicBool,
+    /// Latest server rescan SSE status event waiting to be applied by the frontend.
+    rescan: Mutex<Option<ServerRescanEvent>>,
     /// The connection, and the live rooms, when they are others than the app knows.
     rooms: Mutex<RoomsNews>,
     closed: AtomicBool,
@@ -101,6 +125,11 @@ impl ServerLink {
         self.state.library.swap(false, Ordering::AcqRel)
     }
 
+    /// Takes the latest server rescan SSE status update, if any.
+    pub fn take_rescan_event(&self) -> Option<ServerRescanEvent> {
+        self.state.rescan.lock().unwrap_or_else(PoisonError::into_inner).take()
+    }
+
     /// What is new of the server's live rooms since the last time.
     pub fn rooms_news(&self) -> RoomsNews {
         std::mem::take(&mut *self.state.news())
@@ -174,6 +203,17 @@ fn listen(client: &ServerClient, state: &State, tells: &Tells) {
                                 state.library.store(true, Ordering::Release);
                                 tells.wake();
                             }
+                            "rescan" => match serde_json::from_str::<ServerRescanEvent>(data) {
+                                Ok(ev) => {
+                                    if ev.status == "complete" {
+                                        state.library.store(true, Ordering::Release);
+                                    }
+                                    *state.rescan.lock().unwrap_or_else(PoisonError::into_inner) =
+                                        Some(ev);
+                                    tells.wake();
+                                }
+                                Err(e) => log::warn!(target: "server", "rescan: {e}"),
+                            },
                             "rooms" => match serde_json::from_str(data) {
                                 Ok(rooms) => {
                                     *state.news() = (Some(Line::Open), Some(rooms));
