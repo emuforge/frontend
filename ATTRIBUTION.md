@@ -35,6 +35,7 @@ Each core's own `ATTRIBUTION.md` names everybody whose work it rests on, in full
 - **PromptFont**, by **Yukari "Shinmera" Hafner**, under the SIL Open Font License 1.1 (`assets/fonts/PromptFont-OFL.txt`).
 - **SealSkin** (MPL-2.0), by the **Selkies project** and **LinuxServer.io**: a room's layout, and the measure of who speaks in it
   (`src/voice.rs`).
+- **Selkies** ([`selkies-project/selkies`](https://github.com/selkies-project/selkies), `ee2d3e7ae`, MPL-2.0), by the **Selkies project** authors: camera capture and color-handling improvements in `src/camera.rs`, `src/camera/mediafoundation.rs`, and `src/camera/v4l2.rs`.
 - **SQLite**, in the public domain.
 - The **Selkies** logo (`assets/third-party/selkies.svg`), by the **Selkies project**
   (MPL-2.0), shown under the Streaming settings of a game streamed from emuserver, which streams
