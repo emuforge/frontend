@@ -1340,8 +1340,14 @@ impl Front {
             Effect::ServerCopy(text) => {
                 #[cfg(not(target_family = "wasm"))]
                 let _ = forge_app::shell::write_clipboard(&text);
-                self.pending_actions
-                    .push(serde_json::json!({ "action": "server_copy", "text": text }).to_string());
+                self.pending_actions.push(
+                    serde_json::json!({
+                        "action": "server_copy",
+                        "text": text,
+                        "message": "Copied pairing key",
+                    })
+                    .to_string(),
+                );
                 if let Some(setup) = &mut self.setup {
                     setup.said = Some("Copied pairing string.".into());
                 }
@@ -1480,9 +1486,15 @@ impl Front {
     }
 
     fn after_home(&mut self, flow: Flow) -> Flow {
-        if let Some(text) = self.home.pending_clipboard.take() {
-            self.pending_actions
-                .push(serde_json::json!({ "action": "server_copy", "text": text }).to_string());
+        if let Some((text, message)) = self.home.pending_clipboard.take() {
+            self.pending_actions.push(
+                serde_json::json!({
+                    "action": "server_copy",
+                    "text": text,
+                    "message": message,
+                })
+                .to_string(),
+            );
         }
         if self.home.wants_fullscreen {
             self.home.wants_fullscreen = false;

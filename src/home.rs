@@ -753,8 +753,8 @@ pub struct Home {
     pub wants_rescan: bool,
     /// Whether the player toggled fullscreen from the top bar or Start menu.
     pub wants_fullscreen: bool,
-    /// Text queued for host-managed clipboard copy (e.g. browser/WASM or fallback).
-    pub(crate) pending_clipboard: Option<String>,
+    /// `(text, toast_message)` queued for host-managed clipboard copy (e.g. browser/WASM or fallback).
+    pub(crate) pending_clipboard: Option<(String, String)>,
     /// Most recent game text copied to the clipboard (useful for tests and diagnostics).
     pub last_copied: Option<String>,
     /// FORGE-01 stage filter (index into [`FORGE_FILTERS`]); 0 shows everything.
@@ -4096,22 +4096,23 @@ impl Home {
 
     fn copy_text_to_clipboard(&mut self, text: String, label: &str) {
         self.last_copied = Some(text.clone());
+        let notice = format!("Copied {label} to clipboard");
         #[cfg(not(target_family = "wasm"))]
         {
             if forge_app::shell::write_clipboard(&text) {
-                self.say(format!("Copied {label} to clipboard"));
+                self.say(notice);
             } else {
-                self.pending_clipboard = Some(text);
+                self.pending_clipboard = Some((text, notice.clone()));
                 #[cfg(any(target_os = "android", target_os = "ios"))]
-                self.say(format!("Copied {label} to clipboard"));
+                self.say(notice);
                 #[cfg(not(any(target_os = "android", target_os = "ios")))]
                 self.say(format!("Prepared {label} (no desktop clipboard helper found)"));
             }
         }
         #[cfg(target_family = "wasm")]
         {
-            self.pending_clipboard = Some(text);
-            self.say(format!("Copied {label} to clipboard"));
+            self.pending_clipboard = Some((text, notice.clone()));
+            self.say(notice);
         }
     }
 
