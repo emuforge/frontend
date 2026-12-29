@@ -117,12 +117,15 @@ pub struct KeyPermissions {
     /// Whether server-side game streaming is permitted.
     #[serde(default = "default_true")]
     pub allow_stream: bool,
-    /// Whether downloading ROMs/files locally is permitted.
+    /// Whether library ROM downloads (`Download to Local Library`) are permitted.
     #[serde(default = "default_true")]
     pub allow_download: bool,
     /// Whether multiplayer rooms and co-op are permitted.
     #[serde(default = "default_true")]
     pub allow_multiplayer: bool,
+    /// Whether syncing saves and savestates with the server is permitted (`false` = local device only).
+    #[serde(default = "default_true")]
+    pub allow_save_sync: bool,
     /// Optional whitelist of canonical `SYSTEMS[i].folder` IDs (`None` = all systems allowed).
     pub allowed_systems: Option<Vec<String>>,
     /// Kids capability settings when `role == AccessRole::Kids`.
@@ -139,6 +142,7 @@ impl Default for KeyPermissions {
             allow_stream: true,
             allow_download: true,
             allow_multiplayer: true,
+            allow_save_sync: true,
             allowed_systems: None,
             kids: None,
         }
@@ -210,6 +214,7 @@ impl KeyPermissions {
             allow_stream: self.allow_stream && child.allow_stream,
             allow_download: self.allow_download && child.allow_download,
             allow_multiplayer: self.allow_multiplayer && child.allow_multiplayer,
+            allow_save_sync: self.allow_save_sync && child.allow_save_sync,
             allowed_systems,
             kids,
         }
@@ -306,6 +311,9 @@ impl KeyPermissions {
         }
         if !self.allow_multiplayer {
             parts.push("no co-op".into());
+        }
+        if !self.allow_save_sync {
+            parts.push("local saves".into());
         }
         parts.join(" · ")
     }
@@ -420,6 +428,9 @@ pub struct CreateKeyRequest {
     /// Whether multiplayer rooms are allowed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub allow_multiplayer: Option<bool>,
+    /// Whether server save/savestate syncing is allowed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allow_save_sync: Option<bool>,
     /// Optional per-system whitelist (`Some(None)` = all systems).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub allowed_systems: Option<Option<Vec<String>>>,
@@ -455,6 +466,9 @@ pub struct PatchKeyRequest {
     /// Optional `allow_multiplayer` toggle.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub allow_multiplayer: Option<bool>,
+    /// Optional `allow_save_sync` toggle.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allow_save_sync: Option<bool>,
     /// Optional per-system whitelist update.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub allowed_systems: Option<Option<Vec<String>>>,
@@ -495,6 +509,9 @@ pub struct CreateProfileRequest {
     /// Whether multiplayer / co-op sessions are allowed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub allow_multiplayer: Option<bool>,
+    /// Whether server save/savestate syncing is allowed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allow_save_sync: Option<bool>,
     /// Optional per-system whitelist (`Some(None)` = all systems).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub allowed_systems: Option<Option<Vec<String>>>,
@@ -533,6 +550,9 @@ pub struct UpdateProfileRequest {
     /// Optional `allow_multiplayer` flag.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub allow_multiplayer: Option<bool>,
+    /// Optional `allow_save_sync` flag.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allow_save_sync: Option<bool>,
     /// Optional per-system whitelist (`Some(None)` = all systems).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub allowed_systems: Option<Option<Vec<String>>>,
@@ -570,6 +590,7 @@ mod tests {
         assert!(perms.allow_stream);
         assert!(!perms.allow_download);
         assert!(perms.allow_multiplayer);
+        assert!(perms.allow_save_sync, "allow_save_sync defaults to true when omitted");
         assert!(!perms.allows_settings());
         assert!(perms.allows_save_states());
         assert!(!perms.allows_save_delete());
@@ -593,6 +614,7 @@ mod tests {
             allow_stream: true,
             allow_download: false,
             allow_multiplayer: true,
+            allow_save_sync: false,
             allowed_systems: Some(vec!["nes".into(), "snes".into()]),
             kids: Some(KidsConfig {
                 allow_favorites_edit: false,
@@ -609,6 +631,7 @@ mod tests {
             allow_stream: true,
             allow_download: true,
             allow_multiplayer: true,
+            allow_save_sync: true,
             allowed_systems: Some(vec!["snes".into(), "md".into()]),
             kids: Some(KidsConfig {
                 allow_favorites_edit: true,
@@ -622,6 +645,8 @@ mod tests {
         assert!(!eff.can_issue_keys);
         assert!(!eff.allow_download);
         assert!(eff.allow_multiplayer);
+        assert!(!eff.allow_save_sync, "child key must not re-enable save sync");
+        assert!(eff.summary().contains("local saves"));
         assert_eq!(eff.allowed_systems.as_deref(), Some(&["snes".to_owned()][..]));
         assert!(!eff.allows_save_states());
         assert!(!eff.allows_save_delete());

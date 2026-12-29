@@ -1528,6 +1528,8 @@ pub struct ProfileEditPrompt {
     pub allow_download: bool,
     /// Whether co-op / multiplayer rooms are permitted.
     pub allow_multiplayer: bool,
+    /// Whether syncing saves and savestates with the server is permitted (`false` = local only).
+    pub allow_save_sync: bool,
     /// Kids savestates toggle.
     pub kids_allow_save_states: bool,
     /// Kids save delete toggle.
@@ -1559,6 +1561,7 @@ impl ProfileEditPrompt {
             allow_stream: true,
             allow_download: true,
             allow_multiplayer: true,
+            allow_save_sync: true,
             kids_allow_save_states: true,
             kids_allow_save_delete: false,
             kids_allow_favorites_edit: false,
@@ -1588,6 +1591,7 @@ impl ProfileEditPrompt {
             allow_stream: p.allow_stream,
             allow_download: p.allow_download,
             allow_multiplayer: p.allow_multiplayer,
+            allow_save_sync: p.allow_save_sync,
             kids_allow_save_states: kids.allow_save_states,
             kids_allow_save_delete: kids.allow_save_delete,
             kids_allow_favorites_edit: kids.allow_favorites_edit,
@@ -1612,6 +1616,7 @@ impl ProfileEditPrompt {
                 self.allow_stream = true;
                 self.allow_download = true;
                 self.allow_multiplayer = true;
+                self.allow_save_sync = true;
             }
             crate::access::AccessRole::User => {
                 self.allow_web = true;
@@ -1645,6 +1650,7 @@ impl ProfileEditPrompt {
             3 => self.allow_stream = !self.allow_stream,
             4 => self.allow_download = !self.allow_download,
             5 => self.allow_multiplayer = !self.allow_multiplayer,
+            6 => self.allow_save_sync = !self.allow_save_sync,
             9 => self.kids_allow_save_states = !self.kids_allow_save_states,
             10 => self.kids_allow_save_delete = !self.kids_allow_save_delete,
             11 => self.kids_allow_favorites_edit = !self.kids_allow_favorites_edit,
@@ -1690,6 +1696,7 @@ impl ProfileEditPrompt {
             allow_stream: Some(self.allow_stream),
             allow_download: Some(self.allow_download),
             allow_multiplayer: Some(self.allow_multiplayer),
+            allow_save_sync: Some(self.allow_save_sync),
             allowed_systems: Some(self.parsed_systems()),
             kids,
         })
@@ -1719,6 +1726,7 @@ impl ProfileEditPrompt {
             allow_stream: Some(self.allow_stream),
             allow_download: Some(self.allow_download),
             allow_multiplayer: Some(self.allow_multiplayer),
+            allow_save_sync: Some(self.allow_save_sync),
             allowed_systems: Some(self.parsed_systems()),
             kids,
         })
@@ -1750,6 +1758,8 @@ pub struct CreateKeyPrompt {
     pub allow_download: bool,
     /// Whether multiplayer rooms are permitted.
     pub allow_multiplayer: bool,
+    /// Whether syncing saves and savestates with the server is permitted (`false` = local only).
+    pub allow_save_sync: bool,
     /// Whether savestates are permitted for a Kids app key.
     pub kids_allow_save_states: bool,
     /// Whether save deletion is permitted for a Kids app key.
@@ -1786,6 +1796,7 @@ impl CreateKeyPrompt {
             allow_stream: true,
             allow_download: true,
             allow_multiplayer: true,
+            allow_save_sync: true,
             kids_allow_save_states: true,
             kids_allow_save_delete: false,
             kids_allow_favorites_edit: false,
@@ -1814,6 +1825,7 @@ impl CreateKeyPrompt {
         self.allow_stream = policy.allow_stream;
         self.allow_download = policy.allow_download;
         self.allow_multiplayer = policy.allow_multiplayer;
+        self.allow_save_sync = policy.allow_save_sync;
         self.systems =
             policy.allowed_systems.as_ref().map(|list| list.join(", ")).unwrap_or_default();
         if let Some(kids) = &policy.kids {
@@ -1868,6 +1880,7 @@ impl CreateKeyPrompt {
         self.allow_stream &= cap.allow_stream;
         self.allow_download &= cap.allow_download;
         self.allow_multiplayer &= cap.allow_multiplayer;
+        self.allow_save_sync &= cap.allow_save_sync;
         if let Some(kids) = &cap.kids {
             self.kids_allow_save_states &= kids.allow_save_states;
             self.kids_allow_save_delete &= kids.allow_save_delete;
@@ -1882,6 +1895,7 @@ impl CreateKeyPrompt {
             0 => self.allow_stream = !self.allow_stream,
             1 => self.allow_download = !self.allow_download,
             2 => self.allow_multiplayer = !self.allow_multiplayer,
+            3 => self.allow_save_sync = !self.allow_save_sync,
             6 => self.can_issue_keys = !self.can_issue_keys,
             7 => self.allow_web = !self.allow_web,
             8 => self.allow_app = !self.allow_app,
@@ -1916,6 +1930,7 @@ impl CreateKeyPrompt {
             allow_stream: self.allow_stream,
             allow_download: self.allow_download,
             allow_multiplayer: self.allow_multiplayer,
+            allow_save_sync: self.allow_save_sync,
             allowed_systems: desired_systems,
             kids: (self.role == crate::access::AccessRole::Kids).then_some(
                 crate::access::KidsConfig {
@@ -1942,6 +1957,7 @@ impl CreateKeyPrompt {
             allow_stream: Some(eff.allow_stream),
             allow_download: Some(eff.allow_download),
             allow_multiplayer: Some(eff.allow_multiplayer),
+            allow_save_sync: Some(eff.allow_save_sync),
             allowed_systems: Some(eff.allowed_systems),
             kids: eff.kids,
         })
@@ -2391,7 +2407,7 @@ impl Setup {
             self.saves.selected = 0;
             self.saves.action_col = 0;
             self.saves.picker = None;
-            if self.facts.server_mode {
+            if self.uses_server_saves() {
                 self.saves.asks.push(SaveAsk::All);
             }
         }
@@ -5877,8 +5893,19 @@ impl Setup {
         Effect::None
     }
 
+    /// Whether Settings -> Saves delegates to the remote/host save list instead of local filesystem saves.
+    ///
+    /// On native builds, disabling `allow_save_sync` keeps Settings -> Saves strictly on the local
+    /// device filesystem. On WASM, the browser host intercepts `SaveAsk` and serves local IndexedDB
+    /// saves when `allow_save_sync` is false without making server requests.
+    #[must_use]
+    pub fn uses_server_saves(&self) -> bool {
+        self.facts.server_mode
+            && (cfg!(target_family = "wasm") || self.facts.server_info.permissions.allow_save_sync)
+    }
+
     fn press_saves(&mut self, button: Button) -> Effect {
-        if self.facts.server_mode {
+        if self.uses_server_saves() {
             return self.press_server_saves(button);
         }
         let base_idx = usize::from(!self.facts.android);
@@ -6447,7 +6474,7 @@ impl Setup {
         }
 
         // 7b. Live Rooms card
-        if connected {
+        if connected && info.permissions.allow_multiplayer {
             rows.push(vec![ServerAction::LiveRooms]);
         }
 

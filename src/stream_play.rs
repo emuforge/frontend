@@ -639,6 +639,8 @@ pub struct Playing {
     volume_before: std::sync::atomic::AtomicU32,
     /// The server, for what goes by its API: the room's states.
     server: Mutex<Option<(String, String)>>,
+    /// Whether this account permits syncing savestates with the server.
+    allow_save_sync: AtomicBool,
     /// What the stats overlay shows, and what the server said of the stream last.
     stats: Mutex<(crate::stream_hud::Mode, Option<forge_stream::game::Stats>, Option<f64>)>,
     /// How the server encodes the stream.
@@ -694,6 +696,7 @@ impl Playing {
             volume: std::sync::atomic::AtomicU32::new(1.0f32.to_bits()),
             volume_before: std::sync::atomic::AtomicU32::new(1.0f32.to_bits()),
             server: Mutex::new(None),
+            allow_save_sync: AtomicBool::new(true),
             stats: Mutex::new((crate::stream_hud::Mode::Off, None, None)),
             encoding: Mutex::new(Encoding::default()),
             decodes: Mutex::new(None),
@@ -880,6 +883,11 @@ impl Playing {
     /// The server that the room is on, by its address and this device's key, for its states.
     pub fn set_server(&self, url: &str, key: &str) {
         *lock(&self.server) = Some((url.to_owned(), key.to_owned()));
+    }
+
+    /// Whether the active server account permits syncing savestates with the server.
+    pub fn set_save_sync(&self, allow: bool) {
+        self.allow_save_sync.store(allow, Ordering::Release);
     }
 
     fn client(&self) -> Result<ServerClient, String> {
@@ -1201,6 +1209,9 @@ impl Console for StreamConsole {
         if !self.playing.hosting {
             return Err("The host keeps the game's states".into());
         }
+        if !self.playing.allow_save_sync.load(Ordering::Acquire) {
+            return Err("Save sync is disabled for this account".into());
+        }
         let room = self.playing.room_id().ok_or("the room is gone")?;
         self.playing.client()?.room_state(&room)
     }
@@ -1208,6 +1219,9 @@ impl Console for StreamConsole {
     fn load_state(&mut self, state: &[u8]) -> Result<(), String> {
         if !self.playing.hosting {
             return Err("The host keeps the game's states".into());
+        }
+        if !self.playing.allow_save_sync.load(Ordering::Acquire) {
+            return Err("Save sync is disabled for this account".into());
         }
         let room = self.playing.room_id().ok_or("the room is gone")?;
         self.playing.client()?.load_room_state(&room, state)

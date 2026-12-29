@@ -363,11 +363,15 @@ impl Front {
         self.changed = true;
     }
 
-    /// What the screens of saves ask of the server, for the host.
+    /// What the screens of saves ask of the server (or local IndexedDB host on WASM).
     pub fn take_save_asks(&mut self) -> Vec<SaveAsk> {
         let mut all = std::mem::take(&mut self.home.save_asks);
         if let Some(setup) = &mut self.setup {
             all.append(&mut setup.saves.asks);
+        }
+        #[cfg(not(target_family = "wasm"))]
+        if self.server_mode && !self.home.permissions.allow_save_sync {
+            return Vec::new();
         }
         all
     }
@@ -1363,6 +1367,15 @@ impl Front {
                 return;
             }
             Effect::LiveRooms => {
+                if !self.home.allows_multiplayer() {
+                    let msg = "Multiplayer rooms are disabled for this account".to_owned();
+                    if let Some(setup) = &mut self.setup {
+                        setup.said = Some(msg);
+                    } else {
+                        self.home.say(msg);
+                    }
+                    return;
+                }
                 self.setup = None;
                 self.home.rooms.show();
                 self.home.mark_changed();

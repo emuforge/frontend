@@ -1153,8 +1153,9 @@ fn describe_setup_hit(
             m.role = UiRole::Toggle;
             m.label = match idx {
                 0 => "Allow Stream",
-                1 => "Allow Download",
+                1 => "Allow Library Download",
                 2 => "Allow Multiplayer",
+                3 => "Allow Save Sync",
                 6 => "Can Issue Keys",
                 7 => "Allow Web",
                 8 => "Allow App",
@@ -1193,8 +1194,9 @@ fn describe_setup_hit(
                 1 => "Allow Web",
                 2 => "Allow App",
                 3 => "Allow Stream",
-                4 => "Allow Download",
+                4 => "Allow Library Download",
                 5 => "Allow Multiplayer",
+                6 => "Allow Save Sync",
                 9 => "Kids Allow Save States",
                 10 => "Kids Allow Save Delete",
                 11 => "Kids Edit List",
@@ -5224,5 +5226,161 @@ mod tests {
             front.home.wants_settings,
             "Kids profile with allow_settings=true must open Settings"
         );
+    }
+
+    #[test]
+    fn trust_boundaries_save_sync_download_and_multiplayer_scoping() {
+        let shots_dir = std::env::var_os("EMUFORGE_TRUST_SHOTS_DIR").map(std::path::PathBuf::from);
+        let (_tmp, mut front) = make_front();
+
+        let mut perms = crate::access::KeyPermissions::standard_user();
+        perms.can_issue_keys = true;
+        perms.allow_stream = false;
+        perms.allow_download = false;
+        perms.allow_multiplayer = false;
+        perms.allow_save_sync = false;
+
+        front.server_mode = true;
+        front.home.server_streaming = true;
+        front.home.set_permissions(perms.clone());
+        front.server_info = crate::setup::ServerInfo {
+            version: "0.2.0".into(),
+            public_url: "http://192.168.1.50:8080".into(),
+            games: 48,
+            cores: 6,
+            is_admin: false,
+            can_issue_keys: true,
+            role: crate::access::AccessRole::User,
+            permissions: perms.clone(),
+            current_profile: "guest-1".into(),
+            current_profile_name: "Guest".into(),
+            ..crate::setup::ServerInfo::default()
+        };
+
+        // 1. Streaming, Co-op, Library Download, and Save Sync are all cleanly gated.
+        assert!(!front.home.allows_download());
+        assert!(!front.home.allows_multiplayer());
+        assert!(!front.home.allows_save_sync());
+        let (can_local, can_stream) = front.home.chosen_launch_caps();
+        assert!(can_local);
+        assert!(!can_stream, "allow_stream=false must hide Stream launch actions");
+        assert!(front.home.extra_launch_buttons().is_empty());
+
+        // Opening Saves in Settings must NOT ask the server when allow_save_sync is false.
+        front.open_settings(Some(crate::setup::Category::Saves));
+        assert!(
+            front.take_save_asks().is_empty(),
+            "allow_save_sync=false must not request server saves"
+        );
+        assert!(!front.setup.as_ref().unwrap().uses_server_saves());
+
+        // 2. Settings -> Server shows "Local saves only", hides Live Rooms, and passes UI lints & audit_nav.
+        front.open_settings(Some(crate::setup::Category::Server));
+        if let Some(setup) = &mut front.setup {
+            setup.sidebar_focus = false;
+        }
+        {
+            let mut host = AgentHost::new(&mut front);
+            for (preset, dark_mode) in
+                [("desktop-720p", true), ("desktop-720p", false), ("mobile-portrait", true)]
+            {
+                let (w, h, touch) =
+                    if preset == "mobile-portrait" { (390, 844, true) } else { (1280, 720, false) };
+                host.handle(&json!({
+                    "cmd": "resize",
+                    "width": w,
+                    "height": h,
+                    "touch": touch,
+                    "dark_mode": dark_mode,
+                }));
+                let snap = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+                let texts = snap["ok"]["texts"].to_string();
+                assert!(
+                    texts.contains("Local saves only") || texts.contains("local saves"),
+                    "{preset}: missing local saves indicator: {texts}"
+                );
+                assert!(
+                    !texts.contains("Live Rooms"),
+                    "{preset}: Live Rooms card must be hidden when allow_multiplayer=false"
+                );
+                let bad_lints: Vec<&serde_json::Value> = snap["ok"]["lints"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|l| {
+                        matches!(
+                            l["code"].as_str().or_else(|| l["kind"].as_str()),
+                            Some(
+                                "low_contrast"
+                                    | "modal_cutoff"
+                                    | "insets_collision"
+                                    | "hit_overlap"
+                            )
+                        )
+                    })
+                    .collect();
+                assert!(
+                    bad_lints.is_empty(),
+                    "{preset} dark={dark_mode}: unexpected lints: {bad_lints:?}"
+                );
+                if preset == "desktop-720p"
+                    && dark_mode
+                    && let Some(dir) = &shots_dir
+                {
+                    let out = dir.join("trust-boundaries-local-saves.png");
+                    host.handle(&json!({
+                        "cmd": "render_png",
+                        "path": out.display().to_string(),
+                        "annotate": false,
+                    }));
+                }
+            }
+            host.handle(&json!({ "cmd": "resize", "preset": "desktop-720p" }));
+            let nav = host.handle(&json!({ "cmd": "audit_nav" }));
+            assert_eq!(nav["ok"]["counts"]["mouse_only"].as_u64(), Some(0), "nav audit: {nav}");
+        }
+
+        // 3. Create App Key modal exposes Save Sync & Lib Download and prevents re-enabling allow_save_sync.
+        front.setup.as_mut().unwrap().open_create_app_key();
+        {
+            let ck = front.setup.as_mut().unwrap().create_key.as_mut().unwrap();
+            assert!(!ck.allow_save_sync);
+            ck.toggle(3); // attempt to escalate allow_save_sync -> must stay false!
+            assert!(!ck.allow_save_sync, "child key must not re-enable save sync");
+            ck.name = "Guest Tablet".into();
+            let req = ck.build_request().unwrap();
+            assert_eq!(req.allow_save_sync, Some(false));
+            assert_eq!(req.allow_download, Some(false));
+            assert_eq!(req.allow_stream, Some(false));
+            assert_eq!(req.allow_multiplayer, Some(false));
+        }
+        {
+            let mut host = AgentHost::new(&mut front);
+            host.handle(&json!({ "cmd": "resize", "preset": "desktop-720p" }));
+            let snap = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+            let texts = snap["ok"]["texts"].to_string();
+            assert!(texts.contains("Save Sync: Off"));
+            assert!(texts.contains("Lib Download: Off"));
+            let bad_lints: Vec<&serde_json::Value> = snap["ok"]["lints"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|l| {
+                    matches!(
+                        l["code"].as_str().or_else(|| l["kind"].as_str()),
+                        Some("low_contrast" | "modal_cutoff" | "insets_collision" | "hit_overlap")
+                    )
+                })
+                .collect();
+            assert!(bad_lints.is_empty(), "create_key_modal trust lints: {bad_lints:?}");
+            if let Some(dir) = &shots_dir {
+                let out = dir.join("trust-boundaries-create-key.png");
+                host.handle(&json!({
+                    "cmd": "render_png",
+                    "path": out.display().to_string(),
+                    "annotate": false,
+                }));
+            }
+        }
     }
 }

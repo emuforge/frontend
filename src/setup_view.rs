@@ -6653,7 +6653,8 @@ impl SetupView {
         let touch = self.is_mobile_mode();
         let row_h = if touch { 48.0 * u } else { 36.0 * u };
 
-        let ov_h = 84.0 * u;
+        let local_saves_only = connected && !info.permissions.allow_save_sync;
+        let ov_h = if local_saves_only { 104.0 * u } else { 84.0 * u };
         // Saved sources card: Local Library (native only) + saved servers
         let show_local = !cfg!(target_family = "wasm");
         let src_rows = (usize::from(show_local) + settings.servers.len()).max(1);
@@ -6680,7 +6681,7 @@ impl SetupView {
             || info.cache_bytes > 0
             || !cfg!(target_family = "wasm");
         let cache_h = if show_cache { 84.0 * u } else { 0.0 };
-        let rooms_h = if connected { 84.0 * u } else { 0.0 };
+        let rooms_h = if connected && info.permissions.allow_multiplayer { 84.0 * u } else { 0.0 };
         let signin_h = if connected && is_admin {
             if let Some(si) = &info.signin {
                 let diag_lines = 6.0;
@@ -6829,6 +6830,15 @@ impl SetupView {
         };
         let subfit = text.fit(&sub_line, 12.0 * u, Face::Regular, ov.w - 170.0 * u);
         text.draw(canvas, (ov.x + pad, ov.y + 59.0 * u), &subfit, 12.0 * u, Face::Regular, c.dim);
+        if local_saves_only {
+            let note = text.fit(
+                "Local saves only  -  saves stay on this device (server sync disabled)",
+                11.5 * u,
+                Face::Bold,
+                ov.w - pad * 2.0,
+            );
+            text.draw(canvas, (ov.x + pad, ov.y + 84.0 * u), &note, 11.5 * u, Face::Bold, warn_col);
+        }
         if connected {
             let btn_w = 104.0 * u;
             let btn_h = 34.0 * u;
@@ -7539,8 +7549,8 @@ impl SetupView {
             y += cache_h + gap;
         }
 
-        // 7b. Live Rooms Card (all signed-in users)
-        if connected {
+        // 7b. Live Rooms Card (when multiplayer is enabled)
+        if connected && info.permissions.allow_multiplayer {
             let rc = Rect::new(area.x, y, area.w, rooms_h);
             canvas.rounded(rc, 12.0 * u, c.panel);
             canvas.outline(rc, 12.0 * u, 1.0 * u, c.high);
@@ -8117,8 +8127,9 @@ impl SetupView {
 
         let mut toggles: Vec<(&str, bool, usize)> = vec![
             ("Stream", ck.allow_stream, 0),
-            ("Download", ck.allow_download, 1),
+            ("Lib Download", ck.allow_download, 1),
             ("Co-op", ck.allow_multiplayer, 2),
+            ("Save Sync", ck.allow_save_sync, 3),
             ("Web", ck.allow_web, 7),
             ("App", ck.allow_app, 8),
         ];
@@ -8346,8 +8357,9 @@ impl SetupView {
             ("Web", pe.allow_web, 1),
             ("App", pe.allow_app, 2),
             ("Stream", pe.allow_stream, 3),
-            ("Download", pe.allow_download, 4),
+            ("Lib Download", pe.allow_download, 4),
             ("Co-op", pe.allow_multiplayer, 5),
+            ("Save Sync", pe.allow_save_sync, 6),
         ];
         if is_kids {
             toggles.push(("Save States", pe.kids_allow_save_states, 9));
@@ -9276,7 +9288,7 @@ impl SetupView {
         mobile: bool,
         setup: &Setup,
     ) {
-        if setup.facts.server_mode {
+        if setup.uses_server_saves() {
             self.draw_server_saves(canvas, text, theme, u, area, setup);
             return;
         }
@@ -10840,7 +10852,7 @@ fn bottom_hints(setup: &Setup, settings: &Settings) -> Vec<(&'static str, &'stat
                 (prompt::B, "Profiles"),
             ],
         },
-        Page::Main if setup.category == Category::Saves && setup.facts.server_mode => {
+        Page::Main if setup.category == Category::Saves && setup.uses_server_saves() => {
             if setup.saves.picker.is_some() {
                 vec![(prompt::A, "Use Save"), (prompt::X, "Delete"), (prompt::B, "Close")]
             } else {

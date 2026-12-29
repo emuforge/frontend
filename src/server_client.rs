@@ -1442,7 +1442,7 @@ mod tests {
             let n = sock.read(&mut buf).unwrap();
             let req = String::from_utf8_lossy(&buf[..n]);
             assert!(req.starts_with("GET /api/me "), "got: {req}");
-            let body = r#"{"authenticated":true,"user":"Kid","profile_id":"p2","is_admin":false,"role":"kids","permissions":{"role":"kids","allow_web":true,"allow_app":true,"allow_stream":true,"allow_download":false,"allow_multiplayer":true,"allowed_systems":["nes"],"kids":{"allow_favorites_edit":false,"allow_save_delete":false,"allow_save_states":true,"allow_settings":false}}}"#;
+            let body = r#"{"authenticated":true,"user":"Kid","profile_id":"p2","is_admin":false,"role":"kids","permissions":{"role":"kids","allow_web":true,"allow_app":true,"allow_stream":true,"allow_download":false,"allow_multiplayer":true,"allow_save_sync":false,"allowed_systems":["nes"],"kids":{"allow_favorites_edit":false,"allow_save_delete":false,"allow_save_states":true,"allow_settings":false}}}"#;
             let resp = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
                 body.len()
@@ -1458,6 +1458,7 @@ mod tests {
         let perms = me.effective_permissions();
         assert!(!perms.allow_download);
         assert!(perms.allow_multiplayer);
+        assert!(!perms.allow_save_sync);
         assert_eq!(perms.allowed_systems.as_deref(), Some(&["nes".to_owned()][..]));
         assert!(perms.allows_save_states());
         assert!(!perms.allows_settings());
@@ -1618,6 +1619,7 @@ mod tests {
                 name: "Kids".into(),
                 role: Some(AccessRole::Kids),
                 allow_multiplayer: Some(true),
+                allow_save_sync: Some(false),
                 ..CreateProfileRequest::default()
             })
             .unwrap();

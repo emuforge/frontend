@@ -681,7 +681,7 @@ impl Front {
 
     /// Makes a game's savestates the same here and on the server.
     fn states_of(&mut self, saves: Option<GameSaves>) {
-        if !self.home.permissions.allows_save_states() {
+        if !self.home.permissions.allow_save_sync || !self.home.permissions.allows_save_states() {
             return;
         }
         let Some(saves) = saves else { return };
@@ -755,6 +755,10 @@ impl Front {
     }
 
     fn ask_saves(&mut self, ask: SaveAsk) {
+        if !self.home.permissions.allow_save_sync {
+            self.say_anywhere("Save sync is disabled for this account");
+            return;
+        }
         if matches!(ask, SaveAsk::Delete { .. }) && !self.home.permissions.allows_save_delete() {
             self.say_anywhere("Deleting saves is disabled for this key");
             return;
@@ -973,6 +977,7 @@ impl Front {
             hosting,
         );
         playing.set_server(&server.url, &server.key);
+        playing.set_save_sync(self.home.permissions.allow_save_sync);
         match playing.core(&hello) {
             Ok(core) => self.home.play_stream(title, file, core, view, playing),
             Err(e) => {
@@ -1021,30 +1026,34 @@ impl Front {
             told: Instant::now(),
         });
         let data = self.data.clone();
-        let saves = core.map(|core| {
-            let (name, build) = (core.name.clone(), core.commit.clone());
-            let build = build.unwrap_or_else(|| core.version.clone());
-            let folder = crate::core_settings::core_data_dir(&self.data, self.android, &name);
-            let known = game.game.as_ref().map(|game| game.id.clone()).unwrap_or_default();
-            let (data, server, game) = (data.clone(), server.clone(), game.clone());
-            // A file that is here says what it is as the core sees it, which its save is named by.
-            move |here: Option<&std::path::Path>| {
-                let id = here.and_then(|here| core.identify(here).ok()).map_or(known, |g| g.id);
-                let client = ServerClient::new(&server.url, &server.key);
-                let saves = GameSaves::new(
-                    client,
-                    data,
-                    server.id,
-                    (game.id, game.system, id),
-                    (name, build, folder),
-                );
-                let warning = saves.before().err().map(|e| {
-                    log::warn!(target: "server", "saves: {e}");
-                    "The server's save did not come: this plays on with the one here".to_owned()
-                });
-                (saves, warning)
-            }
-        });
+        let saves = if self.home.permissions.allow_save_sync {
+            core.map(|core| {
+                let (name, build) = (core.name.clone(), core.commit.clone());
+                let build = build.unwrap_or_else(|| core.version.clone());
+                let folder = crate::core_settings::core_data_dir(&self.data, self.android, &name);
+                let known = game.game.as_ref().map(|game| game.id.clone()).unwrap_or_default();
+                let (data, server, game) = (data.clone(), server.clone(), game.clone());
+                // A file that is here says what it is as the core sees it, which its save is named by.
+                move |here: Option<&std::path::Path>| {
+                    let id = here.and_then(|here| core.identify(here).ok()).map_or(known, |g| g.id);
+                    let client = ServerClient::new(&server.url, &server.key);
+                    let saves = GameSaves::new(
+                        client,
+                        data,
+                        server.id,
+                        (game.id, game.system, id),
+                        (name, build, folder),
+                    );
+                    let warning = saves.before().err().map(|e| {
+                        log::warn!(target: "server", "saves: {e}");
+                        "The server's save did not come: this plays on with the one here".to_owned()
+                    });
+                    (saves, warning)
+                }
+            })
+        } else {
+            None
+        };
         if streams {
             let cache = server_sync::cached_rom(&data, &server.id, &game);
             let cache = cache.parent().map(std::path::Path::to_owned).unwrap_or_default();

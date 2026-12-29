@@ -1443,12 +1443,50 @@ impl Home {
         self.permissions.allow_download
     }
 
-    /// Whether `group` is visible under active `KeyPermissions` and Kids profile catalog rules.
+    /// Whether syncing saves and savestates with the connected server is permitted.
+    pub(crate) fn allows_save_sync(&self) -> bool {
+        self.permissions.allow_save_sync
+    }
+
+    /// Whether this platform can run `system`/`path` with a local emulator core.
+    pub(crate) fn has_local_core(&self, system: usize, path: &Path) -> bool {
+        let player = crate::games::player_for(system, path);
+        #[cfg(target_family = "wasm")]
+        {
+            crate::cores::loaded(&player.name()).is_some_and(|c| c.is_playable())
+        }
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            crate::cores::loaded(&player.name()).is_some()
+        }
+        #[cfg(not(any(target_family = "wasm", target_os = "android", target_os = "ios")))]
+        {
+            crate::cores::loaded(&player.name()).is_some()
+                || SYSTEMS.get(system).and_then(|s| s.emulator_id()).is_some()
+        }
+    }
+
+    /// Whether `system`/`path` can be streamed from the connected server under current permissions.
+    pub(crate) fn can_stream_game(&self, system: usize, path: &Path) -> bool {
+        if !(self.server_streaming && self.permissions.allow_stream) {
+            return false;
+        }
+        let player = crate::games::player_for(system, path);
+        self.server_stream_cores.is_empty() || self.server_stream_cores.contains(&player.name())
+    }
+
+    /// Whether `group` is visible under active `KeyPermissions`, Kids profile catalog, and platform playability.
     pub(crate) fn group_allowed(&self, group: &Group) -> bool {
         if !self.permissions.allows_system(group.system) {
             return false;
         }
-        !self.permissions.is_kids() || self.is_group_kids(group)
+        if self.permissions.is_kids() && !self.is_group_kids(group) {
+            return false;
+        }
+        let entry = self.entry(group.chosen());
+        !(crate::remote::id_of(&entry.path).is_some()
+            && !self.has_local_core(entry.system, &entry.path)
+            && !self.can_stream_game(entry.system, &entry.path))
     }
 
     /// Adds or removes the currently selected game from the Kids Mode catalog.
@@ -1986,15 +2024,9 @@ impl Home {
             return (true, stream_allowed);
         };
         let entry = self.entry(group.chosen());
-        let player = crate::games::player_for(entry.system, &entry.path);
-        let can_stream = stream_allowed
-            && (self.server_stream_cores.is_empty()
-                || self.server_stream_cores.contains(&player.name()));
-        #[cfg(target_family = "wasm")]
-        let can_local = crate::cores::loaded(&player.name()).is_some_and(|c| c.is_playable());
-        #[cfg(not(target_family = "wasm"))]
-        let can_local = true;
-        if !can_local && !can_stream { (true, false) } else { (can_local, can_stream) }
+        let can_stream = self.can_stream_game(entry.system, &entry.path);
+        let can_local = self.has_local_core(entry.system, &entry.path);
+        (can_local, can_stream)
     }
 
     /// Number of secondary launch buttons (`FocusZone::Launch(1..=n)`) beside the primary button.
@@ -3970,6 +4002,7 @@ impl Home {
             .and_then(|f| f.description.as_ref())
             .is_some_and(|d| !d.value.trim().is_empty());
         let has_saves = crate::remote::id_of(&entry.path).is_some()
+            && (cfg!(target_family = "wasm") || self.allows_save_sync())
             && (self.permissions.allows_save_states() || self.permissions.allows_save_delete());
         let allow_curation = self.permissions.allows_library_curation();
         let kids_state = self.can_manage_kids().then(|| self.is_group_kids(&group));
@@ -4339,8 +4372,12 @@ impl Home {
         yes
     }
 
-    /// Opens the list of the chosen game's saves on the server.
+    /// Opens the list of the chosen game's saves on the server (or local IndexedDB host on WASM).
     fn open_saves(&mut self) {
+        if !cfg!(target_family = "wasm") && !self.allows_save_sync() {
+            self.say("Save sync is disabled for this account");
+            return;
+        }
         let Some(group) = self.chosen_group().cloned() else { return };
         let entry = self.entry(group.chosen()).clone();
         let Some(file) = crate::remote::id_of(&entry.path) else { return };
@@ -4709,18 +4746,45 @@ impl Home {
         {
             let _ = fallback_id;
             let has_local = crate::cores::loaded(&player.name()).is_some_and(|c| c.is_playable());
-            let effective_mode = if matches!(mode, LaunchMode::Stream | LaunchMode::MultiStream) {
-                mode
-            } else if !has_local {
-                if self.server_streaming {
-                    LaunchMode::Stream
-                } else {
-                    self.versions = None;
-                    self.say(format!("{} has no browser core available yet", player.name()));
-                    return Flow::Stay;
+            let stream_ok = self.can_stream_game(play.system, &play.path);
+            let effective_mode = match mode {
+                LaunchMode::MultiStream => {
+                    if !stream_ok {
+                        self.versions = None;
+                        self.say("Streaming is disabled for this account");
+                        return Flow::Stay;
+                    }
+                    if !self.allows_multiplayer() {
+                        self.versions = None;
+                        self.say("Multiplayer rooms are disabled for this account");
+                        return Flow::Stay;
+                    }
+                    LaunchMode::MultiStream
                 }
-            } else {
-                LaunchMode::Local
+                LaunchMode::Stream => {
+                    if !stream_ok {
+                        self.versions = None;
+                        self.say("Streaming is disabled for this account");
+                        return Flow::Stay;
+                    }
+                    LaunchMode::Stream
+                }
+                LaunchMode::Local => {
+                    if !has_local {
+                        if stream_ok {
+                            LaunchMode::Stream
+                        } else {
+                            self.versions = None;
+                            self.say(format!(
+                                "{} has no browser core available yet",
+                                player.name()
+                            ));
+                            return Flow::Stay;
+                        }
+                    } else {
+                        LaunchMode::Local
+                    }
+                }
             };
             self.versions = None;
             self.context = None;
@@ -4773,6 +4837,14 @@ impl Home {
         {
             if matches!(mode, LaunchMode::Stream | LaunchMode::MultiStream) {
                 self.versions = None;
+                if !self.permissions.allow_stream {
+                    self.say("Streaming is disabled for this server key");
+                    return Flow::Stay;
+                }
+                if mode == LaunchMode::MultiStream && !self.allows_multiplayer() {
+                    self.say("Multiplayer rooms are disabled for this server key");
+                    return Flow::Stay;
+                }
                 let Some(id) = crate::remote::id_of(&play.path).map(str::to_owned) else {
                     self.say("Only a server's games play from the server");
                     return Flow::Stay;

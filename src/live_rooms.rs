@@ -600,9 +600,12 @@ fn light_says(rooms: &Rooms) -> String {
     format!("LIVE {}", rooms.live())
 }
 
-/// Whether the home screen shows the light: there are live rooms, and nothing is played.
+/// Whether the home screen shows the light: there are live rooms, multiplayer is allowed, and nothing is played.
 fn shows(home: &Home) -> bool {
-    home.rooms.live() > 0 && home.playing.is_none() && !home.picker_open()
+    home.allows_multiplayer()
+        && home.rooms.live() > 0
+        && home.playing.is_none()
+        && !home.picker_open()
 }
 
 /// A record button: a dot in a ring, which is empty while the light is dark.
