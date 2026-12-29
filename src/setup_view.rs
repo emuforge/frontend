@@ -8919,10 +8919,7 @@ impl SetupView {
             return bh + 10.0 * u;
         }
         if setup.category != Category::Cores
-            && matches!(
-                setup.facts.core_snapshot.phase,
-                crate::cores::UpdatePhase::Checking | crate::cores::UpdatePhase::Updating { .. }
-            )
+            && matches!(setup.facts.core_snapshot.phase, crate::cores::UpdatePhase::Updating { .. })
         {
             canvas.push_region(
                 forge_app::ui_inspect::UiRegionKind::Toast,

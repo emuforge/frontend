@@ -1066,6 +1066,72 @@ fn describe_setup_hit(
             };
             m.pad_focusable = true;
         }
+        SetupHit::Ctrl(ctrl) => {
+            use crate::controllers_view::CtrlHit;
+            use crate::settings::NavAction;
+            use crate::setup::ControllerTab;
+            let on_nav = !setup.sidebar_focus
+                && setup.category == Category::Controllers
+                && setup.controller_tab == ControllerTab::Navigation;
+            match ctrl {
+                CtrlHit::Tab(tab) => {
+                    m.role = UiRole::Tab;
+                    m.group = Some("controller_tab".into());
+                    m.label = match tab {
+                        ControllerTab::Port(i) => format!("Player {}", i + 1),
+                        ControllerTab::Hotkeys => "Hotkeys".into(),
+                        ControllerTab::Navigation => "Navigation".into(),
+                    };
+                    m.selected = setup.controller_tab == tab;
+                    m.pad_focusable = true;
+                }
+                CtrlHit::NavToggle(idx) => {
+                    m.role = UiRole::Toggle;
+                    m.group = Some("nav_behavior".into());
+                    m.label = match idx {
+                        0 => "Swap Confirm / Back (A / B)".into(),
+                        1 => "L2 / R2 Jump by Letter".into(),
+                        2 => "Wrap System Tab Navigation".into(),
+                        3 => "Choose Version Before Launch".into(),
+                        other => format!("NavToggle({other})"),
+                    };
+                    m.checked = Some(match idx {
+                        0 => settings.nav.swap_confirm_cancel,
+                        1 => settings.nav.skip_letter_triggers,
+                        2 => settings.nav.wrap_navigation,
+                        3 => settings.ask_version_on_launch,
+                        _ => false,
+                    });
+                    m.focused = on_nav && setup.nav_row == idx;
+                    m.pad_focusable = true;
+                }
+                CtrlHit::NavBind(act) => {
+                    m.role = UiRole::Button;
+                    m.group = Some("nav_bind".into());
+                    m.label = format!("Bind {}", act.label());
+                    let idx = NavAction::ALL.iter().position(|&a| a == act).unwrap_or(0);
+                    m.focused = on_nav && setup.nav_row == 4 + idx;
+                    m.pad_focusable = true;
+                }
+                CtrlHit::NavUnbind(act) => {
+                    m.role = UiRole::Button;
+                    m.group = Some("nav_unbind".into());
+                    m.label = format!("Unbind {}", act.label());
+                    m.pad_focusable = true;
+                }
+                CtrlHit::NavReset => {
+                    m.role = UiRole::Button;
+                    m.group = Some("nav_actions".into());
+                    m.label = "Reset Navigation Defaults".into();
+                    m.pad_focusable = true;
+                }
+                other => {
+                    m.role = UiRole::Button;
+                    m.label = format!("Ctrl({other:?})");
+                    m.pad_focusable = true;
+                }
+            }
+        }
         other => {
             m.role = UiRole::Button;
             m.label = format!("{other:?}");
