@@ -420,6 +420,10 @@ pub fn forget(place: &Place, settings: &Settings) {
     let _ = (place, settings);
 }
 
+/// Virtual path prefix used on Android for folders granted by the document tree picker.
+#[cfg(target_os = "android")]
+pub const ANDROID_PREFIX: &str = android::TOP;
+
 #[cfg(target_os = "android")]
 mod android {
     use std::collections::HashMap;
@@ -442,7 +446,7 @@ mod android {
     static TREES: Mutex<Vec<Arc<Tree>>> = Mutex::new(Vec::new());
 
     /// Where picked folders are, here: nothing is at these paths but what forge opens their way.
-    const TOP: &str = "/picked";
+    pub(super) const TOP: &str = "/picked";
 
     fn find(path: &Path) -> Option<(Arc<Tree>, PathBuf)> {
         let trees = TREES.lock().unwrap_or_else(PoisonError::into_inner);
