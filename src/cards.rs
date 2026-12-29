@@ -45,25 +45,25 @@ pub fn lines(facts: &Facts, publisher_known: bool) -> Vec<(&'static str, String)
     let mut lines = Vec::new();
     if let Some((stage, date)) = &facts.stage {
         let when = date.as_ref().map(|d| format!(", {d}")).unwrap_or_default();
-        lines.push(("In our core", format!("{}{when}", stage.words())));
+        lines.push((crate::i18n::t("cards.in_our_core"), format!("{}{when}", stage.words())));
     }
     if let Some(year) = &facts.year {
-        lines.push(("Year", year.value.to_string()));
+        lines.push((crate::i18n::t("home.year"), year.value.to_string()));
     }
     if let Some(developer) = &facts.developer {
-        lines.push(("Developer", developer.value.clone()));
+        lines.push((crate::i18n::t("home.developer"), developer.value.clone()));
     }
     if let Some(publisher) = facts.publisher.as_ref().filter(|_| !publisher_known) {
-        lines.push(("Publisher", publisher.value.clone()));
+        lines.push((crate::i18n::t("home.publisher"), publisher.value.clone()));
     }
     if let Some(genres) = &facts.genres {
-        lines.push(("Genre", genres.value.join(", ")));
+        lines.push((crate::i18n::t("home.genre"), genres.value.join(", ")));
     }
     if let Some(players) = &facts.players {
-        lines.push(("Players", players.value.to_string()));
+        lines.push((crate::i18n::t("home.players"), players.value.to_string()));
     }
     if let Some(docs) = &facts.docs {
-        lines.push(("Docs", shown(docs).trim_end_matches('/').to_owned()));
+        lines.push((crate::i18n::t("cards.docs"), shown(docs).trim_end_matches('/').to_owned()));
     }
     lines
 }
@@ -76,7 +76,8 @@ pub fn credit(facts: &Facts) -> Option<String> {
     } else {
         format!(", {}", shown(&from.credit.link))
     };
-    Some(format!("From {}{link}", from.credit.name))
+    let source = format!("{}{link}", from.credit.name);
+    Some(crate::i18n::tf("cards.from_source", &[("source", &source)]))
 }
 
 /// **Draws a description and its credit** from `(x, y)`, no wider than `width` and no lower than

@@ -579,40 +579,44 @@ fn ago(saved: std::time::SystemTime) -> String {
     let saved = saved.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let secs = forge_app::clock::unix_secs().saturating_sub(saved);
     match secs {
-        0..60 => "Just now".into(),
-        60..3600 => format!("{} min ago", secs / 60),
-        3600..86_400 => format!("{} h ago", secs / 3600),
-        _ => format!("{} d ago", secs / 86_400),
+        0..60 => crate::i18n::t("game_menu.just_now").into(),
+        60..3600 => crate::i18n::tf("game_menu.min_ago", &[("n", &(secs / 60).to_string())]),
+        3600..86_400 => {
+            crate::i18n::tf("game_menu.hours_ago", &[("n", &(secs / 3600).to_string())])
+        }
+        _ => crate::i18n::tf("game_menu.days_ago", &[("n", &(secs / 86_400).to_string())]),
     }
 }
 
 /// The app's own volume, which is also on the menu's first page.
 const VOLUME: &str = "volume";
 
-/// A setting's row, enriched with description and per-game override status.
+/// A setting's row, enriched with localized label, value, description and per-game override status.
 fn setting_row(setting: &SettingNow, overridden: bool) -> Row {
-    let mut row = Row::new(setting.name, Does::Setting(setting.index));
-    row.value = if overridden {
-        format!("* {}", setting.values.show(setting.value))
-    } else {
-        setting.values.show(setting.value)
-    };
+    let label = core_settings::localized_label(setting.id, setting.name);
+    let mut row = Row::new(label, Does::Setting(setting.index));
+    let shown_val = setting.values.show(setting.value);
+    let localized_val = core_settings::localized_value(&shown_val);
+    row.value = if overridden { format!("* {localized_val}") } else { localized_val.into_owned() };
     if let Values::Range(first, last, step, _) = setting.values
         && setting.values.is_volume(setting.id)
     {
         let by = if setting.id == VOLUME { 1 } else { step.max(1) };
         row.slide = Some(Slide { value: setting.value, ends: (first, last), by });
-        row.value = setting.values.show(setting.value);
+        row.value = shown_val;
     }
     let desc = core_settings::description(setting.id);
+    let per_game = crate::i18n::t("game_menu.per_game_override");
+    let after_reset = crate::i18n::t("game_menu.applies_after_reset");
+    let used_reset = crate::i18n::t("game_menu.used_after_reset");
     row.detail = match (desc.is_empty(), setting.at_reset, overridden) {
-        (false, true, true) => format!("{desc} (per-game, applies after reset)"),
-        (false, true, false) => format!("{desc} (applies after reset)"),
-        (false, false, true) => format!("{desc} (per-game override)"),
+        (false, true, true) => format!("{desc} ({per_game}, {after_reset})"),
+        (false, true, false) => format!("{desc} ({after_reset})"),
+        (false, false, true) => format!("{desc} ({per_game})"),
         (false, false, false) => desc.to_owned(),
-        (true, true, true) => "Per-game override, used after a reset".into(),
-        (true, true, false) => "Used after a reset".into(),
-        (true, false, true) => "Per-game override".into(),
+        (true, true, true) => format!("{per_game} ({after_reset})"),
+        (true, true, false) => used_reset.into(),
+        (true, false, true) => per_game.into(),
         (true, false, false) => String::new(),
     };
     row
@@ -1357,11 +1361,11 @@ impl InGame {
         }
         for row in rows.iter_mut().filter(|r| r.does == Does::Ask(Ask::Quit)) {
             if host {
-                row.label = "End Room".into();
-                row.detail = "End the game for everyone in the room".into();
+                row.label = crate::i18n::t("room.end_room").into();
+                row.detail = crate::i18n::t("room.end_room_desc").into();
             } else {
-                row.label = "Leave Room".into();
-                row.detail = "Leave; the game goes on for the others".into();
+                row.label = crate::i18n::t("room.leave_room").into();
+                row.detail = crate::i18n::t("room.leave_room_desc").into();
             }
         }
     }
@@ -1577,7 +1581,8 @@ impl InGame {
                             .and_then(|raw| item.values.parse(raw))
                             .unwrap_or(item.default);
                         let overridden = store.is_game_setting_overridden(&key, &item.name);
-                        let mut row = Row::new(item.label, Does::StreamSetting(item.index));
+                        let label = core_settings::localized_label(&item.name, &item.label);
+                        let mut row = Row::new(label, Does::StreamSetting(item.index));
                         let disp = item.values.format_display(cur);
                         row.value = if overridden { format!("* {disp}") } else { disp };
                         if let core_settings::SettingValues::Range { min, max, step, .. } =
@@ -1593,18 +1598,18 @@ impl InGame {
                         } else {
                             item.description.to_owned()
                         };
+                        let per_game = crate::i18n::t("game_menu.per_game_override");
                         row.detail = match (detail.is_empty(), overridden) {
-                            (false, true) => format!("{detail} (per-game override)"),
+                            (false, true) => format!("{detail} ({per_game})"),
                             (false, false) => detail,
-                            (true, true) => "Per-game override".into(),
+                            (true, true) => per_game.into(),
                             (true, false) => String::new(),
                         };
                         row
                     })
                     .chain(std::iter::once(
-                        Row::new("Powered by Selkies", Does::OpenSelkies).detail(
-                            "Open-source low-latency streaming, encoded on this server's GPU",
-                        ),
+                        Row::new(crate::i18n::t("game_menu.powered_by_selkies"), Does::OpenSelkies)
+                            .detail(crate::i18n::t("game_menu.selkies_desc")),
                     ))
                     .collect()
             }
@@ -1614,12 +1619,15 @@ impl InGame {
                 let mut rows: Vec<Row> = Vec::new();
                 if !self.pending_reset.is_empty() {
                     rows.push(
-                        Row::new("Restart Game to Apply Settings", Does::ApplyRestart)
-                            .value("Restart now")
-                            .detail(format!(
-                                "Pending restart for: {}",
-                                self.pending_reset.join(", ")
-                            )),
+                        Row::new(
+                            crate::i18n::t("game_menu.restart_to_apply_title"),
+                            Does::ApplyRestart,
+                        )
+                        .value(crate::i18n::t("game_menu.restart_now"))
+                        .detail(crate::i18n::tf(
+                            "game_menu.pending_restart",
+                            &[("list", &self.pending_reset.join(", "))],
+                        )),
                     );
                 }
                 let visible_settings = self.visible_session_settings(game);
@@ -1633,9 +1641,15 @@ impl InGame {
             Page::GameSaves => {
                 let live_size = game.save_data().map(|b| b.len());
                 let (keep, how) = if cfg!(target_family = "wasm") {
-                    ("Save Now", "Bring this game's save to the server now, for every device")
+                    (
+                        crate::i18n::t("game_menu.save_now"),
+                        crate::i18n::t("game_menu.save_now_desc"),
+                    )
                 } else {
-                    ("Create Backup", "Keep a copy of this game's current save data")
+                    (
+                        crate::i18n::t("game_menu.create_backup"),
+                        crate::i18n::t("game_menu.create_backup_desc"),
+                    )
                 };
                 let export = if cfg!(target_family = "wasm") {
                     "Download the save as a standalone .srm file"
@@ -1647,47 +1661,61 @@ impl InGame {
                         .value(
                             live_size
                                 .map(|n| format!("{} KB", n.div_ceil(1024)))
-                                .unwrap_or_else(|| "No save".into()),
+                                .unwrap_or_else(|| crate::i18n::t("game_menu.no_save").into()),
                         )
                         .detail(how),
-                    Row::new("Export Save (.srm)", Does::ExportSave).detail(export),
+                    Row::new(crate::i18n::t("game_menu.export_save"), Does::ExportSave)
+                        .detail(export),
                 ];
                 for (idx, b) in self.backups.iter().enumerate() {
                     rows.push(
-                        Row::new(format!("Restore: {}", b.name), Does::RestoreSaveBackup(idx))
-                            .value(format!("{} KB", b.bytes.div_ceil(1024)))
-                            .detail("Load this backup into the running game"),
+                        Row::new(
+                            crate::i18n::tf("game_menu.restore_backup", &[("name", &b.name)]),
+                            Does::RestoreSaveBackup(idx),
+                        )
+                        .value(format!("{} KB", b.bytes.div_ceil(1024)))
+                        .detail(crate::i18n::t("game_menu.restore_backup_desc")),
                     );
                 }
                 for (idx, item) in self.imports.iter().enumerate() {
                     rows.push(
-                        Row::new(format!("Import: {}", item.name), Does::ImportSave(idx))
-                            .value(format!("{} KB", item.bytes.div_ceil(1024)))
-                            .detail("Load an external save file into the running game"),
+                        Row::new(
+                            crate::i18n::tf("game_menu.import_save", &[("name", &item.name)]),
+                            Does::ImportSave(idx),
+                        )
+                        .value(format!("{} KB", item.bytes.div_ceil(1024)))
+                        .detail(crate::i18n::t("game_menu.import_save_desc")),
                     );
                 }
                 rows
             }
             Page::Report => {
-                let current =
-                    self.current_compat.map_or("Checking emuforge.org...", CompatStage::label);
+                let current = self
+                    .current_compat
+                    .map_or(crate::i18n::t("game_menu.checking_compat"), CompatStage::label);
                 let mut rows = vec![
-                    Row::new(format!("Current Status: {current}"), Does::Nothing)
-                        .detail("Pick how far this game ran to submit a compatibility update"),
+                    Row::new(
+                        crate::i18n::tf("game_menu.current_status", &[("status", current)]),
+                        Does::Nothing,
+                    )
+                    .detail(crate::i18n::t("game_menu.pick_compat_hint")),
                 ];
                 for stage in CompatStage::SELECTABLE {
                     rows.push(
-                        Row::new(format!("Set to: {}", stage.label()), Does::ReportStage(stage))
-                            .detail(stage.detail()),
+                        Row::new(
+                            crate::i18n::tf("game_menu.set_to_stage", &[("stage", stage.label())]),
+                            Does::ReportStage(stage),
+                        )
+                        .detail(stage.detail()),
                     );
                 }
                 rows.push(
-                    Row::new("File a Bug Report", Does::ReportBug)
-                        .detail("Open a pre-filled bug report for this game on GitHub"),
+                    Row::new(crate::i18n::t("game_menu.file_bug_report"), Does::ReportBug)
+                        .detail(crate::i18n::t("game_menu.file_bug_desc")),
                 );
                 rows.push(
-                    Row::new("Get Help on GitHub", Does::OpenHelp)
-                        .detail("Open emuforge documentation and contribution guide"),
+                    Row::new(crate::i18n::t("game_menu.get_help_github"), Does::OpenHelp)
+                        .detail(crate::i18n::t("game_menu.get_help_desc")),
                 );
                 rows
             }
@@ -1695,7 +1723,11 @@ impl InGame {
                 .map(|(at, disc)| {
                     let file = disc.path.file_name().unwrap_or_default().to_string_lossy();
                     Row::new(&disc.name, Does::Disc(at))
-                        .value(if at == self.ctx.disc { "In the drive" } else { "" })
+                        .value(if at == self.ctx.disc {
+                            crate::i18n::t("game_menu.in_the_drive")
+                        } else {
+                            ""
+                        })
                         .detail(file)
                 })
                 .collect(),
@@ -1717,18 +1749,29 @@ impl InGame {
                 .get(&item.name)
                 .and_then(|raw| item.values.parse(raw))
                 .unwrap_or(item.default);
-            let mut row = Row::new("Volume", Does::StreamSetting(item.index));
+            let mut row =
+                Row::new(crate::i18n::t("game_menu.volume"), Does::StreamSetting(item.index));
             row.value = item.values.format_display(cur);
             row.slide = Some(Slide { value: cur, ends: (0, 100), by: 1 });
             let own = store.is_game_setting_overridden(&key, "stream_volume");
-            row.detail = if own { "For this game" } else { "From its profile" }.into();
+            row.detail = if own {
+                crate::i18n::t("game_menu.for_this_game")
+            } else {
+                crate::i18n::t("game_menu.from_its_profile")
+            }
+            .into();
             return Some(row);
         }
         let settings = forge_app::control::settings_of(game);
         let volume = settings.iter().find(|s| s.id == VOLUME)?;
         let mut row = setting_row(volume, false);
         let own = self.load_store(game).is_game_setting_overridden(&self.game_id_key(game), VOLUME);
-        row.detail = if own { "For this game" } else { "From its profile" }.into();
+        row.detail = if own {
+            crate::i18n::t("game_menu.for_this_game")
+        } else {
+            crate::i18n::t("game_menu.from_its_profile")
+        }
+        .into();
         Some(row)
     }
 
@@ -2468,8 +2511,8 @@ impl InGame {
 
     fn sidebar_label(page: Page) -> &'static str {
         match page {
-            Page::Main => "Quick Menu",
-            Page::Report => "Report",
+            Page::Main => crate::i18n::t("home.quick_menu"),
+            Page::Report => crate::i18n::t("game_menu.report"),
             other => other.title(),
         }
     }
@@ -2966,16 +3009,30 @@ impl InGame {
                 sy += 22.0 * u;
             }
         } else if theme.style == crate::theme::UiStyle::Deck {
-            self.text.draw(canvas, (sx, sy + 9.5 * u), "PAUSED", 9.0 * u, Face::Bold, c.accent);
+            self.text.draw(
+                canvas,
+                (sx, sy + 9.5 * u),
+                crate::i18n::t("game_menu.paused_upper"),
+                9.0 * u,
+                Face::Bold,
+                c.accent,
+            );
             sy += 12.0 * u;
         } else if theme.style == crate::theme::UiStyle::Folio {
-            self.text.draw(canvas, (sx, sy + 9.5 * u), "PAUSED", 9.0 * u, Face::MonoBold, c.accent);
+            self.text.draw(
+                canvas,
+                (sx, sy + 9.5 * u),
+                crate::i18n::t("game_menu.paused_upper"),
+                9.0 * u,
+                Face::MonoBold,
+                c.accent,
+            );
             sy += 12.0 * u;
         } else if theme.style == crate::theme::UiStyle::Kart {
             self.text.draw(
                 canvas,
                 (sx, sy + 9.5 * u),
-                "SERVICE MENU",
+                crate::i18n::t("game_menu.service_menu"),
                 9.0 * u,
                 Face::MonoBold,
                 crate::style::kart_gold_ink(c.background),
@@ -2995,17 +3052,11 @@ impl InGame {
         let res_r = Rect::new(sx, sy, sw, res_h);
         canvas.rounded(res_r, 11.0 * u, c.accent);
         let r_mid = res_r.y + res_r.h * 0.5 + 4.5 * u;
-        let r_txt_w = self.text.width("Resume", 13.5 * u, Face::Bold) + 20.0 * u;
+        let res_lbl = crate::i18n::t("game_menu.resume");
+        let r_txt_w = self.text.width(res_lbl, 13.5 * u, Face::Bold) + 20.0 * u;
         let rx0 = res_r.x + (res_r.w - r_txt_w) * 0.5;
         self.text.draw(canvas, (rx0, r_mid), ui::PLAY, 14.0 * u, Face::Icons, c.on_accent);
-        self.text.draw(
-            canvas,
-            (rx0 + 20.0 * u, r_mid),
-            "Resume",
-            13.5 * u,
-            Face::Bold,
-            c.on_accent,
-        );
+        self.text.draw(canvas, (rx0 + 20.0 * u, r_mid), res_lbl, 13.5 * u, Face::Bold, c.on_accent);
         self.hits.push((res_r, MenuHit::Resume));
         sy += res_h + 6.0 * u;
 
@@ -3126,7 +3177,7 @@ impl InGame {
         // Compact pane title row (only when not on Controls so Controls gets maximum height).
         if shown.page != Page::Controls {
             let hdr_txt = match shown.page {
-                Page::Main => "Quick Actions",
+                Page::Main => crate::i18n::t("game_menu.quick_actions"),
                 other => other.title(),
             };
             self.text.draw(
@@ -3138,7 +3189,10 @@ impl InGame {
                 c.text,
             );
             if shown.page == Page::SaveStates {
-                let sum = format!("{used_slots} of {SLOTS} slots used");
+                let sum = crate::i18n::tf(
+                    "game_menu.slots_of_used",
+                    &[("used", &used_slots.to_string()), ("total", &SLOTS.to_string())],
+                );
                 let sw_txt = self.text.width(&sum, 12.0 * u, Face::Regular);
                 self.text.draw(
                     canvas,
@@ -3253,8 +3307,9 @@ impl InGame {
         let banner = Rect::new(x, y, w, bh);
         canvas.rounded(banner, 10.0 * u, warn.alpha(36));
         canvas.outline(banner, 10.0 * u, 1.5 * u, warn);
-        let btn_w = 114.0 * u;
-        let msg = format!("Restart to apply: {}", pending.join(", "));
+        let rst_lbl = crate::i18n::t("game_menu.restart_now");
+        let btn_w = (self.text.width(rst_lbl, 12.0 * u, Face::Bold) + 22.0 * u).max(114.0 * u);
+        let msg = crate::i18n::tf("game_menu.pending_restart", &[("list", &pending.join(", "))]);
         let fit =
             self.text.fit(&msg, 12.0 * u, Face::Bold, (banner.w - btn_w - 20.0 * u).max(60.0 * u));
         self.text.draw(
@@ -3275,7 +3330,7 @@ impl InGame {
         self.text.draw_centred(
             canvas,
             (btn.x + btn.w * 0.5, btn.y + btn.h * 0.5 + 4.5 * u),
-            "Restart Now",
+            rst_lbl,
             12.0 * u,
             Face::Bold,
             Rgba::hex(0x0b1017),
@@ -3307,26 +3362,32 @@ impl InGame {
         let quick = [
             (
                 ui::DATABASE,
-                "Save States",
+                crate::i18n::t("game_menu.save_states"),
                 slot_sub,
                 MenuHit::OpenPage(Page::SaveStates),
                 Does::Open(Page::SaveStates),
             ),
             (
                 ui::CONTROLLER,
-                "Controls",
-                "Touch & Pad".into(),
+                crate::i18n::t("game_menu.controls"),
+                crate::i18n::t("game_menu.mobile.touch_and_pad").into(),
                 MenuHit::OpenPage(Page::Controls),
                 Does::Open(Page::Controls),
             ),
             (
                 ui::FOLDER,
-                "Game Saves",
-                "SRAM / Backup".into(),
+                crate::i18n::t("game_menu.game_saves"),
+                crate::i18n::t("game_menu.mobile.sram_backup").into(),
                 MenuHit::OpenPage(Page::GameSaves),
                 Does::Open(Page::GameSaves),
             ),
-            (ui::IMAGE, "Screenshot", "Save PNG".into(), MenuHit::Screenshot, Does::Screenshot),
+            (
+                ui::IMAGE,
+                crate::i18n::t("game_menu.screenshot"),
+                crate::i18n::t("game_menu.mobile.save_png").into(),
+                MenuHit::Screenshot,
+                Does::Screenshot,
+            ),
         ];
         let mut quick = Vec::from(quick);
         quick.retain(|(.., does)| !matches!(does, Does::Open(page) if !self.has_page(*page)));
@@ -3646,7 +3707,7 @@ impl InGame {
                 self.text.draw_centred(
                     canvas,
                     (shot.x + shot.w * 0.5, shot.y + shot.h * 0.5 + 4.5 * u),
-                    "Empty",
+                    crate::i18n::t("common.empty"),
                     12.5 * u,
                     Face::Regular,
                     c.dim,
@@ -3654,7 +3715,7 @@ impl InGame {
             }
 
             // Corner slot pill badge.
-            let badge_txt = format!("Slot {}", slot.slot);
+            let badge_txt = crate::i18n::tf("game_menu.slot_n", &[("n", &slot.slot.to_string())]);
             let bw = self.text.width(&badge_txt, 10.5 * u, Face::Bold) + 12.0 * u;
             let badge = Rect::new(shot.x + 5.0 * u, shot.y + 5.0 * u, bw, 19.0 * u);
             canvas.rounded(badge, 6.0 * u, Rgba(12, 16, 24, 215));
@@ -3717,7 +3778,7 @@ impl InGame {
                 self.text.draw_centred(
                     canvas,
                     (save_r.x + save_r.w * 0.5, save_r.y + save_r.h * 0.5 + 4.5 * u),
-                    "Save",
+                    crate::i18n::t("game_menu.save"),
                     12.5 * u,
                     Face::Bold,
                     c.on_accent,
@@ -3744,7 +3805,7 @@ impl InGame {
                 self.text.draw_centred(
                     canvas,
                     (load_r.x + load_r.w * 0.5, load_r.y + load_r.h * 0.5 + 4.5 * u),
-                    "Load",
+                    crate::i18n::t("game_menu.load"),
                     12.5 * u,
                     Face::Bold,
                     if slot.used { c.text } else { c.dim.alpha(110) },
@@ -3784,7 +3845,7 @@ impl InGame {
         self.text.draw_centred(
             canvas,
             (left_r.x + left_r.w * 0.5, left_r.y + left_r.h * 0.5 + 4.5 * u),
-            "Touch Controls",
+            crate::i18n::t("settings.touch.controls"),
             13.5 * u,
             Face::Bold,
             if touch_on { c.on_accent } else { c.text },
@@ -3807,7 +3868,11 @@ impl InGame {
             c.text
         };
         canvas.rounded(right_r, 11.0 * u, rbg);
-        let pad_lbl = if has_pad { "Gamepad" } else { "Gamepad (None)" };
+        let pad_lbl = if has_pad {
+            crate::i18n::t("game_menu.mobile.gamepad")
+        } else {
+            crate::i18n::t("game_menu.mobile.gamepad_none")
+        };
         let pfit = self.text.fit(pad_lbl, 13.5 * u, Face::Bold, right_r.w - 14.0 * u);
         self.text.draw_centred(
             canvas,
@@ -3920,7 +3985,11 @@ impl InGame {
         let en_r = Rect::new(ctrl_space.x, cy, en_w, bh);
         let en_bg = if layout.enabled { Rgba::hex(0x2f8f50) } else { c.danger.alpha(65) };
         canvas.rounded(en_r, 9.0 * u, en_bg);
-        let en_lbl = if layout.enabled { "Touch: On" } else { "Touch: Off" };
+        let en_lbl = if layout.enabled {
+            crate::i18n::t("game_menu.mobile.touch_on")
+        } else {
+            crate::i18n::t("game_menu.mobile.touch_off")
+        };
         let en_fit = self.text.fit(en_lbl, 11.5 * u, Face::Bold, en_r.w - 8.0 * u);
         self.text.draw_centred(
             canvas,
@@ -3933,8 +4002,12 @@ impl InGame {
         self.hits.push((en_r, MenuHit::TouchEnabled));
 
         let mx0 = en_r.x + en_r.w + gap;
-        for (i, (mode, lbl)) in
-            [(TouchMode::Overlay, "Overlay"), (TouchMode::Bezel, "Bezel")].iter().enumerate()
+        for (i, (mode, lbl)) in [
+            (TouchMode::Overlay, crate::i18n::t("settings.touch.overlay")),
+            (TouchMode::Bezel, crate::i18n::t("settings.touch.bezel")),
+        ]
+        .iter()
+        .enumerate()
         {
             let r = Rect::new(mx0 + i as f32 * (mode_w + gap), cy, mode_w, bh);
             let on = layout.enabled && layout.mode == *mode;
@@ -4020,7 +4093,8 @@ impl InGame {
         cy += bh + 7.0 * u;
 
         if layout.mode == TouchMode::Overlay {
-            let op_lbl = format!("Opacity {}%", (layout.opacity * 100.0).round() as i32);
+            let pct = ((layout.opacity * 100.0).round() as i32).to_string();
+            let op_lbl = crate::i18n::tf("settings.touch.opacity", &[("pct", &pct)]);
             stepper(self, canvas, cy, &op_lbl, MenuHit::TouchOpacity(-1), MenuHit::TouchOpacity(1));
             cy += bh + 7.0 * u;
         }
@@ -4029,7 +4103,12 @@ impl InGame {
         let rst_w = 80.0 * u;
         let fs_r = Rect::new(ctrl_space.x, cy, (ctrl_space.w - rst_w - 6.0 * u).max(90.0 * u), bh);
         canvas.rounded(fs_r, 10.0 * u, c.accent);
-        let ffit = self.text.fit("Edit 1:1 Over Game", 12.5 * u, Face::Bold, fs_r.w - 10.0 * u);
+        let ffit = self.text.fit(
+            crate::i18n::t("settings.touch.edit_1_1_over_game"),
+            12.5 * u,
+            Face::Bold,
+            fs_r.w - 10.0 * u,
+        );
         self.text.draw_centred(
             canvas,
             (fs_r.x + fs_r.w * 0.5, fs_r.y + fs_r.h * 0.5 + 4.5 * u),
@@ -4046,7 +4125,7 @@ impl InGame {
         self.text.draw_centred(
             canvas,
             (rst.x + rst.w * 0.5, rst.y + rst.h * 0.5 + 4.5 * u),
-            "Reset",
+            crate::i18n::t("common.reset"),
             12.5 * u,
             Face::Bold,
             c.danger,
@@ -4119,7 +4198,11 @@ impl InGame {
         let by = bar.y + pad;
         let mut bx = bar.x + pad;
 
-        let mode_lbl = if layout.mode == TouchMode::Overlay { "Overlay" } else { "Bezel" };
+        let mode_lbl = if layout.mode == TouchMode::Overlay {
+            crate::i18n::t("settings.touch.overlay")
+        } else {
+            crate::i18n::t("settings.touch.bezel")
+        };
         let next_mode =
             if layout.mode == TouchMode::Overlay { TouchMode::Bezel } else { TouchMode::Overlay };
         let mode_w = 72.0 * u;
@@ -4191,7 +4274,7 @@ impl InGame {
         self.text.draw_centred(
             canvas,
             (rst_r.x + rst_r.w * 0.5, rst_r.y + rst_r.h * 0.5 + 4.5 * u),
-            "Reset",
+            crate::i18n::t("common.reset"),
             11.5 * u,
             Face::Bold,
             c.danger,
@@ -4202,7 +4285,7 @@ impl InGame {
         self.text.draw_centred(
             canvas,
             (done_r.x + done_r.w * 0.5, done_r.y + done_r.h * 0.5 + 4.5 * u),
-            "Done",
+            crate::i18n::t("common.done"),
             12.5 * u,
             Face::Bold,
             c.on_accent,
@@ -4591,22 +4674,22 @@ struct ForgeLayout {
 /// A button's label in FORGE-01's detail rows, and whether it is destructive.
 fn forge_action(does: Does) -> Option<(&'static str, bool)> {
     Some(match does {
-        Does::Resume => ("RESUME", false),
-        Does::ApplyRestart => ("RESTART NOW", false),
-        Does::Open(_) => ("OPEN", false),
-        Does::Disc(_) => ("PUT IN", false),
-        Does::Screenshot => ("CAPTURE", false),
-        Does::CreateSaveBackup => ("CREATE BACKUP", false),
-        Does::RestoreSaveBackup(_) => ("RESTORE", false),
-        Does::ExportSave => ("EXPORT", false),
-        Does::ImportSave(_) => ("IMPORT", false),
-        Does::ReportStage(_) => ("SELECT", false),
-        Does::ReportBug => ("FILE BUG", false),
-        Does::OpenHelp | Does::OpenSelkies => ("OPEN", false),
-        Does::Ask(Ask::SoftReset) => ("SOFT RESET", false),
-        Does::Ask(Ask::HardReset) => ("POWER CYCLE", true),
-        Does::Ask(Ask::Quit) => ("QUIT", true),
-        Does::Ask(_) => ("RESET", true),
+        Does::Resume => (crate::i18n::t("game_menu.resume"), false),
+        Does::ApplyRestart => (crate::i18n::t("game_menu.restart_now"), false),
+        Does::Open(_) => (crate::i18n::t("common.open"), false),
+        Does::Disc(_) => (crate::i18n::t("game_menu.forge.put_in"), false),
+        Does::Screenshot => (crate::i18n::t("game_menu.forge.capture"), false),
+        Does::CreateSaveBackup => (crate::i18n::t("game_menu.create_backup"), false),
+        Does::RestoreSaveBackup(_) => (crate::i18n::t("common.restore"), false),
+        Does::ExportSave => (crate::i18n::t("common.export"), false),
+        Does::ImportSave(_) => (crate::i18n::t("common.import"), false),
+        Does::ReportStage(_) => (crate::i18n::t("common.select"), false),
+        Does::ReportBug => (crate::i18n::t("game_menu.forge.file_bug"), false),
+        Does::OpenHelp | Does::OpenSelkies => (crate::i18n::t("common.open"), false),
+        Does::Ask(Ask::SoftReset) => (crate::i18n::t("game_menu.soft_reset"), false),
+        Does::Ask(Ask::HardReset) => (crate::i18n::t("game_menu.power_cycle"), true),
+        Does::Ask(Ask::Quit) => (crate::i18n::t("common.quit"), true),
+        Does::Ask(_) => (crate::i18n::t("common.reset"), true),
         Does::Setting(_) | Does::StreamSetting(_) | Does::CycleProfile(_) | Does::Nothing => {
             return None;
         }
@@ -4744,25 +4827,24 @@ impl InGame {
     /// Short (grid) or full (list) label of a rail entry.
     fn rail_label(item: RailItem, short: bool) -> &'static str {
         match (item, short) {
-            (RailItem::Volume, _) => "VOLUME",
-            (RailItem::Resume, true) => "RESUME",
-            (RailItem::Resume, false) => "RESUME GAME",
-            (RailItem::Page(Page::SaveStates), true) => "STATES",
-            (RailItem::Page(Page::SaveStates), false) => "SAVE STATES",
-            (RailItem::Page(Page::GameSaves), true) => "SAVES",
-            (RailItem::Page(Page::GameSaves), false) => "GAME SAVES (SRM)",
-            (RailItem::Page(Page::Discs), true) => "DISC",
-            (RailItem::Page(Page::Discs), false) => "CHANGE DISC",
-            (RailItem::Page(Page::Controls), _) => "CONTROLS",
-            (RailItem::Page(Page::Settings(_)), true) => "SETTINGS",
-            (RailItem::Page(Page::Settings(_)), false) => "CORE SETTINGS",
-            (RailItem::Screenshot, true) => "SHOT",
-            (RailItem::Screenshot, false) => "SCREENSHOT",
-            (RailItem::Page(Page::Report), true) => "REPORT",
-            (RailItem::Page(Page::Report), false) => "REPORT COMPAT / BUG",
-            (RailItem::Page(Page::Main), true) => "RESET",
-            (RailItem::Page(Page::Main), false) => "PROFILE / RESET",
-            (RailItem::Quit, _) => "QUIT TO LIBRARY",
+            (RailItem::Volume, _) => crate::i18n::t("game_menu.volume"),
+            (RailItem::Resume, true) => crate::i18n::t("game_menu.resume"),
+            (RailItem::Resume, false) => crate::i18n::t("game_menu.forge.resume_game"),
+            (RailItem::Page(Page::SaveStates), _) => crate::i18n::t("game_menu.save_states"),
+            (RailItem::Page(Page::GameSaves), _) => crate::i18n::t("game_menu.game_saves"),
+            (RailItem::Page(Page::Discs), true) => crate::i18n::t("game_menu.discs"),
+            (RailItem::Page(Page::Discs), false) => crate::i18n::t("game_menu.change_disc"),
+            (RailItem::Page(Page::Controls), _) => crate::i18n::t("game_menu.controls"),
+            (RailItem::Page(Page::Settings(_)), true) => crate::i18n::t("game_menu.settings"),
+            (RailItem::Page(Page::Settings(_)), false) => {
+                crate::i18n::t("game_menu.forge.core_settings")
+            }
+            (RailItem::Screenshot, _) => crate::i18n::t("game_menu.screenshot"),
+            (RailItem::Page(Page::Report), true) => crate::i18n::t("game_menu.report"),
+            (RailItem::Page(Page::Report), false) => crate::i18n::t("game_menu.report_compat_bug"),
+            (RailItem::Page(Page::Main), true) => crate::i18n::t("common.reset"),
+            (RailItem::Page(Page::Main), false) => crate::i18n::t("game_menu.forge.profile_reset"),
+            (RailItem::Quit, _) => crate::i18n::t("game_menu.quit_to_library"),
         }
     }
 
@@ -5085,9 +5167,9 @@ impl InGame {
 
         // Header: status badge, emulator wordmark, cover/logo/title, and core + region.
         let (badge, badge_col) = if shown.stopped {
-            ("EMULATION STOPPED", p.danger)
+            (crate::i18n::t("game_menu.emulation_stopped"), p.danger)
         } else {
-            ("EMULATION PAUSED", p.accent)
+            (crate::i18n::t("game_menu.emulation_paused"), p.accent)
         };
         let sub_col = if shown.stopped { p.danger } else { p.dim };
         canvas.fill(Rect::new(x, y + 2.0 * u, 7.0 * u, 7.0 * u), badge_col);
@@ -5230,8 +5312,8 @@ impl InGame {
             let active = matches!(item, RailItem::Page(pg) if same_rail_page(pg, shown.page));
             let focused = self.sidebar_focus && self.rail == i && shown.asking.is_none();
             let label = match (item, self.room.as_ref()) {
-                (RailItem::Quit, Some(room)) if room.hosting() => "END ROOM",
-                (RailItem::Quit, Some(_)) => "LEAVE ROOM",
+                (RailItem::Quit, Some(room)) if room.hosting() => crate::i18n::t("room.end_room"),
+                (RailItem::Quit, Some(_)) => crate::i18n::t("room.leave_room"),
                 _ => Self::rail_label(item, short),
             };
             let size = if short { 11.5 * u } else { 12.5 * u };
@@ -5393,38 +5475,37 @@ impl InGame {
 
     /// The section head of the detail pane: title and description.
     fn forge_head(shown: &Shown, fc: &ForgeCtx) -> (&'static str, String) {
-        let (south, north, west, _) = ("A", "Y", "X", "B");
         match shown.page {
             Page::SaveStates => (
-                "SAVE STATES // 10 VISUAL SLOTS",
-                format!(
-                    "{} of {SLOTS} used \u{b7} {south} save \u{b7} {north} load \u{b7} {west} delete",
-                    fc.used_slots
+                crate::i18n::t("game_menu.save_states"),
+                crate::i18n::tf(
+                    "game_menu.slots_of_used",
+                    &[("used", &fc.used_slots.to_string()), ("total", &SLOTS.to_string())],
                 ),
             ),
             Page::GameSaves => (
-                "GAME SAVES (BATTERY SRM)",
-                "Back up, restore, export or import this game's own save data".into(),
+                crate::i18n::t("game_menu.game_saves"),
+                crate::i18n::t("game_menu.game_saves_desc").into(),
             ),
             Page::Discs => (
-                "CHANGE DISC // DRIVE",
-                "The lid opens, the disc is changed, and the game goes on".into(),
+                crate::i18n::t("game_menu.change_disc"),
+                crate::i18n::t("game_menu.change_disc_desc").into(),
             ),
             Page::Controls => (
-                "IN-GAME CONTROLS",
-                "Button mapping for this game only, applied live on resume".into(),
+                crate::i18n::t("game_menu.controls"),
+                crate::i18n::t("game_menu.forge.in_game_controls_desc").into(),
             ),
             Page::Settings(_) => (
-                "CORE SETTINGS // LIVE OVERRIDE",
-                "Changes apply to this game only (per-game override)".into(),
+                crate::i18n::t("game_menu.forge.core_settings"),
+                crate::i18n::t("game_menu.forge.changes_per_game").into(),
             ),
             Page::Report => (
-                "REPORT COMPATIBILITY / BUG",
-                "Say how far this game gets, or file a bug on GitHub".into(),
+                crate::i18n::t("game_menu.report_compat_bug"),
+                crate::i18n::t("game_menu.report_compat_bug_desc").into(),
             ),
             Page::Main => (
-                "PROFILE / RESET // SESSION",
-                "Per-game profile, core defaults, and the console's reset lines".into(),
+                crate::i18n::t("game_menu.forge.profile_reset"),
+                crate::i18n::t("game_menu.forge.profile_reset_desc").into(),
             ),
         }
     }
@@ -5930,10 +6011,11 @@ impl InGame {
                 None => {
                     let ey = thumb.y + thumb.h / 2.0 + 3.6 * u;
                     if in_body(ey, 10.0 * u) {
+                        let empty_u = crate::i18n::t("common.empty").to_uppercase();
                         self.text.draw_centred(
                             canvas,
                             (thumb.x + thumb.w / 2.0, ey),
-                            "EMPTY",
+                            &empty_u,
                             10.0 * u,
                             Face::MonoBold,
                             p.dim,
@@ -5941,7 +6023,8 @@ impl InGame {
                     }
                 }
             }
-            let tag = format!("SLOT {}", slot.slot);
+            let tag = crate::i18n::tf("game_menu.slot_n", &[("n", &slot.slot.to_string())])
+                .to_uppercase();
             let tw = self.text.width(&tag, 9.5 * u, Face::MonoBold) + 8.0 * u;
             let tr = Rect::new(thumb.x + 4.0 * u, thumb.y + 4.0 * u, tw, 15.0 * u);
             canvas.fill(tr, Rgba(10, 12, 16, 217));
@@ -5960,9 +6043,13 @@ impl InGame {
             let mw = cell.w - 12.0 * u;
             let l1 = thumb.y + thumb.h + 6.0 * u + 10.0 * u;
             let (t1, c1, t2) = if slot.used {
-                (slot.when.to_uppercase(), p.ink, "STATE ON DISK")
+                (slot.when.to_uppercase(), p.ink, crate::i18n::t("game_menu.forge.state_on_disk"))
             } else {
-                ("NO SNAPSHOT".into(), p.dim, "SAVE TO FILL")
+                (
+                    crate::i18n::t("game_menu.forge.no_snapshot").into(),
+                    p.dim,
+                    crate::i18n::t("game_menu.forge.save_to_fill"),
+                )
             };
             if in_body(l1, 10.0 * u) {
                 let f1 = self.text.fit(&t1, 10.0 * u, Face::MonoBold, mw);
@@ -5985,12 +6072,22 @@ impl InGame {
                 let del_w = (mw * 0.26).max(if lay.mobile { 44.0 * u } else { 28.0 * u });
                 let half = (mw - del_w - 2.0 * bgap) / 2.0;
                 vec![
-                    ("LOAD", MenuHit::SlotLoad(slot.slot), p.accent, half),
-                    ("SAVE", MenuHit::SlotSave(slot.slot), p.ink, half),
-                    ("DEL", MenuHit::SlotDelete(slot.slot), p.danger, del_w),
+                    (
+                        crate::i18n::t("game_menu.load"),
+                        MenuHit::SlotLoad(slot.slot),
+                        p.accent,
+                        half,
+                    ),
+                    (crate::i18n::t("game_menu.save"), MenuHit::SlotSave(slot.slot), p.ink, half),
+                    (
+                        crate::i18n::t("common.del_short"),
+                        MenuHit::SlotDelete(slot.slot),
+                        p.danger,
+                        del_w,
+                    ),
                 ]
             } else {
-                vec![("SAVE", MenuHit::SlotSave(slot.slot), p.accent, mw)]
+                vec![(crate::i18n::t("game_menu.save"), MenuHit::SlotSave(slot.slot), p.accent, mw)]
             };
             let mut bx = mx;
             for (label, hit, fg, bw) in buttons {
@@ -6205,7 +6302,7 @@ impl InGame {
         self.text.draw(
             canvas,
             (x, card.y + 24.0 * u),
-            "CONFIRM ACTION",
+            crate::i18n::t("game_menu.confirm_action"),
             10.0 * u,
             Face::MonoBold,
             top,
@@ -7594,7 +7691,14 @@ fn draw_full(
     let y_title = inner.y + t.title.size * u;
     let mut y;
     if is_deck_blade && shown.page == Page::Main {
-        text.draw(canvas, (inner.x, inner.y + 14.0 * u), "PAUSED", 10.5 * u, Face::Bold, c.accent);
+        text.draw(
+            canvas,
+            (inner.x, inner.y + 14.0 * u),
+            crate::i18n::t("game_menu.paused_upper"),
+            10.5 * u,
+            Face::Bold,
+            c.accent,
+        );
         if let Some(wm_img) = wm.as_deref() {
             let wm_h = 20.0 * u;
             let max_w = (inner.w * 0.42).min(96.0 * u);
@@ -7626,7 +7730,7 @@ fn draw_full(
         text.draw(
             canvas,
             (inner.x, inner.y + 13.0 * u),
-            "PAUSED",
+            crate::i18n::t("game_menu.paused_upper"),
             10.0 * u,
             Face::MonoBold,
             c.accent,
@@ -7676,10 +7780,15 @@ fn draw_full(
         canvas.hairline_h(inner.x, div_y, inner.w, c.high.alpha(160));
         y = div_y + 10.0 * u;
     } else if is_kart && shown.page == Page::Main {
+        let kart_hdr = format!(
+            "{} // {}",
+            crate::i18n::t("game_menu.service_menu"),
+            crate::i18n::t("game_menu.paused_upper")
+        );
         text.draw(
             canvas,
             (inner.x, inner.y + 13.0 * u),
-            "SERVICE MENU // PAUSED",
+            &kart_hdr,
             10.0 * u,
             Face::MonoBold,
             crate::style::kart_gold_ink(c.background),
@@ -7730,7 +7839,8 @@ fn draw_full(
         y = div_y + 10.0 * u;
     } else {
         if shown.page != Page::Main {
-            let back_w = 72.0 * u;
+            let back_txt = format!("< {}", crate::i18n::t("common.back"));
+            let back_w = (text.width(&back_txt, 13.5 * u, Face::Bold) + 22.0 * u).max(72.0 * u);
             let back_r = Rect::new(hx, inner.y + 2.0 * u, back_w, 32.0 * u);
             canvas.rounded(back_r, 8.0 * u, c.raised);
             if is_folio {
@@ -7739,7 +7849,7 @@ fn draw_full(
             text.draw_centred(
                 canvas,
                 (back_r.x + back_r.w / 2.0, back_r.y + 21.0 * u),
-                "< Back",
+                &back_txt,
                 13.5 * u,
                 Face::Bold,
                 c.text,
@@ -7788,8 +7898,12 @@ fn draw_full(
         let banner = Rect::new(inner.x, y, inner.w, bh);
         canvas.rounded(banner, 9.0 * u, warn.alpha(38));
         canvas.outline(banner, 9.0 * u, 1.5 * u, warn);
-        let btn_w = 148.0 * u;
-        let msg = format!("Restart required to apply: {}", shown.pending_reset.join(", "));
+        let rst_lbl = crate::i18n::t("game_menu.restart_now");
+        let btn_w = (text.width(rst_lbl, 12.5 * u, Face::Bold) + 28.0 * u).max(148.0 * u);
+        let msg = crate::i18n::tf(
+            "game_menu.pending_restart",
+            &[("list", &shown.pending_reset.join(", "))],
+        );
         let fit = text.fit(&msg, 13.0 * u, Face::Bold, (banner.w - btn_w - 28.0 * u).max(80.0 * u));
         text.draw(
             canvas,
@@ -7809,7 +7923,7 @@ fn draw_full(
         text.draw_centred(
             canvas,
             (btn.x + btn.w / 2.0, btn.y + btn.h * 0.66),
-            "Restart Game Now",
+            rst_lbl,
             12.5 * u,
             Face::Bold,
             Rgba::hex(0x0b1017),
@@ -7821,13 +7935,16 @@ fn draw_full(
     // Slot usage summary + controller action hints on Save States page
     if shown.page.has_slots() {
         let used = shown.slots.iter().filter(|s| s.used).count();
-        let summary = format!("{used} of {} slots used", shown.slots.len());
+        let summary = crate::i18n::tf(
+            "game_menu.slots_of_used",
+            &[("used", &used.to_string()), ("total", &shown.slots.len().to_string())],
+        );
         text.draw(canvas, (inner.x, y + 14.0 * u), &summary, 13.5 * u, Face::Regular, c.dim);
         let (south_lbl, north_lbl, west_lbl, _) = pad_button_labels(live_pads);
         let legend_items = [
-            (prompt::A, format!("{south_lbl} Save")),
-            (prompt::Y, format!("{north_lbl} Load")),
-            (prompt::X, format!("{west_lbl} Delete")),
+            (prompt::A, format!("{south_lbl} {}", crate::i18n::t("game_menu.save"))),
+            (prompt::Y, format!("{north_lbl} {}", crate::i18n::t("game_menu.load"))),
+            (prompt::X, format!("{west_lbl} {}", crate::i18n::t("game_menu.delete"))),
         ];
         let mut rx = inner.x + inner.w;
         for (glyph, lbl) in legend_items.iter().rev() {
@@ -8203,14 +8320,21 @@ fn draw_slots(
                 canvas.rounded(frame, s.radius * u * 0.6, c.panel);
                 let middle =
                     (frame.x + frame.w / 2.0, frame.y + frame.h / 2.0 + t.detail.size * u / 3.0);
-                text.draw_centred(canvas, middle, "Empty", t.detail.size * u, t.detail.face, c.dim);
+                text.draw_centred(
+                    canvas,
+                    middle,
+                    crate::i18n::t("common.empty"),
+                    t.detail.size * u,
+                    t.detail.face,
+                    c.dim,
+                );
             }
         }
-        let name = format!("Slot {}", slot.slot);
+        let name = crate::i18n::tf("game_menu.slot_n", &[("n", &slot.slot.to_string())]);
         let line = cell.y + picture_h + 15.0 * u;
         let x = cell.x + 8.0 * u;
         text.draw(canvas, (x, line), &name, 12.5 * u, Face::Bold, c.text);
-        let status = if slot.used { slot.when.as_str() } else { "Empty" };
+        let status = if slot.used { slot.when.as_str() } else { crate::i18n::t("common.empty") };
         let sw = text.width(status, 11.0 * u, Face::Regular);
         let sfit = text.fit(status, 11.0 * u, Face::Regular, (cell.w - 64.0 * u).max(20.0 * u));
         text.draw(
@@ -8258,7 +8382,14 @@ fn draw_slots(
 
         let save_r = Rect::new(x, btn_y, save_w, btn_h);
         canvas.rounded(save_r, 6.0 * u, c.accent);
-        draw_btn_with_glyph(canvas, text, save_r, chosen.then_some(prompt::A), "Save", c.on_accent);
+        draw_btn_with_glyph(
+            canvas,
+            text,
+            save_r,
+            chosen.then_some(prompt::A),
+            crate::i18n::t("game_menu.save"),
+            c.on_accent,
+        );
         hits.push((save_r, MenuHit::SlotSave(slot.slot)));
 
         let load_r = Rect::new(save_r.x + save_w + btn_gap, btn_y, load_w, btn_h);
@@ -8274,7 +8405,7 @@ fn draw_slots(
             text,
             load_r,
             (chosen && slot.used).then_some(prompt::Y),
-            "Load",
+            crate::i18n::t("game_menu.load"),
             load_fg,
         );
 

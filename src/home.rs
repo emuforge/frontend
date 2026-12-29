@@ -5897,9 +5897,9 @@ impl Home {
         let checked = self.search_limit_to_tab;
         let tab_name = self.active_tab_label();
         let label = if self.active_tab() == TabKind::All {
-            "Limit search to selected tab".to_owned()
+            crate::i18n::t("home.search.limit_tab").to_owned()
         } else {
-            format!("Limit search to {tab_name} only")
+            crate::i18n::tf("home.search.limit_tab_named", &[("name", tab_name)])
         };
         let box_s = 20.0 * u;
         let box_y = area.y + (area.h - box_s) * 0.5;
@@ -5920,7 +5920,11 @@ impl Home {
         }
         let baseline = area.y + area.h * 0.5 + 4.5 * u;
         let found = self.visible().len();
-        let count = if found == 1 { "1 game".to_owned() } else { format!("{found} games") };
+        let count = if found == 1 {
+            crate::i18n::t("home.search.one_game").to_owned()
+        } else {
+            crate::i18n::tf("home.search.n_games", &[("count", &found.to_string())])
+        };
         let cw = self.text.width(&count, 12.5 * u, Face::Regular);
         let max_lw = (area.w - box_s - cw - 24.0 * u).max(80.0 * u);
         let lfit = self.text.fit(&label, 13.0 * u, Face::Regular, max_lw);
@@ -5961,7 +5965,7 @@ impl Home {
             self.text.draw(
                 canvas,
                 (x, baseline),
-                "Search games...",
+                crate::i18n::t("home.search_placeholder"),
                 15.0 * u,
                 Face::Regular,
                 c.dim,
@@ -6018,9 +6022,9 @@ impl Home {
                 }
                 let label = match key {
                     Key::Char(ch) => ch.to_string(),
-                    Key::Space => "Space".into(),
-                    Key::Delete => "Del".into(),
-                    Key::Done => "Done".into(),
+                    Key::Space => crate::i18n::t("common.space").into(),
+                    Key::Delete => crate::i18n::t("common.del_short").into(),
+                    Key::Done => crate::i18n::t("common.done").into(),
                 };
                 let fg = if chosen || is_done { c.on_accent } else { c.text };
                 self.text.draw_centred(
@@ -6052,9 +6056,9 @@ impl Home {
         let card_w = (area.w - pad * 2.0).min(460.0 * u);
         let stacked = fm.portrait || card_w < 380.0 * u;
         let mut buttons = vec![
-            ("+ Add ROM Folder", Hit::EmptyAddFolder),
-            ("Connect to Server", Hit::EmptyPair),
-            ("Open Settings", Hit::Settings),
+            (crate::i18n::t("home.add_rom_folder_btn"), Hit::EmptyAddFolder),
+            (crate::i18n::t("home.connect_server_btn"), Hit::EmptyPair),
+            (crate::i18n::t("home.open_settings"), Hit::Settings),
         ];
         // A browser's library is its server's.
         if cfg!(target_family = "wasm") {
@@ -6834,7 +6838,7 @@ impl Home {
         self.text.draw(
             canvas,
             (panel.x + pad, panel.y + 36.0 * u),
-            "Choose Version",
+            crate::i18n::t("home.choose_version"),
             18.0 * u,
             Face::Bold,
             c.text,
@@ -6852,7 +6856,7 @@ impl Home {
             let mut label =
                 entry.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
             if pinned_idx == Some(line) {
-                label = format!("{label}  (pinned)");
+                label = crate::i18n::tf("home.versions.pinned_tag", &[("label", &label)]);
             }
             let fit = self.text.fit(&label, 14.0 * u, Face::Bold, r.w - 24.0 * u);
             let fg = if active { c.on_accent } else { c.text };
@@ -6902,7 +6906,7 @@ impl Home {
                 );
             }
             let lbl = self.text.fit(
-                "Always launch this version",
+                crate::i18n::t("home.always_launch_version"),
                 13.5 * u,
                 Face::Bold,
                 cb_r.w - 46.0 * u,
@@ -6940,7 +6944,7 @@ impl Home {
             self.text.draw(
                 canvas,
                 (x + 3.0 * u, baseline),
-                "Type to search games...",
+                crate::i18n::t("home.search_placeholder"),
                 16.0 * u,
                 Face::Regular,
                 c.dim,
@@ -6961,16 +6965,20 @@ impl Home {
             }
         }
         let found = self.visible().len();
-        let count = if found == 1 { "1 game".to_owned() } else { format!("{found} games") };
+        let count = if found == 1 {
+            crate::i18n::t("home.search.one_game").to_owned()
+        } else {
+            crate::i18n::tf("home.search.n_games", &[("count", &found.to_string())])
+        };
         let width = self.text.width(&count, 15.0 * u, Face::Regular);
         let count_x = bar.x + bar.w - width - 16.0 * u;
         self.text.draw(canvas, (count_x, baseline), &count, 15.0 * u, Face::Regular, c.dim);
 
         // Persistent search-scope checkbox pill ("Limit to <Tab>").
         let scope_label = if self.active_tab() == TabKind::All {
-            "Limit to tab".to_owned()
+            crate::i18n::t("home.search.limit_tab").to_owned()
         } else {
-            format!("{} only", self.active_tab_label())
+            crate::i18n::tf("home.search.limit_tab_named", &[("name", self.active_tab_label())])
         };
         let box_s = 16.0 * u;
         let lw = self.text.width(&scope_label, 13.5 * u, Face::Bold);
@@ -7078,9 +7086,9 @@ impl Home {
                 }
                 let label = match key {
                     Key::Char(ch) => ch.to_string(),
-                    Key::Space => "Space".into(),
-                    Key::Delete => "Delete".into(),
-                    Key::Done => "Done".into(),
+                    Key::Space => crate::i18n::t("common.space").into(),
+                    Key::Delete => crate::i18n::t("common.delete").into(),
+                    Key::Done => crate::i18n::t("common.done").into(),
                 };
                 let fg = if chosen { c.on_accent } else { c.text };
                 let centre = (place.x + place.w * 0.5, place.y + place.h * 0.5 + font_sz * 0.36);
@@ -7157,8 +7165,8 @@ impl Home {
         }
         let gap = 10.0 * u;
         let mut buttons = vec![
-            ("Switch Source", Hit::SwitchSource, c.accent, c.on_accent),
-            ("Try Again", Hit::RetrySource, c.raised, c.text),
+            (crate::i18n::t("home.switch_source"), Hit::SwitchSource, c.accent, c.on_accent),
+            (crate::i18n::t("common.try_again"), Hit::RetrySource, c.raised, c.text),
         ];
         buttons.retain(|&(_, hit, ..)| !self.picker_hides(hit));
         let n = buttons.len().max(1) as f32;
@@ -7936,39 +7944,47 @@ impl Home {
             .unwrap_or(false);
         let mut btns = vec![(ui::PLAY, primary_lbl, InfoBtn::Play)];
         if allow_curation && is_local {
-            btns.push((ui::DATABASE, "Identify", InfoBtn::Identify));
+            btns.push((ui::DATABASE, crate::i18n::t("home.identify"), InfoBtn::Identify));
         }
         if allow_curation {
-            btns.push((ui::IMAGE, "Artwork", InfoBtn::Artwork));
-            btns.push((ui::EDIT, "Edit", InfoBtn::Edit));
+            btns.push((ui::IMAGE, crate::i18n::t("home.info.artwork"), InfoBtn::Artwork));
+            btns.push((ui::EDIT, crate::i18n::t("common.edit"), InfoBtn::Edit));
         }
-        btns.push((ui::PASTE, "Copy Info", InfoBtn::CopyInfo));
-        btns.push((ui::PASTE, "Copy Title", InfoBtn::CopyTitle));
+        btns.push((ui::PASTE, crate::i18n::t("home.info.copy_info"), InfoBtn::CopyInfo));
+        btns.push((ui::PASTE, crate::i18n::t("home.info.copy_title"), InfoBtn::CopyTitle));
         if has_desc {
-            btns.push((ui::PASTE, "Copy Desc", InfoBtn::CopyDescription));
+            btns.push((ui::PASTE, crate::i18n::t("home.info.copy_desc"), InfoBtn::CopyDescription));
         }
         if self.permissions.allows_favorites_edit() {
             btns.push((
                 ui::STAR,
-                if is_fav { "Unfavorite" } else { "Favorite" },
+                if is_fav {
+                    crate::i18n::t("common.unfavorite")
+                } else {
+                    crate::i18n::t("common.favorite")
+                },
                 InfoBtn::Favorite,
             ));
         }
         if self.can_manage_kids() {
             btns.push((
                 ui::STAR,
-                if is_kids { "Remove Kids" } else { "Add to Kids" },
+                if is_kids {
+                    crate::i18n::t("home.info.remove_kids")
+                } else {
+                    crate::i18n::t("home.add_to_kids")
+                },
                 InfoBtn::Kids,
             ));
         }
         if allow_curation {
-            btns.push((ui::CLOUD_DOWN, "Scrape", InfoBtn::Scrape));
-            btns.push((ui::SEARCH, "Re-search", InfoBtn::Research));
+            btns.push((ui::CLOUD_DOWN, crate::i18n::t("home.info.scrape"), InfoBtn::Scrape));
+            btns.push((ui::SEARCH, crate::i18n::t("home.info.research"), InfoBtn::Research));
         }
         if has_versions {
-            btns.push((ui::LIST, "Versions", InfoBtn::Versions));
+            btns.push((ui::LIST, crate::i18n::t("common.versions"), InfoBtn::Versions));
         }
-        btns.push((ui::CLOSE, "Close", InfoBtn::Close));
+        btns.push((ui::CLOSE, crate::i18n::t("common.close"), InfoBtn::Close));
         btns
     }
 
@@ -8108,9 +8124,16 @@ impl Home {
             }
         }
         if y <= btn_top - 38.0 * u {
-            self.text.draw(canvas, (ix, y), "Identity", 13.5 * u, Face::Bold, c.dim);
+            self.text.draw(
+                canvas,
+                (ix, y),
+                crate::i18n::t("home.info.identity"),
+                13.5 * u,
+                Face::Bold,
+                c.dim,
+            );
             let id_desc = if game.id_kind == IdKind::None && self.library.is_working() {
-                "Identifying in background..."
+                crate::i18n::t("home.info.identifying_bg")
             } else {
                 game.id_kind.description()
             };
@@ -8120,7 +8143,14 @@ impl Home {
         }
         let file = game.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         if y <= btn_top - 16.0 * u {
-            self.text.draw(canvas, (ix, y), "File", 13.5 * u, Face::Bold, c.dim);
+            self.text.draw(
+                canvas,
+                (ix, y),
+                crate::i18n::t("home.info.file"),
+                13.5 * u,
+                Face::Bold,
+                c.dim,
+            );
             let file_raw = format!("{fmt}  ·  {}  ·  {file}", bytes(game.size));
             let ff = self.text.fit(&file_raw, 13.5 * u, Face::Regular, iw - 105.0 * u);
             self.text.draw(canvas, (ix + 105.0 * u, y), &ff, 13.5 * u, Face::Regular, c.text);
@@ -8148,7 +8178,11 @@ impl Home {
         let mut under = format!("{}  ·  {fmt}", sub.label);
         let tags = game.tags();
         if group.versions.len() > 1 {
-            under = format!("{under}  ·  {} versions", group.versions.len());
+            let ver = crate::i18n::tf(
+                "home.versions.n_versions",
+                &[("count", &group.versions.len().to_string())],
+            );
+            under = format!("{under}  ·  {ver}");
         } else if !tags.is_empty() {
             under = format!("{under}  ·  {tags}");
         }
@@ -8161,7 +8195,11 @@ impl Home {
             under = format!("{under}  ·  {}", stage.words());
         }
         if game.id_kind == IdKind::None {
-            let status = if self.library.is_working() { "Identifying..." } else { "Unidentified" };
+            let status = if self.library.is_working() {
+                crate::i18n::t("meta.scan.scanning")
+            } else {
+                crate::i18n::t("match_kind.none")
+            };
             under = format!("{under}  ·  {status}");
         }
         under
@@ -8584,9 +8622,9 @@ impl Home {
         canvas.outline(panel, 16.0 * u, 1.5 * u, c.high);
         let name = self.entry(group.chosen()).name();
         let title = if group.versions.len() > 1 {
-            format!("Versions of {name}")
+            crate::i18n::tf("home.versions.title", &[("name", &name)])
         } else {
-            format!("Core for {name}")
+            crate::i18n::tf("home.versions.core_for", &[("name", &name)])
         };
         let title = self.text.fit(&title, 22.0 * u, Face::Bold, w - 40.0 * u);
         self.text.draw(
@@ -8609,9 +8647,9 @@ impl Home {
             let tags = game.tags();
             let mut label = if tags.is_empty() { game.name() } else { tags };
             if pinned_idx == Some(line) {
-                label = format!("{label}   (pinned)");
+                label = crate::i18n::tf("home.versions.pinned_tag", &[("label", &label)]);
             } else if line == 0 && group.versions.len() > 1 {
-                label = format!("{label}   (usual)");
+                label = crate::i18n::tf("home.versions.usual_tag", &[("label", &label)]);
             }
             let label = self.text.fit(&label, 19.0 * u, Face::Regular, row.w - 32.0 * u);
             self.text.draw(
@@ -8675,7 +8713,7 @@ impl Home {
                     c.on_accent,
                 );
             }
-            let cb_lbl = "Always launch this version";
+            let cb_lbl = crate::i18n::t("home.always_launch_version");
             self.text.draw(
                 canvas,
                 (bx.x + bx.w + 10.0 * u, cb_r.y + cb_r.h * 0.5 + 4.8 * u),

@@ -81,34 +81,87 @@ impl ContextMenu {
         download: Option<bool>,
     ) -> Self {
         let mut items = vec![
-            (ui::PLAY, "Play".into(), ContextAction::Play, false),
-            (ui::DATABASE, "Identify Game...".into(), ContextAction::IdentifyGame, false),
-            (ui::REFRESH, "Deep Scan File".into(), ContextAction::DeepScanFile, false),
-            (ui::CLOUD_DOWN, "Scrape Metadata".into(), ContextAction::ScrapeTitle, false),
-            (ui::SEARCH, "Re-search Metadata...".into(), ContextAction::ResearchTitle, false),
-            (ui::IMAGE, "Change Artwork...".into(), ContextAction::ChangeArtwork, false),
-            (ui::EDIT, "Edit Metadata...".into(), ContextAction::EditMetadata, false),
-            (ui::PASTE, "Copy Title".into(), ContextAction::CopyTitle, false),
-            (ui::PASTE, "Copy Game Info".into(), ContextAction::CopyInfo, false),
+            (ui::PLAY, crate::i18n::t("common.play").into(), ContextAction::Play, false),
+            (
+                ui::DATABASE,
+                crate::i18n::t("meta.ctx.identify").into(),
+                ContextAction::IdentifyGame,
+                false,
+            ),
+            (
+                ui::REFRESH,
+                crate::i18n::t("meta.ctx.deep_scan").into(),
+                ContextAction::DeepScanFile,
+                false,
+            ),
+            (
+                ui::CLOUD_DOWN,
+                crate::i18n::t("meta.ctx.scrape").into(),
+                ContextAction::ScrapeTitle,
+                false,
+            ),
+            (
+                ui::SEARCH,
+                crate::i18n::t("meta.ctx.research").into(),
+                ContextAction::ResearchTitle,
+                false,
+            ),
+            (
+                ui::IMAGE,
+                crate::i18n::t("meta.ctx.artwork").into(),
+                ContextAction::ChangeArtwork,
+                false,
+            ),
+            (ui::EDIT, crate::i18n::t("meta.ctx.edit").into(), ContextAction::EditMetadata, false),
+            (
+                ui::PASTE,
+                crate::i18n::t("meta.ctx.copy_title").into(),
+                ContextAction::CopyTitle,
+                false,
+            ),
+            (
+                ui::PASTE,
+                crate::i18n::t("meta.ctx.copy_info").into(),
+                ContextAction::CopyInfo,
+                false,
+            ),
         ];
         if has_description {
             items.insert(
                 8,
-                (ui::PASTE, "Copy Description".into(), ContextAction::CopyDescription, false),
+                (
+                    ui::PASTE,
+                    crate::i18n::t("meta.ctx.copy_desc").into(),
+                    ContextAction::CopyDescription,
+                    false,
+                ),
             );
         }
         if has_saves {
-            items.insert(1, (ui::DATABASE, "Saves...".into(), ContextAction::Saves, false));
+            items.insert(
+                1,
+                (
+                    ui::DATABASE,
+                    crate::i18n::t("meta.ctx.saves").into(),
+                    ContextAction::Saves,
+                    false,
+                ),
+            );
         }
         match download {
             Some(false) => {
-                let label = "Download to Local Library".into();
+                let label = crate::i18n::t("meta.ctx.download_local").into();
                 items.insert(2, (ui::CLOUD_DOWN, label, ContextAction::Download, false));
             }
             Some(true) => {
                 items.insert(
                     2,
-                    (ui::CLOSE, "Cancel Download".into(), ContextAction::Download, true),
+                    (
+                        ui::CLOSE,
+                        crate::i18n::t("meta.ctx.cancel_download").into(),
+                        ContextAction::Download,
+                        true,
+                    ),
                 );
             }
             None => {}
@@ -120,10 +173,20 @@ impl ContextMenu {
             });
         }
         if has_versions {
-            items.push((ui::SLIDERS, "Versions & Core...".into(), ContextAction::Versions, false));
+            items.push((
+                ui::SLIDERS,
+                crate::i18n::t("meta.ctx.versions_core").into(),
+                ContextAction::Versions,
+                false,
+            ));
         }
         if has_player_edits {
-            items.push((ui::TRASH, "Reset Manual Edits".into(), ContextAction::ResetEdits, true));
+            items.push((
+                ui::TRASH,
+                crate::i18n::t("meta.ctx.reset_edits").into(),
+                ContextAction::ResetEdits,
+                true,
+            ));
         }
         Self { at, heading: title, items, chosen: 0 }
     }
@@ -146,7 +209,11 @@ impl ContextMenu {
             });
         }
         if let Some(in_kids) = kids_state {
-            let label = if in_kids { "Remove from Kids" } else { "Add to Kids" };
+            let label = if in_kids {
+                crate::i18n::t("home.remove_from_kids")
+            } else {
+                crate::i18n::t("home.add_to_kids")
+            };
             let insert_at = self.items.len().min(1);
             self.items
                 .insert(insert_at, (ui::STAR, label.into(), ContextAction::ToggleKids, false));
@@ -162,13 +229,13 @@ impl ContextMenu {
             items: vec![
                 (
                     ui::CLOUD_DOWN,
-                    "Scrape Missing Metadata".into(),
+                    crate::i18n::t("meta.ctx.scrape_missing").into(),
                     ContextAction::ScrapeSystemMissing(system),
                     false,
                 ),
                 (
                     ui::REFRESH,
-                    "Re-scrape All Titles".into(),
+                    crate::i18n::t("meta.ctx.rescrape_all").into(),
                     ContextAction::ScrapeSystemAll(system),
                     false,
                 ),
@@ -405,7 +472,7 @@ pub fn draw_edit_modal(
         Face::Icons,
         c.accent,
     );
-    let heading_raw = format!("Edit Metadata  -  {}", modal.original_name);
+    let heading_raw = crate::i18n::tf("meta.edit.title", &[("name", &modal.original_name)]);
     let heading = text.fit(&heading_raw, 20.0 * u, Face::Bold, w - pad * 2.0 - 34.0 * u);
     text.draw(
         canvas,
@@ -417,9 +484,19 @@ pub fn draw_edit_modal(
     );
 
     // Reset and Artwork on the left, Cancel and Save on the right, or in more rows.
+    let edit_btn_labels = [
+        crate::i18n::t("meta.edit.reset_btn"),
+        crate::i18n::t("meta.edit.artwork_btn"),
+        crate::i18n::t("common.cancel"),
+        crate::i18n::t("common.save"),
+    ];
+    let edit_btn_widths: Vec<f32> = edit_btn_labels
+        .iter()
+        .map(|l| (text.width(l, 15.0 * u, Face::Bold) + 46.0 * u).max(98.0 * u))
+        .collect();
     let btn_h = 36.0 * u;
     let (btns, btn_top) = crate::style::dialog_buttons(
-        &[148.0 * u, 134.0 * u, 98.0 * u, 118.0 * u],
+        &edit_btn_widths,
         2,
         (panel.x + pad, w - pad * 2.0),
         panel.y + panel.h - 18.0 * u,
@@ -429,7 +506,20 @@ pub fn draw_edit_modal(
 
     // The fields are what is over the buttons. Where that is too low for all of them, they move
     // with the focused one, so that it and the next one are seen.
-    let label_w = 115.0 * u;
+    let edit_field_labels = [
+        crate::i18n::t("meta.edit.field_title"),
+        crate::i18n::t("home.year"),
+        crate::i18n::t("home.developer"),
+        crate::i18n::t("home.publisher"),
+        crate::i18n::t("meta.edit.field_genres"),
+        crate::i18n::t("home.players"),
+        crate::i18n::t("meta.edit.field_description"),
+    ];
+    let label_w = edit_field_labels
+        .iter()
+        .map(|l| text.width(l, 15.0 * u, Face::Bold) + 14.0 * u)
+        .fold(115.0 * u, f32::max)
+        .min(165.0 * u);
     let box_h_of = |i: usize| if i == 6 { 88.0 * u } else { 38.0 * u };
     let end_of = |i: usize| (0..=i.min(6)).map(|f| box_h_of(f) + 10.0 * u).sum::<f32>();
     let fields =
@@ -441,7 +531,7 @@ pub fn draw_edit_modal(
         .clamp(0.0, most);
     let mut y = fields.y + 2.0 * u - moved;
     canvas.push_scroll_clip(fields);
-    for (i, label) in EDIT_FIELDS.iter().enumerate() {
+    for (i, label) in edit_field_labels.iter().enumerate() {
         let is_desc = i == 6;
         let box_h = box_h_of(i);
         let focused = modal.button.is_none() && modal.field == i;
@@ -543,10 +633,10 @@ pub fn draw_edit_modal(
         text.draw(canvas, (sx + iw + 7.0 * u, by), label, 15.0 * u, Face::Bold, fg);
     };
     for (i, (icon, label, bg, fg, hit)) in [
-        (ui::TRASH, "Reset Edits", c.raised, c.danger, EditHit::Reset),
-        (ui::IMAGE, "Artwork...", c.raised, c.text, EditHit::ChangeArtwork),
-        (ui::CLOSE, "Cancel", c.raised, c.text, EditHit::Cancel),
-        (ui::CHECK, "Save", c.accent, c.on_accent, EditHit::Save),
+        (ui::TRASH, edit_btn_labels[0], c.raised, c.danger, EditHit::Reset),
+        (ui::IMAGE, edit_btn_labels[1], c.raised, c.text, EditHit::ChangeArtwork),
+        (ui::CLOSE, edit_btn_labels[2], c.raised, c.text, EditHit::Cancel),
+        (ui::CHECK, edit_btn_labels[3], c.accent, c.on_accent, EditHit::Save),
     ]
     .into_iter()
     .enumerate()
@@ -646,7 +736,7 @@ pub fn draw_research_modal(
         Face::Icons,
         c.accent,
     );
-    let title_raw = format!("Re-search Metadata  -  {}", modal.game_name);
+    let title_raw = crate::i18n::tf("meta.research.title", &[("name", &modal.game_name)]);
     let title = text.fit(&title_raw, 20.0 * u, Face::Bold, w - pad * 2.0 - 70.0 * u);
     text.draw(
         canvas,
@@ -671,7 +761,8 @@ pub fn draw_research_modal(
 
     // Query row + Search button
     let qy = panel.y + 58.0 * u;
-    let search_btn_w = 104.0 * u;
+    let search_lbl = crate::i18n::t("common.search");
+    let search_btn_w = (text.width(search_lbl, 15.0 * u, Face::Bold) + 28.0 * u).max(104.0 * u);
     let qbox = Rect::new(panel.x + pad, qy, w - pad * 2.0 - search_btn_w - 10.0 * u, 40.0 * u);
     crate::draw::draw_text_input(
         canvas,
@@ -679,7 +770,7 @@ pub fn draw_research_modal(
         qbox,
         u,
         &modal.query,
-        "Type game title to search...",
+        crate::i18n::t("meta.research.placeholder"),
         modal.typing,
         16.0 * u,
         c,
@@ -691,7 +782,7 @@ pub fn draw_research_modal(
     text.draw_centred(
         canvas,
         (sbtn.x + sbtn.w / 2.0, sbtn.y + 26.0 * u),
-        "Search",
+        search_lbl,
         15.0 * u,
         Face::Bold,
         c.on_accent,
@@ -701,8 +792,8 @@ pub fn draw_research_modal(
     // Provider selector pills
     let py = qy + 50.0 * u;
     let mut px = panel.x + pad;
-    text.draw(canvas, (px, py + 21.0 * u), "Provider:", 14.0 * u, Face::Bold, c.dim);
-    px += 78.0 * u;
+    let prov_lbl = crate::i18n::t("meta.research.provider");
+    px += text.draw(canvas, (px, py + 21.0 * u), prov_lbl, 14.0 * u, Face::Bold, c.dim) + 12.0 * u;
     let widths: Vec<f32> = modal
         .providers
         .iter()
@@ -735,10 +826,12 @@ pub fn draw_research_modal(
     );
     canvas.rounded(list, 10.0 * u, c.background);
     if modal.loading {
+        let searching =
+            crate::i18n::tf("meta.research.searching", &[("provider", modal.provider.label())]);
         text.draw_centred(
             canvas,
             (list.x + list.w / 2.0, list.y + list.h * 0.45),
-            &format!("Searching {}...", modal.provider.label()),
+            &searching,
             17.0 * u,
             Face::Regular,
             c.dim,
@@ -756,10 +849,16 @@ pub fn draw_research_modal(
             );
         }
     } else if modal.results.is_empty() {
+        let empty = text.fit(
+            crate::i18n::t("meta.research.no_matches"),
+            15.0 * u,
+            Face::Regular,
+            list.w - 24.0 * u,
+        );
         text.draw_centred(
             canvas,
             (list.x + list.w / 2.0, list.y + list.h * 0.45),
-            "No matches found. Edit the search text or try another provider.",
+            &empty,
             15.0 * u,
             Face::Regular,
             c.dim,
@@ -807,10 +906,12 @@ pub fn draw_research_modal(
     let hy = panel.y + panel.h - 14.0 * u;
     let mut hx = panel.x + pad;
     hx += text.draw(canvas, (hx, hy), prompt::A, 15.0 * u, Face::Prompts, c.accent);
-    hx += text.draw(canvas, (hx + 4.0 * u, hy), " Apply Match    ", 13.0 * u, Face::Regular, c.dim)
+    let apply_hint = format!(" {}    ", crate::i18n::t("meta.research.apply_match"));
+    hx += text.draw(canvas, (hx + 4.0 * u, hy), &apply_hint, 13.0 * u, Face::Regular, c.dim)
         + 4.0 * u;
     hx += text.draw(canvas, (hx, hy), prompt::B, 15.0 * u, Face::Prompts, c.dim);
-    text.draw(canvas, (hx + 4.0 * u, hy), " Close", 13.0 * u, Face::Regular, c.dim);
+    let close_hint = format!(" {}", crate::i18n::t("common.close"));
+    text.draw(canvas, (hx + 4.0 * u, hy), &close_hint, 13.0 * u, Face::Regular, c.dim);
 }
 
 /// One candidate canonical title shown in the **Identify Game** modal.
@@ -927,7 +1028,14 @@ pub fn draw_identify_modal(
     let mut hx = panel.x + pad;
     let hy = panel.y + 35.0 * u;
     hx += text.draw(canvas, (hx, hy), ui::DATABASE, 20.0 * u, Face::Icons, c.accent) + 9.0 * u;
-    hx += text.draw(canvas, (hx, hy), "Identify Game", 19.0 * u, Face::Bold, c.text) + 10.0 * u;
+    hx += text.draw(
+        canvas,
+        (hx, hy),
+        crate::i18n::t("meta.identify.title"),
+        19.0 * u,
+        Face::Bold,
+        c.text,
+    ) + 10.0 * u;
 
     let sys_lbl = crate::SYSTEMS.get(modal.system).map_or("", |s| s.label);
     if !sys_lbl.is_empty() && hx + 60.0 * u < close_r.x {
@@ -962,7 +1070,8 @@ pub fn draw_identify_modal(
     // Sub-header: ROM filename + current match
     let sub_raw = match &modal.current_label {
         Some(lbl) if modal.current_kind.is_identified() => {
-            format!("{} ({})  \u{00b7}  Matched: {}", modal.file_name, modal.file_size, lbl)
+            let matched = crate::i18n::tf("meta.identify.matched", &[("label", lbl)]);
+            format!("{} ({})  \u{00b7}  {matched}", modal.file_name, modal.file_size)
         }
         _ => format!("{} ({})", modal.file_name, modal.file_size),
     };
@@ -985,7 +1094,7 @@ pub fn draw_identify_modal(
         qbox,
         u,
         &modal.query,
-        "Filter system catalog by game title...",
+        crate::i18n::t("meta.identify.placeholder"),
         modal.typing,
         15.0 * u,
         c,
@@ -996,14 +1105,19 @@ pub fn draw_identify_modal(
     let btn_h = 36.0 * u;
     let mut actions: Vec<(&str, &str, IdentifyHit, bool)> = vec![(
         ui::REFRESH,
-        "Deep Scan File",
+        crate::i18n::t("meta.ctx.deep_scan"),
         IdentifyHit::DeepScan,
         !modal.current_kind.is_identified() || modal.results.is_empty(),
     )];
     if modal.can_clear() {
-        actions.push((ui::TRASH, "Clear Match", IdentifyHit::Clear, false));
+        actions.push((
+            ui::TRASH,
+            crate::i18n::t("meta.identify.clear_match"),
+            IdentifyHit::Clear,
+            false,
+        ));
     }
-    actions.push((ui::CLOSE, "Close", IdentifyHit::Close, false));
+    actions.push((ui::CLOSE, crate::i18n::t("common.close"), IdentifyHit::Close, false));
     let widths: Vec<f32> = actions
         .iter()
         .map(|(ic, lbl, _, _)| {
@@ -1026,7 +1140,7 @@ pub fn draw_identify_modal(
     canvas.rounded(list, 10.0 * u, c.background);
     if modal.results.is_empty() {
         let msg = text.wrap(
-            "No matching titles in this system's catalog. Edit the filter above or select Deep Scan File.",
+            crate::i18n::t("meta.identify.no_matches"),
             14.0 * u,
             Face::Regular,
             list.w - 28.0 * u,
@@ -1162,7 +1276,7 @@ pub fn draw_rescan_strip(
                 let py = cy + angle.sin() * rad;
                 canvas.circle((px, py), 1.8 * u, tint.alpha(alpha));
             }
-            let badge = "Scanning...";
+            let badge = crate::i18n::t("meta.scan.scanning");
             let bw = text.width(badge, 12.0 * u, Face::MonoBold) + 18.0 * u;
             let pill =
                 Rect::new(bar.x + bar.w - bw - 6.0 * u, bar.y + 6.0 * u, bw, bar.h - 12.0 * u);
@@ -1239,11 +1353,11 @@ pub fn draw_scan_strip(
     canvas.outline(bar, r, 1.5 * u, tint);
 
     let buttons: &[(&str, ScanHit, Rgba, Rgba)] = if progress.active {
-        &[("Cancel", ScanHit::Close, c.raised, c.text)]
+        &[(crate::i18n::t("common.cancel"), ScanHit::Close, c.raised, c.text)]
     } else {
         &[
-            ("Close", ScanHit::Close, c.raised, c.text),
-            ("Try Again", ScanHit::Again, c.accent, c.on_accent),
+            (crate::i18n::t("common.close"), ScanHit::Close, c.raised, c.text),
+            (crate::i18n::t("common.try_again"), ScanHit::Again, c.accent, c.on_accent),
         ]
     };
     let by = bar.y + bar.h * 0.5 + 4.6 * u;
@@ -1522,7 +1636,7 @@ pub fn draw_art_modal(
 
     let hdr_baseline = y + 18.0 * u;
     text.draw(canvas, (panel.x + pad, hdr_baseline), ui::IMAGE, 19.0 * u, Face::Icons, c.accent);
-    let heading_raw = format!("Change Artwork  -  {}", modal.game_name);
+    let heading_raw = crate::i18n::tf("meta.artwork.title", &[("name", &modal.game_name)]);
     let heading = text.fit(
         &heading_raw,
         if narrow { 16.0 * u } else { 19.0 * u },
@@ -1586,7 +1700,8 @@ pub fn draw_art_modal(
         let cur_match = &modal.sgdb_matches[cur_idx];
         let year_txt = cur_match.year.map(|yr| format!(" ({yr})")).unwrap_or_default();
         let match_lbl = format!(
-            "SteamGridDB Match: {}{}  [{}/{}]",
+            "{} {}{}  [{}/{}]",
+            crate::i18n::t("meta.artwork.sgdb_match"),
             cur_match.name,
             year_txt,
             cur_idx + 1,
@@ -1646,7 +1761,7 @@ pub fn draw_art_modal(
         text.draw_centred(
             canvas,
             (imp_r.x + imp_r.w * 0.5, imp_r.y + lh * 0.5 + 4.5 * u),
-            "Import",
+            crate::i18n::t("common.import"),
             13.5 * u,
             Face::Bold,
             c.on_accent,
@@ -1659,8 +1774,18 @@ pub fn draw_art_modal(
     // Local Image needs a path to a file, which a phone does not have.
     let local = !cfg!(any(target_os = "android", target_os = "ios"));
     let btn_h = 36.0 * u;
-    let widths = [136.0 * u, 108.0 * u, 116.0 * u, 138.0 * u, 96.0 * u];
-    let widths = if local { &widths[..] } else { &widths[1..] };
+    let art_btn_labels = [
+        crate::i18n::t("meta.artwork.local_image"),
+        crate::i18n::t("meta.artwork.hide_slot"),
+        crate::i18n::t("meta.artwork.reset_slot"),
+        crate::i18n::t("meta.artwork.apply_selected"),
+        crate::i18n::t("common.close"),
+    ];
+    let all_widths: Vec<f32> = art_btn_labels
+        .iter()
+        .map(|l| (text.width(l, 13.0 * u, Face::Bold) + 40.0 * u).max(96.0 * u))
+        .collect();
+    let widths = if local { &all_widths[..] } else { &all_widths[1..] };
     let footer_end = panel.y + panel.h - pad;
     let (mut footer, footer_y) = crate::style::dialog_buttons(
         widths,
@@ -1687,16 +1812,16 @@ pub fn draw_art_modal(
         text.draw_centred(
             canvas,
             (grid_rect.x + grid_rect.w * 0.5, grid_rect.y + grid_rect.h * 0.48),
-            "Loading artwork options...",
+            crate::i18n::t("meta.artwork.loading"),
             15.5 * u,
             Face::Bold,
             c.dim,
         );
     } else if modal.candidates.is_empty() {
         let msg = if modal.is_hidden {
-            format!("{} is currently hidden for this game", modal.slot.label())
+            crate::i18n::tf("meta.artwork.slot_hidden", &[("slot", modal.slot.label())])
         } else {
-            format!("No {} options found yet", modal.slot.label())
+            crate::i18n::tf("meta.artwork.no_options", &[("slot", modal.slot.label())])
         };
         text.draw_centred(
             canvas,
@@ -1706,10 +1831,16 @@ pub fn draw_art_modal(
             Face::Bold,
             c.dim,
         );
+        let hint_fit = text.fit(
+            crate::i18n::t("meta.artwork.empty_hint"),
+            12.5 * u,
+            Face::Regular,
+            grid_rect.w - 20.0 * u,
+        );
         text.draw_centred(
             canvas,
             (grid_rect.x + grid_rect.w * 0.5, grid_rect.y + grid_rect.h * 0.44 + 24.0 * u),
-            "Use Local Image to pick a custom file, or add a SteamGridDB API key in Settings",
+            &hint_fit,
             12.5 * u,
             Face::Regular,
             c.dim,
@@ -1772,7 +1903,7 @@ pub fn draw_art_modal(
                 text.draw_centred(
                     canvas,
                     (art_r.x + art_r.w * 0.5, art_r.y + art_r.h * 0.5 + 4.0 * u),
-                    "Loading...",
+                    crate::i18n::t("common.loading"),
                     11.5 * u,
                     Face::Regular,
                     c.dim,
@@ -1794,14 +1925,15 @@ pub fn draw_art_modal(
 
             // Top-right ACTIVE badge when this candidate is currently applied
             if cand.is_current && !modal.is_hidden {
-                let aw = text.width("ACTIVE", 9.5 * u, Face::Bold) + 12.0 * u;
+                let active_lbl = crate::i18n::t("common.active");
+                let aw = text.width(active_lbl, 9.5 * u, Face::Bold) + 12.0 * u;
                 let ar =
                     Rect::new(art_r.x + art_r.w - aw - 6.0 * u, art_r.y + 6.0 * u, aw, 18.0 * u);
                 canvas.rounded(ar, 6.0 * u, Rgba::hex(0x16a34a));
                 text.draw_centred(
                     canvas,
                     (ar.x + ar.w * 0.5, ar.y + 12.5 * u),
-                    "ACTIVE",
+                    active_lbl,
                     9.5 * u,
                     Face::Bold,
                     Rgba::hex(0xffffff),
@@ -1838,10 +1970,7 @@ pub fn draw_art_modal(
     // Status note line
     if note_h > 0.0 {
         let txt = if modal.is_hidden {
-            format!(
-                "{} is currently hidden (click Reset to restore scraped art)",
-                modal.slot.label()
-            )
+            crate::i18n::tf("meta.artwork.hidden_restore_hint", &[("slot", modal.slot.label())])
         } else {
             modal.note.clone().unwrap_or_default()
         };
@@ -1892,11 +2021,11 @@ pub fn draw_art_modal(
         footer.insert(0, Rect::new(0.0, 0.0, 0.0, 0.0));
     }
     for (i, (icon, label, bg, fg, hit)) in [
-        (ui::FOLDER_OPEN, "Local Image", local_bg, local_fg, ArtHit::LocalToggle),
-        (ui::EYE_SLASH, "Hide Slot", c.raised, c.text, ArtHit::Hide),
-        (ui::REFRESH, "Reset Slot", c.raised, reset_fg, ArtHit::Reset),
-        (ui::CHECK, "Apply Selected", apply_bg, apply_fg, ArtHit::ApplySelected),
-        (ui::CLOSE, "Close", c.raised, c.text, ArtHit::Close),
+        (ui::FOLDER_OPEN, art_btn_labels[0], local_bg, local_fg, ArtHit::LocalToggle),
+        (ui::EYE_SLASH, art_btn_labels[1], c.raised, c.text, ArtHit::Hide),
+        (ui::REFRESH, art_btn_labels[2], c.raised, reset_fg, ArtHit::Reset),
+        (ui::CHECK, art_btn_labels[3], apply_bg, apply_fg, ArtHit::ApplySelected),
+        (ui::CLOSE, art_btn_labels[4], c.raised, c.text, ArtHit::Close),
     ]
     .into_iter()
     .enumerate()

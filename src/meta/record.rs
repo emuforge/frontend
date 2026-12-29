@@ -223,11 +223,11 @@ impl ArtSlot {
 
     /// Short tab label.
     #[must_use]
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Cover => "Cover / Grid",
-            Self::Hero => "Hero Banner",
-            Self::Logo => "Title Logo",
+            Self::Cover => crate::i18n::t("meta.art_cover"),
+            Self::Hero => crate::i18n::t("meta.art_hero"),
+            Self::Logo => crate::i18n::t("meta.art_logo"),
         }
     }
 

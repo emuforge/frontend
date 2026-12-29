@@ -187,9 +187,19 @@ pub(crate) fn draw_search_results(home: &mut Home, canvas: &mut Canvas<'_>, area
     // Compact header line: `SEARCH RESULTS  [N MATCHES]`
     let hx = area.x + pad_x;
     let hy = area.y + hdr_h * 0.5 + 4.0 * u;
-    let tw = home.text.draw(canvas, (hx, hy), "SEARCH RESULTS", 12.0 * u, Face::Bold, c.dim);
-    let cnt_lbl =
-        if shown.len() == 1 { "1 MATCH".to_owned() } else { format!("{} MATCHES", shown.len()) };
+    let tw = home.text.draw(
+        canvas,
+        (hx, hy),
+        crate::i18n::t("home.search.results_heading"),
+        12.0 * u,
+        Face::Bold,
+        c.dim,
+    );
+    let cnt_lbl = if shown.len() == 1 {
+        crate::i18n::t("home.search.one_match").to_owned()
+    } else {
+        crate::i18n::tf("home.search.n_matches", &[("count", &shown.len().to_string())])
+    };
     let cw = home.text.width(&cnt_lbl, 10.5 * u, Face::MonoBold) + 14.0 * u;
     let cr = Rect::new(hx + tw + 10.0 * u, area.y + (hdr_h - 19.0 * u) * 0.5, cw, 19.0 * u);
     canvas.rounded(cr, 9.5 * u, c.raised.alpha(200));
@@ -262,7 +272,7 @@ pub(crate) fn draw_search_results(home: &mut Home, canvas: &mut Canvas<'_>, area
         home.text.draw_centred(
             canvas,
             (play_r.x + play_r.w * 0.5, play_r.y + play_h * 0.5 + 4.2 * u),
-            "Play",
+            crate::i18n::t("common.play"),
             12.0 * u,
             Face::Bold,
             c.on_accent,
@@ -583,14 +593,16 @@ pub(crate) fn draw_id_badge(
     let c = &theme.colours;
     let light = crate::style::is_light(c.background);
     let (lbl, col) = match kind {
-        IdKind::Hash => ("VERIFIED", Rgba::hex(0x22c55e)),
-        IdKind::Manual => ("MANUAL", c.accent),
-        IdKind::Name => ("NAME MATCH", Rgba::hex(0x38bdf8)),
-        IdKind::None if identifying => ("IDENTIFYING", Rgba::hex(0xf59e0b)),
-        IdKind::None => ("UNIDENTIFIED", Rgba::hex(0xf59e0b)),
+        IdKind::Hash => (kind.label().to_uppercase(), Rgba::hex(0x22c55e)),
+        IdKind::Manual => (kind.label().to_uppercase(), c.accent),
+        IdKind::Name => (kind.label().to_uppercase(), Rgba::hex(0x38bdf8)),
+        IdKind::None if identifying => {
+            (crate::i18n::t("meta.scan.scanning").to_uppercase(), Rgba::hex(0xf59e0b))
+        }
+        IdKind::None => (kind.label().to_uppercase(), Rgba::hex(0xf59e0b)),
     };
     let sz = 10.0 * u;
-    let sw = text.width(lbl, sz, Face::MonoBold) + 22.0 * u;
+    let sw = text.width(&lbl, sz, Face::MonoBold) + 22.0 * u;
     if sw > max_w {
         return 0.0;
     }
@@ -600,7 +612,7 @@ pub(crate) fn draw_id_badge(
     canvas.rounded(sr, 4.0 * u, col.alpha(if light { 24 } else { 30 }));
     canvas.outline(sr, 4.0 * u, 1.0, col.alpha(if light { 185 } else { 165 }));
     canvas.circle((sr.x + 8.0 * u, sr.y + sh * 0.5), 2.8 * u, fg);
-    text.draw(canvas, (sr.x + 15.0 * u, sr.y + sh * 0.5 + sz * 0.36), lbl, sz, Face::MonoBold, fg);
+    text.draw(canvas, (sr.x + 15.0 * u, sr.y + sh * 0.5 + sz * 0.36), &lbl, sz, Face::MonoBold, fg);
     sw
 }
 
@@ -833,9 +845,9 @@ pub(crate) fn draw_empty_or_no_match(
         let c = home.theme.colours;
         let x = content.x + content.w * 0.5;
         let words = if home.search.query.is_empty() {
-            "No games in this collection yet".to_owned()
+            crate::i18n::t("home.search.empty_collection").to_owned()
         } else {
-            format!("No game matches \"{}\"", home.search.query)
+            crate::i18n::tf("home.search.no_match_query", &[("query", &home.search.query)])
         };
         home.text.draw_centred(
             canvas,

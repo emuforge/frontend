@@ -626,7 +626,8 @@ fn draw_core_hub(
                 let is_custom = !entry.custom.is_empty();
                 let has_promote = is_custom && !mobile;
 
-                let clr_w = 56.0 * u;
+                let clr_lbl = crate::i18n::t("common.clear");
+                let clr_w = (text.width(clr_lbl, 11.5 * u, Face::Bold) + 20.0 * u).max(56.0 * u);
                 let clr_r = Rect::new(rx - clr_w, by, clr_w, btn_h);
                 canvas.rounded(clr_r, 7.0 * u, c.danger.alpha(35));
                 if sel && col == if has_promote { 3 } else { 2 } {
@@ -635,7 +636,7 @@ fn draw_core_hub(
                 text.draw_centred(
                     canvas,
                     (clr_r.x + clr_r.w * 0.5, clr_r.y + clr_r.h * 0.67),
-                    "Clear",
+                    clr_lbl,
                     11.5 * u,
                     Face::Bold,
                     c.danger,
@@ -644,7 +645,8 @@ fn draw_core_hub(
                 rx = clr_r.x - 6.0 * u;
 
                 if has_promote {
-                    let pr_w = 96.0 * u;
+                    let pr_lbl = crate::i18n::t("settings.core_settings.save_profile");
+                    let pr_w = (text.width(pr_lbl, 11.5 * u, Face::Bold) + 20.0 * u).max(96.0 * u);
                     let pr_r = Rect::new(rx - pr_w, by, pr_w, btn_h);
                     canvas.rounded(pr_r, 7.0 * u, LIVE_OK.alpha(45));
                     if sel && col == 2 {
@@ -653,7 +655,7 @@ fn draw_core_hub(
                     text.draw_centred(
                         canvas,
                         (pr_r.x + pr_r.w * 0.5, pr_r.y + pr_r.h * 0.67),
-                        "Save Profile",
+                        pr_lbl,
                         11.5 * u,
                         Face::Bold,
                         LIVE_OK,
@@ -667,7 +669,8 @@ fn draw_core_hub(
                     rx = pr_r.x - 6.0 * u;
                 }
 
-                let ew = 54.0 * u;
+                let edit_lbl = crate::i18n::t("common.edit");
+                let ew = (text.width(edit_lbl, 12.0 * u, Face::Bold) + 20.0 * u).max(54.0 * u);
                 let er = Rect::new(rx - ew, by, ew, btn_h);
                 canvas.rounded(er, 7.0 * u, c.accent);
                 if sel && col == 1 {
@@ -676,7 +679,7 @@ fn draw_core_hub(
                 text.draw_centred(
                     canvas,
                     (er.x + er.w * 0.5, er.y + er.h * 0.67),
-                    "Edit",
+                    edit_lbl,
                     12.0 * u,
                     Face::Bold,
                     c.on_accent,
@@ -712,7 +715,10 @@ fn draw_core_hub(
                 let sub = if is_custom {
                     format!("{CUSTOM_PROFILE} · {}", entry.custom.summary())
                 } else {
-                    format!("Linked to profile {label}")
+                    crate::i18n::tf(
+                        "settings.core_settings.linked_to_profile",
+                        &[("label", &label)],
+                    )
                 };
                 let text_max = (pr.x - r.x - 24.0 * u).max(80.0 * u);
                 text.draw(
@@ -961,13 +967,15 @@ fn draw_profile_editor(
                 let mut rx = r.x + r.w - 10.0 * u;
 
                 if explicit {
-                    let rst_w = 54.0 * u;
+                    let rst_lbl = crate::i18n::t("common.reset");
+                    let rst_w =
+                        (text.width(rst_lbl, 11.5 * u, Face::Bold) + 20.0 * u).max(54.0 * u);
                     let rst_r = Rect::new(rx - rst_w, by, rst_w, btn_h);
                     canvas.rounded(rst_r, 7.0 * u, c.danger.alpha(35));
                     text.draw_centred(
                         canvas,
                         (rst_r.x + rst_r.w * 0.5, rst_r.y + rst_r.h * 0.67),
-                        "Reset",
+                        rst_lbl,
                         11.5 * u,
                         Face::Bold,
                         c.danger,
@@ -1020,12 +1028,19 @@ fn draw_profile_editor(
                 };
 
                 let text_max = (val_r.x - r.x - 24.0 * u).max(80.0 * u);
-                let mut label_full = item.label.clone();
+                let mut label_full =
+                    core_settings::localized_label(&item.name, &item.label).to_owned();
                 if explicit {
-                    label_full.push_str("  [Modified]");
+                    label_full.push_str(&format!(
+                        "  [{}]",
+                        crate::i18n::t("settings.core_settings.modified_tag")
+                    ));
                 }
                 if item.at_reset {
-                    label_full.push_str("  (restart)");
+                    label_full.push_str(&format!(
+                        "  ({})",
+                        crate::i18n::t("settings.core_settings.restart_tag")
+                    ));
                 }
                 text.draw(
                     canvas,
@@ -1036,7 +1051,10 @@ fn draw_profile_editor(
                     c.text,
                 );
                 let desc = if item.description.is_empty() {
-                    format!("Default: {}", item.values.format_display(item.default))
+                    crate::i18n::tf(
+                        "settings.core_settings.default_val",
+                        &[("val", &item.values.format_display(item.default))],
+                    )
                 } else {
                     item.description.to_owned()
                 };
@@ -1225,9 +1243,21 @@ fn draw_prompt_overlay(
         // Row 4: Clear | Cancel | Save Profile (gamepad action row)
         let aw = (modal.w - 36.0 * u - kg * 2.0) / 3.0;
         let acts = [
-            ("Clear", Hit::CoreSettings(CoreSettingsHit::PromptKey('\x15')), false),
-            ("Cancel", Hit::CoreSettings(CoreSettingsHit::PromptSubmit(false)), false),
-            ("Save", Hit::CoreSettings(CoreSettingsHit::PromptSubmit(true)), true),
+            (
+                crate::i18n::t("common.clear"),
+                Hit::CoreSettings(CoreSettingsHit::PromptKey('\x15')),
+                false,
+            ),
+            (
+                crate::i18n::t("common.cancel"),
+                Hit::CoreSettings(CoreSettingsHit::PromptSubmit(false)),
+                false,
+            ),
+            (
+                crate::i18n::t("common.save"),
+                Hit::CoreSettings(CoreSettingsHit::PromptSubmit(true)),
+                true,
+            ),
         ];
         for (ci, (lbl, hit, accent)) in acts.into_iter().enumerate() {
             let kr = Rect::new(modal.x + 18.0 * u + ci as f32 * (aw + kg), ky, aw, kh);

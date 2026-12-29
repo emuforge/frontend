@@ -448,7 +448,7 @@ fn draw_atelier_rail(
         home.text.draw(
             canvas,
             (s_r.x + 34.0 * u, s_r.y + 20.5 * u),
-            "Search",
+            crate::i18n::t("common.search"),
             12.5 * u,
             Face::Regular,
             if s_foc { c.text } else { c.dim },
@@ -492,7 +492,7 @@ fn draw_atelier_rail(
             home.text.draw(
                 canvas,
                 (g_r.x + 34.0 * u, g_r.y + 20.5 * u),
-                "Settings",
+                crate::i18n::t("common.settings"),
                 12.5 * u,
                 Face::Regular,
                 if g_foc { c.text } else { c.dim },
@@ -555,10 +555,10 @@ fn draw_editorial_topbar(home: &mut Home, canvas: &mut Canvas<'_>, bar: Rect, u:
     let bl = cy + 5.0 * u;
     let active_tab = home.tabs().get(home.tab).copied();
     let title = match active_tab {
-        Some(TabKind::Favorites) => "Favorites".to_owned(),
-        Some(TabKind::All) => "All Games".to_owned(),
+        Some(TabKind::Favorites) => crate::i18n::t("common.favorites").to_owned(),
+        Some(TabKind::All) => crate::i18n::t("home.all_games").to_owned(),
         Some(TabKind::System(s)) => SYSTEMS[s].name.to_owned(),
-        None => "Archive".to_owned(),
+        None => crate::i18n::t("common.library").to_owned(),
     };
 
     let mut right = draw_csd_if_windowed(home, canvas, bar, u);
@@ -575,10 +575,10 @@ fn draw_editorial_topbar(home: &mut Home, canvas: &mut Canvas<'_>, bar: Rect, u:
     // Decide whether the 4-tab inline View Switcher fits cleanly without crowding the title.
     let lx = bar.x + 24.0 * u;
     let view_tabs = [
-        ("Gallery", Layout::Showcase),
-        ("Hero", Layout::Tiles),
-        ("Dossier", Layout::List),
-        ("Table", Layout::Compact),
+        (crate::i18n::t("layouts.folio_gallery"), Layout::Showcase),
+        (crate::i18n::t("layouts.folio_hero"), Layout::Tiles),
+        (crate::i18n::t("layouts.folio_dossier"), Layout::List),
+        (crate::i18n::t("layouts.folio_table"), Layout::Compact),
     ];
     let widths: Vec<f32> = view_tabs
         .iter()
@@ -623,7 +623,7 @@ fn draw_editorial_topbar(home: &mut Home, canvas: &mut Canvas<'_>, bar: Rect, u:
         home.text.draw_centred(
             canvas,
             (mr.x + mr.w * 0.5, bl - 0.5 * u),
-            "Menu",
+            crate::i18n::t("common.menu"),
             12.0 * u,
             Face::Bold,
             c.text,
@@ -748,7 +748,12 @@ fn draw_editorial_topbar(home: &mut Home, canvas: &mut Canvas<'_>, bar: Rect, u:
         }
     }
     let avail_title = (right - title_x).max(60.0 * u);
-    let meta = format!("{} TITLES", home.visible().len());
+    let vis_n = home.visible().len();
+    let meta = if vis_n == 1 {
+        crate::i18n::t("home.search.one_title").to_uppercase()
+    } else {
+        crate::i18n::tf("home.search.n_titles", &[("count", &vis_n.to_string())]).to_uppercase()
+    };
     let meta_w = home.text.width(&meta, 10.5 * u, Face::Mono);
     let title_fit = home.text.fit(
         &title,
@@ -800,14 +805,16 @@ fn draw_folio_action_row(
     // 0: Primary warm brass Play / Stream button.
     let (primary_hit, _) = home.primary_launch();
     let play_lbl = if home.picker_open() {
-        "Switch Game"
+        crate::i18n::t("room.change_game")
     } else if primary_hit == Hit::DetailStream {
-        "Stream"
+        crate::i18n::t("common.stream")
     } else {
         play_lbl
     };
     let extra_btns = home.extra_launch_buttons();
-    let fav_lbl = if is_fav { "Favorited" } else { "Favorite" };
+    let fav_lbl =
+        if is_fav { crate::i18n::t("common.favorited") } else { crate::i18n::t("common.favorite") };
+    let more_lbl = crate::i18n::t("common.more_dots");
     let _ = versions_count;
     let (long_v, short_v, _) = home.west_action_label();
     let bold = |label: &str, more: f32| home.text.width(label, btn_fs, Face::Bold) + more * u;
@@ -819,8 +826,8 @@ fn draw_folio_action_row(
     let show_fav = !home.picker_hides(Hit::DetailFavorite);
     let show_more = !home.picker_hides(Hit::DetailActions);
     let sizes = [
-        [bold(fav_lbl, 42.0), bold(&long_v, 30.0), bold("More...", 28.0)],
-        [bold(fav_lbl, 42.0), bold(short_v, 26.0), bold("More...", 28.0)],
+        [bold(fav_lbl, 42.0), bold(&long_v, 30.0), bold(more_lbl, 28.0)],
+        [bold(fav_lbl, 42.0), bold(short_v, 26.0), bold(more_lbl, 28.0)],
         [icon_w, bold(short_v, 26.0), icon_w],
         [icon_w; 3],
     ]
@@ -928,7 +935,7 @@ fn draw_folio_action_row(
 
     // 3: More... actions button.
     if show_more {
-        let (icon, label) = if size < 2 { (None, "More...") } else { (Some(ui::DOTS), "") };
+        let (icon, label) = if size < 2 { (None, more_lbl) } else { (Some(ui::DOTS), "") };
         let mr = Rect::new(bx, y, mw, btn_h);
         let foc = home.focus == FocusZone::Details(3);
         crate::style::draw_button(canvas, &mut home.text, mr, icon, label, false, foc, &theme, u);

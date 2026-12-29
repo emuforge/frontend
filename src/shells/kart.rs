@@ -1183,7 +1183,15 @@ fn draw_pvm_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, u: f32) {
         let mut cy = ci.y;
 
         // Booklet Header: `DETAILS` + console bus code tag.
-        home.text.draw(canvas, (ci.x, cy + 10.0 * u), "DETAILS", 9.5 * u, Face::MonoBold, gold_ink);
+        let details_upper = crate::i18n::t("common.details").to_uppercase();
+        home.text.draw(
+            canvas,
+            (ci.x, cy + 10.0 * u),
+            &details_upper,
+            9.5 * u,
+            Face::MonoBold,
+            gold_ink,
+        );
         let bus = console_bus_code(sys.folder);
         let bw = home.text.width(bus, 8.8 * u, Face::MonoBold) + 12.0 * u;
         let br = Rect::new(ci.x + ci.w - bw, cy - 2.0 * u, bw, 17.0 * u);
@@ -1205,9 +1213,9 @@ fn draw_pvm_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, u: f32) {
         let tool_h = 28.0 * u;
         let tool_y = ci.y + ci.h - tool_h;
         let tools: Vec<(usize, &str, Hit)> = [
-            ("Scrape", Hit::DetailScrape),
-            ("Re-search", Hit::DetailResearch),
-            ("Edit", Hit::DetailEdit),
+            (crate::i18n::t("home.info.scrape"), Hit::DetailScrape),
+            (crate::i18n::t("home.info.research"), Hit::DetailResearch),
+            (crate::i18n::t("common.edit"), Hit::DetailEdit),
         ]
         .into_iter()
         .enumerate()
@@ -1233,7 +1241,7 @@ fn draw_pvm_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, u: f32) {
                 );
             } else {
                 let msg = home.text.fit(
-                    "No metadata cached yet. Select Scrape to fetch artwork and details.",
+                    crate::i18n::t("home.shell.no_metadata_hint"),
                     11.2 * u,
                     Face::Regular,
                     ci.w,
@@ -2200,16 +2208,41 @@ fn draw_kart_catalog(home: &mut Home, canvas: &mut Canvas<'_>, area: Rect, u: f3
     let col_size = pad + cw * 0.93;
 
     let hy = hdr.y + hdr.h * 0.5 + 3.6 * u;
-    home.text.draw(canvas, (col_title, hy), "TITLE", 9.8 * u, Face::MonoBold, c.dim);
-    home.text.draw(canvas, (col_sys, hy), "CONSOLE", 9.8 * u, Face::MonoBold, c.dim);
-    home.text.draw(canvas, (col_year, hy), "YEAR", 9.8 * u, Face::MonoBold, c.dim);
+    home.text.draw(
+        canvas,
+        (col_title, hy),
+        crate::i18n::t("home.shell.table_title"),
+        9.8 * u,
+        Face::MonoBold,
+        c.dim,
+    );
+    home.text.draw(
+        canvas,
+        (col_sys, hy),
+        crate::i18n::t("home.shell.table_console"),
+        9.8 * u,
+        Face::MonoBold,
+        c.dim,
+    );
+    let year_u = crate::i18n::t("home.year").to_uppercase();
+    home.text.draw(canvas, (col_year, hy), &year_u, 9.8 * u, Face::MonoBold, c.dim);
     if wide {
-        home.text.draw(canvas, (col_pub, hy), "PUBLISHER", 9.8 * u, Face::MonoBold, c.dim);
+        let pub_u = crate::i18n::t("home.publisher").to_uppercase();
+        home.text.draw(canvas, (col_pub, hy), &pub_u, 9.8 * u, Face::MonoBold, c.dim);
     }
-    home.text.draw(canvas, (col_core, hy), "CORE", 9.8 * u, Face::MonoBold, c.dim);
-    home.text.draw(canvas, (col_seal, hy), "STATUS", 9.8 * u, Face::MonoBold, c.dim);
+    let core_u = crate::i18n::t("home.core").to_uppercase();
+    home.text.draw(canvas, (col_core, hy), &core_u, 9.8 * u, Face::MonoBold, c.dim);
+    let status_u = crate::i18n::t("home.status").to_uppercase();
+    home.text.draw(canvas, (col_seal, hy), &status_u, 9.8 * u, Face::MonoBold, c.dim);
     if wide {
-        home.text.draw(canvas, (col_size, hy), "SIZE", 9.8 * u, Face::MonoBold, c.dim);
+        home.text.draw(
+            canvas,
+            (col_size, hy),
+            crate::i18n::t("home.shell.table_size"),
+            9.8 * u,
+            Face::MonoBold,
+            c.dim,
+        );
     }
 
     let body = Rect::new(tbl.x, hdr.y + hdr.h, tbl.w, (tbl.h - hdr.h).max(60.0 * u));

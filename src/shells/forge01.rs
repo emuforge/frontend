@@ -1080,7 +1080,7 @@ fn draw_cmd_trigger(home: &mut Home, canvas: &mut Canvas<'_>, cmd: Rect, p: &Pal
     x += home.text.draw(canvas, (x, mid(cmd, 13.0 * u)), ui::SEARCH, 13.0 * u, Face::Icons, p.dim)
         + 7.0 * u;
     let label = if home.search.query.is_empty() {
-        "SEARCH GAMES OR RUN COMMAND...".to_owned()
+        crate::i18n::t("home.forge.search_bar").to_owned()
     } else {
         format!("FILTER: \"{}\"", home.search.query.to_uppercase())
     };
@@ -1321,12 +1321,15 @@ fn draw_scrape_banner(home: &mut Home, canvas: &mut Canvas<'_>, work: &mut Rect,
     let mut right = r.x + r.w - 8.0 * u;
     match &banner {
         crate::shells::ScanBanner::Scrape(progress) => {
-            let buttons: &[(&str, ScanHit)] = if progress.active {
-                &[("CANCEL", ScanHit::Close)]
+            let cancel_u = crate::i18n::t("common.cancel").to_uppercase();
+            let close_u = crate::i18n::t("common.close").to_uppercase();
+            let retry_u = crate::i18n::t("common.try_again").to_uppercase();
+            let buttons: Vec<(&str, ScanHit)> = if progress.active {
+                vec![(cancel_u.as_str(), ScanHit::Close)]
             } else {
-                &[("CLOSE", ScanHit::Close), ("TRY AGAIN", ScanHit::Again)]
+                vec![(close_u.as_str(), ScanHit::Close), (retry_u.as_str(), ScanHit::Again)]
             };
-            for &(label, hit) in buttons {
+            for (label, hit) in buttons {
                 let w = hdr_w(&home.text, label, u);
                 let place = Rect::new(right - w, r.y + 0.5 * u, w, 36.0 * u);
                 hdr_btn(canvas, &mut home.text, place, label, hit == ScanHit::Again, false, p, u);
@@ -2258,11 +2261,15 @@ fn draw_hero_stage(
             if phone { west_short.to_ascii_uppercase() } else { west_full.to_ascii_uppercase() },
             None,
         ),
-        (Hit::DetailScrape, "SCRAPE".to_owned(), None),
-        (Hit::DetailEdit, "EDIT".to_owned(), None),
+        (Hit::DetailScrape, crate::i18n::t("home.info.scrape").to_uppercase(), None),
+        (Hit::DetailEdit, crate::i18n::t("common.edit").to_uppercase(), None),
         (
             Hit::DetailFavorite,
-            if d.favorite { "FAVORITE".to_owned() } else { "FAV".to_owned() },
+            if d.favorite {
+                crate::i18n::t("common.favorited").to_uppercase()
+            } else {
+                crate::i18n::t("common.favorite").to_uppercase()
+            },
             None,
         ),
     ]);
@@ -3147,9 +3154,18 @@ fn draw_dock(home: &mut Home, canvas: &mut Canvas<'_>, r: Rect, p: &Pal, u: f32,
             None,
             false,
         ),
-        (Hit::DetailScrape, "SCRAPE".to_owned(), None, false),
-        (Hit::DetailEdit, "EDIT".to_owned(), None, false),
-        (Hit::DetailFavorite, if d.favorite { "UNFAV" } else { "FAV" }.to_owned(), None, false),
+        (Hit::DetailScrape, crate::i18n::t("home.info.scrape").to_uppercase(), None, false),
+        (Hit::DetailEdit, crate::i18n::t("common.edit").to_uppercase(), None, false),
+        (
+            Hit::DetailFavorite,
+            if d.favorite {
+                crate::i18n::t("common.unfavorite").to_uppercase()
+            } else {
+                crate::i18n::t("common.favorite").to_uppercase()
+            },
+            None,
+            false,
+        ),
     ]);
     labels.retain(|(hit, ..)| !home.picker_hides(*hit));
     let least = if phone { 40.0 * u } else { 0.0 };
@@ -3372,7 +3388,7 @@ fn draw_palette(
     }
     let esc_w = if phone { 60.0 * u } else { 46.0 * u };
     let title = home.text.fit(
-        "COMMAND & SEARCH PALETTE",
+        crate::i18n::t("home.forge.palette_title"),
         13.0 * u,
         Face::Bold,
         hr.x + hr.w - esc_w - 24.0 * u - x,
@@ -3385,7 +3401,17 @@ fn draw_palette(
     } else {
         esc
     };
-    hdr_btn(canvas, &mut home.text, esc, if phone { "CLOSE" } else { "ESC" }, false, false, p, u);
+    let close_upper = crate::i18n::t("common.close").to_uppercase();
+    hdr_btn(
+        canvas,
+        &mut home.text,
+        esc,
+        if phone { close_upper.as_str() } else { "ESC" },
+        false,
+        false,
+        p,
+        u,
+    );
     home.hits.push((esc, Hit::SearchClose));
     // Input.
     let mut y = bx.y + hdr_h + 12.0 * u;
@@ -3400,7 +3426,7 @@ fn draw_palette(
     let room = osk_r.x - ix - 8.0 * u;
     if home.search.query.is_empty() {
         let ph = home.text.fit(
-            "Type game title, core, developer, or command...",
+            crate::i18n::t("home.forge.palette_placeholder"),
             12.5 * u,
             Face::Mono,
             room,
@@ -3447,7 +3473,7 @@ fn draw_palette(
             p.on_accent,
         );
     }
-    let apply_lbl = "APPLY AS LIBRARY FILTER";
+    let apply_lbl = crate::i18n::t("home.forge.apply_filter");
     let aw = home.text.width(apply_lbl, 10.5 * u, Face::MonoBold) + 16.0 * u;
     let ar = Rect::new(
         lr.x + lr.w - aw,
@@ -3456,7 +3482,7 @@ fn draw_palette(
         if phone { 36.0 } else { 22.0 } * u,
     );
     let sys_name = home.active_tab_label();
-    let lim = format!("Limit search to current system ({sys_name})");
+    let lim = crate::i18n::tf("home.search.limit_tab_named", &[("name", sys_name)]);
     let lf = home.text.fit(&lim, 10.5 * u, Face::Mono, ar.x - cb.x - cb.w - 16.0 * u);
     home.text.draw(
         canvas,

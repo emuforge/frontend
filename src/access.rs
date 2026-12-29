@@ -39,11 +39,11 @@ impl AccessRole {
 
     /// Human-readable label for UI badges and selectors.
     #[must_use]
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Admin => "Admin",
-            Self::User => "User",
-            Self::Kids => "Kids",
+            Self::Admin => crate::i18n::t("common.role_admin"),
+            Self::User => crate::i18n::t("common.role_user"),
+            Self::Kids => crate::i18n::t("common.role_kids"),
         }
     }
 

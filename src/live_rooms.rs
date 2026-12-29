@@ -448,7 +448,7 @@ impl Rooms {
                     wants,
                 };
                 let says = if wants.is_none() || room.open {
-                    "Coming in...".to_owned()
+                    crate::i18n::t("room.coming_in").to_owned()
                 } else {
                     format!("Asking {}...", room.host)
                 };
@@ -458,7 +458,7 @@ impl Rooms {
             RoomsHit::Link => self.asks.push(Ask::Link),
             RoomsHit::Trust => {
                 self.asks.push(Ask::Trust);
-                self.told(Some(Asking::Waiting("Coming in...".into())));
+                self.told(Some(Asking::Waiting(crate::i18n::t("room.coming_in").into())));
             }
             RoomsHit::Dismiss => {
                 if self.waits() {
@@ -552,7 +552,7 @@ impl Rooms {
 /// How long a room runs, in words.
 fn runs_for(seconds: u64) -> String {
     match seconds / 60 {
-        0 => "just started".into(),
+        0 => crate::i18n::t("room.just_started").into(),
         minutes @ 1..60 => format!("{minutes} min"),
         minutes => format!("{} h {} min", minutes / 60, minutes % 60),
     }
@@ -695,9 +695,11 @@ pub(crate) fn draw_strip(home: &mut Home, canvas: &mut Canvas<'_>, u: f32) {
     draw_pill(home, canvas, Rect::new(strip.x + 8.0 * u, top, width, h), &says, size, dot, u);
     let line = match home.rooms.list().first() {
         Some((_, room)) if room.yours.as_deref() == Some("host") => {
-            format!("Your room: {}", room.title)
+            crate::i18n::tf("room.your_room_game", &[("game", &room.title)])
         }
-        Some((_, room)) => format!("{} plays {}", room.host, room.title),
+        Some((_, room)) => {
+            crate::i18n::tf("room.host_plays_game", &[("host", &room.host), ("game", &room.title)])
+        }
         None => String::new(),
     };
     let from = strip.x + width + 18.0 * u;
@@ -749,25 +751,25 @@ fn label(hit: RoomsHit, open: bool, asking: Option<&Asking>) -> &'static str {
     match hit {
         RoomsHit::Play(_) => {
             if open {
-                "Play"
+                crate::i18n::t("common.play")
             } else {
-                "Ask to play"
+                crate::i18n::t("room.ask_to_play")
             }
         }
         RoomsHit::Watch(_) => {
             if open {
-                "Watch"
+                crate::i18n::t("room.watch")
             } else {
-                "Ask to watch"
+                crate::i18n::t("room.ask_to_watch")
             }
         }
-        RoomsHit::Return(_) => "Return",
-        RoomsHit::Link => "Join by link",
-        RoomsHit::Pair => "Pair with a server",
-        RoomsHit::Trust => "Trust it and come in",
-        RoomsHit::Dismiss if matches!(asking, Some(Asking::Said(_))) => "OK",
-        RoomsHit::Dismiss => "Cancel",
-        _ => "Close",
+        RoomsHit::Return(_) => crate::i18n::t("room.return"),
+        RoomsHit::Link => crate::i18n::t("room.join_by_link"),
+        RoomsHit::Pair => crate::i18n::t("room.pair_server"),
+        RoomsHit::Trust => crate::i18n::t("room.trust_come_in"),
+        RoomsHit::Dismiss if matches!(asking, Some(Asking::Said(_))) => crate::i18n::t("common.ok"),
+        RoomsHit::Dismiss => crate::i18n::t("common.cancel"),
+        _ => crate::i18n::t("common.close"),
     }
 }
 
@@ -864,7 +866,7 @@ pub(crate) fn draw(home: &mut Home, canvas: &mut Canvas<'_>, full: Rect, area: R
     canvas.circle((x + 9.0 * u, head_y), 9.0 * u, RED);
     draw_dot(canvas, (x + 9.0 * u, head_y), 5.5 * u, true);
     let at = (x + 28.0 * u, head_y + 6.8 * u);
-    home.text.draw(canvas, at, "Live rooms", 19.0 * u, Face::Bold, c.text);
+    home.text.draw(canvas, at, crate::i18n::t("room.live_rooms"), 19.0 * u, Face::Bold, c.text);
 
     let mut top = panel.y + head_h;
     if let Some((head, says)) = notice {
@@ -947,8 +949,8 @@ pub(crate) fn draw(home: &mut Home, canvas: &mut Canvas<'_>, full: Rect, area: R
             let title = entry.map_or_else(|| room.title.clone(), |e| home.display_name(&e));
             let system = crate::system(&room.system).map_or("", |at| SYSTEMS[at].label);
             let whose = match room.yours.as_deref() {
-                Some("host") => "your room".to_owned(),
-                _ => format!("{} hosts", room.host),
+                Some("host") => crate::i18n::t("room.your_room").to_owned(),
+                _ => crate::i18n::tf("room.hosts_label", &[("host", &room.host)]),
             };
             let mut facts = format!("{whose}  ·  {}", runs_for(*seconds));
             if !system.is_empty() {

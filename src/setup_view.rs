@@ -7235,7 +7235,7 @@ impl SetupView {
             canvas.rounded(pc, 12.0 * u, c.panel);
             canvas.outline(pc, 12.0 * u, 1.0 * u, c.high);
             let prof_head = text.fit(
-                "Profiles  (saves, roles & key chains)",
+                crate::i18n::t("settings.server.profiles_card"),
                 15.0 * u,
                 Face::Bold,
                 pc.w - pad * 2.0 - 130.0 * u,
@@ -7248,14 +7248,15 @@ impl SetupView {
                 Face::Bold,
                 c.text,
             );
-            let add_p =
-                Rect::new(pc.x + pc.w - pad - 122.0 * u, pc.y + 12.0 * u, 122.0 * u, 30.0 * u);
+            let add_p_lbl = crate::i18n::t("settings.server.new_profile");
+            let add_p_w = (text.width(add_p_lbl, 12.0 * u, Face::Bold) + 22.0 * u).max(122.0 * u);
+            let add_p = Rect::new(pc.x + pc.w - pad - add_p_w, pc.y + 12.0 * u, add_p_w, 30.0 * u);
             canvas.rounded(add_p, 8.0 * u, c.accent);
             draw_focus(canvas, add_p, 8.0 * u, focused_act == Some(ServerAction::CreateProfile));
             text.draw_centred(
                 canvas,
                 (add_p.x + add_p.w * 0.5, add_p.y + add_p.h * 0.5 + 4.0 * u),
-                "+ New Profile",
+                add_p_lbl,
                 12.0 * u,
                 Face::Bold,
                 c.on_accent,
@@ -7349,7 +7350,7 @@ impl SetupView {
                         text.draw_centred(
                             canvas,
                             (regen_r.x + regen_r.w * 0.5, regen_r.y + regen_r.h * 0.5 + 4.0 * u),
-                            "Regen Key",
+                            crate::i18n::t("settings.server.regen_key"),
                             11.5 * u,
                             Face::Bold,
                             c.on_accent,
@@ -7366,7 +7367,7 @@ impl SetupView {
                     text.draw_centred(
                         canvas,
                         (edit_r.x + edit_r.w * 0.5, edit_r.y + edit_r.h * 0.5 + 4.0 * u),
-                        "Edit",
+                        crate::i18n::t("common.edit"),
                         11.5 * u,
                         Face::Bold,
                         c.text,
@@ -7383,7 +7384,7 @@ impl SetupView {
                         text.draw_centred(
                             canvas,
                             (del.x + del.w * 0.5, del.y + del.h * 0.5 + 4.0 * u),
-                            "Delete",
+                            crate::i18n::t("common.delete"),
                             11.5 * u,
                             Face::Bold,
                             if del_focused { c.text } else { c.dim },
@@ -7402,8 +7403,11 @@ impl SetupView {
             let kc = Rect::new(area.x, y, area.w, k_h);
             canvas.rounded(kc, 12.0 * u, c.panel);
             canvas.outline(kc, 12.0 * u, 1.0 * u, c.high);
-            let keys_title =
-                if is_admin { "Keys  (Profile Keys & App Keys)" } else { "My App Keys (QR)" };
+            let keys_title = if is_admin {
+                crate::i18n::t("settings.server.keys_card")
+            } else {
+                crate::i18n::t("settings.server.my_app_keys")
+            };
             let keys_head =
                 text.fit(keys_title, 15.0 * u, Face::Bold, kc.w - pad * 2.0 - 150.0 * u);
             text.draw(
@@ -7414,14 +7418,15 @@ impl SetupView {
                 Face::Bold,
                 c.text,
             );
-            let new_k =
-                Rect::new(kc.x + kc.w - pad - 138.0 * u, kc.y + 12.0 * u, 138.0 * u, 30.0 * u);
+            let new_k_lbl = crate::i18n::t("settings.server.add_app_key");
+            let new_k_w = (text.width(new_k_lbl, 12.0 * u, Face::Bold) + 22.0 * u).max(138.0 * u);
+            let new_k = Rect::new(kc.x + kc.w - pad - new_k_w, kc.y + 12.0 * u, new_k_w, 30.0 * u);
             canvas.rounded(new_k, 8.0 * u, c.accent);
             draw_focus(canvas, new_k, 8.0 * u, focused_act == Some(ServerAction::CreateKey));
             text.draw_centred(
                 canvas,
                 (new_k.x + new_k.w * 0.5, new_k.y + new_k.h * 0.5 + 4.0 * u),
-                "+ Create App Key",
+                new_k_lbl,
                 12.0 * u,
                 Face::Bold,
                 c.on_accent,
@@ -7480,7 +7485,7 @@ impl SetupView {
                 text.draw_centred(
                     canvas,
                     (enlarge.x + enlarge.w * 0.5, enlarge.y + enlarge.h * 0.5 + 4.0 * u),
-                    "Enlarge QR",
+                    crate::i18n::t("settings.server.enlarge_qr"),
                     11.5 * u,
                     Face::Bold,
                     on_ok,
@@ -7499,7 +7504,7 @@ impl SetupView {
                 text.draw_centred(
                     canvas,
                     (copy.x + copy.w * 0.5, copy.y + copy.h * 0.5 + 4.0 * u),
-                    "Copy",
+                    crate::i18n::t("common.copy"),
                     11.5 * u,
                     Face::Bold,
                     c.text,
@@ -7514,7 +7519,7 @@ impl SetupView {
                 text.draw_centred(
                     canvas,
                     (dismiss.x + dismiss.w * 0.5, dismiss.y + dismiss.h * 0.5 + 4.0 * u),
-                    "Dismiss",
+                    crate::i18n::t("common.dismiss"),
                     11.5 * u,
                     Face::Bold,
                     if dismiss_focused { c.text } else { c.dim },
@@ -7568,7 +7573,7 @@ impl SetupView {
                     text.draw_centred(
                         canvas,
                         (rv.x + rv.w * 0.5, rv.y + rv.h * 0.5 + 4.0 * u),
-                        "Revoke",
+                        crate::i18n::t("settings.server.revoke"),
                         11.5 * u,
                         Face::Bold,
                         if rv_focused { c.text } else { c.dim },
@@ -7601,9 +7606,9 @@ impl SetupView {
                 setup.facts.rescan_notice,
                 Some(crate::meta_ui::RescanNotice::Running { .. })
             ) {
-                "Scanning..."
+                crate::i18n::t("meta.scan.scanning")
             } else {
-                "Rescan"
+                crate::i18n::t("settings.library.rescan_library")
             };
             text.draw_centred(
                 canvas,
@@ -7614,14 +7619,17 @@ impl SetupView {
                 c.on_accent,
             );
             self.hits.push((rescan_r, Hit::ServerRescan));
-            let add_f = Rect::new(rescan_r.x - 114.0 * u, fc.y + 12.0 * u, 106.0 * u, 30.0 * u);
+            let add_f_lbl = crate::i18n::t("settings.server.add_folder");
+            let add_f_w = (text.width(add_f_lbl, 12.0 * u, Face::Bold) + 22.0 * u).max(106.0 * u);
+            let add_f =
+                Rect::new(rescan_r.x - add_f_w - 8.0 * u, fc.y + 12.0 * u, add_f_w, 30.0 * u);
             canvas.rounded(add_f, 8.0 * u, c.raised);
             canvas.outline(add_f, 8.0 * u, 1.0 * u, c.high);
             draw_focus(canvas, add_f, 8.0 * u, focused_act == Some(ServerAction::AddFolder));
             text.draw_centred(
                 canvas,
                 (add_f.x + add_f.w * 0.5, add_f.y + add_f.h * 0.5 + 4.0 * u),
-                "+ Add Folder",
+                add_f_lbl,
                 12.0 * u,
                 Face::Bold,
                 c.text,
@@ -7662,7 +7670,7 @@ impl SetupView {
                     text.draw_centred(
                         canvas,
                         (rm.x + rm.w * 0.5, rm.y + rm.h * 0.5 + 4.0 * u),
-                        "Remove",
+                        crate::i18n::t("common.remove"),
                         11.5 * u,
                         Face::Bold,
                         if rm_focused { c.text } else { c.dim },
@@ -7703,8 +7711,10 @@ impl SetupView {
                 Face::Regular,
                 if info.scrape_status.is_some() { warn_col } else { c.dim },
             );
+            let scrape_lbl = crate::i18n::t("settings.server.scrape_missing");
+            let scrape_w = (text.width(scrape_lbl, 12.0 * u, Face::Bold) + 22.0 * u).max(132.0 * u);
             let scrape_btn =
-                Rect::new(sc.x + sc.w - pad - 132.0 * u, sc.y + 24.0 * u, 132.0 * u, 34.0 * u);
+                Rect::new(sc.x + sc.w - pad - scrape_w, sc.y + 24.0 * u, scrape_w, 34.0 * u);
             canvas.rounded(scrape_btn, 8.0 * u, c.accent);
             draw_focus(
                 canvas,
@@ -7715,7 +7725,7 @@ impl SetupView {
             text.draw_centred(
                 canvas,
                 (scrape_btn.x + scrape_btn.w * 0.5, scrape_btn.y + scrape_btn.h * 0.5 + 4.5 * u),
-                "Scrape Missing",
+                scrape_lbl,
                 12.0 * u,
                 Face::Bold,
                 c.on_accent,
@@ -8196,12 +8206,24 @@ impl SetupView {
         let btn_h = if self.display.touch { 44.0 * u } else { 38.0 * u };
 
         let mut btn_labels: Vec<(&str, Hit, usize, bool)> = vec![
-            ("Paste", Hit::ServerPairPaste, 0, false),
-            ("Cancel", Hit::ServerPairCancel, 1, false),
-            (if pair.busy { "Signing in..." } else { "Sign In" }, Hit::ServerPairSubmit, 2, true),
+            (crate::i18n::t("common.paste"), Hit::ServerPairPaste, 0, false),
+            (crate::i18n::t("common.cancel"), Hit::ServerPairCancel, 1, false),
+            (
+                if pair.busy {
+                    crate::i18n::t("settings.server.signing_in")
+                } else {
+                    crate::i18n::t("settings.server.sign_in")
+                },
+                Hit::ServerPairSubmit,
+                2,
+                true,
+            ),
         ];
         if setup.facts.android {
-            btn_labels.insert(1, ("Scan QR", Hit::ServerPairScanQr, 3, false));
+            btn_labels.insert(
+                1,
+                (crate::i18n::t("settings.server.scan_qr"), Hit::ServerPairScanQr, 3, false),
+            );
         }
         let widths: Vec<f32> = btn_labels
             .iter()
@@ -8241,7 +8263,12 @@ impl SetupView {
         text.draw(
             canvas,
             (x, y + 18.0 * u),
-            &text.fit("Connect with Server Key", 18.0 * u, Face::Bold, inner_w),
+            &text.fit(
+                crate::i18n::t("settings.server.modal_connect_title"),
+                18.0 * u,
+                Face::Bold,
+                inner_w,
+            ),
             18.0 * u,
             Face::Bold,
             c.text,
@@ -8280,7 +8307,14 @@ impl SetupView {
         y += 54.0 * u;
 
         // 2. Server Key input + Show/Hide toggle
-        text.draw(canvas, (x, y + 12.0 * u), "Server Key", 12.0 * u, Face::Bold, c.dim);
+        text.draw(
+            canvas,
+            (x, y + 12.0 * u),
+            crate::i18n::t("settings.server.server_key"),
+            12.0 * u,
+            Face::Bold,
+            c.dim,
+        );
         y += 20.0 * u;
         let reveal_w = 68.0 * u;
         let key_rect = Rect::new(x, y, (inner_w - reveal_w - 8.0 * u).max(120.0 * u), 40.0 * u);
@@ -8309,7 +8343,11 @@ impl SetupView {
         text.draw_centred(
             canvas,
             (rev_rect.x + rev_rect.w * 0.5, rev_rect.y + rev_rect.h * 0.5 + 4.5 * u),
-            if pair.reveal_key { "Hide" } else { "Show" },
+            if pair.reveal_key {
+                crate::i18n::t("common.hide")
+            } else {
+                crate::i18n::t("common.show")
+            },
             12.0 * u,
             Face::Bold,
             c.text,
@@ -8468,7 +8506,14 @@ impl SetupView {
 
         let x = card.x + pad;
         let mut y = card.y + pad;
-        text.draw(canvas, (x, y + 17.0 * u), "Create App Key", 17.5 * u, Face::Bold, c.text);
+        text.draw(
+            canvas,
+            (x, y + 17.0 * u),
+            crate::i18n::t("settings.server.create_key_title"),
+            17.5 * u,
+            Face::Bold,
+            c.text,
+        );
         y += 30.0 * u;
 
         if show_profile_bar {
@@ -8490,7 +8535,14 @@ impl SetupView {
         }
 
         // Key label
-        text.draw(canvas, (x, y + 11.0 * u), "Key Name", 11.5 * u, Face::Bold, c.dim);
+        text.draw(
+            canvas,
+            (x, y + 11.0 * u),
+            crate::i18n::t("settings.server.key_label"),
+            11.5 * u,
+            Face::Bold,
+            c.dim,
+        );
         y += 16.0 * u;
         let name_r = Rect::new(x, y, inner_w, 36.0 * u);
         crate::draw::draw_text_input(
@@ -8508,7 +8560,14 @@ impl SetupView {
         y += 46.0 * u;
 
         // Role selector pills
-        text.draw(canvas, (x, y + 11.0 * u), "Role", 11.5 * u, Face::Bold, c.dim);
+        text.draw(
+            canvas,
+            (x, y + 11.0 * u),
+            crate::i18n::t("settings.server.role_label"),
+            11.5 * u,
+            Face::Bold,
+            c.dim,
+        );
         y += 16.0 * u;
         let role_gap = 8.0 * u;
         let role_n = crate::access::AccessRole::ALL.len() as f32;
@@ -8545,7 +8604,12 @@ impl SetupView {
         text.draw(
             canvas,
             (x, y + 11.0 * u),
-            "Allowed Systems (optional comma list, e.g. nes, snes; blank = all)",
+            &text.fit(
+                crate::i18n::t("settings.server.allowed_systems"),
+                11.0 * u,
+                Face::Bold,
+                inner_w,
+            ),
             11.0 * u,
             Face::Bold,
             c.dim,
@@ -8602,7 +8666,7 @@ impl SetupView {
         text.draw_centred(
             canvas,
             (cancel_r.x + cancel_r.w * 0.5, cancel_r.y + cancel_r.h * 0.5 + 4.5 * u),
-            "Cancel",
+            crate::i18n::t("common.cancel"),
             13.0 * u,
             Face::Bold,
             c.text,
@@ -8612,7 +8676,7 @@ impl SetupView {
         text.draw_centred(
             canvas,
             (save_r.x + save_r.w * 0.5, save_r.y + save_r.h * 0.5 + 4.5 * u),
-            "Create App Key",
+            crate::i18n::t("settings.server.create_key_btn"),
             13.0 * u,
             Face::Bold,
             c.on_accent,
@@ -8745,7 +8809,14 @@ impl SetupView {
         }
 
         // Role selector pills
-        text.draw(canvas, (x, y + 11.0 * u), "Role", 11.5 * u, Face::Bold, c.dim);
+        text.draw(
+            canvas,
+            (x, y + 11.0 * u),
+            crate::i18n::t("settings.server.role_label"),
+            11.5 * u,
+            Face::Bold,
+            c.dim,
+        );
         y += 16.0 * u;
         let role_gap = 8.0 * u;
         let role_n = crate::access::AccessRole::ALL.len() as f32;
@@ -8788,7 +8859,12 @@ impl SetupView {
         text.draw(
             canvas,
             (x, y + 11.0 * u),
-            "Allowed Systems (optional comma list, e.g. nes, snes; blank = all)",
+            &text.fit(
+                crate::i18n::t("settings.server.allowed_systems"),
+                11.0 * u,
+                Face::Bold,
+                inner_w,
+            ),
             11.0 * u,
             Face::Bold,
             c.dim,
@@ -8844,11 +8920,11 @@ impl SetupView {
         let show_revoke = is_edit && pe.key_count > 0;
         let show_reset = is_default_policy && pe.can_reset_default;
         let submit_lbl = if is_default_policy {
-            "Save Policy"
+            crate::i18n::t("settings.server.save_policy")
         } else if is_edit {
-            "Save Profile"
+            crate::i18n::t("settings.server.save_profile")
         } else {
-            "Create Profile"
+            crate::i18n::t("settings.server.new_profile_title")
         };
         if show_revoke || show_reset {
             let bw = (inner_w - gap * 2.0) / 3.0;
@@ -8861,7 +8937,7 @@ impl SetupView {
             text.draw_centred(
                 canvas,
                 (cancel_r.x + cancel_r.w * 0.5, cancel_r.y + cancel_r.h * 0.5 + 4.5 * u),
-                "Cancel",
+                crate::i18n::t("common.cancel"),
                 12.5 * u,
                 Face::Bold,
                 c.text,
@@ -8915,7 +8991,7 @@ impl SetupView {
             text.draw_centred(
                 canvas,
                 (cancel_r.x + cancel_r.w * 0.5, cancel_r.y + cancel_r.h * 0.5 + 4.5 * u),
-                "Cancel",
+                crate::i18n::t("common.cancel"),
                 13.0 * u,
                 Face::Bold,
                 c.text,
@@ -8998,7 +9074,7 @@ impl SetupView {
         text.draw_centred(
             canvas,
             (app_btn.x + app_btn.w * 0.5, app_btn.y + app_btn.h * 0.5 + 4.0 * u),
-            "For the App",
+            crate::i18n::t("settings.server.qr_for_app"),
             11.5 * u,
             Face::Bold,
             if !setup.qr_browser_mode { c.on_accent } else { c.dim },
@@ -9006,7 +9082,7 @@ impl SetupView {
         text.draw_centred(
             canvas,
             (web_btn.x + web_btn.w * 0.5, web_btn.y + web_btn.h * 0.5 + 4.0 * u),
-            "For a Browser",
+            crate::i18n::t("settings.server.qr_for_browser"),
             11.5 * u,
             Face::Bold,
             if setup.qr_browser_mode { c.on_accent } else { c.dim },
@@ -9049,7 +9125,7 @@ impl SetupView {
         text.draw_centred(
             canvas,
             (save.x + save.w * 0.5, save.y + save.h * 0.5 + 4.5 * u),
-            "Save Image",
+            crate::i18n::t("settings.server.save_image"),
             12.5 * u,
             Face::Bold,
             c.on_accent,
@@ -9060,7 +9136,7 @@ impl SetupView {
         text.draw_centred(
             canvas,
             (copy.x + copy.w * 0.5, copy.y + copy.h * 0.5 + 4.5 * u),
-            "Copy Text",
+            crate::i18n::t("settings.server.copy_text"),
             12.5 * u,
             Face::Bold,
             c.text,
@@ -9070,7 +9146,7 @@ impl SetupView {
         text.draw_centred(
             canvas,
             (close.x + close.w * 0.5, close.y + close.h * 0.5 + 4.5 * u),
-            "Done",
+            crate::i18n::t("common.done"),
             12.5 * u,
             Face::Bold,
             c.text,

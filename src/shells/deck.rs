@@ -772,17 +772,22 @@ pub(crate) fn draw_deck_hero_stage(
         );
     }
     if group.versions.len() > 1 {
-        let vlbl = format!("{} Versions", group.versions.len());
+        let vlbl = crate::i18n::tf(
+            "home.versions.n_versions",
+            &[("count", &group.versions.len().to_string())],
+        );
         push_pill(canvas, home, &mut bx, &mut pill_y, &vlbl, glass, glass_border, ink_soft, None);
     }
     if crate::remote::id_of(&game.path).is_none() {
         use crate::library::IdKind;
         let (id_lbl, id_col) = match game.id_kind {
-            IdKind::Hash => ("VERIFIED", Rgba::hex(0x22c55e)),
-            IdKind::Manual => ("MANUAL", c.accent),
-            IdKind::Name => ("NAME MATCH", Rgba::hex(0x38bdf8)),
-            IdKind::None if home.library.is_working() => ("IDENTIFYING", Rgba::hex(0xf59e0b)),
-            IdKind::None => ("UNIDENTIFIED", Rgba::hex(0xf59e0b)),
+            IdKind::Hash => (game.id_kind.label().to_uppercase(), Rgba::hex(0x22c55e)),
+            IdKind::Manual => (game.id_kind.label().to_uppercase(), c.accent),
+            IdKind::Name => (game.id_kind.label().to_uppercase(), Rgba::hex(0x38bdf8)),
+            IdKind::None if home.library.is_working() => {
+                (crate::i18n::t("meta.scan.scanning").to_uppercase(), Rgba::hex(0xf59e0b))
+            }
+            IdKind::None => (game.id_kind.label().to_uppercase(), Rgba::hex(0xf59e0b)),
         };
         let id_fg =
             if light && !dark_banner_ink { id_col.darken(0.32) } else { id_col.lighten(0.24) };
@@ -791,7 +796,7 @@ pub(crate) fn draw_deck_hero_stage(
             home,
             &mut bx,
             &mut pill_y,
-            id_lbl,
+            &id_lbl,
             id_col.alpha(if light && !dark_banner_ink { 28 } else { 42 }),
             id_col.alpha(185),
             id_fg,
@@ -884,9 +889,9 @@ pub(crate) fn draw_deck_hero_stage(
         }
         if let Some(p) = &f.players {
             bits.push(if p.value == 1 {
-                "1 Player".into()
+                crate::i18n::t("home.players_one").into()
             } else {
-                format!("{} Players", p.value)
+                crate::i18n::tf("home.players_many", &[("count", &p.value.to_string())])
             });
         }
     }
@@ -947,9 +952,15 @@ pub(crate) fn draw_deck_hero_stage(
     };
 
     // 5. Glowing Pill CTA Row(s)
-    let play_lbl = if home.picker_open() { "SWITCH GAME" } else { "PLAY" };
+    let play_lbl_owned = if home.picker_open() {
+        crate::i18n::t("room.change_game").to_uppercase()
+    } else {
+        crate::i18n::t("common.play").to_uppercase()
+    };
+    let play_lbl = play_lbl_owned.as_str();
     let fav_col = Rgba::hex(0xf5b942);
-    let fav_lbl = if is_fav { "Favorited" } else { "Favorite" };
+    let fav_lbl =
+        if is_fav { crate::i18n::t("common.favorited") } else { crate::i18n::t("common.favorite") };
     home.deck_nav.has_details = true;
     home.deck_nav.is_slim_grid = false;
 
@@ -974,7 +985,7 @@ pub(crate) fn draw_deck_hero_stage(
         };
         let (primary_hit, _) = home.primary_launch();
         let play_lbl = if primary_hit == Hit::DetailStream && !home.picker_open() {
-            "Stream"
+            crate::i18n::t("common.stream")
         } else {
             play_lbl
         };
@@ -1062,8 +1073,11 @@ pub(crate) fn draw_deck_hero_stage(
             row2.push((fav_lbl, Hit::DetailFavorite, FocusZone::Details(1)));
         }
         let (west_full, west_short, _) = home.west_action_label();
-        let (v_lbl, a_lbl) =
-            if row2.is_empty() { (west_full.as_str(), "... Actions") } else { (west_short, "...") };
+        let (v_lbl, a_lbl) = if row2.is_empty() {
+            (west_full.as_str(), crate::i18n::t("common.actions_dots"))
+        } else {
+            (west_short, "...")
+        };
         row2.push((v_lbl, Hit::Versions, FocusZone::Details(2)));
         if !home.picker_hides(Hit::DetailActions) {
             row2.push((a_lbl, Hit::DetailActions, FocusZone::Details(3)));
@@ -1105,8 +1119,9 @@ pub(crate) fn draw_deck_hero_stage(
             home.text.width(label, size * u, Face::Bold) + more * u
         };
         let (primary_hit, _) = home.primary_launch();
+        let stream_upper = crate::i18n::t("common.stream").to_uppercase();
         let play_lbl = if primary_hit == Hit::DetailStream && !home.picker_open() {
-            "STREAM"
+            stream_upper.as_str()
         } else {
             play_lbl
         };
@@ -1121,8 +1136,13 @@ pub(crate) fn draw_deck_hero_stage(
         // All buttons are always there: where the row is short, with shorter labels, and then with icons.
         let show_fav = !home.picker_hides(Hit::DetailFavorite);
         let show_act = !home.picker_hides(Hit::DetailActions);
+        let actions_dots = crate::i18n::t("common.actions_dots");
         let sizes = [
-            [bold(fav_lbl, 13.5, 46.0), bold(v_lbl, 13.5, 48.0), 104.0 * u],
+            [
+                bold(fav_lbl, 13.5, 46.0),
+                bold(v_lbl, 13.5, 48.0),
+                bold(actions_dots, 13.5, 24.0).max(104.0 * u),
+            ],
             [cta_h, bold(west_short, 13.5, 48.0), cta_h],
             [cta_h; 3],
         ]
@@ -1260,7 +1280,7 @@ pub(crate) fn draw_deck_hero_stage(
             home.text.draw_centred(
                 canvas,
                 (ar.x + ar.w * 0.5, ar.y + cta_h * 0.5 + 5.0 * u),
-                if size == 0 { "... Actions" } else { "..." },
+                if size == 0 { actions_dots } else { "..." },
                 13.5 * u,
                 Face::Bold,
                 ink_main,
@@ -1330,7 +1350,7 @@ pub(crate) fn draw_deck_hero_stage(
         home.text.draw(
             canvas,
             (si.x + 4.0 * u, core_y + 16.0 * u),
-            "Active Core",
+            crate::i18n::t("home.active_core"),
             12.0 * u,
             Face::Regular,
             ink_soft,
@@ -1363,15 +1383,19 @@ pub(crate) fn draw_rail_header(
 ) {
     let c = home.theme.colours;
     let tab_title = match home.tabs().get(home.tab).copied() {
-        Some(TabKind::Favorites) => "FAVORITES".to_owned(),
-        Some(TabKind::All) => "ALL GAMES".to_owned(),
+        Some(TabKind::Favorites) => crate::i18n::t("common.favorites").to_uppercase(),
+        Some(TabKind::All) => crate::i18n::t("home.all_games").to_uppercase(),
         Some(TabKind::System(s)) => SYSTEMS[s].label.to_ascii_uppercase(),
-        None => "LIBRARY".to_owned(),
+        None => crate::i18n::t("common.library").to_uppercase(),
     };
     let cy = rect.y + rect.h * 0.5;
     let tw =
         home.text.draw(canvas, (rect.x, cy + 4.5 * u), &tab_title, 12.5 * u, Face::Bold, c.dim);
-    let cnt_lbl = if count == 1 { "1 TITLE".to_owned() } else { format!("{count} TITLES") };
+    let cnt_lbl = if count == 1 {
+        crate::i18n::t("home.search.one_title").to_uppercase()
+    } else {
+        crate::i18n::tf("home.search.n_titles", &[("count", &count.to_string())]).to_uppercase()
+    };
     let cw = home.text.width(&cnt_lbl, 10.8 * u, Face::MonoBold) + 16.0 * u;
     let cnt_r = Rect::new(rect.x + tw + 10.0 * u, cy - 10.0 * u, cw, 20.0 * u);
     canvas.rounded(cnt_r, 10.0 * u, c.raised.alpha(190));

@@ -919,12 +919,20 @@ impl SettingValues {
         }
     }
 
-    /// Formats an integer value for player-facing display.
+    /// Formats an integer value for player-facing display (localized in the active UI language).
     #[must_use]
     pub fn format_display(&self, value: i32) -> String {
         match self {
-            Self::Toggle => if value != 0 { "On" } else { "Off" }.into(),
-            Self::Choice(names) => names.get(value.max(0) as usize).cloned().unwrap_or_default(),
+            Self::Toggle => crate::i18n::t(if value != 0 {
+                "core_setting.value.on"
+            } else {
+                "core_setting.value.off"
+            })
+            .into(),
+            Self::Choice(names) => {
+                let raw = names.get(value.max(0) as usize).map_or("", String::as_str);
+                localized_value(raw).into_owned()
+            }
             Self::Range { unit, .. } => format!("{value}{unit}"),
         }
     }
@@ -1192,33 +1200,33 @@ impl SettingCategory {
 
     /// Short title shown in category list and breadcrumb headers.
     #[must_use]
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Video => "Video",
-            Self::Audio => "Audio",
-            Self::System => "System",
-            Self::Enhancements => "Enhancements",
-            Self::Input => "Input & Accessories",
-            Self::Streaming => "Streaming",
+            Self::Video => crate::i18n::t("core_setting.category.video"),
+            Self::Audio => crate::i18n::t("core_setting.category.audio"),
+            Self::System => crate::i18n::t("core_setting.category.system"),
+            Self::Enhancements => crate::i18n::t("core_setting.category.enhancements"),
+            Self::Input => crate::i18n::t("core_setting.category.input"),
+            Self::Streaming => crate::i18n::t("core_setting.category.streaming"),
         }
     }
 
     /// Short one-line subtitle for the category row.
     #[must_use]
-    pub const fn subtitle(self) -> &'static str {
+    pub fn subtitle(self) -> &'static str {
         match self {
-            Self::Video => "Aspect ratio, scaling, and picture filters",
-            Self::Audio => "Volume and sound output options",
-            Self::System => "Console model, region, and hardware options",
-            Self::Enhancements => "Overclocking, sprite limits, and visual extras",
-            Self::Input => "Controller ports, rumble, and accessories",
-            Self::Streaming => "Codec, bitrate/CRF, audio bitrate, and stats HUD",
+            Self::Video => crate::i18n::t("core_setting.category_sub.video"),
+            Self::Audio => crate::i18n::t("core_setting.category_sub.audio"),
+            Self::System => crate::i18n::t("core_setting.category_sub.system"),
+            Self::Enhancements => crate::i18n::t("core_setting.category_sub.enhancements"),
+            Self::Input => crate::i18n::t("core_setting.category_sub.input"),
+            Self::Streaming => crate::i18n::t("core_setting.category_sub.streaming"),
         }
     }
 
     /// Alias for [`Self::subtitle`].
     #[must_use]
-    pub const fn summary(self) -> &'static str {
+    pub fn summary(self) -> &'static str {
         self.subtitle()
     }
 }
@@ -1438,121 +1446,175 @@ pub fn classify(
     (cat, description_for(emulator, setting_id))
 }
 
-fn description_for(_emulator: &str, id: &str) -> &'static str {
-    match id {
-        "fullscreen" => "Switch between borderless fullscreen and windowed display.",
-        "aspect" => "Display aspect ratio: 4:3 TV, native console pixels, 16:9, or window stretch.",
-        "integer_scale" => {
-            "Scale video by whole multiples of the console's lines for razor-sharp pixels."
-        }
-        "vsync" => "Synchronize frame presentation with your monitor refresh rate.",
-        "show_fps" => "Display live frames per second in the top-left corner.",
-        "volume" => "Master output audio volume for the running game.",
-        "rumble" => "Enable controller vibration feedback when supported by the game.",
-        "render_scale" => "Internal 3D rendering resolution multiplier.",
-        "widescreen" => "Render native 16:9 widescreen geometry where supported.",
-        "fxaa" | "anti_aliasing" => "Smooth jagged polygon edges with post-process or hardware AA.",
-        "anisotropy" => "Sharpen angled 3D textures using anisotropic filtering.",
-        "tex_filter" | "texture_filter" => "Texture sampling filter mode for 3D polygons.",
-        "deinterlace" => "Deinterlacing filter for interlaced console video modes.",
-        "port1_card" | "port2_card" => {
-            "Attach or detach a PlayStation 2 8 MB memory card in this slot."
-        }
-        "port_a_vmu" | "port_b_vmu" => {
-            "Attach or detach a Dreamcast 128 KB Visual Memory Unit in this controller port."
-        }
-        "slot_a_card" | "slot_b_card" => "Attach or detach a GameCube memory card in this slot.",
-        "progressive_scan" => {
-            "Output progressive 480p video instead of interlaced 480i where supported."
-        }
-        "pal60" => "Output 60 Hz video timing on PAL software that supports PAL60.",
-        "dsp" => "GameCube DSP audio execution mode (HLE or LLE).",
-        "cable" => "Dreamcast video output cable type (VGA 480p, RGB, or Composite).",
-        "broadcast" => "Dreamcast video broadcast timing standard (Auto, NTSC, PAL, or PAL60).",
-        "vmu_overlay" => "Display the active 48x32 VMU LCD screen as a corner HUD overlay.",
-        "tex_upscale" => "Real-time CPU pixel-art texture upscaler (EPX 2x or 4x) for 3D textures.",
-        "palette" | "shades" | "mono_palette" | "f18a_palette" => {
-            "Choose the color palette or custom palette file for display output."
-        }
-        "overscan" | "crop_overscan" | "hide_left_bar" => {
-            "Trim TV overscan borders or blanking bars around the active picture."
-        }
-        "ntsc_filter" | "ntsc_blend" | "hires_blend" => {
-            "Simulate composite NTSC color blending and artifacting."
-        }
-        "color_correction" | "colour_correction" => {
-            "Adjust handheld LCD color gamut to match real hardware screens."
-        }
-        "frame_blending" | "lcd_ghosting" | "phosphor" | "frame_mix" => {
-            "Blend adjacent frames to reproduce LCD response or CRT phosphor persistence."
-        }
-        "no_sprite_limit" => {
-            "Remove original hardware per-scanline sprite limits to reduce flicker."
-        }
-        "cpu_overclock" | "cpu_speed" => "Increase emulated CPU clock speed to reduce slowdown.",
-        "hd_packs" | "hd_textures" => "Load custom high-definition replacement tiles or textures.",
-        "region" => "Console video standard and region (Auto detects from game metadata).",
-        "screen_layout" => "Arrange dual screens vertically, side by side, or single-screen focus.",
-        "screen_rotation" | "rotation" => "Rotate handheld screen orientation for vertical games.",
-        "swap_screens" => "Swap which dual-screen panel appears in the primary slot.",
-        "cd_speed" | "disc_speed" | "fds_fast_load" => {
-            "Control optical or disk drive read speed (original timing or faster loading)."
-        }
-        "keypad_opacity" => "Transparency of the on-screen numeric keypad overlay.",
-        "zapper_crosshair" | "phaser_crosshair" => {
-            "Show an aiming crosshair when using a light gun."
-        }
-        "cpu" => "Choose how the console's processor is emulated.",
-        "gpu" => "Choose which graphics card renders the game.",
-        "hrtf" => "Enable 3D positional audio for headphones.",
-        "analog_mode" => {
-            "Choose DualShock analog stick mode (Auto lets games switch, or force Analog/Digital)."
-        }
-        "turbo_cross" | "turbo_circle" => "Autofire rate for holding the Cross or Circle button.",
-        "cache_shaders" => "Store compiled shaders on disk to reduce stuttering.",
-        "docked" => "Run the console docked (TV output) or handheld (portable profile).",
-        "fps_limit" => "Cap the maximum presentation frame rate (Off uses the game's own pace).",
-        "texture_compression" => {
-            "Transcode compressed guest textures (BC3 reduces graphics memory usage)."
-        }
-        "memory_use" => "Choose graphics memory budget (Normal or High for larger GPUs).",
-        "async_shaders" => {
-            "Compile graphics pipelines asynchronously to reduce shader stutter during gameplay."
-        }
-        "stream_stats_overlay" => {
-            "MangoHud-style stream overlay: Off, Compact (FPS & latency), or Detailed (with frametime graph)."
-        }
-        "stream_encoder" => "Video codec used to compress the live server stream.",
-        "stream_fullcolor" => {
-            "Encode 4:4:4 chroma for sharper pixel edges and text (uses more bandwidth)."
-        }
-        "stream_rate_control" => {
-            "Constant Bitrate (CBR) for steady network usage, or Constant Quality (CRF) for adaptive quality."
-        }
-        "stream_bitrate" => {
-            "Video bitrate (CBR). Auto follows the stream's size and frame rate; pick a rate to hold it."
-        }
-        "stream_crf" => {
-            "Constant quality factor (lower values are sharper, higher values save bandwidth)."
-        }
-        "stream_paint_over" => {
-            "Refine still scenes to a crisper quality pass when the picture stops moving (CRF mode)."
-        }
-        "stream_turbo" => "Push every frame immediately without waiting for idle refinement.",
-        "stream_use_cpu" => "Encode video on the server CPU instead of hardware GPU acceleration.",
-        "stream_cpu_threads" => {
-            "Allow multithreaded software encoding (automatically capped at retro resolutions)."
-        }
-        "stream_audio_bitrate" => "Opus stereo audio bitrate for the live stream.",
-        "stream_volume" => "Playback volume of the live audio stream.",
-        "stream_antialiasing" => {
-            "Smooth scaled pixels with bilinear filtering. Turn off for crisp retro pixels."
-        }
-        "stream_scale" => {
-            "Auto draws the game at the size it takes on your screen, with sharp pixels, like a local window. Off sends the console's own frame for the browser to stretch."
-        }
-        _ => "",
+/// Returns the localized player-facing label for a core or app setting ID, falling back to the
+/// core's English `fallback` label when English is active or when the ID is not yet in the
+/// frontend i18n catalog.
+#[must_use]
+pub fn localized_label<'a>(setting_id: &str, fallback: &'a str) -> &'a str {
+    if crate::i18n::current() == crate::i18n::Locale::En {
+        return fallback;
     }
+    let key = format!("core_setting.label.{setting_id}");
+    crate::i18n::t_or(&key, fallback)
+}
+
+/// Returns the localized player-facing display string for common core setting choice values
+/// (`On`, `Off`, `Auto`, `Console`, `Stretch`, `High`, `Side-by-Side`, etc.), leaving hardware
+/// tokens and numeric values (such as `4:3`, `16:9`, `H.264`, `75%`, `128 kbps`) unchanged.
+#[must_use]
+pub fn localized_value(raw: &str) -> std::borrow::Cow<'_, str> {
+    let key = match raw {
+        "On" => "core_setting.value.on",
+        "Off" => "core_setting.value.off",
+        "Auto" => "core_setting.value.auto",
+        "Automatic" => "core_setting.value.automatic",
+        "Default" => "core_setting.value.default",
+        "None" => "core_setting.value.none",
+        "Console" => "core_setting.value.console",
+        "Stretch" => "core_setting.value.stretch",
+        "Compact" => "core_setting.value.compact",
+        "Detailed" => "core_setting.value.detailed",
+        "Normal" => "core_setting.value.normal",
+        "Standard" => "core_setting.value.standard",
+        "Native" => "core_setting.value.native",
+        "Low" => "core_setting.value.low",
+        "Medium" => "core_setting.value.medium",
+        "High" => "core_setting.value.high",
+        "Fast" => "core_setting.value.fast",
+        "Accurate" => "core_setting.value.accurate",
+        "Authentic" => "core_setting.value.authentic",
+        "Always" => "core_setting.value.always",
+        "Nearest" => "core_setting.value.nearest",
+        "Bilinear" => "core_setting.value.bilinear",
+        "Linear" => "core_setting.value.linear",
+        "Cubic" => "core_setting.value.cubic",
+        "Software" => "core_setting.value.software",
+        "Horizontal" => "core_setting.value.horizontal",
+        "Vertical" => "core_setting.value.vertical",
+        "Side-by-Side" => "core_setting.value.side_by_side",
+        "Top only" => "core_setting.value.top_only",
+        "Bottom only" => "core_setting.value.bottom_only",
+        "Landscape" => "core_setting.value.landscape",
+        "Left" => "core_setting.value.left",
+        "Right" => "core_setting.value.right",
+        "Mono" => "core_setting.value.mono",
+        "Stereo" => "core_setting.value.stereo",
+        "Color" => "core_setting.value.color",
+        "Grayscale" | "Greyscale" => "core_setting.value.grayscale",
+        "Random" => "core_setting.value.random",
+        "Shared" => "core_setting.value.shared",
+        "Per-Game" => "core_setting.value.per_game",
+        "Ejected" => "core_setting.value.ejected",
+        "Analog" => "core_setting.value.analog",
+        "Digital" => "core_setting.value.digital",
+        "Force Analog" => "core_setting.value.force_analog",
+        "Force Digital" => "core_setting.value.force_digital",
+        "Force On" => "core_setting.value.force_on",
+        "Unfiltered" => "core_setting.value.unfiltered",
+        "Vibrant" => "core_setting.value.vibrant",
+        "Blend" => "core_setting.value.blend",
+        "Blur" => "core_setting.value.blur",
+        "Light" => "core_setting.value.light",
+        "Strong" => "core_setting.value.strong",
+        "Interpreter" => "core_setting.value.interpreter",
+        "Controller" => "core_setting.value.controller",
+        "Mouse" => "core_setting.value.mouse",
+        "Keyboard" => "core_setting.value.keyboard",
+        "Light Gun" | "Light gun" => "core_setting.value.light_gun",
+        "Paddle" => "core_setting.value.paddle",
+        "Wheel" => "core_setting.value.wheel",
+        "Europe" => "core_setting.value.europe",
+        "Japan" => "core_setting.value.japan",
+        "North America" => "core_setting.value.north_america",
+        "Americas" => "core_setting.value.americas",
+        "Rest of World" => "core_setting.value.rest_of_world",
+        "Square" => "core_setting.value.square",
+        "Game" => "core_setting.value.game",
+        "English" => "core_setting.value.english",
+        "French" => "core_setting.value.french",
+        "German" => "core_setting.value.german",
+        "Italian" => "core_setting.value.italian",
+        "Spanish" => "core_setting.value.spanish",
+        "Dutch" => "core_setting.value.dutch",
+        "Japanese" => "core_setting.value.japanese",
+        "Korean" => "core_setting.value.korean",
+        _ => return std::borrow::Cow::Borrowed(raw),
+    };
+    std::borrow::Cow::Borrowed(crate::i18n::t(key))
+}
+
+fn description_for(_emulator: &str, id: &str) -> &'static str {
+    let key = match id {
+        "fullscreen" => "core_setting.desc.fullscreen",
+        "aspect" => "core_setting.desc.aspect",
+        "integer_scale" => "core_setting.desc.integer_scale",
+        "vsync" => "core_setting.desc.vsync",
+        "show_fps" => "core_setting.desc.show_fps",
+        "volume" => "core_setting.desc.volume",
+        "rumble" => "core_setting.desc.rumble",
+        "render_scale" => "core_setting.desc.render_scale",
+        "widescreen" => "core_setting.desc.widescreen",
+        "fxaa" | "anti_aliasing" | "aa" => "core_setting.desc.fxaa",
+        "anisotropy" => "core_setting.desc.anisotropy",
+        "tex_filter" | "texture_filter" => "core_setting.desc.tex_filter",
+        "deinterlace" => "core_setting.desc.deinterlace",
+        "port1_card" | "port2_card" => "core_setting.desc.port1_card",
+        "port_a_vmu" | "port_b_vmu" => "core_setting.desc.port_a_vmu",
+        "slot_a_card" | "slot_b_card" => "core_setting.desc.slot_a_card",
+        "progressive_scan" => "core_setting.desc.progressive_scan",
+        "pal60" => "core_setting.desc.pal60",
+        "dsp" => "core_setting.desc.dsp",
+        "cable" => "core_setting.desc.cable",
+        "broadcast" => "core_setting.desc.broadcast",
+        "vmu_overlay" => "core_setting.desc.vmu_overlay",
+        "tex_upscale" => "core_setting.desc.tex_upscale",
+        "palette" | "shades" | "mono_palette" | "f18a_palette" => "core_setting.desc.palette",
+        "overscan" | "crop_overscan" | "hide_left_bar" => "core_setting.desc.overscan",
+        "ntsc_filter" | "ntsc_blend" | "hires_blend" => "core_setting.desc.ntsc_filter",
+        "color_correction" | "colour_correction" => "core_setting.desc.color_correction",
+        "frame_blending" | "lcd_ghosting" | "phosphor" | "frame_mix" => {
+            "core_setting.desc.frame_blending"
+        }
+        "no_sprite_limit" => "core_setting.desc.no_sprite_limit",
+        "cpu_overclock" | "cpu_speed" => "core_setting.desc.cpu_overclock",
+        "hd_packs" | "hd_textures" => "core_setting.desc.hd_packs",
+        "region" => "core_setting.desc.region",
+        "screen_layout" => "core_setting.desc.screen_layout",
+        "screen_rotation" | "rotation" => "core_setting.desc.screen_rotation",
+        "swap_screens" => "core_setting.desc.swap_screens",
+        "cd_speed" | "disc_speed" | "fds_fast_load" => "core_setting.desc.cd_speed",
+        "keypad_opacity" => "core_setting.desc.keypad_opacity",
+        "zapper_crosshair" | "phaser_crosshair" | "crosshair" => {
+            "core_setting.desc.zapper_crosshair"
+        }
+        "cpu" => "core_setting.desc.cpu",
+        "gpu" => "core_setting.desc.gpu",
+        "hrtf" => "core_setting.desc.hrtf",
+        "analog_mode" => "core_setting.desc.analog_mode",
+        "turbo_cross" | "turbo_circle" => "core_setting.desc.turbo_cross",
+        "cache_shaders" => "core_setting.desc.cache_shaders",
+        "docked" => "core_setting.desc.docked",
+        "fps_limit" => "core_setting.desc.fps_limit",
+        "texture_compression" => "core_setting.desc.texture_compression",
+        "memory_use" => "core_setting.desc.memory_use",
+        "async_shaders" => "core_setting.desc.async_shaders",
+        "stream_stats_overlay" => "core_setting.desc.stream_stats_overlay",
+        "stream_encoder" => "core_setting.desc.stream_encoder",
+        "stream_fullcolor" => "core_setting.desc.stream_fullcolor",
+        "stream_rate_control" => "core_setting.desc.stream_rate_control",
+        "stream_bitrate" => "core_setting.desc.stream_bitrate",
+        "stream_crf" => "core_setting.desc.stream_crf",
+        "stream_paint_over" => "core_setting.desc.stream_paint_over",
+        "stream_turbo" => "core_setting.desc.stream_turbo",
+        "stream_use_cpu" => "core_setting.desc.stream_use_cpu",
+        "stream_cpu_threads" => "core_setting.desc.stream_cpu_threads",
+        "stream_audio_bitrate" => "core_setting.desc.stream_audio_bitrate",
+        "stream_volume" => "core_setting.desc.stream_volume",
+        "stream_antialiasing" => "core_setting.desc.stream_antialiasing",
+        "stream_scale" => "core_setting.desc.stream_scale",
+        _ => return "",
+    };
+    crate::i18n::t(key)
 }
 
 /// Per-game override file path inside a core's data directory (`<core_data>/games/<game_id>.txt`).
@@ -1763,5 +1825,31 @@ mod tests {
         assert_eq!(range.parse("120"), None);
         assert_eq!(range.format_display(75), "75%");
         assert_eq!(range.step(100, true, false), 100);
+    }
+
+    #[test]
+    fn core_settings_localize_labels_descriptions_categories_and_values() {
+        crate::i18n::set_locale(crate::i18n::Locale::Es);
+        assert_eq!(SettingCategory::Video.label(), "Vídeo");
+        assert_eq!(SettingCategory::Enhancements.label(), "Mejoras");
+        assert_eq!(localized_label("render_scale", "Internal resolution"), "Resolución interna");
+        assert_eq!(localized_label("widescreen", "Widescreen (16:9)"), "Pantalla ancha (16:9)");
+        assert_eq!(localized_label("future_unseen_opt", "Future Option"), "Future Option");
+        assert_eq!(SettingValues::Toggle.format_display(1), "Activado");
+        assert_eq!(SettingValues::Toggle.format_display(0), "Desactivado");
+        assert_eq!(localized_value("Stretch"), "Estirar");
+        assert_eq!(localized_value("16:9"), "16:9");
+        assert!(
+            description("render_scale").contains("Resolución")
+                || description("render_scale").contains("resolución")
+        );
+
+        crate::i18n::set_locale(crate::i18n::Locale::Ja);
+        assert_eq!(SettingCategory::Audio.label(), "オーディオ");
+        assert_eq!(localized_label("render_scale", "Internal resolution"), "内部解像度");
+        assert_eq!(SettingValues::Toggle.format_display(1), "オン");
+        assert_eq!(localized_value("Compact"), "コンパクト");
+
+        crate::i18n::set_locale(crate::i18n::Locale::En);
     }
 }

@@ -1629,7 +1629,7 @@ impl RoomUi {
             self.draw_peeks(canvas, &mut text, &p, (w, y));
         }
         if self.lost {
-            let words = "The connection was lost. Connecting again…";
+            let words = crate::i18n::t("room.connection_lost");
             self.draw_notice(canvas, &mut text, &p, w, &[words]);
         } else if let Some(format) = room.state.cannot_play(room.you) {
             let whose = match (room.hosting(), forge_stream::caps::format_of(format).1) {
@@ -1748,20 +1748,20 @@ impl RoomUi {
         };
         let Some((rect, hit)) = at else { return };
         let words = match hit {
-            Hit::Games => "Games",
-            Hit::People => "People",
-            Hit::Menu => "The game's menu",
-            Hit::Mute if self.muted => "Turn the game's sound on",
-            Hit::Mute => "Turn the game's sound off",
-            Hit::Reload => "Reload the stream",
-            Hit::Fullscreen if self.fullscreen => "Leave fullscreen",
-            Hit::Fullscreen => "Fullscreen",
-            Hit::InviteFront => "Invite someone",
-            Hit::MicToggle if self.local_mic => "Turn your microphone off",
-            Hit::MicToggle => "Turn your microphone on",
-            Hit::CamToggle if self.local_cam => "Turn your webcam off",
-            Hit::CamToggle => "Turn your webcam on",
-            Hit::MediaSettings => "Microphone and webcam settings",
+            Hit::Games => crate::i18n::t("common.games"),
+            Hit::People => crate::i18n::t("room.people"),
+            Hit::Menu => crate::i18n::t("room.tip.game_menu"),
+            Hit::Mute if self.muted => crate::i18n::t("room.tip.sound_on"),
+            Hit::Mute => crate::i18n::t("room.tip.sound_off"),
+            Hit::Reload => crate::i18n::t("room.tip.reload_stream"),
+            Hit::Fullscreen if self.fullscreen => crate::i18n::t("room.tip.leave_fullscreen"),
+            Hit::Fullscreen => crate::i18n::t("room.tip.fullscreen"),
+            Hit::InviteFront => crate::i18n::t("room.tip.invite"),
+            Hit::MicToggle if self.local_mic => crate::i18n::t("room.tip.mic_off"),
+            Hit::MicToggle => crate::i18n::t("room.tip.mic_on"),
+            Hit::CamToggle if self.local_cam => crate::i18n::t("room.tip.cam_off"),
+            Hit::CamToggle => crate::i18n::t("room.tip.cam_on"),
+            Hit::MediaSettings => crate::i18n::t("room.tip.media_settings"),
             Hit::Star(id) if room.state.speaker == Some(id) => "No longer the speaker",
             Hit::Star(_) => "Make the speaker",
             Hit::MuteVoice(id) if self.muted_voices.contains(&id) => "Hear them again",
@@ -2093,7 +2093,8 @@ impl RoomUi {
         text.draw_icon(canvas, icon, ui::LIST, 24.0 * s, p.accent_text);
         if words {
             let base = (cx, cy + 20.0 * s);
-            text.draw_centred(canvas, base, "MENU", 13.0 * e, self.face_b, p.accent_text);
+            let menu_lbl = crate::i18n::t("common.menu").to_uppercase();
+            text.draw_centred(canvas, base, &menu_lbl, 13.0 * e, self.face_b, p.accent_text);
         }
     }
 
@@ -2360,8 +2361,8 @@ impl RoomUi {
         }
 
         let label = match (mine, member.role) {
-            (true, Role::Host) => "Host",
-            (true, _) => "You",
+            (true, Role::Host) => crate::i18n::t("room.host"),
+            (true, _) => crate::i18n::t("room.you"),
             _ => &member.name,
         };
         let size = if m.low { 13.0 * e } else { 15.0 * e };
@@ -2490,8 +2491,20 @@ impl RoomUi {
             let total = 2.0 * bh + gap;
             let mut by = inner.y + (inner.h - total) / 2.0;
             let labels = [
-                (true, ["Player Invite Link", "Player Link", "Player"]),
-                (false, ["Viewer Invite Link", "Viewer Link", "Viewer"]),
+                (
+                    true,
+                    [
+                        crate::i18n::t("room.invite_player_long"),
+                        crate::i18n::t("room.invite_player_short"),
+                    ],
+                ),
+                (
+                    false,
+                    [
+                        crate::i18n::t("room.invite_viewer_long"),
+                        crate::i18n::t("room.invite_viewer_short"),
+                    ],
+                ),
             ];
             for (play, labels) in labels {
                 let b = Rect::new(inner.x, by, inner.w, bh);
@@ -2510,7 +2523,7 @@ impl RoomUi {
                     let size = (bh * 0.41).clamp(12.0 * u, 15.0 * u);
                     text.width(words, size, label_face) + 48.0 * s <= r.w - 2.0 * edge
                 };
-                let label = labels.into_iter().find(|l| fits(l)).unwrap_or(labels[2]);
+                let label = labels.into_iter().find(|l| fits(l)).unwrap_or(labels[1]);
                 let words = flash.unwrap_or_else(|| label.to_owned());
                 crate::style::draw_button(
                     canvas,
@@ -2785,7 +2798,7 @@ impl RoomUi {
             text.draw(
                 canvas,
                 (field.x, field.y + form_h / 2.0 + 5.6 * s),
-                "Type a message...",
+                crate::i18n::t("room.type_message"),
                 15.0 * e,
                 self.face_r,
                 p.muted,
@@ -2855,8 +2868,8 @@ impl RoomUi {
             let r = Rect::new(x, y - height, width, height);
             crate::style::draw_surface(canvas, r, &self.theme, s, p.surface_alt, true);
             let want = match knock.wants {
-                Role::Player => "wants to play",
-                _ => "wants to watch",
+                Role::Player => crate::i18n::t("room.wants_to_play"),
+                _ => crate::i18n::t("room.wants_to_watch"),
             };
             let title = format!("{} {want}", knock.name);
             let fitted = text.fit(&title, 15.0 * e, self.face_b, width - 24.0 * s).into_owned();
@@ -2870,9 +2883,9 @@ impl RoomUi {
             );
             let by = r.y + r.h - 12.0 * s - btn_h;
             let choices = [
-                ("Play", Some(Role::Player), p.accent),
-                ("Watch", Some(Role::Viewer), p.surface),
-                ("Deny", None, p.danger),
+                (crate::i18n::t("common.play"), Some(Role::Player), p.accent),
+                (crate::i18n::t("room.watch"), Some(Role::Viewer), p.surface),
+                (crate::i18n::t("common.no"), None, p.danger),
             ];
             for (c, (label, role, fill)) in choices.into_iter().enumerate() {
                 let br = Rect::new(r.x + 12.0 * s + c as f32 * (btn_w + gap), by, btn_w, btn_h);
@@ -2976,7 +2989,7 @@ impl RoomUi {
         text.draw(
             canvas,
             (r.x + 14.0 * s, r.y + 33.0 * s),
-            "People",
+            crate::i18n::t("room.people"),
             18.0 * e,
             self.face_b,
             p.text,
@@ -3049,9 +3062,9 @@ impl RoomUi {
                 );
             }
             let role = match member.role {
-                Role::Host => "Runs the session",
-                Role::Player => "Player",
-                Role::Viewer => "Viewer",
+                Role::Host => crate::i18n::t("room.host"),
+                Role::Player => crate::i18n::t("room.invite_player_short"),
+                Role::Viewer => crate::i18n::t("room.invite_viewer_short"),
             };
             let rw =
                 text.draw(canvas, (tx, row.y + 44.0 * s), role, 13.0 * e, self.face_r, p.muted);
@@ -3150,9 +3163,9 @@ impl RoomUi {
             x += cr.w + 12.0 * s;
         }
         let (badge, badge_col) = if room.state.changing.is_some() {
-            ("STARTING THE NEXT GAME", c.accent)
+            (crate::i18n::t("room.starting_next"), c.accent)
         } else {
-            ("NOW PLAYING", c.accent)
+            (crate::i18n::t("room.now_playing"), c.accent)
         };
         canvas.fill(Rect::new(x, top + 3.0 * s, 8.0 * s, 8.0 * s), badge_col);
         let bw = text.draw(
@@ -3243,8 +3256,8 @@ impl RoomUi {
         };
         type Pick = fn(usize) -> Hit;
         let sections: [(&str, &str, Vec<Device>, String, Pick); 2] = [
-            ("Microphone", no_mics, mics, mic, Hit::MicPick),
-            ("Webcam", "No webcam was found.", cams, cam, Hit::CamPick),
+            (crate::i18n::t("room.microphone"), no_mics, mics, mic, Hit::MicPick),
+            (crate::i18n::t("room.camera"), "No webcam was found.", cams, cam, Hit::CamPick),
         ];
         // The system's own choice goes first; a list that is not there has one line in its place.
         let rows = |devices: &[Device]| if devices.is_empty() { 1 } else { devices.len() + 1 };
@@ -3259,7 +3272,14 @@ impl RoomUi {
         crate::style::draw_surface(canvas, r, &self.theme, s, p.surface, true);
         self.hits.push((r, Hit::Inside));
         let base = (r.x + pad, r.y + head / 2.0 + 7.5 * s);
-        text.draw(canvas, base, "Settings", 20.0 * e, self.face_b, p.accent_text);
+        text.draw(
+            canvas,
+            base,
+            crate::i18n::t("common.settings"),
+            20.0 * e,
+            self.face_b,
+            p.accent_text,
+        );
         canvas.fill(Rect::new(r.x, r.y + head - 1.0 * s, r.w, 1.0 * s), p.border_soft);
         let x =
             Rect::new(r.x + r.w - pad.min(16.0 * s) - 40.0 * s, r.y + 11.0 * s, 40.0 * s, 40.0 * s);
@@ -3284,7 +3304,7 @@ impl RoomUi {
             if devices.is_empty() {
                 let row = place(y);
                 canvas.rounded(row, 8.0 * s, p.bg);
-                let words = if known { none } else { "Looking for devices..." };
+                let words = if known { none } else { crate::i18n::t("room.looking_for_devices") };
                 let base = (row.x + 14.0 * s, row.y + row.h / 2.0 + 5.6 * s);
                 let words = text.fit(words, 15.0 * e, self.face_r, row.w - 28.0 * s);
                 text.draw(canvas, base, &words, 15.0 * e, self.face_r, p.muted);
@@ -3305,7 +3325,7 @@ impl RoomUi {
                 let edge = if here { p.accent } else { p.border_strong };
                 canvas.outline(row, 8.0 * s, if here { 2.0 * s } else { 1.0 * s }, edge);
                 let name = match at.checked_sub(1).map(|at| &devices[at].name) {
-                    None => "System default".to_owned(),
+                    None => crate::i18n::t("room.system_default").to_owned(),
                     Some(name) if name.is_empty() => format!("{label} {at}"),
                     Some(name) => name.clone(),
                 };
@@ -3339,13 +3359,20 @@ impl RoomUi {
         self.hits.push((Rect::new(0.0, 0.0, w, h), Hit::Inside));
         let width = (460.0 * s).min(w - 16.0 * s);
         let inner_w = width - 48.0 * s;
-        let words = "Please choose a username to join the session.";
+        let words = crate::i18n::t("room.choose_username");
         let lines = text.wrap(words, 15.5 * e, self.face_r, inner_w, 3);
         let height = 208.0 * s + lines.len() as f32 * 25.0 * s;
         let r = Rect::new((w - width) / 2.0, (h - height) / 2.0, width, height);
         crate::style::draw_surface(canvas, r, &self.theme, s, p.surface, true);
         let x = r.x + 24.0 * s;
-        text.draw(canvas, (x, r.y + 44.0 * s), "Welcome!", 22.0 * e, self.face_b, p.accent_text);
+        text.draw(
+            canvas,
+            (x, r.y + 44.0 * s),
+            crate::i18n::t("room.welcome_title"),
+            22.0 * e,
+            self.face_b,
+            p.accent_text,
+        );
         let mut y = r.y + 54.0 * s;
         for line in lines {
             y += 25.0 * s;
@@ -3358,7 +3385,7 @@ impl RoomUi {
         let base = (field.x + 12.0 * s, field.y + field.h / 2.0 + 6.2 * s);
         let size = 17.0 * e;
         if name.is_empty() {
-            text.draw(canvas, base, "Your Name", size, self.face_r, p.muted);
+            text.draw(canvas, base, crate::i18n::t("room.your_name"), size, self.face_r, p.muted);
         }
         let shown = text.fit_tail(name, size, self.face_r, inner_w - 26.0 * s).to_owned();
         let tw = text.draw(canvas, base, &shown, size, self.face_r, p.text);
@@ -3373,7 +3400,7 @@ impl RoomUi {
             text,
             join,
             None,
-            "Join",
+            crate::i18n::t("room.join"),
             true,
             self.hovered(join),
             &self.theme,
@@ -3390,7 +3417,7 @@ impl RoomUi {
         text.draw_centred(
             canvas,
             (w / 2.0, h / 2.0 - 10.0 * s),
-            "Disconnected",
+            crate::i18n::t("common.disconnected"),
             31.0 * e,
             self.face_b,
             p.accent_text,
@@ -3398,7 +3425,7 @@ impl RoomUi {
         text.draw_centred(
             canvas,
             (w / 2.0, h / 2.0 + 30.0 * s),
-            "The session has ended.",
+            crate::i18n::t("room.session_ended"),
             19.0 * e,
             self.face_r,
             p.text,
@@ -3416,7 +3443,17 @@ impl RoomUi {
         let leave = Rect::new((w - 200.0 * s) / 2.0, h / 2.0 + 92.0 * s, 200.0 * s, 48.0 * s);
         let lit = self.hovered(leave);
         let theme = self.theme;
-        crate::style::draw_button(canvas, text, leave, None, "Leave", true, lit, &theme, 1.28 * s);
+        crate::style::draw_button(
+            canvas,
+            text,
+            leave,
+            None,
+            crate::i18n::t("room.leave"),
+            true,
+            lit,
+            &theme,
+            1.28 * s,
+        );
         self.hits.push((leave, Hit::Leave));
     }
 
