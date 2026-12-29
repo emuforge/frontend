@@ -58,7 +58,8 @@ pub struct Front {
     last_input: InputSource,
     updater: crate::cores::CoreUpdater,
     last_updater_version: u64,
-    last_loaded_cores: usize,
+    last_loaded_gen: u64,
+    switching_channel: Option<(String, crate::cores::Channel)>,
     restart_required: Vec<String>,
     wants_quit_for_restart: bool,
     window_cmd: Option<WindowCommand>,
@@ -112,6 +113,9 @@ impl Front {
         home.search_limit_to_tab = settings.search_limit_to_tab;
         home.set_hide_unidentified(settings.hide_unidentified);
         home.set_sort_mode(settings.sort_mode);
+        home.ask_version_on_launch = settings.ask_version_on_launch;
+        home.pinned_versions = settings.pinned_versions.clone();
+        home.wrap_navigation = settings.nav.wrap_navigation;
         home.is_fullscreen = settings.fullscreen;
         home.mobile_mode = settings.mobile_mode;
         home.ports = settings.port_tunings();
@@ -138,7 +142,7 @@ impl Front {
         let docs_worker = crate::docs_viewer::DocsWorker::new(data.clone());
         let last_updater_version = updater.version();
         home.core_phase = updater.snapshot().phase;
-        let last_loaded_cores = crate::cores::loaded_count();
+        let last_loaded_gen = crate::cores::loaded_generation();
         let display =
             DisplayMetrics { scale: 1.0, insets: [0.0; 4], touch: android, dark_mode: None };
         let mut view = SetupView::default();
@@ -163,7 +167,8 @@ impl Front {
             last_input: InputSource::MouseKeyboard,
             updater,
             last_updater_version,
-            last_loaded_cores,
+            last_loaded_gen,
+            switching_channel: None,
             restart_required: Vec::new(),
             wants_quit_for_restart: false,
             window_cmd: None,
@@ -404,6 +409,7 @@ impl Front {
         self.home.rescan(&folders);
     }
 
+    #[allow(dead_code)]
     fn note_restart_required(&mut self, setting: impl Into<String>) {
         let name = setting.into();
         if !self.restart_required.contains(&name) {
@@ -523,6 +529,7 @@ impl Front {
             regvault_today,
             regvault_limit,
             core_snapshot,
+            scan_banner: crate::shells::scan_of(&self.home),
             pending_reports,
             restart_required: self.restart_required.clone(),
             game_titles,
@@ -656,6 +663,12 @@ impl Front {
             Effect::SortMode => {
                 self.home.set_sort_mode(self.settings.sort_mode);
             }
+            Effect::AskVersionOnLaunch => {
+                self.home.ask_version_on_launch = self.settings.ask_version_on_launch;
+            }
+            Effect::PinnedVersions => {
+                self.home.pinned_versions = self.settings.pinned_versions.clone();
+            }
             Effect::Fullscreen => {
                 self.home.is_fullscreen = self.settings.fullscreen;
                 self.fullscreen = Some(self.settings.fullscreen);
@@ -671,6 +684,9 @@ impl Front {
             Effect::Ports => {
                 self.home.ports = self.settings.port_tunings();
             }
+            Effect::Nav => {
+                self.home.wrap_navigation = self.settings.nav.wrap_navigation;
+            }
             Effect::SwitchCoreChannel(emu_id) => {
                 let Some(next) = crate::cores::next_choice(&self.settings, &emu_id) else { return };
                 if cfg!(target_family = "wasm") {
@@ -685,32 +701,34 @@ impl Front {
                 }
                 let next = next.unwrap_or_default();
                 self.settings.core_channels.insert(emu_id.clone(), next);
+                self.switching_channel = Some((emu_id.clone(), next));
                 self.updater.switch_channel_async(emu_id.clone(), next);
-                self.note_restart_required(format!("{emu_id} channel ({})", next.label()));
                 let facts = self.facts();
                 if let Some(setup) = &mut self.setup {
                     setup.facts = facts;
-                    setup.said = Some(format!(
-                        "Switching {emu_id} to {} channel (restart recommended)...",
-                        next.label()
-                    ));
+                    setup.said =
+                        Some(format!("Switching {emu_id} to {} channel live...", next.label()));
                 }
             }
             Effect::RestoreGeneralDefaults => {
                 self.home.set_layout(self.settings.view);
                 self.home.set_theme_spec(self.settings.theme.clone());
                 self.home.set_regions(self.settings.regions.clone());
+                self.home.ask_version_on_launch = self.settings.ask_version_on_launch;
+                self.home.pinned_versions = self.settings.pinned_versions.clone();
                 self.home.set_online(self.settings.online);
                 self.home.set_provider(self.settings.provider);
                 self.home.set_arcade(self.settings.arcade_provider, self.settings.arcade_art);
                 self.home.is_fullscreen = self.settings.fullscreen;
                 self.home.mobile_mode = self.settings.mobile_mode;
                 self.home.ports = self.settings.port_tunings();
+                self.home.wrap_navigation = self.settings.nav.wrap_navigation;
                 self.fullscreen = Some(self.settings.fullscreen);
                 self.trigger_core_sync();
             }
             Effect::RestoreGamepadDefaults => {
                 self.home.ports = self.settings.port_tunings();
+                self.home.wrap_navigation = self.settings.nav.wrap_navigation;
             }
             Effect::RestartApp => {
                 self.keep();
@@ -1173,6 +1191,8 @@ impl Front {
                 return;
             }
             Effect::ServerCopy(text) => {
+                #[cfg(not(target_family = "wasm"))]
+                let _ = forge_app::shell::write_clipboard(&text);
                 self.pending_actions
                     .push(serde_json::json!({ "action": "server_copy", "text": text }).to_string());
                 if let Some(setup) = &mut self.setup {
@@ -1304,6 +1324,10 @@ impl Front {
     }
 
     fn after_home(&mut self, flow: Flow) -> Flow {
+        if let Some(text) = self.home.pending_clipboard.take() {
+            self.pending_actions
+                .push(serde_json::json!({ "action": "server_copy", "text": text }).to_string());
+        }
         if self.home.wants_fullscreen {
             self.home.wants_fullscreen = false;
             self.settings.fullscreen = !self.settings.fullscreen;
@@ -1402,6 +1426,10 @@ impl Front {
                 self.apply_kids_passkey_result(valid, (!valid).then(|| "Incorrect passkey".into()));
             }
         }
+        if self.home.take_pinned_versions_changed() {
+            self.settings.pinned_versions = self.home.pinned_versions.clone();
+            self.keep();
+        }
         flow
     }
 }
@@ -1456,6 +1484,11 @@ impl View for Front {
     }
 
     fn press(&mut self, button: Button) -> Flow {
+        let in_home_library =
+            self.setup.is_none() && !self.home.has_modal() && self.home.search.keys.is_none();
+        let Some(button) = self.settings.nav.translate_button(button, in_home_library) else {
+            return Flow::Stay;
+        };
         let Some(setup) = &mut self.setup else {
             let flow = self.home.press(button);
             return self.after_home(flow);
@@ -2005,6 +2038,18 @@ impl View for Front {
             }
             Hit::ServerDismissKey => Effect::ServerDismissKey,
             Hit::ServerClearCache => Effect::ServerClearCache,
+            Hit::Scan(scan_hit) => {
+                self.home.handle_scan_hit(scan_hit);
+                let scan_now = crate::shells::scan_of(&self.home);
+                let home_note = self.home.said.as_ref().map(|(s, _)| s.clone());
+                if let Some(setup) = &mut self.setup {
+                    setup.facts.scan_banner = scan_now;
+                    if let Some(note) = home_note {
+                        setup.said = Some(note);
+                    }
+                }
+                Effect::None
+            }
         };
         if !matches!(hit, Hit::Row(_, Part::Row)) {
             self.view.follow();
@@ -2141,9 +2186,9 @@ impl View for Front {
         } else {
             None
         };
-        let loaded_now = crate::cores::loaded_count();
-        if loaded_now != self.last_loaded_cores {
-            self.last_loaded_cores = loaded_now;
+        let loaded_gen = crate::cores::loaded_generation();
+        if loaded_gen != self.last_loaded_gen {
+            self.last_loaded_gen = loaded_gen;
             self.home.refresh_system_icons();
             crate::controllers::invalidate_dynamic_specs();
             self.view.clear_art();
@@ -2175,6 +2220,36 @@ impl View for Front {
         if let Some(res) = self.home.meta.as_mut().and_then(Meta::take_sgdb_test) {
             self.handle_sgdb_test(res);
         }
+        if let Some((ref emu_id, wanted)) = self.switching_channel.clone()
+            && let Some(snap) = &snap
+            && let Some(cs) = snap.cores.get(emu_id)
+            && !cs.updating
+            && !matches!(snap.phase, crate::cores::UpdatePhase::Checking)
+        {
+            self.switching_channel = None;
+            let notice = if let Some(err) = &cs.error {
+                format!("Could not switch {emu_id} to {}: {err}", wanted.label())
+            } else if let Some(inst) = &cs.installed {
+                if inst.channel == wanted {
+                    format!("Switched {emu_id} to {} ({}) live", inst.channel.label(), inst.tag)
+                } else {
+                    format!(
+                        "{emu_id} has no {} build yet; staying on {} ({})",
+                        wanted.label(),
+                        inst.channel.label(),
+                        inst.tag
+                    )
+                }
+            } else {
+                format!("{emu_id} channel set to {}", wanted.label())
+            };
+            if let Some(setup) = &mut self.setup {
+                setup.said = Some(notice);
+            } else {
+                self.home.say(notice);
+            }
+            self.changed = true;
+        }
         if let Some(setup) = &mut self.setup {
             let regvault_today = self.home.meta.as_ref().map_or(0, Meta::regvault_today);
             let regvault_limit = self.home.meta.as_ref().map_or(1000, Meta::regvault_limit);
@@ -2185,9 +2260,18 @@ impl View for Front {
                 setup.facts.regvault_limit = regvault_limit;
                 self.changed = true;
             }
+            let scan_now = crate::shells::scan_of(&self.home);
+            if setup.facts.scan_banner != scan_now {
+                setup.facts.scan_banner = scan_now;
+                self.changed = true;
+            }
+            let id_counts = self.home.library.id_counts();
+            if setup.facts.id_counts != id_counts {
+                setup.facts.id_counts = id_counts;
+                self.changed = true;
+            }
             if let Some(snap) = snap
-                && (setup.facts.core_snapshot.phase != snap.phase
-                    || setup.facts.core_snapshot.cores.len() != snap.cores.len())
+                && setup.facts.core_snapshot != snap
             {
                 setup.facts.core_snapshot = snap;
                 self.changed = true;
@@ -2434,6 +2518,7 @@ impl View for Front {
         }
         self.setup.as_ref().is_some_and(|s| {
             s.category == Category::Controllers
+                && matches!(s.controller_tab, crate::setup::ControllerTab::Port(_))
                 && !s.sidebar_focus
                 && s.controller_editor.mode == ControlUiMode::Gui
         })
@@ -2444,17 +2529,25 @@ impl View for Front {
     }
 
     fn captured_key(&mut self, key_name: &str) -> Flow {
+        let mut save = false;
         if let Some(setup) = &mut self.setup {
-            setup.captured_key(key_name);
+            save = setup.captured_key(key_name, &mut self.settings);
             self.changed = true;
+        }
+        if save {
+            self.keep();
         }
         Flow::Stay
     }
 
     fn captured_pad(&mut self, pad_name: &str) -> Flow {
+        let mut save = false;
         if let Some(setup) = &mut self.setup {
-            setup.captured_pad(pad_name);
+            save = setup.captured_pad(pad_name, &mut self.settings);
             self.changed = true;
+        }
+        if save {
+            self.keep();
         }
         Flow::Stay
     }
@@ -2924,5 +3017,25 @@ mod tests {
         front.point(search_pt, Point::Touch);
         assert!(front.setup.is_none());
         assert!(front.home.search.open);
+    }
+
+    #[test]
+    fn live_release_channel_switch_never_flags_restart_required() {
+        let data = tempfile::tempdir().expect("temp data dir");
+        let mut settings = Settings::default();
+        assert_eq!(settings.channel_for("nesemu"), crate::cores::Channel::Stable);
+        settings.core_channels.insert("nesemu".into(), crate::cores::Channel::Nightly);
+        settings.write(data.path()).unwrap();
+        let reloaded = Settings::read(data.path());
+        assert_eq!(reloaded.channel_for("nesemu"), crate::cores::Channel::Nightly);
+
+        let library = Library::from_entries(Vec::new());
+        let home = Home::new(library, Vec::new(), false, None);
+        let mut front = Front::new(home, Settings::default(), data.path().to_owned(), false);
+        front.open_settings(Some(Category::Cores));
+        // Even when core is not loaded, SwitchCoreChannel must never mark restart_required.
+        front.apply(Effect::SwitchCoreChannel("nesemu".into()));
+        assert!(front.restart_required.is_empty());
+        assert!(front.setup.as_ref().unwrap().facts.restart_required.is_empty());
     }
 }

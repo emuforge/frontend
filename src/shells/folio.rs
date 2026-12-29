@@ -120,6 +120,7 @@ pub fn draw(home: &mut Home, canvas: &mut Canvas<'_>, u: f32) -> Rect {
     canvas.push_region(UiRegionKind::BottomBar, "folio_footer", "Gamepad Prompts", footer);
     let theme = home.theme;
     let toast = home.said.as_ref().map(|(s, _)| s.as_str());
+    let (west_full, _, _) = home.west_action_label();
     draw_prompt_footer(
         canvas,
         &mut home.text,
@@ -127,7 +128,7 @@ pub fn draw(home: &mut Home, canvas: &mut Canvas<'_>, u: f32) -> Rect {
         &theme,
         &[
             ("A", "Play"),
-            ("X", "Versions & Core"),
+            ("X", west_full.as_str()),
             ("Y", "Search"),
             ("Sel", "Details"),
             ("LB/RB", "Systems"),
@@ -806,7 +807,8 @@ fn draw_folio_action_row(
     };
     let extra_btns = home.extra_launch_buttons();
     let fav_lbl = if is_fav { "Favorited" } else { "Favorite" };
-    let long_v = format!("Versions ({versions_count}) & Core");
+    let _ = versions_count;
+    let (long_v, short_v, _) = home.west_action_label();
     let bold = |label: &str, more: f32| home.text.width(label, btn_fs, Face::Bold) + more * u;
     let mut pw = bold(play_lbl, 46.0).min(max_w);
     let mut extra_widths: Vec<f32> = extra_btns.iter().map(|(lbl, _, _)| bold(lbl, 26.0)).collect();
@@ -817,8 +819,8 @@ fn draw_folio_action_row(
     let show_more = !home.picker_hides(Hit::DetailActions);
     let sizes = [
         [bold(fav_lbl, 42.0), bold(&long_v, 30.0), bold("More...", 28.0)],
-        [bold(fav_lbl, 42.0), bold("Versions", 26.0), bold("More...", 28.0)],
-        [icon_w, bold("Versions", 26.0), icon_w],
+        [bold(fav_lbl, 42.0), bold(short_v, 26.0), bold("More...", 28.0)],
+        [icon_w, bold(short_v, 26.0), icon_w],
         [icon_w; 3],
     ]
     .map(|[f, v, m]| [if show_fav { f } else { 0.0 }, v, if show_more { m } else { 0.0 }]);
@@ -909,11 +911,11 @@ fn draw_folio_action_row(
         bx += fw + gap;
     }
 
-    // 2: Versions & Core button (compact label when room is tighter).
+    // 2: Dynamic Versions / Core / Actions button (compact label when room is tighter).
     {
         let (icon, vlbl) = match size {
             0 => (None, long_v.as_str()),
-            1 | 2 => (None, "Versions"),
+            1 | 2 => (None, short_v),
             _ => (Some(ui::LIST), ""),
         };
         let vr = Rect::new(bx, y, vw, btn_h);
@@ -1305,6 +1307,8 @@ fn draw_folio_cover_card(
         );
         canvas.circle(dot_c, 3.2 * u, dot_col);
     }
+    let ver_count = home.groups[group_at].versions.len();
+    crate::shells::draw_versions_badge(canvas, &mut home.text, art_r, ver_count, false, &theme, u);
 
     if focused {
         crate::style::draw_focus_ring(canvas, art_r, 7.0 * u, c.accent, &theme, u);

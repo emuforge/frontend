@@ -1048,8 +1048,9 @@ pub(crate) fn draw_deck_hero_stage(
         if show_fav && !fav_beside {
             row2.push((fav_lbl, Hit::DetailFavorite, FocusZone::Details(1)));
         }
+        let (west_full, west_short, _) = home.west_action_label();
         let (v_lbl, a_lbl) =
-            if row2.is_empty() { ("Versions & Core", "... Actions") } else { ("Versions", "...") };
+            if row2.is_empty() { (west_full.as_str(), "... Actions") } else { (west_short, "...") };
         row2.push((v_lbl, Hit::Versions, FocusZone::Details(2)));
         if !home.picker_hides(Hit::DetailActions) {
             row2.push((a_lbl, Hit::DetailActions, FocusZone::Details(3)));
@@ -1085,7 +1086,8 @@ pub(crate) fn draw_deck_hero_stage(
         // The stats card is beside the row.
         let cta_right =
             if show_stats && !compact_side_cta { left_x + info_w + 16.0 * u } else { right_edge };
-        let v_lbl = "Versions & Core";
+        let (west_full, west_short, _) = home.west_action_label();
+        let v_lbl = west_full.as_str();
         let bold = |label: &str, size: f32, more: f32| {
             home.text.width(label, size * u, Face::Bold) + more * u
         };
@@ -1108,7 +1110,7 @@ pub(crate) fn draw_deck_hero_stage(
         let show_act = !home.picker_hides(Hit::DetailActions);
         let sizes = [
             [bold(fav_lbl, 13.5, 46.0), bold(v_lbl, 13.5, 48.0), 104.0 * u],
-            [cta_h, bold("Versions", 13.5, 48.0), cta_h],
+            [cta_h, bold(west_short, 13.5, 48.0), cta_h],
             [cta_h; 3],
         ]
         .map(|[f, v, a]| [if show_fav { f } else { 0.0 }, v, if show_act { a } else { 0.0 }]);
@@ -1223,7 +1225,7 @@ pub(crate) fn draw_deck_hero_stage(
                 home.text.draw(
                     canvas,
                     (vr.x + 36.0 * u, mid + 5.0 * u),
-                    if size == 0 { v_lbl } else { "Versions" },
+                    if size == 0 { v_lbl } else { west_short },
                     13.5 * u,
                     Face::Bold,
                     ink_main,
@@ -1515,7 +1517,10 @@ pub(crate) fn draw_deck_portrait_carousel(
         let group = home.groups[group_at].clone();
         let is_fav = home.is_group_favorite(&group);
         let game = home.entry(group.chosen()).clone();
-        draw_deck_cover_card(home, canvas, draw_r, &game, is_fav, false, focus_t, caption_h, u);
+        let ver_count = home.groups[group_at].versions.len();
+        draw_deck_cover_card(
+            home, canvas, draw_r, &game, is_fav, ver_count, false, focus_t, caption_h, u,
+        );
         push_clipped_hit(
             &mut home.hits,
             Rect::new(base_rect.x, strip.y, base_rect.w, strip.h),
@@ -1535,7 +1540,10 @@ pub(crate) fn draw_deck_portrait_carousel(
         let group = home.groups[group_at].clone();
         let is_fav = home.is_group_favorite(&group);
         let game = home.entry(group.chosen()).clone();
-        draw_deck_cover_card(home, canvas, draw_r, &game, is_fav, true, focus_t, caption_h, u);
+        let ver_count = home.groups[group_at].versions.len();
+        draw_deck_cover_card(
+            home, canvas, draw_r, &game, is_fav, ver_count, true, focus_t, caption_h, u,
+        );
         push_clipped_hit(
             &mut home.hits,
             Rect::new(draw_r.x, strip.y, draw_r.w, strip.h),
@@ -1885,7 +1893,10 @@ pub(crate) fn draw_deck_grid_inner(
         let group = home.groups[group_at].clone();
         let is_fav = home.is_group_favorite(&group);
         let game = home.entry(group.chosen()).clone();
-        draw_deck_cover_card(home, canvas, draw_r, &game, is_fav, false, focus_t, caption_h, u);
+        let ver_count = home.groups[group_at].versions.len();
+        draw_deck_cover_card(
+            home, canvas, draw_r, &game, is_fav, ver_count, false, focus_t, caption_h, u,
+        );
         push_clipped_hit(
             &mut home.hits,
             Rect::new(base_r.x, base_r.y, base_r.w, frame_h + caption_h),
@@ -1904,7 +1915,10 @@ pub(crate) fn draw_deck_grid_inner(
         let group = home.groups[group_at].clone();
         let is_fav = home.is_group_favorite(&group);
         let game = home.entry(group.chosen()).clone();
-        draw_deck_cover_card(home, canvas, draw_r, &game, is_fav, true, focus_t, caption_h, u);
+        let ver_count = home.groups[group_at].versions.len();
+        draw_deck_cover_card(
+            home, canvas, draw_r, &game, is_fav, ver_count, true, focus_t, caption_h, u,
+        );
         push_clipped_hit(
             &mut home.hits,
             Rect::new(draw_r.x, draw_r.y, draw_r.w, draw_r.h + caption_h),
@@ -2217,6 +2231,7 @@ fn draw_deck_cover_card(
     frame: Rect,
     game: &crate::library::Entry,
     is_fav: bool,
+    versions_count: usize,
     active: bool,
     focus_t: f32,
     caption_h: f32,
@@ -2315,6 +2330,15 @@ fn draw_deck_cover_card(
         Face::Bold,
         Rgba::hex(0xf8fafc),
     );
+    crate::shells::draw_versions_badge(
+        canvas,
+        &mut home.text,
+        frame,
+        versions_count,
+        true,
+        &theme,
+        u,
+    );
 
     // Glowing 3px 10-foot focus ring (GPU SDF glow or CPU 3-ring alpha glow)!
     if active || focus_t > 0.05 {
@@ -2384,9 +2408,10 @@ fn draw_floating_prompt_capsule(
         return;
     }
 
+    let (_, west_short, _) = home.west_action_label();
     let items: [(&str, Rgba, &str, bool, Hit); 5] = [
         ("A", Rgba::hex(0x22c55e), "Play", true, Hit::Hint(0)),
-        ("X", Rgba::hex(0x3b82f6), "Versions", true, Hit::Hint(1)),
+        ("X", Rgba::hex(0x3b82f6), west_short, true, Hit::Hint(1)),
         ("Y", Rgba::hex(0xeab308), "Search", true, Hit::Hint(2)),
         ("Select", c.raised, "Details", false, Hit::Hint(4)),
         ("Start", c.raised, "Menu", false, Hit::Hint(3)),

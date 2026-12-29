@@ -163,6 +163,7 @@ pub(crate) fn inspect_home(home: &mut Home, size: (u32, u32), out: &mut UiRecord
             | HomeHit::Versions => expand(&mut det_hull, ir),
             HomeHit::MobileLibraryTab | HomeHit::MobileSystemsSheet => expand(&mut bot_hull, ir),
             HomeHit::Version(_)
+            | HomeHit::VersionPinToggle
             | HomeHit::StartItem(_)
             | HomeHit::InfoAction(_)
             | HomeHit::InfoPanel
@@ -271,7 +272,7 @@ fn is_active_modal_hit(home: &Home, hit: HomeHit) -> bool {
     } else if home.start_menu.is_some() {
         matches!(hit, HomeHit::StartItem(_) | HomeHit::StartOutside)
     } else if home.versions.is_some() {
-        matches!(hit, HomeHit::Version(_) | HomeHit::Outside)
+        matches!(hit, HomeHit::Version(_) | HomeHit::VersionPinToggle | HomeHit::Outside)
     } else if home.systems_sheet {
         matches!(hit, HomeHit::MobileSystemPick(_) | HomeHit::MobileSystemsClose | HomeHit::Outside)
     } else {
@@ -491,7 +492,15 @@ fn describe_home_hit(
             m.role = UiRole::MenuItem;
             m.group = Some("version".into());
             m.label = format!("Version {}", i + 1);
-            m.focused = home.versions == Some(i);
+            m.focused = !home.versions_focus_checkbox && home.versions == Some(i);
+            m.pad_focusable = true;
+        }
+        HomeHit::VersionPinToggle => {
+            m.role = UiRole::Toggle;
+            m.group = Some("version".into());
+            m.label = "Always launch this version".into();
+            m.checked = Some(home.versions_pin_checked);
+            m.focused = home.versions_focus_checkbox;
             m.pad_focusable = true;
         }
         HomeHit::Key(row, col) => {
@@ -692,7 +701,10 @@ fn describe_home_hit(
         HomeHit::Context(c) => match c {
             ContextHit::Item(i) => {
                 m.role = UiRole::MenuItem;
-                m.label = format!("Context Action {}", i + 1);
+                m.label = home.context.as_ref().and_then(|ctx| ctx.items.get(i)).map_or_else(
+                    || format!("Context Action {}", i + 1),
+                    |(_, lbl, _, _)| format!("Context Action {}: {lbl}", i + 1),
+                );
                 m.focused = home.context.as_ref().is_some_and(|ctx| ctx.chosen == i);
                 m.pad_focusable = true;
             }
@@ -931,9 +943,14 @@ fn describe_home_hit(
             // Prompt bar shortcuts run the same action as the gamepad button they show.
             m.role = UiRole::Button;
             m.group = Some("prompt_bar".into());
-            m.label = crate::home::FORGE_HINTS
-                .get(i)
-                .map_or_else(|| "Hint".to_owned(), |(k, l)| format!("Hint {k}: {l}"));
+            m.label = if i == 1 {
+                let (_, short, _) = home.west_action_label();
+                format!("Hint X: {}", short.to_ascii_uppercase())
+            } else {
+                crate::home::FORGE_HINTS
+                    .get(i)
+                    .map_or_else(|| "Hint".to_owned(), |(k, l)| format!("Hint {k}: {l}"))
+            };
             m.pad_focusable = true;
         }
         HomeHit::ToggleSidebar => {
@@ -1204,21 +1221,42 @@ fn describe_setup_hit(
         SetupHit::KidsToggleMode => {
             m.role = UiRole::Button;
             m.label = if settings.kids_mode { "Exit Kids Mode" } else { "Enter Kids Mode" }.into();
+            m.focused = !setup.sidebar_focus
+                && setup.category == Category::Server
+                && setup.focused_server_action(settings)
+                    == Some(crate::setup::ServerAction::KidsToggleMode);
             m.pad_focusable = true;
         }
         SetupHit::KidsOpenSetPasskey => {
             m.role = UiRole::Button;
             m.label = "Set Passkey".into();
+            m.focused = !setup.sidebar_focus
+                && setup.category == Category::Server
+                && setup.focused_server_action(settings)
+                    == Some(crate::setup::ServerAction::KidsOpenSetPasskey);
             m.pad_focusable = true;
         }
         SetupHit::KidsClearPasskey => {
             m.role = UiRole::Button;
             m.label = "Clear Passkey".into();
+            m.focused = !setup.sidebar_focus
+                && setup.category == Category::Server
+                && setup.focused_server_action(settings)
+                    == Some(crate::setup::ServerAction::KidsClearPasskey);
             m.pad_focusable = true;
         }
         SetupHit::KidsPasskeySave => {
             m.role = UiRole::Button;
             m.label = "Save Passkey".into();
+            m.pad_focusable = true;
+        }
+        SetupHit::Scan(q) => {
+            m.role = UiRole::Button;
+            m.group = Some("background_notice".into());
+            m.label = match q {
+                crate::meta_ui::ScanHit::Close => "Cancel Scan".into(),
+                crate::meta_ui::ScanHit::Again => "Try Again".into(),
+            };
             m.pad_focusable = true;
         }
         SetupHit::Outside | SetupHit::Panel => {
@@ -1271,13 +1309,129 @@ fn describe_setup_hit(
                 }
             }
         }
+        SetupHit::Ctrl(ctrl) => {
+            use crate::controllers_view::CtrlHit;
+            use crate::settings::NavAction;
+            use crate::setup::ControllerTab;
+            let on_nav = !setup.sidebar_focus
+                && setup.category == Category::Controllers
+                && setup.controller_tab == ControllerTab::Navigation;
+            match ctrl {
+                CtrlHit::Tab(tab) => {
+                    m.role = UiRole::Tab;
+                    m.group = Some("controller_tab".into());
+                    m.label = match tab {
+                        ControllerTab::Port(i) => format!("Player {}", i + 1),
+                        ControllerTab::Hotkeys => "Hotkeys".into(),
+                        ControllerTab::Navigation => "Navigation".into(),
+                    };
+                    m.selected = setup.controller_tab == tab;
+                    m.pad_focusable = true;
+                }
+                CtrlHit::NavToggle(idx) => {
+                    m.role = UiRole::Toggle;
+                    m.group = Some("nav_behavior".into());
+                    m.label = match idx {
+                        0 => "Swap Confirm / Back (A / B)".into(),
+                        1 => "L2 / R2 Jump by Letter".into(),
+                        2 => "Wrap System Tab Navigation".into(),
+                        3 => "Choose Version Before Launch".into(),
+                        other => format!("NavToggle({other})"),
+                    };
+                    m.checked = Some(match idx {
+                        0 => settings.nav.swap_confirm_cancel,
+                        1 => settings.nav.skip_letter_triggers,
+                        2 => settings.nav.wrap_navigation,
+                        3 => settings.ask_version_on_launch,
+                        _ => false,
+                    });
+                    m.focused = on_nav && setup.nav_row == idx;
+                    m.pad_focusable = true;
+                }
+                CtrlHit::NavBind(act) => {
+                    m.role = UiRole::Button;
+                    m.group = Some("nav_bind".into());
+                    m.label = format!("Bind {}", act.label());
+                    let idx = NavAction::ALL.iter().position(|&a| a == act).unwrap_or(0);
+                    m.focused = on_nav && setup.nav_row == 4 + idx;
+                    m.pad_focusable = true;
+                }
+                CtrlHit::NavUnbind(act) => {
+                    m.role = UiRole::Button;
+                    m.group = Some("nav_unbind".into());
+                    m.label = format!("Unbind {}", act.label());
+                    m.pad_focusable = true;
+                }
+                CtrlHit::NavReset => {
+                    m.role = UiRole::Button;
+                    m.group = Some("nav_actions".into());
+                    m.label = "Reset Navigation Defaults".into();
+                    m.pad_focusable = true;
+                }
+                other => {
+                    m.role = UiRole::Button;
+                    m.label = format!("Ctrl({other:?})");
+                    m.pad_focusable = true;
+                }
+            }
+        }
         other => {
             m.role = UiRole::Button;
             m.label = format!("{other:?}");
-            m.pad_focusable = matches!(
-                setup.category,
-                Category::Library | Category::Appearance | Category::Cores | Category::Metadata
-            );
+            let server_act = match other {
+                SetupHit::ServerSignOut => Some(crate::setup::ServerAction::SignOut),
+                SetupHit::ServerPairServer => Some(crate::setup::ServerAction::PairServer),
+                SetupHit::ServerUseLocal => Some(crate::setup::ServerAction::UseLocal),
+                SetupHit::ServerSelectSaved(i) => Some(crate::setup::ServerAction::SelectSaved(i)),
+                SetupHit::ServerRemoveSaved(i) => Some(crate::setup::ServerAction::RemoveSaved(i)),
+                SetupHit::ServerCreateProfile => Some(crate::setup::ServerAction::CreateProfile),
+                SetupHit::ServerSwitchProfile(i) => {
+                    Some(crate::setup::ServerAction::SwitchProfile(i))
+                }
+                SetupHit::ServerDeleteProfile(i) => {
+                    Some(crate::setup::ServerAction::DeleteProfile(i))
+                }
+                SetupHit::ServerCreateKey => Some(crate::setup::ServerAction::CreateKey),
+                SetupHit::ServerOpenQr => Some(crate::setup::ServerAction::OpenQr),
+                SetupHit::ServerCopyQr => Some(crate::setup::ServerAction::CopyQr),
+                SetupHit::ServerDismissKey => Some(crate::setup::ServerAction::DismissKey),
+                SetupHit::ServerRevokeKey(i) => Some(crate::setup::ServerAction::RevokeKey(i)),
+                SetupHit::ServerAddFolder => Some(crate::setup::ServerAction::AddFolder),
+                SetupHit::ServerRescan => Some(crate::setup::ServerAction::Rescan),
+                SetupHit::ServerRemoveFolder(i) => {
+                    Some(crate::setup::ServerAction::RemoveFolder(i))
+                }
+                SetupHit::ServerOpenMetadata => Some(crate::setup::ServerAction::OpenMetadata),
+                SetupHit::ServerScrapeMissing => Some(crate::setup::ServerAction::ScrapeMissing),
+                SetupHit::ServerClearCache => Some(crate::setup::ServerAction::ClearCache),
+                SetupHit::LiveRooms => Some(crate::setup::ServerAction::LiveRooms),
+                SetupHit::ServerTestSignIn("oidc") => Some(crate::setup::ServerAction::TestOidc),
+                SetupHit::ServerTestSignIn("proxy") => Some(crate::setup::ServerAction::TestProxy),
+                SetupHit::ServerRefreshSignIn => Some(crate::setup::ServerAction::RefreshSignIn),
+                SetupHit::ServerToggleSignIn(i) => {
+                    Some(crate::setup::ServerAction::ToggleSignIn(i))
+                }
+                SetupHit::ServerEditSignIn(i) => Some(crate::setup::ServerAction::EditSignIn(i)),
+                SetupHit::ServerPatchProfile { index, action } => {
+                    Some(crate::setup::ServerAction::PatchProfile { index, action })
+                }
+                _ => None,
+            };
+            if let Some(act) = server_act {
+                m.pad_focusable = true;
+                m.focused = !setup.sidebar_focus
+                    && setup.category == Category::Server
+                    && setup.focused_server_action(settings) == Some(act);
+            } else {
+                m.pad_focusable = matches!(
+                    setup.category,
+                    Category::Library
+                        | Category::Appearance
+                        | Category::Cores
+                        | Category::Metadata
+                        | Category::Server
+                );
+            }
         }
     }
     m
@@ -4200,5 +4354,359 @@ mod tests {
             front.setup.as_ref().unwrap().docs.page,
             crate::docs_viewer::DocsPage::Systems
         ));
+    }
+
+    #[test]
+    fn server_tab_gamepad_focus_and_library_hints_are_accurate() {
+        let (_tmp, mut front) = make_front();
+        front.settings.servers.push(crate::settings::ServerProfile {
+            id: "nas".into(),
+            name: "Home NAS".into(),
+            url: "http://192.168.1.10:8080".into(),
+            profile: "Admin".into(),
+            key: "efk_test".into(),
+        });
+        front.open_settings(Some(crate::setup::Category::Server));
+        let mut host = AgentHost::new(&mut front);
+        host.handle(&json!({ "cmd": "resize", "preset": "desktop-720p" }));
+
+        // Step into Server pane from sidebar and navigate down/right across saved server buttons
+        let is_focused = |e: &&serde_json::Value| {
+            e["flags"].as_array().is_some_and(|f| f.iter().any(|v| v == "focused"))
+        };
+        host.handle(&json!({ "cmd": "pad_press", "button": "right" }));
+        let snap1 = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+        let focused1 = snap1["ok"]["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(is_focused)
+            .expect("Pair Server button should be focused");
+        assert_eq!(focused1["label"], "ServerPairServer");
+
+        host.handle(&json!({ "cmd": "pad_press", "button": "down" }));
+        let snap2 = host.handle(&json!({ "cmd": "snapshot" }));
+        let focused2 = snap2["ok"]["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(is_focused)
+            .expect("SelectSaved should be focused");
+        assert_eq!(focused2["label"], "ServerSelectSaved(0)");
+
+        host.handle(&json!({ "cmd": "pad_press", "button": "right" }));
+        let snap3 = host.handle(&json!({ "cmd": "snapshot" }));
+        let focused3 = snap3["ok"]["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(is_focused)
+            .expect("RemoveSaved should be focused");
+        assert_eq!(focused3["label"], "ServerRemoveSaved(0)");
+
+        // Verify Library hints accurately reflect X Remove Folder on a ROM root row
+        drop(host);
+        front
+            .settings
+            .rom_roots
+            .push(crate::settings::Place::Path(std::path::PathBuf::from("/tmp/test-roms")));
+        front.open_settings(Some(crate::setup::Category::Library));
+        if let Some(setup) = &mut front.setup {
+            setup.sidebar_focus = false;
+            setup.chosen = 1; // first ROM root row after GAME FOLDERS heading
+        }
+        let mut host2 = AgentHost::new(&mut front);
+        host2.handle(&json!({ "cmd": "resize", "preset": "desktop-720p" }));
+        let lib_snap = host2.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+        let text_dump = lib_snap["ok"]["texts"].to_string();
+        assert!(
+            text_dump.contains("Remove Folder"),
+            "ROM root row should show X Remove Folder hint, got: {text_dump}"
+        );
+        assert!(
+            !text_dump.contains("Select / Change"),
+            "ROM root row must not show mismatched Select / Change hint, got: {text_dump}"
+        );
+    }
+
+    #[test]
+    fn settings_renders_background_notifications_for_rescan_and_artwork() {
+        for style in [UiStyle::Deck, UiStyle::Forge01] {
+            let (_tmp, mut front) = make_front();
+            let mut spec = front.settings.theme.clone();
+            spec.style = style;
+            front.home.set_theme_spec(spec);
+            front.open_settings(Some(crate::setup::Category::Library));
+
+            // 1. Background library rescan / identification progress banner
+            front.setup.as_mut().unwrap().facts.scan_banner =
+                Some(crate::meta_ui::ScanBanner::Identify(crate::library::IdentifyProgress {
+                    done: 42,
+                    total: 100,
+                    system: "SNES",
+                    current: "Super Metroid".into(),
+                }));
+            {
+                let mut host = AgentHost::new(&mut front);
+                host.handle(&json!({ "cmd": "resize", "preset": "desktop-720p" }));
+                let snap = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+                let texts = snap["ok"]["texts"].to_string();
+                assert!(
+                    texts.contains("Super Metroid") && texts.contains("42%"),
+                    "{style:?}: Identify banner missing in Settings: {texts}"
+                );
+                assert!(
+                    snap["ok"]["regions"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|r| r["id"] == "settings_bg_notice"),
+                    "{style:?}: settings_bg_notice region missing"
+                );
+            }
+
+            // 2. Background artwork / metadata scrape progress banner with Cancel button
+            front.setup.as_mut().unwrap().facts.scan_banner =
+                Some(crate::meta_ui::ScanBanner::Scrape(crate::meta::ScrapeProgress {
+                    label: "Library".into(),
+                    done: 5,
+                    total: 20,
+                    matched: 5,
+                    now: "Chrono Trigger".into(),
+                    active: true,
+                    ..Default::default()
+                }));
+            {
+                let mut host = AgentHost::new(&mut front);
+                host.handle(&json!({ "cmd": "resize", "preset": "desktop-720p" }));
+                let snap = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+                let texts = snap["ok"]["texts"].to_string();
+                assert!(
+                    texts.contains("Chrono Trigger"),
+                    "{style:?}: Scrape banner missing in Settings: {texts}"
+                );
+                assert!(
+                    snap["ok"]["elements"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|e| e["label"] == "Cancel Scan"),
+                    "{style:?}: Cancel Scan button missing in Settings scrape banner"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn copy_game_info_works_from_context_menu_and_info_overlay() {
+        let (_tmp, mut front) = make_front();
+        // Verify formatted game info includes Title, System, Identity, and File
+        let info = front.home.format_chosen_game_info().expect("chosen game info");
+        assert!(info.contains("Title:"), "missing Title line: {info}");
+        assert!(info.contains("System:"), "missing System line: {info}");
+        assert!(info.contains("File:"), "missing File line: {info}");
+
+        // Open game context menu and trigger Copy Game Info via AgentHost click_ref
+        front.home.open_game_context((200.0, 200.0));
+        {
+            let mut host = AgentHost::new(&mut front);
+            host.handle(&json!({ "cmd": "resize", "preset": "desktop-720p" }));
+            let snap = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+            let copy_info = snap["ok"]["elements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["label"].as_str().is_some_and(|l| l.contains("Copy Game Info")))
+                .expect("Copy Game Info in context menu");
+            let id = copy_info["id"].as_str().unwrap().to_owned();
+            host.handle(&json!({ "cmd": "click_ref", "ref": id }));
+        }
+        let copied = front.home.last_copied.as_deref().expect("copied game info payload");
+        assert!(
+            copied.contains("Title:") && copied.contains("System:") && copied.contains("File:")
+        );
+
+        // Verify Game Info overlay shows Copy Info and Copy Title with 0 structural lints
+        front.home.open_game_info();
+        let mut host = AgentHost::new(&mut front);
+        host.handle(&json!({ "cmd": "resize", "preset": "desktop-720p" }));
+        let snap = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+        let texts = snap["ok"]["texts"].to_string();
+        assert!(texts.contains("Copy Info"), "Copy Info button missing in Game Info overlay");
+        assert!(texts.contains("Copy Title"), "Copy Title button missing in Game Info overlay");
+        let bad_lints: Vec<&serde_json::Value> = snap["ok"]["lints"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|l| {
+                matches!(
+                    l["kind"].as_str(),
+                    Some("low_contrast" | "modal_cutoff" | "insets_collision")
+                )
+            })
+            .collect();
+        assert!(bad_lints.is_empty(), "unexpected lints in Game Info overlay: {bad_lints:?}");
+    }
+
+    #[test]
+    fn multi_version_indicator_dynamic_x_label_and_launch_pin_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let roms = dir.path().join("roms");
+        let nes = roms.join("nes");
+        std::fs::create_dir_all(&nes).unwrap();
+        let mut rom = b"NES\x1a".to_vec();
+        rom.resize(16 + 64, 7);
+        // Single-version title + multi-version title (USA & Europe)
+        std::fs::write(nes.join("Alpha Solo (USA).nes"), &rom).unwrap();
+        std::fs::write(nes.join("Beta Multi (USA).nes"), &rom).unwrap();
+        std::fs::write(nes.join("Beta Multi (Europe).nes"), &rom).unwrap();
+
+        let mut settings = Settings::default();
+        settings.rom_roots.push(crate::settings::Place::Path(roms));
+        settings.ask_version_on_launch = true;
+        settings.theme.style = UiStyle::Folio;
+        let folders = crate::places::folders(&settings, dir.path());
+        let lib = crate::library::Library::in_memory(&folders).unwrap();
+        let home = crate::home::Home::new(lib, settings.regions.clone(), false, None);
+        let mut front = Front::new(home, settings, dir.path().to_owned(), false);
+
+        // 1. Single-version title (Alpha Solo): X label must say "Actions", NOT "Versions & Core"
+        let mut host = AgentHost::new(&mut front);
+        host.handle(&json!({ "cmd": "resize", "preset": "desktop-720p" }));
+        let snap_single = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+        let single_texts = snap_single["ok"]["texts"].to_string();
+        assert!(
+            single_texts.contains("Actions"),
+            "Single-version title should show dynamic Actions X label: {single_texts}"
+        );
+        assert!(
+            !single_texts.contains("Versions & Core"),
+            "Single-version title must not show Versions & Core: {single_texts}"
+        );
+        // Multi-version card indicator ("2 VER") is visible on the Beta Multi card
+        assert!(
+            single_texts.contains("2 VER"),
+            "Multi-version title card should display 2 VER badge: {single_texts}"
+        );
+
+        // 2. Move selection to Beta Multi (2 versions): X label updates dynamically to Versions (2)
+        host.handle(&json!({ "cmd": "pad_press", "button": "right" }));
+        let snap_multi = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+        let multi_texts = snap_multi["ok"]["texts"].to_string();
+        assert!(
+            multi_texts.contains("Versions (2)"),
+            "Multi-version title should show dynamic Versions (2) label: {multi_texts}"
+        );
+
+        // 3. Pressing A with ask_version_on_launch=true opens the Versions picker first
+        host.handle(&json!({ "cmd": "pad_press", "button": "south" }));
+        let snap_picker = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+        let picker_texts = snap_picker["ok"]["texts"].to_string();
+        assert!(
+            picker_texts.contains("Always launch this version"),
+            "Versions picker should show 'Always launch this version' checkbox: {picker_texts}"
+        );
+        let has_cb = snap_picker["ok"]["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["label"] == "Always launch this version");
+        assert!(has_cb, "Always launch this version checkbox should be inspectable");
+
+        // 4. Toggle checkbox with Y (North) and select second version + launch -> pins version!
+        host.handle(&json!({ "cmd": "pad_press", "button": "down" }));
+        host.handle(&json!({ "cmd": "pad_press", "button": "north" }));
+        host.handle(&json!({ "cmd": "pad_press", "button": "south" }));
+        drop(host);
+        assert_eq!(
+            front.settings.pinned_versions.len(),
+            1,
+            "Launching with checkbox checked must pin the chosen version in settings"
+        );
+        let persisted = Settings::read(dir.path());
+        assert!(persisted.ask_version_on_launch);
+        assert_eq!(persisted.pinned_versions, front.settings.pinned_versions);
+    }
+
+    #[test]
+    fn frontend_navigation_settings_bind_unbind_swap_and_persist() {
+        let (_tmp, mut front) = make_front();
+        front.open_settings(Some(crate::setup::Category::Controllers));
+        if let Some(setup) = &mut front.setup {
+            setup.sidebar_focus = false;
+            setup.controller_tab = crate::setup::ControllerTab::Navigation;
+        }
+
+        // 1. Render Navigation tab via AgentHost and verify 0 structural/contrast lints
+        {
+            let mut host = AgentHost::new(&mut front);
+            host.handle(&json!({ "cmd": "resize", "preset": "desktop-720p" }));
+            let snap = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+            let texts = snap["ok"]["texts"].to_string();
+            assert!(texts.contains("FRONTEND NAVIGATION BEHAVIOR"), "{texts}");
+            assert!(texts.contains("Swap Confirm / Back"), "{texts}");
+            assert!(texts.contains("FRONTEND INPUT BINDINGS"), "{texts}");
+            let bad_lints: Vec<&serde_json::Value> = snap["ok"]["lints"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|l| {
+                    matches!(
+                        l["kind"].as_str(),
+                        Some("low_contrast" | "modal_cutoff" | "insets_collision")
+                    )
+                })
+                .collect();
+            assert!(bad_lints.is_empty(), "unexpected lints on Navigation tab: {bad_lints:?}");
+
+            // Toggle "Swap Confirm / Back" (row 0) via gamepad South
+            host.handle(&json!({ "cmd": "pad_press", "button": "south" }));
+        }
+        assert!(front.settings.nav.swap_confirm_cancel);
+
+        // 2. Unbind Search via gamepad (navigate to row 7 = Search, press West/X)
+        {
+            let mut host = AgentHost::new(&mut front);
+            host.handle(&json!({ "cmd": "resize", "preset": "desktop-720p" }));
+            // 4 behavior toggles (rows 0..=3) + Confirm(4), Back(5), Versions(6), Search(7)
+            for _ in 0..7 {
+                host.handle(&json!({ "cmd": "pad_press", "button": "down" }));
+            }
+            host.handle(&json!({ "cmd": "pad_press", "button": "west" }));
+        }
+        assert_eq!(front.settings.nav.binding(crate::settings::NavAction::Search), None);
+
+        // 3. Rebind Search to L2 via capture_pad
+        if let Some(setup) = &mut front.setup {
+            setup.nav_capture = Some(crate::settings::NavAction::Search);
+        }
+        assert!(forge_app::shell::View::capturing_input(&front));
+        forge_app::shell::View::captured_pad(&mut front, "l2");
+        assert_eq!(
+            front.settings.nav.binding(crate::settings::NavAction::Search),
+            Some(forge_app::shell::Button::L2)
+        );
+
+        // 4. Verify persistence in settings.txt and live translate_button behavior
+        let reloaded = Settings::read(&front.home.frontend_data);
+        assert!(reloaded.nav.swap_confirm_cancel);
+        assert_eq!(
+            reloaded.nav.binding(crate::settings::NavAction::Search),
+            Some(forge_app::shell::Button::L2)
+        );
+        assert_eq!(
+            reloaded.nav.translate_button(forge_app::shell::Button::East, true),
+            Some(forge_app::shell::Button::South)
+        );
+        assert_eq!(
+            reloaded.nav.translate_button(forge_app::shell::Button::South, true),
+            Some(forge_app::shell::Button::East)
+        );
+        assert_eq!(
+            reloaded.nav.translate_button(forge_app::shell::Button::L2, true),
+            Some(forge_app::shell::Button::North)
+        );
+        // Unbound North returns None (ignored!)
+        assert_eq!(reloaded.nav.translate_button(forge_app::shell::Button::North, true), None);
     }
 }

@@ -39,8 +39,12 @@ Desktop builds link zero emulator crates at compile time:
   `https://emuforge.org/hub/api/v1/manifest.json`, downloads the matching platform core archive,
   verifies its SHA-256 checksum, and hot-loads it without restarting.
 - Official cores default to the **Stable** release channel (falling back to **Nightly** only when a
-  system has no stable tag yet). You can switch any installed system between Stable and Nightly in
-  **Settings -> Cores**.
+  system has no stable tag yet). You can switch any installed system between **Stable** and
+  **Nightly** live in **Settings -> Cores** without restarting the app: the new build downloads,
+  verifies its SHA-256 checksum, and hot-swaps into the core registry immediately.
+- Background progress notifications for library rescans, deep hash identification, artwork/metadata
+  ingestion, and core updates remain visible inside **Settings** just like on the main library
+  screen.
 - On Android and iOS, platform restrictions disallow downloading executable libraries at runtime,
   so official cores are packaged with the app build and the **Cores** settings tab is hidden on
   mobile platforms.
@@ -51,7 +55,7 @@ Desktop builds link zero emulator crates at compile time:
 |---|---|---|---|
 | Move selection | D-pad, left stick | Arrows, `W A S D` | Scroll wheel, swipe / drag |
 | Launch game / select | South (`A` / Cross) | `Enter`, `Z` | Double click / tap |
-| Versions and core picker | West (`X` / Square) | `C` | **Versions** button |
+| Versions, core, or game actions | West (`X` / Square) | `C` | Dynamic **Versions / Core / Actions** button |
 | Search library | North (`Y` / Triangle) | `Ctrl+F`, `/`, `V` | **Search** button |
 | Switch system tab | `L1` / `R1` | `1` / `2` | Click / tap tab |
 | Next or last letter | `L2` / `R2` | `Page Up` / `Page Down`, `Q` / `E` | Scroll bar |
@@ -81,6 +85,20 @@ to Server** on the welcome screen or **+ Pair Server** in **Settings -> Server**
   passkey in **Settings -> Server**, and enter Kids Mode to show only approved games. Exiting Kids
   Mode or opening Settings while Kids Mode is active requires the configured passkey (verified
   against the server when connected, or locally in standalone mode).
+
+### Multi-version titles and copying game info
+
+- Titles with multiple ROM versions display a corner version badge (such as `2 VER`) across every
+  shell, and the `X` button label dynamically reflects what it opens (**Versions (N) & Core**,
+  **Versions (N)**, **Switch Core**, or **Actions**).
+- Enable **Choose Version Before Launch** in **Settings -> Library -> Region Priority & Versions**
+  (or **Settings -> Controllers -> Navigation**) to open the version picker automatically whenever
+  you launch a multi-version title. Check **Always launch this version** (click, tap, or press `Y`
+  in the picker) to pin a specific ROM version for future launches; pinned versions can be cleared
+  at any time in **Settings -> Library -> Region Priority & Versions**.
+- Because menu text cannot be highlighted directly, both the **Game Info** overlay (`Select`) and
+  the game context menu (right-click or **Actions**) provide **Copy Title**, **Copy Description**,
+  and **Copy Game Info** actions that place clean plain-text metadata onto your clipboard.
 
 ## Live co-op rooms
 

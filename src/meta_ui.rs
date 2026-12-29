@@ -30,8 +30,14 @@ pub enum ContextAction {
     ResearchTitle,
     /// Open the Change Artwork gallery picker (SteamGridDB + provider + local image).
     ChangeArtwork,
-    /// Open the Manual Metadata Editor dialog.
+    /// Edit metadata manually.
     EditMetadata,
+    /// Copy the game's display title to the clipboard.
+    CopyTitle,
+    /// Copy the game's description text to the clipboard.
+    CopyDescription,
+    /// Copy the game's full title, metadata, and description summary to the clipboard.
+    CopyInfo,
     /// Open the Versions & Core picker.
     Versions,
     /// Open the list of the game's saves on the server.
@@ -64,12 +70,14 @@ pub struct ContextMenu {
 impl ContextMenu {
     /// Context menu for a single game. `download` is for one of a server's: whether a download to the
     /// own library is going on.
+    #[allow(clippy::too_many_arguments)]
     pub fn for_game(
         at: (f32, f32),
         title: String,
         has_versions: bool,
         has_player_edits: bool,
         has_saves: bool,
+        has_description: bool,
         download: Option<bool>,
     ) -> Self {
         let mut items = vec![
@@ -80,7 +88,15 @@ impl ContextMenu {
             (ui::SEARCH, "Re-search Metadata...".into(), ContextAction::ResearchTitle, false),
             (ui::IMAGE, "Change Artwork...".into(), ContextAction::ChangeArtwork, false),
             (ui::EDIT, "Edit Metadata...".into(), ContextAction::EditMetadata, false),
+            (ui::PASTE, "Copy Title".into(), ContextAction::CopyTitle, false),
+            (ui::PASTE, "Copy Game Info".into(), ContextAction::CopyInfo, false),
         ];
+        if has_description {
+            items.insert(
+                8,
+                (ui::PASTE, "Copy Description".into(), ContextAction::CopyDescription, false),
+            );
+        }
         if has_saves {
             items.insert(1, (ui::DATABASE, "Saves...".into(), ContextAction::Saves, false));
         }
@@ -193,7 +209,11 @@ pub fn draw_context_menu(
         let room = viewport.h - 16.0 * u - head_h - pad * 2.0;
         crate::mobile::menu_rows(menu.items.len(), room, u)
     } else {
-        (1, 40.0 * u)
+        let room = viewport.h - 16.0 * u - head_h - pad * 2.0;
+        let row_h = 38.0 * u;
+        let max_rows = (room / row_h).floor().max(1.0) as usize;
+        let cols = if menu.items.len() > max_rows { 2 } else { 1 };
+        (cols, row_h)
     };
     let rows = menu.items.len().div_ceil(columns);
     let w = (280.0 * u * columns as f32).min(viewport.w - 24.0 * u);
@@ -1077,6 +1097,16 @@ pub fn draw_identify_modal(
     }
 }
 
+/// Active top progress strip: either a user-triggered metadata/artwork scrape or background
+/// library rescan / identification.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ScanBanner {
+    /// Active or recently stopped metadata/artwork scrape progress.
+    Scrape(ScrapeProgress),
+    /// Active background library identification / rescan progress.
+    Identify(crate::library::IdentifyProgress),
+}
+
 /// Hit targets in the strip of a scan.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScanHit {
@@ -1184,6 +1214,45 @@ pub fn draw_identify_strip(
     let says = progress.says();
     let says = text.fit(&says, 13.5 * u, Face::Bold, (right - x - 6.0 * u).max(20.0 * u));
     text.draw(canvas, (x, by), &says, 13.5 * u, Face::Bold, c.text);
+}
+
+/// Draws a live progress strip for background core updates inside Settings (when not already on
+/// the `Cores` tab), matching the visual style of library identification and artwork scrape bars.
+pub fn draw_core_update_strip(
+    canvas: &mut Canvas<'_>,
+    text: &mut Text,
+    theme: &Theme,
+    u: f32,
+    bar: Rect,
+    phase: &crate::cores::UpdatePhase,
+) {
+    let c = &theme.colours;
+    let r = 10.0 * u;
+    let tint = c.accent;
+    let (icon, says, share) = match phase {
+        crate::cores::UpdatePhase::Checking => {
+            (ui::REFRESH, "Checking emuforge.org for core updates...".into(), 0.0)
+        }
+        crate::cores::UpdatePhase::Updating { current, done, total } => {
+            let pct =
+                if *total == 0 { 0.0 } else { (*done as f32 / *total as f32).clamp(0.0, 1.0) };
+            (ui::CLOUD_DOWN, format!("Updating {current} ({} of {total})...", done + 1), pct)
+        }
+        _ => return,
+    };
+    canvas.rounded(bar, r, c.panel);
+    let filled = bar.w * share;
+    if filled > 0.0 {
+        canvas.push_clip(Rect::new(bar.x, bar.y, filled, bar.h));
+        canvas.rounded(bar, r, tint.alpha(70));
+        canvas.pop_clip();
+    }
+    canvas.outline(bar, r, 1.5 * u, tint);
+    let by = bar.y + bar.h * 0.5 + 4.6 * u;
+    let x = bar.x + 12.0 * u;
+    let x = x + text.draw(canvas, (x, by + 1.0 * u), icon, 16.0 * u, Face::Icons, tint) + 8.0 * u;
+    let fit = text.fit(&says, 13.5 * u, Face::Bold, (bar.x + bar.w - x - 12.0 * u).max(20.0 * u));
+    text.draw(canvas, (x, by), &fit, 13.5 * u, Face::Bold, c.text);
 }
 
 /// State of the **Change Artwork** picker modal (Cover / Grid, Hero Banner, Title Logo).

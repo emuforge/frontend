@@ -160,12 +160,20 @@ pub enum ControllerTab {
     Port(usize),
     /// Global app hotkeys tab.
     Hotkeys,
+    /// General frontend navigation & input bindings / behavior tab.
+    Navigation,
 }
 
 impl ControllerTab {
     /// All tabs in order.
-    pub const ALL: [Self; 5] =
-        [Self::Port(0), Self::Port(1), Self::Port(2), Self::Port(3), Self::Hotkeys];
+    pub const ALL: [Self; 6] = [
+        Self::Port(0),
+        Self::Port(1),
+        Self::Port(2),
+        Self::Port(3),
+        Self::Hotkeys,
+        Self::Navigation,
+    ];
 
     /// Display label.
     pub fn label(self) -> &'static str {
@@ -176,6 +184,7 @@ impl ControllerTab {
             Self::Port(3) => "Player 4",
             Self::Port(_) => "Player",
             Self::Hotkeys => "Hotkeys",
+            Self::Navigation => "Navigation",
         }
     }
 }
@@ -598,6 +607,8 @@ enum Act {
     SearchLimit,
     HideUnidentified,
     SortMode,
+    AskVersionOnLaunch,
+    ClearPinnedVersions,
     Folder(Place),
     AddFolder,
     Region(String),
@@ -660,6 +671,27 @@ impl Row {
     fn icon(mut self, icon: &'static str) -> Self {
         self.icon = Some(icon);
         self
+    }
+
+    /// Contextual gamepad action hint for this row: `Some((is_west_x, label))` where
+    /// `is_west_x = true` means the West (`X`) button and `false` means South (`A`).
+    #[must_use]
+    pub fn gamepad_hint(&self) -> Option<(bool, &'static str)> {
+        match (&self.kind, &self.act) {
+            (Kind::Folder, Act::RomRoot(_) | Act::Folder(_)) => Some((true, "Remove Folder")),
+            (Kind::Switch(_), _) => Some((false, "Toggle")),
+            (Kind::Opens, _) => Some((false, "Open")),
+            (Kind::Choice, _) => Some((false, "Change")),
+            (Kind::Action, Act::AddRomRoot | Act::AddFolder) => Some((false, "Add Folder")),
+            (Kind::Action, Act::LookAgain) => Some((false, "Rescan")),
+            #[cfg(not(target_family = "wasm"))]
+            (Kind::Action, Act::DeepScanLibrary) => Some((false, "Deep Scan")),
+            (Kind::Action, Act::ScrapeSystem(_)) => Some((false, "Scan")),
+            #[cfg(not(target_family = "wasm"))]
+            (Kind::Action, Act::ClearServerCache) => Some((false, "Clear Cache")),
+            (Kind::Action, _) => Some((false, "Select")),
+            _ => None,
+        }
     }
 
     fn heading(label: &str) -> Self {
@@ -814,6 +846,10 @@ pub enum Effect {
     HideUnidentified,
     /// Persist and apply library sort order change.
     SortMode,
+    /// Persist and apply the "Choose Version Before Launch" setting.
+    AskVersionOnLaunch,
+    /// Persist and apply per-title pinned version choices.
+    PinnedVersions,
     /// Persist and apply fullscreen change.
     Fullscreen,
     /// Persist and apply mobile/touch UI mode override.
@@ -824,6 +860,8 @@ pub enum Effect {
     Provider,
     /// Persist 4-port controller settings.
     Ports,
+    /// Persist and apply frontend navigation bindings and behavior.
+    Nav,
     /// Save IGDB credentials and run live Twitch OAuth2 + IGDB v4 test.
     TestIgdb {
         /// Twitch Client ID.
@@ -935,6 +973,117 @@ pub enum Effect {
         /// Action name (`"approve"`, `"admin"`, `"disable"`, `"unbind"`).
         action: String,
     },
+}
+
+/// One focusable action button inside `Settings -> Server`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ServerAction {
+    /// Sign out of the active server.
+    SignOut,
+    /// Pair a new `emuserver` instance.
+    PairServer,
+    /// Switch back to Local Library mode.
+    UseLocal,
+    /// Switch to saved server at `index`.
+    SelectSaved(usize),
+    /// Remove saved server at `index`.
+    RemoveSaved(usize),
+    /// Toggle Kids Mode on/off.
+    KidsToggleMode,
+    /// Open Kids Mode set/change passkey modal.
+    KidsOpenSetPasskey,
+    /// Clear Kids Mode passkey.
+    KidsClearPasskey,
+    /// Create a new server household profile.
+    CreateProfile,
+    /// Switch to server profile at `index`.
+    SwitchProfile(usize),
+    /// Delete server profile at `index`.
+    DeleteProfile(usize),
+    /// Create a new pairing/application key.
+    CreateKey,
+    /// Enlarge the newly created key's QR code.
+    OpenQr,
+    /// Copy the newly created key or pairing string to clipboard.
+    CopyQr,
+    /// Dismiss the one-time newly created key banner.
+    DismissKey,
+    /// Revoke key at `index`.
+    RevokeKey(usize),
+    /// Add a read-only ROM folder on the server.
+    AddFolder,
+    /// Trigger a server ROM folder rescan.
+    Rescan,
+    /// Remove server ROM folder at `index`.
+    RemoveFolder(usize),
+    /// Open Metadata providers settings.
+    OpenMetadata,
+    /// Trigger server metadata scrape for missing titles.
+    ScrapeMissing,
+    /// Clear local server cache.
+    ClearCache,
+    /// Open Live Rooms view.
+    LiveRooms,
+    /// Run OIDC sign-in test.
+    TestOidc,
+    /// Run reverse proxy sign-in test.
+    TestProxy,
+    /// Refresh sign-in settings & diagnostics.
+    RefreshSignIn,
+    /// Toggle boolean sign-in setting at `index`.
+    ToggleSignIn(usize),
+    /// Edit text sign-in setting at `index`.
+    EditSignIn(usize),
+    /// Patch a login profile (`"approve"`, `"unbind"`, `"admin"`, `"disable"`).
+    PatchProfile {
+        /// Login row index.
+        index: usize,
+        /// Action identifier.
+        action: &'static str,
+    },
+}
+
+impl ServerAction {
+    /// Short contextual hint label shown for the South (A) button when focused.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::SignOut => "Sign Out",
+            Self::PairServer => "Pair Server",
+            Self::UseLocal => "Use Local",
+            Self::SelectSaved(_) => "Switch Server",
+            Self::RemoveSaved(_) => "Remove Server",
+            Self::KidsToggleMode => "Toggle Kids Mode",
+            Self::KidsOpenSetPasskey => "Set Passkey",
+            Self::KidsClearPasskey => "Clear Passkey",
+            Self::CreateProfile => "New Profile",
+            Self::SwitchProfile(_) => "Switch Profile",
+            Self::DeleteProfile(_) => "Delete Profile",
+            Self::CreateKey => "Create Key",
+            Self::OpenQr => "Enlarge QR",
+            Self::CopyQr => "Copy Key",
+            Self::DismissKey => "Dismiss",
+            Self::RevokeKey(_) => "Revoke Key",
+            Self::AddFolder => "Add Folder",
+            Self::Rescan => "Rescan",
+            Self::RemoveFolder(_) => "Remove Folder",
+            Self::OpenMetadata => "Providers",
+            Self::ScrapeMissing => "Scrape Missing",
+            Self::ClearCache => "Clear Cache",
+            Self::LiveRooms => "Live Rooms",
+            Self::TestOidc => "Test OIDC",
+            Self::TestProxy => "Test Proxy",
+            Self::RefreshSignIn => "Refresh",
+            Self::ToggleSignIn(_) => "Toggle",
+            Self::EditSignIn(_) => "Edit",
+            Self::PatchProfile { action, .. } => match action.as_bytes() {
+                b"approve" => "Approve",
+                b"unbind" => "Unbind",
+                b"admin" => "Toggle Admin",
+                _ => "Toggle Login",
+            },
+        }
+    }
 }
 
 /// One sign-in setting shown in Settings -> Server -> Sign-in.
@@ -1157,6 +1306,8 @@ pub struct Facts {
     pub regvault_limit: u32,
     /// Snapshot of automatic dynamic core downloads & installed versions.
     pub core_snapshot: crate::cores::UpdateSnapshot,
+    /// Active background library rescan or metadata/artwork scrape notification banner.
+    pub scan_banner: Option<crate::meta_ui::ScanBanner>,
     /// Saved compatibility/bug reports waiting to be filed on GitHub.
     pub pending_reports: Vec<crate::report::PendingReport>,
     /// Names of changed frontend settings that require restarting the app to take full effect.
@@ -1465,6 +1616,10 @@ pub struct Setup {
     pub meta_card: Option<usize>,
     /// Focused item inside `About` (`0..3` links, `3..` pending reports).
     pub about_selected: usize,
+    /// Focused row index inside `Category::Server`.
+    pub server_row: usize,
+    /// Focused button column inside the focused `Category::Server` row.
+    pub server_col: usize,
     /// Selected row index on row-based pages.
     pub chosen: usize,
     /// Active confirmation dialog, if any.
@@ -1505,6 +1660,10 @@ pub struct Setup {
     pub sgdb_testing: bool,
     /// Active tab in the Controllers view.
     pub controller_tab: ControllerTab,
+    /// Focused row index inside `ControllerTab::Navigation` (`0..=2` toggles, `3..13` bindings).
+    pub nav_row: usize,
+    /// Active input capture for rebinding a frontend [`crate::settings::NavAction`].
+    pub nav_capture: Option<crate::settings::NavAction>,
     /// Dual-mode Controller & Hotkeys editor.
     pub controller_editor: ControllerEditor,
     /// Live connected physical gamepads from `forge-app::shell`.
@@ -1593,6 +1752,8 @@ impl Setup {
             custom_theme_row: 0,
             meta_card: None,
             about_selected: 0,
+            server_row: 0,
+            server_col: 0,
             chosen: 1,
             confirm: None,
             server_pair: None,
@@ -1613,6 +1774,8 @@ impl Setup {
             sgdb_status,
             sgdb_testing: false,
             controller_tab: ControllerTab::Port(0),
+            nav_row: 0,
+            nav_capture: None,
             controller_editor,
             live_pads: Vec::new(),
             mobile_ctrl_tab: MobileCtrlTab::Touch,
@@ -1741,6 +1904,8 @@ impl Setup {
         self.kids_passkey_set = None;
         self.said = None;
         self.controller_editor.capture = None;
+        self.nav_capture = None;
+        self.nav_row = 0;
         self.core_settings.prompt = None;
         self.port_row = 0;
         self.cores_selected = 0;
@@ -1748,6 +1913,8 @@ impl Setup {
         self.custom_theme_row = 0;
         self.meta_card = None;
         self.about_selected = 0;
+        self.server_row = 0;
+        self.server_col = 0;
         if cat == Category::Controllers {
             self.mobile_ctrl_tab_pinned = false;
             if !self.live_pads.is_empty() {
@@ -3111,11 +3278,18 @@ impl Setup {
         rows.push(Row::heading("VERSION SELECTION"));
         let regions: Vec<String> =
             settings.regions.iter().take(4).map(|r| region_name(r)).collect();
+        let region_summary = if settings.ask_version_on_launch {
+            format!("Ask on launch  -  {}", regions.join(", "))
+        } else {
+            regions.join(", ")
+        };
         rows.push(
-            Row::new("Region Priority", Kind::Opens, Act::Regions)
+            Row::new("Region Priority & Versions", Kind::Opens, Act::Regions)
                 .icon(ui::GLOBE)
-                .value(regions.join(", "))
-                .detail("Pick which region launches first when you have multiple copies"),
+                .value(region_summary)
+                .detail(
+                    "Choose version picker behavior, pinned versions, and default region order",
+                ),
         );
         rows.push(
             Row::new(
@@ -3360,21 +3534,45 @@ impl Setup {
     }
 
     fn region_rows(&self, settings: &Settings) -> Vec<Row> {
-        settings
-            .all_regions()
-            .into_iter()
-            .enumerate()
-            .map(|(at, region)| {
-                let held = self.holding.as_deref() == Some(region.as_str());
-                Row::new(region_name(&region), Kind::Region(at + 1, held), Act::Region(region))
-                    .icon(ui::GLOBE)
-                    .detail(if held {
-                        "Use Up/Down to move, Enter or A to place"
-                    } else {
-                        "Press Enter or A to pick up and reorder"
-                    })
-            })
-            .collect()
+        let mut rows = vec![
+            Row::heading("MULTI-VERSION LAUNCH"),
+            Row::new(
+                "Choose Version Before Launch",
+                Kind::Switch(settings.ask_version_on_launch),
+                Act::AskVersionOnLaunch,
+            )
+            .icon(ui::LIST)
+            .detail(
+                "Open the version picker when launching a multi-version title unless a version is pinned",
+            ),
+        ];
+        if !settings.pinned_versions.is_empty() {
+            let count = settings.pinned_versions.len();
+            rows.push(
+                Row::new("Clear Pinned Versions", Kind::Action, Act::ClearPinnedVersions)
+                    .icon(ui::TRASH)
+                    .value(if count == 1 { "1 pinned".into() } else { format!("{count} pinned") })
+                    .detail("Clear all 'Always launch this version' choices"),
+            );
+        }
+        rows.push(Row::heading("REGION PRIORITY"));
+        rows.extend(settings.all_regions().into_iter().enumerate().map(|(at, region)| {
+            let held = self.holding.as_deref() == Some(region.as_str());
+            Row::new(region_name(&region), Kind::Region(at + 1, held), Act::Region(region))
+                .icon(ui::GLOBE)
+                .detail(if held {
+                    "Use Up/Down to move, Enter or A to place"
+                } else {
+                    "Press Enter or A to pick up and reorder"
+                })
+        }));
+        rows
+    }
+
+    /// Whether a region is currently picked up for reordering on `Page::Regions`.
+    #[must_use]
+    pub fn is_holding_region(&self) -> bool {
+        self.holding.is_some()
     }
 
     /// Currently highlighted row clamped to valid bounds.
@@ -3531,8 +3729,11 @@ impl Setup {
         }
     }
 
-    /// Whether raw keyboard/gamepad capture is active (rebinding a button or hotkey).
+    /// Whether raw keyboard/gamepad capture is active (rebinding a button, hotkey, or frontend nav).
     pub fn capturing_input(&self) -> bool {
+        if self.category == Category::Controllers && self.nav_capture.is_some() {
+            return true;
+        }
         let in_controls = self.category == Category::Controllers
             || (self.category == Category::CoreSettings
                 && matches!(
@@ -3542,27 +3743,62 @@ impl Setup {
         in_controls && self.controller_editor.capture.is_some()
     }
 
-    /// Delivers a captured raw keyboard key name.
-    pub fn captured_key(&mut self, key_name: &str) {
+    /// Delivers a captured raw keyboard key name. Returns `true` when `settings` changed.
+    pub fn captured_key(&mut self, key_name: &str, settings: &mut Settings) -> bool {
+        if let Some(act) = self.nav_capture {
+            if key_name.eq_ignore_ascii_case("escape") {
+                self.nav_capture = None;
+                self.said = Some("Cancelled binding".into());
+                return false;
+            }
+            if let Some(btn) = crate::settings::parse_nav_key_as_button(key_name) {
+                settings.nav.set_binding(act, Some(btn));
+                self.nav_capture = None;
+                self.said = Some(format!(
+                    "Bound {} to {}",
+                    act.label(),
+                    crate::settings::pretty_nav_button(Some(btn))
+                ));
+                return true;
+            }
+            self.said = Some("Press a gamepad button or mapped nav key (Esc cancels)".into());
+            return false;
+        }
         self.controller_editor.handle_captured_key(key_name);
         self.sync_profile_controls_if_dirty();
+        false
     }
 
-    /// Delivers a captured raw gamepad input name.
-    pub fn captured_pad(&mut self, pad_name: &str) {
+    /// Delivers a captured raw gamepad input name. Returns `true` when `settings` changed.
+    pub fn captured_pad(&mut self, pad_name: &str, settings: &mut Settings) -> bool {
+        if let Some(act) = self.nav_capture {
+            if let Some(btn) = crate::settings::parse_nav_button(pad_name) {
+                settings.nav.set_binding(act, Some(btn));
+                self.nav_capture = None;
+                self.said = Some(format!(
+                    "Bound {} to {}",
+                    act.label(),
+                    crate::settings::pretty_nav_button(Some(btn))
+                ));
+                return true;
+            }
+            self.said = Some("Use a face, shoulder, trigger, Start, or Select button".into());
+            return false;
+        }
         self.controller_editor.handle_captured_pad(pad_name);
         self.sync_profile_controls_if_dirty();
+        false
     }
 
     /// Ticks deliberate analog stick / trigger capture against the live gamepad snapshots.
     /// Returns `true` when the UI needs to repaint (binding committed or hold bar animating).
     pub fn tick_pad_capture(&mut self, now: forge_app::clock::Instant) -> bool {
-        if !self.capturing_input() {
+        if !self.capturing_input() || self.nav_capture.is_some() {
             return false;
         }
         let port_idx = match self.controller_tab {
             ControllerTab::Port(p) => p,
-            ControllerTab::Hotkeys => 0,
+            ControllerTab::Hotkeys | ControllerTab::Navigation => 0,
         };
         let changed = self.controller_editor.poll_analog_capture(&self.live_pads, port_idx, now);
         self.sync_profile_controls_if_dirty();
@@ -3581,6 +3817,7 @@ impl Setup {
             CtrlHit::Tab(tab) => {
                 self.controller_tab = tab;
                 self.controller_editor.cancel_capture(None);
+                self.nav_capture = None;
                 Effect::None
             }
             CtrlHit::Mode(mode) => {
@@ -3593,6 +3830,7 @@ impl Setup {
             }
             CtrlHit::CancelCapture => {
                 self.controller_editor.cancel_capture(Some("Cancelled"));
+                self.nav_capture = None;
                 Effect::None
             }
             CtrlHit::Scope(sc) => {
@@ -3632,7 +3870,7 @@ impl Setup {
                 if which == 0 {
                     let port_idx = match self.controller_tab {
                         ControllerTab::Port(p) => p,
-                        ControllerTab::Hotkeys => 0,
+                        ControllerTab::Hotkeys | ControllerTab::Navigation => 0,
                     };
                     return self.step_port_deadzone(port_idx, delta, settings);
                 }
@@ -3645,7 +3883,7 @@ impl Setup {
                 }
                 let port_idx = match self.controller_tab {
                     ControllerTab::Port(p) => p,
-                    ControllerTab::Hotkeys => 0,
+                    ControllerTab::Hotkeys | ControllerTab::Navigation => 0,
                 };
                 self.reset_port(port_idx, settings)
             }
@@ -3698,6 +3936,49 @@ impl Setup {
                 self.controller_editor.save_hotkeys();
                 self.controller_editor.note = Some("Hotkeys & combos reset to defaults".into());
                 Effect::None
+            }
+            CtrlHit::NavToggle(idx) => match idx {
+                0 => {
+                    settings.nav.swap_confirm_cancel = !settings.nav.swap_confirm_cancel;
+                    Effect::Nav
+                }
+                1 => {
+                    settings.nav.skip_letter_triggers = !settings.nav.skip_letter_triggers;
+                    Effect::Nav
+                }
+                2 => {
+                    settings.nav.wrap_navigation = !settings.nav.wrap_navigation;
+                    Effect::Nav
+                }
+                _ => {
+                    settings.ask_version_on_launch = !settings.ask_version_on_launch;
+                    Effect::AskVersionOnLaunch
+                }
+            },
+            CtrlHit::NavBind(act) => {
+                if right_click {
+                    settings.nav.set_binding(act, None);
+                    self.nav_capture = None;
+                    self.said = Some(format!("Unbound {}", act.label()));
+                    Effect::Nav
+                } else {
+                    self.nav_capture = Some(act);
+                    self.said =
+                        Some(format!("Press a gamepad button for {} (Esc cancels)", act.label()));
+                    Effect::None
+                }
+            }
+            CtrlHit::NavUnbind(act) => {
+                settings.nav.set_binding(act, None);
+                self.nav_capture = None;
+                self.said = Some(format!("Unbound {}", act.label()));
+                Effect::Nav
+            }
+            CtrlHit::NavReset => {
+                settings.nav = crate::settings::NavConfig::default();
+                self.nav_capture = None;
+                self.said = Some("Reset frontend navigation settings to defaults".into());
+                Effect::Nav
             }
         }
     }
@@ -4013,6 +4294,11 @@ impl Setup {
                 Button::Left | Button::Right | Button::L1 | Button::R1 => {
                     self.qr_browser_mode = !self.qr_browser_mode;
                 }
+                Button::West => {
+                    if let Some(text) = self.server_qr_copy_text() {
+                        return Effect::ServerCopy(text);
+                    }
+                }
                 _ => {}
             }
             return Effect::None;
@@ -4154,12 +4440,7 @@ impl Setup {
                     Category::Saves => return self.press_saves(button),
                     Category::Cores => return self.press_cores(button),
                     Category::Appearance => return self.press_appearance(button, settings),
-                    Category::Server => {
-                        if button == Button::Left || button == Button::East {
-                            self.sidebar_focus = true;
-                        }
-                        return Effect::None;
-                    }
+                    Category::Server => return self.press_server(button, settings),
                     Category::Docs => return self.press_docs(button, settings.online),
                     Category::About => return self.press_about(button),
                     Category::Metadata => return self.press_metadata(button, settings),
@@ -4265,20 +4546,24 @@ impl Setup {
         }
         match button {
             Button::L1 | Button::L2 => {
+                let n = ControllerTab::ALL.len() as isize;
                 let cur =
                     ControllerTab::ALL.iter().position(|&t| t == self.controller_tab).unwrap_or(0)
                         as isize;
-                self.controller_tab = ControllerTab::ALL[(cur - 1).rem_euclid(5) as usize];
+                self.controller_tab = ControllerTab::ALL[(cur - 1).rem_euclid(n) as usize];
                 self.controller_editor.cancel_capture(None);
+                self.nav_capture = None;
                 self.port_row = 0;
                 return Effect::None;
             }
             Button::R1 | Button::R2 => {
+                let n = ControllerTab::ALL.len() as isize;
                 let cur =
                     ControllerTab::ALL.iter().position(|&t| t == self.controller_tab).unwrap_or(0)
                         as isize;
-                self.controller_tab = ControllerTab::ALL[(cur + 1).rem_euclid(5) as usize];
+                self.controller_tab = ControllerTab::ALL[(cur + 1).rem_euclid(n) as usize];
                 self.controller_editor.cancel_capture(None);
+                self.nav_capture = None;
                 self.port_row = 0;
                 return Effect::None;
             }
@@ -4288,9 +4573,41 @@ impl Setup {
             self.controller_editor.press_in_content(button, true);
             return Effect::None;
         }
+        if self.controller_tab == ControllerTab::Navigation {
+            let total_rows = 4 + crate::settings::NavAction::ALL.len();
+            self.nav_row = self.nav_row.min(total_rows - 1);
+            return match button {
+                Button::Up => {
+                    self.nav_row = (self.nav_row + total_rows - 1) % total_rows;
+                    Effect::None
+                }
+                Button::Down => {
+                    self.nav_row = (self.nav_row + 1) % total_rows;
+                    Effect::None
+                }
+                Button::Left => {
+                    self.sidebar_focus = true;
+                    Effect::None
+                }
+                Button::South => {
+                    if self.nav_row < 4 {
+                        self.apply_ctrl_hit(CtrlHit::NavToggle(self.nav_row), false, settings)
+                    } else {
+                        let act = crate::settings::NavAction::ALL[self.nav_row - 4];
+                        self.apply_ctrl_hit(CtrlHit::NavBind(act), false, settings)
+                    }
+                }
+                Button::West if self.nav_row >= 4 => {
+                    let act = crate::settings::NavAction::ALL[self.nav_row - 4];
+                    self.apply_ctrl_hit(CtrlHit::NavUnbind(act), false, settings)
+                }
+                Button::North => self.apply_ctrl_hit(CtrlHit::NavReset, false, settings),
+                _ => Effect::None,
+            };
+        }
         let port_idx = match self.controller_tab {
             ControllerTab::Port(p) => p.min(3),
-            ControllerTab::Hotkeys => 0,
+            ControllerTab::Hotkeys | ControllerTab::Navigation => 0,
         };
         const PORT_ROWS: usize = 7;
         self.port_row = self.port_row.min(PORT_ROWS - 1);
@@ -5519,6 +5836,309 @@ impl Setup {
         }
     }
 
+    /// Pairing or key text currently shown in the newly created key banner / QR modal.
+    fn server_qr_copy_text(&self) -> Option<String> {
+        let info = &self.facts.server_info;
+        self.qr_browser_mode
+            .then(|| info.last_created_browser_url.clone())
+            .flatten()
+            .or_else(|| info.last_created_qr.clone())
+            .or_else(|| info.last_created_key.clone())
+    }
+
+    /// Ordered visual rows of focusable controls on `Settings -> Server` (top-to-bottom,
+    /// left-to-right within each row), shared by gamepad navigation, rendering, and `inspect.rs`.
+    #[must_use]
+    pub fn server_action_rows(&self, settings: &Settings) -> Vec<Vec<ServerAction>> {
+        let info = &self.facts.server_info;
+        let connected = self.facts.server_mode;
+        let is_admin = !connected || info.is_admin;
+        let show_local = !cfg!(target_family = "wasm");
+        let show_cache = connected
+            || info.cache_entries > 0
+            || info.cache_bytes > 0
+            || !cfg!(target_family = "wasm");
+
+        let mut rows: Vec<Vec<ServerAction>> = Vec::new();
+
+        // 1. Overview card
+        if connected {
+            rows.push(vec![ServerAction::SignOut]);
+        }
+
+        // 2. Library Source & Servers card
+        rows.push(vec![ServerAction::PairServer]);
+        if show_local {
+            let local_active = settings.active_server.is_none() && !connected;
+            if !local_active {
+                rows.push(vec![ServerAction::UseLocal]);
+            }
+        }
+        for (i, srv) in settings.servers.iter().enumerate() {
+            let active = settings.active_server.as_deref() == Some(srv.id.as_str());
+            let mut row = Vec::new();
+            if !active {
+                row.push(ServerAction::SelectSaved(i));
+            }
+            row.push(ServerAction::RemoveSaved(i));
+            rows.push(row);
+        }
+
+        // 2b. Kids Mode & Passkey card
+        let show_kids_card = !connected || is_admin || info.role == crate::access::AccessRole::Kids;
+        if show_kids_card {
+            let passkey_set = if connected {
+                info.kids_passkey_configured
+            } else {
+                !settings.kids_passkey_hash.is_empty()
+            };
+            let mut krow = Vec::new();
+            if info.role != crate::access::AccessRole::Kids {
+                krow.push(ServerAction::KidsToggleMode);
+            }
+            if is_admin {
+                krow.push(ServerAction::KidsOpenSetPasskey);
+                if passkey_set {
+                    krow.push(ServerAction::KidsClearPasskey);
+                }
+            }
+            if !krow.is_empty() {
+                rows.push(krow);
+            }
+        }
+
+        // 3. Household / Player Profiles card
+        if connected {
+            if is_admin {
+                rows.push(vec![ServerAction::CreateProfile]);
+            }
+            for (i, prof) in info.profiles.iter().enumerate() {
+                let active = prof.id == info.current_profile
+                    || (info.current_profile.is_empty() && prof.id == "admin");
+                let mut row = Vec::new();
+                if !active && is_admin {
+                    row.push(ServerAction::SwitchProfile(i));
+                }
+                if is_admin && !prof.is_admin {
+                    row.push(ServerAction::DeleteProfile(i));
+                }
+                if !row.is_empty() {
+                    rows.push(row);
+                }
+            }
+        }
+
+        // 4. Application & Pairing Keys card
+        if connected && is_admin {
+            rows.push(vec![ServerAction::CreateKey]);
+            if info.last_created_key.is_some() {
+                rows.push(vec![
+                    ServerAction::OpenQr,
+                    ServerAction::CopyQr,
+                    ServerAction::DismissKey,
+                ]);
+            }
+            for i in 0..info.keys.len() {
+                rows.push(vec![ServerAction::RevokeKey(i)]);
+            }
+        }
+
+        // 5. Read-Only ROM Folders card
+        if connected && is_admin {
+            rows.push(vec![ServerAction::AddFolder, ServerAction::Rescan]);
+            for i in 0..info.folders.len() {
+                rows.push(vec![ServerAction::RemoveFolder(i)]);
+            }
+        }
+
+        // 6. Metadata & Artwork Scraper card
+        if connected && is_admin {
+            rows.push(vec![ServerAction::OpenMetadata, ServerAction::ScrapeMissing]);
+        }
+
+        // 7. Local Server Cache card
+        if show_cache {
+            rows.push(vec![ServerAction::ClearCache]);
+        }
+
+        // 7b. Live Rooms card
+        if connected {
+            rows.push(vec![ServerAction::LiveRooms]);
+        }
+
+        // 8. Sign-in & Reverse Proxy card
+        if connected && is_admin {
+            if let Some(si) = &info.signin {
+                rows.push(vec![
+                    ServerAction::TestOidc,
+                    ServerAction::TestProxy,
+                    ServerAction::RefreshSignIn,
+                ]);
+                for (s_idx, item) in si.settings.iter().enumerate() {
+                    if item.writable {
+                        rows.push(vec![if item.is_bool {
+                            ServerAction::ToggleSignIn(s_idx)
+                        } else {
+                            ServerAction::EditSignIn(s_idx)
+                        }]);
+                    }
+                }
+                for (idx, login) in si.logins.iter().enumerate() {
+                    let mut row = Vec::new();
+                    if login.held {
+                        row.push(ServerAction::PatchProfile { index: idx, action: "approve" });
+                    }
+                    if login.bound {
+                        row.push(ServerAction::PatchProfile { index: idx, action: "unbind" });
+                    }
+                    row.push(ServerAction::PatchProfile { index: idx, action: "admin" });
+                    row.push(ServerAction::PatchProfile { index: idx, action: "disable" });
+                    rows.push(row);
+                }
+            } else {
+                rows.push(vec![ServerAction::RefreshSignIn]);
+            }
+        }
+
+        rows
+    }
+
+    /// Currently focused action button on `Settings -> Server`, if any.
+    #[must_use]
+    pub fn focused_server_action(&self, settings: &Settings) -> Option<ServerAction> {
+        let rows = self.server_action_rows(settings);
+        if rows.is_empty() {
+            return None;
+        }
+        let r = self.server_row.min(rows.len() - 1);
+        let row = &rows[r];
+        let c = self.server_col.min(row.len().saturating_sub(1));
+        row.get(c).copied()
+    }
+
+    fn activate_server_action(&mut self, action: ServerAction, settings: &Settings) -> Effect {
+        let info = &self.facts.server_info;
+        match action {
+            ServerAction::SignOut => Effect::ServerSignOut,
+            ServerAction::PairServer => Effect::ServerPairServer,
+            ServerAction::UseLocal => Effect::ServerSelectSource(None),
+            ServerAction::SelectSaved(i) => settings
+                .servers
+                .get(i)
+                .map_or(Effect::None, |s| Effect::ServerSelectSource(Some(s.id.clone()))),
+            ServerAction::RemoveSaved(i) => settings
+                .servers
+                .get(i)
+                .map_or(Effect::None, |s| Effect::ServerRemoveSaved(s.id.clone())),
+            ServerAction::KidsToggleMode => Effect::KidsToggleMode,
+            ServerAction::KidsOpenSetPasskey => {
+                self.open_kids_passkey_set();
+                Effect::None
+            }
+            ServerAction::KidsClearPasskey => Effect::KidsSetPasskey(None),
+            ServerAction::CreateProfile => Effect::ServerCreateProfile,
+            ServerAction::SwitchProfile(i) => info
+                .profiles
+                .get(i)
+                .map_or(Effect::None, |p| Effect::ServerSwitchProfile(p.id.clone())),
+            ServerAction::DeleteProfile(i) => info
+                .profiles
+                .get(i)
+                .map_or(Effect::None, |p| Effect::ServerDeleteProfile(p.id.clone())),
+            ServerAction::CreateKey => Effect::ServerCreateKey(String::new()),
+            ServerAction::OpenQr => {
+                self.qr_open = true;
+                Effect::None
+            }
+            ServerAction::CopyQr => {
+                self.server_qr_copy_text().map_or(Effect::None, Effect::ServerCopy)
+            }
+            ServerAction::DismissKey => Effect::ServerDismissKey,
+            ServerAction::RevokeKey(i) => {
+                info.keys.get(i).map_or(Effect::None, |k| Effect::ServerRevokeKey(k.id.clone()))
+            }
+            ServerAction::AddFolder => Effect::ServerAddFolder(String::new()),
+            ServerAction::Rescan => Effect::ServerRescan,
+            ServerAction::RemoveFolder(i) => {
+                info.folders.get(i).cloned().map_or(Effect::None, Effect::ServerRemoveFolder)
+            }
+            ServerAction::OpenMetadata => Effect::ServerOpenMetadata,
+            ServerAction::ScrapeMissing => Effect::ServerScrapeMissing,
+            ServerAction::ClearCache => Effect::ServerClearCache,
+            ServerAction::LiveRooms => Effect::LiveRooms,
+            ServerAction::TestOidc => Effect::ServerTestSignIn("oidc".to_owned()),
+            ServerAction::TestProxy => Effect::ServerTestSignIn("proxy".to_owned()),
+            ServerAction::RefreshSignIn => Effect::ServerRefreshSignIn,
+            ServerAction::ToggleSignIn(i) => info
+                .signin
+                .as_ref()
+                .and_then(|si| si.settings.get(i))
+                .map_or(Effect::None, |s| Effect::ServerToggleSignIn(s.key.clone())),
+            ServerAction::EditSignIn(i) => info
+                .signin
+                .as_ref()
+                .and_then(|si| si.settings.get(i))
+                .map_or(Effect::None, |s| Effect::ServerEditSignIn(s.key.clone())),
+            ServerAction::PatchProfile { index, action } => info
+                .signin
+                .as_ref()
+                .and_then(|si| si.logins.get(index))
+                .map_or(Effect::None, |login| Effect::ServerPatchProfile {
+                    id: login.profile_id.clone(),
+                    action: action.to_owned(),
+                }),
+        }
+    }
+
+    fn press_server(&mut self, button: Button, settings: &mut Settings) -> Effect {
+        let rows = self.server_action_rows(settings);
+        if rows.is_empty() {
+            if matches!(button, Button::Left | Button::East) {
+                self.sidebar_focus = true;
+            }
+            return Effect::None;
+        }
+        self.server_row = self.server_row.min(rows.len() - 1);
+        self.server_col = self.server_col.min(rows[self.server_row].len().saturating_sub(1));
+        match button {
+            Button::Up => {
+                self.server_row = (self.server_row + rows.len() - 1) % rows.len();
+                self.server_col =
+                    self.server_col.min(rows[self.server_row].len().saturating_sub(1));
+                Effect::None
+            }
+            Button::Down => {
+                self.server_row = (self.server_row + 1) % rows.len();
+                self.server_col =
+                    self.server_col.min(rows[self.server_row].len().saturating_sub(1));
+                Effect::None
+            }
+            Button::Left => {
+                if self.server_col > 0 {
+                    self.server_col -= 1;
+                } else {
+                    self.sidebar_focus = true;
+                }
+                Effect::None
+            }
+            Button::Right => {
+                if self.server_col + 1 < rows[self.server_row].len() {
+                    self.server_col += 1;
+                }
+                Effect::None
+            }
+            Button::South => {
+                let act = rows[self.server_row][self.server_col];
+                self.activate_server_action(act, settings)
+            }
+            Button::East => {
+                self.sidebar_focus = true;
+                Effect::None
+            }
+            _ => Effect::None,
+        }
+    }
+
     fn press_about(&mut self, button: Button) -> Effect {
         const URLS: [&str; 3] = [
             "https://github.com/emuforge/frontend/issues/new",
@@ -5658,6 +6278,7 @@ impl Setup {
 
     fn press_regions(&mut self, button: Button, settings: &mut Settings) -> Effect {
         let rows = self.rows(settings);
+        let first_region = rows.iter().position(|r| matches!(r.act, Act::Region(_))).unwrap_or(0);
         match button {
             Button::East => {
                 if self.holding.take().is_some() {
@@ -5672,7 +6293,7 @@ impl Setup {
             Button::Up => {
                 if let Some(region) = self.holding.clone() {
                     settings.move_region(&region, -1);
-                    self.chosen = self.chosen.saturating_sub(1);
+                    self.chosen = self.chosen.saturating_sub(1).max(first_region);
                     Effect::Regions
                 } else {
                     self.move_chosen(&rows, -1);
@@ -5695,6 +6316,8 @@ impl Setup {
                 } else if let Some(Row { act: Act::Region(r), .. }) = rows.get(self.chosen) {
                     self.holding = Some(r.clone());
                     Effect::Regions
+                } else if let Some(row) = rows.get(self.chosen) {
+                    self.activate(&row.act.clone(), 0, settings)
                 } else {
                     Effect::None
                 }
@@ -5918,10 +6541,15 @@ impl Setup {
                 settings.provider = def.provider;
                 settings.arcade_provider = def.arcade_provider;
                 settings.arcade_art = def.arcade_art;
+                settings.ask_version_on_launch = def.ask_version_on_launch;
+                settings.pinned_versions.clear();
+                settings.nav = crate::settings::NavConfig::default();
                 settings.core_channels.clear();
                 for i in 0..settings.ports.len() {
                     settings.ports[i] = PortConfig::for_port(i);
                 }
+                settings.nav = crate::settings::NavConfig::default();
+                self.nav_capture = None;
                 self.controller_editor.hotkeys = forge_app::hotkeys::Hotkeys::default();
                 self.controller_editor.save_hotkeys();
                 core_settings::clear_all_stores(&self.facts.data);
@@ -5938,6 +6566,8 @@ impl Setup {
                 for i in 0..settings.ports.len() {
                     settings.ports[i] = PortConfig::for_port(i);
                 }
+                settings.nav = crate::settings::NavConfig::default();
+                self.nav_capture = None;
                 self.controller_editor.hotkeys = forge_app::hotkeys::Hotkeys::default();
                 self.controller_editor.save_hotkeys();
                 self.controller_editor.note =
@@ -6265,6 +6895,28 @@ impl Setup {
                 let step = if dir == 0 { 1 } else { dir };
                 settings.sort_mode = (settings.sort_mode as isize + step).rem_euclid(len) as usize;
                 Effect::SortMode
+            }
+            Act::AskVersionOnLaunch => {
+                let next = match dir {
+                    -1 => false,
+                    1 => true,
+                    _ => !settings.ask_version_on_launch,
+                };
+                if next == settings.ask_version_on_launch {
+                    return Effect::None;
+                }
+                settings.ask_version_on_launch = next;
+                Effect::AskVersionOnLaunch
+            }
+            Act::ClearPinnedVersions if dir == 0 => {
+                let n = settings.pinned_versions.len();
+                settings.pinned_versions.clear();
+                self.said = Some(if n == 1 {
+                    "Cleared 1 pinned version".into()
+                } else {
+                    format!("Cleared {n} pinned versions")
+                });
+                Effect::PinnedVersions
             }
             Act::AddFolder if dir == 0 => {
                 let Page::Folders(system) = self.page else { return Effect::None };
@@ -6737,5 +7389,69 @@ mod tests {
         assert!(!setup.core_settings.prompt.as_ref().unwrap().text.is_empty());
         setup.press(Button::West, &mut settings); // backspaces
         assert!(setup.core_settings.prompt.as_ref().unwrap().text.is_empty());
+    }
+
+    #[test]
+    fn server_tab_gamepad_navigates_and_activates_all_controls() {
+        let mut settings = Settings::default();
+        settings.servers.push(crate::settings::ServerProfile {
+            id: "home".into(),
+            name: "Home NAS".into(),
+            url: "http://192.168.1.50:8080".into(),
+            profile: "Admin".into(),
+            key: "efk_test".into(),
+        });
+        let mut setup = Setup::new(facts());
+        setup.set_category(Category::Server, &settings);
+        assert!(setup.sidebar_focus);
+
+        // Entering the Server pane from the sidebar focuses "+ Pair Server"
+        setup.press(Button::Right, &mut settings);
+        assert!(!setup.sidebar_focus);
+        assert_eq!(setup.focused_server_action(&settings), Some(ServerAction::PairServer));
+        assert_eq!(setup.press(Button::South, &mut settings), Effect::ServerPairServer);
+
+        // Down moves to the saved server row (Switch, then Right moves to Remove)
+        setup.press(Button::Down, &mut settings);
+        assert_eq!(setup.focused_server_action(&settings), Some(ServerAction::SelectSaved(0)));
+        assert_eq!(
+            setup.press(Button::South, &mut settings),
+            Effect::ServerSelectSource(Some("home".into()))
+        );
+        setup.press(Button::Right, &mut settings);
+        assert_eq!(setup.focused_server_action(&settings), Some(ServerAction::RemoveSaved(0)));
+        assert_eq!(
+            setup.press(Button::South, &mut settings),
+            Effect::ServerRemoveSaved("home".into())
+        );
+
+        // Left steps back to Switch, and Left again returns to sidebar
+        setup.press(Button::Left, &mut settings);
+        assert_eq!(setup.focused_server_action(&settings), Some(ServerAction::SelectSaved(0)));
+        setup.press(Button::Left, &mut settings);
+        assert!(setup.sidebar_focus);
+
+        // Connected admin mode exposes Sign Out, profiles, keys, folders, scraper, cache, rooms
+        setup.facts.server_mode = true;
+        setup.facts.server_info.is_admin = true;
+        setup.facts.server_info.folders = vec!["/roms".into()];
+        setup.facts.server_info.last_created_key = Some("efk_new".into());
+        setup.facts.server_info.last_created_qr = Some("efk_new@http://192.168.1.50:8080".into());
+        setup.set_category(Category::Server, &settings);
+        setup.press(Button::Right, &mut settings);
+        assert_eq!(setup.focused_server_action(&settings), Some(ServerAction::SignOut));
+        assert_eq!(setup.press(Button::South, &mut settings), Effect::ServerSignOut);
+
+        let all_actions: Vec<ServerAction> =
+            setup.server_action_rows(&settings).into_iter().flatten().collect();
+        assert!(all_actions.contains(&ServerAction::CreateKey));
+        assert!(all_actions.contains(&ServerAction::OpenQr));
+        assert!(all_actions.contains(&ServerAction::CopyQr));
+        assert!(all_actions.contains(&ServerAction::AddFolder));
+        assert!(all_actions.contains(&ServerAction::Rescan));
+        assert!(all_actions.contains(&ServerAction::RemoveFolder(0)));
+        assert!(all_actions.contains(&ServerAction::ScrapeMissing));
+        assert!(all_actions.contains(&ServerAction::LiveRooms));
+        assert!(all_actions.contains(&ServerAction::RefreshSignIn));
     }
 }

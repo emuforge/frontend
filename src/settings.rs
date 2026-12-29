@@ -27,6 +27,8 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use forge_app::shell::Button;
+
 use crate::cores::Channel;
 use crate::home::Layout;
 use crate::meta::{ArcadeArt, ArcadeBanner, ArcadeCover, ProviderChoice};
@@ -191,6 +193,267 @@ impl PortConfig {
     }
 }
 
+/// High-level frontend navigation action that can be rebound or unbound in
+/// `Settings -> Controllers -> Navigation`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum NavAction {
+    /// Confirm selection / launch game (`South` / A by default).
+    Confirm,
+    /// Back / cancel (`East` / B by default).
+    Back,
+    /// Versions & Core picker or Game Actions menu (`West` / X by default).
+    VersionsOrActions,
+    /// Open library search (`North` / Y by default).
+    Search,
+    /// Open quick menu / settings (`Start` by default).
+    QuickMenu,
+    /// Open Game Info / details (`Select` by default).
+    GameInfo,
+    /// Previous system tab (`L1` / LB by default).
+    PrevTab,
+    /// Next system tab (`R1` / RB by default).
+    NextTab,
+    /// Jump to previous alphabet letter (`L2` / LT by default).
+    PrevLetter,
+    /// Jump to next alphabet letter (`R2` / RT by default).
+    NextLetter,
+}
+
+impl NavAction {
+    /// All customizable frontend navigation actions in display order.
+    pub const ALL: [Self; 10] = [
+        Self::Confirm,
+        Self::Back,
+        Self::VersionsOrActions,
+        Self::Search,
+        Self::QuickMenu,
+        Self::GameInfo,
+        Self::PrevTab,
+        Self::NextTab,
+        Self::PrevLetter,
+        Self::NextLetter,
+    ];
+
+    /// Stable lowercase key used in `settings.txt` (`nav_bind = <key> <button|none>`).
+    #[must_use]
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Confirm => "confirm",
+            Self::Back => "back",
+            Self::VersionsOrActions => "versions_or_actions",
+            Self::Search => "search",
+            Self::QuickMenu => "quick_menu",
+            Self::GameInfo => "game_info",
+            Self::PrevTab => "prev_tab",
+            Self::NextTab => "next_tab",
+            Self::PrevLetter => "prev_letter",
+            Self::NextLetter => "next_letter",
+        }
+    }
+
+    /// Parses a `NavAction` from its `settings.txt` key.
+    #[must_use]
+    pub fn parse(key: &str) -> Option<Self> {
+        match key.trim().to_ascii_lowercase().as_str() {
+            "confirm" => Some(Self::Confirm),
+            "back" => Some(Self::Back),
+            "versions_or_actions" => Some(Self::VersionsOrActions),
+            "search" => Some(Self::Search),
+            "quick_menu" => Some(Self::QuickMenu),
+            "game_info" => Some(Self::GameInfo),
+            "prev_tab" => Some(Self::PrevTab),
+            "next_tab" => Some(Self::NextTab),
+            "prev_letter" => Some(Self::PrevLetter),
+            "next_letter" => Some(Self::NextLetter),
+            _ => None,
+        }
+    }
+
+    /// Human-readable label shown in `Settings -> Controllers -> Navigation`.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Confirm => "Confirm / Play",
+            Self::Back => "Back / Cancel",
+            Self::VersionsOrActions => "Versions / Actions",
+            Self::Search => "Search Library",
+            Self::QuickMenu => "Quick Menu / Settings",
+            Self::GameInfo => "Game Info / Details",
+            Self::PrevTab => "Previous System Tab",
+            Self::NextTab => "Next System Tab",
+            Self::PrevLetter => "Previous Letter",
+            Self::NextLetter => "Next Letter",
+        }
+    }
+
+    /// Canonical default frontend button for this action.
+    #[must_use]
+    pub const fn default_button(self) -> Button {
+        match self {
+            Self::Confirm => Button::South,
+            Self::Back => Button::East,
+            Self::VersionsOrActions => Button::West,
+            Self::Search => Button::North,
+            Self::QuickMenu => Button::Start,
+            Self::GameInfo => Button::Select,
+            Self::PrevTab => Button::L1,
+            Self::NextTab => Button::R1,
+            Self::PrevLetter => Button::L2,
+            Self::NextLetter => Button::R2,
+        }
+    }
+}
+
+/// Stable lowercase serialization token for a bindable frontend navigation button.
+#[must_use]
+pub const fn nav_button_key(b: Button) -> Option<&'static str> {
+    match b {
+        Button::South => Some("south"),
+        Button::East => Some("east"),
+        Button::West => Some("west"),
+        Button::North => Some("north"),
+        Button::L1 => Some("l1"),
+        Button::R1 => Some("r1"),
+        Button::L2 => Some("l2"),
+        Button::R2 => Some("r2"),
+        Button::Start => Some("start"),
+        Button::Select => Some("select"),
+        _ => None,
+    }
+}
+
+/// Parses a gamepad input token (`"south"`, `"east"`, `"l1"`, ...) into a bindable frontend button.
+#[must_use]
+pub fn parse_nav_button(raw: &str) -> Option<Button> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "south" | "a" | "cross" => Some(Button::South),
+        "east" | "b" | "circle" => Some(Button::East),
+        "west" | "x" | "square" => Some(Button::West),
+        "north" | "y" | "triangle" => Some(Button::North),
+        "l1" | "lb" => Some(Button::L1),
+        "r1" | "rb" => Some(Button::R1),
+        "l2" | "lt" => Some(Button::L2),
+        "r2" | "rt" => Some(Button::R2),
+        "start" => Some(Button::Start),
+        "select" | "back" => Some(Button::Select),
+        _ => None,
+    }
+}
+
+/// Maps a keyboard key name from input capture to the corresponding bindable frontend button.
+#[must_use]
+pub fn parse_nav_key_as_button(key_name: &str) -> Option<Button> {
+    match key_name.trim().to_ascii_lowercase().as_str() {
+        "return" | "enter" | "z" => Some(Button::South),
+        "backspace" | "x" => Some(Button::East),
+        "c" => Some(Button::West),
+        "v" | "/" => Some(Button::North),
+        "1" => Some(Button::L1),
+        "2" => Some(Button::R1),
+        "q" | "pageup" => Some(Button::L2),
+        "e" | "pagedown" => Some(Button::R2),
+        "space" => Some(Button::Start),
+        "tab" => Some(Button::Select),
+        _ => None,
+    }
+}
+
+/// Friendly display label for a bound or unbound frontend navigation button.
+#[must_use]
+pub const fn pretty_nav_button(btn: Option<Button>) -> &'static str {
+    match btn {
+        Some(Button::South) => "South (A)",
+        Some(Button::East) => "East (B)",
+        Some(Button::West) => "West (X)",
+        Some(Button::North) => "North (Y)",
+        Some(Button::L1) => "L1 / LB",
+        Some(Button::R1) => "R1 / RB",
+        Some(Button::L2) => "L2 / LT",
+        Some(Button::R2) => "R2 / RT",
+        Some(Button::Start) => "Start",
+        Some(Button::Select) => "Select",
+        Some(_) => "Custom",
+        None => "Unbound",
+    }
+}
+
+/// General frontend navigation and input behavior settings (`Settings -> Controllers -> Navigation`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NavConfig {
+    /// Swap Confirm (`A` / South) and Back (`B` / East) across menus (Nintendo / Japanese layout).
+    pub swap_confirm_cancel: bool,
+    /// Enable `L2` / `R2` alphabet letter skipping in the game library.
+    pub skip_letter_triggers: bool,
+    /// Wrap around when stepping past the first or last system tab.
+    pub wrap_navigation: bool,
+    /// Explicit per-action overrides (`Some(btn)` = bound, `None` = unbound).
+    pub bindings: HashMap<NavAction, Option<Button>>,
+}
+
+impl Default for NavConfig {
+    fn default() -> Self {
+        Self {
+            swap_confirm_cancel: false,
+            skip_letter_triggers: true,
+            wrap_navigation: true,
+            bindings: HashMap::new(),
+        }
+    }
+}
+
+impl NavConfig {
+    /// Effective button currently bound to `action`, or `None` if explicitly unbound.
+    #[must_use]
+    pub fn binding(&self, action: NavAction) -> Option<Button> {
+        if let Some(&override_btn) = self.bindings.get(&action) {
+            return override_btn;
+        }
+        if self.swap_confirm_cancel {
+            match action {
+                NavAction::Confirm => return Some(Button::East),
+                NavAction::Back => return Some(Button::South),
+                _ => {}
+            }
+        }
+        Some(action.default_button())
+    }
+
+    /// Sets a custom button binding (or `None` to unbind) for `action`.
+    pub fn set_binding(&mut self, action: NavAction, button: Option<Button>) {
+        // When rebinding to a specific button, clear any duplicate assignment on another action so
+        // two frontend actions never collide on the same button.
+        if let Some(btn) = button {
+            for other in NavAction::ALL {
+                if other != action && self.binding(other) == Some(btn) {
+                    self.bindings.insert(other, None);
+                }
+            }
+        }
+        self.bindings.insert(action, button);
+    }
+
+    /// Translates a raw frontend [`Button`] press according to custom bindings and behavior flags.
+    /// Returns `None` when the button has been unbound or disabled for the current context.
+    #[must_use]
+    pub fn translate_button(&self, raw: Button, in_home_library: bool) -> Option<Button> {
+        if matches!(raw, Button::Up | Button::Down | Button::Left | Button::Right) {
+            return Some(raw);
+        }
+        for action in NavAction::ALL {
+            if self.binding(action) == Some(raw) {
+                if in_home_library
+                    && !self.skip_letter_triggers
+                    && matches!(action, NavAction::PrevLetter | NavAction::NextLetter)
+                {
+                    return None;
+                }
+                return Some(action.default_button());
+            }
+        }
+        None
+    }
+}
+
 /// Saved `emuserver` connection profile (allows swapping between local mode and multiple servers).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ServerProfile {
@@ -277,6 +540,8 @@ pub struct Settings {
     pub libretro: Option<PathBuf>,
     /// Controller port configurations (Player 1 to Player 4).
     pub ports: [PortConfig; 4],
+    /// General frontend navigation bindings and menu input behavior.
+    pub nav: NavConfig,
     /// Post-download per-emulator channel preference (`stable` or `nightly`).
     pub core_channels: HashMap<String, Channel>,
     /// Favorited game keys (`"<system_folder>:<canonical_name>"`) shown in the Favorites tab.
@@ -293,6 +558,11 @@ pub struct Settings {
     pub hide_unidentified: bool,
     /// Library sort order (`0` = Title A-Z, `1` = Year, `2` = Compat, `3` = System / Subsystem).
     pub sort_mode: usize,
+    /// When `true`, launching a multi-version title opens the Versions picker first (unless pinned).
+    pub ask_version_on_launch: bool,
+    /// Per-title pinned version filename (`favorite_key(sys, plain)` -> ROM filename) chosen via
+    /// the "Always launch this version" checkbox in the Versions picker.
+    pub pinned_versions: HashMap<String, String>,
     /// Saved `emuserver` connections (local mode is active when `active_server` is `None`).
     pub servers: Vec<ServerProfile>,
     /// ID of the active `ServerProfile` (`None` = Local Library mode).
@@ -329,6 +599,7 @@ impl Default for Settings {
                 PortConfig::for_port(2),
                 PortConfig::for_port(3),
             ],
+            nav: NavConfig::default(),
             core_channels: HashMap::new(),
             favorites: Vec::new(),
             kids_games: Vec::new(),
@@ -337,6 +608,8 @@ impl Default for Settings {
             search_limit_to_tab: false,
             hide_unidentified: false,
             sort_mode: 0,
+            ask_version_on_launch: false,
+            pinned_versions: HashMap::new(),
             servers: Vec::new(),
             active_server: None,
             room_mic: String::new(),
@@ -428,6 +701,19 @@ impl Settings {
                         "system" | "subsystem" | "3" => settings.sort_mode = 3,
                         _ => return false,
                     },
+                    "ask_version_on_launch" => {
+                        settings.ask_version_on_launch = value == "on" || value == "true";
+                    }
+                    "pinned_version" => {
+                        let Some((key, file)) = value.split_once('|') else {
+                            return false;
+                        };
+                        let (key, file) = (key.trim(), file.trim());
+                        if key.is_empty() || file.is_empty() {
+                            return false;
+                        }
+                        settings.pinned_versions.insert(key.to_owned(), file.to_owned());
+                    }
                     "favorite" if !value.is_empty() => {
                         let key = value.to_owned();
                         if !settings.favorites.contains(&key) {
@@ -448,6 +734,33 @@ impl Settings {
                     "port2" => settings.ports[1] = PortConfig::parse(value, 1),
                     "port3" => settings.ports[2] = PortConfig::parse(value, 2),
                     "port4" => settings.ports[3] = PortConfig::parse(value, 3),
+                    "nav_swap_confirm" => {
+                        settings.nav.swap_confirm_cancel = value == "on" || value == "true";
+                    }
+                    "nav_letter_triggers" => {
+                        settings.nav.skip_letter_triggers = value != "off" && value != "false";
+                    }
+                    "nav_wrap" => {
+                        settings.nav.wrap_navigation = value != "off" && value != "false";
+                    }
+                    "nav_bind" => {
+                        let Some((act_str, btn_str)) = value.split_once([' ', '\t']) else {
+                            return false;
+                        };
+                        let Some(action) = NavAction::parse(act_str) else {
+                            return false;
+                        };
+                        let btn_str = btn_str.trim();
+                        if btn_str.eq_ignore_ascii_case("none")
+                            || btn_str.eq_ignore_ascii_case("unbound")
+                        {
+                            settings.nav.bindings.insert(action, None);
+                        } else if let Some(btn) = parse_nav_button(btn_str) {
+                            settings.nav.bindings.insert(action, Some(btn));
+                        } else {
+                            return false;
+                        }
+                    }
                     "core_channel" => {
                         let Some((emu, chan)) = value.split_once([' ', '\t']) else {
                             return false;
@@ -535,6 +848,12 @@ impl Settings {
             _ => "title",
         };
         text.push_str(&format!("sort = {sort_name}\n"));
+        text.push_str(&format!("ask_version_on_launch = {}\n", on_off(self.ask_version_on_launch)));
+        let mut pins: Vec<(&String, &String)> = self.pinned_versions.iter().collect();
+        pins.sort_by(|a, b| a.0.cmp(b.0));
+        for (key, file) in pins {
+            text.push_str(&format!("pinned_version = {key}|{file}\n"));
+        }
         text.push_str(&format!("{ONLINE} = {}\n", on_off(self.online)));
         for fav in &self.favorites {
             text.push_str(&format!("favorite = {fav}\n"));
@@ -550,6 +869,21 @@ impl Settings {
         }
         for (i, port) in self.ports.iter().enumerate() {
             text.push_str(&format!("port{} = {}\n", i + 1, port.text()));
+        }
+        if self.nav.swap_confirm_cancel {
+            text.push_str("nav_swap_confirm = on\n");
+        }
+        if !self.nav.skip_letter_triggers {
+            text.push_str("nav_letter_triggers = off\n");
+        }
+        if !self.nav.wrap_navigation {
+            text.push_str("nav_wrap = off\n");
+        }
+        for action in NavAction::ALL {
+            if let Some(&override_btn) = self.nav.bindings.get(&action) {
+                let tok = override_btn.and_then(nav_button_key).unwrap_or("none");
+                text.push_str(&format!("nav_bind = {} {tok}\n", action.key()));
+            }
         }
         for root in &self.rom_roots {
             text.push_str(&format!("roms = {}\n", root.text()));
