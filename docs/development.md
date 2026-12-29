@@ -94,17 +94,21 @@ User-facing UI strings live in `assets/i18n/*.json` across 16 locales (`en`, `es
 reads OS locale hints (`forge_app::locale::system_locales()`, overridable via `EMUFORGE_LANG=es-MX`
 for testing) or an explicit `language = <code>` setting from **Settings -> Appearance -> Language**.
 
-Whenever you add or change user-facing strings:
+Whenever you add or change user-facing strings (including any clickable button, modal, context
+menu, overlay, or new core setting ID in `src/core_settings.rs`):
 
 1. Update all 16 JSON files in `assets/i18n/` with identical key names and `{placeholder}` variables.
+   For new emulator core settings, add `core_setting.label.<id>` and `core_setting.desc.<id>` in
+   `frontend` rather than modifying emulator core repositories.
 2. If you added new CJK or Korean characters, rebuild the compact fallback font subset:
 
    ```sh
    python3 tools/subset_cjk.py
    ```
 
-3. Run `cargo test` to verify 100% key parity, placeholder parity, font glyph coverage, and
-   `emuforge --agent` multi-locale layout lints.
+3. Run `python3 tools/check_i18n.py --scan-ui` and `cargo test` to verify 100% key parity,
+   placeholder parity, `core_settings` coverage, font glyph coverage, and `emuforge --agent`
+   multi-locale layout lints.
 
 ## The arcade
 

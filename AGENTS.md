@@ -165,17 +165,27 @@ All user-facing UI strings must stay localized across all 16 supported languages
 (`en`, `es`, `pt`, `fr`, `de`, `it`, `nl`, `pl`, `ru`, `tr`, `vi`, `da`, `ja`,
 `zh-CN`, `zh-TW`, `ko`). See `harness/guides/i18n.md` for full rules.
 
-- **Use `crate::i18n::t` / `tf`:** never introduce hardcoded user-facing English
-  strings in new UI code. Add dotted keys to `assets/i18n/en.json` and update all
-  15 other `assets/i18n/*.json` files in the same change.
+- **Use `crate::i18n::t` / `tf` for every interactive and visible string:** never
+  introduce hardcoded user-facing English strings in buttons, context menus,
+  overlays, modals, tabs, tooltips, or pause-menu rows. Add dotted keys to
+  `assets/i18n/en.json` and update all 15 other `assets/i18n/*.json` files in
+  the same change.
+- **Pause menu & core settings stay frontend-owned:** all in-game pause menu and
+  **Settings -> Core Settings** labels, descriptions, categories, and common
+  values are localized in `src/core_settings.rs` (`localized_label`,
+  `localized_value`, `description_for`, `SettingCategory::label`/`subtitle`).
+  When adding a new core setting ID to `core_settings.rs`, add its
+  `core_setting.label.<id>` and `core_setting.desc.<id>` keys across all 16
+  locales; never add translations inside emulator core repositories.
 - **Zero draw-time I/O and zero allocation:** `i18n::t` returns `&'static str`
   from an embedded `OnceLock` table; `i18n::current()` is a single atomic load.
 - **CJK glyph coverage:** whenever new Japanese, Chinese, or Korean characters are
   added to `assets/i18n/{ja,zh-CN,zh-TW,ko}.json`, regenerate
   `assets/fonts/NotoSansCJK-Subset.otf` with `python3 tools/subset_cjk.py`.
-- **Verify layout expansion:** `cargo test` enforces 100% key parity, placeholder
-  parity, bundled font glyph coverage, and `emuforge --agent` layout lints across
-  longer (`de`, `es`) and CJK (`ja`, `zh-TW`) locales.
+- **Audit and verify:** run `python3 tools/check_i18n.py --scan-ui` and
+  `cargo test`, which enforce 100% key parity, placeholder parity, `core_settings`
+  key coverage, bundled font glyph coverage, and `emuforge --agent` layout lints
+  across longer (`de`, `es`) and CJK (`ja`, `zh-TW`) locales.
 
 ## 8. Verification before committing
 
