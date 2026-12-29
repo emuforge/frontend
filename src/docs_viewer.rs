@@ -59,11 +59,16 @@ pub fn doc_repos() -> Vec<DocRepo> {
     let mut list = Vec::with_capacity(CATALOG.len() + 2);
     list.push(DocRepo {
         repo: "frontend",
-        title: "emuforge Frontend",
+        title: crate::i18n::t("settings.about.frontend_title"),
         label: "Frontend",
         folder: None,
     });
-    list.push(DocRepo { repo: "emuserver", title: "emuserver", label: "Server", folder: None });
+    list.push(DocRepo {
+        repo: "emuserver",
+        title: "emuserver",
+        label: crate::i18n::t("common.server"),
+        folder: None,
+    });
     for entry in CATALOG {
         list.push(DocRepo {
             repo: entry.emulator_id,
@@ -1084,15 +1089,15 @@ fn draw_systems(
     text.draw(
         canvas,
         (area.x + pad, area.y + 26.0 * u),
-        "System Documentation",
+        crate::i18n::t("settings.docs.system_docs"),
         18.0 * u,
         Face::Bold,
         c.text,
     );
     let sub_copy = if setup.facts.server_mode {
-        "Served on demand by your emuserver and cached locally"
+        crate::i18n::t("settings.docs.served_emuserver")
     } else {
-        "Fetched on demand from emuforge GitHub repositories (docs/) and cached locally"
+        crate::i18n::t("settings.docs.fetched_github")
     };
     let sub = text.fit(sub_copy, 12.5 * u, Face::Regular, (area.w - pad * 2.0).max(80.0 * u));
     text.draw(canvas, (area.x + pad, area.y + 46.0 * u), &sub, 12.5 * u, Face::Regular, c.dim);
@@ -1247,7 +1252,7 @@ fn draw_topics(
                 theme,
                 u,
                 body,
-                "Loading Documentation...",
+                crate::i18n::t("settings.docs.loading"),
                 &loading_msg,
                 false,
                 hits,
@@ -1262,8 +1267,8 @@ fn draw_topics(
                 theme,
                 u,
                 body,
-                "Offline",
-                "Online lookups are off or no network connection is available, and no cached copy of this repository's docs is stored yet.",
+                crate::i18n::t("settings.docs.offline"),
+                crate::i18n::t("settings.docs.offline_toc_msg"),
                 true,
                 hits,
             );
@@ -1271,7 +1276,17 @@ fn draw_topics(
         Some(LoadState::Error(err)) => {
             *max_scroll = 0.0;
             *scroll_pos = 0.0;
-            draw_status_card(canvas, text, theme, u, body, "Could Not Load Docs", err, true, hits);
+            draw_status_card(
+                canvas,
+                text,
+                theme,
+                u,
+                body,
+                crate::i18n::t("settings.docs.could_not_load"),
+                err,
+                true,
+                hits,
+            );
         }
         Some(LoadState::Ready(items, src)) => {
             let row_h = if mobile { (46.0 * u).max(42.0) } else { 40.0 * u };
@@ -1471,7 +1486,7 @@ fn draw_reader(
                 theme,
                 u,
                 body,
-                "Loading Document...",
+                crate::i18n::t("settings.docs.loading_doc"),
                 &loading_msg,
                 false,
                 hits,
@@ -1486,8 +1501,8 @@ fn draw_reader(
                 theme,
                 u,
                 body,
-                "Offline",
-                "Online lookups are off or no network connection is available, and this page is not cached locally yet.",
+                crate::i18n::t("settings.docs.offline"),
+                crate::i18n::t("settings.docs.offline_doc_msg"),
                 true,
                 hits,
             );
@@ -1501,7 +1516,7 @@ fn draw_reader(
                 theme,
                 u,
                 body,
-                "Could Not Load Document",
+                crate::i18n::t("settings.docs.could_not_load_doc"),
                 err,
                 true,
                 hits,
@@ -1671,7 +1686,8 @@ fn draw_header_bar(
     let top_y = area.y + 12.0 * u;
 
     // Back button (slot 0)
-    let back_w = (text.width("Back", 12.5 * u, Face::Bold) + 34.0 * u).max(74.0 * u);
+    let back_lbl = crate::i18n::t("common.back");
+    let back_w = (text.width(back_lbl, 12.5 * u, Face::Bold) + 34.0 * u).max(74.0 * u);
     let back_r = Rect::new(area.x + pad, top_y, back_w, btn_h);
     let f0 = content_active && focused_btn == Some(0);
     canvas.rounded(back_r, 8.0 * u, if f0 { c.accent } else { c.raised });
@@ -1688,17 +1704,18 @@ fn draw_header_bar(
         Face::Icons,
         fg0,
     );
-    text.draw(canvas, (back_r.x + 28.0 * u, text_mid), "Back", 12.5 * u, Face::Bold, fg0);
+    text.draw(canvas, (back_r.x + 28.0 * u, text_mid), back_lbl, 12.5 * u, Face::Bold, fg0);
     hits.push((back_r, Hit::Docs(DocsHit::Back)));
 
     // Right-side buttons: Refresh (slot 1) and GitHub (slot 2)
+    let ref_lbl = crate::i18n::t("settings.docs.refresh");
     let web_w = (text.width("GitHub", 12.0 * u, Face::Bold) + 22.0 * u).max(68.0 * u);
-    let ref_w = (text.width("Refresh", 12.0 * u, Face::Bold) + 22.0 * u).max(74.0 * u);
+    let ref_w = (text.width(ref_lbl, 12.0 * u, Face::Bold) + 22.0 * u).max(74.0 * u);
     let web_r = Rect::new(area.x + area.w - pad - web_w, top_y, web_w, btn_h);
     let ref_r = Rect::new(web_r.x - 8.0 * u - ref_w, top_y, ref_w, btn_h);
 
     for (slot, r, lbl, hit) in
-        [(1usize, ref_r, "Refresh", DocsHit::Refresh), (2usize, web_r, "GitHub", DocsHit::OpenWeb)]
+        [(1usize, ref_r, ref_lbl, DocsHit::Refresh), (2usize, web_r, "GitHub", DocsHit::OpenWeb)]
     {
         let f = content_active && focused_btn == Some(slot);
         canvas.rounded(r, 8.0 * u, if f { c.accent } else { c.raised });
@@ -1777,7 +1794,7 @@ fn draw_status_card(
         text.draw_centred(
             canvas,
             (retry_r.x + retry_r.w * 0.5, retry_r.y + retry_h * 0.5 + 4.5 * u),
-            "Try Again",
+            crate::i18n::t("common.try_again"),
             12.5 * u,
             Face::Bold,
             c.on_accent,

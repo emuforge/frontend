@@ -435,10 +435,10 @@ pub enum SavesTab {
 impl SavesTab {
     /// Tab label.
     #[must_use]
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::BatterySaves => "Battery Saves",
-            Self::SaveStates => "Save States",
+            Self::BatterySaves => crate::i18n::t("settings.saves.battery_saves_tab"),
+            Self::SaveStates => crate::i18n::t("settings.saves.save_states"),
         }
     }
 
@@ -539,9 +539,6 @@ pub enum SavesHit {
     /// Clear all savestate slots for the open game (opens confirm).
     ClearAllStates,
 }
-
-/// The heading of the rows that are under the account cards on the Metadata page.
-const OTHER_SYSTEMS: &str = "ALL OTHER SYSTEMS";
 
 /// How many places the gamepad stops at in the account cards of the Metadata page: IGDB's id,
 /// secret and test, and SteamGridDB's key, check and three kinds of art.
@@ -680,19 +677,26 @@ impl Row {
     /// `is_west_x = true` means the West (`X`) button and `false` means South (`A`).
     #[must_use]
     pub fn gamepad_hint(&self) -> Option<(bool, &'static str)> {
+        use crate::i18n::t;
         match (&self.kind, &self.act) {
-            (Kind::Folder, Act::RomRoot(_) | Act::Folder(_)) => Some((true, "Remove Folder")),
-            (Kind::Switch(_), _) => Some((false, "Toggle")),
-            (Kind::Opens, _) => Some((false, "Open")),
-            (Kind::Choice, _) => Some((false, "Change")),
-            (Kind::Action, Act::AddRomRoot | Act::AddFolder) => Some((false, "Add Folder")),
-            (Kind::Action, Act::LookAgain) => Some((false, "Rescan")),
+            (Kind::Folder, Act::RomRoot(_) | Act::Folder(_)) => {
+                Some((true, t("settings.chrome.remove_folder")))
+            }
+            (Kind::Switch(_), _) => Some((false, t("settings.chrome.toggle"))),
+            (Kind::Opens, _) => Some((false, t("common.open"))),
+            (Kind::Choice, _) => Some((false, t("settings.chrome.change"))),
+            (Kind::Action, Act::AddRomRoot | Act::AddFolder) => {
+                Some((false, t("settings.library.add_folder")))
+            }
+            (Kind::Action, Act::LookAgain) => Some((false, t("settings.chrome.rescan"))),
             #[cfg(not(target_family = "wasm"))]
-            (Kind::Action, Act::DeepScanLibrary) => Some((false, "Deep Scan")),
-            (Kind::Action, Act::ScrapeSystem(_)) => Some((false, "Scan")),
+            (Kind::Action, Act::DeepScanLibrary) => Some((false, t("settings.chrome.deep_scan"))),
+            (Kind::Action, Act::ScrapeSystem(_)) => Some((false, t("settings.chrome.scan"))),
             #[cfg(not(target_family = "wasm"))]
-            (Kind::Action, Act::ClearServerCache) => Some((false, "Clear Cache")),
-            (Kind::Action, _) => Some((false, "Select")),
+            (Kind::Action, Act::ClearServerCache) => {
+                Some((false, t("settings.server.clear_cache")))
+            }
+            (Kind::Action, _) => Some((false, t("common.select"))),
             _ => None,
         }
     }
@@ -1084,41 +1088,42 @@ pub enum ServerAction {
 impl ServerAction {
     /// Short contextual hint label shown for the South (A) button when focused.
     #[must_use]
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
+        use crate::i18n::t;
         match self {
-            Self::SignOut => "Sign Out",
-            Self::PairServer => "Pair Server",
-            Self::UseLocal => "Use Local",
-            Self::SelectSaved(_) => "Switch Server",
-            Self::RemoveSaved(_) => "Remove Server",
-            Self::CreateProfile => "New Profile",
-            Self::RegenerateProfileKey(_) => "Regen Key",
-            Self::EditProfile(_) => "Edit Profile",
-            Self::DeleteProfile(_) => "Delete Profile",
-            Self::CreateKey => "Create Key",
-            Self::OpenQr => "Enlarge QR",
-            Self::CopyQr => "Copy Key",
-            Self::DismissKey => "Dismiss",
-            Self::RevokeKey(_) => "Revoke Key",
-            Self::AddFolder => "Add Folder",
-            Self::Rescan => "Rescan",
-            Self::RemoveFolder(_) => "Remove Folder",
-            Self::OpenMetadata => "Providers",
-            Self::ScrapeMissing => "Scrape Missing",
-            Self::ClearCache => "Clear Cache",
-            Self::LiveRooms => "Live Rooms",
-            Self::TestOidc => "Test OIDC",
-            Self::TestProxy => "Test Proxy",
-            Self::RefreshSignIn => "Refresh",
-            Self::ToggleSignIn(_) => "Toggle",
-            Self::EditSignIn(_) => "Edit",
-            Self::EditNewUserPolicy => "Edit Default Policy",
-            Self::EditLoginProfile(_) => "Edit Profile",
+            Self::SignOut => t("settings.server.sign_out"),
+            Self::PairServer => t("settings.server.pair_server"),
+            Self::UseLocal => t("settings.server.use_local"),
+            Self::SelectSaved(_) => t("settings.server.switch_server"),
+            Self::RemoveSaved(_) => t("settings.server.remove_server"),
+            Self::CreateProfile => t("settings.chrome.new_profile"),
+            Self::RegenerateProfileKey(_) => t("settings.server.regen_key"),
+            Self::EditProfile(_) => t("settings.server.edit_profile"),
+            Self::DeleteProfile(_) => t("settings.server.delete_profile"),
+            Self::CreateKey => t("settings.server.create_key"),
+            Self::OpenQr => t("settings.server.enlarge_qr"),
+            Self::CopyQr => t("settings.server.copy_key"),
+            Self::DismissKey => t("common.dismiss"),
+            Self::RevokeKey(_) => t("settings.server.revoke_key"),
+            Self::AddFolder => t("settings.library.add_folder"),
+            Self::Rescan => t("settings.chrome.rescan"),
+            Self::RemoveFolder(_) => t("settings.chrome.remove_folder"),
+            Self::OpenMetadata => t("settings.server.providers"),
+            Self::ScrapeMissing => t("settings.server.scrape_missing"),
+            Self::ClearCache => t("settings.server.clear_cache"),
+            Self::LiveRooms => t("settings.server.live_rooms"),
+            Self::TestOidc => t("settings.server.test_oidc"),
+            Self::TestProxy => t("settings.server.test_proxy"),
+            Self::RefreshSignIn => t("common.refresh"),
+            Self::ToggleSignIn(_) => t("settings.chrome.toggle"),
+            Self::EditSignIn(_) => t("common.edit"),
+            Self::EditNewUserPolicy => t("settings.server.edit_default_policy"),
+            Self::EditLoginProfile(_) => t("settings.server.edit_profile"),
             Self::PatchProfile { action, .. } => match action.as_bytes() {
-                b"approve" => "Approve",
-                b"unbind" => "Unbind",
-                b"admin" => "Toggle Admin",
-                _ => "Toggle Login",
+                b"approve" => t("settings.server.approve"),
+                b"unbind" => t("settings.server.unbind"),
+                b"admin" => t("settings.server.toggle_admin"),
+                _ => t("settings.server.toggle_login"),
             },
         }
     }
@@ -2222,9 +2227,9 @@ pub struct Setup {
 
 fn count_text(count: usize) -> String {
     match count {
-        0 => "no games".into(),
-        1 => "1 game".into(),
-        n => format!("{n} games"),
+        0 => crate::i18n::t("settings.library.no_games").to_owned(),
+        1 => crate::i18n::t("settings.library.one_game").to_owned(),
+        n => crate::i18n::tf("settings.library.n_games", &[("n", &n.to_string())]),
     }
 }
 
@@ -3718,37 +3723,51 @@ impl Setup {
 
     /// Page title shown in the top bar.
     pub fn title(&self) -> String {
+        use crate::i18n::{t, tf};
         match &self.page {
             Page::Main if self.category == Category::Appearance && self.custom_theme_open => {
-                "Custom Theme".into()
+                t("settings.appearance.custom_theme").into()
             }
             Page::Main if self.category == Category::CoreSettings => match &self.core_settings.page
             {
-                CoreSettingsPage::CoreList => "Settings".into(),
+                CoreSettingsPage::CoreList => t("common.settings").into(),
                 CoreSettingsPage::CoreHub { display_name, .. } => {
-                    format!("Core Settings - {display_name}")
+                    tf("settings.chrome.core_settings_for", &[("name", display_name)])
                 }
                 CoreSettingsPage::Edit { display_name, target, .. } => {
                     format!("{display_name} - {}", target.label())
                 }
             },
             Page::Main if self.category == Category::Saves => match &self.saves.page {
-                SavesPage::CoreList => "Settings".into(),
-                SavesPage::CoreGames { display_name, .. } => format!("Saves - {display_name}"),
-                SavesPage::GameDetail { title, .. } => format!("Saves - {title}"),
+                SavesPage::CoreList => t("common.settings").into(),
+                SavesPage::CoreGames { display_name, .. } => {
+                    tf("settings.chrome.saves_for", &[("name", display_name)])
+                }
+                SavesPage::GameDetail { title, .. } => {
+                    tf("settings.chrome.saves_for", &[("name", title)])
+                }
             },
             Page::Main if self.category == Category::Docs => match &self.docs.page {
-                DocsPage::Systems => "Settings".into(),
-                DocsPage::Topics { repo_idx } => crate::docs_viewer::doc_repos()
-                    .get(*repo_idx)
-                    .map_or_else(|| "Docs".into(), |r| format!("Docs - {}", r.label)),
-                DocsPage::Reader { title, .. } => format!("Docs - {title}"),
+                DocsPage::Systems => t("common.settings").into(),
+                DocsPage::Topics { repo_idx } => {
+                    crate::docs_viewer::doc_repos().get(*repo_idx).map_or_else(
+                        || t("settings.categories.docs").into(),
+                        |r| tf("settings.chrome.docs_for", &[("name", r.label)]),
+                    )
+                }
+                DocsPage::Reader { title, .. } => {
+                    tf("settings.chrome.docs_for", &[("name", title)])
+                }
             },
-            Page::Main => "Settings".into(),
-            Page::BrowseRoot(_) => "Choose ROMs Root Folder".into(),
-            Page::Folders(system) => format!("{}  -  Override Folders", SYSTEMS[*system].label),
-            Page::Browse(system, _) => format!("Choose {} Folder", SYSTEMS[*system].label),
-            Page::Regions => "Region Priority".into(),
+            Page::Main => t("common.settings").into(),
+            Page::BrowseRoot(_) => t("settings.chrome.choose_rom_root").into(),
+            Page::Folders(system) => {
+                tf("settings.chrome.override_folders", &[("system", SYSTEMS[*system].label)])
+            }
+            Page::Browse(system, _) => {
+                tf("settings.chrome.choose_system_folder", &[("system", SYSTEMS[*system].label)])
+            }
+            Page::Regions => t("settings.library.region_priority").into(),
         }
     }
 
@@ -3778,23 +3797,24 @@ impl Setup {
     /// Label shown on the top-bar Back button (`"Back"` inside submenus, `"Back to Library"` at top).
     #[must_use]
     pub fn back_button_label(&self) -> &'static str {
-        if self.in_submenu() { "Back" } else { "Back to Library" }
+        if self.in_submenu() {
+            crate::i18n::t("common.back")
+        } else {
+            crate::i18n::t("settings.chrome.back_to_library")
+        }
     }
 
     /// Subtitle shown below the header on sub-pages.
     pub fn about(&self) -> String {
+        use crate::i18n::{t, tf};
         match &self.page {
             Page::Main => String::new(),
-            Page::BrowseRoot(_) => {
-                "Pick the folder containing your game subfolders. Each console is matched automatically."
-                    .into()
+            Page::BrowseRoot(_) => t("settings.chrome.browse_root_about").into(),
+            Page::Folders(system) => {
+                tf("settings.chrome.folders_about", &[("system", SYSTEMS[*system].name)])
             }
-            Page::Folders(system) => format!("Extra game folders scanned for {}.", SYSTEMS[*system].name),
             Page::Browse(..) => String::new(),
-            Page::Regions => {
-                "Choose which region launches first when you have multiple copies of a game."
-                    .into()
-            }
+            Page::Regions => t("settings.chrome.regions_about").into(),
         }
     }
 
@@ -3829,7 +3849,8 @@ impl Setup {
     }
 
     fn library_rows(&self, settings: &Settings) -> Vec<Row> {
-        let mut rows = vec![Row::heading("GAME FOLDERS")];
+        use crate::i18n::{t, tf};
+        let mut rows = vec![Row::heading(t("settings.library.game_folders"))];
         for place in settings.rom_roots.iter().filter(|_| !self.facts.server_mode) {
             let (label, summary) = self
                 .facts
@@ -3837,12 +3858,14 @@ impl Setup {
                 .iter()
                 .find(|(p, _, _)| p == place)
                 .map(|(_, l, s)| (l.clone(), s.clone()))
-                .unwrap_or_else(|| (crate::places::name(place), "Game folder".into()));
+                .unwrap_or_else(|| {
+                    (crate::places::name(place), t("settings.library.game_folder").into())
+                });
             rows.push(
                 Row::new(label, Kind::Folder, Act::RomRoot(place.clone()))
                     .icon(ui::FOLDER_OPEN)
                     .value(summary)
-                    .detail("Console subfolders inside this folder are scanned automatically"),
+                    .detail(t("settings.library.rom_root_detail")),
             );
         }
         let server = self.facts.server_mode;
@@ -3857,19 +3880,26 @@ impl Setup {
         }
         if !server || info.is_admin {
             rows.push(
-                Row::new("Add ROM Folder", Kind::Action, Act::AddRomRoot)
+                Row::new(t("settings.library.add_rom_folder"), Kind::Action, Act::AddRomRoot)
                     .icon(ui::PLUS)
-                    .detail("Choose a folder containing your games"),
+                    .detail(t("settings.library.add_rom_detail")),
             );
             let rescan_val = match &self.facts.rescan_notice {
-                Some(crate::meta_ui::RescanNotice::Running { .. }) => "Scanning...",
-                Some(crate::meta_ui::RescanNotice::Done { is_error: true, .. }) => "Warning",
-                Some(crate::meta_ui::RescanNotice::Done { is_error: false, .. }) => "Done",
+                Some(crate::meta_ui::RescanNotice::Running { .. }) => {
+                    t("settings.library.scanning")
+                }
+                Some(crate::meta_ui::RescanNotice::Done { is_error: true, .. }) => {
+                    t("common.warning")
+                }
+                Some(crate::meta_ui::RescanNotice::Done { is_error: false, .. }) => {
+                    t("common.done")
+                }
                 None => "",
             };
-            let mut rescan_row = Row::new("Rescan All Folders", Kind::Action, Act::LookAgain)
-                .icon(ui::REFRESH)
-                .detail("Check your game folders for added or removed files");
+            let mut rescan_row =
+                Row::new(t("settings.library.rescan_all"), Kind::Action, Act::LookAgain)
+                    .icon(ui::REFRESH)
+                    .detail(t("settings.library.rescan_detail"));
             if !rescan_val.is_empty() {
                 rescan_row = rescan_row.value(rescan_val);
             }
@@ -3882,9 +3912,12 @@ impl Setup {
             if total > 0 {
                 let remaining = named + unid;
                 let value = if remaining == 0 {
-                    "All verified".to_owned()
+                    t("settings.library.all_verified").to_owned()
                 } else {
-                    format!("{} unverified", crate::library::format_count(remaining))
+                    tf(
+                        "settings.library.n_unverified",
+                        &[("n", &crate::library::format_count(remaining))],
+                    )
                 };
                 let mut parts = Vec::new();
                 if verified > 0 {
@@ -3900,7 +3933,7 @@ impl Setup {
                     parts.push(format!("{} unidentified", crate::library::format_count(unid)));
                 }
                 rows.push(
-                    Row::new("Deep Scan Library", Kind::Action, Act::DeepScanLibrary)
+                    Row::new(t("settings.library.deep_scan"), Kind::Action, Act::DeepScanLibrary)
                         .icon(ui::DATABASE)
                         .value(value)
                         .detail(format!(
@@ -3911,14 +3944,18 @@ impl Setup {
             }
         }
         rows.push(
-            Row::new("Scan Missing Title Metadata", Kind::Action, Act::ScrapeSystem(None))
-                .icon(ui::CLOUD_DOWN)
-                .value(self.provider_named(settings, None))
-                .detail("Download missing box art and descriptions across your library"),
+            Row::new(
+                t("settings.library.scan_missing_titles"),
+                Kind::Action,
+                Act::ScrapeSystem(None),
+            )
+            .icon(ui::CLOUD_DOWN)
+            .value(self.provider_named(settings, None))
+            .detail(t("settings.library.scan_missing_detail")),
         );
         #[cfg(not(target_family = "wasm"))]
         if info.cache_bytes > 0 || info.cache_entries > 0 {
-            rows.push(Row::heading("LOCAL STORAGE"));
+            rows.push(Row::heading(t("settings.library.local_storage")));
             let mut parts = Vec::new();
             if info.cache_roms_bytes > 0 {
                 parts.push(format!("ROMs: {}", crate::saves::format_bytes(info.cache_roms_bytes)));
@@ -3937,96 +3974,96 @@ impl Setup {
                 format!("{count} cached server files ({})", parts.join(", "))
             };
             rows.push(
-                Row::new("Clear Server Cache", Kind::Action, Act::ClearServerCache)
-                    .icon(ui::TRASH)
-                    .value(crate::saves::format_bytes(info.cache_bytes))
-                    .detail(format!("{breakdown} - select to free disk space")),
+                Row::new(
+                    t("settings.library.clear_server_cache"),
+                    Kind::Action,
+                    Act::ClearServerCache,
+                )
+                .icon(ui::TRASH)
+                .value(crate::saves::format_bytes(info.cache_bytes))
+                .detail(format!("{breakdown} - select to free disk space")),
             );
         }
-        rows.push(Row::heading("VERSION SELECTION"));
+        rows.push(Row::heading(t("settings.library.version_selection")));
         let regions: Vec<String> =
             settings.regions.iter().take(4).map(|r| region_name(r)).collect();
         let region_summary = if settings.ask_version_on_launch {
-            format!("Ask on launch  -  {}", regions.join(", "))
+            format!("{}  -  {}", t("settings.library.ask_on_launch"), regions.join(", "))
         } else {
             regions.join(", ")
         };
         rows.push(
-            Row::new("Region Priority & Versions", Kind::Opens, Act::Regions)
+            Row::new(t("settings.library.region_versions"), Kind::Opens, Act::Regions)
                 .icon(ui::GLOBE)
                 .value(region_summary)
-                .detail(
-                    "Choose version picker behavior, pinned versions, and default region order",
-                ),
+                .detail(t("settings.library.region_versions_detail")),
         );
         rows.push(
             Row::new(
-                "Limit Search to Active Tab",
+                t("settings.library.limit_search_tab"),
                 Kind::Switch(settings.search_limit_to_tab),
                 Act::SearchLimit,
             )
             .icon(ui::SEARCH)
-            .detail("Off searches every system at once; on limits search to the selected tab"),
+            .detail(t("settings.library.limit_search_detail")),
         );
         rows.push(
             Row::new(
-                "Hide Unidentified Games",
+                t("settings.library.hide_unidentified"),
                 Kind::Switch(settings.hide_unidentified),
                 Act::HideUnidentified,
             )
             .icon(ui::EYE_SLASH)
-            .detail("Hide unidentified and unsupported ROMs; turn off to inspect or manually identify them"),
+            .detail(t("settings.library.hide_unidentified_detail")),
         );
         rows.push(
-            Row::new("Sort Order", Kind::Choice, Act::SortMode)
+            Row::new(t("settings.library.sort_order"), Kind::Choice, Act::SortMode)
                 .icon(ui::LIST)
-                .value(
-                    crate::home::FORGE_SORTS
-                        .get(settings.sort_mode)
-                        .copied()
-                        .unwrap_or("TITLE A-Z"),
-                )
-                .detail("Order games by title, year, compatibility, or hardware subsystem"),
+                .value(crate::home::sort_label(settings.sort_mode))
+                .detail(t("settings.library.sort_order_detail")),
         );
         if server {
             return rows;
         }
-        rows.push(Row::heading("PER-SYSTEM FOLDERS"));
+        rows.push(Row::heading(t("settings.library.per_system_folders")));
         for (at, system) in SYSTEMS.iter().enumerate() {
             let added = settings.folders_of(system.folder);
             let games = self.facts.system_counts.get(at).copied().unwrap_or(0);
             let summary = match added.len() {
                 0 => count_text(games),
-                1 => format!("1 folder  -  {}", count_text(games)),
-                n => format!("{n} folders  -  {}", count_text(games)),
+                1 => format!("{}  -  {}", t("settings.library.one_folder"), count_text(games)),
+                n => format!(
+                    "{}  -  {}",
+                    tf("settings.library.n_folders", &[("n", &n.to_string())]),
+                    count_text(games)
+                ),
             };
             rows.push(
                 Row::new(system.name, Kind::Opens, Act::System(at))
                     .icon(ui::FOLDER)
                     .value(summary)
-                    .detail("Add or remove extra folders for this console"),
+                    .detail(t("settings.library.per_system_detail")),
             );
         }
         rows
     }
 
     fn metadata_rows(&self, settings: &Settings) -> Vec<Row> {
-        let mut rows = vec![Row::heading("METADATA SOURCE")];
+        use crate::i18n::{t, tf};
+        let mut rows = vec![Row::heading(t("settings.metadata.source_section"))];
         rows.push(
-            Row::new("Active Provider", Kind::Choice, Act::Provider)
+            Row::new(t("settings.metadata.active_provider"), Kind::Choice, Act::Provider)
                 .icon(ui::DATABASE)
                 .value(settings.provider.label())
                 .detail(match settings.provider {
-                    ProviderChoice::RegVault => {
-                        "Free artwork and description lookup (up to 1,000 games per day)"
-                    }
-                    _ => "Uses your own Twitch Developer credentials for game artwork and info",
+                    ProviderChoice::RegVault => t("settings.metadata.regvault_detail"),
+                    _ => t("settings.metadata.igdb_detail"),
                 }),
         );
         let arcade = crate::system(crate::identify::ARCADE_FOLDER).is_some();
         if arcade {
             rows.push(
-                Row::new("Arcade Provider", Kind::Choice, Act::ArcadeProvider)
+                Row::new(t("settings.metadata.arcade_provider"), Kind::Choice, Act::ArcadeProvider)
                     .icon(ui::DATABASE)
                     .value(if self.igdb_linked() {
                         settings.arcade_provider.label()
@@ -4035,65 +4072,74 @@ impl Setup {
                     })
                     .detail(match settings.arcade_provider {
                         ProviderChoice::Igdb if self.igdb_linked() => {
-                            "Uses your own IGDB credentials for arcade games"
+                            t("settings.metadata.arcade_igdb_detail")
                         }
-                        _ => "Flyers, marquees, cabinets and history of arcade games; no account",
+                        _ => t("settings.metadata.arcade_db_detail"),
                     }),
             );
         }
         if crate::system(crate::identify::NX2_FOLDER).is_some() {
             rows.push(
-                Row::new("Switch 2 Provider", Kind::Fixed, Act::None)
+                Row::new(t("settings.metadata.switch2_provider"), Kind::Fixed, Act::None)
                     .icon(ui::DATABASE)
                     .value(if self.igdb_linked() {
-                        "IGDB (Name Match)"
+                        t("settings.metadata.igdb_name_match")
                     } else {
-                        "IGDB (Link Twitch below)"
+                        t("settings.metadata.igdb_link_below")
                     })
-                    .detail(
-                        "Switch 2 is not on REG-Vault and has no standard hash; matched by title on IGDB",
-                    ),
+                    .detail(t("settings.metadata.switch2_detail")),
             );
         }
         rows.push(
-            Row::new("Allow Online Metadata", Kind::Switch(settings.online), Act::Online)
-                .icon(ui::CLOUD_DOWN)
-                .detail("Turn off to disable connecting to online artwork servers"),
+            Row::new(
+                t("settings.metadata.allow_online"),
+                Kind::Switch(settings.online),
+                Act::Online,
+            )
+            .icon(ui::CLOUD_DOWN)
+            .detail(t("settings.metadata.allow_online_detail")),
         );
         if arcade {
-            rows.push(Row::heading("ARCADE ARTWORK"));
+            rows.push(Row::heading(t("settings.metadata.arcade_artwork")));
             rows.push(
-                Row::new("Arcade Banner", Kind::Choice, Act::ArcadeBanner)
+                Row::new(t("settings.metadata.arcade_banner"), Kind::Choice, Act::ArcadeBanner)
                     .icon(ui::SPARKLE)
                     .value(settings.arcade_art.banner.label())
-                    .detail("The wide picture behind an arcade game"),
+                    .detail(t("settings.metadata.arcade_banner_detail")),
             );
             rows.push(
-                Row::new("Arcade Cover", Kind::Choice, Act::ArcadeCover)
+                Row::new(t("settings.metadata.arcade_cover"), Kind::Choice, Act::ArcadeCover)
                     .icon(ui::SPARKLE)
                     .value(settings.arcade_art.cover.label())
-                    .detail("The picture on an arcade game's card"),
+                    .detail(t("settings.metadata.arcade_cover_detail")),
             );
         }
-        rows.push(Row::heading("SCAN MISSING METADATA"));
+        rows.push(Row::heading(t("settings.metadata.scan_section")));
         rows.push(
-            Row::new("Scan Missing Title Metadata", Kind::Action, Act::ScrapeSystem(None))
-                .icon(ui::CLOUD_DOWN)
-                .value(self.provider_named(settings, None))
-                .detail("Download missing box art and descriptions across your entire library"),
+            Row::new(
+                t("settings.library.scan_missing_titles"),
+                Kind::Action,
+                Act::ScrapeSystem(None),
+            )
+            .icon(ui::CLOUD_DOWN)
+            .value(self.provider_named(settings, None))
+            .detail(t("settings.library.scan_missing_detail")),
         );
         for &at in &self.facts.owned_systems {
             if let Some(system) = SYSTEMS.get(at) {
                 let count = self.facts.system_counts.get(at).copied().unwrap_or(0);
                 rows.push(
                     Row::new(
-                        format!("Scan Missing {} Metadata", system.label),
+                        tf("settings.metadata.scan_missing_system", &[("system", system.label)]),
                         Kind::Action,
                         Act::ScrapeSystem(Some(at)),
                     )
                     .icon(ui::SPARKLE)
                     .value(count_text(count))
-                    .detail(format!("Download missing artwork and info for {}", system.name)),
+                    .detail(tf(
+                        "settings.metadata.scan_missing_system_detail",
+                        &[("system", system.name)],
+                    )),
                 );
             }
         }
@@ -4103,16 +4149,19 @@ impl Setup {
             .filter(|(at, _)| !self.facts.owned_systems.contains(at))
             .collect();
         if !remaining.is_empty() {
-            rows.push(Row::heading(OTHER_SYSTEMS));
+            rows.push(Row::heading(t("settings.metadata.all_other_systems")));
             for (at, system) in remaining {
                 rows.push(
                     Row::new(
-                        format!("Scan Missing {} Metadata", system.label),
+                        tf("settings.metadata.scan_missing_system", &[("system", system.label)]),
                         Kind::Action,
                         Act::ScrapeSystem(Some(at)),
                     )
                     .icon(ui::SPARKLE)
-                    .detail(format!("Download missing artwork and info for {}", system.name)),
+                    .detail(tf(
+                        "settings.metadata.scan_missing_system_detail",
+                        &[("system", system.name)],
+                    )),
                 );
             }
         }
@@ -4120,40 +4169,46 @@ impl Setup {
     }
 
     fn appearance_rows(&self, settings: &Settings) -> Vec<Row> {
+        use crate::i18n::t;
         let mode_label = match settings.theme.mode {
             Some(m) => m.label().to_owned(),
-            None => "Auto (OS)".to_owned(),
+            None => t("settings.appearance.auto_os").to_owned(),
         };
         let mut rows = vec![
             Row::heading("LAYOUT & THEME"),
-            Row::new("Collection View", Kind::Choice, Act::View)
+            Row::new(t("settings.appearance.collection_view_preset"), Kind::Choice, Act::View)
                 .icon(settings.view.icon())
                 .value(settings.view.label())
                 .detail("Choose how your games are arranged on the home screen"),
-            Row::new("Theme Mode", Kind::Choice, Act::Scheme)
+            Row::new(t("settings.appearance.theme_mode"), Kind::Choice, Act::Scheme)
                 .icon(ui::PALETTE)
                 .value(mode_label)
                 .detail("Choose Dark, Light, or Custom (hard override)"),
             Row::new(
-                "Use Emulator Theme When Selected",
+                t("settings.appearance.dynamic_theme"),
                 Kind::Switch(settings.theme.dynamic_emulator),
                 Act::DynamicTheme,
             )
             .icon(ui::SPARKLE)
-            .detail("Change the theme live when selecting different systems on Home"),
+            .detail(t("settings.appearance.dynamic_home_desc")),
         ];
         if !self.facts.android {
             rows.push(Row::heading("WINDOW"));
             rows.push(
-                Row::new("Fullscreen", Kind::Switch(settings.fullscreen), Act::Fullscreen)
-                    .icon(ui::MONITOR)
-                    .detail("Fill your entire screen (F11 or Alt+Enter also toggles)"),
+                Row::new(
+                    t("settings.appearance.fullscreen"),
+                    Kind::Switch(settings.fullscreen),
+                    Act::Fullscreen,
+                )
+                .icon(ui::MONITOR)
+                .detail(t("settings.appearance.fullscreen_desc")),
             );
         }
         rows
     }
 
     fn folder_rows(&self, system: usize, settings: &Settings) -> Vec<Row> {
+        use crate::i18n::{t, tf};
         let mut rows = Vec::new();
         for place in settings.folders_of(SYSTEMS[system].folder) {
             let root = crate::places::root(place);
@@ -4176,70 +4231,77 @@ impl Setup {
             Row::new(own.display().to_string(), Kind::Fixed, Act::None)
                 .icon(ui::FOLDER)
                 .value(format!("{}  (built-in)", count_text(self.count(Some(&own)))))
-                .detail("Built-in system folder (always scanned)"),
+                .detail(t("settings.library.builtin_folder_detail")),
         );
         rows.push(
-            Row::new("Add Folder", Kind::Action, Act::AddFolder)
+            Row::new(t("settings.library.add_folder"), Kind::Action, Act::AddFolder)
                 .icon(ui::PLUS)
-                .detail("Pick another folder containing ROMs for this console"),
+                .detail(t("settings.library.add_console_folder_detail")),
         );
         let rescan_val = match &self.facts.rescan_notice {
-            Some(crate::meta_ui::RescanNotice::Running { .. }) => "Scanning...",
-            Some(crate::meta_ui::RescanNotice::Done { is_error: true, .. }) => "Warning",
-            Some(crate::meta_ui::RescanNotice::Done { is_error: false, .. }) => "Done",
+            Some(crate::meta_ui::RescanNotice::Running { .. }) => t("settings.library.scanning"),
+            Some(crate::meta_ui::RescanNotice::Done { is_error: true, .. }) => t("common.warning"),
+            Some(crate::meta_ui::RescanNotice::Done { is_error: false, .. }) => t("common.done"),
             None => "",
         };
-        let mut rescan_row = Row::new("Rescan Folders", Kind::Action, Act::LookAgain)
-            .icon(ui::REFRESH)
-            .detail("Scan these folders now");
+        let mut rescan_row =
+            Row::new(t("settings.library.rescan_folders"), Kind::Action, Act::LookAgain)
+                .icon(ui::REFRESH)
+                .detail(t("settings.library.rescan_folders_detail"));
         if !rescan_val.is_empty() {
             rescan_row = rescan_row.value(rescan_val);
         }
         rows.push(rescan_row);
         rows.push(
             Row::new(
-                format!("Scan Missing {} Metadata", SYSTEMS[system].label),
+                tf("settings.metadata.scan_missing_system", &[("system", SYSTEMS[system].label)]),
                 Kind::Action,
                 Act::ScrapeSystem(Some(system)),
             )
             .icon(ui::CLOUD_DOWN)
             .value(self.provider_named(settings, Some(system)))
-            .detail(format!("Download missing box art and info for {}", SYSTEMS[system].name)),
+            .detail(tf(
+                "settings.metadata.scan_missing_system_detail",
+                &[("system", SYSTEMS[system].name)],
+            )),
         );
         rows
     }
 
     fn region_rows(&self, settings: &Settings) -> Vec<Row> {
+        use crate::i18n::t;
         let mut rows = vec![
-            Row::heading("MULTI-VERSION LAUNCH"),
+            Row::heading(t("settings.library.multi_version_heading")),
             Row::new(
-                "Choose Version Before Launch",
+                t("settings.library.ask_version_on_launch"),
                 Kind::Switch(settings.ask_version_on_launch),
                 Act::AskVersionOnLaunch,
             )
             .icon(ui::LIST)
-            .detail(
-                "Open the version picker when launching a multi-version title unless a version is pinned",
-            ),
+            .detail(t("settings.library.ask_version_detail")),
         ];
         if !settings.pinned_versions.is_empty() {
             let count = settings.pinned_versions.len();
             rows.push(
-                Row::new("Clear Pinned Versions", Kind::Action, Act::ClearPinnedVersions)
-                    .icon(ui::TRASH)
-                    .value(if count == 1 { "1 pinned".into() } else { format!("{count} pinned") })
-                    .detail("Clear all 'Always launch this version' choices"),
+                Row::new(
+                    t("settings.library.clear_pinned"),
+                    Kind::Action,
+                    Act::ClearPinnedVersions,
+                )
+                .icon(ui::TRASH)
+                .value(if count == 1 { "1 pinned".into() } else { format!("{count} pinned") })
+                .detail(t("settings.library.clear_pinned_detail")),
             );
         }
-        rows.push(Row::heading("REGION PRIORITY"));
+        rows.push(Row::heading(t("settings.library.region_priority_heading")));
         rows.extend(settings.all_regions().into_iter().enumerate().map(|(at, region)| {
             let held = self.holding.as_deref() == Some(region.as_str());
             Row::new(region_name(&region), Kind::Region(at + 1, held), Act::Region(region))
                 .icon(ui::GLOBE)
                 .detail(if held {
-                    "Use Up/Down to move, Enter or A to place"
+                    t("settings.library.region_hold_detail")
                 } else {
-                    "Press Enter or A to pick up and reorder"
+                    t("settings.library.region_pick_detail")
                 })
         }));
         rows
@@ -5997,8 +6059,9 @@ impl Setup {
 
     /// The place of the first row that is under the account cards on the Metadata page.
     pub fn metadata_split(rows: &[Row]) -> usize {
+        let heading = crate::i18n::t("settings.metadata.all_other_systems");
         rows.iter()
-            .position(|r| r.kind == Kind::Heading && r.label == OTHER_SYSTEMS)
+            .position(|r| r.kind == Kind::Heading && r.label == heading)
             .unwrap_or(rows.len())
     }
 
@@ -7552,8 +7615,8 @@ impl Setup {
         self.confirm = Some(Confirm {
             question: "Restore ALL settings to defaults?".into(),
             detail: "Full reset across the board: resets appearance, preferences, controller ports, hotkeys, and every core's Default profile, custom profiles, and per-game overrides. ROM folders, games, saves, and savestates are kept.".into(),
-            no_label: "Cancel",
-            yes_label: "Restore All Defaults",
+            no_label: crate::i18n::t("common.cancel"),
+            yes_label: crate::i18n::t("settings.appearance.restore_defaults"),
             yes: false,
             action: ConfirmAction::RestoreGeneralDefaults,
         });
@@ -7564,8 +7627,8 @@ impl Setup {
         self.confirm = Some(Confirm {
             question: "Restore all gamepad settings to defaults?".into(),
             detail: "Resets all 4 controller ports, hotkeys, and active console mappings.".into(),
-            no_label: "Cancel",
-            yes_label: "Restore Defaults",
+            no_label: crate::i18n::t("common.cancel"),
+            yes_label: crate::i18n::t("game_menu.restore_defaults"),
             yes: false,
             action: ConfirmAction::RestoreGamepadDefaults,
         });
@@ -7800,24 +7863,27 @@ fn first_choosable(rows: &[Row]) -> usize {
 }
 
 fn browser_rows_root(browser: &Browser) -> Vec<Row> {
+    use crate::i18n::t;
     let discovered = browser.at.as_ref().map_or(0, |at| crate::places::discover_in_root(at).len());
     browser
         .rows
         .iter()
         .enumerate()
         .map(|(at, row)| match row {
-            browse::Row::Use => Row::new("Use this ROMs folder", Kind::Action, Act::Browse(at))
-                .icon(ui::CHECK)
-                .value(if discovered == 1 {
-                    "1 console subfolder matched".into()
-                } else {
-                    format!("{discovered} console subfolders matched")
-                }),
+            browse::Row::Use => {
+                Row::new(t("settings.chrome.use_this_roms_folder"), Kind::Action, Act::Browse(at))
+                    .icon(ui::CHECK)
+                    .value(if discovered == 1 {
+                        "1 console subfolder matched".into()
+                    } else {
+                        format!("{discovered} console subfolders matched")
+                    })
+            }
             browse::Row::Up => {
                 let label = if browser.at.as_ref().is_some_and(|a| a.parent().is_some()) {
-                    "Up a folder"
+                    t("settings.chrome.up_a_folder")
                 } else {
-                    "Places"
+                    t("settings.chrome.places")
                 };
                 Row::new(label, Kind::Opens, Act::Browse(at)).icon(ui::ARROW_LEFT)
             }
@@ -7836,19 +7902,22 @@ fn browser_rows_root(browser: &Browser) -> Vec<Row> {
 }
 
 fn browser_rows(browser: &Browser) -> Vec<Row> {
+    use crate::i18n::t;
     browser
         .rows
         .iter()
         .enumerate()
         .map(|(at, row)| match row {
-            browse::Row::Use => Row::new("Use this folder", Kind::Action, Act::Browse(at))
-                .icon(ui::CHECK)
-                .value(count_text(browser.games_here) + " right here"),
+            browse::Row::Use => {
+                Row::new(t("settings.chrome.use_this_folder"), Kind::Action, Act::Browse(at))
+                    .icon(ui::CHECK)
+                    .value(count_text(browser.games_here) + " right here")
+            }
             browse::Row::Up => {
                 let label = if browser.at.as_ref().is_some_and(|a| a.parent().is_some()) {
-                    "Up a folder"
+                    t("settings.chrome.up_a_folder")
                 } else {
-                    "Places"
+                    t("settings.chrome.places")
                 };
                 Row::new(label, Kind::Opens, Act::Browse(at)).icon(ui::ARROW_LEFT)
             }

@@ -109,8 +109,8 @@ impl ProviderChoice {
     /// Human-readable label shown in the UI.
     pub fn label(self) -> &'static str {
         match self {
-            Self::RegVault => "REG-Vault (Default)",
-            Self::Igdb => "IGDB (Twitch)",
+            Self::RegVault => crate::i18n::t("settings.metadata.regvault_default"),
+            Self::Igdb => crate::i18n::t("settings.metadata.igdb_twitch"),
             Self::ArcadeDb => "Arcade Italia",
         }
     }

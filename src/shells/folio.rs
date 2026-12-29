@@ -135,7 +135,7 @@ pub fn draw(home: &mut Home, canvas: &mut Canvas<'_>, u: f32) -> Rect {
             ("LB/RB", crate::i18n::t("common.systems")),
             ("Start", crate::i18n::t("common.menu")),
         ],
-        Some("Right-click any title for actions"),
+        Some(crate::i18n::t("home.right_click_actions")),
         toast,
         u,
     );
@@ -2170,8 +2170,8 @@ fn draw_mobile_portrait(
 
     let active_tab = home.tabs().get(home.tab).copied();
     let title = match active_tab {
-        Some(TabKind::Favorites) => "Favorites",
-        Some(TabKind::All) => "All Games",
+        Some(TabKind::Favorites) => crate::i18n::t("tabs.favorites"),
+        Some(TabKind::All) => crate::i18n::t("tabs.all"),
         Some(TabKind::System(s)) => SYSTEMS[s].label,
         None => "FOLIO",
     };

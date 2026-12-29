@@ -198,7 +198,8 @@ fn draw_core_list(
 
     let mut right_edge = sum_r.x + sum_r.w - 14.0 * u;
     if !setup.facts.android {
-        let btn_w = 132.0 * u;
+        let open_lbl = crate::i18n::t("settings.saves.open_folder");
+        let btn_w = (text.width(open_lbl, 12.5 * u, Face::Bold) + 28.0 * u).max(132.0 * u);
         let btn_h = 38.0 * u;
         let btn_r = Rect::new(right_edge - btn_w, sum_r.y + (sum_h - btn_h) * 0.5, btn_w, btn_h);
         canvas.rounded(btn_r, 8.0 * u, c.raised);
@@ -208,7 +209,7 @@ fn draw_core_list(
         text.draw_centred(
             canvas,
             (btn_r.x + btn_r.w * 0.5, btn_r.y + btn_r.h * 0.65),
-            "Open Folder",
+            open_lbl,
             12.5 * u,
             Face::Bold,
             c.text,
@@ -218,22 +219,26 @@ fn draw_core_list(
     }
 
     let text_max = (right_edge - sum_r.x - 16.0 * u).max(100.0 * u);
+    let hdr_txt = crate::i18n::tf(
+        "settings.saves.header_size",
+        &[("size", &saves::format_bytes(total_bytes))],
+    );
     text.draw(
         canvas,
         (sum_r.x + 16.0 * u, sum_r.y + 26.0 * u),
-        &text.fit(
-            &format!("Saves & Savestates  ({})", saves::format_bytes(total_bytes)),
-            15.5 * u,
-            Face::Bold,
-            text_max,
-        ),
+        &text.fit(&hdr_txt, 15.5 * u, Face::Bold, text_max),
         15.5 * u,
         Face::Bold,
         c.text,
     );
-    let sub = format!(
-        "{total_saves} battery saves · {total_backups} backups · {total_states} savestates across {} cores",
-        cores.len()
+    let sub = crate::i18n::tf(
+        "settings.saves.summary",
+        &[
+            ("saves", &total_saves.to_string()),
+            ("backups", &total_backups.to_string()),
+            ("states", &total_states.to_string()),
+            ("cores", &cores.len().to_string()),
+        ],
     );
     text.draw(
         canvas,
@@ -248,7 +253,7 @@ fn draw_core_list(
     text.draw(
         canvas,
         (area.x, y + 14.0 * u),
-        "SAVES BY SYSTEM",
+        crate::i18n::t("settings.saves.by_system"),
         12.0 * u,
         crate::setup_view::section_face(theme),
         crate::setup_view::section_col(theme, c.dim),
@@ -261,7 +266,7 @@ fn draw_core_list(
         text.draw(
             canvas,
             (card.x + 16.0 * u, card.y + 34.0 * u),
-            "No saves or savestates yet",
+            crate::i18n::t("settings.saves.none_yet"),
             15.0 * u,
             Face::Bold,
             c.text,
@@ -270,7 +275,7 @@ fn draw_core_list(
             canvas,
             (card.x + 16.0 * u, card.y + 58.0 * u),
             &text.fit(
-                "Battery saves, backups, and savestates appear here automatically once you play games.",
+                crate::i18n::t("settings.saves.none_hint"),
                 12.5 * u,
                 Face::Regular,
                 card.w - 32.0 * u,
@@ -391,7 +396,8 @@ fn draw_core_games(
 
     // Header row: <- All Cores + Core Title + Open Core Folder
     let hdr_h = 36.0 * u;
-    let back_w = 112.0 * u;
+    let back_lbl = crate::i18n::t("settings.chrome.all_cores");
+    let back_w = (text.width(back_lbl, 13.0 * u, Face::Bold) + 40.0 * u).max(112.0 * u);
     let back_r = Rect::new(area.x, y, back_w, hdr_h);
     canvas.rounded(back_r, 8.0 * u, c.raised);
     text.draw(
@@ -405,7 +411,7 @@ fn draw_core_games(
     text.draw(
         canvas,
         (back_r.x + 28.0 * u, back_r.y + back_r.h * 0.65),
-        "All Cores",
+        back_lbl,
         13.0 * u,
         Face::Bold,
         c.text,
@@ -414,7 +420,8 @@ fn draw_core_games(
 
     let mut right_edge = area.x + area.w;
     if !setup.facts.android {
-        let open_w = 128.0 * u;
+        let open_lbl = crate::i18n::t("settings.saves.open_folder");
+        let open_w = (text.width(open_lbl, 12.5 * u, Face::Bold) + 28.0 * u).max(128.0 * u);
         let open_r = Rect::new(right_edge - open_w, y, open_w, hdr_h);
         let open_foc = !setup.sidebar_focus && !mobile && setup.saves.selected == 0;
         canvas.rounded(open_r, 8.0 * u, c.raised);
@@ -424,7 +431,7 @@ fn draw_core_games(
         text.draw_centred(
             canvas,
             (open_r.x + open_r.w * 0.5, open_r.y + open_r.h * 0.65),
-            "Open Folder",
+            open_lbl,
             12.5 * u,
             Face::Bold,
             c.text,
@@ -456,7 +463,7 @@ fn draw_core_games(
         text.draw(
             canvas,
             (card.x + 16.0 * u, card.y + 38.0 * u),
-            "No saves or savestates remaining for this core.",
+            crate::i18n::t("settings.saves.no_saves_core"),
             13.5 * u,
             Face::Regular,
             c.dim,
@@ -588,7 +595,8 @@ fn draw_game_detail(
 
     // Header row: <- Games + Game Title
     let hdr_h = 34.0 * u;
-    let back_w = 98.0 * u;
+    let games_lbl = crate::i18n::t("common.games");
+    let back_w = (text.width(games_lbl, 13.0 * u, Face::Bold) + 40.0 * u).max(98.0 * u);
     let back_r = Rect::new(area.x, y, back_w, hdr_h);
     canvas.rounded(back_r, 8.0 * u, c.raised);
     text.draw(
@@ -602,7 +610,7 @@ fn draw_game_detail(
     text.draw(
         canvas,
         (back_r.x + 28.0 * u, back_r.y + back_r.h * 0.65),
-        "Games",
+        games_lbl,
         13.0 * u,
         Face::Bold,
         c.text,
@@ -665,7 +673,12 @@ fn draw_game_detail(
         text.draw_centred(
             canvas,
             (cr.x + cr.w * 0.5, cr.y + cr.h * 0.65),
-            "Clear All States",
+            &text.fit(
+                crate::i18n::t("settings.saves.clear_all_states"),
+                12.0 * u,
+                Face::Bold,
+                cr.w - 10.0 * u,
+            ),
             12.0 * u,
             Face::Bold,
             c.danger,
@@ -768,7 +781,8 @@ fn draw_battery_saves_tab(
     let btn_h = 32.0 * u;
     let by = card.y + (card.h - btn_h) * 0.5;
     if has_save {
-        let dw = 68.0 * u;
+        let del_lbl = crate::i18n::t("common.delete");
+        let dw = (text.width(del_lbl, 12.0 * u, Face::Bold) + 22.0 * u).max(68.0 * u);
         let dr = Rect::new(rx - dw, by, dw, btn_h);
         canvas.rounded(dr, 7.0 * u, c.danger.alpha(35));
         if sel0 && col == 2 {
@@ -777,7 +791,7 @@ fn draw_battery_saves_tab(
         text.draw_centred(
             canvas,
             (dr.x + dr.w * 0.5, dr.y + dr.h * 0.66),
-            "Delete",
+            del_lbl,
             12.0 * u,
             Face::Bold,
             c.danger,
@@ -785,7 +799,8 @@ fn draw_battery_saves_tab(
         push_clipped(hits, body, dr, Hit::Saves(SavesHit::DeleteActiveSave));
         rx = dr.x - 6.0 * u;
 
-        let ew = 86.0 * u;
+        let exp_lbl = crate::i18n::t("settings.saves.export_srm");
+        let ew = (text.width(exp_lbl, 12.0 * u, Face::Bold) + 22.0 * u).max(86.0 * u);
         let er = Rect::new(rx - ew, by, ew, btn_h);
         canvas.rounded(er, 7.0 * u, c.raised);
         if sel0 && col == 1 {
@@ -794,7 +809,7 @@ fn draw_battery_saves_tab(
         text.draw_centred(
             canvas,
             (er.x + er.w * 0.5, er.y + er.h * 0.66),
-            "Export .srm",
+            exp_lbl,
             12.0 * u,
             Face::Bold,
             c.text,
@@ -802,7 +817,8 @@ fn draw_battery_saves_tab(
         push_clipped(hits, body, er, Hit::Saves(SavesHit::ExportActiveSave));
         rx = er.x - 6.0 * u;
 
-        let bw = 112.0 * u;
+        let bkp_lbl = crate::i18n::t("settings.saves.create_backup");
+        let bw = (text.width(bkp_lbl, 12.0 * u, Face::Bold) + 24.0 * u).max(112.0 * u);
         let br = Rect::new(rx - bw, by, bw, btn_h);
         canvas.rounded(br, 7.0 * u, c.accent);
         if sel0 && col == 0 {
@@ -811,7 +827,7 @@ fn draw_battery_saves_tab(
         text.draw_centred(
             canvas,
             (br.x + br.w * 0.5, br.y + br.h * 0.66),
-            "Create Backup",
+            bkp_lbl,
             12.0 * u,
             Face::Bold,
             c.on_accent,
@@ -824,7 +840,12 @@ fn draw_battery_saves_tab(
     text.draw(
         canvas,
         (card.x + 14.0 * u, card.y + 28.0 * u),
-        "Active Battery Save (SRAM / Memory Card)",
+        &text.fit(
+            crate::i18n::t("settings.saves.active_battery_save"),
+            14.0 * u,
+            Face::Bold,
+            text_max,
+        ),
         14.0 * u,
         Face::Bold,
         c.text,
@@ -835,10 +856,10 @@ fn draw_battery_saves_tab(
             if age.is_empty() {
                 saves::format_bytes(g.save_bytes)
             } else {
-                format!("{} · updated {age}", saves::format_bytes(g.save_bytes))
+                format!("{} · {age}", saves::format_bytes(g.save_bytes))
             }
         }
-        _ => "No active battery save file yet (restore a backup or import below)".into(),
+        _ => crate::i18n::t("settings.saves.no_active_save").into(),
     };
     text.draw(
         canvas,
@@ -851,10 +872,12 @@ fn draw_battery_saves_tab(
     ry += active_h + 16.0 * u;
 
     // Backups section
+    let backups_hdr =
+        crate::i18n::tf("settings.saves.backups_count", &[("count", &backups.len().to_string())]);
     text.draw(
         canvas,
         (body.x, ry + 14.0 * u),
-        &format!("BACKUPS ({})", backups.len()),
+        &backups_hdr,
         12.0 * u,
         crate::setup_view::section_face(theme),
         crate::setup_view::section_col(theme, c.dim),
@@ -867,7 +890,12 @@ fn draw_battery_saves_tab(
             text.draw(
                 canvas,
                 (empty.x + 14.0 * u, empty.y + 31.0 * u),
-                "No backup snapshots yet. Click Create Backup above to snapshot your save.",
+                &text.fit(
+                    crate::i18n::t("settings.saves.no_backups_yet"),
+                    12.5 * u,
+                    Face::Regular,
+                    empty.w - 28.0 * u,
+                ),
                 12.5 * u,
                 Face::Regular,
                 c.dim,
@@ -885,7 +913,8 @@ fn draw_battery_saves_tab(
                 }
                 let bh = 30.0 * u;
                 let by = r.y + (r.h - bh) * 0.5;
-                let dw = 62.0 * u;
+                let del_lbl = crate::i18n::t("common.delete");
+                let dw = (text.width(del_lbl, 11.5 * u, Face::Bold) + 20.0 * u).max(62.0 * u);
                 let dr = Rect::new(r.x + r.w - 10.0 * u - dw, by, dw, bh);
                 canvas.rounded(dr, 7.0 * u, c.danger.alpha(35));
                 if sel && col == 1 {
@@ -894,14 +923,15 @@ fn draw_battery_saves_tab(
                 text.draw_centred(
                     canvas,
                     (dr.x + dr.w * 0.5, dr.y + dr.h * 0.67),
-                    "Delete",
+                    del_lbl,
                     11.5 * u,
                     Face::Bold,
                     c.danger,
                 );
                 push_clipped(hits, body, dr, Hit::Saves(SavesHit::DeleteBackup(idx)));
 
-                let rw = 74.0 * u;
+                let rest_lbl = crate::i18n::t("common.restore");
+                let rw = (text.width(rest_lbl, 11.5 * u, Face::Bold) + 20.0 * u).max(74.0 * u);
                 let rr = Rect::new(dr.x - 6.0 * u - rw, by, rw, bh);
                 canvas.rounded(rr, 7.0 * u, LIVE_OK.alpha(42));
                 if sel && col == 0 {
@@ -910,7 +940,7 @@ fn draw_battery_saves_tab(
                 text.draw_centred(
                     canvas,
                     (rr.x + rr.w * 0.5, rr.y + rr.h * 0.67),
-                    "Restore",
+                    rest_lbl,
                     11.5 * u,
                     Face::Bold,
                     LIVE_OK,
@@ -946,10 +976,12 @@ fn draw_battery_saves_tab(
     }
 
     ry += 10.0 * u;
+    let imp_hdr =
+        crate::i18n::tf("settings.saves.import_heading", &[("count", &imports.len().to_string())]);
     text.draw(
         canvas,
         (body.x, ry + 14.0 * u),
-        &format!("IMPORT FROM SAVE_EXPORTS ({})", imports.len()),
+        &imp_hdr,
         12.0 * u,
         crate::setup_view::section_face(theme),
         crate::setup_view::section_col(theme, c.dim),
@@ -993,7 +1025,7 @@ fn draw_battery_saves_tab(
                 text.draw_centred(
                     canvas,
                     (ir.x + ir.w * 0.5, ir.y + ir.h * 0.67),
-                    "Import",
+                    crate::i18n::t("settings.saves.import"),
                     12.0 * u,
                     Face::Bold,
                     c.on_accent,
@@ -1046,7 +1078,7 @@ fn draw_save_states_tab(
         text.draw(
             canvas,
             (card.x + 16.0 * u, card.y + 38.0 * u),
-            "No savestate slots saved for this game.",
+            crate::i18n::t("settings.saves.no_states_game"),
             13.5 * u,
             Face::Regular,
             c.dim,
@@ -1103,7 +1135,8 @@ fn draw_save_states_tab(
             // Right action buttons: Export | Delete
             let bh = 30.0 * u;
             let by = r.y + (r.h - bh) * 0.5;
-            let dw = 66.0 * u;
+            let del_lbl = crate::i18n::t("common.delete");
+            let dw = (text.width(del_lbl, 12.0 * u, Face::Bold) + 20.0 * u).max(66.0 * u);
             let dr = Rect::new(r.x + r.w - 12.0 * u - dw, by, dw, bh);
             canvas.rounded(dr, 7.0 * u, c.danger.alpha(35));
             if sel && col == 1 {
@@ -1112,14 +1145,15 @@ fn draw_save_states_tab(
             text.draw_centred(
                 canvas,
                 (dr.x + dr.w * 0.5, dr.y + dr.h * 0.66),
-                "Delete",
+                del_lbl,
                 12.0 * u,
                 Face::Bold,
                 c.danger,
             );
             push_clipped(hits, body, dr, Hit::Saves(SavesHit::DeleteState(s.slot)));
 
-            let ew = 72.0 * u;
+            let exp_lbl = crate::i18n::t("settings.saves.export");
+            let ew = (text.width(exp_lbl, 12.0 * u, Face::Bold) + 20.0 * u).max(72.0 * u);
             let er = Rect::new(dr.x - 6.0 * u - ew, by, ew, bh);
             canvas.rounded(er, 7.0 * u, c.raised);
             if sel && col == 0 {
@@ -1128,7 +1162,7 @@ fn draw_save_states_tab(
             text.draw_centred(
                 canvas,
                 (er.x + er.w * 0.5, er.y + er.h * 0.66),
-                "Export",
+                exp_lbl,
                 12.0 * u,
                 Face::Bold,
                 c.text,
@@ -1137,10 +1171,11 @@ fn draw_save_states_tab(
 
             let tx = tr.x + tr.w + 14.0 * u;
             let max_w = (er.x - tx - 14.0 * u).max(80.0 * u);
+            let slot_lbl = crate::i18n::tf("settings.saves.slot", &[("n", &s.slot.to_string())]);
             text.draw(
                 canvas,
                 (tx, r.y + 30.0 * u),
-                &text.fit(&format!("Slot {}", s.slot), 15.0 * u, Face::Bold, max_w),
+                &text.fit(&slot_lbl, 15.0 * u, Face::Bold, max_w),
                 15.0 * u,
                 Face::Bold,
                 c.text,

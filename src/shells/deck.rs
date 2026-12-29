@@ -324,9 +324,9 @@ pub(crate) fn draw_system_pills_inside(
             if compact_mobile { (icon_sz + 24.0 * u).max(38.0 * u) } else { icon_sz + 18.0 * u }
         } else {
             let short = if is_fav {
-                "Favs".to_owned()
+                crate::i18n::t("tabs.favorites").to_owned()
             } else if is_all {
-                "All".to_owned()
+                crate::i18n::t("tabs.all").to_owned()
             } else if compact_mobile {
                 match kind {
                     TabKind::System(s) => short_system_code(SYSTEMS[s].folder).to_owned(),
@@ -414,8 +414,14 @@ pub(crate) fn draw_system_pills_inside(
                     if active { fg } else { fav_col },
                 );
                 tx += icon_sz + 3.0 * u;
-                tx += home.text.draw(canvas, (tx, baseline), "Favs", font_sz, Face::Bold, fg)
-                    + 5.0 * u;
+                tx += home.text.draw(
+                    canvas,
+                    (tx, baseline),
+                    crate::i18n::t("tabs.favorites"),
+                    font_sz,
+                    Face::Bold,
+                    fg,
+                ) + 5.0 * u;
                 let cnt_s = cnt.to_string();
                 let cw = home.text.width(&cnt_s, cnt_sz, Face::MonoBold) + 10.0 * u;
                 let ch = 17.0 * u;
@@ -450,8 +456,14 @@ pub(crate) fn draw_system_pills_inside(
                     fg,
                 );
                 tx += icon_sz + 4.0 * u;
-                tx += home.text.draw(canvas, (tx, baseline), "All", font_sz, Face::Bold, fg)
-                    + 5.0 * u;
+                tx += home.text.draw(
+                    canvas,
+                    (tx, baseline),
+                    crate::i18n::t("tabs.all"),
+                    font_sz,
+                    Face::Bold,
+                    fg,
+                ) + 5.0 * u;
                 let cnt_s = cnt.to_string();
                 let cw = home.text.width(&cnt_s, cnt_sz, Face::MonoBold) + 10.0 * u;
                 let ch = 17.0 * u;
@@ -490,7 +502,7 @@ pub(crate) fn draw_system_pills_inside(
             }
             if show_txt {
                 let short = if kind == TabKind::All {
-                    "All".to_owned()
+                    crate::i18n::t("tabs.all").to_owned()
                 } else if compact_mobile {
                     match kind {
                         TabKind::System(s) => short_system_code(SYSTEMS[s].folder).to_owned(),
@@ -1656,7 +1668,7 @@ fn draw_deck_slim_inspector(
         home.text.draw_centred(
             canvas,
             (ar.x + ar.w * 0.5, cy + 4.2 * u),
-            if wide { "Actions" } else { ui::DOTS },
+            if wide { crate::i18n::t("common.actions") } else { ui::DOTS },
             if wide { 12.0 * u } else { 15.0 * u },
             if wide { Face::Bold } else { Face::Icons },
             c.text,
@@ -2064,7 +2076,8 @@ pub(crate) fn draw_deck_couch_list_inner(
         );
         canvas.rounded(play_r, 11.0 * u, c.accent);
         let pl_sz = 13.0 * u;
-        let pw_txt = home.text.width("Play", pl_sz, Face::Bold);
+        let play_lbl = crate::i18n::t("common.play");
+        let pw_txt = home.text.width(play_lbl, pl_sz, Face::Bold);
         let ps = play_r.x + (play_r.w - (14.0 * u + pw_txt)) * 0.5;
         home.text.draw(
             canvas,
@@ -2077,7 +2090,7 @@ pub(crate) fn draw_deck_couch_list_inner(
         home.text.draw(
             canvas,
             (ps + 16.0 * u, play_r.y + play_h * 0.5 + 4.5 * u),
-            "Play",
+            play_lbl,
             pl_sz,
             Face::Bold,
             c.on_accent,

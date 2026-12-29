@@ -134,7 +134,7 @@ macro_rules! choices {
 
             /// Its label.
             pub fn label(self) -> &'static str {
-                match self { $(Self::$value => $label),+ }
+                match self { $(Self::$value => crate::i18n::t($label)),+ }
             }
 
             /// Reads it from `settings.txt`.
@@ -153,16 +153,16 @@ macro_rules! choices {
 }
 
 choices! { ArcadeBanner,
-    Best = "best", "Wide Art or Marquee";
-    Marquee = "marquee", "Marquee";
-    Gameplay = "gameplay", "Gameplay + Marquee";
-    TitleScreen = "title", "Title Screen";
+    Best = "best", "settings.metadata.banner_best";
+    Marquee = "marquee", "settings.metadata.banner_marquee";
+    Gameplay = "gameplay", "settings.metadata.banner_gameplay";
+    TitleScreen = "title", "settings.metadata.banner_title";
 }
 choices! { ArcadeCover,
-    Flyer = "flyer", "Flyer";
-    Cabinet = "cabinet", "Cabinet";
-    TitleScreen = "title", "Title Screen";
-    Gameplay = "gameplay", "Gameplay";
+    Flyer = "flyer", "settings.metadata.cover_flyer";
+    Cabinet = "cabinet", "settings.metadata.cover_cabinet";
+    TitleScreen = "title", "settings.metadata.banner_title";
+    Gameplay = "gameplay", "settings.metadata.cover_gameplay";
 }
 
 /// Which pictures stand for an arcade game, which has no box.

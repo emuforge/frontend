@@ -344,9 +344,9 @@ pub fn draw(
     for t in ControllerTab::ALL {
         let lbl = match t {
             ControllerTab::Port(i) if compact_tabs => format!("P{}", i + 1),
-            ControllerTab::Port(i) => format!("Player {}", i + 1),
-            ControllerTab::Hotkeys => "Hotkeys".into(),
-            ControllerTab::Navigation => "Navigation".into(),
+            ControllerTab::Port(_) | ControllerTab::Hotkeys | ControllerTab::Navigation => {
+                t.label().to_owned()
+            }
         };
         let active = tab == t;
         let tw = text.width(&lbl, tab_fs, Face::Bold) + tab_pad;
@@ -367,7 +367,16 @@ pub fn draw(
     text.draw(canvas, (tx, y + tab_h * 0.68), prompt::RB, 16.0 * u, Face::Prompts, c.dim);
 
     if matches!(tab, ControllerTab::Port(_)) {
-        let rst_w = if compact_tabs { 112.0 * u } else { 136.0 * u };
+        let rst_lbl = if compact_tabs {
+            crate::i18n::t("settings.controllers.reset_all")
+        } else {
+            crate::i18n::t("game_menu.restore_defaults")
+        };
+        let rst_w = (text.width(rst_lbl, 12.0 * u, Face::Bold) + 22.0 * u).max(if compact_tabs {
+            112.0 * u
+        } else {
+            136.0 * u
+        });
         let rst_r = Rect::new(area.x + area.w - rst_w, y, rst_w, tab_h);
         let rst_foc = !sidebar_focus && port_row == 6;
         canvas.rounded(
@@ -381,7 +390,7 @@ pub fn draw(
         text.draw_centred(
             canvas,
             (rst_r.x + rst_r.w / 2.0, rst_r.y + rst_r.h * 0.65),
-            if compact_tabs { "Reset All" } else { "Restore Defaults" },
+            rst_lbl,
             12.0 * u,
             Face::Bold,
             c.danger,
@@ -427,9 +436,13 @@ pub fn draw(
     let status_h = 46.0 * u;
     let status_r = Rect::new(area.x, y, area.w, status_h);
     canvas.rounded(status_r, 10.0 * u, c.panel);
+    let port_num = (port_idx + 1).to_string();
     let hw_txt = match live_pad {
-        Some(p) => format!("Detected gamepad on port {}: {}", port_idx + 1, p.name),
-        None => format!("No physical gamepad detected on port {} (keyboard ready)", port_idx + 1),
+        Some(p) => crate::i18n::tf(
+            "settings.controllers.detected_gamepad",
+            &[("n", &port_num), ("name", &p.name)],
+        ),
+        None => crate::i18n::tf("settings.controllers.no_gamepad", &[("n", &port_num)]),
     };
     let hw_col = if live_pad.is_some() { LIVE_OK } else { c.dim };
     text.draw(
@@ -456,13 +469,17 @@ pub fn draw(
     text.draw(
         canvas,
         (r1.x + 14.0 * u, r1.y + r1.h * 0.62),
-        "Port Enabled",
+        crate::i18n::t("settings.controllers.port_enabled"),
         14.0 * u,
         Face::Bold,
         c.text,
     );
-    let conn_lbl = if port.connected { "Connected" } else { "Disconnected" };
-    let conn_w = 128.0 * u;
+    let conn_lbl = if port.connected {
+        crate::i18n::t("common.connected")
+    } else {
+        crate::i18n::t("common.disconnected")
+    };
+    let conn_w = (text.width(conn_lbl, 13.0 * u, Face::Bold) + 26.0 * u).max(128.0 * u);
     let conn_r =
         Rect::new(r1.x + r1.w - conn_w - 10.0 * u, r1.y + 7.0 * u, conn_w, row_h - 14.0 * u);
     let ok_ink = crate::style::ok_ink(c.background);
@@ -488,12 +505,17 @@ pub fn draw(
     text.draw(
         canvas,
         (r2.x + 14.0 * u, r2.y + r2.h * 0.62),
-        "Input Device",
+        crate::i18n::t("settings.controllers.input_device"),
         14.0 * u,
         Face::Bold,
         c.text,
     );
-    let dev_fit = text.fit(&port.device, 13.0 * u, Face::Bold, (area.w * 0.45).max(120.0 * u));
+    let dev_disp = match port.device.as_str() {
+        "Auto" => crate::i18n::t("common.auto"),
+        "Keyboard" => crate::i18n::t("settings.controllers.keyboard"),
+        other => other,
+    };
+    let dev_fit = text.fit(dev_disp, 13.0 * u, Face::Bold, (area.w * 0.45).max(120.0 * u));
     let dev_w = (text.width(&dev_fit, 13.0 * u, Face::Bold) + 28.0 * u).max(120.0 * u);
     let dev_r = Rect::new(r2.x + r2.w - dev_w - 10.0 * u, r2.y + 7.0 * u, dev_w, row_h - 14.0 * u);
     canvas.rounded(dev_r, 7.0 * u, c.raised);
@@ -518,7 +540,7 @@ pub fn draw(
     text.draw(
         canvas,
         (r3.x + 14.0 * u, r3.y + r3.h * 0.62),
-        "Analog Stick Deadzone",
+        crate::i18n::t("settings.controllers.stick_deadzone"),
         14.0 * u,
         Face::Bold,
         c.text,
@@ -567,7 +589,7 @@ pub fn draw(
     text.draw(
         canvas,
         (r4.x + 14.0 * u, r4.y + r4.h * 0.62),
-        "Controller Rumble",
+        crate::i18n::t("settings.controllers.controller_rumble"),
         14.0 * u,
         Face::Bold,
         c.text,
@@ -578,7 +600,7 @@ pub fn draw(
     text.draw_centred(
         canvas,
         (rum_r.x + rum_r.w * 0.5, rum_r.y + rum_r.h * 0.67),
-        if port.rumble { "On" } else { "Off" },
+        if port.rumble { crate::i18n::t("common.on") } else { crate::i18n::t("common.off") },
         13.0 * u,
         Face::Bold,
         if port.rumble { c.on_accent } else { c.dim },
@@ -596,7 +618,7 @@ pub fn draw(
     text.draw(
         canvas,
         (r5.x + 14.0 * u, r5.y + r5.h * 0.62),
-        "Rumble Intensity",
+        crate::i18n::t("settings.controllers.rumble_intensity"),
         14.0 * u,
         Face::Bold,
         c.text,
@@ -644,7 +666,8 @@ pub fn draw(
         if f6 { 2.0 * u } else { 1.0 * u },
         if f6 { c.accent } else { c.accent.alpha(100) },
     );
-    let btn_w = 172.0 * u;
+    let open_cs_lbl = crate::i18n::t("settings.controllers.open_core_settings");
+    let btn_w = (text.width(open_cs_lbl, 13.0 * u, Face::Bold) + 28.0 * u).max(172.0 * u);
     let btn_h = 36.0 * u;
     let btn_r = Rect::new(
         card.x + card.w - btn_w - 14.0 * u,
@@ -656,13 +679,18 @@ pub fn draw(
     text.draw(
         canvas,
         (card.x + 14.0 * u, card.y + 30.0 * u),
-        "Console Button Mappings & Profiles",
+        &text.fit(
+            crate::i18n::t("settings.controllers.mappings_card"),
+            14.5 * u,
+            Face::Bold,
+            text_w,
+        ),
         14.5 * u,
         Face::Bold,
         c.text,
     );
     let sub = text.fit(
-        "Per-console bindings and mobile touch layouts live inside Core Settings profiles.",
+        crate::i18n::t("settings.controllers.mappings_desc"),
         12.5 * u,
         Face::Regular,
         text_w,
@@ -672,7 +700,7 @@ pub fn draw(
     text.draw_centred(
         canvas,
         (btn_r.x + btn_r.w * 0.5, btn_r.y + btn_r.h * 0.65),
-        "Open Core Settings",
+        open_cs_lbl,
         13.0 * u,
         Face::Bold,
         c.on_accent,
@@ -1525,7 +1553,7 @@ fn draw_hotkeys_tab(
             text.draw_centred(
                 canvas,
                 (cancel.x + cancel.w / 2.0, cancel.y + 15.0 * u),
-                "Cancel",
+                crate::i18n::t("common.cancel"),
                 11.5 * u,
                 Face::Bold,
                 c.text,
@@ -1535,7 +1563,7 @@ fn draw_hotkeys_tab(
     } else {
         canvas.rounded(nr, 7.0 * u, c.panel);
         let hint = text.fit(
-            "Click any key or pad cell to rebind. Changes sync to your active profile.",
+            crate::i18n::t("settings.controllers.hotkey_hint"),
             11.5 * u,
             Face::Regular,
             nr.w - 24.0 * u,
@@ -1551,15 +1579,35 @@ fn draw_hotkeys_tab(
     }
     y += 34.0 * u;
 
+    let combo_lbl = |combo: forge_app::hotkeys::Combo| -> String {
+        if combo == forge_app::hotkeys::Combo::None {
+            crate::i18n::t("common.none").to_owned()
+        } else {
+            combo.label().to_owned()
+        }
+    };
+    let enable_lbl = if hk.enable == forge_app::hotkeys::PadInput::None {
+        crate::i18n::t("common.none").to_owned()
+    } else {
+        hk.enable.label().to_owned()
+    };
     // Top Card: Combo & Hotkey Enable Settings (5 rows)
     let meta_rows: [(&str, String, bool); 5] = [
-        ("Hotkey Enable Button", hk.enable.label().to_owned(), true),
-        ("Hotkey Block Delay", format!("{} frames", hk.block_delay), false),
-        ("Open Menu Gamepad Combo", hk.menu_combo.label().to_owned(), false),
-        ("Quit Game Gamepad Combo", hk.quit_combo.label().to_owned(), false),
+        (crate::i18n::t("settings.controllers.hotkey_enable"), enable_lbl, true),
         (
-            "Guide / Home Opens Menu",
-            if hk.guide_opens_menu { "On".into() } else { "Off".into() },
+            crate::i18n::t("settings.controllers.hotkey_delay"),
+            crate::i18n::tf("settings.controllers.frames_n", &[("n", &hk.block_delay.to_string())]),
+            false,
+        ),
+        (crate::i18n::t("settings.controllers.menu_combo"), combo_lbl(hk.menu_combo), false),
+        (crate::i18n::t("settings.controllers.quit_combo"), combo_lbl(hk.quit_combo), false),
+        (
+            crate::i18n::t("settings.controllers.guide_opens_menu"),
+            if hk.guide_opens_menu {
+                crate::i18n::t("common.on").into()
+            } else {
+                crate::i18n::t("common.off").into()
+            },
             false,
         ),
     ];
@@ -1570,7 +1618,7 @@ fn draw_hotkeys_tab(
     text.draw(
         canvas,
         (top_card.x + 14.0 * u, top_card.y + 20.0 * u),
-        "GAMEPAD COMBOS & HOTKEY MODIFIER",
+        crate::i18n::t("settings.controllers.combos_section"),
         11.5 * u,
         crate::setup_view::section_face(theme),
         crate::setup_view::section_col(theme, c.dim),
@@ -1610,7 +1658,11 @@ fn draw_hotkeys_tab(
             text.draw_centred(
                 canvas,
                 (cap_r.x + cap_r.w / 2.0, by),
-                if listening { "Press..." } else { "Detect" },
+                if listening {
+                    crate::i18n::t("settings.controllers.press")
+                } else {
+                    crate::i18n::t("settings.controllers.detect")
+                },
                 11.5 * u,
                 Face::Bold,
                 if listening { c.on_accent } else { c.text },
@@ -1626,15 +1678,21 @@ fn draw_hotkeys_tab(
     let bot_h = (area.y + area.h - y).max(120.0 * u);
     let bot_card = Rect::new(area.x, y, area.w, bot_h);
     canvas.rounded(bot_card, 12.0 * u, c.panel);
+    let rst_lbl = crate::i18n::t("game_menu.restore_defaults");
+    let rst_w = (text.width(rst_lbl, 11.5 * u, Face::Bold) + 20.0 * u).max(124.0 * u);
     text.draw(
         canvas,
         (bot_card.x + 14.0 * u, bot_card.y + 20.0 * u),
-        "HOTKEY ACTIONS  (Click Gamepad Chord or Keyboard Key to rebind)",
+        &text.fit(
+            crate::i18n::t("settings.controllers.hotkey_actions_section"),
+            11.5 * u,
+            crate::setup_view::section_face(theme),
+            (bot_card.w - rst_w - 34.0 * u).max(80.0 * u),
+        ),
         11.5 * u,
         crate::setup_view::section_face(theme),
         crate::setup_view::section_col(theme, c.dim),
     );
-    let rst_w = 124.0 * u;
     let rst_r = Rect::new(
         bot_card.x + bot_card.w - rst_w - 10.0 * u,
         bot_card.y + 5.0 * u,
@@ -1645,7 +1703,7 @@ fn draw_hotkeys_tab(
     text.draw_centred(
         canvas,
         (rst_r.x + rst_r.w / 2.0, rst_r.y + 15.0 * u),
-        "Restore Defaults",
+        rst_lbl,
         11.5 * u,
         Face::Bold,
         c.danger,
@@ -1670,14 +1728,25 @@ fn draw_hotkeys_tab(
             );
         }
         let by = r.y + r.h * 0.68;
-        text.draw(canvas, (r.x + 10.0 * u, by), act.label(), 12.5 * u, Face::Regular, c.text);
+        text.draw(
+            canvas,
+            (r.x + 10.0 * u, by),
+            hotkey_action_label(act),
+            12.5 * u,
+            Face::Regular,
+            c.text,
+        );
 
         // Keyboard binding pill (rightmost)
         let key_w = 100.0 * u;
         let key_r = Rect::new(r.x + r.w - key_w - 4.0 * u, r.y + 1.5 * u, key_w, r.h - 3.0 * u);
         let listen_k = editor.capture == Some(Capture::HotkeyKey(act));
         canvas.rounded(key_r, 5.0 * u, if listen_k { c.accent } else { c.background });
-        let ktxt = if listen_k { "Press key...".into() } else { pretty_key(hk.key_for(act)) };
+        let ktxt = if listen_k {
+            crate::i18n::t("settings.controllers.press_key").into()
+        } else {
+            pretty_key(hk.key_for(act))
+        };
         text.draw_centred(
             canvas,
             (key_r.x + key_r.w / 2.0, by),
@@ -1695,9 +1764,9 @@ fn draw_hotkeys_tab(
         canvas.rounded(pad_r, 5.0 * u, if listen_p { c.accent } else { c.high });
         let pbtn = hk.pad_for(act);
         let ptxt = if listen_p {
-            "Press button...".into()
+            crate::i18n::t("settings.controllers.press_button").into()
         } else if pbtn == forge_app::hotkeys::PadInput::None {
-            "Unbound".into()
+            crate::i18n::t("settings.controllers.unbound").into()
         } else if hk.enable != forge_app::hotkeys::PadInput::None {
             format!("{} + {}", hk.enable.short(), pbtn.short())
         } else {
@@ -1715,6 +1784,25 @@ fn draw_hotkeys_tab(
         hits.push((pad_r, CtrlHit::CaptureHotkeyPad(act)));
 
         ay += a_row_h;
+    }
+}
+
+fn hotkey_action_label(act: HotkeyAction) -> &'static str {
+    use crate::i18n::t;
+    match act {
+        HotkeyAction::Menu => t("settings.controllers.hk_menu"),
+        HotkeyAction::Quit => t("settings.controllers.hk_quit"),
+        HotkeyAction::SaveState => t("settings.controllers.hk_save_state"),
+        HotkeyAction::LoadState => t("settings.controllers.hk_load_state"),
+        HotkeyAction::SlotPrev => t("settings.controllers.hk_slot_prev"),
+        HotkeyAction::SlotNext => t("settings.controllers.hk_slot_next"),
+        HotkeyAction::Reset => t("settings.controllers.hk_reset"),
+        HotkeyAction::Screenshot => t("settings.controllers.hk_screenshot"),
+        HotkeyAction::FastForwardHold => t("settings.controllers.hk_ff_hold"),
+        HotkeyAction::FastForwardToggle => t("settings.controllers.hk_ff_toggle"),
+        HotkeyAction::Fullscreen => t("settings.controllers.hk_fullscreen"),
+        HotkeyAction::StatsOverlay => t("settings.controllers.hk_stats"),
+        HotkeyAction::CoopBar => t("settings.controllers.hk_coop_bar"),
     }
 }
 
@@ -1751,7 +1839,7 @@ fn draw_navigation_tab(
         text.draw_centred(
             canvas,
             (cancel.x + cancel.w * 0.5, cancel.y + 15.0 * u),
-            "Cancel",
+            crate::i18n::t("common.cancel"),
             11.5 * u,
             Face::Bold,
             c.text,
@@ -1760,7 +1848,7 @@ fn draw_navigation_tab(
     } else {
         canvas.rounded(nr, 7.0 * u, c.panel);
         let hint = text.fit(
-            "Customize menu navigation behavior and bind or unbind frontend gamepad inputs.",
+            crate::i18n::t("settings.controllers.nav_hint"),
             11.5 * u,
             Face::Regular,
             nr.w - 24.0 * u,
@@ -1779,23 +1867,23 @@ fn draw_navigation_tab(
     // Top Card: Frontend Behavior Toggles (rows 0..=3)
     let toggles: [(&str, &str, bool); 4] = [
         (
-            "Swap Confirm / Back (A / B)",
-            "Use East (B) to confirm and South (A) to go back across menus",
+            crate::i18n::t("settings.controllers.swap_ab_label"),
+            crate::i18n::t("settings.controllers.swap_ab_desc"),
             nav.swap_confirm_cancel,
         ),
         (
-            "L2 / R2 Jump by Letter",
-            "Skip forward or backward by alphabet letter in the library",
+            crate::i18n::t("settings.controllers.letter_jump_label"),
+            crate::i18n::t("settings.controllers.letter_jump_desc"),
             nav.skip_letter_triggers,
         ),
         (
-            "Wrap System Tab Navigation",
-            "Wrap around when stepping past the first or last console tab",
+            crate::i18n::t("settings.controllers.wrap_tabs_label"),
+            crate::i18n::t("settings.controllers.wrap_tabs_desc"),
             nav.wrap_navigation,
         ),
         (
-            "Choose Version Before Launch",
-            "Open the version picker when launching multi-version titles",
+            crate::i18n::t("settings.library.ask_version_on_launch"),
+            crate::i18n::t("settings.controllers.choose_version_desc"),
             ask_version_on_launch,
         ),
     ];
@@ -1806,7 +1894,7 @@ fn draw_navigation_tab(
     text.draw(
         canvas,
         (top_card.x + 14.0 * u, top_card.y + 20.0 * u),
-        "FRONTEND NAVIGATION BEHAVIOR",
+        crate::i18n::t("settings.controllers.nav_section"),
         11.5 * u,
         crate::setup_view::section_face(theme),
         crate::setup_view::section_col(theme, c.dim),
@@ -1843,7 +1931,7 @@ fn draw_navigation_tab(
         text.draw_centred(
             canvas,
             (val_r.x + val_r.w * 0.5, by),
-            if *on { "On" } else { "Off" },
+            if *on { crate::i18n::t("common.on") } else { crate::i18n::t("common.off") },
             12.0 * u,
             Face::Bold,
             if *on { ok_col } else { c.dim },
@@ -1857,15 +1945,21 @@ fn draw_navigation_tab(
     let bot_h = (area.y + area.h - y).max(120.0 * u);
     let bot_card = Rect::new(area.x, y, area.w, bot_h);
     canvas.rounded(bot_card, 12.0 * u, c.panel);
+    let rst_lbl = crate::i18n::t("settings.controllers.reset_defaults");
+    let rst_w = (text.width(rst_lbl, 11.5 * u, Face::Bold) + 20.0 * u).max(124.0 * u);
     text.draw(
         canvas,
         (bot_card.x + 14.0 * u, bot_card.y + 20.0 * u),
-        "FRONTEND INPUT BINDINGS  (Select to Bind, X or Unbind to Clear)",
+        &text.fit(
+            crate::i18n::t("settings.controllers.nav_bindings_section"),
+            11.5 * u,
+            crate::setup_view::section_face(theme),
+            (bot_card.w - rst_w - 34.0 * u).max(80.0 * u),
+        ),
         11.5 * u,
         crate::setup_view::section_face(theme),
         crate::setup_view::section_col(theme, c.dim),
     );
-    let rst_w = 124.0 * u;
     let rst_r = Rect::new(
         bot_card.x + bot_card.w - rst_w - 10.0 * u,
         bot_card.y + 5.0 * u,
@@ -1876,7 +1970,7 @@ fn draw_navigation_tab(
     text.draw_centred(
         canvas,
         (rst_r.x + rst_r.w * 0.5, rst_r.y + 15.0 * u),
-        "Reset Defaults",
+        rst_lbl,
         11.5 * u,
         Face::Bold,
         c.danger,
@@ -1902,7 +1996,8 @@ fn draw_navigation_tab(
         let by = r.y + r.h * 0.68;
         text.draw(canvas, (r.x + 10.0 * u, by), act.label(), 12.5 * u, Face::Regular, c.text);
 
-        let unbind_w = 68.0 * u;
+        let unbind_lbl = crate::i18n::t("settings.chrome.unbind");
+        let unbind_w = (text.width(unbind_lbl, 11.0 * u, Face::Bold) + 18.0 * u).max(68.0 * u);
         let unbind_r =
             Rect::new(r.x + r.w - unbind_w - 4.0 * u, r.y + 1.5 * u, unbind_w, r.h - 3.0 * u);
         let bound = nav.binding(act);
@@ -1910,7 +2005,7 @@ fn draw_navigation_tab(
         text.draw_centred(
             canvas,
             (unbind_r.x + unbind_r.w * 0.5, by),
-            "Unbind",
+            unbind_lbl,
             11.0 * u,
             Face::Bold,
             if bound.is_some() { c.dim } else { c.high },
@@ -1921,7 +2016,11 @@ fn draw_navigation_tab(
         let bind_r = Rect::new(unbind_r.x - bind_w - 8.0 * u, r.y + 1.5 * u, bind_w, r.h - 3.0 * u);
         let listening = nav_capture == Some(act);
         canvas.rounded(bind_r, 5.0 * u, if listening { c.accent } else { c.high });
-        let btxt = if listening { "Press button..." } else { pretty_nav_button(bound) };
+        let btxt = if listening {
+            crate::i18n::t("settings.controllers.press_button")
+        } else {
+            pretty_nav_button(bound)
+        };
         text.draw_centred(
             canvas,
             (bind_r.x + bind_r.w * 0.5, by),

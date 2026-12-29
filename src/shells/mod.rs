@@ -807,8 +807,10 @@ pub(crate) fn draw_keycap(
 /// Formats a tab's label and game count cleanly.
 pub(crate) fn tab_info(home: &Home, kind: TabKind) -> (String, usize, Option<&Image>, bool) {
     match kind {
-        TabKind::Favorites => ("Favorites".to_owned(), home.favorite_count(), None, true),
-        TabKind::All => ("All Games".to_owned(), home.all_count(), None, false),
+        TabKind::Favorites => {
+            (crate::i18n::t("tabs.favorites").to_owned(), home.favorite_count(), None, true)
+        }
+        TabKind::All => (crate::i18n::t("tabs.all").to_owned(), home.all_count(), None, false),
         TabKind::System(s) => {
             let cnt = home.system_count(s);
             (SYSTEMS[s].label.to_owned(), cnt, home.logos.systems[s].as_ref(), false)

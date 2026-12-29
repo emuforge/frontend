@@ -5710,4 +5710,38 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn locale_translates_settings_chrome_and_categories() {
+        let (_tmp, mut front) = make_front();
+        front.open_settings(Some(crate::setup::Category::Library));
+        let mut host = AgentHost::new(&mut front);
+
+        for (tag, expected_back, expected_footer_cat, expected_row) in [
+            ("es-MX", "Volver a la biblioteca", "Categorías", "Añadir carpeta de ROM"),
+            ("ja-JP", "ライブラリに戻る", "カテゴリー", "ROMフォルダーを追加"),
+        ] {
+            host.handle(&json!({ "cmd": "set_locale", "locale": tag }));
+            host.handle(&json!({ "cmd": "resize", "preset": "desktop-720p" }));
+            let snap = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+            let texts: Vec<&str> = snap["ok"]["texts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|t| t["text"].as_str())
+                .collect();
+            assert!(
+                texts.contains(&expected_back),
+                "locale={tag} missing localized back label '{expected_back}' in {texts:?}"
+            );
+            assert!(
+                texts.contains(&expected_footer_cat),
+                "locale={tag} missing localized footer '{expected_footer_cat}' in {texts:?}"
+            );
+            assert!(
+                texts.contains(&expected_row),
+                "locale={tag} missing localized library row '{expected_row}' in {texts:?}"
+            );
+        }
+    }
 }

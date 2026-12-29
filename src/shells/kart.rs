@@ -203,7 +203,7 @@ pub fn draw(home: &mut Home, canvas: &mut Canvas<'_>, u: f32) -> Rect {
             ("Start", crate::i18n::t("common.menu")),
             ("LB/RB", crate::i18n::t("common.systems")),
         ],
-        Some("Right-click for actions"),
+        Some(crate::i18n::t("home.right_click_actions")),
         toast,
         u,
     );
@@ -1112,7 +1112,11 @@ fn draw_pvm_bay(home: &mut Home, canvas: &mut Canvas<'_>, bay: Rect, u: f32) {
         }
     } else {
         let play_r = Rect::new(inner.x, y, play_w, act_h);
-        let play_lbl = if home.picker_open() { "Switch Game" } else { "Play" };
+        let play_lbl = if home.picker_open() {
+            crate::i18n::t("room.change_game")
+        } else {
+            crate::i18n::t("common.play")
+        };
         crate::style::draw_button(
             canvas,
             &mut home.text,

@@ -1075,9 +1075,9 @@ impl SetupView {
                 canvas.rounded(banner, 10.0 * u, warn.alpha(38));
                 canvas.outline(banner, 10.0 * u, 1.5 * u, warn);
                 let btn_w = 148.0 * u;
-                let msg = format!(
-                    "Restart required to apply: {}",
-                    setup.facts.restart_required.join(", ")
+                let msg = crate::i18n::tf(
+                    "settings.chrome.restart_required",
+                    &[("list", &setup.facts.restart_required.join(", "))],
                 );
                 let fit = text.fit(
                     &msg,
@@ -1111,7 +1111,11 @@ impl SetupView {
                 text.draw_centred(
                     canvas,
                     (btn.x + btn.w / 2.0, btn.y + btn.h * 0.66),
-                    if setup.facts.android { "Close to Restart" } else { "Restart App Now" },
+                    if setup.facts.android {
+                        crate::i18n::t("settings.chrome.close_to_restart")
+                    } else {
+                        crate::i18n::t("settings.chrome.restart_now")
+                    },
                     12.5 * u,
                     Face::Bold,
                     Rgba::hex(0x0b1017),
@@ -1323,7 +1327,7 @@ impl SetupView {
             text.draw(
                 canvas,
                 (back_r.x + back_r.w + 10.0 * u, back_r.y + back_r.h * 0.5 + 6.0 * u),
-                "Settings",
+                crate::i18n::t("common.settings"),
                 17.0 * u,
                 Face::Bold,
                 c.text,
@@ -1381,7 +1385,7 @@ impl SetupView {
                 text.draw_centred(
                     canvas,
                     (btn.x + btn.w * 0.5, btn.y + btn.h * 0.66),
-                    "Restart",
+                    crate::i18n::t("common.restart"),
                     12.0 * u,
                     Face::Bold,
                     Rgba::hex(0x0b1017),
@@ -1622,7 +1626,7 @@ impl SetupView {
                 text.draw_centred(
                     canvas,
                     (btn.x + btn.w * 0.5, btn.y + btn.h * 0.65),
-                    "Restart",
+                    crate::i18n::t("common.restart"),
                     12.5 * u,
                     Face::Bold,
                     Rgba::hex(0x0b1017),
@@ -1696,10 +1700,20 @@ impl SetupView {
                 let th = bottom_nav_h - 12.0 * u;
                 let ty = nav_bar.y + 6.0 * u;
                 let items: [(&str, &str, bool, Option<Hit>); 4] = [
-                    (ui::GRID, "Library", false, Some(Hit::Back)),
-                    (ui::CONTROLLER, "Systems", false, Some(Hit::MobileNavSystems)),
-                    (ui::SEARCH, "Search", false, Some(Hit::MobileNavSearch)),
-                    (ui::GEAR, "Settings", true, None),
+                    (ui::GRID, crate::i18n::t("common.library"), false, Some(Hit::Back)),
+                    (
+                        ui::CONTROLLER,
+                        crate::i18n::t("common.systems"),
+                        false,
+                        Some(Hit::MobileNavSystems),
+                    ),
+                    (
+                        ui::SEARCH,
+                        crate::i18n::t("common.search"),
+                        false,
+                        Some(Hit::MobileNavSearch),
+                    ),
+                    (ui::GEAR, crate::i18n::t("common.settings"), true, None),
                 ];
                 for (i, (ic, lbl, active, hit)) in items.into_iter().enumerate() {
                     let r = Rect::new(start_x + 8.0 * u + i as f32 * (tw + ngap), ty, tw, th);
@@ -4045,9 +4059,9 @@ impl SetupView {
             if is_custom { c.dim } else { c.text },
         );
         let dyn_sub = if is_custom {
-            "Overridden while Custom theme is active"
+            crate::i18n::t("settings.appearance.dynamic_overridden")
         } else {
-            "Changes theme live when selecting systems on Home"
+            crate::i18n::t("settings.appearance.dynamic_home_desc")
         };
         let dyn_sub_fit = text.fit(dyn_sub, 11.5 * u, Face::Regular, text_max);
         text.draw(
@@ -4091,7 +4105,12 @@ impl SetupView {
                 if amb_on { c.on_accent } else { c.text },
             );
         }
-        let amb_title = text.fit("Ambient Hero backdrop", 13.5 * u, Face::Bold, text_max);
+        let amb_title = text.fit(
+            crate::i18n::t("settings.appearance.ambient_hero"),
+            13.5 * u,
+            Face::Bold,
+            text_max,
+        );
         text.draw(
             canvas,
             (amb_r.x + 12.0 * u, amb_r.y + amb_r.h * 0.43),
@@ -4101,7 +4120,7 @@ impl SetupView {
             c.text,
         );
         let amb_sub = text.fit(
-            "Tint background & details header with the highlighted game's Hero artwork",
+            crate::i18n::t("settings.appearance.ambient_hero_full_desc"),
             11.5 * u,
             Face::Regular,
             text_max,
@@ -4138,13 +4157,13 @@ impl SetupView {
         text.draw(
             canvas,
             (emu_box.x + box_pad, ey + 14.0 * u),
-            "EMULATOR THEMES",
+            crate::i18n::t("settings.appearance.emulator_themes"),
             12.0 * u,
             section_face(theme),
             section_col(theme, c.dim),
         );
         if is_custom {
-            let note = "Overridden by Custom";
+            let note = crate::i18n::t("settings.appearance.overridden_by_custom");
             let nw = text.width(note, 11.0 * u, Face::Regular);
             text.draw(
                 canvas,
@@ -4155,7 +4174,7 @@ impl SetupView {
                 c.dim,
             );
         } else if settings.theme.emulator.is_some() {
-            let clr = "Default";
+            let clr = crate::i18n::t("common.default");
             let cw = text.width(clr, 11.5 * u, Face::Bold) + 18.0 * u;
             let cr = Rect::new(emu_box.x + emu_box.w - box_pad - cw, ey - 1.0 * u, cw, 22.0 * u);
             canvas.rounded(cr, 11.0 * u, c.raised);
@@ -4172,7 +4191,7 @@ impl SetupView {
                 self.hits.push((cr, Hit::ClearEmulatorTheme));
             }
         } else {
-            let note = "Default (emuforge)";
+            let note = crate::i18n::t("settings.appearance.default_emuforge");
             let nw = text.width(note, 11.0 * u, Face::Regular);
             text.draw(
                 canvas,
@@ -4464,7 +4483,7 @@ impl SetupView {
             text.draw_centred(
                 canvas,
                 (rest.x + rest.w * 0.5, rest.y + rest.h * 0.5 + 5.0 * u),
-                "Restore All Defaults",
+                crate::i18n::t("settings.appearance.restore_defaults"),
                 14.0 * u,
                 Face::Bold,
                 c.danger,
@@ -4555,8 +4574,12 @@ impl SetupView {
         }
 
         let ct_foc = !setup.sidebar_focus;
-        for (idx, (r, lbl, dark_seed)) in
-            [(dark_r, "Dark Base", true), (light_r, "Light Base", false)].into_iter().enumerate()
+        for (idx, (r, lbl, dark_seed)) in [
+            (dark_r, crate::i18n::t("settings.appearance.dark_base"), true),
+            (light_r, crate::i18n::t("settings.appearance.light_base"), false),
+        ]
+        .into_iter()
+        .enumerate()
         {
             let focused = ct_foc && setup.custom_theme_row == 4 + idx;
             canvas.rounded(r, 8.0 * u, if focused { c.high } else { c.raised });
@@ -4596,7 +4619,7 @@ impl SetupView {
         text.draw_centred(
             canvas,
             (done_r.x + done_r.w * 0.5, done_r.y + done_r.h * 0.5 + 4.5 * u),
-            "Done",
+            crate::i18n::t("common.done"),
             12.5 * u,
             Face::Bold,
             c.on_accent,
@@ -4670,7 +4693,7 @@ impl SetupView {
         text.draw(
             canvas,
             (bx, wy + 13.0 * u),
-            "BRIGHTNESS",
+            crate::i18n::t("settings.appearance.brightness"),
             11.5 * u,
             section_face(theme),
             section_col(theme, c.dim),
@@ -4739,7 +4762,7 @@ impl SetupView {
         text.draw(
             canvas,
             (sx0, sy + 14.0 * u),
-            "UI ELEMENTS",
+            crate::i18n::t("settings.appearance.ui_elements"),
             12.0 * u,
             section_face(theme),
             section_col(theme, c.dim),
@@ -4801,13 +4824,13 @@ impl SetupView {
         text.draw(
             canvas,
             (inner_pv.x + 12.0 * u, inner_pv.y + 22.0 * u),
-            "Live Preview",
+            crate::i18n::t("settings.appearance.live_preview"),
             14.0 * u,
             Face::Bold,
             pc.text,
         );
         let sub_pv = text.fit(
-            "Panels, buttons, accents, and text update live",
+            crate::i18n::t("settings.appearance.live_preview_sub"),
             11.5 * u,
             Face::Regular,
             (inner_pv.w - 24.0 * u).max(60.0 * u),
@@ -4827,7 +4850,7 @@ impl SetupView {
         text.draw_centred(
             canvas,
             (b1.x + b1.w * 0.5, b1.y + 16.0 * u),
-            "Primary",
+            crate::i18n::t("settings.appearance.preview_primary"),
             11.5 * u,
             Face::Bold,
             pc.on_accent,
@@ -4838,7 +4861,7 @@ impl SetupView {
         text.draw_centred(
             canvas,
             (b2.x + b2.w * 0.5, b2.y + 16.0 * u),
-            "Button",
+            crate::i18n::t("settings.appearance.preview_button"),
             11.5 * u,
             Face::Bold,
             pc.text,
@@ -4850,7 +4873,7 @@ impl SetupView {
             text.draw_centred(
                 canvas,
                 (b3.x + b3.w * 0.5, b3.y + 16.0 * u),
-                "Danger",
+                crate::i18n::t("settings.appearance.slot_danger"),
                 11.5 * u,
                 Face::Bold,
                 pc.danger,
@@ -5671,8 +5694,10 @@ impl SetupView {
             Face::Bold,
             c.text,
         );
-        let sub =
-            format!("{} saved compatibility reports pending", setup.facts.pending_reports.len());
+        let sub = crate::i18n::tf(
+            "settings.about.pending_reports_count",
+            &[("count", &setup.facts.pending_reports.len().to_string())],
+        );
         let sfit = text.fit(&sub, 13.0 * u, Face::Regular, card.w - 28.0 * u);
         text.draw(
             canvas,
@@ -5929,7 +5954,12 @@ impl SetupView {
             text.draw_centred(
                 canvas,
                 (rr.x + rr.w / 2.0, rr.y + rr.h * 0.65),
-                "Restore All Defaults",
+                &text.fit(
+                    crate::i18n::t("settings.appearance.restore_defaults"),
+                    12.5 * u,
+                    Face::Bold,
+                    rr.w - 10.0 * u,
+                ),
                 12.5 * u,
                 Face::Bold,
                 if rst_foc { c.text } else { c.danger },
@@ -6068,16 +6098,24 @@ impl SetupView {
             Face::Icons,
             meter_col,
         );
+        let count_lbl = crate::i18n::tf(
+            "settings.metadata.calls_today",
+            &[("used", &used.to_string()), ("limit", &limit.to_string())],
+        );
+        let cw = text.width(&count_lbl, 13.5 * u, Face::Bold);
         text.draw(
             canvas,
             (qcard.x + 38.0 * u, qcard.y + 26.0 * u),
-            "Default provider (REG-Vault) is limited to 1,000 API calls per day",
+            &text.fit(
+                crate::i18n::t("settings.metadata.regvault_limit"),
+                14.5 * u,
+                Face::Bold,
+                (qcard.w - cw - 60.0 * u).max(80.0 * u),
+            ),
             14.5 * u,
             Face::Bold,
             c.text,
         );
-        let count_lbl = format!("{used} / {limit} calls today");
-        let cw = text.width(&count_lbl, 13.5 * u, Face::Bold);
         text.draw(
             canvas,
             (qcard.x + qcard.w - cw - 14.0 * u, qcard.y + 26.0 * u),
@@ -6114,7 +6152,12 @@ impl SetupView {
         text.draw(
             canvas,
             (icard.x + pad + 26.0 * u, icard.y + 26.0 * u),
-            "IGDB Account (Your Own Twitch App Credentials)",
+            &text.fit(
+                crate::i18n::t("settings.metadata.igdb_card"),
+                15.5 * u,
+                Face::Bold,
+                icard.w - pad * 2.0 - 26.0 * u,
+            ),
             15.5 * u,
             Face::Bold,
             c.text,
@@ -6144,7 +6187,12 @@ impl SetupView {
         text.draw(
             canvas,
             (icard.x + pad, iy1 + 22.0 * u),
-            "Client ID",
+            &text.fit(
+                crate::i18n::t("settings.metadata.client_id"),
+                13.5 * u,
+                Face::Bold,
+                label_w - 6.0 * u,
+            ),
             13.5 * u,
             Face::Bold,
             if f_id { c.accent } else { c.dim },
@@ -6156,7 +6204,7 @@ impl SetupView {
             id_box,
             u,
             &setup.igdb_client_id,
-            "Click & Ctrl+V or press Paste...",
+            crate::i18n::t("settings.metadata.paste_placeholder"),
             f_id,
             14.0 * u,
             c,
@@ -6176,7 +6224,7 @@ impl SetupView {
         text.draw(
             canvas,
             (paste1.x + 26.0 * u, paste1.y + 21.0 * u),
-            "Paste",
+            &text.fit(crate::i18n::t("common.paste"), 12.5 * u, Face::Bold, paste_w - 30.0 * u),
             12.5 * u,
             Face::Bold,
             c.text,
@@ -6189,7 +6237,12 @@ impl SetupView {
         text.draw(
             canvas,
             (icard.x + pad, iy2 + 22.0 * u),
-            "Client Secret",
+            &text.fit(
+                crate::i18n::t("settings.metadata.client_secret"),
+                13.5 * u,
+                Face::Bold,
+                label_w - 6.0 * u,
+            ),
             13.5 * u,
             Face::Bold,
             if f_sec { c.accent } else { c.dim },
@@ -6206,7 +6259,7 @@ impl SetupView {
             sec_box,
             u,
             &sec_val,
-            "Click & Ctrl+V or press Paste...",
+            crate::i18n::t("settings.metadata.paste_placeholder"),
             f_sec,
             14.0 * u,
             c,
@@ -6226,7 +6279,7 @@ impl SetupView {
         text.draw(
             canvas,
             (paste2.x + 26.0 * u, paste2.y + 21.0 * u),
-            "Paste",
+            &text.fit(crate::i18n::t("common.paste"), 12.5 * u, Face::Bold, paste_w - 30.0 * u),
             12.5 * u,
             Face::Bold,
             c.text,
@@ -6247,10 +6300,14 @@ impl SetupView {
 
         // Test & Save button + live status
         let iy3 = iy2 + 42.0 * u;
-        let test_w = 188.0 * u;
+        let tlabel = if setup.igdb_testing {
+            crate::i18n::t("settings.metadata.testing")
+        } else {
+            crate::i18n::t("settings.metadata.test_save")
+        };
+        let test_w = (text.width(tlabel, 13.5 * u, Face::Bold) + 28.0 * u).max(188.0 * u);
         let test_r = Rect::new(icard.x + pad, iy3, test_w, 32.0 * u);
         canvas.rounded(test_r, 8.0 * u, c.accent);
-        let tlabel = if setup.igdb_testing { "Testing..." } else { "Test & Save Connection" };
         text.draw_centred(
             canvas,
             (test_r.x + test_r.w / 2.0, test_r.y + 21.0 * u),
@@ -6300,7 +6357,12 @@ impl SetupView {
         text.draw(
             canvas,
             (scard.x + pad + 26.0 * u, scard.y + 26.0 * u),
-            "SteamGridDB API v2 (Optional Heroes, Logos & Uniform Grids)",
+            &text.fit(
+                crate::i18n::t("settings.metadata.sgdb_card"),
+                15.0 * u,
+                Face::Bold,
+                scard.w - pad * 2.0 - 26.0 * u,
+            ),
             15.0 * u,
             Face::Bold,
             c.text,
@@ -6325,7 +6387,12 @@ impl SetupView {
         text.draw(
             canvas,
             (scard.x + pad, sy1 + 22.0 * u),
-            "API Key",
+            &text.fit(
+                crate::i18n::t("settings.metadata.api_key"),
+                13.5 * u,
+                Face::Bold,
+                label_w - 6.0 * u,
+            ),
             13.5 * u,
             Face::Bold,
             if f_sgdb { c.accent } else { c.dim },
@@ -6342,7 +6409,7 @@ impl SetupView {
             sgdb_box,
             u,
             &sgdb_val,
-            "Paste personal SteamGridDB API key...",
+            crate::i18n::t("settings.metadata.sgdb_placeholder"),
             f_sgdb,
             13.5 * u,
             c,
@@ -6362,7 +6429,7 @@ impl SetupView {
         text.draw(
             canvas,
             (spaste.x + 26.0 * u, spaste.y + 21.0 * u),
-            "Paste",
+            &text.fit(crate::i18n::t("common.paste"), 12.5 * u, Face::Bold, paste_w - 30.0 * u),
             12.5 * u,
             Face::Bold,
             c.text,
@@ -6383,10 +6450,14 @@ impl SetupView {
 
         // Row 2 inside SteamGridDB card: Verify Key button + 3 artwork class pills + status
         let sy2 = sy1 + 42.0 * u;
-        let sbtn_w = 136.0 * u;
+        let slabel = if setup.sgdb_testing {
+            crate::i18n::t("settings.metadata.verifying")
+        } else {
+            crate::i18n::t("settings.metadata.verify_save")
+        };
+        let sbtn_w = (text.width(slabel, 13.0 * u, Face::Bold) + 26.0 * u).max(136.0 * u);
         let sbtn = Rect::new(scard.x + pad, sy2, sbtn_w, 32.0 * u);
         canvas.rounded(sbtn, 8.0 * u, c.accent);
-        let slabel = if setup.sgdb_testing { "Verifying..." } else { "Verify & Save" };
         text.draw_centred(
             canvas,
             (sbtn.x + sbtn.w * 0.5, sbtn.y + 21.0 * u),
@@ -6405,9 +6476,9 @@ impl SetupView {
             (sbtn.x + sbtn.w + 10.0 * u, sy2 + 2.0 * u)
         };
         for (idx, lbl, on) in [
-            (0u8, "Heroes", settings.sgdb_heroes),
-            (1u8, "Logos", settings.sgdb_logos),
-            (2u8, "2:3 Grids", settings.sgdb_grids),
+            (0u8, crate::i18n::t("settings.metadata.heroes"), settings.sgdb_heroes),
+            (1u8, crate::i18n::t("settings.metadata.logos"), settings.sgdb_logos),
+            (2u8, crate::i18n::t("settings.metadata.grids_23"), settings.sgdb_grids),
         ] {
             let pw = text.width(lbl, 12.5 * u, Face::Bold) + 26.0 * u;
             let pr = Rect::new(px, pills_y, pw, 28.0 * u);
@@ -6543,9 +6614,11 @@ impl SetupView {
                 format!("Updating {current} ({} of {total})...", done + 1),
                 c.accent,
             ),
-            crate::cores::UpdatePhase::UpToDate { count } if *count > 0 => {
-                (ui::CHECK_CIRCLE, format!("All {count} installed cores are up to date"), ok_col)
-            }
+            crate::cores::UpdatePhase::UpToDate { count } if *count > 0 => (
+                ui::CHECK_CIRCLE,
+                crate::i18n::tf("settings.cores.all_up_to_date", &[("count", &count.to_string())]),
+                ok_col,
+            ),
             crate::cores::UpdatePhase::NeedsAttention { installed, issues } => (
                 ui::WARNING,
                 if *issues == 1 {
@@ -6558,15 +6631,12 @@ impl SetupView {
             crate::cores::UpdatePhase::Offline(why) => {
                 (ui::WARNING, format!("Offline ({why}) - installed cores still run"), c.dim)
             }
-            _ => (
-                ui::CPU,
-                "Cores download automatically for your detected game folders".into(),
-                c.text,
-            ),
+            _ => (ui::CPU, crate::i18n::t("settings.cores.auto_download").into(), c.text),
         };
         let bby = banner.y + banner.h * 0.64;
         text.draw(canvas, (banner.x + 12.0 * u, bby), icon, 17.0 * u, Face::Icons, status_col);
-        let btn_w = 108.0 * u;
+        let chk_lbl = crate::i18n::t("settings.cores.check_now");
+        let btn_w = (text.width(chk_lbl, 12.5 * u, Face::Bold) + 24.0 * u).max(108.0 * u);
         let fit = text.fit(
             &status_text,
             13.5 * u,
@@ -6599,7 +6669,7 @@ impl SetupView {
             text.draw_centred(
                 canvas,
                 (chk_r.x + chk_r.w / 2.0, chk_r.y + chk_r.h * 0.66),
-                "Check Now",
+                chk_lbl,
                 12.5 * u,
                 Face::Bold,
                 c.on_accent,
@@ -6611,7 +6681,7 @@ impl SetupView {
         text.draw(
             canvas,
             (area.x + pad, y + 12.0 * u),
-            "EMULATOR CORES",
+            crate::i18n::t("settings.cores.section"),
             12.0 * u,
             section_face(theme),
             section_col(theme, c.dim),
@@ -6707,7 +6777,12 @@ impl SetupView {
                 } else if core_state.is_some_and(|s| s.updating) {
                     (
                         Some(ui::CLOUD_DOWN),
-                        if loaded.is_some() { "Switching..." } else { "Downloading..." }.into(),
+                        if loaded.is_some() {
+                            crate::i18n::t("settings.cores.switching")
+                        } else {
+                            crate::i18n::t("settings.cores.downloading")
+                        }
+                        .into(),
                         c.accent,
                     )
                 } else if let Some(err) = core_state.and_then(|s| s.error.as_deref()) {
@@ -6719,9 +6794,9 @@ impl SetupView {
                 } else if let Some(id) = emu_id {
                     let owned = setup.facts.owned_systems.contains(&i);
                     let txt = if owned {
-                        format!("{id} (waiting to download)")
+                        crate::i18n::tf("settings.cores.waiting_download", &[("id", id)])
                     } else {
-                        format!("{id} (downloads when games are found)")
+                        crate::i18n::tf("settings.cores.downloads_when_found", &[("id", id)])
                     };
                     (None, txt, c.dim)
                 } else {
@@ -6747,11 +6822,13 @@ impl SetupView {
         let lr = settings
             .libretro
             .as_ref()
-            .map(|p| format!("Libretro cores folder: {}", p.display()))
-            .unwrap_or_else(|| {
-                "Libretro cores folder: not set (pass --libretro DIR or add libretro = DIR in settings.txt)"
-                    .into()
-            });
+            .map(|p| {
+                crate::i18n::tf(
+                    "settings.cores.libretro_set",
+                    &[("path", &p.display().to_string())],
+                )
+            })
+            .unwrap_or_else(|| crate::i18n::t("settings.cores.libretro_unset").into());
         let fitted = text.fit(&lr, 12.5 * u, Face::Regular, area.w - pad * 2.0);
         text.draw(
             canvas,
@@ -6940,7 +7017,7 @@ impl SetupView {
         );
         let header_line = if connected {
             let prof = if info.current_profile_name.is_empty() {
-                "Admin"
+                crate::i18n::t("settings.server.admin")
             } else {
                 &info.current_profile_name
             };
@@ -6950,7 +7027,7 @@ impl SetupView {
         } else if let Some(server) = awaited {
             format!("{} does not answer", server.name)
         } else {
-            "Local Library Mode  -  pair with emuserver to stream & sync".into()
+            crate::i18n::t("settings.server.local_mode_banner").into()
         };
         let hfit = text.fit(&header_line, 15.0 * u, Face::Bold, ov.w - 170.0 * u);
         text.draw(
@@ -6962,7 +7039,11 @@ impl SetupView {
             c.text,
         );
         let sub_line = if connected {
-            let url_part = if info.public_url.is_empty() { "connected" } else { &info.public_url };
+            let url_part = if info.public_url.is_empty() {
+                crate::i18n::t("common.connected")
+            } else {
+                &info.public_url
+            };
             format!(
                 "{url_part}   |   {} games   |   {} cores   |   {} keys",
                 info.games,
@@ -6972,7 +7053,7 @@ impl SetupView {
         } else if awaited.is_some() {
             "Switch to another library below, or wait: it is asked again.".into()
         } else {
-            "Scan a server's QR code, or paste its pairing key or link.".into()
+            crate::i18n::t("settings.server.pair_hint").into()
         };
         let subfit = text.fit(&sub_line, 12.0 * u, Face::Regular, ov.w - 170.0 * u);
         text.draw(canvas, (ov.x + pad, ov.y + 59.0 * u), &subfit, 12.0 * u, Face::Regular, c.dim);
@@ -6995,7 +7076,7 @@ impl SetupView {
             text.draw_centred(
                 canvas,
                 (sign_out.x + sign_out.w * 0.5, sign_out.y + sign_out.h * 0.5 + 4.5 * u),
-                "Sign Out",
+                crate::i18n::t("settings.server.sign_out"),
                 12.0 * u,
                 Face::Bold,
                 c.text,
@@ -7008,22 +7089,29 @@ impl SetupView {
         let src_c = Rect::new(area.x, y, area.w, src_h);
         canvas.rounded(src_c, 12.0 * u, c.panel);
         canvas.outline(src_c, 12.0 * u, 1.0 * u, c.high);
+        let pair_lbl = crate::i18n::t("settings.server.pair_btn");
+        let pair_w = (text.width(pair_lbl, 12.0 * u, Face::Bold) + 24.0 * u).max(124.0 * u);
         text.draw(
             canvas,
             (src_c.x + pad, src_c.y + 30.0 * u),
-            "Library Source & Servers",
+            &text.fit(
+                crate::i18n::t("settings.server.source_title"),
+                15.0 * u,
+                Face::Bold,
+                (src_c.w - pad * 2.0 - pair_w - 12.0 * u).max(80.0 * u),
+            ),
             15.0 * u,
             Face::Bold,
             c.text,
         );
         let pair_btn =
-            Rect::new(src_c.x + src_c.w - pad - 124.0 * u, src_c.y + 12.0 * u, 124.0 * u, 30.0 * u);
+            Rect::new(src_c.x + src_c.w - pad - pair_w, src_c.y + 12.0 * u, pair_w, 30.0 * u);
         canvas.rounded(pair_btn, 8.0 * u, c.accent);
         draw_focus(canvas, pair_btn, 8.0 * u, focused_act == Some(ServerAction::PairServer));
         text.draw_centred(
             canvas,
             (pair_btn.x + pair_btn.w * 0.5, pair_btn.y + pair_btn.h * 0.5 + 4.0 * u),
-            "+ Pair Server",
+            pair_lbl,
             12.0 * u,
             Face::Bold,
             c.on_accent,
@@ -7044,7 +7132,7 @@ impl SetupView {
             text.draw(
                 canvas,
                 (r.x + 12.0 * u, r.y + r.h * 0.5 + 4.0 * u),
-                "Local Library  (this device)",
+                crate::i18n::t("settings.server.local_device"),
                 12.5 * u,
                 Face::Bold,
                 c.text,
@@ -7055,7 +7143,11 @@ impl SetupView {
             text.draw_centred(
                 canvas,
                 (badge.x + badge.w * 0.5, badge.y + badge.h * 0.5 + 4.0 * u),
-                if active { "Active" } else { "Switch" },
+                if active {
+                    crate::i18n::t("settings.server.active")
+                } else {
+                    crate::i18n::t("settings.server.switch")
+                },
                 11.5 * u,
                 Face::Bold,
                 if active { on_ok } else { c.text },
@@ -7069,7 +7161,7 @@ impl SetupView {
             text.draw(
                 canvas,
                 (src_c.x + pad, sy + 20.0 * u),
-                "You are signed in to this server.",
+                crate::i18n::t("settings.server.signed_in_here"),
                 12.0 * u,
                 Face::Regular,
                 c.dim,
@@ -7108,7 +7200,7 @@ impl SetupView {
                 text.draw_centred(
                     canvas,
                     (rm.x + rm.w * 0.5, rm.y + rm.h * 0.5 + 4.0 * u),
-                    "Remove",
+                    crate::i18n::t("settings.server.remove"),
                     11.5 * u,
                     Face::Bold,
                     if rm_focused { c.text } else { c.dim },
@@ -7120,7 +7212,11 @@ impl SetupView {
                 text.draw_centred(
                     canvas,
                     (sw.x + sw.w * 0.5, sw.y + sw.h * 0.5 + 4.0 * u),
-                    if active { "Active" } else { "Switch" },
+                    if active {
+                        crate::i18n::t("settings.server.active")
+                    } else {
+                        crate::i18n::t("settings.server.switch")
+                    },
                     11.5 * u,
                     Face::Bold,
                     if active { on_ok } else { c.on_accent },
@@ -7650,9 +7746,9 @@ impl SetupView {
             canvas.outline(cc, 12.0 * u, 1.0 * u, c.high);
             let title_room = (cc.w - pad * 2.0 - 134.0 * u).max(80.0 * u);
             let title_raw = if title_room >= 290.0 * u {
-                "Local Server Cache  (cores, ROMs & artwork)"
+                crate::i18n::t("settings.server.local_cache_full")
             } else {
-                "Local Server Cache"
+                crate::i18n::t("settings.server.local_cache")
             };
             let title_fit = text.fit(title_raw, 15.0 * u, Face::Bold, title_room);
             text.draw(
@@ -7665,7 +7761,7 @@ impl SetupView {
             );
             let fmt = crate::saves::format_bytes;
             let cache_txt = if info.cache_entries == 0 && info.cache_bytes == 0 {
-                "Empty  (downloaded server games, cores & artwork cache here)".into()
+                crate::i18n::t("settings.server.cache_empty").into()
             } else {
                 format!(
                     "{} items  ({})   |   ROMs: {}   |   Cores: {}   |   Art: {}",
@@ -7678,15 +7774,16 @@ impl SetupView {
             };
             let cfit = text.fit(&cache_txt, 12.0 * u, Face::Regular, cc.w - pad * 2.0 - 134.0 * u);
             text.draw(canvas, (cc.x + pad, cc.y + 58.0 * u), &cfit, 12.0 * u, Face::Regular, c.dim);
-            let clr_btn =
-                Rect::new(cc.x + cc.w - pad - 116.0 * u, cc.y + 24.0 * u, 116.0 * u, 34.0 * u);
+            let clr_lbl = crate::i18n::t("settings.server.clear_cache");
+            let clr_w = (text.width(clr_lbl, 12.0 * u, Face::Bold) + 22.0 * u).max(116.0 * u);
+            let clr_btn = Rect::new(cc.x + cc.w - pad - clr_w, cc.y + 24.0 * u, clr_w, 34.0 * u);
             canvas.rounded(clr_btn, 8.0 * u, c.raised);
             canvas.outline(clr_btn, 8.0 * u, 1.0 * u, c.high);
             draw_focus(canvas, clr_btn, 8.0 * u, focused_act == Some(ServerAction::ClearCache));
             text.draw_centred(
                 canvas,
                 (clr_btn.x + clr_btn.w * 0.5, clr_btn.y + clr_btn.h * 0.5 + 4.5 * u),
-                "Clear Cache",
+                clr_lbl,
                 12.0 * u,
                 Face::Bold,
                 c.text,
@@ -7703,11 +7800,18 @@ impl SetupView {
             let open = Rect::new(rc.x + rc.w - pad - 96.0 * u, rc.y + 24.0 * u, 96.0 * u, 36.0 * u);
             let room = open.x - rc.x - pad - 12.0 * u;
             let at = (rc.x + pad, rc.y + 34.0 * u);
-            text.draw(canvas, at, "Live Rooms", 15.0 * u, Face::Bold, c.text);
+            text.draw(
+                canvas,
+                at,
+                crate::i18n::t("settings.server.live_rooms"),
+                15.0 * u,
+                Face::Bold,
+                c.text,
+            );
             let says = match setup.live_rooms {
-                0 => "Nobody plays together right now".to_owned(),
-                1 => "1 room is live".to_owned(),
-                n => format!("{n} rooms are live"),
+                0 => crate::i18n::t("settings.server.nobody_playing").to_owned(),
+                1 => crate::i18n::t("home.one_live").to_owned(),
+                n => crate::i18n::tf("home.n_live", &[("n", &n.to_string())]),
             };
             let says = text.fit(&says, 12.5 * u, Face::Regular, room);
             let at = (rc.x + pad, rc.y + 56.0 * u);
@@ -7716,7 +7820,14 @@ impl SetupView {
             canvas.outline(open, 8.0 * u, 1.0 * u, c.high);
             draw_focus(canvas, open, 8.0 * u, focused_act == Some(ServerAction::LiveRooms));
             let at = (open.x + open.w * 0.5, open.y + open.h * 0.5 + 4.5 * u);
-            text.draw_centred(canvas, at, "Open", 12.5 * u, Face::Bold, c.text);
+            text.draw_centred(
+                canvas,
+                at,
+                crate::i18n::t("common.open"),
+                12.5 * u,
+                Face::Bold,
+                c.text,
+            );
             self.hits.push((open, Hit::LiveRooms));
             y += rooms_h + gap;
         }
@@ -8983,16 +9094,25 @@ impl SetupView {
         canvas.outline(area, 12.0 * u, 1.0 * u, c.high);
         let pad = 22.0 * u;
         let mut y = area.y + 36.0 * u;
-        text.draw(canvas, (area.x + pad, y), "emuforge Frontend", 22.0 * u, Face::Bold, c.text);
+        text.draw(
+            canvas,
+            (area.x + pad, y),
+            crate::i18n::t("settings.about.frontend_title"),
+            22.0 * u,
+            Face::Bold,
+            c.text,
+        );
         y += 26.0 * u;
         let lines = [
-            format!(
-                "Version {}  -  {} emulator cores loaded",
-                env!("CARGO_PKG_VERSION"),
-                crate::cores::loaded_count()
+            crate::i18n::tf(
+                "settings.about.version_cores",
+                &[
+                    ("version", env!("CARGO_PKG_VERSION")),
+                    ("cores", &crate::cores::loaded_count().to_string()),
+                ],
             ),
-            "Need help or found a bug? Report it on GitHub or contribute fixes using emuforge/harness.".into(),
-            "All game files stay on your machine and are never modified or uploaded.".into(),
+            crate::i18n::t("settings.about.help_line").into(),
+            crate::i18n::t("settings.about.privacy_line").into(),
         ];
         for line in lines {
             for wrapped in text.wrap(&line, 14.0 * u, Face::Regular, area.w - pad * 2.0, 2) {
@@ -9006,9 +9126,13 @@ impl SetupView {
         y += 4.0 * u;
         let mut bx = area.x + pad;
         for (li, (label, url, accent)) in [
-            ("Report Bug on GitHub", "https://github.com/emuforge/frontend/issues/new", true),
             (
-                "Get Help & Contribute (emuforge/harness)",
+                crate::i18n::t("settings.about.report_github"),
+                "https://github.com/emuforge/frontend/issues/new",
+                true,
+            ),
+            (
+                crate::i18n::t("settings.about.help_contribute"),
                 "https://github.com/emuforge/harness",
                 false,
             ),
@@ -9058,14 +9182,11 @@ impl SetupView {
 
         // Pending compatibility & bug reports saved during gameplay
         if !setup.facts.pending_reports.is_empty() {
-            text.draw(
-                canvas,
-                (area.x + pad, y),
-                &format!("SAVED REPORTS TO FILE ON GITHUB ({})", setup.facts.pending_reports.len()),
-                12.5 * u,
-                Face::Bold,
-                c.accent,
+            let rep_hdr = crate::i18n::tf(
+                "settings.about.saved_reports_header",
+                &[("count", &setup.facts.pending_reports.len().to_string())],
             );
+            text.draw(canvas, (area.x + pad, y), &rep_hdr, 12.5 * u, Face::Bold, c.accent);
             y += 14.0 * u;
             for (idx, rep) in setup.facts.pending_reports.iter().enumerate() {
                 let row = Rect::new(area.x + pad, y, area.w - pad * 2.0, 38.0 * u);
@@ -9088,14 +9209,15 @@ impl SetupView {
                     Face::Bold,
                     c.text,
                 );
-                let fw = 122.0 * u;
+                let file_lbl = crate::i18n::t("settings.about.file_on_github");
+                let fw = (text.width(file_lbl, 12.5 * u, Face::Bold) + 22.0 * u).max(122.0 * u);
                 let fr =
                     Rect::new(row.x + row.w - fw - 6.0 * u, row.y + 5.0 * u, fw, row.h - 10.0 * u);
                 canvas.rounded(fr, 6.0 * u, c.accent);
                 text.draw_centred(
                     canvas,
                     (fr.x + fr.w / 2.0, fr.y + fr.h * 0.66),
-                    "File on GitHub",
+                    file_lbl,
                     12.5 * u,
                     Face::Bold,
                     c.on_accent,
@@ -9132,9 +9254,10 @@ impl SetupView {
         canvas.rounded(bar, 10.0 * u, c.panel);
         let by = bar.y + bar.h * 0.66;
         let mut right = bar.x + bar.w - 8.0 * u;
-        for (label, hit, accent) in
-            [("Use This Folder", Hit::Use, true), ("Places", Hit::Places, false)]
-        {
+        for (label, hit, accent) in [
+            (crate::i18n::t("settings.chrome.use_this_folder"), Hit::Use, true),
+            (crate::i18n::t("settings.chrome.places"), Hit::Places, false),
+        ] {
             let bw = text.width(label, 13.5 * u, Face::Bold) + 24.0 * u;
             let r = Rect::new(right - bw, bar.y + 6.0 * u, bw, bar.h - 12.0 * u);
             canvas.rounded(r, 7.0 * u, if accent { c.accent } else { c.raised });
@@ -9271,14 +9394,15 @@ impl SetupView {
                     rx -= 22.0 * u;
                 }
                 Kind::Folder => {
-                    let rw = 82.0 * u;
+                    let rm_lbl = crate::i18n::t("common.remove");
+                    let rw = (text.width(rm_lbl, 13.0 * u, Face::Bold) + 22.0 * u).max(82.0 * u);
                     let rh = (rect.h - 10.0 * u).max(38.0 * u);
                     let rr = Rect::new(rx - rw, rect.y + (rect.h - rh) * 0.5, rw, rh);
                     canvas.rounded(rr, 7.0 * u, c.danger.alpha(35));
                     text.draw_centred(
                         canvas,
                         (rr.x + rr.w / 2.0, by - 1.0 * u),
-                        "Remove",
+                        rm_lbl,
                         13.0 * u,
                         Face::Bold,
                         c.danger,
@@ -9686,16 +9810,21 @@ fn f01_chip_text(glyph: &str) -> &'static str {
 
 /// FORGE-01 footer prompts: `(chip, label, accent)`.
 fn f01_hints(setup: &Setup, settings: &Settings) -> Vec<(String, String, bool)> {
+    use crate::i18n::t;
     let main = matches!(setup.page, Page::Main);
     if main && setup.sidebar_focus {
         return vec![
-            ("B".into(), "BACK TO LIBRARY".into(), true),
+            ("B".into(), t("settings.chrome.back_to_library").to_uppercase(), true),
             (
                 "A".into(),
-                if setup.sidebar_restore_focus { "RESTORE DEFAULTS" } else { "OPEN MODULE" }.into(),
+                if setup.sidebar_restore_focus {
+                    t("game_menu.restore_defaults").to_uppercase()
+                } else {
+                    t("settings.chrome.f01_open_module").to_owned()
+                },
                 false,
             ),
-            ("LB/RB".into(), "CATEGORY".into(), false),
+            ("LB/RB".into(), t("settings.chrome.f01_category").to_owned(), false),
         ];
     }
     let hints = bottom_hints(setup, settings);
@@ -9880,11 +10009,15 @@ impl SetupView {
         self.hits.push((bar, Hit::TitleBarDrag));
 
         let main_page = matches!(setup.page, Page::Main);
-        let back_label = if setup.in_submenu() { "<- BACK" } else { "<- LIBRARY" };
+        let back_label = if setup.in_submenu() {
+            format!("<- {}", crate::i18n::t("common.back").to_uppercase())
+        } else {
+            format!("<- {}", crate::i18n::t("common.library").to_uppercase())
+        };
         let btn_h = 32.0 * u;
-        let back_w = text.width(back_label, 11.5 * u, Face::MonoBold) + 26.0 * u;
+        let back_w = text.width(&back_label, 11.5 * u, Face::MonoBold) + 26.0 * u;
         let back_r = Rect::new(16.0 * u, (bar.h - btn_h) * 0.5, back_w, btn_h);
-        f01_button(canvas, text, &f, back_r, back_label, false, false, u);
+        f01_button(canvas, text, &f, back_r, &back_label, false, false, u);
         self.hits.push((back_r, Hit::Back));
 
         let right_edge = if !setup.facts.is_fullscreen && !setup.facts.android && crate::OWN_WINDOW
@@ -9904,16 +10037,20 @@ impl SetupView {
         } else {
             bar.w - 16.0 * u
         };
-        let done_label = if setup.in_submenu() { "BACK [B]" } else { "DONE [B]" };
-        let done_w = text.width(done_label, 11.5 * u, Face::MonoBold) + 30.0 * u;
+        let done_label = if setup.in_submenu() {
+            format!("{} [B]", crate::i18n::t("common.back").to_uppercase())
+        } else {
+            format!("{} [B]", crate::i18n::t("common.done").to_uppercase())
+        };
+        let done_w = text.width(&done_label, 11.5 * u, Face::MonoBold) + 30.0 * u;
         let done_r = Rect::new(right_edge - done_w, (bar.h - btn_h) * 0.5, done_w, btn_h);
-        f01_button(canvas, text, &f, done_r, done_label, true, false, u);
+        f01_button(canvas, text, &f, done_r, &done_label, true, false, u);
         self.hits.push((done_r, Hit::Back));
 
         let tx = back_r.x + back_r.w + 16.0 * u;
         let title_room = (done_r.x - tx - 16.0 * u).max(60.0 * u);
         let title = if main_page {
-            "SYSTEM ENGINEERING DECK".to_string()
+            crate::i18n::t("settings.chrome.f01_deck_title").to_owned()
         } else {
             setup.title().to_uppercase()
         };
@@ -10213,7 +10350,7 @@ impl SetupView {
         text.draw(
             canvas,
             (inner_x + 8.0 * u, head_y + 15.0 * u),
-            "SUBSYSTEMS",
+            crate::i18n::t("settings.chrome.f01_subsystems"),
             10.0 * u,
             Face::MonoBold,
             hdr_col,
@@ -10279,7 +10416,8 @@ impl SetupView {
                 if rst_foc { (2.0 * u).max(1.5) } else { 1.0 },
                 if rst_foc { f.accent } else { f.danger.alpha(150) },
             );
-            let lbl = text.fit("RESTORE ALL DEFAULTS", 10.5 * u, Face::MonoBold, rr.w - 12.0 * u);
+            let lbl_up = crate::i18n::t("settings.appearance.restore_defaults").to_uppercase();
+            let lbl = text.fit(&lbl_up, 10.5 * u, Face::MonoBold, rr.w - 12.0 * u);
             text.draw_centred(
                 canvas,
                 (rr.x + rr.w * 0.5, rr.y + rr.h * 0.5 + 3.8 * u),
@@ -10991,39 +11129,56 @@ fn server_action_y_band(
 
 /// Controller prompts shown in the Settings bottom bar for the current page, focus, and row.
 fn bottom_hints(setup: &Setup, settings: &Settings) -> Vec<(&'static str, &'static str)> {
+    use crate::i18n::t;
     if setup.confirm.is_some() {
-        return vec![(prompt::DPAD, "Choose"), (prompt::A, "Confirm"), (prompt::B, "Cancel")];
+        return vec![
+            (prompt::DPAD, t("settings.chrome.choose")),
+            (prompt::A, t("common.confirm")),
+            (prompt::B, t("common.cancel")),
+        ];
     }
     if setup.qr_open {
-        return vec![(prompt::DPAD, "App / Browser"), (prompt::X, "Copy"), (prompt::B, "Close")];
+        return vec![
+            (prompt::DPAD, t("settings.chrome.app_browser")),
+            (prompt::X, t("common.copy")),
+            (prompt::B, t("common.close")),
+        ];
     }
     match setup.page {
         Page::Main if setup.sidebar_focus => {
-            let enter = if setup.sidebar_restore_focus { "Restore Defaults" } else { "Enter" };
-            vec![(prompt::DPAD, "Categories"), (prompt::A, enter), (prompt::B, "Close")]
+            let enter = if setup.sidebar_restore_focus {
+                t("game_menu.restore_defaults")
+            } else {
+                t("settings.chrome.enter")
+            };
+            vec![
+                (prompt::DPAD, t("settings.chrome.categories")),
+                (prompt::A, enter),
+                (prompt::B, t("common.close")),
+            ]
         }
         Page::Main if setup.category == Category::Library => {
             let rows = setup.rows(settings);
-            let mut out = vec![(prompt::DPAD, "Navigate")];
+            let mut out = vec![(prompt::DPAD, t("settings.chrome.navigate"))];
             if let Some((is_x, label)) = rows.get(setup.chosen).and_then(Row::gamepad_hint) {
                 out.push((if is_x { prompt::X } else { prompt::A }, label));
             }
-            out.push((prompt::B, "Sidebar"));
+            out.push((prompt::B, t("settings.chrome.sidebar")));
             out
         }
         Page::Main if setup.category == Category::Server => {
-            let mut out = vec![(prompt::DPAD, "Navigate")];
+            let mut out = vec![(prompt::DPAD, t("settings.chrome.navigate"))];
             if let Some(act) = setup.focused_server_action(settings) {
                 out.push((prompt::A, act.label()));
             }
-            out.push((prompt::B, "Sidebar"));
+            out.push((prompt::B, t("settings.chrome.sidebar")));
             out
         }
         Page::Main if setup.category == Category::Cores => {
-            let mut out = vec![(prompt::DPAD, "Navigate")];
+            let mut out = vec![(prompt::DPAD, t("settings.chrome.navigate"))];
             if setup.cores_selected == 0 {
                 if setup.chooses_cores() {
-                    out.push((prompt::A, "Check Updates"));
+                    out.push((prompt::A, t("settings.cores.check_updates")));
                 }
             } else {
                 let order = setup.ordered_core_indices();
@@ -11034,147 +11189,190 @@ fn bottom_hints(setup: &Setup, settings: &Settings) -> Vec<(&'static str, &'stat
                     .and_then(|id| crate::cores::choices(settings, id))
                     .is_some();
                 if can_switch && setup.chooses_cores() {
-                    out.push((prompt::A, "Switch Channel"));
+                    out.push((prompt::A, t("settings.chrome.switch_channel")));
                 }
             }
-            out.push((prompt::B, "Sidebar"));
+            out.push((prompt::B, t("settings.chrome.sidebar")));
             out
         }
         Page::Main if setup.category == Category::Metadata => {
-            let mut out = vec![(prompt::DPAD, "Navigate")];
+            let mut out = vec![(prompt::DPAD, t("settings.chrome.navigate"))];
             if setup.meta_card.is_some() {
-                out.push((prompt::A, "Select"));
+                out.push((prompt::A, t("common.select")));
             } else {
                 let rows = setup.rows(settings);
                 if let Some(row) = rows.get(setup.chosen) {
                     match row.kind {
-                        Kind::Switch(_) => out.push((prompt::A, "Toggle")),
-                        Kind::Choice => out.push((prompt::A, "Change")),
-                        Kind::Action => out.push((prompt::A, "Select")),
-                        Kind::Opens => out.push((prompt::A, "Open")),
+                        Kind::Switch(_) => out.push((prompt::A, t("settings.chrome.toggle"))),
+                        Kind::Choice => out.push((prompt::A, t("settings.chrome.change"))),
+                        Kind::Action => out.push((prompt::A, t("common.select"))),
+                        Kind::Opens => out.push((prompt::A, t("common.open"))),
                         _ => {}
                     }
                 }
             }
-            out.push((prompt::B, "Sidebar"));
+            out.push((prompt::B, t("settings.chrome.sidebar")));
             out
         }
         Page::Main if setup.category == Category::CoreSettings => match &setup.core_settings.page {
             CoreSettingsPage::CoreList => {
-                vec![(prompt::DPAD, "Select Core"), (prompt::A, "Open"), (prompt::B, "Sidebar")]
+                vec![
+                    (prompt::DPAD, t("settings.chrome.select_core")),
+                    (prompt::A, t("common.open")),
+                    (prompt::B, t("settings.chrome.sidebar")),
+                ]
             }
             CoreSettingsPage::CoreHub { .. } => vec![
-                (prompt::DPAD, "Row / Action"),
-                (prompt::A, "Select"),
-                (prompt::Y, "New Profile"),
-                (prompt::B, "All Cores"),
+                (prompt::DPAD, t("settings.chrome.row_action")),
+                (prompt::A, t("common.select")),
+                (prompt::Y, t("settings.chrome.new_profile")),
+                (prompt::B, t("settings.chrome.all_cores")),
             ],
             CoreSettingsPage::Edit { tab: ProfileEditorTab::Controls, .. } => vec![
-                (prompt::LB, "Prev Tab"),
-                (prompt::RB, "Next Tab"),
-                (prompt::A, "Bind"),
-                (prompt::X, "Reset"),
-                (prompt::B, "Profiles"),
+                (prompt::LB, t("settings.chrome.prev_tab")),
+                (prompt::RB, t("settings.chrome.next_tab")),
+                (prompt::A, t("settings.chrome.bind")),
+                (prompt::X, t("common.reset")),
+                (prompt::B, t("settings.core_settings.profiles")),
             ],
             CoreSettingsPage::Edit { .. } => vec![
-                (prompt::LB, "Prev Tab"),
-                (prompt::RB, "Next Tab"),
-                (prompt::A, "Change"),
-                (prompt::Y, "Restore Defaults"),
-                (prompt::B, "Profiles"),
+                (prompt::LB, t("settings.chrome.prev_tab")),
+                (prompt::RB, t("settings.chrome.next_tab")),
+                (prompt::A, t("settings.chrome.change")),
+                (prompt::Y, t("game_menu.restore_defaults")),
+                (prompt::B, t("settings.core_settings.profiles")),
             ],
         },
         Page::Main if setup.category == Category::Saves && setup.uses_server_saves() => {
             if setup.saves.picker.is_some() {
-                vec![(prompt::A, "Use Save"), (prompt::X, "Delete"), (prompt::B, "Close")]
+                vec![
+                    (prompt::A, t("settings.chrome.use_save")),
+                    (prompt::X, t("common.delete")),
+                    (prompt::B, t("common.close")),
+                ]
             } else {
-                vec![(prompt::DPAD, "Select Game"), (prompt::A, "Saves"), (prompt::B, "Sidebar")]
+                vec![
+                    (prompt::DPAD, t("settings.chrome.select_game")),
+                    (prompt::A, t("settings.categories.saves")),
+                    (prompt::B, t("settings.chrome.sidebar")),
+                ]
             }
         }
         Page::Main if setup.category == Category::Saves => match &setup.saves.page {
             SavesPage::CoreList => {
-                vec![(prompt::DPAD, "Select Core"), (prompt::A, "Open"), (prompt::B, "Sidebar")]
+                vec![
+                    (prompt::DPAD, t("settings.chrome.select_core")),
+                    (prompt::A, t("common.open")),
+                    (prompt::B, t("settings.chrome.sidebar")),
+                ]
             }
             SavesPage::CoreGames { .. } => {
-                vec![(prompt::DPAD, "Select Game"), (prompt::A, "Manage"), (prompt::B, "All Cores")]
+                vec![
+                    (prompt::DPAD, t("settings.chrome.select_game")),
+                    (prompt::A, t("settings.chrome.manage")),
+                    (prompt::B, t("settings.chrome.all_cores")),
+                ]
             }
             SavesPage::GameDetail { .. } => vec![
-                (prompt::LB, "Saves / States"),
-                (prompt::DPAD, "Row / Action"),
-                (prompt::A, "Select"),
-                (prompt::B, "Games"),
+                (prompt::LB, t("settings.chrome.saves_states")),
+                (prompt::DPAD, t("settings.chrome.row_action")),
+                (prompt::A, t("common.select")),
+                (prompt::B, t("common.games")),
             ],
         },
         Page::Main if setup.category == Category::Docs => match &setup.docs.page {
             crate::docs_viewer::DocsPage::Systems => {
-                vec![(prompt::DPAD, "Select Repo"), (prompt::A, "Open"), (prompt::B, "Sidebar")]
+                vec![
+                    (prompt::DPAD, t("settings.chrome.select_repo")),
+                    (prompt::A, t("common.open")),
+                    (prompt::B, t("settings.chrome.sidebar")),
+                ]
             }
             crate::docs_viewer::DocsPage::Topics { .. } => vec![
-                (prompt::DPAD, "Select Doc"),
-                (prompt::A, "Read"),
-                (prompt::X, "Refresh"),
-                (prompt::B, "Systems"),
+                (prompt::DPAD, t("settings.chrome.select_doc")),
+                (prompt::A, t("settings.chrome.read")),
+                (prompt::X, t("common.refresh")),
+                (prompt::B, t("common.systems")),
             ],
             crate::docs_viewer::DocsPage::Reader { .. } => vec![
-                (prompt::DPAD, "Scroll"),
-                (prompt::LB, "Page Up"),
-                (prompt::RB, "Page Down"),
-                (prompt::X, "Refresh"),
-                (prompt::B, "Topics"),
+                (prompt::DPAD, t("settings.chrome.scroll")),
+                (prompt::LB, t("settings.chrome.page_up")),
+                (prompt::RB, t("settings.chrome.page_down")),
+                (prompt::X, t("common.refresh")),
+                (prompt::B, t("settings.chrome.topics")),
             ],
         },
         Page::Main if setup.category == Category::Controllers => {
             if setup.controller_tab == ControllerTab::Navigation {
                 let mut out = vec![
-                    (prompt::LB, "Prev Tab"),
-                    (prompt::RB, "Next Tab"),
-                    (prompt::DPAD, "Navigate"),
+                    (prompt::LB, t("settings.chrome.prev_tab")),
+                    (prompt::RB, t("settings.chrome.next_tab")),
+                    (prompt::DPAD, t("settings.chrome.navigate")),
                 ];
                 if setup.nav_row < 4 {
-                    out.push((prompt::A, "Toggle"));
+                    out.push((prompt::A, t("settings.chrome.toggle")));
                 } else {
-                    out.push((prompt::A, "Bind"));
-                    out.push((prompt::X, "Unbind"));
+                    out.push((prompt::A, t("settings.chrome.bind")));
+                    out.push((prompt::X, t("settings.chrome.unbind")));
                 }
-                out.push((prompt::Y, "Reset"));
-                out.push((prompt::B, "Sidebar"));
+                out.push((prompt::Y, t("common.reset")));
+                out.push((prompt::B, t("settings.chrome.sidebar")));
                 out
             } else {
                 vec![
-                    (prompt::LB, "Prev Port"),
-                    (prompt::RB, "Next Port"),
-                    (prompt::DPAD, "Navigate / Adjust"),
-                    (prompt::A, "Select"),
-                    (prompt::B, "Sidebar"),
+                    (prompt::LB, t("settings.chrome.prev_port")),
+                    (prompt::RB, t("settings.chrome.next_port")),
+                    (prompt::DPAD, t("settings.chrome.nav_adjust")),
+                    (prompt::A, t("common.select")),
+                    (prompt::B, t("settings.chrome.sidebar")),
                 ]
             }
         }
         Page::Main if setup.category == Category::About => {
-            vec![(prompt::DPAD, "Navigate"), (prompt::A, "Open"), (prompt::B, "Sidebar")]
+            vec![
+                (prompt::DPAD, t("settings.chrome.navigate")),
+                (prompt::A, t("common.open")),
+                (prompt::B, t("settings.chrome.sidebar")),
+            ]
         }
         Page::Main => {
-            vec![(prompt::DPAD, "Navigate"), (prompt::A, "Select / Change"), (prompt::B, "Sidebar")]
+            vec![
+                (prompt::DPAD, t("settings.chrome.navigate")),
+                (prompt::A, t("settings.chrome.select_change")),
+                (prompt::B, t("settings.chrome.sidebar")),
+            ]
         }
         Page::Browse(..) | Page::BrowseRoot(..) => vec![
-            (prompt::A, "Open"),
-            (prompt::X, "Use Folder"),
-            (prompt::Y, "Places"),
-            (prompt::B, "Back"),
+            (prompt::A, t("common.open")),
+            (prompt::X, t("settings.chrome.use_folder")),
+            (prompt::Y, t("settings.chrome.places")),
+            (prompt::B, t("common.back")),
         ],
         Page::Folders(_) => {
             let rows = setup.rows(settings);
-            let mut out = vec![(prompt::LB, "Prev Console"), (prompt::RB, "Next Console")];
+            let mut out = vec![
+                (prompt::LB, t("settings.chrome.prev_console")),
+                (prompt::RB, t("settings.chrome.next_console")),
+            ];
             if let Some((is_x, label)) = rows.get(setup.chosen).and_then(Row::gamepad_hint) {
                 out.push((if is_x { prompt::X } else { prompt::A }, label));
             }
-            out.push((prompt::B, "Back"));
+            out.push((prompt::B, t("common.back")));
             out
         }
         Page::Regions => {
             if setup.is_holding_region() {
-                vec![(prompt::DPAD, "Move"), (prompt::A, "Place"), (prompt::B, "Cancel")]
+                vec![
+                    (prompt::DPAD, t("settings.chrome.move")),
+                    (prompt::A, t("settings.chrome.place")),
+                    (prompt::B, t("common.cancel")),
+                ]
             } else {
-                vec![(prompt::DPAD, "Navigate"), (prompt::A, "Pick Up"), (prompt::B, "Back")]
+                vec![
+                    (prompt::DPAD, t("settings.chrome.navigate")),
+                    (prompt::A, t("settings.chrome.pick_up")),
+                    (prompt::B, t("common.back")),
+                ]
             }
         }
     }

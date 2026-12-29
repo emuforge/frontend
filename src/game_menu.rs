@@ -106,26 +106,29 @@ pub enum Ask {
 
 impl Ask {
     fn question(self) -> String {
+        use crate::i18n::{t, tf};
         match self {
-            Self::SoftReset => "Soft reset the game?".into(),
-            Self::HardReset => "Power cycle the console?".into(),
-            Self::Quit => "Quit the game?".into(),
-            Self::DeleteSlot(slot) => format!("Delete save state in Slot {slot}?"),
-            Self::RestoreAllSettings => "Reset this game to the core's Default profile?".into(),
-            Self::RestoreControls => {
-                "Reset this game's controller bindings to profile defaults?".into()
+            Self::SoftReset => t("game_menu.ask_soft_reset").into(),
+            Self::HardReset => t("game_menu.ask_power_cycle").into(),
+            Self::Quit => t("game_menu.ask_quit").into(),
+            Self::DeleteSlot(slot) => {
+                tf("game_menu.ask_delete_slot", &[("slot", &slot.to_string())])
             }
+            Self::RestoreAllSettings => t("game_menu.ask_restore_settings").into(),
+            Self::RestoreControls => t("game_menu.ask_restore_controls").into(),
             Self::ReportAction(ReportKind::Compatibility, stage) => {
-                format!("Update compatibility to {}?", stage.label())
+                tf("game_menu.ask_report_compat", &[("stage", stage.label())])
             }
-            Self::ReportAction(ReportKind::Bug, _) => "File a bug report for this game?".into(),
+            Self::ReportAction(ReportKind::Bug, _) => t("game_menu.ask_report_bug").into(),
         }
     }
 
     fn buttons(self) -> (&'static str, &'static str) {
         use crate::i18n::t;
         match self {
-            Self::ReportAction(_, _) => ("Save & Keep Playing", "File Now on GitHub"),
+            Self::ReportAction(_, _) => {
+                (t("game_menu.save_keep_playing"), t("game_menu.file_now_github"))
+            }
             Self::RestoreAllSettings | Self::RestoreControls => {
                 (t("common.cancel"), t("game_menu.restore_defaults"))
             }
@@ -885,9 +888,9 @@ impl InGame {
 
     fn disc_row(&self) -> Row {
         let now = self.ctx.discs.get(self.ctx.disc).map(|disc| disc.name.clone());
-        Row::new("Change Disc", Does::Open(Page::Discs))
+        Row::new(crate::i18n::t("game_menu.change_disc"), Does::Open(Page::Discs))
             .value(now.unwrap_or_default())
-            .detail("Put another disc of this game in the drive")
+            .detail(crate::i18n::t("game_menu.change_disc_desc"))
     }
 
     /// The library's file of the disc that was put in, if one was since the game started.
@@ -1368,9 +1371,13 @@ impl InGame {
         let emu_name = game.session().emulator().name;
         match page {
             Page::Main => {
+                use crate::i18n::{t, tf};
                 let used_slots =
                     game.session().slots().iter().filter(|s| s.saved.is_some()).count();
-                let slot_badge = format!("{used_slots} / {SLOTS} used");
+                let slot_badge = tf(
+                    "game_menu.slots_used",
+                    &[("used", &used_slots.to_string()), ("total", &SLOTS.to_string())],
+                );
                 let store = self.load_store(game);
                 let key = self.game_id_key(game);
                 let prof_label = store.game_profile_label(&key);
@@ -1383,15 +1390,18 @@ impl InGame {
                     // FORGE-01: Resume, the pages, Screenshot and Quit are on the rail, so this
                     // page keeps only the profile and the reset lines.
                     return vec![
-                        Row::new("Game Profile", Does::CycleProfile(1))
+                        Row::new(t("game_menu.game_profile"), Does::CycleProfile(1))
                             .value(prof_label)
                             .detail(prof_detail),
-                        Row::new("Reset Game to Core Default", Does::Ask(Ask::RestoreAllSettings))
-                            .detail("Clear this game's custom overrides back to core Default"),
-                        Row::new("Soft Reset", Does::Ask(Ask::SoftReset))
-                            .detail("Restart the game as if pressing Reset on the console"),
-                        Row::new("Power Cycle", Does::Ask(Ask::HardReset))
-                            .detail("Turn the console off and back on"),
+                        Row::new(
+                            t("game_menu.reset_to_default"),
+                            Does::Ask(Ask::RestoreAllSettings),
+                        )
+                        .detail(t("game_menu.reset_to_default_desc")),
+                        Row::new(t("game_menu.soft_reset"), Does::Ask(Ask::SoftReset))
+                            .detail(t("game_menu.soft_reset_desc")),
+                        Row::new(t("game_menu.power_cycle"), Does::Ask(Ask::HardReset))
+                            .detail(t("game_menu.power_cycle_desc")),
                     ];
                 }
                 if self.is_mobile_landscape() {
@@ -1399,25 +1409,29 @@ impl InGame {
                     // so keep the right pane strictly focused on quick actions in exact visual order:
                     // Resume and Quit pinned over the list, then the list.
                     return vec![
-                        Row::new("Resume", Does::Resume).detail("Return to the game"),
-                        Row::new("Quit Game", Does::Ask(Ask::Quit))
-                            .detail("Close the game and return to your library"),
-                        Row::new("Game Profile", Does::CycleProfile(1))
+                        Row::new(t("game_menu.resume"), Does::Resume)
+                            .detail(t("game_menu.resume_desc")),
+                        Row::new(t("game_menu.quit_game"), Does::Ask(Ask::Quit))
+                            .detail(t("game_menu.quit_desc")),
+                        Row::new(t("game_menu.game_profile"), Does::CycleProfile(1))
                             .value(prof_label)
                             .detail(prof_detail),
-                        Row::new("Save States", Does::Open(Page::SaveStates))
+                        Row::new(t("game_menu.save_states"), Does::Open(Page::SaveStates))
                             .value(slot_badge)
-                            .detail("Save your place or load a saved slot"),
-                        Row::new("Take Screenshot", Does::Screenshot)
-                            .detail("Save a PNG image of the current screen"),
-                        Row::new("Controls", Does::Open(Page::Controls))
-                            .detail("Touch controls and gamepad bindings (game-only)"),
-                        Row::new("Reset Game to Core Default", Does::Ask(Ask::RestoreAllSettings))
-                            .detail("Clear this game's custom overrides back to core Default"),
-                        Row::new("Soft Reset", Does::Ask(Ask::SoftReset))
-                            .detail("Restart the game as if pressing Reset on the console"),
-                        Row::new("Power Cycle", Does::Ask(Ask::HardReset))
-                            .detail("Turn the console off and back on"),
+                            .detail(t("game_menu.save_states_desc")),
+                        Row::new(t("game_menu.take_screenshot"), Does::Screenshot)
+                            .detail(t("game_menu.screenshot_desc")),
+                        Row::new(t("game_menu.controls"), Does::Open(Page::Controls))
+                            .detail(t("game_menu.controls_desc")),
+                        Row::new(
+                            t("game_menu.reset_to_default"),
+                            Does::Ask(Ask::RestoreAllSettings),
+                        )
+                        .detail(t("game_menu.reset_to_default_desc")),
+                        Row::new(t("game_menu.soft_reset"), Does::Ask(Ask::SoftReset))
+                            .detail(t("game_menu.soft_reset_desc")),
+                        Row::new(t("game_menu.power_cycle"), Does::Ask(Ask::HardReset))
+                            .detail(t("game_menu.power_cycle_desc")),
                     ];
                 }
                 if self.is_mobile() {
@@ -1425,19 +1439,20 @@ impl InGame {
                     // and Quit) -> 2x2 Quick Action grid (Save States, Controls, Game Saves,
                     // Screenshot) -> scrollable settings & system actions list below.
                     let mut rows = vec![
-                        Row::new("Resume", Does::Resume).detail("Return to the game"),
-                        Row::new("Quit Game", Does::Ask(Ask::Quit))
-                            .detail("Close the game and return to your library"),
-                        Row::new("Save States", Does::Open(Page::SaveStates))
+                        Row::new(t("game_menu.resume"), Does::Resume)
+                            .detail(t("game_menu.resume_desc")),
+                        Row::new(t("game_menu.quit_game"), Does::Ask(Ask::Quit))
+                            .detail(t("game_menu.quit_desc")),
+                        Row::new(t("game_menu.save_states"), Does::Open(Page::SaveStates))
                             .value(slot_badge)
-                            .detail("Save your place or load a saved slot"),
-                        Row::new("Controls", Does::Open(Page::Controls))
-                            .detail("Touch controls and gamepad bindings (game-only)"),
-                        Row::new("Game Saves", Does::Open(Page::GameSaves))
-                            .detail("Back up, restore, import, or export in-game save files"),
-                        Row::new("Take Screenshot", Does::Screenshot)
-                            .detail("Save a PNG image of the current screen"),
-                        Row::new("Game Profile", Does::CycleProfile(1))
+                            .detail(t("game_menu.save_states_desc")),
+                        Row::new(t("game_menu.controls"), Does::Open(Page::Controls))
+                            .detail(t("game_menu.controls_desc")),
+                        Row::new(t("game_menu.game_saves"), Does::Open(Page::GameSaves))
+                            .detail(t("game_menu.game_saves_desc")),
+                        Row::new(t("game_menu.take_screenshot"), Does::Screenshot)
+                            .detail(t("game_menu.screenshot_desc")),
+                        Row::new(t("game_menu.game_profile"), Does::CycleProfile(1))
                             .value(prof_label)
                             .detail(prof_detail),
                     ];
@@ -1466,39 +1481,42 @@ impl InGame {
                         );
                     }
                     rows.push(
-                        Row::new("Report Compatibility / Bug", Does::Open(Page::Report))
-                            .detail("Report how this game runs or file a bug on GitHub"),
+                        Row::new(t("game_menu.report_compat_bug"), Does::Open(Page::Report))
+                            .detail(t("game_menu.report_compat_bug_desc")),
                     );
                     rows.push(
-                        Row::new("Reset Game to Core Default", Does::Ask(Ask::RestoreAllSettings))
-                            .detail("Clear this game's custom overrides back to core Default"),
+                        Row::new(
+                            t("game_menu.reset_to_default"),
+                            Does::Ask(Ask::RestoreAllSettings),
+                        )
+                        .detail(t("game_menu.reset_to_default_desc")),
                     );
                     rows.push(
-                        Row::new("Soft Reset", Does::Ask(Ask::SoftReset))
-                            .detail("Restart the game as if pressing Reset on the console"),
+                        Row::new(t("game_menu.soft_reset"), Does::Ask(Ask::SoftReset))
+                            .detail(t("game_menu.soft_reset_desc")),
                     );
                     rows.push(
-                        Row::new("Power Cycle", Does::Ask(Ask::HardReset))
-                            .detail("Turn the console off and back on"),
+                        Row::new(t("game_menu.power_cycle"), Does::Ask(Ask::HardReset))
+                            .detail(t("game_menu.power_cycle_desc")),
                     );
                     return rows;
                 }
                 // Resume and Quit are pinned as a button group over the list.
                 let mut rows = vec![
-                    Row::new(crate::i18n::t("game_menu.resume"), Does::Resume)
-                        .detail(crate::i18n::t("game_menu.resume_desc")),
-                    Row::new(crate::i18n::t("game_menu.quit_to_library"), Does::Ask(Ask::Quit))
-                        .detail("Close the game and return to your library"),
-                    Row::new("Game Profile", Does::CycleProfile(1))
+                    Row::new(t("game_menu.resume"), Does::Resume)
+                        .detail(t("game_menu.resume_desc")),
+                    Row::new(t("game_menu.quit_to_library"), Does::Ask(Ask::Quit))
+                        .detail(t("game_menu.quit_desc")),
+                    Row::new(t("game_menu.game_profile"), Does::CycleProfile(1))
                         .value(prof_label)
                         .detail(prof_detail),
-                    Row::new(crate::i18n::t("game_menu.save_states"), Does::Open(Page::SaveStates))
+                    Row::new(t("game_menu.save_states"), Does::Open(Page::SaveStates))
                         .value(slot_badge)
-                        .detail(crate::i18n::t("game_menu.save_states_desc")),
-                    Row::new(crate::i18n::t("game_menu.game_saves"), Does::Open(Page::GameSaves))
-                        .detail(crate::i18n::t("game_menu.game_saves_desc")),
-                    Row::new(crate::i18n::t("game_menu.controls"), Does::Open(Page::Controls))
-                        .detail(crate::i18n::t("game_menu.controls_desc")),
+                        .detail(t("game_menu.save_states_desc")),
+                    Row::new(t("game_menu.game_saves"), Does::Open(Page::GameSaves))
+                        .detail(t("game_menu.game_saves_desc")),
+                    Row::new(t("game_menu.controls"), Does::Open(Page::Controls))
+                        .detail(t("game_menu.controls_desc")),
                 ];
                 if self.has_discs(game) {
                     rows.insert(rows.len() - 1, self.disc_row());
@@ -1524,24 +1542,24 @@ impl InGame {
                     );
                 }
                 rows.push(
-                    Row::new("Take Screenshot", Does::Screenshot)
-                        .detail("Save a PNG image of the current screen"),
+                    Row::new(t("game_menu.take_screenshot"), Does::Screenshot)
+                        .detail(t("game_menu.screenshot_desc")),
                 );
                 rows.push(
-                    Row::new("Report Compatibility / Bug", Does::Open(Page::Report))
-                        .detail("Report how this game runs or file a bug on GitHub"),
+                    Row::new(t("game_menu.report_compat_bug"), Does::Open(Page::Report))
+                        .detail(t("game_menu.report_compat_bug_desc")),
                 );
                 rows.push(
-                    Row::new("Reset Game to Core Default", Does::Ask(Ask::RestoreAllSettings))
-                        .detail("Clear this game's custom overrides back to core Default"),
+                    Row::new(t("game_menu.reset_to_default"), Does::Ask(Ask::RestoreAllSettings))
+                        .detail(t("game_menu.reset_to_default_desc")),
                 );
                 rows.push(
-                    Row::new("Soft Reset", Does::Ask(Ask::SoftReset))
-                        .detail("Restart the game as if pressing Reset on the console"),
+                    Row::new(t("game_menu.soft_reset"), Does::Ask(Ask::SoftReset))
+                        .detail(t("game_menu.soft_reset_desc")),
                 );
                 rows.push(
-                    Row::new("Power Cycle", Does::Ask(Ask::HardReset))
-                        .detail("Turn the console off and back on"),
+                    Row::new(t("game_menu.power_cycle"), Does::Ask(Ask::HardReset))
+                        .detail(t("game_menu.power_cycle_desc")),
                 );
                 rows
             }

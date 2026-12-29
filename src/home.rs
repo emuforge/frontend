@@ -193,6 +193,16 @@ pub(crate) const FORGE_FILTERS: [&str; 4] = ["ALL", "PLAYABLE", "IN-GAME+", "UNS
 /// FORGE-01 library sort orders cycled by the Sort chip.
 pub(crate) const FORGE_SORTS: [&str; 4] = ["TITLE A-Z", "YEAR", "COMPAT", "SYSTEM"];
 
+/// Localized label for a library sort mode index (`0..FORGE_SORTS.len()`).
+pub(crate) fn sort_label(mode: usize) -> &'static str {
+    match mode {
+        1 => crate::i18n::t("sort.year"),
+        2 => crate::i18n::t("sort.compat"),
+        3 => crate::i18n::t("sort.system"),
+        _ => crate::i18n::t("sort.title"),
+    }
+}
+
 /// What the FORGE-01 shell drew this frame, so gamepad navigation follows the real geometry.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ForgeNav {
@@ -2238,16 +2248,22 @@ impl Home {
     /// version count and available cores: `(full_label, short_label, opens_versions)`.
     #[must_use]
     pub(crate) fn west_action_label(&self) -> (String, &'static str, bool) {
+        use crate::i18n::{t, tf};
         let Some(g) = self.chosen_group() else {
-            return ("Actions".into(), "Actions", false);
+            return (t("common.actions").into(), t("common.actions"), false);
         };
         let multi_ver = g.versions.len() > 1;
         let multi_core = SYSTEMS[g.system].cores.len() > 1;
+        let count = g.versions.len().to_string();
         match (multi_ver, multi_core) {
-            (true, true) => (format!("Versions ({}) & Core", g.versions.len()), "Versions", true),
-            (true, false) => (format!("Versions ({})", g.versions.len()), "Versions", true),
-            (false, true) => ("Switch Core".into(), "Core", true),
-            (false, false) => ("Actions".into(), "Actions", false),
+            (true, true) => {
+                (tf("home.versions_core_count", &[("count", &count)]), t("common.versions"), true)
+            }
+            (true, false) => {
+                (tf("home.versions_count", &[("count", &count)]), t("common.versions"), true)
+            }
+            (false, true) => (t("home.switch_core").into(), t("home.core"), true),
+            (false, false) => (t("common.actions").into(), t("common.actions"), false),
         }
     }
 
@@ -5618,7 +5634,7 @@ impl Home {
                     self.text.draw_centred(
                         canvas,
                         (r.x + r.w * 0.5, r.y + r.h * 0.5 + 4.5 * u),
-                        "All",
+                        crate::i18n::t("tabs.all"),
                         12.5 * u,
                         Face::Bold,
                         ink,
@@ -5678,13 +5694,16 @@ impl Home {
             .map(|&kind| match kind {
                 TabKind::Favorites => (
                     kind,
-                    format!("Favorites  {fav_count}"),
+                    format!("{}  {fav_count}", crate::i18n::t("tabs.favorites")),
                     String::new(), // Star icon alone when unselected
                     false,
                 ),
-                TabKind::All => {
-                    (kind, format!("All  {}", self.groups.len()), "All".to_owned(), false)
-                }
+                TabKind::All => (
+                    kind,
+                    format!("{}  {}", crate::i18n::t("tabs.all"), self.groups.len()),
+                    crate::i18n::t("tabs.all").to_owned(),
+                    false,
+                ),
                 TabKind::System(s) => {
                     let count = self.system_count(s);
                     let full = format!("{}  {count}", SYSTEMS[s].label);
@@ -6064,7 +6083,7 @@ impl Home {
         self.text.draw_centred(
             canvas,
             (cx, y),
-            "Welcome to emuforge",
+            crate::i18n::t("home.welcome"),
             22.0 * u,
             Face::Bold,
             c.text,
@@ -6072,9 +6091,9 @@ impl Home {
         y += 26.0 * u;
         for line in self.text.wrap(
             if cfg!(target_family = "wasm") {
-                "Choose your ROMs folder to scan your games automatically by console subfolder."
+                crate::i18n::t("home.welcome_mobile_wasm")
             } else {
-                "Choose your folder of games, with a subfolder for each console, or play those of your emuserver."
+                crate::i18n::t("home.welcome_mobile")
             },
             14.0 * u,
             Face::Regular,
@@ -7177,17 +7196,17 @@ impl Home {
         self.text.draw_centred(
             canvas,
             (cx, y),
-            "Welcome to emuforge",
+            crate::i18n::t("home.welcome"),
             28.0 * u,
             Face::Bold,
             c.text,
         );
         y += 28.0 * u;
-        let sub = "Select your ROMs folder to automatically discover games by console folder name.";
+        let sub = crate::i18n::t("home.welcome_sub1");
         let sub_fit = self.text.fit(sub, 15.0 * u, Face::Regular, card.w - 48.0 * u);
         self.text.draw_centred(canvas, (cx, y), &sub_fit, 15.0 * u, Face::Regular, c.dim);
         y += 22.0 * u;
-        let sub2 = "Supports ES-DE shortnames (nes, snes, md, gb, gba, nds, n64, xbox, ...) & No-Intro names.";
+        let sub2 = crate::i18n::t("home.welcome_sub2");
         let sub2_fit = self.text.fit(sub2, 13.5 * u, Face::Regular, card.w - 48.0 * u);
         self.text.draw_centred(canvas, (cx, y), &sub2_fit, 13.5 * u, Face::Regular, c.dim);
         y += 34.0 * u;
@@ -7257,7 +7276,11 @@ impl Home {
         }
 
         if let Some(last) = self.empty.last() {
-            let note = self.text.fit(last, 12.5 * u, Face::Regular, card.w - 40.0 * u);
+            let localized = last
+                .strip_prefix("Or place games directly in ")
+                .map(|path| crate::i18n::tf("home.place_games_in", &[("path", path)]));
+            let display = localized.as_deref().unwrap_or(last);
+            let note = self.text.fit(display, 12.5 * u, Face::Regular, card.w - 40.0 * u);
             self.text.draw_centred(
                 canvas,
                 (cx, card.y + card.h - 22.0 * u),
@@ -7270,9 +7293,10 @@ impl Home {
     }
 
     fn start_menu_items(&self) -> Vec<(&'static str, String, String, StartAction)> {
+        use crate::i18n::{t, tf};
         let sys_label = self
             .active_tab_system()
-            .map_or_else(|| "All Systems".to_owned(), |s| SYSTEMS[s].label.to_owned());
+            .map_or_else(|| t("home.all_systems").to_owned(), |s| SYSTEMS[s].label.to_owned());
         let arcade = crate::system(crate::identify::ARCADE_FOLDER);
         let has_arcade = arcade.is_some_and(|at| self.system_count(at) > 0);
         // The default one alone goes without saying.
@@ -7288,13 +7312,13 @@ impl Home {
             if allow_curation {
                 items.push((
                     ui::EDIT,
-                    "Edit Title Metadata".into(),
+                    t("home.edit_title_metadata").into(),
                     title.clone(),
                     StartAction::EditTitle,
                 ));
                 items.push((
                     ui::IMAGE,
-                    "Change Artwork".into(),
+                    t("home.change_artwork").into(),
                     title.clone(),
                     StartAction::ChangeArtwork,
                 ));
@@ -7303,7 +7327,11 @@ impl Home {
                 let in_kids = self.is_group_kids(group);
                 items.push((
                     ui::STAR,
-                    if in_kids { "Remove from Kids".into() } else { "Add to Kids".into() },
+                    if in_kids {
+                        t("home.remove_from_kids").into()
+                    } else {
+                        t("home.add_to_kids").into()
+                    },
                     title,
                     StartAction::ToggleKidsGame,
                 ));
@@ -7312,13 +7340,13 @@ impl Home {
         if allow_curation && !self.library.games.is_empty() {
             items.push((
                 ui::CLOUD_DOWN,
-                format!("Scrape {sys_label} (Missing)"),
+                tf("home.scrape_system_missing", &[("system", &sys_label)]),
                 asks(self.active_tab_system()),
                 StartAction::ScrapeCurrent,
             ));
             items.push((
                 ui::SPARKLE,
-                "Scrape Entire Library (Missing)".into(),
+                t("home.scrape_all_missing").into(),
                 asks(None),
                 StartAction::ScrapeAll,
             ));
@@ -7326,13 +7354,13 @@ impl Home {
         if allow_curation {
             items.push((
                 ui::PLUS,
-                "Add ROM Folder".into(),
+                t("settings.library.add_rom_folder").into(),
                 "ES-DE / No-Intro".into(),
                 StartAction::AddRomFolder,
             ));
             items.push((
                 ui::REFRESH,
-                "Rescan ROM Folders".into(),
+                t("home.rescan_folders").into(),
                 String::new(),
                 StartAction::Rescan,
             ));
@@ -7340,33 +7368,43 @@ impl Home {
         let view_lbl = crate::shells::shell_layout_label(self.theme.style, self.layout);
         items.push((
             self.layout.icon(),
-            "Switch View".into(),
+            t("home.switch_view").into(),
             view_lbl.to_owned(),
             StartAction::SwitchView,
         ));
         items.push((
             ui::LIST,
-            "Sort Order".into(),
-            FORGE_SORTS[self.sort_mode.min(FORGE_SORTS.len() - 1)].to_owned(),
+            t("settings.library.sort_order").into(),
+            sort_label(self.sort_mode).to_owned(),
             StartAction::SortOrder,
         ));
-        items.push((ui::SEARCH, "Search Library".into(), String::new(), StartAction::Search));
+        items.push((
+            ui::SEARCH,
+            t("settings.controllers.nav_search").into(),
+            String::new(),
+            StartAction::Search,
+        ));
         if self.allows_multiplayer() {
             let live = match self.rooms.live() {
                 0 => String::new(),
-                1 => "1 live".into(),
-                n => format!("{n} live"),
+                1 => t("home.one_live").into(),
+                n => tf("home.n_live", &[("n", &n.to_string())]),
             };
-            items.push((ui::CONTROLLER, "Live Rooms".into(), live, StartAction::LiveRooms));
+            items.push((
+                ui::CONTROLLER,
+                t("settings.server.live_rooms").into(),
+                live,
+                StartAction::LiveRooms,
+            ));
         }
         if self.permissions.allows_settings() {
             items.push((
                 ui::GEAR,
-                "Settings".into(),
+                t("common.settings").into(),
                 if self.provider == ProviderChoice::RegVault {
-                    "Link IGDB / Controllers".into()
+                    t("home.settings_hint_igdb").into()
                 } else {
-                    "Controllers / Library".into()
+                    t("home.settings_hint_general").into()
                 },
                 StartAction::Settings,
             ));
@@ -7376,9 +7414,9 @@ impl Home {
             items.push((
                 if self.is_fullscreen { ui::EXIT_FULLSCREEN } else { ui::FULLSCREEN },
                 if self.is_fullscreen {
-                    "Exit Fullscreen".into()
+                    t("home.exit_fullscreen").into()
                 } else {
-                    "Enter Fullscreen".into()
+                    t("home.enter_fullscreen").into()
                 },
                 "F11".into(),
                 StartAction::Fullscreen,
@@ -7386,7 +7424,7 @@ impl Home {
         }
         // A browser closes its tabs itself.
         if !cfg!(target_family = "wasm") {
-            items.push((ui::CLOSE, "Quit emuforge".into(), String::new(), StartAction::Quit));
+            items.push((ui::CLOSE, t("home.quit_app").into(), String::new(), StartAction::Quit));
         }
         items
     }
@@ -7478,7 +7516,14 @@ impl Home {
         let stop = Rect::new(r.x + w - 100.0 * u, r.y + 13.0 * u, 88.0 * u, 42.0 * u);
         canvas.rounded(stop, 10.0 * u, c.raised);
         let at = (stop.x + stop.w * 0.5, stop.y + stop.h * 0.5 + 5.0 * u);
-        self.text.draw_centred(canvas, at, "Cancel", 14.0 * u, Face::Bold, c.text);
+        self.text.draw_centred(
+            canvas,
+            at,
+            crate::i18n::t("common.cancel"),
+            14.0 * u,
+            Face::Bold,
+            c.text,
+        );
         self.hits.push((stop, Hit::CancelTransfer));
 
         let (x, room) = (r.x + 16.0 * u, stop.x - r.x - 32.0 * u);
@@ -7517,9 +7562,9 @@ impl Home {
         canvas.fill(area, c.shade);
         self.hits.push((area, Hit::QuitOutside));
         let question = self.question.clone().unwrap_or_else(|| Question {
-            title: "Exit emuforge?".into(),
-            detail: "Close the application and return to your desktop.".into(),
-            yes: "Exit emuforge",
+            title: crate::i18n::t("home.exit_question").into(),
+            detail: crate::i18n::t("home.exit_detail").into(),
+            yes: crate::i18n::t("home.exit_confirm"),
         });
         let w = (460.0 * u).min(area.w - 32.0 * u);
         let pad = 22.0 * u;
@@ -7542,7 +7587,7 @@ impl Home {
         let bw = (w - pad * 2.0 - 12.0 * u) / 2.0;
         let by = panel.y + h - 54.0 * u;
         for (i, (label, is_exit, bg)) in [
-            ("Cancel", false, if !yes { c.accent } else { c.raised }),
+            (crate::i18n::t("common.cancel"), false, if !yes { c.accent } else { c.raised }),
             (question.yes, true, if yes { c.danger } else { c.raised }),
         ]
         .into_iter()
@@ -7621,12 +7666,15 @@ impl Home {
             self.text.draw(
                 canvas,
                 (hx, inner.y + 20.0 * u),
-                "Quick Menu",
+                crate::i18n::t("home.quick_menu"),
                 16.5 * u,
                 Face::Bold,
                 c.text,
             );
-            let sub = format!("{} games in library", self.groups.len());
+            let sub = crate::i18n::tf(
+                "home.games_in_library",
+                &[("count", &self.groups.len().to_string())],
+            );
             self.text.draw(canvas, (hx, inner.y + 36.0 * u), &sub, 11.5 * u, Face::Regular, c.dim);
             let close_s = 32.0 * u;
             let close_r =
@@ -7766,7 +7814,11 @@ impl Home {
         self.text.draw(
             canvas,
             (panel.x + 22.0 * u, panel.y + 36.0 * u),
-            if is_folio { "Menu" } else { "Main Menu" },
+            if is_folio {
+                crate::i18n::t("common.menu")
+            } else {
+                crate::i18n::t("home.quick_menu")
+            },
             22.0 * u,
             title_face,
             c.text,

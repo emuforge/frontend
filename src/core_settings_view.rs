@@ -112,18 +112,14 @@ fn draw_core_list(
     text.draw(
         canvas,
         (area.x, y + 18.0 * u),
-        "CORE PROFILES & PER-GAME SETTINGS",
+        crate::i18n::t("settings.core_settings.section"),
         12.0 * u,
         crate::setup_view::section_face(theme),
         crate::setup_view::section_col(theme, c.dim),
     );
     y += 26.0 * u;
-    let hint = text.fit(
-        "Configure core-wide Default settings, reusable named profiles, console controls, touch layouts, and per-game overrides.",
-        12.5 * u,
-        Face::Regular,
-        area.w,
-    );
+    let hint =
+        text.fit(crate::i18n::t("settings.core_settings.intro"), 12.5 * u, Face::Regular, area.w);
     text.draw(canvas, (area.x, y + 14.0 * u), &hint, 12.5 * u, Face::Regular, c.dim);
     y += 28.0 * u;
 
@@ -133,7 +129,7 @@ fn draw_core_list(
         text.draw(
             canvas,
             (card.x + 16.0 * u, card.y + 34.0 * u),
-            "No emuforge cores installed yet",
+            crate::i18n::t("settings.core_settings.none_installed"),
             15.0 * u,
             Face::Bold,
             c.text,
@@ -142,7 +138,7 @@ fn draw_core_list(
             canvas,
             (card.x + 16.0 * u, card.y + 58.0 * u),
             &text.fit(
-                "Visit the Cores tab to download cores; their full settings appear here automatically.",
+                crate::i18n::t("settings.core_settings.visit_cores"),
                 12.5 * u,
                 Face::Regular,
                 card.w - 32.0 * u,
@@ -269,7 +265,8 @@ fn draw_core_hub(
 
     // Breadcrumb header
     let hdr_h = 36.0 * u;
-    let back_w = 112.0 * u;
+    let all_cores_lbl = crate::i18n::t("settings.chrome.all_cores");
+    let back_w = (text.width(all_cores_lbl, 13.0 * u, Face::Bold) + 40.0 * u).max(112.0 * u);
     let back_r = Rect::new(area.x, y, back_w, hdr_h);
     canvas.rounded(back_r, 8.0 * u, c.raised);
     text.draw(
@@ -283,25 +280,26 @@ fn draw_core_hub(
     text.draw(
         canvas,
         (back_r.x + 28.0 * u, back_r.y + back_r.h * 0.65),
-        "All Cores",
+        all_cores_lbl,
         13.0 * u,
         Face::Bold,
         c.text,
     );
     hits.push((back_r, Hit::CoreSettings(CoreSettingsHit::Back)));
 
+    // + New Profile CTA (row 0 in controller navigation)
+    let new_lbl = crate::i18n::t("settings.core_settings.new_profile_btn");
+    let new_w = (text.width(new_lbl, 13.0 * u, Face::Bold) + 26.0 * u).max(132.0 * u);
     let title = format!("{display_name} ({emulator})");
     text.draw(
         canvas,
         (back_r.x + back_r.w + 12.0 * u, y + hdr_h * 0.67),
-        &text.fit(&title, 16.0 * u, Face::Bold, (area.w - back_w - 140.0 * u).max(80.0 * u)),
+        &text.fit(&title, 16.0 * u, Face::Bold, (area.w - back_w - new_w - 24.0 * u).max(80.0 * u)),
         16.0 * u,
         Face::Bold,
         c.text,
     );
 
-    // + New Profile CTA (row 0 in controller navigation)
-    let new_w = 132.0 * u;
     let new_r = Rect::new(area.x + area.w - new_w, y, new_w, hdr_h);
     let new_sel = !setup.sidebar_focus && setup.core_settings.selected == 0;
     canvas.rounded(new_r, 8.0 * u, c.accent);
@@ -316,7 +314,7 @@ fn draw_core_hub(
     text.draw_centred(
         canvas,
         (new_r.x + new_r.w * 0.5, new_r.y + new_r.h * 0.65),
-        "+ New Profile",
+        new_lbl,
         13.0 * u,
         Face::Bold,
         c.on_accent,
@@ -364,7 +362,7 @@ fn draw_core_hub(
     text.draw(
         canvas,
         (body.x, ry + 16.0 * u),
-        "PROFILES",
+        crate::i18n::t("settings.core_settings.profiles_heading"),
         12.0 * u,
         crate::setup_view::section_face(theme),
         crate::setup_view::section_col(theme, c.dim),
@@ -385,7 +383,8 @@ fn draw_core_hub(
         let mut rx = def_r.x + def_r.w - 10.0 * u;
 
         if !store.default.is_empty() {
-            let rw = 64.0 * u;
+            let rst_lbl = crate::i18n::t("common.reset");
+            let rw = (text.width(rst_lbl, 12.0 * u, Face::Bold) + 20.0 * u).max(64.0 * u);
             let rr = Rect::new(rx - rw, by, rw, btn_h);
             canvas.rounded(rr, 7.0 * u, c.danger.alpha(35));
             if sel && col == 2 {
@@ -394,7 +393,7 @@ fn draw_core_hub(
             text.draw_centred(
                 canvas,
                 (rr.x + rr.w * 0.5, rr.y + rr.h * 0.67),
-                "Reset",
+                rst_lbl,
                 12.0 * u,
                 Face::Bold,
                 c.danger,
@@ -402,7 +401,8 @@ fn draw_core_hub(
             push_clipped(hits, body, rr, Hit::CoreSettings(CoreSettingsHit::ResetDefault));
             rx = rr.x - 6.0 * u;
         }
-        let dw = 54.0 * u;
+        let cpy_lbl = crate::i18n::t("common.copy");
+        let dw = (text.width(cpy_lbl, 12.0 * u, Face::Bold) + 20.0 * u).max(54.0 * u);
         let dr = Rect::new(rx - dw, by, dw, btn_h);
         canvas.rounded(dr, 7.0 * u, c.raised);
         if sel && col == 1 {
@@ -411,7 +411,7 @@ fn draw_core_hub(
         text.draw_centred(
             canvas,
             (dr.x + dr.w * 0.5, dr.y + dr.h * 0.67),
-            "Copy",
+            cpy_lbl,
             12.0 * u,
             Face::Bold,
             c.text,
@@ -419,7 +419,8 @@ fn draw_core_hub(
         push_clipped(hits, body, dr, Hit::CoreSettings(CoreSettingsHit::DuplicateProfile(None)));
         rx = dr.x - 6.0 * u;
 
-        let ew = 62.0 * u;
+        let edit_lbl = crate::i18n::t("common.edit");
+        let ew = (text.width(edit_lbl, 12.0 * u, Face::Bold) + 20.0 * u).max(62.0 * u);
         let er = Rect::new(rx - ew, by, ew, btn_h);
         canvas.rounded(er, 7.0 * u, c.accent);
         if sel && col == 0 {
@@ -428,7 +429,7 @@ fn draw_core_hub(
         text.draw_centred(
             canvas,
             (er.x + er.w * 0.5, er.y + er.h * 0.67),
-            "Edit",
+            edit_lbl,
             12.0 * u,
             Face::Bold,
             c.on_accent,
@@ -439,12 +440,21 @@ fn draw_core_hub(
         text.draw(
             canvas,
             (def_r.x + 14.0 * u, def_r.y + 24.0 * u),
-            "Default (Core-Wide)",
+            &text.fit(
+                crate::i18n::t("settings.core_settings.default_core_wide"),
+                14.5 * u,
+                Face::Bold,
+                text_max,
+            ),
             14.5 * u,
             Face::Bold,
             c.text,
         );
-        let sub = format!("Used by all games unless overridden · {}", store.default.summary());
+        let sub = format!(
+            "{} · {}",
+            crate::i18n::t("settings.core_settings.default_used_by_all"),
+            store.default.summary()
+        );
         text.draw(
             canvas,
             (def_r.x + 14.0 * u, def_r.y + 44.0 * u),
@@ -472,7 +482,8 @@ fn draw_core_hub(
             let by = r.y + (r.h - btn_h) * 0.5;
             let mut rx = r.x + r.w - 10.0 * u;
 
-            let del_w = 58.0 * u;
+            let del_lbl = crate::i18n::t("common.delete");
+            let del_w = (text.width(del_lbl, 11.5 * u, Face::Bold) + 20.0 * u).max(58.0 * u);
             let del_r = Rect::new(rx - del_w, by, del_w, btn_h);
             canvas.rounded(del_r, 7.0 * u, c.danger.alpha(35));
             if sel && col == if mobile { 1 } else { 2 } {
@@ -481,7 +492,7 @@ fn draw_core_hub(
             text.draw_centred(
                 canvas,
                 (del_r.x + del_r.w * 0.5, del_r.y + del_r.h * 0.67),
-                "Delete",
+                del_lbl,
                 11.5 * u,
                 Face::Bold,
                 c.danger,
@@ -490,7 +501,8 @@ fn draw_core_hub(
             rx = del_r.x - 6.0 * u;
 
             if !mobile {
-                let ren_w = 68.0 * u;
+                let ren_lbl = crate::i18n::t("common.rename");
+                let ren_w = (text.width(ren_lbl, 11.5 * u, Face::Bold) + 20.0 * u).max(68.0 * u);
                 let ren_r = Rect::new(rx - ren_w, by, ren_w, btn_h);
                 canvas.rounded(ren_r, 7.0 * u, c.raised);
                 if sel && col == 1 {
@@ -499,7 +511,7 @@ fn draw_core_hub(
                 text.draw_centred(
                     canvas,
                     (ren_r.x + ren_r.w * 0.5, ren_r.y + ren_r.h * 0.67),
-                    "Rename",
+                    ren_lbl,
                     11.5 * u,
                     Face::Bold,
                     c.text,
@@ -513,7 +525,8 @@ fn draw_core_hub(
                 rx = ren_r.x - 6.0 * u;
             }
 
-            let ew = 58.0 * u;
+            let edit_lbl = crate::i18n::t("common.edit");
+            let ew = (text.width(edit_lbl, 12.0 * u, Face::Bold) + 20.0 * u).max(58.0 * u);
             let er = Rect::new(rx - ew, by, ew, btn_h);
             canvas.rounded(er, 7.0 * u, c.accent);
             if sel && col == 0 {
@@ -522,7 +535,7 @@ fn draw_core_hub(
             text.draw_centred(
                 canvas,
                 (er.x + er.w * 0.5, er.y + er.h * 0.67),
-                "Edit",
+                edit_lbl,
                 12.0 * u,
                 Face::Bold,
                 c.on_accent,
@@ -569,7 +582,7 @@ fn draw_core_hub(
     text.draw(
         canvas,
         (body.x, ry + 16.0 * u),
-        "GAME PROFILES & CUSTOM OVERRIDES",
+        crate::i18n::t("settings.core_settings.game_overrides_heading"),
         12.0 * u,
         crate::setup_view::section_face(theme),
         crate::setup_view::section_col(theme, c.dim),
@@ -581,7 +594,7 @@ fn draw_core_hub(
         if empty.y + empty.h >= body.y && empty.y <= body.y + body.h {
             canvas.rounded(empty, 10.0 * u, c.panel);
             let msg = text.fit(
-                "No games customized yet. Changing any setting, button, or touch layout in-game creates a Custom entry here.",
+                crate::i18n::t("settings.core_settings.no_games_customized"),
                 12.5 * u,
                 Face::Regular,
                 empty.w - 28.0 * u,
@@ -756,7 +769,8 @@ fn draw_profile_editor(
 
     // Header row: Back to Core Hub + Profile / Game Title
     let hdr_h = 34.0 * u;
-    let back_w = 104.0 * u;
+    let prof_lbl = crate::i18n::t("settings.core_settings.profiles");
+    let back_w = (text.width(prof_lbl, 13.0 * u, Face::Bold) + 40.0 * u).max(104.0 * u);
     let back_r = Rect::new(area.x, y, back_w, hdr_h);
     canvas.rounded(back_r, 8.0 * u, c.raised);
     text.draw(
@@ -770,7 +784,7 @@ fn draw_profile_editor(
     text.draw(
         canvas,
         (back_r.x + 28.0 * u, back_r.y + back_r.h * 0.65),
-        "Profiles",
+        prof_lbl,
         13.0 * u,
         Face::Bold,
         c.text,
@@ -778,7 +792,12 @@ fn draw_profile_editor(
     hits.push((back_r, Hit::CoreSettings(CoreSettingsHit::Back)));
 
     // Right-aligned per-profile Restore Defaults button
-    let rst_w = if mobile { 116.0 * u } else { 134.0 * u };
+    let rst_lbl = crate::i18n::t("game_menu.restore_defaults");
+    let rst_w = (text.width(rst_lbl, 12.0 * u, Face::Bold) + 22.0 * u).max(if mobile {
+        116.0 * u
+    } else {
+        134.0 * u
+    });
     let rst_r = Rect::new(area.x + area.w - rst_w, y, rst_w, hdr_h);
     let has_overrides = !setup.core_settings.store.is_target_empty(target);
     canvas.rounded(
@@ -795,7 +814,7 @@ fn draw_profile_editor(
     text.draw_centred(
         canvas,
         (rst_r.x + rst_r.w * 0.5, rst_r.y + rst_r.h * 0.65),
-        "Restore Defaults",
+        rst_lbl,
         12.0 * u,
         Face::Bold,
         if has_overrides { c.danger } else { c.dim },
@@ -896,7 +915,7 @@ fn draw_profile_editor(
             text.draw(
                 canvas,
                 (card.x + 14.0 * u, card.y + 32.0 * u),
-                "No settings in this category for this core.",
+                crate::i18n::t("settings.core_settings.no_settings_category"),
                 13.0 * u,
                 Face::Regular,
                 c.dim,
@@ -1094,7 +1113,7 @@ fn draw_prompt_overlay(
         inp,
         u,
         &prompt.text,
-        "Type profile name...",
+        crate::i18n::t("settings.core_settings.type_profile_name"),
         true,
         14.5 * u,
         c,
@@ -1136,7 +1155,7 @@ fn draw_prompt_overlay(
     text.draw_centred(
         canvas,
         (cancel_r.x + cancel_r.w * 0.5, cancel_r.y + cancel_r.h * 0.65),
-        "Cancel",
+        crate::i18n::t("common.cancel"),
         13.5 * u,
         Face::Bold,
         c.text,
@@ -1147,7 +1166,7 @@ fn draw_prompt_overlay(
     text.draw_centred(
         canvas,
         (save_r.x + save_r.w * 0.5, save_r.y + save_r.h * 0.65),
-        "Save Profile",
+        crate::i18n::t("settings.core_settings.save_profile"),
         13.5 * u,
         Face::Bold,
         c.on_accent,
