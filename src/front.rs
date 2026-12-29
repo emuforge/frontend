@@ -105,6 +105,7 @@ impl Front {
         // What the app always decodes; with a server, it looks for more (`find_stream_decodes`).
         #[cfg(not(target_family = "wasm"))]
         crate::core_settings::set_stream_decodes(forge_stream::caps::Decodes::openh264());
+        crate::i18n::apply(settings.language.as_deref());
         home.set_layout(settings.view);
         home.set_theme_spec(settings.theme.clone());
         home.set_provider(settings.provider);
@@ -848,6 +849,10 @@ impl Front {
             }
             Effect::View => self.home.set_layout(self.settings.view),
             Effect::Scheme => self.home.set_theme_spec(self.settings.theme.clone()),
+            Effect::Language => {
+                crate::i18n::apply(self.settings.language.as_deref());
+                self.home.mark_changed();
+            }
             Effect::Regions => self.home.set_regions(self.settings.regions.clone()),
             Effect::SearchLimit => {
                 self.home.search_limit_to_tab = self.settings.search_limit_to_tab;
@@ -1919,6 +1924,14 @@ impl View for Front {
                 }
                 Effect::Scheme
             }
+            Hit::PickLanguage(choice) => {
+                settings.language = choice.map(|l| l.code().to_owned());
+                setup.appearance_lang_idx = match choice {
+                    None => 0,
+                    Some(loc) => 1 + (loc as usize),
+                };
+                Effect::Language
+            }
             Hit::ToggleDynamicTheme => {
                 settings.theme.dynamic_emulator = !settings.theme.dynamic_emulator;
                 Effect::Scheme
@@ -2341,6 +2354,13 @@ impl View for Front {
             self.home.display_metrics(metrics);
             self.changed = true;
         }
+    }
+
+    fn set_locale_hint(&mut self, tag: Option<&str>) {
+        crate::i18n::set_host_hint(tag);
+        crate::i18n::apply(self.settings.language.as_deref());
+        self.home.mark_changed();
+        self.changed = true;
     }
 
     fn woken(&mut self) -> Flow {

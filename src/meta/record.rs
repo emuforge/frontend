@@ -547,9 +547,12 @@ pub fn join(records: &[Record]) -> Facts {
             .cloned()
     };
     let hub = records.iter().find(|r| r.stage.is_some() || r.docs.is_some());
+    let lang = crate::i18n::current().meta_code();
     Facts {
-        title: pick(&sorted, |r| r.titles.get("en").cloned()),
-        description: pick(&sorted, |r| r.descriptions.get("en").cloned()),
+        title: pick(&sorted, |r| r.titles.get(lang).or_else(|| r.titles.get("en")).cloned()),
+        description: pick(&sorted, |r| {
+            r.descriptions.get(lang).or_else(|| r.descriptions.get("en")).cloned()
+        }),
         year: pick(&sorted, |r| r.year),
         developer: pick(&sorted, |r| r.developer.clone()),
         publisher: pick(&sorted, |r| r.publisher.clone()),

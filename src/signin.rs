@@ -27,24 +27,25 @@ const ORDER: &[&str] = &[
 
 /// What a setting is called on the page.
 pub fn label(key: &str) -> &'static str {
+    use crate::i18n::t;
     match key {
-        "oidc_issuer" => "OIDC Issuer",
-        "oidc_client_id" => "OIDC Client ID",
-        "oidc_client_secret" => "OIDC Client Secret",
-        "oidc_scopes" => "OIDC Scopes",
-        "oidc_label" => "OIDC Button Label",
-        "username_claim" => "Username Claim",
-        "groups_claim" => "Groups Claim",
-        "admin_group" => "Admin Group",
-        "create_users" => "Create New Users",
-        "hold_new_users" => "Hold New Users",
-        "new_user_policy" => "New User Default Policy",
-        "sign_in_hours" => "Sign-in Hours",
-        "auto_sign_in" => "Auto Sign-in",
-        "proxy_auth_user_header" => "Proxy User Header",
-        "proxy_auth_groups_header" => "Proxy Groups Header",
-        "proxy_auth_logout_url" => "Proxy Logout URL",
-        _ => "Setting",
+        "oidc_issuer" => t("signin.oidc_issuer"),
+        "oidc_client_id" => t("signin.oidc_client_id"),
+        "oidc_client_secret" => t("signin.oidc_client_secret"),
+        "oidc_scopes" => t("signin.oidc_scopes"),
+        "oidc_label" => t("signin.oidc_label"),
+        "username_claim" => t("signin.username_claim"),
+        "groups_claim" => t("signin.groups_claim"),
+        "admin_group" => t("signin.admin_group"),
+        "create_users" => t("signin.create_users"),
+        "hold_new_users" => t("signin.hold_new_users"),
+        "new_user_policy" => t("signin.new_user_policy"),
+        "sign_in_hours" => t("signin.sign_in_hours"),
+        "auto_sign_in" => t("signin.auto_sign_in"),
+        "proxy_auth_user_header" => t("signin.proxy_user_header"),
+        "proxy_auth_groups_header" => t("signin.proxy_groups_header"),
+        "proxy_auth_logout_url" => t("signin.proxy_logout_url"),
+        _ => t("signin.setting"),
     }
 }
 

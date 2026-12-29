@@ -37,6 +37,7 @@ pub mod game_menu;
 pub mod games;
 pub mod groups;
 pub mod home;
+pub mod i18n;
 pub mod icons;
 pub mod identify;
 pub mod inspect;

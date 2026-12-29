@@ -249,12 +249,13 @@ impl UiStyle {
 
     /// Concise subtitle shown in Settings -> Appearance.
     #[must_use]
-    pub const fn tagline(self) -> &'static str {
+    pub fn tagline(self) -> &'static str {
+        use crate::i18n::t;
         match self {
-            Self::Deck => "Big Picture & Handheld",
-            Self::Kart => "Cartridge Rack & Arcade OS",
-            Self::Folio => "Editorial Archive",
-            Self::Forge01 => "Neo-Retro Workbench",
+            Self::Deck => t("shells.deck_tagline"),
+            Self::Kart => t("shells.kart_tagline"),
+            Self::Folio => t("shells.folio_tagline"),
+            Self::Forge01 => t("shells.forge01_tagline"),
         }
     }
 
@@ -353,11 +354,12 @@ impl ThemeMode {
 
     /// Display label.
     #[must_use]
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
+        use crate::i18n::t;
         match self {
-            Self::Dark => "Dark",
-            Self::Light => "Light",
-            Self::Custom => "Custom",
+            Self::Dark => t("settings.appearance.dark"),
+            Self::Light => t("settings.appearance.light"),
+            Self::Custom => t("settings.appearance.custom"),
         }
     }
 
@@ -436,17 +438,18 @@ impl CustomSlot {
 
     /// Human-readable label shown in the custom theme editor.
     #[must_use]
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
+        use crate::i18n::t;
         match self {
-            Self::Background => "Background",
-            Self::Panel => "Panels",
-            Self::Raised => "Buttons",
-            Self::High => "Borders",
-            Self::Text => "Text",
-            Self::Dim => "Muted Text",
-            Self::Accent => "Accent",
-            Self::OnAccent => "Accent Text",
-            Self::Danger => "Danger",
+            Self::Background => t("settings.appearance.slot_background"),
+            Self::Panel => t("settings.appearance.slot_panel"),
+            Self::Raised => t("settings.appearance.slot_raised"),
+            Self::High => t("settings.appearance.slot_high"),
+            Self::Text => t("settings.appearance.slot_text"),
+            Self::Dim => t("settings.appearance.slot_dim"),
+            Self::Accent => t("settings.appearance.slot_accent"),
+            Self::OnAccent => t("settings.appearance.slot_on_accent"),
+            Self::Danger => t("settings.appearance.slot_danger"),
         }
     }
 

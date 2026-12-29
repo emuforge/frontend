@@ -97,17 +97,18 @@ impl Category {
 
     /// Sidebar label.
     pub fn label(self) -> &'static str {
+        use crate::i18n::t;
         match self {
-            Self::Library => "Library",
-            Self::Metadata => "Metadata",
-            Self::Controllers => "Controllers",
-            Self::Appearance => "Appearance",
-            Self::Cores => "Cores",
-            Self::CoreSettings => "Core Settings",
-            Self::Saves => "Saves",
-            Self::Server => "Server",
-            Self::Docs => "Docs",
-            Self::About => "About",
+            Self::Library => t("settings.categories.library"),
+            Self::Metadata => t("settings.categories.metadata"),
+            Self::Controllers => t("settings.categories.controllers"),
+            Self::Appearance => t("settings.categories.appearance"),
+            Self::Cores => t("settings.categories.cores"),
+            Self::CoreSettings => t("settings.categories.core_settings"),
+            Self::Saves => t("settings.categories.saves"),
+            Self::Server => t("settings.categories.server"),
+            Self::Docs => t("settings.categories.docs"),
+            Self::About => t("settings.categories.about"),
         }
     }
 
@@ -177,14 +178,15 @@ impl ControllerTab {
 
     /// Display label.
     pub fn label(self) -> &'static str {
+        use crate::i18n::t;
         match self {
-            Self::Port(0) => "Player 1",
-            Self::Port(1) => "Player 2",
-            Self::Port(2) => "Player 3",
-            Self::Port(3) => "Player 4",
-            Self::Port(_) => "Player",
-            Self::Hotkeys => "Hotkeys",
-            Self::Navigation => "Navigation",
+            Self::Port(0) => t("settings.controllers.player_1"),
+            Self::Port(1) => t("settings.controllers.player_2"),
+            Self::Port(2) => t("settings.controllers.player_3"),
+            Self::Port(3) => t("settings.controllers.player_4"),
+            Self::Port(_) => t("settings.controllers.player"),
+            Self::Hotkeys => t("settings.controllers.hotkeys"),
+            Self::Navigation => t("settings.controllers.navigation"),
         }
     }
 }
@@ -231,16 +233,17 @@ impl ProfileEditorTab {
 
     /// Display label.
     #[must_use]
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
+        use crate::i18n::t;
         match self {
-            Self::Video => "Video",
-            Self::Audio => "Audio",
-            Self::System => "System",
-            Self::Enhancements => "Enhancements",
-            Self::Input => "Input",
-            Self::Streaming => "Streaming",
-            Self::Controls => "Controls",
-            Self::Touch => "Touch",
+            Self::Video => t("settings.core_settings.video"),
+            Self::Audio => t("settings.core_settings.audio"),
+            Self::System => t("settings.core_settings.system"),
+            Self::Enhancements => t("settings.core_settings.enhancements"),
+            Self::Input => t("settings.core_settings.input"),
+            Self::Streaming => t("settings.core_settings.streaming"),
+            Self::Controls => t("settings.core_settings.controls"),
+            Self::Touch => t("settings.core_settings.touch"),
         }
     }
 
@@ -857,6 +860,8 @@ pub enum Effect {
     View,
     /// Persist and apply color scheme change.
     Scheme,
+    /// Persist and apply UI language preference change.
+    Language,
     /// Persist and apply region priority change.
     Regions,
     /// Persist and apply search scope preference.
@@ -2123,6 +2128,8 @@ pub struct Setup {
     pub appearance_section: usize,
     /// Focused emulator theme index inside `Appearance` (`0` = Default, `1..=EMULATOR_THEMES.len()`).
     pub appearance_emu_idx: usize,
+    /// Focused language option index inside `Appearance` (`0` = Auto, `1..=Locale::COUNT`).
+    pub appearance_lang_idx: usize,
     /// Focused control inside `Custom Theme` editor (`0..=6`).
     pub custom_theme_row: usize,
     /// The focused stop in `Metadata`'s account cards (below [`CARD_STOPS`]), or `None` in the rows.
@@ -2262,6 +2269,7 @@ impl Setup {
             cores_selected: 0,
             appearance_section: 0,
             appearance_emu_idx: 0,
+            appearance_lang_idx: 0,
             custom_theme_row: 0,
             meta_card: None,
             about_selected: 0,
@@ -5846,12 +5854,13 @@ impl Setup {
         }
 
         let android = self.facts.android;
-        let total = if android { 5 } else { 7 };
+        let total = if android { 6 } else { 8 };
         let sec_mobile = if android { usize::MAX } else { 1 };
         let sec_layout = if android { 1 } else { 2 };
         let sec_mode = sec_layout + 1;
         let sec_dyn = sec_layout + 2;
         let sec_emu = sec_layout + 3;
+        let sec_lang = sec_layout + 4;
         self.appearance_section = self.appearance_section.min(total - 1);
         match button {
             Button::Up => {
@@ -5865,6 +5874,8 @@ impl Setup {
             Button::Left => {
                 if self.appearance_section == sec_emu && self.appearance_emu_idx > 0 {
                     self.appearance_emu_idx -= 1;
+                } else if self.appearance_section == sec_lang && self.appearance_lang_idx > 0 {
+                    self.appearance_lang_idx -= 1;
                 } else {
                     self.sidebar_focus = true;
                 }
@@ -5897,6 +5908,10 @@ impl Setup {
                 } else if sec == sec_emu {
                     let emu_total = 1 + EMULATOR_THEMES.len();
                     self.appearance_emu_idx = (self.appearance_emu_idx + 1) % emu_total;
+                    Effect::None
+                } else if sec == sec_lang {
+                    let lang_total = 1 + crate::i18n::Locale::COUNT;
+                    self.appearance_lang_idx = (self.appearance_lang_idx + 1) % lang_total;
                     Effect::None
                 } else {
                     settings.fullscreen = !settings.fullscreen;
@@ -5950,6 +5965,15 @@ impl Setup {
                         }
                     }
                     Effect::Scheme
+                } else if sec == sec_lang {
+                    if self.appearance_lang_idx == 0 {
+                        settings.language = None;
+                    } else if let Some(&loc) =
+                        crate::i18n::Locale::ALL.get(self.appearance_lang_idx - 1)
+                    {
+                        settings.language = Some(loc.code().to_owned());
+                    }
+                    Effect::Language
                 } else {
                     settings.fullscreen = !settings.fullscreen;
                     Effect::Fullscreen

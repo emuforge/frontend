@@ -68,14 +68,15 @@ pub enum Page {
 
 impl Page {
     fn title(self) -> &'static str {
+        use crate::i18n::t;
         match self {
-            Self::Main => "Paused",
-            Self::SaveStates => "Save States",
-            Self::GameSaves => "Game Saves",
-            Self::Discs => "Change Disc",
-            Self::Controls => "Controls",
+            Self::Main => t("game_menu.paused"),
+            Self::SaveStates => t("game_menu.save_states"),
+            Self::GameSaves => t("game_menu.game_saves"),
+            Self::Discs => t("game_menu.swap_disc"),
+            Self::Controls => t("game_menu.controls"),
             Self::Settings(cat) => cat.label(),
-            Self::Report => "Report Compatibility / Bug",
+            Self::Report => t("game_menu.report"),
         }
     }
 
@@ -122,10 +123,13 @@ impl Ask {
     }
 
     fn buttons(self) -> (&'static str, &'static str) {
+        use crate::i18n::t;
         match self {
             Self::ReportAction(_, _) => ("Save & Keep Playing", "File Now on GitHub"),
-            Self::RestoreAllSettings | Self::RestoreControls => ("Cancel", "Restore Defaults"),
-            _ => ("No", "Yes"),
+            Self::RestoreAllSettings | Self::RestoreControls => {
+                (t("common.cancel"), t("game_menu.restore_defaults"))
+            }
+            _ => (t("common.no"), t("common.yes")),
         }
     }
 }
@@ -1481,19 +1485,20 @@ impl InGame {
                 }
                 // Resume and Quit are pinned as a button group over the list.
                 let mut rows = vec![
-                    Row::new("Resume", Does::Resume).detail("Return to the game"),
-                    Row::new("Quit Game", Does::Ask(Ask::Quit))
+                    Row::new(crate::i18n::t("game_menu.resume"), Does::Resume)
+                        .detail(crate::i18n::t("game_menu.resume_desc")),
+                    Row::new(crate::i18n::t("game_menu.quit_to_library"), Does::Ask(Ask::Quit))
                         .detail("Close the game and return to your library"),
                     Row::new("Game Profile", Does::CycleProfile(1))
                         .value(prof_label)
                         .detail(prof_detail),
-                    Row::new("Save States", Does::Open(Page::SaveStates))
+                    Row::new(crate::i18n::t("game_menu.save_states"), Does::Open(Page::SaveStates))
                         .value(slot_badge)
-                        .detail("Save your place or load a saved slot"),
-                    Row::new("Game Saves", Does::Open(Page::GameSaves))
-                        .detail("Back up, restore, import, or export in-game save files"),
-                    Row::new("Controls", Does::Open(Page::Controls))
-                        .detail("Game-only controller and keyboard button bindings"),
+                        .detail(crate::i18n::t("game_menu.save_states_desc")),
+                    Row::new(crate::i18n::t("game_menu.game_saves"), Does::Open(Page::GameSaves))
+                        .detail(crate::i18n::t("game_menu.game_saves_desc")),
+                    Row::new(crate::i18n::t("game_menu.controls"), Does::Open(Page::Controls))
+                        .detail(crate::i18n::t("game_menu.controls_desc")),
                 ];
                 if self.has_discs(game) {
                     rows.insert(rows.len() - 1, self.disc_row());

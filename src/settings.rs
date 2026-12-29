@@ -271,18 +271,19 @@ impl NavAction {
 
     /// Human-readable label shown in `Settings -> Controllers -> Navigation`.
     #[must_use]
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
+        use crate::i18n::t;
         match self {
-            Self::Confirm => "Confirm / Play",
-            Self::Back => "Back / Cancel",
-            Self::VersionsOrActions => "Versions / Actions",
-            Self::Search => "Search Library",
-            Self::QuickMenu => "Quick Menu / Settings",
-            Self::GameInfo => "Game Info / Details",
-            Self::PrevTab => "Previous System Tab",
-            Self::NextTab => "Next System Tab",
-            Self::PrevLetter => "Previous Letter",
-            Self::NextLetter => "Next Letter",
+            Self::Confirm => t("settings.controllers.nav_confirm"),
+            Self::Back => t("settings.controllers.nav_back"),
+            Self::VersionsOrActions => t("settings.controllers.nav_versions"),
+            Self::Search => t("settings.controllers.nav_search"),
+            Self::QuickMenu => t("settings.controllers.nav_quick_menu"),
+            Self::GameInfo => t("settings.controllers.nav_game_info"),
+            Self::PrevTab => t("settings.controllers.nav_prev_tab"),
+            Self::NextTab => t("settings.controllers.nav_next_tab"),
+            Self::PrevLetter => t("settings.controllers.nav_prev_letter"),
+            Self::NextLetter => t("settings.controllers.nav_next_letter"),
         }
     }
 
@@ -360,20 +361,21 @@ pub fn parse_nav_key_as_button(key_name: &str) -> Option<Button> {
 
 /// Friendly display label for a bound or unbound frontend navigation button.
 #[must_use]
-pub const fn pretty_nav_button(btn: Option<Button>) -> &'static str {
+pub fn pretty_nav_button(btn: Option<Button>) -> &'static str {
+    use crate::i18n::t;
     match btn {
-        Some(Button::South) => "South (A)",
-        Some(Button::East) => "East (B)",
-        Some(Button::West) => "West (X)",
-        Some(Button::North) => "North (Y)",
+        Some(Button::South) => t("settings.controllers.btn_south"),
+        Some(Button::East) => t("settings.controllers.btn_east"),
+        Some(Button::West) => t("settings.controllers.btn_west"),
+        Some(Button::North) => t("settings.controllers.btn_north"),
         Some(Button::L1) => "L1 / LB",
         Some(Button::R1) => "R1 / RB",
         Some(Button::L2) => "L2 / LT",
         Some(Button::R2) => "R2 / RT",
-        Some(Button::Start) => "Start",
-        Some(Button::Select) => "Select",
-        Some(_) => "Custom",
-        None => "Unbound",
+        Some(Button::Start) => t("settings.controllers.btn_start"),
+        Some(Button::Select) => t("settings.controllers.btn_select"),
+        Some(_) => t("common.custom"),
+        None => t("settings.controllers.unbound"),
     }
 }
 
@@ -515,6 +517,8 @@ pub struct Settings {
     /// Theme configuration (Dark/Light/Custom override, optional emulator theme, dynamic mode,
     /// and custom color palette).
     pub theme: ThemeSpec,
+    /// Optional explicit UI language tag (`None` = follow OS/browser hint automatically).
+    pub language: Option<String>,
     /// The order of regions for a game's usual version, by [`REGIONS`]' names.
     pub regions: Vec<String>,
     /// Fullscreen, on the desktop.
@@ -578,6 +582,7 @@ impl Default for Settings {
             folders: Vec::new(),
             view: Layout::Showcase,
             theme: ThemeSpec::default(),
+            language: None,
             regions: crate::groups::USUAL_REGIONS.iter().map(|&r| r.to_owned()).collect(),
             fullscreen: false,
             mobile_mode: false,
@@ -641,6 +646,15 @@ impl Settings {
                         Some(layout) => settings.view = layout,
                         None => return false,
                     },
+                    "language" => {
+                        if value.is_empty() || value.eq_ignore_ascii_case("auto") {
+                            settings.language = None;
+                        } else if let Some(loc) = crate::i18n::Locale::resolve(value) {
+                            settings.language = Some(loc.code().to_owned());
+                        } else {
+                            return false;
+                        }
+                    }
                     k if settings.theme.read_line(k, value).is_some() => {
                         if settings.theme.read_line(k, value) == Some(false) {
                             return false;
@@ -815,6 +829,9 @@ impl Settings {
              a line it does not know is kept.\n",
         );
         text.push_str(&format!("view = {}\n", self.view.key()));
+        if let Some(lang) = &self.language {
+            text.push_str(&format!("language = {lang}\n"));
+        }
         text.push_str(&self.theme.lines());
         text.push_str(&format!("sgdb_heroes = {}\n", on_off(self.sgdb_heroes)));
         text.push_str(&format!("sgdb_logos = {}\n", on_off(self.sgdb_logos)));

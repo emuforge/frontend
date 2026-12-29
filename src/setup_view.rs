@@ -106,6 +106,8 @@ pub enum Hit {
     PickThemeMode(ThemeMode),
     /// Appearance -> select or toggle an emulator theme (index into [`EMULATOR_THEMES`]).
     PickEmulatorTheme(usize),
+    /// Appearance -> pick UI language (`None` = Auto OS/browser hint, `Some(loc)` = explicit).
+    PickLanguage(Option<crate::i18n::Locale>),
     /// Appearance -> clear static emulator theme back to default emuforge Light/Dark.
     ClearEmulatorTheme,
     /// Appearance -> toggle live "Use emulator theme when selected".
@@ -3478,6 +3480,20 @@ impl SetupView {
         let emu_grid_h =
             emu_rows as f32 * emu_tile_h + (emu_rows.saturating_sub(1) as f32) * emu_gap;
         let emu_box_h = box_pad + 26.0 * u + emu_grid_h + box_pad;
+        let lang_cols: usize = if inner_w >= 540.0 * u {
+            4
+        } else if inner_w >= 340.0 * u {
+            3
+        } else {
+            2
+        };
+        let lang_total = 1 + crate::i18n::Locale::COUNT;
+        let lang_rows = lang_total.div_ceil(lang_cols);
+        let lang_tile_h = if mobile { 42.0 * u } else { 38.0 * u };
+        let lang_gap = 8.0 * u;
+        let lang_grid_h =
+            lang_rows as f32 * lang_tile_h + (lang_rows.saturating_sub(1) as f32) * lang_gap;
+        let lang_box_h = box_pad + 26.0 * u + lang_grid_h + box_pad;
         let mobile_mode_h = if !setup.facts.android { 56.0 * u + 14.0 * u } else { 0.0 };
         let fullscreen_h = if !mobile && !setup.facts.android { 54.0 * u + 14.0 * u } else { 0.0 };
         let restore_h = if mobile { 46.0 * u } else { 0.0 };
@@ -3491,6 +3507,8 @@ impl SetupView {
             + 16.0 * u
             + emu_box_h
             + 16.0 * u
+            + lang_box_h
+            + 16.0 * u
             + fullscreen_h
             + restore_h
             + 16.0 * u;
@@ -3498,6 +3516,8 @@ impl SetupView {
         self.max_scroll = (whole - area.h).max(0.0);
         if self.follow && !setup.sidebar_focus && !mobile {
             let after_style = style_block_h + mobile_mode_h;
+            let emu_top = after_style + 24.0 * u + layout_h + 18.0 * u + mode_box_h + 16.0 * u;
+            let lang_top = emu_top + emu_box_h + 16.0 * u;
             let target_y = match setup.appearance_section {
                 0 => 0.0,
                 1 => style_block_h,
@@ -3509,7 +3529,8 @@ impl SetupView {
                         - amb_row_h
                         - box_pad
                 }
-                5 => after_style + 24.0 * u + layout_h + 18.0 * u + mode_box_h + 16.0 * u,
+                5 => emu_top,
+                6 => lang_top,
                 _ => whole,
             };
             let target_h = match setup.appearance_section {
@@ -3519,6 +3540,7 @@ impl SetupView {
                 3 => mode_card_h + 48.0 * u,
                 4 => dyn_row_h + amb_row_h + 24.0 * u,
                 5 => emu_box_h.min(area.h),
+                6 => lang_box_h.min(area.h),
                 _ => fullscreen_h + 16.0 * u,
             };
             if target_y < self.scrolled {
@@ -3538,7 +3560,7 @@ impl SetupView {
         text.draw(
             canvas,
             (area.x + 4.0 * u, y + 15.0 * u),
-            "INTERFACE STYLE",
+            crate::i18n::t("settings.appearance.interface_style"),
             12.0 * u,
             section_face(theme),
             if sec_foc && setup.appearance_section == 0 {
@@ -3678,7 +3700,12 @@ impl SetupView {
                 sw_h,
             );
             let max_tw = (sw_r.x - (mm_r.x + 42.0 * u) - 10.0 * u).max(80.0 * u);
-            let mm_title = text.fit("Mobile Mode", 14.0 * u, Face::Bold, max_tw);
+            let mm_title = text.fit(
+                crate::i18n::t("settings.appearance.mobile_mode"),
+                14.0 * u,
+                Face::Bold,
+                max_tw,
+            );
             text.draw(
                 canvas,
                 (mm_r.x + 42.0 * u, mm_r.y + 25.0 * u),
@@ -3688,7 +3715,7 @@ impl SetupView {
                 c.text,
             );
             let mm_sub = text.fit(
-                "Touch-friendly handheld & phone layout with bottom navigation",
+                crate::i18n::t("settings.appearance.mobile_mode_desc"),
                 11.5 * u,
                 Face::Regular,
                 max_tw,
@@ -3728,7 +3755,11 @@ impl SetupView {
         text.draw(
             canvas,
             (area.x + 4.0 * u, y + 15.0 * u),
-            if mobile { "LIBRARY VIEW" } else { "COLLECTION VIEW PRESET" },
+            if mobile {
+                crate::i18n::t("settings.appearance.library_view")
+            } else {
+                crate::i18n::t("settings.appearance.collection_view_preset")
+            },
             12.0 * u,
             section_face(theme),
             if sec_foc && setup.appearance_section == sec_layout {
@@ -3762,7 +3793,11 @@ impl SetupView {
                     Face::Icons,
                     if active { c.accent } else { c.dim },
                 );
-                let label = if layout == Layout::Tiles { "Box Art Grid" } else { "List View" };
+                let label = if layout == Layout::Tiles {
+                    crate::i18n::t("layouts.box_art_grid")
+                } else {
+                    crate::i18n::t("layouts.list_view")
+                };
                 text.draw_centred(
                     canvas,
                     (r.x + r.w * 0.5, r.y + 64.0 * u),
@@ -3870,13 +3905,13 @@ impl SetupView {
         text.draw(
             canvas,
             (mode_box.x + box_pad, my + 14.0 * u),
-            "THEME MODE",
+            crate::i18n::t("settings.appearance.theme_mode"),
             12.0 * u,
             section_face(theme),
             section_col(theme, c.dim),
         );
         if settings.theme.mode.is_none() {
-            let badge = "Auto (OS)";
+            let badge = crate::i18n::t("settings.appearance.auto_os");
             let bw = text.width(badge, 11.0 * u, Face::Bold) + 14.0 * u;
             let br = Rect::new(mode_box.x + mode_box.w - box_pad - bw, my, bw, 20.0 * u);
             canvas.rounded(br, 10.0 * u, c.raised);
@@ -3941,9 +3976,9 @@ impl SetupView {
                 if active { c.text } else { c.dim },
             );
             let sub = match mode {
-                ThemeMode::Dark => "Dark base",
-                ThemeMode::Light => "Light base",
-                ThemeMode::Custom => "Edit colors",
+                ThemeMode::Dark => crate::i18n::t("settings.appearance.dark_base"),
+                ThemeMode::Light => crate::i18n::t("settings.appearance.light_base"),
+                ThemeMode::Custom => crate::i18n::t("settings.appearance.edit_colors"),
             };
             let sub_fit = text.fit(sub, 10.5 * u, Face::Regular, r.w - 8.0 * u);
             text.draw_centred(
@@ -3955,7 +3990,11 @@ impl SetupView {
                 if active && mode == ThemeMode::Custom { c.accent } else { c.dim },
             );
             if r.y + r.h > clip_top && r.y < clip_bot {
-                self.hits.push((r, Hit::PickThemeMode(mode)));
+                let y0 = r.y.max(clip_top);
+                let y1 = (r.y + r.h).min(clip_bot);
+                if y1 > y0 {
+                    self.hits.push((Rect::new(r.x, y0, r.w, y1 - y0), Hit::PickThemeMode(mode)));
+                }
             }
         }
         my += mode_card_h + 12.0 * u;
@@ -3991,8 +4030,12 @@ impl SetupView {
         }
 
         let text_max = (sw_r.x - dyn_r.x - 18.0 * u).max(80.0 * u);
-        let dyn_title =
-            text.fit("Use emulator theme when selected", 13.5 * u, Face::Bold, text_max);
+        let dyn_title = text.fit(
+            crate::i18n::t("settings.appearance.dynamic_theme"),
+            13.5 * u,
+            Face::Bold,
+            text_max,
+        );
         text.draw(
             canvas,
             (dyn_r.x + 12.0 * u, dyn_r.y + dyn_r.h * 0.43),
@@ -4257,10 +4300,104 @@ impl SetupView {
 
         y += emu_box_h + 16.0 * u;
 
-        // 4. Desktop Fullscreen toggle
+        // 4. Language selector (Auto OS/Browser + 16 native autonyms)
+        let sec_lang = sec_emu + 1;
+        let lang_box = Rect::new(area.x, y, area.w, lang_box_h);
+        canvas.rounded(lang_box, 14.0 * u, c.panel);
+        canvas.outline(
+            lang_box,
+            14.0 * u,
+            if sec_foc && setup.appearance_section == sec_lang { 2.0 * u } else { 1.0 * u },
+            if sec_foc && setup.appearance_section == sec_lang { c.accent } else { c.high },
+        );
+        let mut ly = lang_box.y + box_pad;
+        text.draw(
+            canvas,
+            (lang_box.x + box_pad, ly + 14.0 * u),
+            crate::i18n::t("settings.appearance.language"),
+            12.0 * u,
+            section_face(theme),
+            section_col(theme, c.dim),
+        );
+        if settings.language.is_none() {
+            let auto_badge = crate::i18n::t("settings.appearance.auto_os");
+            let bw = text.width(auto_badge, 11.0 * u, Face::Bold) + 14.0 * u;
+            let br = Rect::new(lang_box.x + lang_box.w - box_pad - bw, ly, bw, 20.0 * u);
+            canvas.rounded(br, 10.0 * u, c.raised);
+            text.draw_centred(
+                canvas,
+                (br.x + br.w * 0.5, br.y + 14.0 * u),
+                auto_badge,
+                11.0 * u,
+                Face::Bold,
+                c.dim,
+            );
+        }
+        ly += 26.0 * u;
+
+        let lang_tile_w = (inner_w - lang_gap * (lang_cols - 1) as f32) / lang_cols as f32;
+        for idx in 0..lang_total {
+            let col = idx % lang_cols;
+            let row = idx / lang_cols;
+            let r = Rect::new(
+                lang_box.x + box_pad + col as f32 * (lang_tile_w + lang_gap),
+                ly + row as f32 * (lang_tile_h + lang_gap),
+                lang_tile_w,
+                lang_tile_h,
+            );
+            let choice =
+                if idx == 0 { None } else { crate::i18n::Locale::ALL.get(idx - 1).copied() };
+            let active = match choice {
+                None => settings.language.is_none(),
+                Some(loc) => settings.language.as_deref() == Some(loc.code()),
+            };
+            let foc =
+                sec_foc && setup.appearance_section == sec_lang && setup.appearance_lang_idx == idx;
+            canvas.rounded(
+                r,
+                10.0 * u,
+                if foc {
+                    c.high
+                } else if active {
+                    c.raised
+                } else {
+                    c.background
+                },
+            );
+            canvas.outline(
+                r,
+                10.0 * u,
+                if foc || active { 2.0 * u } else { 1.0 * u },
+                if foc || active { c.accent } else { c.high },
+            );
+            let raw_lbl = match choice {
+                None => crate::i18n::t("settings.appearance.auto_system"),
+                Some(loc) => loc.autonym(),
+            };
+            let lbl = text.fit(raw_lbl, 12.5 * u, Face::Bold, r.w - 12.0 * u);
+            text.draw_centred(
+                canvas,
+                (r.x + r.w * 0.5, r.y + r.h * 0.5 + 4.5 * u),
+                &lbl,
+                12.5 * u,
+                Face::Bold,
+                if active || foc { c.text } else { c.dim },
+            );
+            if r.y + r.h > clip_top && r.y < clip_bot {
+                let y0 = r.y.max(clip_top);
+                let y1 = (r.y + r.h).min(clip_bot);
+                if y1 > y0 {
+                    self.hits.push((Rect::new(r.x, y0, r.w, y1 - y0), Hit::PickLanguage(choice)));
+                }
+            }
+        }
+
+        y += lang_box_h + 16.0 * u;
+
+        // 5. Desktop Fullscreen toggle
         if !mobile && !setup.facts.android {
             let fs_r = Rect::new(area.x, y, area.w, 54.0 * u);
-            let fs_foc = sec_foc && setup.appearance_section == sec_emu + 1;
+            let fs_foc = sec_foc && setup.appearance_section == sec_lang + 1;
             canvas.rounded(fs_r, 12.0 * u, if fs_foc { c.high } else { c.panel });
             canvas.outline(
                 fs_r,
@@ -4279,7 +4416,7 @@ impl SetupView {
             text.draw(
                 canvas,
                 (fs_r.x + 42.0 * u, fs_r.y + 26.0 * u),
-                "Fullscreen",
+                crate::i18n::t("settings.appearance.fullscreen"),
                 14.0 * u,
                 Face::Bold,
                 c.text,
@@ -4287,7 +4424,7 @@ impl SetupView {
             text.draw(
                 canvas,
                 (fs_r.x + 42.0 * u, fs_r.y + 44.0 * u),
-                "Fill your entire screen (F11 or Alt+Enter also toggles)",
+                crate::i18n::t("settings.appearance.fullscreen_desc"),
                 11.5 * u,
                 Face::Regular,
                 c.dim,

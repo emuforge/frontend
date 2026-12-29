@@ -86,6 +86,26 @@ and coming back, and turning the phone during a game.
   `credentials.toml`, forcing `online = off`, and blurring sensitive paths in settings views) so
   personal saves and API keys are never touched or exposed.
 
+## Internationalization (i18n)
+
+User-facing UI strings live in `assets/i18n/*.json` across 16 locales (`en`, `es`, `pt`, `fr`, `de`,
+`it`, `nl`, `pl`, `ru`, `tr`, `vi`, `da`, `ja`, `zh-CN`, `zh-TW`, `ko`) and are accessed via
+`crate::i18n::t` / `crate::i18n::tf`. On desktop and mobile, the default `Auto (System)` language
+reads OS locale hints (`forge_app::locale::system_locales()`, overridable via `EMUFORGE_LANG=es-MX`
+for testing) or an explicit `language = <code>` setting from **Settings -> Appearance -> Language**.
+
+Whenever you add or change user-facing strings:
+
+1. Update all 16 JSON files in `assets/i18n/` with identical key names and `{placeholder}` variables.
+2. If you added new CJK or Korean characters, rebuild the compact fallback font subset:
+
+   ```sh
+   python3 tools/subset_cjk.py
+   ```
+
+3. Run `cargo test` to verify 100% key parity, placeholder parity, font glyph coverage, and
+   `emuforge --agent` multi-locale layout lints.
+
 ## The arcade
 
 - **A game is known by its set's name**, which is its ZIP's. The core says which set a ZIP is, its full name and its

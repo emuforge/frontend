@@ -2957,6 +2957,13 @@ pub enum Face {
     Prompts,
 }
 
+/// Internal cache key face distinguishing built-in Noto faces from the CJK fallback font.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum GlyphFace {
+    Builtin(Face),
+    Cjk,
+}
+
 const ATLAS_SIZE: u32 = 1024;
 /// Upper bound on cached CPU glyph bitmaps before resetting on font-size churn.
 const MAX_CPU_GLYPHS: usize = 4096;
@@ -2968,7 +2975,7 @@ struct GlyphAtlas {
     cursor_x: u32,
     cursor_y: u32,
     row_h: u32,
-    uvs: HashMap<(Face, GlyphId, u32), [f32; 4]>,
+    uvs: HashMap<(GlyphFace, GlyphId, u32), [f32; 4]>,
     /// Previous atlas textures rotated out mid-frame; freed on the next frame so earlier draw
     /// commands in the current frame keep valid texture references.
     retired: Vec<u64>,
@@ -3011,7 +3018,7 @@ impl GlyphAtlas {
     fn uv_for(
         &mut self,
         frame: &mut UiFrame,
-        key: (Face, GlyphId, u32),
+        key: (GlyphFace, GlyphId, u32),
         gw: u32,
         gh: u32,
         cover: &[u8],
@@ -3079,12 +3086,17 @@ struct SharedFonts {
     serif_bold: FontRef<'static>,
     icons: FontRef<'static>,
     prompts: FontRef<'static>,
+    cjk: Option<FontRef<'static>>,
 }
 
 fn shared_fonts() -> &'static SharedFonts {
     static FONTS: std::sync::OnceLock<SharedFonts> = std::sync::OnceLock::new();
     FONTS.get_or_init(|| {
         let font = |bytes| FontRef::try_from_slice(bytes).expect("the built-in font is a font");
+        #[cfg(has_cjk_subset_font)]
+        let cjk = Some(font(include_bytes!("../assets/fonts/NotoSansCJK-Subset.otf")));
+        #[cfg(not(has_cjk_subset_font))]
+        let cjk = None;
         SharedFonts {
             regular: font(include_bytes!("../assets/fonts/NotoSans-Regular.ttf")),
             bold: font(include_bytes!("../assets/fonts/NotoSans-Bold.ttf")),
@@ -3094,14 +3106,50 @@ fn shared_fonts() -> &'static SharedFonts {
             serif_bold: font(include_bytes!("../assets/fonts/NotoSerif-Bold.ttf")),
             icons: font(include_bytes!("../assets/fonts/Phosphor.ttf")),
             prompts: font(include_bytes!("../assets/fonts/PromptFont.ttf")),
+            cjk,
         }
     })
+}
+
+/// Returns `true` for CJK ideographs, kana, and fullwidth characters that allow line breaks
+/// between adjacent characters without spaces.
+fn is_cjk_char(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x3000..=0x30FF
+            | 0x3400..=0x4DBF
+            | 0x4E00..=0x9FFF
+            | 0xF900..=0xFAFF
+            | 0xFF00..=0xFFEF
+    )
+}
+
+/// Characters that should stay attached to the preceding CJK character instead of starting a line.
+fn is_cjk_closing_punct(c: char) -> bool {
+    matches!(
+        c,
+        '。' | '、'
+            | '！'
+            | '？'
+            | '：'
+            | '；'
+            | '，'
+            | '．'
+            | '）'
+            | '】'
+            | '」'
+            | '』'
+            | '》'
+            | '〉'
+            | '…'
+            | '・'
+    )
 }
 
 /// Text: its fonts, and the glyphs made so far.
 pub struct Text {
     fonts: &'static SharedFonts,
-    glyphs: HashMap<(Face, GlyphId, u32), Option<Glyph>>,
+    glyphs: HashMap<(GlyphFace, GlyphId, u32), Option<Glyph>>,
     atlas: GlyphAtlas,
     least: f32,
 }
@@ -3141,19 +3189,51 @@ impl Text {
         }
     }
 
+    fn font_for(&self, face: GlyphFace) -> &FontRef<'static> {
+        match face {
+            GlyphFace::Builtin(f) => self.font(f),
+            GlyphFace::Cjk => self.fonts.cjk.as_ref().unwrap_or(&self.fonts.regular),
+        }
+    }
+
+    fn resolve_glyph(&self, face: Face, c: char) -> (GlyphFace, GlyphId) {
+        let primary = self.font(face);
+        let id = primary.glyph_id(c);
+        if id != GlyphId(0) || matches!(face, Face::Icons | Face::Prompts) {
+            return (GlyphFace::Builtin(face), id);
+        }
+        if let Some(cjk) = &self.fonts.cjk {
+            let cid = cjk.glyph_id(c);
+            if cid != GlyphId(0) {
+                return (GlyphFace::Cjk, cid);
+            }
+        }
+        (GlyphFace::Builtin(face), id)
+    }
+
+    /// Returns `true` when `c` has a non-missing glyph in `face` or the bundled CJK fallback font.
+    #[must_use]
+    pub fn has_glyph(&self, c: char, face: Face) -> bool {
+        let (_, id) = self.resolve_glyph(face, c);
+        id != GlyphId(0)
+    }
+
     /// How wide `text` is at `size` pixels.
     pub fn width(&self, text: &str, size: f32, face: Face) -> f32 {
         let size = self.size(size, face);
-        let font = self.font(face).as_scaled(PxScale::from(size));
+        let scale = PxScale::from(size);
         let mut width = 0.0;
-        let mut before = None;
+        let mut before: Option<(GlyphFace, GlyphId)> = None;
         for c in text.chars() {
-            let id = font.glyph_id(c);
-            if let Some(before) = before {
-                width += font.kern(before, id);
+            let (gf, id) = self.resolve_glyph(face, c);
+            let scaled = self.font_for(gf).as_scaled(scale);
+            if let Some((bf, bid)) = before
+                && bf == gf
+            {
+                width += scaled.kern(bid, id);
             }
-            width += font.h_advance(id);
-            before = Some(id);
+            width += scaled.h_advance(id);
+            before = Some((gf, id));
         }
         width
     }
@@ -3194,21 +3274,27 @@ impl Text {
         if width <= 0.0 || text.is_empty() {
             return Cow::Borrowed("");
         }
-        let font = self.font(face).as_scaled(PxScale::from(size));
-        let ell_id = font.glyph_id('…');
-        let ell_w = font.h_advance(ell_id);
+        let scale = PxScale::from(size);
+        let primary = self.font(face).as_scaled(scale);
+        let ell_id = primary.glyph_id('…');
+        let ell_w = primary.h_advance(ell_id);
         let mut total = 0.0f32;
-        let mut before = None;
+        let mut before: Option<(GlyphFace, GlyphId)> = None;
         let mut best_end: Option<usize> = None;
         for (idx, c) in text.char_indices() {
-            let id = font.glyph_id(c);
-            if let Some(prev) = before {
-                total += font.kern(prev, id);
+            let (gf, id) = self.resolve_glyph(face, c);
+            let scaled = self.font_for(gf).as_scaled(scale);
+            if let Some((bf, prev)) = before
+                && bf == gf
+            {
+                total += scaled.kern(prev, id);
             }
-            total += font.h_advance(id);
-            before = Some(id);
+            total += scaled.h_advance(id);
+            before = Some((gf, id));
             let end = idx + c.len_utf8();
-            if total + ell_w <= width && total + font.kern(id, ell_id) + ell_w <= width {
+            let ell_kern =
+                if gf == GlyphFace::Builtin(face) { primary.kern(id, ell_id) } else { 0.0 };
+            if total + ell_w <= width && total + ell_kern + ell_w <= width {
                 best_end = Some(end);
             }
         }
@@ -3235,48 +3321,93 @@ impl Text {
         if self.width(text, size, face) <= width {
             return text;
         }
-        let font = self.font(face).as_scaled(PxScale::from(size));
+        let scale = PxScale::from(size);
         let mut total = 0.0f32;
-        let mut after: Option<GlyphId> = None;
+        let mut after: Option<(GlyphFace, GlyphId)> = None;
         let mut start = text.len();
         for (idx, c) in text.char_indices().rev() {
-            let id = font.glyph_id(c);
-            let step = font.h_advance(id) + after.map_or(0.0, |next| font.kern(id, next));
+            let (gf, id) = self.resolve_glyph(face, c);
+            let scaled = self.font_for(gf).as_scaled(scale);
+            let kern = after
+                .and_then(|(af, next)| (af == gf).then(|| scaled.kern(id, next)))
+                .unwrap_or(0.0);
+            let step = scaled.h_advance(id) + kern;
             if total + step > width {
                 break;
             }
             total += step;
-            after = Some(id);
+            after = Some((gf, id));
             start = idx;
         }
         &text[start..]
     }
 
     /// `text` broken into lines no wider than `width`, at most `lines` of them; the last one is
-    /// cut when there is more (linear in character count).
+    /// cut when there is more (linear in character count, with CJK character-break support).
     pub fn wrap(&self, text: &str, size: f32, face: Face, width: f32, lines: usize) -> Vec<String> {
         let size = self.size(size, face);
         if lines == 0 || width <= 0.0 || text.is_empty() {
             return Vec::new();
         }
-        let font = self.font(face).as_scaled(PxScale::from(size));
-        let space_id = font.glyph_id(' ');
-        let space_w = font.h_advance(space_id);
+        let scale = PxScale::from(size);
+        let primary = self.font(face).as_scaled(scale);
+        let space_id = primary.glyph_id(' ');
+        let space_w = primary.h_advance(space_id);
 
-        let measure_word = |word: &str| -> (f32, Option<GlyphId>, Option<GlyphId>) {
+        // Tokenize into `(slice, preceded_by_space)` segments: whitespace separates Latin/Cyrillic/
+        // Hangul words, while CJK characters break individually (keeping closing punctuation glued).
+        let mut tokens: Vec<(&str, bool)> = Vec::new();
+        let mut chars = text.char_indices().peekable();
+        let mut had_space = false;
+        while let Some((start, c)) = chars.next() {
+            if c.is_whitespace() {
+                had_space = true;
+                continue;
+            }
+            if is_cjk_char(c) {
+                let mut end = start + c.len_utf8();
+                while let Some(&(next_idx, next_c)) = chars.peek() {
+                    if is_cjk_closing_punct(next_c) {
+                        end = next_idx + next_c.len_utf8();
+                        chars.next();
+                    } else {
+                        break;
+                    }
+                }
+                tokens.push((&text[start..end], had_space));
+                had_space = false;
+            } else {
+                let mut end = start + c.len_utf8();
+                while let Some(&(next_idx, next_c)) = chars.peek() {
+                    if next_c.is_whitespace() || is_cjk_char(next_c) {
+                        break;
+                    }
+                    end = next_idx + next_c.len_utf8();
+                    chars.next();
+                }
+                tokens.push((&text[start..end], had_space));
+                had_space = false;
+            }
+        }
+
+        type GlyphRun = (f32, Option<(GlyphFace, GlyphId)>, Option<(GlyphFace, GlyphId)>);
+        let measure_seg = |seg: &str| -> GlyphRun {
             let mut w = 0.0f32;
             let mut first = None;
-            let mut prev = None;
-            for c in word.chars() {
-                let id = font.glyph_id(c);
+            let mut prev: Option<(GlyphFace, GlyphId)> = None;
+            for c in seg.chars() {
+                let (gf, id) = self.resolve_glyph(face, c);
+                let scaled = self.font_for(gf).as_scaled(scale);
                 if first.is_none() {
-                    first = Some(id);
+                    first = Some((gf, id));
                 }
-                if let Some(p) = prev {
-                    w += font.kern(p, id);
+                if let Some((pf, pid)) = prev
+                    && pf == gf
+                {
+                    w += scaled.kern(pid, id);
                 }
-                w += font.h_advance(id);
-                prev = Some(id);
+                w += scaled.h_advance(id);
+                prev = Some((gf, id));
             }
             (w, first, prev)
         };
@@ -3284,40 +3415,62 @@ impl Text {
         let mut all: Vec<String> = Vec::with_capacity(lines.min(8));
         let mut line = String::new();
         let mut line_w = 0.0f32;
-        let mut line_last: Option<GlyphId> = None;
+        let mut line_last: Option<(GlyphFace, GlyphId)> = None;
         let mut overflowed = false;
 
-        for word in text.split_whitespace() {
+        for (seg, sep_space) in tokens {
             if all.len() + 1 == lines && overflowed {
-                line.push(' ');
-                line.push_str(word);
+                if sep_space && !line.is_empty() {
+                    line.push(' ');
+                }
+                line.push_str(seg);
                 continue;
             }
-            let (word_w, first_id, last_id) = measure_word(word);
+            let (seg_w, first_id, last_id) = measure_seg(seg);
             if line.is_empty() {
-                line.push_str(word);
-                line_w = word_w;
+                line.push_str(seg);
+                line_w = seg_w;
                 line_last = last_id;
                 continue;
             }
-            let join_w = line_last.map_or(0.0, |p| font.kern(p, space_id))
-                + space_w
-                + first_id.map_or(0.0, |n| font.kern(space_id, n))
-                + word_w;
+            let join_w = if sep_space {
+                let k1 = line_last
+                    .and_then(|(lf, lid)| {
+                        (lf == GlyphFace::Builtin(face)).then(|| primary.kern(lid, space_id))
+                    })
+                    .unwrap_or(0.0);
+                let k2 = first_id
+                    .and_then(|(ff, fid)| {
+                        (ff == GlyphFace::Builtin(face)).then(|| primary.kern(space_id, fid))
+                    })
+                    .unwrap_or(0.0);
+                k1 + space_w + k2 + seg_w
+            } else {
+                let k = match (line_last, first_id) {
+                    (Some((lf, lid)), Some((ff, fid))) if lf == ff => {
+                        self.font_for(lf).as_scaled(scale).kern(lid, fid)
+                    }
+                    _ => 0.0,
+                };
+                k + seg_w
+            };
             if line_w + join_w <= width {
-                line.push(' ');
-                line.push_str(word);
+                if sep_space {
+                    line.push(' ');
+                }
+                line.push_str(seg);
                 line_w += join_w;
                 line_last = last_id;
             } else if all.len() + 1 == lines {
-                // On the final allowed line, append the remaining word(s) so `fit` adds "…" cleanly.
-                line.push(' ');
-                line.push_str(word);
+                if sep_space {
+                    line.push(' ');
+                }
+                line.push_str(seg);
                 overflowed = true;
             } else {
                 all.push(std::mem::take(&mut line));
-                line.push_str(word);
-                line_w = word_w;
+                line.push_str(seg);
+                line_w = seg_w;
                 line_last = last_id;
             }
         }
@@ -3383,20 +3536,21 @@ impl Text {
             return w;
         }
         let scale = PxScale::from(size);
-        let font = self.font(face).clone();
-        let scaled = font.as_scaled(scale);
         let mut pen = x;
-        let mut before = None;
+        let mut before: Option<(GlyphFace, GlyphId)> = None;
         let key = (size * 4.0).round() as u32;
         for c in text.chars() {
-            let id = scaled.glyph_id(c);
+            let (gf, id) = self.resolve_glyph(face, c);
+            let font = self.font_for(gf).clone();
+            let scaled = font.as_scaled(scale);
             let advance = scaled.h_advance(id);
-            let kern = before.map_or(0.0, |b| scaled.kern(b, id));
+            let kern =
+                before.and_then(|(bf, b)| (bf == gf).then(|| scaled.kern(b, id))).unwrap_or(0.0);
             pen += kern;
-            if self.glyphs.len() >= MAX_CPU_GLYPHS && !self.glyphs.contains_key(&(face, id, key)) {
+            if self.glyphs.len() >= MAX_CPU_GLYPHS && !self.glyphs.contains_key(&(gf, id, key)) {
                 self.glyphs.clear();
             }
-            let glyph = self.glyphs.entry((face, id, key)).or_insert_with(|| {
+            let glyph = self.glyphs.entry((gf, id, key)).or_insert_with(|| {
                 let outline = font.outline_glyph(id.with_scale(scale))?;
                 let bounds = outline.px_bounds();
                 let width = bounds.width() as u32;
@@ -3417,7 +3571,7 @@ impl Text {
                 if let Target::Gpu(frame) = &mut canvas.target {
                     if let Some(uv) = self.atlas.uv_for(
                         frame,
-                        (face, id, key),
+                        (gf, id, key),
                         glyph.width,
                         gh as u32,
                         &glyph.cover,
@@ -3433,7 +3587,7 @@ impl Text {
                         });
                     }
                     pen += advance;
-                    before = Some(id);
+                    before = Some((gf, id));
                     continue;
                 }
                 let (cx0, cy0, cx1, cy1) = canvas.clip;
@@ -3459,7 +3613,7 @@ impl Text {
                 }
             }
             pen += advance;
-            before = Some(id);
+            before = Some((gf, id));
         }
         pen - x
     }
@@ -3900,5 +4054,20 @@ mod tests {
             static_lints.iter().any(|w| w.code == "text_clipped"),
             "static clip must still flag overflowing text: {static_lints:?}"
         );
+    }
+
+    #[test]
+    fn wrap_breaks_cjk_without_inserting_spaces() {
+        let text = Text::new();
+        let sample = "日本語のゲームライブラリ設定画面です。";
+        let lines = text.wrap(sample, 16.0, Face::Regular, 90.0, 4);
+        assert!(lines.len() >= 2, "expected CJK text to wrap across multiple lines: {lines:?}");
+        for line in &lines {
+            assert!(!line.contains(' '), "CJK wrap must not insert spaces: {lines:?}");
+            assert!(
+                !line.starts_with('。'),
+                "closing punctuation must not start a line: {lines:?}"
+            );
+        }
     }
 }

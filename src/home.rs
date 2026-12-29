@@ -86,11 +86,12 @@ impl Layout {
 
     /// Display name.
     pub fn label(self) -> &'static str {
+        use crate::i18n::t;
         match self {
-            Self::List => "List & Details",
-            Self::Tiles => "Box Art Grid",
-            Self::Showcase => "Hero Showcase",
-            Self::Compact => "Compact Table",
+            Self::List => t("layouts.list_view"),
+            Self::Tiles => t("layouts.box_art_grid"),
+            Self::Showcase => t("layouts.showcase"),
+            Self::Compact => t("layouts.compact"),
         }
     }
 
@@ -1806,8 +1807,8 @@ impl Home {
     /// Short display label for the active tab (used by the search scope checkbox).
     pub(crate) fn active_tab_label(&self) -> &'static str {
         match self.active_tab() {
-            TabKind::Favorites => "Favorites",
-            TabKind::All => "All",
+            TabKind::Favorites => crate::i18n::t("tabs.favorites"),
+            TabKind::All => crate::i18n::t("tabs.all"),
             TabKind::System(s) => SYSTEMS[s].label,
         }
     }
@@ -2072,11 +2073,11 @@ impl Home {
     /// Primary launch button `(Hit, label)` rendered in the `Details(0)` hero slot.
     pub(crate) fn primary_launch(&self) -> (Hit, &'static str) {
         if self.picker_open() {
-            return (Hit::DetailStream, "Switch Game");
+            return (Hit::DetailStream, crate::i18n::t("room.change_game"));
         }
         match self.chosen_launch_caps() {
-            (false, true) => (Hit::DetailStream, "Stream"),
-            _ => (Hit::DetailPlay, "Play"),
+            (false, true) => (Hit::DetailStream, crate::i18n::t("common.stream")),
+            _ => (Hit::DetailPlay, crate::i18n::t("common.play")),
         }
     }
 
@@ -2088,10 +2089,15 @@ impl Home {
         let mp = self.allows_multiplayer();
         match (self.chosen_launch_caps(), mp) {
             ((true, true), true) => {
-                vec![("Stream", Hit::DetailStream, 1), ("Co-op", Hit::DetailMultiStream, 2)]
+                vec![
+                    (crate::i18n::t("common.stream"), Hit::DetailStream, 1),
+                    (crate::i18n::t("common.coop"), Hit::DetailMultiStream, 2),
+                ]
             }
-            ((true, true), false) => vec![("Stream", Hit::DetailStream, 1)],
-            ((false, true), true) => vec![("Co-op", Hit::DetailMultiStream, 1)],
+            ((true, true), false) => vec![(crate::i18n::t("common.stream"), Hit::DetailStream, 1)],
+            ((false, true), true) => {
+                vec![(crate::i18n::t("common.coop"), Hit::DetailMultiStream, 1)]
+            }
             _ => Vec::new(),
         }
     }
@@ -7189,13 +7195,23 @@ impl Home {
         // Primary CTA: Add ROM Folder + Secondary: Connect to Server (native) + Open Settings
         let mut btns: Vec<(&str, &str, Hit, bool)> = Vec::new();
         if !self.picker_hides(Hit::EmptyAddFolder) {
-            btns.push((ui::PLUS, "Add ROM Folder", Hit::EmptyAddFolder, true));
+            btns.push((
+                ui::PLUS,
+                crate::i18n::t("settings.library.add_folder"),
+                Hit::EmptyAddFolder,
+                true,
+            ));
         }
         if !cfg!(target_family = "wasm") && !self.picker_hides(Hit::EmptyPair) {
-            btns.push((ui::CLOUD_DOWN, "Connect to Server", Hit::EmptyPair, false));
+            btns.push((
+                ui::CLOUD_DOWN,
+                crate::i18n::t("settings.server.pair_server"),
+                Hit::EmptyPair,
+                false,
+            ));
         }
         if !self.picker_hides(Hit::Settings) {
-            btns.push((ui::GEAR, "Settings", Hit::Settings, false));
+            btns.push((ui::GEAR, crate::i18n::t("common.settings"), Hit::Settings, false));
         }
         let gap = 12.0 * u;
         let btn_h = 44.0 * u;

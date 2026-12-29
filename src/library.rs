@@ -71,23 +71,25 @@ impl IdKind {
 
     /// Short UI badge label.
     #[must_use]
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
+        use crate::i18n::t;
         match self {
-            Self::None => "Unidentified",
-            Self::Name => "Name Match",
-            Self::Hash => "Verified",
-            Self::Manual => "Manual",
+            Self::None => t("match_kind.none"),
+            Self::Name => t("match_kind.name"),
+            Self::Hash => t("match_kind.hash"),
+            Self::Manual => t("match_kind.manual"),
         }
     }
 
     /// Longer explanation shown in the Game Info overlay.
     #[must_use]
-    pub const fn description(self) -> &'static str {
+    pub fn description(self) -> &'static str {
+        use crate::i18n::t;
         match self {
-            Self::None => "Unidentified - open Identify to match or deep scan",
-            Self::Name => "Matched by filename (deep scan to verify content hash)",
-            Self::Hash => "Verified by content hash / core header",
-            Self::Manual => "Manually linked by player",
+            Self::None => t("match_kind.none_desc"),
+            Self::Name => t("match_kind.name_desc"),
+            Self::Hash => t("match_kind.hash_desc"),
+            Self::Manual => t("match_kind.manual_desc"),
         }
     }
 

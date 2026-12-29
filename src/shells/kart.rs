@@ -45,12 +45,13 @@ use super::{
 
 /// KART-specific display label for each [`Layout`] slot.
 #[must_use]
-pub(crate) const fn kart_view_label(layout: Layout) -> &'static str {
+pub(crate) fn kart_view_label(layout: Layout) -> &'static str {
+    use crate::i18n::t;
     match layout {
-        Layout::Tiles => "Rack",
-        Layout::Showcase => "Marquee",
-        Layout::List => "Spines",
-        Layout::Compact => "Catalog",
+        Layout::Tiles => t("layouts.rack"),
+        Layout::Showcase => t("layouts.cabinet"),
+        Layout::List => t("layouts.shelf"),
+        Layout::Compact => t("layouts.ticker"),
     }
 }
 
@@ -195,12 +196,12 @@ pub fn draw(home: &mut Home, canvas: &mut Canvas<'_>, u: f32) -> Rect {
         footer,
         &theme,
         &[
-            ("A", "Play"),
+            ("A", crate::i18n::t("common.play")),
             ("X", west_short),
-            ("Y", "Search"),
-            ("Tab", "View"),
-            ("Start", "Menu"),
-            ("LB/RB", "Consoles"),
+            ("Y", crate::i18n::t("common.search")),
+            ("Tab", crate::i18n::t("common.view")),
+            ("Start", crate::i18n::t("common.menu")),
+            ("LB/RB", crate::i18n::t("common.systems")),
         ],
         Some("Right-click for actions"),
         toast,
@@ -2711,10 +2712,20 @@ fn draw_mobile_portrait(
     home.kart_nav.has_mobile_dock = true;
 
     let tabs_nav: Vec<(&str, &str, Hit, bool)> = [
-        ("Rack", ui::GRID, Hit::MobileLibraryTab, !home.systems_sheet && !home.search.open),
-        ("Systems", ui::CONTROLLER, Hit::MobileSystemsSheet, home.systems_sheet),
-        ("Search", ui::SEARCH, Hit::Search, home.search.open),
-        ("Settings", ui::GEAR, Hit::Settings, false),
+        (
+            crate::i18n::t("layouts.rack"),
+            ui::GRID,
+            Hit::MobileLibraryTab,
+            !home.systems_sheet && !home.search.open,
+        ),
+        (
+            crate::i18n::t("common.systems"),
+            ui::CONTROLLER,
+            Hit::MobileSystemsSheet,
+            home.systems_sheet,
+        ),
+        (crate::i18n::t("common.search"), ui::SEARCH, Hit::Search, home.search.open),
+        (crate::i18n::t("common.settings"), ui::GEAR, Hit::Settings, false),
     ]
     .into_iter()
     .filter(|&(_, _, hit, _)| !home.picker_hides(hit))

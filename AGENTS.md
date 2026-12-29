@@ -159,7 +159,25 @@ render loops.
     cards, Appearance Emulator Themes), pair the lazily cached emulator text
     wordmark (`style::draw_wordmark_badge`) alongside the readable system name.
 
-## 7. Verification before committing
+## 7. Internationalization (16 locales, mandatory)
+
+All user-facing UI strings must stay localized across all 16 supported languages
+(`en`, `es`, `pt`, `fr`, `de`, `it`, `nl`, `pl`, `ru`, `tr`, `vi`, `da`, `ja`,
+`zh-CN`, `zh-TW`, `ko`). See `harness/guides/i18n.md` for full rules.
+
+- **Use `crate::i18n::t` / `tf`:** never introduce hardcoded user-facing English
+  strings in new UI code. Add dotted keys to `assets/i18n/en.json` and update all
+  15 other `assets/i18n/*.json` files in the same change.
+- **Zero draw-time I/O and zero allocation:** `i18n::t` returns `&'static str`
+  from an embedded `OnceLock` table; `i18n::current()` is a single atomic load.
+- **CJK glyph coverage:** whenever new Japanese, Chinese, or Korean characters are
+  added to `assets/i18n/{ja,zh-CN,zh-TW,ko}.json`, regenerate
+  `assets/fonts/NotoSansCJK-Subset.otf` with `python3 tools/subset_cjk.py`.
+- **Verify layout expansion:** `cargo test` enforces 100% key parity, placeholder
+  parity, bundled font glyph coverage, and `emuforge --agent` layout lints across
+  longer (`de`, `es`) and CJK (`ja`, `zh-TW`) locales.
+
+## 8. Verification before committing
 
 Run in `repos/frontend`:
 

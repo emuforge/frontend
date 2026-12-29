@@ -101,6 +101,7 @@ pub(crate) fn inspect_home(home: &mut Home, size: (u32, u32), out: &mut UiRecord
             } else {
                 "dark"
             },
+            "locale": crate::i18n::current().code(),
         }),
     });
 
@@ -339,6 +340,7 @@ pub(crate) fn inspect_setup(
             } else {
                 "dark"
             },
+            "locale": crate::i18n::current().code(),
         }),
     });
 
@@ -1036,6 +1038,19 @@ fn describe_setup_hit(
             m.role = UiRole::Choice;
             m.label = format!("{mode:?}");
             m.selected = settings.theme.mode == Some(mode);
+            m.pad_focusable = true;
+        }
+        SetupHit::PickLanguage(choice) => {
+            m.role = UiRole::Choice;
+            m.group = Some("language".into());
+            m.label = match choice {
+                None => crate::i18n::t("settings.appearance.auto_system").into(),
+                Some(loc) => loc.autonym().into(),
+            };
+            m.selected = match choice {
+                None => settings.language.is_none(),
+                Some(loc) => settings.language.as_deref() == Some(loc.code()),
+            };
             m.pad_focusable = true;
         }
         SetupHit::ToggleAmbientHero => {
@@ -5650,6 +5665,48 @@ mod tests {
                     "path": out.display().to_string(),
                     "annotate": false,
                 }));
+            }
+        }
+    }
+
+    #[test]
+    fn locale_switch_updates_appearance_and_keeps_layouts_lint_free() {
+        let (_tmp, mut front) = make_front();
+        front.open_settings(Some(crate::setup::Category::Appearance));
+        let mut host = AgentHost::new(&mut front);
+
+        for (tag, expected_code, expected_cat) in [
+            ("es-MX", "es", "Apariencia"),
+            ("de-DE", "de", "Darstellung"),
+            ("ja-JP", "ja", "外観"),
+            ("zh-Hant-TW", "zh-TW", "外觀"),
+            ("en-US", "en", "Appearance"),
+        ] {
+            let reply = host.handle(&json!({ "cmd": "set_locale", "locale": tag }));
+            assert_eq!(reply["ok"]["state"]["extra"]["locale"], expected_code, "tag={tag}");
+            assert_eq!(reply["ok"]["state"]["extra"]["category"], expected_cat, "tag={tag}");
+            for preset in ["desktop-720p", "mobile-portrait"] {
+                let snap = host.handle(&json!({ "cmd": "resize", "preset": preset }));
+                let bad_lints: Vec<&serde_json::Value> = snap["ok"]["lints"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|l| {
+                        matches!(
+                            l["code"].as_str().or_else(|| l["kind"].as_str()),
+                            Some(
+                                "low_contrast"
+                                    | "modal_cutoff"
+                                    | "insets_collision"
+                                    | "hit_overlap"
+                            )
+                        )
+                    })
+                    .collect();
+                assert!(
+                    bad_lints.is_empty(),
+                    "locale={tag} preset={preset} had unexpected lints: {bad_lints:?}"
+                );
             }
         }
     }

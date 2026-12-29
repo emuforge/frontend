@@ -44,12 +44,13 @@ use super::{
 
 /// FOLIO-specific display label for each [`Layout`] slot.
 #[must_use]
-pub(crate) const fn folio_view_label(layout: Layout) -> &'static str {
+pub(crate) fn folio_view_label(layout: Layout) -> &'static str {
+    use crate::i18n::t;
     match layout {
-        Layout::Showcase => "Gallery",
-        Layout::Tiles => "Hero",
-        Layout::List => "Dossier",
-        Layout::Compact => "Table",
+        Layout::Showcase => t("layouts.editorial"),
+        Layout::Tiles => t("layouts.cover_wall"),
+        Layout::List => t("layouts.index"),
+        Layout::Compact => t("layouts.compact"),
     }
 }
 
@@ -127,12 +128,12 @@ pub fn draw(home: &mut Home, canvas: &mut Canvas<'_>, u: f32) -> Rect {
         footer,
         &theme,
         &[
-            ("A", "Play"),
+            ("A", crate::i18n::t("common.play")),
             ("X", west_full.as_str()),
-            ("Y", "Search"),
-            ("Sel", "Details"),
-            ("LB/RB", "Systems"),
-            ("Start", "Menu"),
+            ("Y", crate::i18n::t("common.search")),
+            ("Sel", crate::i18n::t("common.details")),
+            ("LB/RB", crate::i18n::t("common.systems")),
+            ("Start", crate::i18n::t("common.menu")),
         ],
         Some("Right-click any title for actions"),
         toast,
@@ -2262,10 +2263,25 @@ fn draw_mobile_portrait(
     home.folio_nav.has_mobile_dock = true;
 
     let dock_items: Vec<(&str, &str, Hit, bool)> = [
-        ("Library", ui::GRID, Hit::MobileLibraryTab, !home.systems_sheet && !home.search.open),
-        ("Search", ui::SEARCH, Hit::Search, home.search.open || home.focus == FocusZone::TopBar(1)),
-        ("Systems", ui::LIST, Hit::MobileSystemsSheet, home.systems_sheet),
-        ("Settings", ui::GEAR, Hit::Settings, home.focus == FocusZone::TopBar(2)),
+        (
+            crate::i18n::t("common.library"),
+            ui::GRID,
+            Hit::MobileLibraryTab,
+            !home.systems_sheet && !home.search.open,
+        ),
+        (
+            crate::i18n::t("common.search"),
+            ui::SEARCH,
+            Hit::Search,
+            home.search.open || home.focus == FocusZone::TopBar(1),
+        ),
+        (crate::i18n::t("common.systems"), ui::LIST, Hit::MobileSystemsSheet, home.systems_sheet),
+        (
+            crate::i18n::t("common.settings"),
+            ui::GEAR,
+            Hit::Settings,
+            home.focus == FocusZone::TopBar(2),
+        ),
     ]
     .into_iter()
     .filter(|&(_, _, hit, _)| !home.picker_hides(hit))

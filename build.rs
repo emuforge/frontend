@@ -3,6 +3,11 @@
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=assets/fonts/NotoSansCJK-Subset.otf");
+    println!("cargo:rustc-check-cfg=cfg(has_cjk_subset_font)");
+    if std::path::Path::new("assets/fonts/NotoSansCJK-Subset.otf").exists() {
+        println!("cargo:rustc-cfg=has_cjk_subset_font");
+    }
     let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
     let args: &[&str] = match (os.as_str(), env.as_str()) {

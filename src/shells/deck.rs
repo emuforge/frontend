@@ -44,12 +44,13 @@ pub(crate) enum HeroMode {
 
 /// DECK-specific display label for each [`Layout`] slot.
 #[must_use]
-pub(crate) const fn deck_view_label(layout: Layout) -> &'static str {
+pub(crate) fn deck_view_label(layout: Layout) -> &'static str {
+    use crate::i18n::t;
     match layout {
-        Layout::Showcase => "Carousel",
-        Layout::Compact => "Hero Banner",
-        Layout::Tiles => "Big Grid",
-        Layout::List => "Couch List",
+        Layout::Showcase => t("layouts.carousel"),
+        Layout::Compact => t("layouts.showcase"),
+        Layout::Tiles => t("layouts.big_grid"),
+        Layout::List => t("layouts.couch_list"),
     }
 }
 
@@ -2410,11 +2411,11 @@ fn draw_floating_prompt_capsule(
 
     let (_, west_short, _) = home.west_action_label();
     let items: [(&str, Rgba, &str, bool, Hit); 5] = [
-        ("A", Rgba::hex(0x22c55e), "Play", true, Hit::Hint(0)),
+        ("A", Rgba::hex(0x22c55e), crate::i18n::t("common.play"), true, Hit::Hint(0)),
         ("X", Rgba::hex(0x3b82f6), west_short, true, Hit::Hint(1)),
-        ("Y", Rgba::hex(0xeab308), "Search", true, Hit::Hint(2)),
-        ("Select", c.raised, "Details", false, Hit::Hint(4)),
-        ("Start", c.raised, "Menu", false, Hit::Hint(3)),
+        ("Y", Rgba::hex(0xeab308), crate::i18n::t("common.search"), true, Hit::Hint(2)),
+        ("Select", c.raised, crate::i18n::t("common.details"), false, Hit::Hint(4)),
+        ("Start", c.raised, crate::i18n::t("common.menu"), false, Hit::Hint(3)),
     ];
     let mut total_w = 24.0 * u;
     for (badge, _, lbl, round, _) in items {
@@ -3038,10 +3039,20 @@ fn draw_mobile_bottom_nav(
     canvas.fill(Rect::new(0.0, bar.y, size.0, 1.0), border);
 
     let items: Vec<(&str, &str, bool, Hit)> = [
-        (ui::GRID, "Library", !home.systems_sheet && !home.search.open, Hit::MobileLibraryTab),
-        (ui::CONTROLLER, "Systems", home.systems_sheet, Hit::MobileSystemsSheet),
-        (ui::SEARCH, "Search", home.search.open, Hit::Search),
-        (ui::GEAR, "Settings", false, Hit::Settings),
+        (
+            ui::GRID,
+            crate::i18n::t("common.library"),
+            !home.systems_sheet && !home.search.open,
+            Hit::MobileLibraryTab,
+        ),
+        (
+            ui::CONTROLLER,
+            crate::i18n::t("common.systems"),
+            home.systems_sheet,
+            Hit::MobileSystemsSheet,
+        ),
+        (ui::SEARCH, crate::i18n::t("common.search"), home.search.open, Hit::Search),
+        (ui::GEAR, crate::i18n::t("common.settings"), false, Hit::Settings),
     ]
     .into_iter()
     .filter(|(.., hit)| !home.picker_hides(*hit))

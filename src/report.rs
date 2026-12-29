@@ -49,27 +49,29 @@ impl CompatStage {
 
     /// Human-readable label matching emuforge.org and harness PR tables.
     #[must_use]
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
+        use crate::i18n::t;
         match self {
-            Self::Playable => "Playable",
-            Self::InGame => "In game",
-            Self::Responds => "Responds",
-            Self::Picture => "Picture",
-            Self::Nothing => "No picture",
-            Self::Untested => "Not tested",
+            Self::Playable => t("compat.playable"),
+            Self::InGame => t("compat.in_game"),
+            Self::Responds => t("compat.responds"),
+            Self::Picture => t("compat.picture"),
+            Self::Nothing => t("compat.nothing"),
+            Self::Untested => t("compat.untested"),
         }
     }
 
     /// Plain description of what each stage means for players.
     #[must_use]
-    pub const fn detail(self) -> &'static str {
+    pub fn detail(self) -> &'static str {
+        use crate::i18n::t;
         match self {
-            Self::Playable => "Finished the game from start to ending",
-            Self::InGame => "Reached gameplay and plays normally",
-            Self::Responds => "Controls work in menus, but cannot reach gameplay",
-            Self::Picture => "Shows video, but controls do not respond",
-            Self::Nothing => "Black screen or no video output",
-            Self::Untested => "No compatibility result recorded yet",
+            Self::Playable => t("compat.playable_desc"),
+            Self::InGame => t("compat.in_game_desc"),
+            Self::Responds => t("compat.responds_desc"),
+            Self::Picture => t("compat.picture_desc"),
+            Self::Nothing => t("compat.nothing_desc"),
+            Self::Untested => t("compat.untested_desc"),
         }
     }
 
