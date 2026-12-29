@@ -37,11 +37,13 @@ unambiguous console ROM extensions), without extracting archives during folder d
 - **Sort by System:** switch the sort order (`TITLE A-Z`, `YEAR`, `COMPAT`, or `SYSTEM`) from the
   Start menu, **Settings -> Library**, the FORGE-01 sort chip, or the `SYSTEM` table column header
   in FORGE-01 and FOLIO to group titles by hardware subsystem within multi-system emulators.
-- **Scoped visibility (Virtual-User Profiles & Kids Profiles):** when connected to an
-  `emuserver` profile key or child app key, library tabs, launch actions (Co-op / Stream /
-  Download), and visible game lists filter in O(1) by the profile and key policy's allowed systems,
-  capability flags (including Kids Co-op, Streaming, Downloads, Save States, and Kids list
-  editing), and for `kids` profiles the curated Kids catalog managed via **Add to Kids**.
+- **Scoped visibility (Virtual-User Profiles, Playability & Kids Profiles):** when connected to an
+  `emuserver` profile key or child app key, library tabs, launch actions (Co-op / Stream / Library
+  Download / Save Sync), and visible game lists filter in O(1) by the profile and key policy's
+  allowed systems, platform core playability (hiding systems that have neither a local core on that
+  platform nor streaming permission), capability flags (including Co-op, Streaming, Library
+  Downloads, Save Sync, Save States, and Kids list editing), and for `kids` profiles the curated
+  Kids catalog managed via **Add to Kids**.
 
 ## Metadata and artwork providers
 

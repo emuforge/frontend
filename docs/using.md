@@ -77,12 +77,21 @@ to Server** on the welcome screen or **+ Pair Server** in **Settings -> Server**
 - **Level 1 - Virtual-user profiles & primary Profile Keys:** every profile in **Settings ->
   Server -> Profiles** has its own isolated saves, role (`admin`, `user`, or `kids`), allowed
   systems, and capability flags (**Own Keys** / `can_issue_keys`, **Web**, **App**, **Stream**,
-  **Download**, **Co-op**, and Kids capabilities). Creating a profile via **+ New Profile**
-  immediately mints that profile's primary **Profile Key** and displays its scannable QR code and
-  browser sign-in link in one step. Admins can rotate any non-admin profile's primary key with
-  **Regen Key** (revoking the previous Profile Key while leaving its App Keys intact), edit policy
-  via **Edit**, revoke the full key chain via **Profile Settings -> Revoke Keys**, or delete a
-  profile (with confirmation warning that its key chain will be revoked).
+  **Lib Download**, **Co-op**, **Save Sync**, and Kids capabilities). Creating a profile via
+  **+ New Profile** immediately mints that profile's primary **Profile Key** and displays its
+  scannable QR code and browser sign-in link in one step. Admins can rotate any non-admin
+  profile's primary key with **Regen Key** (revoking the previous Profile Key while leaving its App
+  Keys intact), edit policy via **Edit**, revoke the full key chain via **Profile Settings ->
+  Revoke Keys**, or delete a profile (with confirmation warning that its key chain will be
+  revoked).
+- **Save sync trust boundary (`Save Sync`):** `allow_save_sync` (on by default) controls whether
+  battery saves and savestates sync with `emuserver`. When **Save Sync** is off, `Settings ->
+  Server` displays **Local saves only**: the client never uploads or pulls server saves (native
+  keeps saves locally on the device and browser WASM stores saves in local IndexedDB), and
+  streamed sessions use ephemeral storage without reading or writing server save data.
+- **Library downloads vs play (`Lib Download`):** `allow_download` controls **Download to Local
+  Library** / direct ROM download actions in the UI without blocking normal browser WASM or native
+  gameplay.
 - **Level 2 - Profile's own scoped App Keys (`Own Keys`):** when signed in as a profile with
   **Own Keys** enabled (or as an admin), **Settings -> Server** shows **My App Keys (QR)** (or
   **Keys (Profile Keys & App Keys)** for admins) with **+ Create App Key**. App Keys are always
@@ -93,8 +102,8 @@ to Server** on the welcome screen or **+ Pair Server** in **Settings -> Server**
   **Remove from Kids** from the game context menu, Game Info, or Start menu. Any **`kids`**
   profile (or child App Key under it) automatically filters the library to titles tagged for Kids
   (intersected with `allowed_systems` when configured) and enforces that profile's capability flags
-  (**Co-op / Multiplayer**, **Stream**, **Download**, **Save States**, **Save Delete**, **Edit
-  Kids**, and **Settings**).
+  (**Co-op / Multiplayer**, **Stream**, **Lib Download**, **Save Sync**, **Save States**, **Save
+  Delete**, **Edit Kids**, and **Settings**).
 
 ### Multi-version titles and copying game info
 
