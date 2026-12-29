@@ -34,8 +34,6 @@ pub(crate) fn inspect_home(home: &mut Home, size: (u32, u32), out: &mut UiRecord
     let mut stack = vec!["home".to_owned()];
     if home.quit_confirm.is_some() {
         stack.push("quit_confirm".into());
-    } else if home.kids_passkey_modal.is_some() {
-        stack.push("kids_passkey_modal".into());
     } else if home.art_modal.is_some() {
         stack.push("art_modal".into());
     } else if home.save_picker.is_some() {
@@ -96,7 +94,7 @@ pub(crate) fn inspect_home(home: &mut Home, size: (u32, u32), out: &mut UiRecord
             })),
             "search_query": home.search.query,
             "role": home.permissions.role.as_str(),
-            "kids_mode": home.kids_mode,
+            "is_kids": home.permissions.is_kids(),
             "kids_games": home.kids_games().len(),
             "theme_mode": if crate::style::is_light(home.theme.colours.background) {
                 "light"
@@ -176,9 +174,6 @@ pub(crate) fn inspect_home(home: &mut Home, size: (u32, u32), out: &mut UiRecord
             | HomeHit::Art(_)
             | HomeHit::QuitPanel
             | HomeHit::QuitConfirm(_)
-            | HomeHit::KidsPasskeyInput
-            | HomeHit::KidsPasskeySubmit
-            | HomeHit::KidsPasskeyCancel
             | HomeHit::MobileSystemPick(_) => expand(&mut modal_hull, ir),
             _ => {}
         }
@@ -204,7 +199,6 @@ pub(crate) fn inspect_home(home: &mut Home, size: (u32, u32), out: &mut UiRecord
     }
 
     let modal_open = home.quit_confirm.is_some()
-        || home.kids_passkey_modal.is_some()
         || home.art_modal.is_some()
         || home.research_modal.is_some()
         || home.edit_modal.is_some()
@@ -244,15 +238,6 @@ pub(crate) fn inspect_home(home: &mut Home, size: (u32, u32), out: &mut UiRecord
 fn is_active_modal_hit(home: &Home, hit: HomeHit) -> bool {
     if home.quit_confirm.is_some() {
         matches!(hit, HomeHit::QuitConfirm(_) | HomeHit::QuitPanel | HomeHit::QuitOutside)
-    } else if home.kids_passkey_modal.is_some() {
-        matches!(
-            hit,
-            HomeHit::KidsPasskeyInput
-                | HomeHit::KidsPasskeySubmit
-                | HomeHit::KidsPasskeyCancel
-                | HomeHit::KidsPasskeyOutside
-                | HomeHit::InfoPanel
-        )
     } else if home.rooms.open() {
         matches!(hit, HomeHit::Rooms(hit) if hit != RoomsHit::Light)
     } else if home.art_modal.is_some() {
@@ -329,8 +314,6 @@ pub(crate) fn inspect_setup(
         stack.push("create_key_modal".into());
     } else if setup.profile_edit.is_some() {
         stack.push("profile_edit_modal".into());
-    } else if setup.kids_passkey_set.is_some() {
-        stack.push("kids_passkey_set_modal".into());
     } else if setup.qr_open {
         stack.push("qr_modal".into());
     }
@@ -377,22 +360,17 @@ pub(crate) fn inspect_setup(
             | SetupHit::ServerPairScanQr
             | SetupHit::ServerPairSubmit
             | SetupHit::ServerPairCancel
-            | SetupHit::CreateKeyProfileCycle
             | SetupHit::CreateKeyField(_)
             | SetupHit::CreateKeyRole(_)
-            | SetupHit::CreateKeyKioskTier(_)
             | SetupHit::CreateKeyToggle(_)
             | SetupHit::CreateKeySubmit
             | SetupHit::CreateKeyCancel
             | SetupHit::ProfileEditField(_)
             | SetupHit::ProfileEditRole(_)
-            | SetupHit::ProfileEditKioskTier(_)
             | SetupHit::ProfileEditToggle(_)
             | SetupHit::ProfileEditRevokeKeys
             | SetupHit::ProfileEditSubmit
-            | SetupHit::ProfileEditCancel
-            | SetupHit::KidsPasskeySave
-            | SetupHit::KidsPasskeyCancel => expand(&mut modal_hull, ir),
+            | SetupHit::ProfileEditCancel => expand(&mut modal_hull, ir),
             SetupHit::Outside
             | SetupHit::TitleBarDrag
             | SetupHit::WinMinimize
@@ -416,7 +394,6 @@ pub(crate) fn inspect_setup(
         || setup.server_pair.is_some()
         || setup.create_key.is_some()
         || setup.profile_edit.is_some()
-        || setup.kids_passkey_set.is_some()
         || setup.qr_open;
     for &(rect, hit) in &view.hits {
         let ir = to_inspect_rect(rect);
@@ -971,34 +948,6 @@ fn describe_home_hit(
             m.checked = Some(home.sidebar_collapsed);
             m.pad_focusable = true;
         }
-        HomeHit::KidsPasskeyInput => {
-            m.role = UiRole::Input;
-            m.label = "Kids Passkey".into();
-            m.focused = home.kids_passkey_modal.as_ref().is_some_and(|p| !p.busy && p.typing);
-            m.pad_focusable = true;
-        }
-        HomeHit::KidsPasskeySubmit => {
-            m.role = UiRole::Button;
-            m.label = "Unlock".into();
-            m.focused = home
-                .kids_passkey_modal
-                .as_ref()
-                .is_some_and(|p| !p.busy && !p.typing && p.button == 1);
-            m.pad_focusable = true;
-        }
-        HomeHit::KidsPasskeyCancel => {
-            m.role = UiRole::Button;
-            m.label = "Cancel".into();
-            m.focused = home
-                .kids_passkey_modal
-                .as_ref()
-                .is_some_and(|p| !p.busy && !p.typing && p.button == 0);
-            m.pad_focusable = true;
-        }
-        HomeHit::KidsPasskeyOutside => {
-            m.role = UiRole::Backdrop;
-            m.label = "Backdrop".into();
-        }
     }
     if let Some(focused) = home.shell_focus_of(hit) {
         m.focused = !modal_open && home.search.keys.is_none() && focused;
@@ -1185,14 +1134,6 @@ fn describe_setup_hit(
                 .is_some_and(|p| !p.busy && p.field.is_none() && p.button == 1);
             m.pad_focusable = true;
         }
-        SetupHit::CreateKeyProfileCycle => {
-            m.role = UiRole::Choice;
-            m.label = setup
-                .create_key
-                .as_ref()
-                .map_or_else(|| "Profile".into(), |ck| format!("Profile: {}", ck.profile_name));
-            m.pad_focusable = true;
-        }
         SetupHit::CreateKeyField(field) => {
             m.role = UiRole::Input;
             m.label = match field {
@@ -1208,21 +1149,12 @@ fn describe_setup_hit(
             m.selected = setup.create_key.as_ref().is_some_and(|ck| ck.role == role);
             m.pad_focusable = true;
         }
-        SetupHit::CreateKeyKioskTier(tier) => {
-            m.role = UiRole::Choice;
-            m.label = format!("Kiosk Tier: {}", tier.label());
-            m.selected = setup.create_key.as_ref().is_some_and(|ck| ck.kiosk_tier == tier);
-            m.pad_focusable = true;
-        }
         SetupHit::CreateKeyToggle(idx) => {
             m.role = UiRole::Toggle;
             m.label = match idx {
                 0 => "Allow Stream",
                 1 => "Allow Download",
                 2 => "Allow Multiplayer",
-                3 => "Kiosk Allow Settings",
-                4 => "Kiosk Allow Save States",
-                5 => "Kiosk Auto-Launch",
                 6 => "Can Issue Keys",
                 7 => "Allow Web",
                 8 => "Allow App",
@@ -1236,7 +1168,7 @@ fn describe_setup_hit(
         }
         SetupHit::CreateKeySubmit => {
             m.role = UiRole::Button;
-            m.label = "Create Key".into();
+            m.label = "Create App Key".into();
             m.pad_focusable = true;
         }
         SetupHit::ProfileEditField(field) => {
@@ -1254,12 +1186,6 @@ fn describe_setup_hit(
             m.selected = setup.profile_edit.as_ref().is_some_and(|pe| pe.role == role);
             m.pad_focusable = true;
         }
-        SetupHit::ProfileEditKioskTier(tier) => {
-            m.role = UiRole::Choice;
-            m.label = format!("Kiosk Tier: {}", tier.label());
-            m.selected = setup.profile_edit.as_ref().is_some_and(|pe| pe.kiosk_tier == tier);
-            m.pad_focusable = true;
-        }
         SetupHit::ProfileEditToggle(idx) => {
             m.role = UiRole::Toggle;
             m.label = match idx {
@@ -1269,9 +1195,6 @@ fn describe_setup_hit(
                 3 => "Allow Stream",
                 4 => "Allow Download",
                 5 => "Allow Multiplayer",
-                6 => "Kiosk Allow Settings",
-                7 => "Kiosk Allow Save States",
-                8 => "Kiosk Auto-Launch",
                 9 => "Kids Allow Save States",
                 10 => "Kids Allow Save Delete",
                 11 => "Kids Edit List",
@@ -1294,41 +1217,9 @@ fn describe_setup_hit(
             };
             m.pad_focusable = true;
         }
-        SetupHit::CreateKeyCancel | SetupHit::ProfileEditCancel | SetupHit::KidsPasskeyCancel => {
+        SetupHit::CreateKeyCancel | SetupHit::ProfileEditCancel => {
             m.role = UiRole::Button;
             m.label = "Cancel".into();
-            m.pad_focusable = true;
-        }
-        SetupHit::KidsToggleMode => {
-            m.role = UiRole::Button;
-            m.label = if settings.kids_mode { "Exit Kids Mode" } else { "Enter Kids Mode" }.into();
-            m.focused = !setup.sidebar_focus
-                && setup.category == Category::Server
-                && setup.focused_server_action(settings)
-                    == Some(crate::setup::ServerAction::KidsToggleMode);
-            m.pad_focusable = true;
-        }
-        SetupHit::KidsOpenSetPasskey => {
-            m.role = UiRole::Button;
-            m.label = "Set Passkey".into();
-            m.focused = !setup.sidebar_focus
-                && setup.category == Category::Server
-                && setup.focused_server_action(settings)
-                    == Some(crate::setup::ServerAction::KidsOpenSetPasskey);
-            m.pad_focusable = true;
-        }
-        SetupHit::KidsClearPasskey => {
-            m.role = UiRole::Button;
-            m.label = "Clear Passkey".into();
-            m.focused = !setup.sidebar_focus
-                && setup.category == Category::Server
-                && setup.focused_server_action(settings)
-                    == Some(crate::setup::ServerAction::KidsClearPasskey);
-            m.pad_focusable = true;
-        }
-        SetupHit::KidsPasskeySave => {
-            m.role = UiRole::Button;
-            m.label = "Save Passkey".into();
             m.pad_focusable = true;
         }
         SetupHit::Scan(q) => {
@@ -1466,13 +1357,10 @@ fn describe_setup_hit(
                 SetupHit::ServerSelectSaved(i) => Some(crate::setup::ServerAction::SelectSaved(i)),
                 SetupHit::ServerRemoveSaved(i) => Some(crate::setup::ServerAction::RemoveSaved(i)),
                 SetupHit::ServerCreateProfile => Some(crate::setup::ServerAction::CreateProfile),
-                SetupHit::ServerCreateProfileKey(i) => {
-                    Some(crate::setup::ServerAction::CreateProfileKey(i))
+                SetupHit::ServerRegenerateProfileKey(i) => {
+                    Some(crate::setup::ServerAction::RegenerateProfileKey(i))
                 }
                 SetupHit::ServerEditProfile(i) => Some(crate::setup::ServerAction::EditProfile(i)),
-                SetupHit::ServerSwitchProfile(i) => {
-                    Some(crate::setup::ServerAction::SwitchProfile(i))
-                }
                 SetupHit::ServerDeleteProfile(i) => {
                     Some(crate::setup::ServerAction::DeleteProfile(i))
                 }
@@ -3993,214 +3881,6 @@ mod tests {
     }
 
     #[test]
-    fn kiosk_mode_tiers_and_scoped_create_key_modal_enforce_permissions() {
-        let shots_dir = std::env::var_os("EMUFORGE_LANE1_SHOTS_DIR").map(std::path::PathBuf::from);
-        let (_tmp, mut front) = make_front();
-        assert_eq!(front.home.visible().len(), 6);
-
-        // 1. Kiosk Curated tier filters strictly to allowed_games intersected with allowed_systems.
-        let mut kiosk_perms =
-            crate::access::KeyPermissions::kiosk_default(crate::access::KioskTier::Curated);
-        kiosk_perms.allowed_systems = Some(vec!["nes".into(), "snes".into()]);
-        kiosk_perms.allow_stream = false;
-        kiosk_perms.allow_download = false;
-        kiosk_perms.allow_multiplayer = false;
-        kiosk_perms.kiosk.as_mut().unwrap().allowed_games =
-            vec!["nes:super mario bros".into(), "snes:super metroid".into()];
-        front.home.set_permissions(kiosk_perms);
-        assert_eq!(front.home.visible().len(), 2);
-        assert_eq!(front.home.chosen_launch_caps(), (true, false));
-
-        // Locked-down Kiosk blocks Settings and displays a clear toast instead.
-        front.home.request_settings();
-        assert!(!front.home.wants_settings, "kiosk with allow_settings=false must lock Settings");
-
-        {
-            let mut host = AgentHost::new(&mut front);
-            for dark_mode in [true, false] {
-                host.handle(&json!({
-                    "cmd": "resize",
-                    "width": 1280,
-                    "height": 720,
-                    "touch": false,
-                    "dark_mode": dark_mode,
-                }));
-                let snap = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
-                assert_eq!(snap["ok"]["state"]["extra"]["role"], "kiosk");
-                assert_eq!(snap["ok"]["state"]["extra"]["visible_games"], 2);
-                let bad_lints: Vec<&serde_json::Value> = snap["ok"]["lints"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .filter(|l| {
-                        matches!(
-                            l["kind"].as_str(),
-                            Some("low_contrast" | "modal_cutoff" | "insets_collision")
-                        )
-                    })
-                    .collect();
-                assert!(
-                    bad_lints.is_empty(),
-                    "kiosk dark={dark_mode}: unexpected lints: {bad_lints:?}"
-                );
-                if dark_mode && let Some(dir) = &shots_dir {
-                    let out = dir.join("kiosk-mode.png");
-                    host.handle(&json!({
-                        "cmd": "render_png",
-                        "path": out.display().to_string(),
-                        "annotate": false,
-                    }));
-                }
-            }
-        }
-
-        // 2. SingleGame tier restricts to allowed_games[0] only.
-        let mut single =
-            crate::access::KeyPermissions::kiosk_default(crate::access::KioskTier::SingleGame);
-        single.kiosk.as_mut().unwrap().allowed_games =
-            vec!["nes:super mario bros".into(), "snes:super metroid".into()];
-        front.home.set_permissions(single);
-        assert_eq!(front.home.visible().len(), 1);
-
-        // 3. Systems tier shows all games in allowed_systems.
-        let mut sys_tier =
-            crate::access::KeyPermissions::kiosk_default(crate::access::KioskTier::Systems);
-        sys_tier.allowed_systems = Some(vec!["nes".into()]);
-        front.home.set_permissions(sys_tier);
-        assert_eq!(front.home.visible().len(), 4);
-
-        // 4. Scoped Create Key modal in Settings -> Server.
-        front.home.set_permissions(crate::access::KeyPermissions::unrestricted());
-        front.open_settings(Some(crate::setup::Category::Server));
-        front.setup.as_mut().unwrap().open_create_key();
-        {
-            let ck = front.setup.as_mut().unwrap().create_key.as_mut().unwrap();
-            ck.name = "Arcade Cabinet".into();
-            ck.set_role(crate::access::AccessRole::Kiosk);
-            ck.kiosk_tier = crate::access::KioskTier::Curated;
-            ck.systems = "nes, snes".into();
-            let req = ck.build_request().unwrap();
-            assert_eq!(req.role, Some(crate::access::AccessRole::Kiosk));
-            assert_eq!(req.kiosk.as_ref().unwrap().tier, crate::access::KioskTier::Curated);
-            assert_eq!(req.allow_download, Some(false));
-            assert_eq!(req.allowed_systems, Some(Some(vec!["nes".to_owned(), "snes".to_owned()])));
-        }
-        let mut host = AgentHost::new(&mut front);
-        host.handle(&json!({
-            "cmd": "resize",
-            "width": 1280,
-            "height": 720,
-            "touch": false,
-            "dark_mode": true,
-        }));
-        let snap = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
-        assert!(
-            snap["ok"]["state"]["screen_stack"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|s| s == "create_key_modal")
-        );
-        let bad_lints: Vec<&serde_json::Value> = snap["ok"]["lints"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|l| {
-                matches!(
-                    l["kind"].as_str(),
-                    Some("low_contrast" | "modal_cutoff" | "insets_collision" | "hit_overlap")
-                )
-            })
-            .collect();
-        assert!(bad_lints.is_empty(), "create_key_modal lints: {bad_lints:?}");
-    }
-
-    #[test]
-    fn kids_mode_add_to_kids_filtering_and_passkey_unlock_flow() {
-        let shots_dir = std::env::var_os("EMUFORGE_LANE1_SHOTS_DIR").map(std::path::PathBuf::from);
-        let (_tmp, mut front) = make_front();
-        assert_eq!(front.home.visible().len(), 6);
-
-        // 1. Add the chosen game to Kids and configure a local passkey.
-        front.home.toggle_kids_chosen();
-        assert_eq!(front.home.kids_games().len(), 1);
-        front.settings.kids_games = front.home.kids_games().to_vec();
-        front.settings.kids_passkey_hash = crate::access::hash_local_passkey("2468");
-        front.home.set_kids_mode(false, false, true);
-
-        // 2. Enter Kids Mode -> filters library strictly to the 1 Kids game.
-        front.home.request_toggle_kids_mode();
-        assert!(front.home.kids_mode);
-        assert_eq!(front.home.visible().len(), 1);
-
-        // 3. Attempting to exit Kids Mode opens the passkey prompt.
-        front.home.request_toggle_kids_mode();
-        assert!(front.home.kids_passkey_modal.is_some());
-
-        let mut host = AgentHost::new(&mut front);
-        for dark_mode in [true, false] {
-            host.handle(&json!({
-                "cmd": "resize",
-                "width": 1280,
-                "height": 720,
-                "touch": false,
-                "dark_mode": dark_mode,
-            }));
-            let snap = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
-            assert_eq!(snap["ok"]["state"]["extra"]["kids_mode"], true);
-            assert!(
-                snap["ok"]["state"]["screen_stack"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .any(|s| s == "kids_passkey_modal")
-            );
-            let bad_lints: Vec<&serde_json::Value> = snap["ok"]["lints"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .filter(|l| {
-                    matches!(
-                        l["kind"].as_str(),
-                        Some("low_contrast" | "modal_cutoff" | "insets_collision" | "hit_overlap")
-                    )
-                })
-                .collect();
-            assert!(
-                bad_lints.is_empty(),
-                "kids_passkey_modal dark={dark_mode}: unexpected lints: {bad_lints:?}"
-            );
-            if dark_mode && let Some(dir) = &shots_dir {
-                let out = dir.join("kids-passkey-modal.png");
-                host.handle(&json!({
-                    "cmd": "render_png",
-                    "path": out.display().to_string(),
-                    "annotate": false,
-                }));
-            }
-        }
-
-        // 4. Wrong passkey stays locked with an inline error; correct passkey unlocks & exits Kids Mode.
-        host.handle(&json!({ "cmd": "type_text", "text": "0000" }));
-        host.handle(&json!({ "cmd": "pad_press", "button": "south" }));
-        let snap_bad = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
-        assert_eq!(snap_bad["ok"]["state"]["extra"]["kids_mode"], true);
-        assert!(
-            snap_bad["ok"]["texts"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|t| t["text"].as_str().is_some_and(|s| s.contains("Incorrect passkey")))
-        );
-
-        host.handle(&json!({ "cmd": "type_text", "text": "2468" }));
-        host.handle(&json!({ "cmd": "pad_press", "button": "south" }));
-        let snap_ok = host.handle(&json!({ "cmd": "snapshot" }));
-        assert_eq!(snap_ok["ok"]["state"]["extra"]["kids_mode"], false);
-        assert_eq!(snap_ok["ok"]["state"]["extra"]["visible_games"], 6);
-    }
-
-    #[test]
     fn subsystems_format_badges_and_sort_by_system_render_cleanly() {
         let tmp = tempfile::tempdir().unwrap();
         let data = tmp.path().join("data");
@@ -4967,10 +4647,11 @@ mod tests {
 
     #[test]
     fn virtual_user_profiles_direct_key_and_edit_modal_flow() {
-        let shots_dir = std::env::var_os("EMUFORGE_V2_SHOTS_DIR").map(std::path::PathBuf::from);
+        let shots_dir =
+            std::env::var_os("EMUFORGE_PROFILE_KEYS_SHOTS_DIR").map(std::path::PathBuf::from);
         let (_tmp, mut front) = make_front();
 
-        let mut kids_perms = crate::access::KeyPermissions::kids_default(true);
+        let mut kids_perms = crate::access::KeyPermissions::kids_default();
         kids_perms.allow_multiplayer = true;
         kids_perms.allowed_systems = Some(vec!["nes".into(), "snes".into()]);
 
@@ -4987,7 +4668,6 @@ mod tests {
             can_issue_keys: true,
             role: crate::access::AccessRole::Admin,
             permissions: crate::access::KeyPermissions::unrestricted(),
-            kids_passkey_configured: true,
             current_profile: "admin".into(),
             current_profile_name: "Admin".into(),
             profiles: vec![
@@ -5016,19 +4696,35 @@ mod tests {
                     role: crate::access::AccessRole::User,
                     can_issue_keys: true,
                     permissions: alex_perms.clone(),
-                    key_count: 1,
+                    key_count: 2,
                 },
             ],
-            keys: vec![crate::setup::ServerKeyInfo {
-                id: "key-1".into(),
-                name: "Kids Tablet".into(),
-                prefix: "efk_kids12".into(),
-                profile: "Kids".into(),
-                state: "active".into(),
-                can_issue_keys: false,
-                permissions: kids_perms.clone(),
-                ..crate::setup::ServerKeyInfo::default()
-            }],
+            keys: vec![
+                crate::setup::ServerKeyInfo {
+                    id: "key-prof-1".into(),
+                    name: "Kids Profile Key".into(),
+                    prefix: "efk_kids01".into(),
+                    profile: "Kids".into(),
+                    state: "active".into(),
+                    role: crate::access::AccessRole::Kids,
+                    can_issue_keys: false,
+                    is_profile_key: true,
+                    permissions: kids_perms.clone(),
+                    ..crate::setup::ServerKeyInfo::default()
+                },
+                crate::setup::ServerKeyInfo {
+                    id: "key-app-1".into(),
+                    name: "Alex Steam Deck".into(),
+                    prefix: "efk_alex22".into(),
+                    profile: "Alex".into(),
+                    state: "active".into(),
+                    role: crate::access::AccessRole::User,
+                    can_issue_keys: false,
+                    is_profile_key: false,
+                    permissions: alex_perms.clone(),
+                    ..crate::setup::ServerKeyInfo::default()
+                },
+            ],
             ..crate::setup::ServerInfo::default()
         };
 
@@ -5036,19 +4732,27 @@ mod tests {
         if let Some(setup) = &mut front.setup {
             setup.sidebar_focus = false;
             let rows = setup.server_action_rows(&front.settings);
+            // Built-in Admin row has Edit only (no Regen Key, no Delete).
+            assert!(
+                !rows
+                    .iter()
+                    .any(|r| r.contains(&crate::setup::ServerAction::RegenerateProfileKey(0))),
+                "built-in admin must not expose Regen Key"
+            );
             if let Some(idx) = rows
                 .iter()
-                .position(|r| r.contains(&crate::setup::ServerAction::CreateProfileKey(1)))
+                .position(|r| r.contains(&crate::setup::ServerAction::RegenerateProfileKey(1)))
             {
                 setup.server_row = idx.saturating_sub(1);
                 setup.server_col = 0;
             }
         }
 
-        // 1. Verify Profile rows (+ Key, Edit, Switch, Delete) across desktop & mobile, Dark & Light
+        // 1. Verify Profile rows (Regen Key, Edit, Delete; zero Switch/Active/Kiosk/Passkey)
+        //    and Keys labels ([Profile Key] vs [App Key]) across desktop & mobile, Dark & Light.
         {
             let mut host = AgentHost::new(&mut front);
-            // Trigger follow-scroll onto Kids profile row's "+ Key" via real gamepad press
+            // Trigger follow-scroll onto Kids profile row's "Regen Key" via real gamepad press.
             host.handle(&json!({ "cmd": "pad_press", "button": "down" }));
             for (preset, dark_mode) in [
                 ("desktop-720p", true),
@@ -5069,8 +4773,16 @@ mod tests {
                 let snap = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
                 let texts = snap["ok"]["texts"].to_string();
                 assert!(texts.contains("Kids"), "{preset}: missing Kids profile row");
-                assert!(texts.contains("+ Key"), "{preset}: missing direct + Key button");
-                assert!(texts.contains("Edit"), "{preset}: missing direct Edit button");
+                assert!(texts.contains("Regen Key"), "{preset}: missing Regen Key button");
+                assert!(texts.contains("Edit"), "{preset}: missing Edit button");
+                let has_switch_profile = snap["ok"]["elements"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|e| e["label"].as_str().is_some_and(|s| s.contains("SwitchProfile")));
+                assert!(!has_switch_profile, "{preset}: Switch profile button must be gone");
+                assert!(!texts.contains("Passkey"), "{preset}: Kids passkey card must be gone");
+                assert!(!texts.contains("Kiosk"), "{preset}: Kiosk text must be gone");
                 let bad_lints: Vec<&serde_json::Value> = snap["ok"]["lints"]
                     .as_array()
                     .unwrap()
@@ -5095,7 +4807,7 @@ mod tests {
                     && dark_mode
                     && let Some(dir) = &shots_dir
                 {
-                    let out = dir.join("server-profiles-direct-key.png");
+                    let out = dir.join("server-profiles-regen-key.png");
                     host.handle(&json!({
                         "cmd": "render_png",
                         "path": out.display().to_string(),
@@ -5111,22 +4823,126 @@ mod tests {
             assert_eq!(nav["ok"]["focus"]["occluded"].as_bool(), Some(false), "nav audit: {nav}");
             assert_eq!(
                 nav["ok"]["focus"]["label"].as_str(),
-                Some("ServerCreateProfileKey(1)"),
+                Some("ServerRegenerateProfileKey(1)"),
                 "nav audit: {nav}"
             );
-            // Step Right across Profile row: + Key -> Edit -> Switch -> Delete
+            // Step Right across Profile row: Regen Key -> Edit -> Delete (no Switch!)
             host.handle(&json!({ "cmd": "pad_press", "button": "right" }));
             let nav_edit = host.handle(&json!({ "cmd": "audit_nav" }));
             assert_eq!(nav_edit["ok"]["focus"]["label"].as_str(), Some("ServerEditProfile(1)"));
             host.handle(&json!({ "cmd": "pad_press", "button": "right" }));
-            let nav_sw = host.handle(&json!({ "cmd": "audit_nav" }));
-            assert_eq!(nav_sw["ok"]["focus"]["label"].as_str(), Some("ServerSwitchProfile(1)"));
-            host.handle(&json!({ "cmd": "pad_press", "button": "right" }));
             let nav_del = host.handle(&json!({ "cmd": "audit_nav" }));
             assert_eq!(nav_del["ok"]["focus"]["label"].as_str(), Some("ServerDeleteProfile(1)"));
+
+            // Step Down to the Keys card and verify [Profile Key] vs [App Key] labels + "+ Create App Key".
+            for _ in 0..4 {
+                host.handle(&json!({ "cmd": "pad_press", "button": "down" }));
+            }
+            let keys_snap = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+            let keys_texts = keys_snap["ok"]["texts"].to_string();
+            assert!(
+                keys_texts.contains("+ Create App Key"),
+                "missing + Create App Key on Keys card"
+            );
+            assert!(
+                keys_texts.contains("[Profile Key"),
+                "missing [Profile Key label on Keys card: {keys_texts}"
+            );
+            assert!(
+                keys_texts.contains("[App Key"),
+                "missing [App Key label on Keys card: {keys_texts}"
+            );
+            // Step back up onto Kids profile row's Regen Key.
+            for _ in 0..4 {
+                host.handle(&json!({ "cmd": "pad_press", "button": "up" }));
+            }
+
+            // 3. Clicking Regen Key opens confirmation dialog; confirming emits server_regenerate_profile_key.
+            let snap = host.handle(&json!({ "cmd": "snapshot" }));
+            let regen_ref = snap["ok"]["elements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["label"] == "ServerRegenerateProfileKey(1)")
+                .and_then(|e| e["id"].as_str())
+                .expect("Regen Key button")
+                .to_owned();
+            host.handle(&json!({ "cmd": "click_ref", "ref": regen_ref }));
+            let confirm_snap = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+            assert!(
+                confirm_snap["ok"]["state"]["screen_stack"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|s| s == "confirm_dialog")
+            );
+            let yes_ref = confirm_snap["ok"]["elements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["label"] == "Yes")
+                .and_then(|e| e["id"].as_str())
+                .expect("Confirm Yes button")
+                .to_owned();
+            host.handle(&json!({ "cmd": "click_ref", "ref": yes_ref }));
+        }
+        {
+            let act: serde_json::Value = serde_json::from_str(
+                front.pending_actions.last().expect("server_regenerate_profile_key action"),
+            )
+            .unwrap();
+            assert_eq!(act["action"], "server_regenerate_profile_key");
+            assert_eq!(act["id"], "kids-1");
         }
 
-        // 3. Open Profile Settings modal via Edit on Kids profile (index 1)
+        // 4. Delivering a newly minted Profile Key via set_server_info auto-opens the QR modal.
+        {
+            let mut minted = front.server_info.clone();
+            minted.last_created_key = Some("efk_kidsnew_secret123".into());
+            minted.last_created_qr = Some("efk_kidsnew_secret123@http://192.168.1.50:8080".into());
+            minted.last_created_browser_url =
+                Some("http://192.168.1.50:8080/#key=efk_kidsnew_secret123".into());
+            minted.last_created_key_name = Some("Kids Profile Key".into());
+            minted.last_created_key_profile = Some("Kids".into());
+            front.set_server_info(minted);
+            assert!(
+                front.setup.as_ref().is_some_and(|s| s.qr_open),
+                "newly minted profile key must auto-open the QR modal"
+            );
+            let mut host = AgentHost::new(&mut front);
+            host.handle(&json!({ "cmd": "resize", "preset": "desktop-720p" }));
+            let snap = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+            assert!(
+                snap["ok"]["state"]["screen_stack"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|s| s == "qr_modal")
+            );
+            let bad_lints: Vec<&serde_json::Value> = snap["ok"]["lints"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|l| {
+                    matches!(
+                        l["code"].as_str().or_else(|| l["kind"].as_str()),
+                        Some("low_contrast" | "modal_cutoff" | "insets_collision" | "hit_overlap")
+                    )
+                })
+                .collect();
+            assert!(bad_lints.is_empty(), "auto-opened qr_modal lints: {bad_lints:?}");
+            if let Some(dir) = &shots_dir {
+                let out = dir.join("profile-key-qr-modal.png");
+                host.handle(&json!({
+                    "cmd": "render_png",
+                    "path": out.display().to_string(),
+                    "annotate": false,
+                }));
+            }
+        }
+        front.setup.as_mut().unwrap().qr_open = false;
+
+        // 5. Open Profile Settings modal via Edit on Kids profile (index 1)
         front.setup.as_mut().unwrap().open_profile_edit(Some(1));
         {
             let mut host = AgentHost::new(&mut front);
@@ -5156,6 +4972,7 @@ mod tests {
                 assert!(texts.contains("Save States: On"));
                 assert!(texts.contains("Co-op: On"));
                 assert!(texts.contains("Revoke Keys (2)"));
+                assert!(!texts.contains("Kiosk"));
                 let bad_lints: Vec<&serde_json::Value> = snap["ok"]["lints"]
                     .as_array()
                     .unwrap()
@@ -5176,17 +4993,6 @@ mod tests {
                     bad_lints.is_empty(),
                     "{preset} dark={dark_mode}: unexpected lints in profile_edit_modal: {bad_lints:?}"
                 );
-                if preset == "desktop-720p"
-                    && dark_mode
-                    && let Some(dir) = &shots_dir
-                {
-                    let out = dir.join("profile-edit-kids-modal.png");
-                    host.handle(&json!({
-                        "cmd": "render_png",
-                        "path": out.display().to_string(),
-                        "annotate": false,
-                    }));
-                }
             }
         }
         // Submit updated Kids profile policy via real Save Profile click and verify pending action JSON
@@ -5218,25 +5024,17 @@ mod tests {
             assert_eq!(act["kids"]["allow_save_states"], true);
         }
 
-        // 4. Direct "+ Key" from Kids profile row (index 1) -> locked, bounded, zero escalation
-        front.setup.as_mut().unwrap().open_create_key_for_profile(Some(1));
+        // 6. Level 2 "+ Create App Key" opens scoped modal for current profile with NO profile switcher.
+        front.setup.as_mut().unwrap().open_create_app_key();
         {
             let ck = front.setup.as_mut().unwrap().create_key.as_mut().unwrap();
-            assert_eq!(ck.profile_id.as_deref(), Some("kids-1"));
-            assert_eq!(ck.profile_name, "Kids");
-            assert!(ck.profile_locked);
-            assert_eq!(ck.role, crate::access::AccessRole::Kids);
-            // Attempt privilege escalation: switch to Admin + enable Download -> must be blocked!
-            ck.set_role(crate::access::AccessRole::Admin);
-            assert_eq!(ck.role, crate::access::AccessRole::Kids);
-            ck.toggle(1); // allow_download (profile has false)
-            assert!(!ck.allow_download);
+            assert_eq!(ck.profile_name, "Admin");
+            ck.set_role(crate::access::AccessRole::Kids);
             ck.name = "Living Room Tablet".into();
             let req = ck.build_request().unwrap();
-            assert_eq!(req.profile_id.as_deref(), Some("kids-1"));
+            assert_eq!(req.profile_id, None);
             assert_eq!(req.role, Some(crate::access::AccessRole::Kids));
             assert_eq!(req.allow_download, Some(false));
-            assert_eq!(req.allow_multiplayer, Some(true));
             assert!(req.kids.as_ref().unwrap().allow_save_states);
         }
         {
@@ -5245,8 +5043,10 @@ mod tests {
                 host.handle(&json!({ "cmd": "resize", "preset": preset }));
                 let snap = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
                 let texts = snap["ok"]["texts"].to_string();
-                assert!(texts.contains("Profile: Kids"));
+                assert!(texts.contains("Create App Key"));
+                assert!(texts.contains("For profile: Admin"));
                 assert!(texts.contains("Save States: On"));
+                assert!(!texts.contains("Kiosk"));
                 let bad_lints: Vec<&serde_json::Value> = snap["ok"]["lints"]
                     .as_array()
                     .unwrap()
@@ -5265,12 +5065,12 @@ mod tests {
                     .collect();
                 assert!(
                     bad_lints.is_empty(),
-                    "{preset}: unexpected lints in scoped create_key_modal: {bad_lints:?}"
+                    "{preset}: unexpected lints in create_key_modal: {bad_lints:?}"
                 );
                 if preset == "desktop-720p"
                     && let Some(dir) = &shots_dir
                 {
-                    let out = dir.join("create-key-profile-scoped.png");
+                    let out = dir.join("create-app-key-modal.png");
                     host.handle(&json!({
                         "cmd": "render_png",
                         "path": out.display().to_string(),
@@ -5280,7 +5080,7 @@ mod tests {
             }
         }
 
-        // 5. Delete profile asks confirmation warning about revoking its key chain
+        // 7. Delete profile asks confirmation warning about revoking its key chain
         front.setup.as_mut().unwrap().create_key = None;
         front.setup.as_mut().unwrap().ask_delete_server_profile("kids-1".into(), "Kids".into(), 2);
         let confirm = front.setup.as_ref().unwrap().confirm.as_ref().expect("delete confirm");
@@ -5307,16 +5107,32 @@ mod tests {
             permissions: alex_perms.clone(),
             current_profile: "alex-1".into(),
             current_profile_name: "Alex".into(),
-            keys: vec![crate::setup::ServerKeyInfo {
-                id: "k-alex-1".into(),
-                name: "Alex Steam Deck".into(),
-                prefix: "efk_alex99".into(),
-                profile: "Alex".into(),
-                state: "active".into(),
-                can_issue_keys: false,
-                permissions: alex_perms.clone(),
-                ..crate::setup::ServerKeyInfo::default()
-            }],
+            keys: vec![
+                crate::setup::ServerKeyInfo {
+                    id: "k-alex-prof".into(),
+                    name: "Alex Login Key".into(),
+                    prefix: "efk_alex00".into(),
+                    profile: "Alex".into(),
+                    state: "active".into(),
+                    role: crate::access::AccessRole::User,
+                    can_issue_keys: true,
+                    is_profile_key: true,
+                    permissions: alex_perms.clone(),
+                    ..crate::setup::ServerKeyInfo::default()
+                },
+                crate::setup::ServerKeyInfo {
+                    id: "k-alex-1".into(),
+                    name: "Alex Steam Deck".into(),
+                    prefix: "efk_alex99".into(),
+                    profile: "Alex".into(),
+                    state: "active".into(),
+                    role: crate::access::AccessRole::User,
+                    can_issue_keys: false,
+                    is_profile_key: false,
+                    permissions: alex_perms.clone(),
+                    ..crate::setup::ServerKeyInfo::default()
+                },
+            ],
             ..crate::setup::ServerInfo::default()
         };
 
@@ -5331,11 +5147,15 @@ mod tests {
             let snap = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
             let texts = snap["ok"]["texts"].to_string();
             assert!(
-                texts.contains("My Device Keys (QR)"),
-                "non-admin with can_issue_keys must see My Device Keys: {texts}"
+                texts.contains("My App Keys (QR)"),
+                "non-admin with can_issue_keys must see My App Keys: {texts}"
             );
-            assert!(texts.contains("+ Create Key"));
+            assert!(texts.contains("+ Create App Key"));
             assert!(texts.contains("Alex Steam Deck"));
+            assert!(
+                !texts.contains("Alex Login Key"),
+                "non-admin must not see primary Profile Key in My App Keys list"
+            );
             assert!(
                 !texts.contains("+ New Profile"),
                 "non-admin must not see admin profile controls"
@@ -5346,11 +5166,10 @@ mod tests {
             );
         }
 
-        // Opening Create Key binds & locks strictly to Alex's profile policy with zero escalation.
-        front.setup.as_mut().unwrap().open_create_key_for_profile(None);
+        // Opening Create App Key bounds strictly to Alex's profile policy with zero escalation.
+        front.setup.as_mut().unwrap().open_create_app_key();
         let ck = front.setup.as_mut().unwrap().create_key.as_mut().unwrap();
-        assert_eq!(ck.profile_id.as_deref(), Some("alex-1"));
-        assert!(ck.profile_locked);
+        assert_eq!(ck.profile_name, "Alex");
         assert!(!ck.allows_role(crate::access::AccessRole::Admin));
         ck.set_role(crate::access::AccessRole::Admin);
         assert_eq!(ck.role, crate::access::AccessRole::User);
@@ -5358,7 +5177,7 @@ mod tests {
         assert!(!ck.allow_download);
         ck.name = "Alex Phone".into();
         let req = ck.build_request().unwrap();
-        assert_eq!(req.profile_id.as_deref(), Some("alex-1"));
+        assert_eq!(req.profile_id, None);
         assert_eq!(req.role, Some(crate::access::AccessRole::User));
         assert_eq!(req.allow_download, Some(false));
     }
@@ -5367,24 +5186,26 @@ mod tests {
     fn kids_profile_configurable_capabilities_gate_coop_download_and_settings() {
         let (_tmp, mut front) = make_front();
         front.home.server_streaming = true;
-        front.home.server_stream_cores.insert("nes".into());
+        front.home.server_stream_cores.insert("nesemu".into());
+        assert_eq!(front.home.visible().len(), 6);
 
-        // 1. Default locked Kids profile: no co-op, no downloads, no edit kids, no settings
-        let locked_kids = crate::access::KeyPermissions::kids_default(false);
+        // Admin tags one game for Kids via Add to Kids.
+        front.home.toggle_kids_chosen();
+        assert_eq!(front.home.kids_games().len(), 1);
+
+        // 1. Default locked Kids profile: filters to Kids games, blocks co-op, downloads, edit kids, and settings.
+        let locked_kids = crate::access::KeyPermissions::kids_default();
         front.home.set_permissions(locked_kids);
-        front.home.set_kids_mode(true, true, false);
+        assert_eq!(front.home.visible().len(), 1);
         assert!(!front.home.allows_multiplayer());
         assert!(!front.home.allows_download());
         assert!(!front.home.can_manage_kids());
         assert!(!front.home.extra_launch_buttons().iter().any(|(lbl, _, _)| *lbl == "Co-op"));
         front.home.request_settings();
-        assert!(
-            !front.home.wants_settings,
-            "locked Kids profile without passkey must block Settings"
-        );
+        assert!(!front.home.wants_settings, "locked Kids profile must block Settings");
 
-        // 2. Kids profile with Co-op, Downloads, Edit Kids, and Settings explicitly enabled
-        let mut open_kids = crate::access::KeyPermissions::kids_default(false);
+        // 2. Kids profile with Co-op, Downloads, Edit Kids, and Settings explicitly enabled.
+        let mut open_kids = crate::access::KeyPermissions::kids_default();
         open_kids.allow_multiplayer = true;
         open_kids.allow_download = true;
         if let Some(k) = open_kids.kids.as_mut() {
@@ -5393,7 +5214,7 @@ mod tests {
             k.allow_save_states = true;
         }
         front.home.set_permissions(open_kids);
-        front.home.set_kids_mode(true, true, false);
+        assert_eq!(front.home.visible().len(), 1);
         assert!(front.home.allows_multiplayer());
         assert!(front.home.allows_download());
         assert!(front.home.can_manage_kids());

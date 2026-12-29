@@ -115,7 +115,6 @@ impl Front {
         home.set_regions(settings.regions.clone());
         home.set_favorites(settings.favorites.clone());
         home.set_kids_games(settings.kids_games.clone());
-        home.set_kids_mode(settings.kids_mode, false, !settings.kids_passkey_hash.is_empty());
         home.search_limit_to_tab = settings.search_limit_to_tab;
         home.set_hide_unidentified(settings.hide_unidentified);
         home.set_sort_mode(settings.sort_mode);
@@ -240,32 +239,21 @@ impl Front {
     pub fn set_server_info(&mut self, mut info: crate::setup::ServerInfo) {
         // The sign-in settings are asked for by themselves, and stay while it is the same server.
         let before = &mut self.server_info;
+        let minted_new_key =
+            info.last_created_key.is_some() && info.last_created_key != before.last_created_key;
         if info.signin.is_none() && info.is_admin && info.public_url == before.public_url {
             info.signin = before.signin.take();
         }
         self.home.set_permissions(info.permissions.clone());
         self.home.set_kids_games(info.kids_games.clone());
-        let kids_enforced = info.permissions.is_kids();
-        let kids_active = kids_enforced || self.settings.kids_mode;
-        self.home.set_kids_mode(kids_active, kids_enforced, info.kids_passkey_configured);
         self.server_info = info.clone();
         if let Some(setup) = &mut self.setup {
             setup.facts.server_mode = self.server_mode;
             setup.facts.server_info = info;
             setup.note_server_accounts();
-        }
-        self.changed = true;
-    }
-
-    /// Delivers the result of verifying a Kids Mode passkey (used by `emuserver-web` and native).
-    pub fn apply_kids_passkey_result(&mut self, valid: bool, error: Option<String>) {
-        self.home.apply_kids_passkey_result(valid, error);
-        if let Some(on) = self.home.wants_kids_mode_change.take() {
-            self.settings.kids_mode = on;
-            self.keep();
-        }
-        if self.home.wants_settings {
-            self.open_settings(None);
+            if minted_new_key && setup.category == Category::Server {
+                setup.qr_open = true;
+            }
         }
         self.changed = true;
     }
@@ -1124,7 +1112,7 @@ impl Front {
             }
             Effect::ServerCreateKey(_) => {
                 if let Some(setup) = &mut self.setup {
-                    setup.open_create_key_for_profile(None);
+                    setup.open_create_app_key();
                 }
                 return;
             }
@@ -1136,72 +1124,6 @@ impl Front {
                     obj.insert("action".into(), serde_json::json!("server_create_key"));
                 }
                 self.pending_actions.push(val.to_string());
-                return;
-            }
-            Effect::KidsToggleMode => {
-                if self.home.kids_mode {
-                    if self.home.kids_passkey_configured {
-                        self.setup = None;
-                        self.home
-                            .open_kids_passkey_modal(crate::home::KidsPasskeyIntent::ExitKidsMode);
-                    } else {
-                        self.settings.kids_mode = false;
-                        self.home.set_kids_mode(false, self.home.kids_enforced, false);
-                        self.keep();
-                        if let Some(setup) = &mut self.setup {
-                            setup.said = Some("Exited Kids Mode.".into());
-                        }
-                    }
-                } else if self.home.kids_games().is_empty() {
-                    if let Some(setup) = &mut self.setup {
-                        setup.said =
-                            Some("Add at least one game with \"Add to Kids\" first.".into());
-                    }
-                } else {
-                    self.settings.kids_mode = true;
-                    self.home.set_kids_mode(
-                        true,
-                        self.home.kids_enforced,
-                        self.home.kids_passkey_configured,
-                    );
-                    self.keep();
-                    self.setup = None;
-                    self.home.say("Entered Kids Mode");
-                }
-                return;
-            }
-            Effect::KidsSetPasskey(passkey) => {
-                if self.server_mode {
-                    #[cfg(not(target_family = "wasm"))]
-                    self.set_server_kids_passkey(passkey.clone());
-                    self.pending_actions.push(
-                        serde_json::json!({
-                            "action": "server_kids_set_passkey",
-                            "passkey": passkey,
-                        })
-                        .to_string(),
-                    );
-                } else {
-                    match passkey {
-                        Some(code) => {
-                            self.settings.kids_passkey_hash =
-                                crate::access::hash_local_passkey(&code);
-                            self.home.set_kids_mode(self.home.kids_mode, false, true);
-                            self.keep();
-                            if let Some(setup) = &mut self.setup {
-                                setup.said = Some("Saved Kids Mode passkey.".into());
-                            }
-                        }
-                        None => {
-                            self.settings.kids_passkey_hash.clear();
-                            self.home.set_kids_mode(self.home.kids_mode, false, false);
-                            self.keep();
-                            if let Some(setup) = &mut self.setup {
-                                setup.said = Some("Cleared Kids Mode passkey.".into());
-                            }
-                        }
-                    }
-                }
                 return;
             }
             Effect::ServerRevokeKey(id) => {
@@ -1391,11 +1313,12 @@ impl Front {
                 );
                 return;
             }
-            Effect::ServerSwitchProfile(id) => {
+            Effect::ServerRegenerateProfileKey(id) => {
                 #[cfg(not(target_family = "wasm"))]
-                self.on_the_servers_page();
+                self.regenerate_server_profile_key(id.clone());
                 self.pending_actions.push(
-                    serde_json::json!({ "action": "server_switch_profile", "id": id }).to_string(),
+                    serde_json::json!({ "action": "server_regenerate_profile_key", "id": id })
+                        .to_string(),
                 );
                 return;
             }
@@ -1600,10 +1523,6 @@ impl Front {
             self.settings.favorites = self.home.favorites().to_vec();
             self.keep();
         }
-        if let Some(on) = self.home.wants_kids_mode_change.take() {
-            self.settings.kids_mode = on;
-            self.keep();
-        }
         if let Some(toggle) = self.home.wants_kids_toggle.take() {
             if self.server_mode {
                 #[cfg(not(target_family = "wasm"))]
@@ -1621,23 +1540,6 @@ impl Front {
             } else {
                 self.settings.kids_games = self.home.kids_games().to_vec();
                 self.keep();
-            }
-        }
-        if let Some((passkey, _intent)) = self.home.wants_kids_passkey.take() {
-            if self.server_mode {
-                #[cfg(not(target_family = "wasm"))]
-                self.verify_server_kids_passkey(passkey.clone());
-                self.pending_actions.push(
-                    serde_json::json!({
-                        "action": "server_kids_verify_passkey",
-                        "passkey": passkey,
-                    })
-                    .to_string(),
-                );
-            } else {
-                let valid =
-                    crate::access::verify_local_passkey(&self.settings.kids_passkey_hash, &passkey);
-                self.apply_kids_passkey_result(valid, (!valid).then(|| "Incorrect passkey".into()));
             }
         }
         if self.home.take_pinned_versions_changed() {
@@ -1775,9 +1677,6 @@ impl View for Front {
                     Effect::None
                 } else if setup.profile_edit.is_some() {
                     setup.profile_edit = None;
-                    Effect::None
-                } else if setup.kids_passkey_set.is_some() {
-                    setup.kids_passkey_set = None;
                     Effect::None
                 } else {
                     setup.answer(false, settings)
@@ -2081,13 +1980,7 @@ impl View for Front {
                 }
             }
             Hit::ServerCreateKey => {
-                setup.open_create_key_for_profile(None);
-                Effect::None
-            }
-            Hit::CreateKeyProfileCycle => {
-                if let Some(ck) = &mut setup.create_key {
-                    ck.cycle_profile();
-                }
+                setup.open_create_app_key();
                 Effect::None
             }
             Hit::CreateKeyField(field) => {
@@ -2100,14 +1993,6 @@ impl View for Front {
             Hit::CreateKeyRole(role) => {
                 if let Some(ck) = &mut setup.create_key {
                     ck.set_role(role);
-                }
-                Effect::None
-            }
-            Hit::CreateKeyKioskTier(tier) => {
-                if let Some(ck) = &mut setup.create_key {
-                    ck.kiosk_tier = tier;
-                    ck.kiosk_auto_launch = tier == crate::access::KioskTier::SingleGame;
-                    ck.clamp_to_cap();
                 }
                 Effect::None
             }
@@ -2135,13 +2020,6 @@ impl View for Front {
                 }
                 Effect::None
             }
-            Hit::ProfileEditKioskTier(tier) => {
-                if let Some(pe) = &mut setup.profile_edit {
-                    pe.kiosk_tier = tier;
-                    pe.kiosk_auto_launch = tier == crate::access::KioskTier::SingleGame;
-                }
-                Effect::None
-            }
             Hit::ProfileEditToggle(idx) => {
                 if let Some(pe) = &mut setup.profile_edit {
                     pe.toggle(idx);
@@ -2159,17 +2037,6 @@ impl View for Front {
             Hit::ProfileEditSubmit => setup.submit_profile_edit(),
             Hit::ProfileEditCancel => {
                 setup.profile_edit = None;
-                Effect::None
-            }
-            Hit::KidsToggleMode => Effect::KidsToggleMode,
-            Hit::KidsOpenSetPasskey => {
-                setup.open_kids_passkey_set();
-                Effect::None
-            }
-            Hit::KidsClearPasskey => Effect::KidsSetPasskey(None),
-            Hit::KidsPasskeySave => setup.submit_kids_passkey_set(),
-            Hit::KidsPasskeyCancel => {
-                setup.kids_passkey_set = None;
                 Effect::None
             }
             Hit::ServerRevokeKey(i) => {
@@ -2235,20 +2102,17 @@ impl View for Front {
                 setup.open_profile_edit(None);
                 Effect::None
             }
-            Hit::ServerCreateProfileKey(i) => {
-                setup.open_create_key_for_profile(Some(i));
+            Hit::ServerRegenerateProfileKey(i) => {
+                if let Some(p) = self.server_info.profiles.get(i).cloned()
+                    && p.id != "admin"
+                {
+                    setup.ask_regenerate_server_profile_key(p.id, p.name);
+                }
                 Effect::None
             }
             Hit::ServerEditProfile(i) => {
                 setup.open_profile_edit(Some(i));
                 Effect::None
-            }
-            Hit::ServerSwitchProfile(i) => {
-                if let Some(p) = self.server_info.profiles.get(i) {
-                    Effect::ServerSwitchProfile(p.id.clone())
-                } else {
-                    Effect::None
-                }
             }
             Hit::ServerDeleteProfile(i) => {
                 if let Some(p) = self.server_info.profiles.get(i).cloned() {

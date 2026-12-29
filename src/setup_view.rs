@@ -158,16 +158,12 @@ pub enum Hit {
     ServerAddFolder,
     /// Server admin -> remove configured ROM folder at index.
     ServerRemoveFolder(usize),
-    /// Server admin -> mint a new pairing/application key.
+    /// Server / profile -> mint a new Level 2 scoped app key for the signed-in profile.
     ServerCreateKey,
-    /// Scoped Create Key modal -> cycle target profile (admin only when unlocked).
-    CreateKeyProfileCycle,
     /// Scoped Create Key modal -> focus Name or Systems input.
     CreateKeyField(crate::setup::CreateKeyField),
     /// Scoped Create Key modal -> choose role.
     CreateKeyRole(crate::access::AccessRole),
-    /// Scoped Create Key modal -> choose kiosk tier.
-    CreateKeyKioskTier(crate::access::KioskTier),
     /// Scoped Create Key modal -> toggle capability.
     CreateKeyToggle(usize),
     /// Scoped Create Key modal -> submit key creation.
@@ -178,8 +174,6 @@ pub enum Hit {
     ProfileEditField(crate::setup::ProfileEditField),
     /// Profile Settings modal -> choose role.
     ProfileEditRole(crate::access::AccessRole),
-    /// Profile Settings modal -> choose kiosk tier.
-    ProfileEditKioskTier(crate::access::KioskTier),
     /// Profile Settings modal -> toggle capability.
     ProfileEditToggle(usize),
     /// Profile Settings modal -> revoke all active keys under this profile.
@@ -188,16 +182,6 @@ pub enum Hit {
     ProfileEditSubmit,
     /// Profile Settings modal -> cancel.
     ProfileEditCancel,
-    /// Kids Mode card -> enter or exit Kids Mode.
-    KidsToggleMode,
-    /// Kids Mode card -> open Set/Change Passkey modal.
-    KidsOpenSetPasskey,
-    /// Kids Mode card -> clear configured passkey.
-    KidsClearPasskey,
-    /// Kids Passkey modal -> submit new passkey.
-    KidsPasskeySave,
-    /// Kids Passkey modal -> cancel.
-    KidsPasskeyCancel,
     /// Server admin -> revoke pairing/application key at index.
     ServerRevokeKey(usize),
     /// Server admin -> scrape missing metadata & artwork on the server.
@@ -228,12 +212,10 @@ pub enum Hit {
     ServerRemoveSaved(usize),
     /// Server / profile -> create a new profile on the active server.
     ServerCreateProfile,
-    /// Server / profile -> create a scoped key directly for profile at index.
-    ServerCreateProfileKey(usize),
+    /// Server / profile -> revoke and regenerate the primary login key for profile at index.
+    ServerRegenerateProfileKey(usize),
     /// Server / profile -> open Profile Settings modal for profile at index.
     ServerEditProfile(usize),
-    /// Server / profile -> switch active profile on the server to index.
-    ServerSwitchProfile(usize),
     /// Server / profile -> delete profile at index on the server.
     ServerDeleteProfile(usize),
     /// Server admin -> open enlarged Pair Device QR modal.
@@ -1234,8 +1216,6 @@ impl SetupView {
             self.draw_create_key_modal(canvas, text, theme, u, size, ck);
         } else if let Some(pe) = &setup.profile_edit {
             self.draw_profile_edit_modal(canvas, text, theme, u, size, pe);
-        } else if let Some(kp) = &setup.kids_passkey_set {
-            self.draw_kids_passkey_set_modal(canvas, text, theme, u, size, kp);
         } else if setup.qr_open {
             self.draw_qr_modal(canvas, text, theme, u, size, setup);
         }
@@ -1471,8 +1451,6 @@ impl SetupView {
                 self.draw_create_key_modal(canvas, text, theme, u, size, ck);
             } else if let Some(pe) = &setup.profile_edit {
                 self.draw_profile_edit_modal(canvas, text, theme, u, size, pe);
-            } else if let Some(kp) = &setup.kids_passkey_set {
-                self.draw_kids_passkey_set_modal(canvas, text, theme, u, size, kp);
             } else if setup.qr_open {
                 self.draw_qr_modal(canvas, text, theme, u, size, setup);
             }
@@ -1794,8 +1772,6 @@ impl SetupView {
             self.draw_create_key_modal(canvas, text, theme, u, size, ck);
         } else if let Some(pe) = &setup.profile_edit {
             self.draw_profile_edit_modal(canvas, text, theme, u, size, pe);
-        } else if let Some(kp) = &setup.kids_passkey_set {
-            self.draw_kids_passkey_set_modal(canvas, text, theme, u, size, kp);
         } else if setup.qr_open {
             self.draw_qr_modal(canvas, text, theme, u, size, setup);
         }
@@ -6661,8 +6637,17 @@ impl SetupView {
         let awaited = (settings.servers.iter())
             .find(|s| !connected && settings.active_server.as_ref() == Some(&s.id));
         let is_admin = !setup.facts.server_mode || info.is_admin;
-        let ok_col = Rgba(74, 212, 134, 255);
-        let warn_col = Rgba(235, 168, 66, 255);
+        let ok_col = crate::style::ok_ink(c.background);
+        let on_ok = if crate::style::is_light(ok_col) {
+            Rgba(12, 20, 16, 255)
+        } else {
+            Rgba(255, 255, 255, 255)
+        };
+        let warn_col = if crate::style::is_light(c.background) {
+            Rgba(158, 92, 10, 255)
+        } else {
+            Rgba(235, 168, 66, 255)
+        };
         let pad = 18.0 * u;
         let gap = 12.0 * u;
         let touch = self.is_mobile_mode();
@@ -6675,7 +6660,7 @@ impl SetupView {
         let src_h = 54.0 * u + src_rows as f32 * (row_h + 6.0 * u) + 12.0 * u;
 
         let prof_rows = info.profiles.len().max(1);
-        let narrow_prof = (area.w - pad * 2.0) < 460.0 * u;
+        let narrow_prof = (area.w - pad * 2.0) < 480.0 * u;
         let prof_row_h = if narrow_prof { row_h + 38.0 * u } else { row_h };
         let prof_h = if connected && is_admin {
             54.0 * u + prof_rows as f32 * (prof_row_h + 6.0 * u) + 12.0 * u
@@ -6718,7 +6703,9 @@ impl SetupView {
         let can_manage_keys =
             connected && (is_admin || info.can_issue_keys || info.permissions.can_issue_keys);
         let has_new = info.last_created_key.is_some();
-        let k_rows = info.keys.len().max(1);
+        let visible_keys: Vec<(usize, &crate::setup::ServerKeyInfo)> =
+            info.keys.iter().enumerate().filter(|(_, k)| is_admin || !k.is_profile_key).collect();
+        let k_rows = visible_keys.len().max(1);
         let qr_banner_h = if has_new { 126.0 * u } else { 0.0 };
         let k_h = if can_manage_keys {
             54.0 * u + qr_banner_h + k_rows as f32 * (row_h + 6.0 * u) + 12.0 * u
@@ -6726,13 +6713,7 @@ impl SetupView {
             0.0
         };
 
-        let show_kids_card = !connected || is_admin || info.role == crate::access::AccessRole::Kids;
-        let kids_h = if show_kids_card { 112.0 * u } else { 0.0 };
-
         let mut total_h = ov_h + gap + src_h + 8.0 * u;
-        if kids_h > 0.0 {
-            total_h += gap + kids_h;
-        }
         if prof_h > 0.0 {
             total_h += gap + prof_h;
         }
@@ -6761,7 +6742,7 @@ impl SetupView {
             && let Some(act) = focused_act
             && let Some((fy_top, fy_bot)) = server_action_y_band(
                 act,
-                (ov_h, src_h, kids_h, prof_h, k_h, f_h, sc_h, cache_h, rooms_h, qr_banner_h),
+                (ov_h, src_h, prof_h, k_h, f_h, sc_h, cache_h, rooms_h, qr_banner_h),
                 gap,
                 row_h,
                 prof_row_h,
@@ -6921,7 +6902,7 @@ impl SetupView {
                 if active { "Active" } else { "Switch" },
                 11.5 * u,
                 Face::Bold,
-                if active { Rgba(12, 20, 16, 255) } else { c.text },
+                if active { on_ok } else { c.text },
             );
             if !active {
                 self.hits.push((badge, Hit::ServerUseLocal));
@@ -6986,7 +6967,7 @@ impl SetupView {
                     if active { "Active" } else { "Switch" },
                     11.5 * u,
                     Face::Bold,
-                    if active { Rgba(12, 20, 16, 255) } else { c.on_accent },
+                    if active { on_ok } else { c.on_accent },
                 );
                 if !active {
                     self.hits.push((sw, Hit::ServerSelectSaved(i)));
@@ -6996,101 +6977,7 @@ impl SetupView {
         }
         y += src_h + gap;
 
-        // 2b. Kids Mode & Passkey Card
-        if show_kids_card {
-            let kdc = Rect::new(area.x, y, area.w, kids_h);
-            canvas.rounded(kdc, 12.0 * u, c.panel);
-            canvas.outline(kdc, 12.0 * u, 1.0 * u, c.high);
-            let kids_count =
-                if connected { info.kids_games.len() } else { settings.kids_games.len() };
-            let passkey_set = if connected {
-                info.kids_passkey_configured
-            } else {
-                !settings.kids_passkey_hash.is_empty()
-            };
-            let kids_active = if connected {
-                info.role == crate::access::AccessRole::Kids || settings.kids_mode
-            } else {
-                settings.kids_mode
-            };
-            text.draw(
-                canvas,
-                (kdc.x + pad, kdc.y + 30.0 * u),
-                "Kids Mode  (passkey & curated catalog)",
-                15.0 * u,
-                Face::Bold,
-                c.text,
-            );
-            let ksub = format!(
-                "Status: {}   |   Kids games: {}   |   Passkey: {}",
-                if kids_active { "Active" } else { "Off" },
-                kids_count,
-                if passkey_set { "Set" } else { "Not set" }
-            );
-            let ksub_fit = text.fit(&ksub, 12.0 * u, Face::Regular, kdc.w - pad * 2.0);
-            text.draw(
-                canvas,
-                (kdc.x + pad, kdc.y + 52.0 * u),
-                &ksub_fit,
-                12.0 * u,
-                Face::Regular,
-                c.dim,
-            );
-
-            let mut kbtns: Vec<(&str, Hit, ServerAction, bool)> = Vec::new();
-            if info.role != crate::access::AccessRole::Kids {
-                kbtns.push((
-                    if kids_active { "Exit Kids Mode" } else { "Enter Kids Mode" },
-                    Hit::KidsToggleMode,
-                    ServerAction::KidsToggleMode,
-                    true,
-                ));
-            }
-            if is_admin {
-                kbtns.push((
-                    if passkey_set { "Change Passkey" } else { "Set Passkey" },
-                    Hit::KidsOpenSetPasskey,
-                    ServerAction::KidsOpenSetPasskey,
-                    false,
-                ));
-                if passkey_set {
-                    kbtns.push((
-                        "Clear Passkey",
-                        Hit::KidsClearPasskey,
-                        ServerAction::KidsClearPasskey,
-                        false,
-                    ));
-                }
-            }
-            let by = kdc.y + 66.0 * u;
-            let bh = 32.0 * u;
-            let mut bx = kdc.x + pad;
-            for (lbl, hit, act, primary) in kbtns {
-                let bw = (text.width(lbl, 11.5 * u, Face::Bold) + 24.0 * u).min(kdc.w - pad * 2.0);
-                if bx + bw > kdc.x + kdc.w - pad {
-                    break;
-                }
-                let br = Rect::new(bx, by, bw, bh);
-                canvas.rounded(br, 7.0 * u, if primary { c.accent } else { c.raised });
-                if !primary {
-                    canvas.outline(br, 7.0 * u, 1.0 * u, c.high);
-                }
-                draw_focus(canvas, br, 7.0 * u, focused_act == Some(act));
-                text.draw_centred(
-                    canvas,
-                    (br.x + br.w * 0.5, br.y + br.h * 0.5 + 4.0 * u),
-                    lbl,
-                    11.5 * u,
-                    Face::Bold,
-                    if primary { c.on_accent } else { c.text },
-                );
-                self.hits.push((br, hit));
-                bx += bw + 8.0 * u;
-            }
-            y += kids_h + gap;
-        }
-
-        // 3. Household / Player Profiles Card (admin only)
+        // 3. Virtual-User Profiles Card (admin only)
         if connected && is_admin {
             let pc = Rect::new(area.x, y, area.w, prof_h);
             canvas.rounded(pc, 12.0 * u, c.panel);
@@ -7138,11 +7025,11 @@ impl SetupView {
                     let r = Rect::new(pc.x + pad, py, pc.w - pad * 2.0, prof_row_h);
                     let active = prof.id == info.current_profile
                         || (info.current_profile.is_empty() && prof.id == "admin");
-                    let pk_focused = focused_act == Some(ServerAction::CreateProfileKey(i));
+                    let has_regen = prof.id != "admin";
+                    let rk_focused = focused_act == Some(ServerAction::RegenerateProfileKey(i));
                     let ed_focused = focused_act == Some(ServerAction::EditProfile(i));
-                    let sw_focused = focused_act == Some(ServerAction::SwitchProfile(i));
                     let del_focused = focused_act == Some(ServerAction::DeleteProfile(i));
-                    let row_focused = pk_focused || ed_focused || sw_focused || del_focused;
+                    let row_focused = rk_focused || ed_focused || del_focused;
                     canvas.rounded(r, 8.0 * u, if row_focused { c.high } else { c.raised });
                     if active {
                         canvas.outline(r, 8.0 * u, 1.0 * u, ok_col);
@@ -7159,23 +7046,19 @@ impl SetupView {
                     let own_tag = if !prof.is_admin
                         && (prof.can_issue_keys || prof.permissions.can_issue_keys)
                     {
-                        " · own keys"
+                        " · app keys"
                     } else {
                         ""
                     };
                     let label = format!("{}  [{} · {}{}]", prof.name, role_lbl, key_tag, own_tag);
 
                     let btn_gap = 6.0 * u;
-                    let key_w = 58.0 * u;
+                    let regen_w = 76.0 * u;
                     let edit_w = 50.0 * u;
-                    let sw_w = 60.0 * u;
-                    let del_w = 60.0 * u;
+                    let del_w = 58.0 * u;
                     let has_del = !prof.is_admin;
-                    let total_btns_w = key_w
-                        + btn_gap
+                    let total_btns_w = if has_regen { regen_w + btn_gap } else { 0.0 }
                         + edit_w
-                        + btn_gap
-                        + sw_w
                         + if has_del { btn_gap + del_w } else { 0.0 };
 
                     let (label_max_w, label_y, mut bx, by, bh) = if narrow_prof {
@@ -7206,20 +7089,22 @@ impl SetupView {
                         c.text,
                     );
 
-                    // 1. Direct "+ Key" button
-                    let key_r = Rect::new(bx, by, key_w, bh);
-                    canvas.rounded(key_r, 6.0 * u, c.accent);
-                    draw_focus(canvas, key_r, 6.0 * u, pk_focused);
-                    text.draw_centred(
-                        canvas,
-                        (key_r.x + key_r.w * 0.5, key_r.y + key_r.h * 0.5 + 4.0 * u),
-                        "+ Key",
-                        11.5 * u,
-                        Face::Bold,
-                        c.on_accent,
-                    );
-                    self.hits.push((key_r, Hit::ServerCreateProfileKey(i)));
-                    bx += key_w + btn_gap;
+                    // 1. Direct "Regen Key" button (revokes & regenerates this profile's primary login key)
+                    if has_regen {
+                        let regen_r = Rect::new(bx, by, regen_w, bh);
+                        canvas.rounded(regen_r, 6.0 * u, c.accent);
+                        draw_focus(canvas, regen_r, 6.0 * u, rk_focused);
+                        text.draw_centred(
+                            canvas,
+                            (regen_r.x + regen_r.w * 0.5, regen_r.y + regen_r.h * 0.5 + 4.0 * u),
+                            "Regen Key",
+                            11.5 * u,
+                            Face::Bold,
+                            c.on_accent,
+                        );
+                        self.hits.push((regen_r, Hit::ServerRegenerateProfileKey(i)));
+                        bx += regen_w + btn_gap;
+                    }
 
                     // 2. Direct "Edit" policy button
                     let edit_r = Rect::new(bx, by, edit_w, bh);
@@ -7237,27 +7122,7 @@ impl SetupView {
                     self.hits.push((edit_r, Hit::ServerEditProfile(i)));
                     bx += edit_w + btn_gap;
 
-                    // 3. Switch / Active status pill
-                    let sw = Rect::new(bx, by, sw_w, bh);
-                    canvas.rounded(sw, 6.0 * u, if active { ok_col } else { c.panel });
-                    if !active {
-                        canvas.outline(sw, 6.0 * u, 1.0 * u, c.high);
-                    }
-                    draw_focus(canvas, sw, 6.0 * u, sw_focused);
-                    text.draw_centred(
-                        canvas,
-                        (sw.x + sw.w * 0.5, sw.y + sw.h * 0.5 + 4.0 * u),
-                        if active { "Active" } else { "Switch" },
-                        11.5 * u,
-                        Face::Bold,
-                        if active { Rgba(12, 20, 16, 255) } else { c.text },
-                    );
-                    if !active {
-                        self.hits.push((sw, Hit::ServerSwitchProfile(i)));
-                    }
-                    bx += sw_w + btn_gap;
-
-                    // 4. Delete button (non-admin profiles)
+                    // 3. Delete button (non-admin profiles)
                     if has_del {
                         let del = Rect::new(bx, by, del_w, bh);
                         canvas.rounded(del, 6.0 * u, c.panel);
@@ -7280,29 +7145,31 @@ impl SetupView {
             y += prof_h + gap;
         }
 
-        // 4. Application & Pairing Keys Card (admin OR non-admin profile with can_issue_keys)
+        // 4. Keys Card (admin sees Profile Keys & App Keys; non-admin with can_issue_keys sees own App Keys)
         if can_manage_keys {
             let kc = Rect::new(area.x, y, area.w, k_h);
             canvas.rounded(kc, 12.0 * u, c.panel);
             canvas.outline(kc, 12.0 * u, 1.0 * u, c.high);
             let keys_title =
-                if is_admin { "Application & Pairing Keys (QR)" } else { "My Device Keys (QR)" };
+                if is_admin { "Keys  (Profile Keys & App Keys)" } else { "My App Keys (QR)" };
+            let keys_head =
+                text.fit(keys_title, 15.0 * u, Face::Bold, kc.w - pad * 2.0 - 150.0 * u);
             text.draw(
                 canvas,
                 (kc.x + pad, kc.y + 30.0 * u),
-                keys_title,
+                &keys_head,
                 15.0 * u,
                 Face::Bold,
                 c.text,
             );
             let new_k =
-                Rect::new(kc.x + kc.w - pad - 122.0 * u, kc.y + 12.0 * u, 122.0 * u, 30.0 * u);
+                Rect::new(kc.x + kc.w - pad - 138.0 * u, kc.y + 12.0 * u, 138.0 * u, 30.0 * u);
             canvas.rounded(new_k, 8.0 * u, c.accent);
             draw_focus(canvas, new_k, 8.0 * u, focused_act == Some(ServerAction::CreateKey));
             text.draw_centred(
                 canvas,
                 (new_k.x + new_k.w * 0.5, new_k.y + new_k.h * 0.5 + 4.0 * u),
-                "+ Create Key",
+                "+ Create App Key",
                 12.0 * u,
                 Face::Bold,
                 c.on_accent,
@@ -7364,7 +7231,7 @@ impl SetupView {
                     "Enlarge QR",
                     11.5 * u,
                     Face::Bold,
-                    Rgba(12, 20, 16, 255),
+                    on_ok,
                 );
                 self.hits.push((enlarge, Hit::ServerOpenQr));
 
@@ -7404,17 +7271,21 @@ impl SetupView {
 
                 ky += qr_banner_h;
             }
-            if info.keys.is_empty() {
+            if visible_keys.is_empty() {
                 text.draw(
                     canvas,
                     (kc.x + pad, ky + 20.0 * u),
-                    "No pairing keys created yet.",
+                    if is_admin {
+                        "No profile or app keys created yet."
+                    } else {
+                        "No app keys created yet."
+                    },
                     12.5 * u,
                     Face::Regular,
                     c.dim,
                 );
             } else {
-                for (i, k) in info.keys.iter().enumerate() {
+                for (i, k) in visible_keys {
                     let r = Rect::new(kc.x + pad, ky, kc.w - pad * 2.0, row_h);
                     let rv_focused = focused_act == Some(ServerAction::RevokeKey(i));
                     canvas.rounded(r, 8.0 * u, if rv_focused { c.high } else { c.raised });
@@ -7422,10 +7293,13 @@ impl SetupView {
                         canvas.outline(r, 8.0 * u, 1.2 * u, c.accent);
                     }
                     let prof = if k.profile.is_empty() { "Admin" } else { &k.profile };
+                    let kind = if k.is_profile_key { "Profile Key" } else { "App Key" };
                     let scope = k.permissions.summary();
                     let state_tag = if k.state == "expired" { " · EXPIRED" } else { "" };
-                    let label =
-                        format!("{}  [{} · {}]  ({}){}", k.name, prof, scope, k.prefix, state_tag);
+                    let label = format!(
+                        "{}  [{} · {} · {}]  ({}){}",
+                        k.name, kind, prof, scope, k.prefix, state_tag
+                    );
                     let fit = text.fit(&label, 12.0 * u, Face::Mono, r.w - 102.0 * u);
                     text.draw(
                         canvas,
@@ -8238,10 +8112,8 @@ impl SetupView {
         let mw = (w - 28.0 * u).min(580.0 * u).max(280.0 * u);
         let pad = 18.0 * u;
         let inner_w = mw - pad * 2.0;
-        let is_kiosk = ck.role == crate::access::AccessRole::Kiosk;
         let is_kids = ck.role == crate::access::AccessRole::Kids;
         let show_profile_bar = !ck.profile_name.is_empty();
-        let can_cycle_profile = !ck.profile_locked && ck.profile_options.len() > 1;
 
         let mut toggles: Vec<(&str, bool, usize)> = vec![
             ("Stream", ck.allow_stream, 0),
@@ -8250,13 +8122,8 @@ impl SetupView {
             ("Web", ck.allow_web, 7),
             ("App", ck.allow_app, 8),
         ];
-        if !is_kiosk && !is_kids && ck.policy_cap.as_ref().is_none_or(|cap| cap.can_issue_keys) {
+        if !is_kids && ck.policy_cap.as_ref().is_none_or(|cap| cap.can_issue_keys) {
             toggles.push(("Own Keys", ck.can_issue_keys, 6));
-        }
-        if is_kiosk {
-            toggles.push(("Settings", ck.kiosk_allow_settings, 3));
-            toggles.push(("States", ck.kiosk_allow_save_states, 4));
-            toggles.push(("Auto-Launch", ck.kiosk_auto_launch, 5));
         }
         if is_kids {
             toggles.push(("Save States", ck.kids_allow_save_states, 9));
@@ -8284,7 +8151,6 @@ impl SetupView {
             + 16.0 * u
             + 32.0 * u
             + 10.0 * u
-            + if is_kiosk { 16.0 * u + 30.0 * u + 10.0 * u } else { 0.0 }
             + 16.0 * u
             + 34.0 * u
             + 10.0 * u
@@ -8300,18 +8166,15 @@ impl SetupView {
 
         let x = card.x + pad;
         let mut y = card.y + pad;
-        text.draw(canvas, (x, y + 17.0 * u), "Create Scoped Key", 17.5 * u, Face::Bold, c.text);
+        text.draw(canvas, (x, y + 17.0 * u), "Create App Key", 17.5 * u, Face::Bold, c.text);
         y += 30.0 * u;
 
         if show_profile_bar {
             let pr = Rect::new(x, y, inner_w, 30.0 * u);
             canvas.rounded(pr, 8.0 * u, c.raised);
-            canvas.outline(pr, 8.0 * u, 1.0 * u, if can_cycle_profile { c.accent } else { c.high });
-            let ptxt = if can_cycle_profile {
-                format!("Profile: {}   (click to switch)", ck.profile_name)
-            } else {
-                format!("Profile: {}   (scoped to profile policy)", ck.profile_name)
-            };
+            canvas.outline(pr, 8.0 * u, 1.0 * u, c.high);
+            let ptxt =
+                format!("For profile: {}   (scoped to your profile policy)", ck.profile_name);
             let fit = text.fit(&ptxt, 12.0 * u, Face::Bold, pr.w - 20.0 * u);
             text.draw(
                 canvas,
@@ -8321,9 +8184,6 @@ impl SetupView {
                 Face::Bold,
                 c.text,
             );
-            if can_cycle_profile {
-                self.hits.push((pr, Hit::CreateKeyProfileCycle));
-            }
             y += 38.0 * u;
         }
 
@@ -8349,7 +8209,8 @@ impl SetupView {
         text.draw(canvas, (x, y + 11.0 * u), "Role", 11.5 * u, Face::Bold, c.dim);
         y += 16.0 * u;
         let role_gap = 8.0 * u;
-        let role_w = (inner_w - role_gap * 3.0) / 4.0;
+        let role_n = crate::access::AccessRole::ALL.len() as f32;
+        let role_w = (inner_w - role_gap * (role_n - 1.0)) / role_n;
         for (i, role) in crate::access::AccessRole::ALL.into_iter().enumerate() {
             let r = Rect::new(x + i as f32 * (role_w + role_gap), y, role_w, 32.0 * u);
             let active = ck.role == role;
@@ -8377,32 +8238,6 @@ impl SetupView {
             }
         }
         y += 42.0 * u;
-
-        // Kiosk tier selector (only when Kiosk role selected)
-        if is_kiosk {
-            text.draw(canvas, (x, y + 11.0 * u), "Kiosk Launch Tier", 11.5 * u, Face::Bold, c.dim);
-            y += 16.0 * u;
-            let tw = (inner_w - role_gap * 3.0) / 4.0;
-            for (i, tier) in crate::access::KioskTier::ALL.into_iter().enumerate() {
-                let r = Rect::new(x + i as f32 * (tw + role_gap), y, tw, 30.0 * u);
-                let active = ck.kiosk_tier == tier;
-                canvas.rounded(r, 7.0 * u, if active { c.accent } else { c.raised });
-                if !active {
-                    canvas.outline(r, 7.0 * u, 1.0 * u, c.high);
-                }
-                let fit = text.fit(tier.label(), 11.0 * u, Face::Bold, r.w - 8.0 * u);
-                text.draw_centred(
-                    canvas,
-                    (r.x + r.w * 0.5, r.y + r.h * 0.5 + 4.0 * u),
-                    &fit,
-                    11.0 * u,
-                    Face::Bold,
-                    if active { c.on_accent } else { c.text },
-                );
-                self.hits.push((r, Hit::CreateKeyKioskTier(tier)));
-            }
-            y += 40.0 * u;
-        }
 
         // Allowed systems input
         text.draw(
@@ -8475,7 +8310,7 @@ impl SetupView {
         text.draw_centred(
             canvas,
             (save_r.x + save_r.w * 0.5, save_r.y + save_r.h * 0.5 + 4.5 * u),
-            "Create Key",
+            "Create App Key",
             13.0 * u,
             Face::Bold,
             c.on_accent,
@@ -8504,7 +8339,6 @@ impl SetupView {
         let pad = 18.0 * u;
         let inner_w = mw - pad * 2.0;
         let is_edit = pe.profile_id.is_some();
-        let is_kiosk = pe.role == crate::access::AccessRole::Kiosk;
         let is_kids = pe.role == crate::access::AccessRole::Kids;
 
         let mut toggles: Vec<(&str, bool, usize)> = vec![
@@ -8515,11 +8349,6 @@ impl SetupView {
             ("Download", pe.allow_download, 4),
             ("Co-op", pe.allow_multiplayer, 5),
         ];
-        if is_kiosk {
-            toggles.push(("Settings", pe.kiosk_allow_settings, 6));
-            toggles.push(("Save States", pe.kiosk_allow_save_states, 7));
-            toggles.push(("Auto-Launch", pe.kiosk_auto_launch, 8));
-        }
         if is_kids {
             toggles.push(("Save States", pe.kids_allow_save_states, 9));
             toggles.push(("Save Delete", pe.kids_allow_save_delete, 10));
@@ -8547,7 +8376,6 @@ impl SetupView {
             + 16.0 * u
             + 32.0 * u
             + 10.0 * u
-            + if is_kiosk { 16.0 * u + 30.0 * u + 10.0 * u } else { 0.0 }
             + 16.0 * u
             + 34.0 * u
             + 10.0 * u
@@ -8600,7 +8428,8 @@ impl SetupView {
         text.draw(canvas, (x, y + 11.0 * u), "Role", 11.5 * u, Face::Bold, c.dim);
         y += 16.0 * u;
         let role_gap = 8.0 * u;
-        let role_w = (inner_w - role_gap * 3.0) / 4.0;
+        let role_n = crate::access::AccessRole::ALL.len() as f32;
+        let role_w = (inner_w - role_gap * (role_n - 1.0)) / role_n;
         for (i, role) in crate::access::AccessRole::ALL.into_iter().enumerate() {
             let r = Rect::new(x + i as f32 * (role_w + role_gap), y, role_w, 32.0 * u);
             let active = pe.role == role;
@@ -8628,31 +8457,6 @@ impl SetupView {
             }
         }
         y += 42.0 * u;
-
-        if is_kiosk {
-            text.draw(canvas, (x, y + 11.0 * u), "Kiosk Launch Tier", 11.5 * u, Face::Bold, c.dim);
-            y += 16.0 * u;
-            let tw = (inner_w - role_gap * 3.0) / 4.0;
-            for (i, tier) in crate::access::KioskTier::ALL.into_iter().enumerate() {
-                let r = Rect::new(x + i as f32 * (tw + role_gap), y, tw, 30.0 * u);
-                let active = pe.kiosk_tier == tier;
-                canvas.rounded(r, 7.0 * u, if active { c.accent } else { c.raised });
-                if !active {
-                    canvas.outline(r, 7.0 * u, 1.0 * u, c.high);
-                }
-                let fit = text.fit(tier.label(), 11.0 * u, Face::Bold, r.w - 8.0 * u);
-                text.draw_centred(
-                    canvas,
-                    (r.x + r.w * 0.5, r.y + r.h * 0.5 + 4.0 * u),
-                    &fit,
-                    11.0 * u,
-                    Face::Bold,
-                    if active { c.on_accent } else { c.text },
-                );
-                self.hits.push((r, Hit::ProfileEditKioskTier(tier)));
-            }
-            y += 40.0 * u;
-        }
 
         // Allowed systems input
         text.draw(
@@ -8781,92 +8585,6 @@ impl SetupView {
             );
             self.hits.push((save_r, Hit::ProfileEditSubmit));
         }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn draw_kids_passkey_set_modal(
-        &mut self,
-        canvas: &mut Canvas<'_>,
-        text: &mut Text,
-        theme: &Theme,
-        u: f32,
-        size: (f32, f32),
-        kp: &crate::setup::KidsPasskeySetPrompt,
-    ) {
-        self.hits.clear();
-        let c = &theme.colours;
-        let (w, h) = size;
-        let vp = Rect::new(0.0, 0.0, w, h);
-        canvas.fill(vp, Rgba(c.background.0, c.background.1, c.background.2, 224));
-        self.hits.push((vp, Hit::Outside));
-
-        let mw = (w - 28.0 * u).min(420.0 * u).max(260.0 * u);
-        let pad = 20.0 * u;
-        let inner_w = mw - pad * 2.0;
-        let mh = 236.0 * u;
-        let card = Rect::new((w - mw) * 0.5, (h - mh) * 0.46, mw, mh);
-        canvas.rounded(card, 16.0 * u, c.panel);
-        canvas.outline(card, 16.0 * u, 1.5 * u, c.accent);
-        self.hits.push((card, Hit::Panel));
-
-        let x = card.x + pad;
-        let mut y = card.y + pad;
-        text.draw(canvas, (x, y + 18.0 * u), "Set Kids Mode Passkey", 18.0 * u, Face::Bold, c.text);
-        y += 30.0 * u;
-        let sub = "Required to exit Kids Mode or open Settings while Kids Mode is active.";
-        for line in text.wrap(sub, 12.0 * u, Face::Regular, inner_w, 2) {
-            text.draw(canvas, (x, y + 12.0 * u), &line, 12.0 * u, Face::Regular, c.dim);
-            y += 17.0 * u;
-        }
-        y += 10.0 * u;
-
-        let inp = Rect::new(x, y, inner_w, 40.0 * u);
-        let masked = "\u{2022}".repeat(kp.passkey.chars().count().min(32));
-        crate::draw::draw_text_input(
-            canvas,
-            text,
-            inp,
-            u,
-            &masked,
-            "At least 4 characters (e.g. 1234)",
-            true,
-            14.0 * u,
-            c,
-        );
-        y += 50.0 * u;
-
-        if let Some(err) = &kp.error {
-            let efit = text.fit(err, 12.0 * u, Face::Bold, inner_w);
-            text.draw(canvas, (x, y + 12.0 * u), &efit, 12.0 * u, Face::Bold, c.danger);
-        }
-
-        let btn_h = 36.0 * u;
-        let gap = 10.0 * u;
-        let bw = (inner_w - gap) * 0.5;
-        let by = card.y + card.h - pad - btn_h;
-        let cancel_r = Rect::new(x, by, bw, btn_h);
-        let save_r = Rect::new(x + bw + gap, by, bw, btn_h);
-        canvas.rounded(cancel_r, 8.0 * u, c.raised);
-        canvas.outline(cancel_r, 8.0 * u, 1.0 * u, c.high);
-        text.draw_centred(
-            canvas,
-            (cancel_r.x + cancel_r.w * 0.5, cancel_r.y + cancel_r.h * 0.5 + 4.5 * u),
-            "Cancel",
-            13.0 * u,
-            Face::Bold,
-            c.text,
-        );
-        self.hits.push((cancel_r, Hit::KidsPasskeyCancel));
-        canvas.rounded(save_r, 8.0 * u, c.accent);
-        text.draw_centred(
-            canvas,
-            (save_r.x + save_r.w * 0.5, save_r.y + save_r.h * 0.5 + 4.5 * u),
-            "Save Passkey",
-            13.0 * u,
-            Face::Bold,
-            c.on_accent,
-        );
-        self.hits.push((save_r, Hit::KidsPasskeySave));
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -10103,8 +9821,6 @@ impl SetupView {
             self.draw_create_key_modal(canvas, text, theme, u, size, ck);
         } else if let Some(pe) = &setup.profile_edit {
             self.draw_profile_edit_modal(canvas, text, theme, u, size, pe);
-        } else if let Some(kp) = &setup.kids_passkey_set {
-            self.draw_kids_passkey_set_modal(canvas, text, theme, u, size, kp);
         } else if setup.qr_open {
             self.draw_qr_modal(canvas, text, theme, u, size, setup);
         }
@@ -10886,7 +10602,7 @@ impl SetupView {
 #[allow(clippy::too_many_arguments)]
 fn server_action_y_band(
     act: ServerAction,
-    heights: (f32, f32, f32, f32, f32, f32, f32, f32, f32, f32),
+    heights: (f32, f32, f32, f32, f32, f32, f32, f32, f32),
     gap: f32,
     row_h: f32,
     prof_row_h: f32,
@@ -10897,7 +10613,7 @@ fn server_action_y_band(
     _settings: &Settings,
     info: &crate::setup::ServerInfo,
 ) -> Option<(f32, f32)> {
-    let (ov_h, src_h, kids_h, prof_h, k_h, f_h, sc_h, cache_h, rooms_h, qr_banner_h) = heights;
+    let (ov_h, src_h, prof_h, k_h, f_h, sc_h, cache_h, rooms_h, qr_banner_h) = heights;
     let mut y = 0.0;
 
     // 1. Overview card
@@ -10922,26 +10638,12 @@ fn server_action_y_band(
     }
     y += src_h + gap;
 
-    // 2b. Kids Mode & Passkey card
-    if kids_h > 0.0 {
-        if matches!(
-            act,
-            ServerAction::KidsToggleMode
-                | ServerAction::KidsOpenSetPasskey
-                | ServerAction::KidsClearPasskey
-        ) {
-            return Some((y + 66.0 * u, y + 98.0 * u));
-        }
-        y += kids_h + gap;
-    }
-
     // 3. Profiles card
     if prof_h > 0.0 {
         match act {
             ServerAction::CreateProfile => return Some((y + 12.0 * u, y + 42.0 * u)),
-            ServerAction::CreateProfileKey(i)
+            ServerAction::RegenerateProfileKey(i)
             | ServerAction::EditProfile(i)
-            | ServerAction::SwitchProfile(i)
             | ServerAction::DeleteProfile(i) => {
                 let py = y + 52.0 * u + i as f32 * (prof_row_h + 6.0 * u);
                 return Some((py, py + prof_row_h));
@@ -10960,7 +10662,14 @@ fn server_action_y_band(
                 return Some((ky, ky + 114.0 * u));
             }
             ServerAction::RevokeKey(i) => {
-                let ky = y + 52.0 * u + qr_banner_h + i as f32 * (row_h + 6.0 * u);
+                let vis_idx = info
+                    .keys
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, k)| is_admin || !k.is_profile_key)
+                    .position(|(idx, _)| idx == i)
+                    .unwrap_or(0);
+                let ky = y + 52.0 * u + qr_banner_h + vis_idx as f32 * (row_h + 6.0 * u);
                 return Some((ky, ky + row_h));
             }
             _ => {}

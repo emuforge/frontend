@@ -14,8 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::access::{
     AccessRole, CreateKeyRequest, CreateProfileRequest, KeyPermissions, KidsConfigReply,
-    KidsGamesReply, KidsMutateReply, KidsPasskeySetReply, KidsPasskeyVerifyReply, PatchKeyRequest,
-    UpdateProfileRequest,
+    KidsGamesReply, KidsMutateReply, PatchKeyRequest, UpdateProfileRequest,
 };
 use crate::remote::{RemoteGame, Save, SavedGame};
 use crate::setup::{ServerInfo, ServerKeyInfo, ServerProfileSummary};
@@ -148,6 +147,8 @@ struct ApiKeyRow {
     #[serde(default)]
     can_issue_keys: bool,
     #[serde(default)]
+    is_profile_key: bool,
+    #[serde(default)]
     permissions: Option<KeyPermissions>,
 }
 
@@ -169,8 +170,6 @@ struct ApiServerInfo {
     can_issue_keys: bool,
     #[serde(default)]
     permissions: Option<KeyPermissions>,
-    #[serde(default)]
-    kids_passkey_configured: bool,
     #[serde(default)]
     kids_games: Vec<String>,
     #[serde(default)]
@@ -206,6 +205,52 @@ pub struct CreatedKeyMeta {
     pub name: String,
     #[serde(default)]
     pub profile: String,
+    #[serde(default)]
+    pub is_profile_key: bool,
+}
+
+/// Response from `POST /api/server/profiles` and `POST /api/server/profiles/{id}/regenerate-key`.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct CreatedProfileKey {
+    /// Created or updated profile summary.
+    pub profile: Option<RemoteProfile>,
+    /// Legacy flat profile ID fallback.
+    pub id: String,
+    /// Legacy flat profile name fallback.
+    pub name: String,
+    /// Newly minted primary Profile Key (`efk_...`).
+    pub key: String,
+    /// Pairing string (`efk_...@url`).
+    pub pairing_string: String,
+    /// Browser auto-sign-in link (`url/#key=efk_...`).
+    pub browser_url: String,
+    /// Public base URL reported by the server.
+    pub public_url: String,
+    /// Metadata for the newly minted primary Profile Key (`is_profile_key == true`).
+    pub key_info: Option<CreatedKeyMeta>,
+}
+
+impl CreatedProfileKey {
+    /// Display name of the owning profile.
+    #[must_use]
+    pub fn profile_name(&self) -> &str {
+        self.profile
+            .as_ref()
+            .map(|p| p.name.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(self.name.as_str())
+    }
+
+    /// Profile identifier.
+    #[must_use]
+    pub fn profile_id(&self) -> &str {
+        self.profile
+            .as_ref()
+            .map(|p| p.id.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(self.id.as_str())
+    }
 }
 
 /// The largest save that is taken, in bytes.
@@ -662,6 +707,7 @@ impl ServerClient {
                         state: if k.state.is_empty() { "active".into() } else { k.state },
                         role: k_role,
                         can_issue_keys: k_can_issue,
+                        is_profile_key: k.is_profile_key,
                         permissions: k_perms,
                     }
                 })
@@ -683,7 +729,6 @@ impl ServerClient {
             role,
             can_issue_keys,
             permissions,
-            kids_passkey_configured: raw.kids_passkey_configured,
             kids_games: raw.kids_games,
         })
     }
@@ -1102,58 +1147,19 @@ impl ServerClient {
         })
     }
 
-    /// Mints a new scoped pairing/application key with full role/permission/kiosk/kids options.
+    /// Mints a new scoped pairing/application key with full role/permission/kids options.
     pub fn create_key_with(&self, req: &CreateKeyRequest) -> Result<CreatedKey, String> {
         self.post_json("/api/server/keys", req)
     }
 
-    /// Updates an existing key's name, role, permissions, kiosk/kids config, or expiry in place.
+    /// Updates an existing key's name, role, permissions, kids config, or expiry in place.
     pub fn patch_key(&self, id: &str, req: &PatchKeyRequest) -> Result<serde_json::Value, String> {
         self.patch_json(&format!("/api/server/keys/{id}"), req)
     }
 
-    /// Fetches Kids Mode configuration, enforcement state, and active Kids catalog keys.
+    /// Fetches Kids catalog configuration and active Kids game keys.
     pub fn kids_config(&self) -> Result<KidsConfigReply, String> {
         self.get_json("/api/kids/config")
-    }
-
-    /// Sets or clears (`None`) the server-side Kids Mode passkey (admin only).
-    pub fn set_kids_passkey(
-        &self,
-        passkey: Option<&str>,
-        current_passkey: Option<&str>,
-    ) -> Result<KidsPasskeySetReply, String> {
-        let mut body = serde_json::json!({ "passkey": passkey });
-        if let Some(cur) = current_passkey {
-            body["current_passkey"] = serde_json::json!(cur);
-        }
-        self.put_json("/api/kids/passkey", &body)
-    }
-
-    /// Verifies a Kids Mode passkey (`POST /api/kids/passkey/verify`).
-    pub fn verify_kids_passkey(&self, passkey: &str) -> Result<KidsPasskeyVerifyReply, String> {
-        let path = "/api/kids/passkey/verify";
-        let payload = serde_json::to_vec(&serde_json::json!({ "passkey": passkey }))
-            .map_err(|e| format!("encode {path}: {e}"))?;
-        let mut resp = self
-            .agent
-            .post(&self.url(path))
-            .header("Authorization", &self.auth_header())
-            .header("Content-Type", "application/json")
-            .send(payload.as_slice())
-            .map_err(|e| format!("POST {path}: {e}"))?;
-        let status = resp.status().as_u16();
-        let bytes = resp
-            .body_mut()
-            .with_config()
-            .limit(1024 * 1024)
-            .read_to_vec()
-            .map_err(|e| format!("read {path}: {e}"))?;
-        if status == 200 || status == 403 {
-            return serde_json::from_slice::<KidsPasskeyVerifyReply>(&bytes)
-                .map_err(|e| format!("decode {path}: {e}"));
-        }
-        Err(format!("POST {path} returned HTTP {status}"))
     }
 
     /// Lists games currently in the Kids catalog (`GET /api/kids/games`).
@@ -1263,17 +1269,27 @@ impl ServerClient {
         Ok(())
     }
 
-    /// Creates a household/player profile (admin only).
-    pub fn create_profile(&self, name: &str) -> Result<RemoteProfile, String> {
+    /// Creates a household/player profile and mints its primary Profile Key (admin only).
+    pub fn create_profile(&self, name: &str) -> Result<CreatedProfileKey, String> {
         self.create_profile_with(&CreateProfileRequest {
             name: name.to_owned(),
             ..CreateProfileRequest::default()
         })
     }
 
-    /// Creates a virtual-user profile with baseline role, permissions, kiosk, and kids policies (admin only).
-    pub fn create_profile_with(&self, req: &CreateProfileRequest) -> Result<RemoteProfile, String> {
+    /// Creates a virtual-user profile with baseline role, permissions, and kids policies
+    /// and immediately mints its primary Profile Key (`POST /api/server/profiles`, admin only).
+    pub fn create_profile_with(
+        &self,
+        req: &CreateProfileRequest,
+    ) -> Result<CreatedProfileKey, String> {
         self.post_json("/api/server/profiles", req)
+    }
+
+    /// Revokes a profile's existing primary Profile Key, cuts its live sessions, and mints a fresh
+    /// primary Profile Key (`POST /api/server/profiles/{id}/regenerate-key`, admin only).
+    pub fn regenerate_profile_key(&self, id: &str) -> Result<CreatedProfileKey, String> {
+        self.post_json(&format!("/api/server/profiles/{id}/regenerate-key"), &serde_json::json!({}))
     }
 
     /// Updates a virtual-user profile's baseline policy (`PATCH /api/server/profiles/{id}`, admin only).
@@ -1417,68 +1433,23 @@ mod tests {
     }
 
     #[test]
-    fn client_decodes_permissions_and_handles_kids_passkey_403() {
+    fn client_decodes_kids_permissions() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let handle = std::thread::spawn(move || {
-            for i in 0..3 {
-                let (mut sock, _) = listener.accept().unwrap();
-                let mut raw = Vec::new();
-                let mut buf = [0u8; 2048];
-                let mut header_end = None;
-                let mut content_len = 0usize;
-                loop {
-                    let n = sock.read(&mut buf).unwrap();
-                    if n == 0 {
-                        break;
-                    }
-                    raw.extend_from_slice(&buf[..n]);
-                    if header_end.is_none()
-                        && let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n")
-                    {
-                        let end = pos + 4;
-                        header_end = Some(end);
-                        let headers = String::from_utf8_lossy(&raw[..pos]);
-                        for line in headers.lines() {
-                            if let Some((k, v)) = line.split_once(':')
-                                && k.eq_ignore_ascii_case("content-length")
-                            {
-                                content_len = v.trim().parse().unwrap_or(0);
-                            }
-                        }
-                    }
-                    if let Some(end) = header_end
-                        && raw.len() >= end + content_len
-                    {
-                        break;
-                    }
-                }
-                let req = String::from_utf8_lossy(&raw);
-                let (status, body) = match i {
-                    0 => {
-                        assert!(req.starts_with("GET /api/me "), "got: {req}");
-                        (
-                            "200 OK",
-                            r#"{"authenticated":true,"user":"Kid","profile_id":"p2","is_admin":false,"role":"kids","permissions":{"role":"kids","allow_web":true,"allow_app":true,"allow_stream":true,"allow_download":false,"allow_multiplayer":false,"allowed_systems":["nes"],"kiosk":null,"kids":{"passkey_configured":true,"allow_favorites_edit":false,"allow_save_delete":false}}}"#,
-                        )
-                    }
-                    1 => {
-                        assert!(req.starts_with("POST /api/kids/passkey/verify "), "got: {req}");
-                        ("403 Forbidden", r#"{"ok":false,"valid":false,"error":"invalid passkey"}"#)
-                    }
-                    _ => {
-                        assert!(req.starts_with("POST /api/kids/passkey/verify "), "got: {req}");
-                        ("200 OK", r#"{"ok":true,"valid":true}"#)
-                    }
-                };
-                let resp = format!(
-                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
-                    body.len()
-                );
-                sock.write_all(resp.as_bytes()).unwrap();
-                let _ = sock.flush();
-                let _ = sock.shutdown(std::net::Shutdown::Write);
-            }
+            let (mut sock, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 2048];
+            let n = sock.read(&mut buf).unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]);
+            assert!(req.starts_with("GET /api/me "), "got: {req}");
+            let body = r#"{"authenticated":true,"user":"Kid","profile_id":"p2","is_admin":false,"role":"kids","permissions":{"role":"kids","allow_web":true,"allow_app":true,"allow_stream":true,"allow_download":false,"allow_multiplayer":true,"allowed_systems":["nes"],"kids":{"allow_favorites_edit":false,"allow_save_delete":false,"allow_save_states":true,"allow_settings":false}}}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            sock.write_all(resp.as_bytes()).unwrap();
+            let _ = sock.flush();
+            let _ = sock.shutdown(std::net::Shutdown::Write);
         });
         let client = ServerClient::new(&format!("http://{addr}"), "efk_kid_secret");
         let me = client.me().unwrap();
@@ -1486,16 +1457,10 @@ mod tests {
         assert_eq!(me.effective_role(), AccessRole::Kids);
         let perms = me.effective_permissions();
         assert!(!perms.allow_download);
-        assert!(!perms.allow_multiplayer);
+        assert!(perms.allow_multiplayer);
         assert_eq!(perms.allowed_systems.as_deref(), Some(&["nes".to_owned()][..]));
-        assert!(perms.kids.as_ref().is_some_and(|k| k.passkey_configured));
-
-        let bad = client.verify_kids_passkey("0000").unwrap();
-        assert!(!bad.valid);
-        assert_eq!(bad.error.as_deref(), Some("invalid passkey"));
-
-        let ok = client.verify_kids_passkey("1234").unwrap();
-        assert!(ok.valid);
+        assert!(perms.allows_save_states());
+        assert!(!perms.allows_settings());
         handle.join().unwrap();
     }
 
@@ -1572,7 +1537,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let handle = std::thread::spawn(move || {
-            for i in 0..3 {
+            for i in 0..4 {
                 let (mut sock, _) = listener.accept().unwrap();
                 let mut raw = Vec::new();
                 let mut buf = [0u8; 2048];
@@ -1610,10 +1575,20 @@ mod tests {
                         assert!(req.starts_with("POST /api/server/profiles "), "got: {req}");
                         (
                             "201 Created",
-                            r#"{"id":"p_kids","name":"Kids","is_admin":false,"role":"kids","can_issue_keys":false,"key_count":0}"#,
+                            r#"{"id":"p_kids","name":"Kids","profile":{"id":"p_kids","name":"Kids","is_admin":false,"role":"kids","can_issue_keys":false,"key_count":1},"key":"efk_kids_login_1","pairing_string":"efk_kids_login_1@http://127.0.0.1","browser_url":"http://127.0.0.1/#key=efk_kids_login_1","key_info":{"id":"k_pk1","name":"Kids Login Key","profile":"Kids","is_profile_key":true}}"#,
                         )
                     }
                     1 => {
+                        assert!(
+                            req.starts_with("POST /api/server/profiles/p_kids/regenerate-key "),
+                            "got: {req}"
+                        );
+                        (
+                            "200 OK",
+                            r#"{"profile":{"id":"p_kids","name":"Kids","is_admin":false,"role":"kids","can_issue_keys":false,"key_count":1},"key":"efk_kids_login_2","pairing_string":"efk_kids_login_2@http://127.0.0.1","browser_url":"http://127.0.0.1/#key=efk_kids_login_2","key_info":{"id":"k_pk2","name":"Kids Login Key","profile":"Kids","is_profile_key":true}}"#,
+                        )
+                    }
+                    2 => {
                         assert!(
                             req.starts_with("PATCH /api/server/profiles/p_kids "),
                             "got: {req}"
@@ -1638,7 +1613,7 @@ mod tests {
             }
         });
         let client = ServerClient::new(&format!("http://{addr}"), "efr_admin_secret");
-        let prof = client
+        let created = client
             .create_profile_with(&CreateProfileRequest {
                 name: "Kids".into(),
                 role: Some(AccessRole::Kids),
@@ -1646,8 +1621,14 @@ mod tests {
                 ..CreateProfileRequest::default()
             })
             .unwrap();
-        assert_eq!(prof.id, "p_kids");
-        assert_eq!(prof.role, Some(AccessRole::Kids));
+        assert_eq!(created.profile_id(), "p_kids");
+        assert_eq!(created.profile_name(), "Kids");
+        assert_eq!(created.key, "efk_kids_login_1");
+        assert!(created.key_info.as_ref().is_some_and(|k| k.is_profile_key));
+
+        let regen = client.regenerate_profile_key("p_kids").unwrap();
+        assert_eq!(regen.key, "efk_kids_login_2");
+        assert!(regen.key_info.as_ref().is_some_and(|k| k.is_profile_key));
 
         client
             .update_profile_policy(
