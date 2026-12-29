@@ -353,6 +353,17 @@ impl KeyPermissions {
         }
     }
 
+    /// Whether this permission set permits issuing a child key with `role`.
+    #[must_use]
+    pub const fn allows_role(&self, role: AccessRole) -> bool {
+        match self.role {
+            AccessRole::Admin => true,
+            AccessRole::User => !matches!(role, AccessRole::Admin),
+            AccessRole::Kids => matches!(role, AccessRole::Kids),
+            AccessRole::Kiosk => matches!(role, AccessRole::Kiosk),
+        }
+    }
+
     /// Whether this permission set represents an active Kiosk session.
     #[must_use]
     pub const fn is_kiosk(&self) -> bool {

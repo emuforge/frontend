@@ -924,18 +924,10 @@ impl Front {
                 );
                 return;
             }
-            Effect::ServerCreateKey(name) => {
-                #[cfg(not(target_family = "wasm"))]
-                {
-                    let _ = name;
-                    if let Some(setup) = &mut self.setup {
-                        setup.open_create_key();
-                    }
+            Effect::ServerCreateKey(_) => {
+                if let Some(setup) = &mut self.setup {
+                    setup.open_create_key_for_profile(None);
                 }
-                #[cfg(target_family = "wasm")]
-                self.pending_actions.push(
-                    serde_json::json!({ "action": "server_create_key", "name": name }).to_string(),
-                );
                 return;
             }
             Effect::ServerCreateKeyWith(req) => {
@@ -1166,9 +1158,39 @@ impl Front {
                 return;
             }
             Effect::ServerCreateProfile => {
+                if let Some(setup) = &mut self.setup {
+                    setup.open_profile_edit(None);
+                }
+                return;
+            }
+            Effect::ServerCreateProfileWith(req) => {
                 #[cfg(not(target_family = "wasm"))]
-                self.on_the_servers_page();
-                self.pending_actions.push(r#"{"action":"server_create_profile"}"#.into());
+                self.create_server_profile(req.clone());
+                let mut val = serde_json::to_value(&req).unwrap_or_else(|_| serde_json::json!({}));
+                if let Some(obj) = val.as_object_mut() {
+                    obj.insert("action".into(), serde_json::json!("server_create_profile"));
+                }
+                self.pending_actions.push(val.to_string());
+                return;
+            }
+            Effect::ServerUpdateProfile { id, req } => {
+                #[cfg(not(target_family = "wasm"))]
+                self.update_server_profile(id.clone(), req.clone());
+                let mut val = serde_json::to_value(&req).unwrap_or_else(|_| serde_json::json!({}));
+                if let Some(obj) = val.as_object_mut() {
+                    obj.insert("action".into(), serde_json::json!("server_patch_profile"));
+                    obj.insert("id".into(), serde_json::json!(id));
+                }
+                self.pending_actions.push(val.to_string());
+                return;
+            }
+            Effect::ServerRevokeProfileKeys(id) => {
+                #[cfg(not(target_family = "wasm"))]
+                self.revoke_server_profile_keys(id.clone());
+                self.pending_actions.push(
+                    serde_json::json!({ "action": "server_revoke_profile_keys", "id": id })
+                        .to_string(),
+                );
                 return;
             }
             Effect::ServerSwitchProfile(id) => {
@@ -1559,6 +1581,9 @@ impl View for Front {
                 } else if setup.create_key.is_some() {
                     setup.create_key = None;
                     Effect::None
+                } else if setup.profile_edit.is_some() {
+                    setup.profile_edit = None;
+                    Effect::None
                 } else if setup.kids_passkey_set.is_some() {
                     setup.kids_passkey_set = None;
                     Effect::None
@@ -1793,8 +1818,20 @@ impl View for Front {
                 setup.apply_core_settings_hit(cs)
             }
             Hit::Saves(sh) => {
-                self.view.clear_state_thumbs();
-                setup.apply_saves_hit(sh)
+                let is_delete = matches!(
+                    sh,
+                    crate::setup::SavesHit::DeleteActiveSave
+                        | crate::setup::SavesHit::DeleteBackup(_)
+                        | crate::setup::SavesHit::DeleteState(_)
+                        | crate::setup::SavesHit::ClearAllStates
+                );
+                if is_delete && !self.home.permissions.allows_save_delete() {
+                    setup.said = Some("Deleting saves is disabled for this profile".into());
+                    Effect::None
+                } else {
+                    self.view.clear_state_thumbs();
+                    setup.apply_saves_hit(sh)
+                }
             }
             Hit::Docs(dh) => setup.apply_docs_hit(dh, settings.online),
             Hit::FilePendingReport(idx) => Effect::FilePendingReport(idx),
@@ -1851,7 +1888,16 @@ impl View for Front {
                     Effect::None
                 }
             }
-            Hit::ServerCreateKey => Effect::ServerCreateKey(String::new()),
+            Hit::ServerCreateKey => {
+                setup.open_create_key_for_profile(None);
+                Effect::None
+            }
+            Hit::CreateKeyProfileCycle => {
+                if let Some(ck) = &mut setup.create_key {
+                    ck.cycle_profile();
+                }
+                Effect::None
+            }
             Hit::CreateKeyField(field) => {
                 if let Some(ck) = &mut setup.create_key {
                     ck.field = Some(field);
@@ -1869,25 +1915,58 @@ impl View for Front {
                 if let Some(ck) = &mut setup.create_key {
                     ck.kiosk_tier = tier;
                     ck.kiosk_auto_launch = tier == crate::access::KioskTier::SingleGame;
+                    ck.clamp_to_cap();
                 }
                 Effect::None
             }
             Hit::CreateKeyToggle(idx) => {
                 if let Some(ck) = &mut setup.create_key {
-                    match idx {
-                        0 => ck.allow_stream = !ck.allow_stream,
-                        1 => ck.allow_download = !ck.allow_download,
-                        2 => ck.allow_multiplayer = !ck.allow_multiplayer,
-                        3 => ck.kiosk_allow_settings = !ck.kiosk_allow_settings,
-                        4 => ck.kiosk_allow_save_states = !ck.kiosk_allow_save_states,
-                        _ => ck.kiosk_auto_launch = !ck.kiosk_auto_launch,
-                    }
+                    ck.toggle(idx);
                 }
                 Effect::None
             }
             Hit::CreateKeySubmit => setup.submit_create_key(),
             Hit::CreateKeyCancel => {
                 setup.create_key = None;
+                Effect::None
+            }
+            Hit::ProfileEditField(field) => {
+                if let Some(pe) = &mut setup.profile_edit {
+                    pe.field = Some(field);
+                    crate::draw::caret_reset();
+                }
+                Effect::None
+            }
+            Hit::ProfileEditRole(role) => {
+                if let Some(pe) = &mut setup.profile_edit {
+                    pe.set_role(role);
+                }
+                Effect::None
+            }
+            Hit::ProfileEditKioskTier(tier) => {
+                if let Some(pe) = &mut setup.profile_edit {
+                    pe.kiosk_tier = tier;
+                    pe.kiosk_auto_launch = tier == crate::access::KioskTier::SingleGame;
+                }
+                Effect::None
+            }
+            Hit::ProfileEditToggle(idx) => {
+                if let Some(pe) = &mut setup.profile_edit {
+                    pe.toggle(idx);
+                }
+                Effect::None
+            }
+            Hit::ProfileEditRevokeKeys => {
+                if let Some((id, name, count)) = setup.profile_edit.as_ref().and_then(|pe| {
+                    pe.profile_id.clone().map(|id| (id, pe.name.clone(), pe.key_count))
+                }) {
+                    setup.ask_revoke_server_profile_keys(id, name, count);
+                }
+                Effect::None
+            }
+            Hit::ProfileEditSubmit => setup.submit_profile_edit(),
+            Hit::ProfileEditCancel => {
+                setup.profile_edit = None;
                 Effect::None
             }
             Hit::KidsToggleMode => Effect::KidsToggleMode,
@@ -1960,7 +2039,18 @@ impl View for Front {
                     Effect::None
                 }
             }
-            Hit::ServerCreateProfile => Effect::ServerCreateProfile,
+            Hit::ServerCreateProfile => {
+                setup.open_profile_edit(None);
+                Effect::None
+            }
+            Hit::ServerCreateProfileKey(i) => {
+                setup.open_create_key_for_profile(Some(i));
+                Effect::None
+            }
+            Hit::ServerEditProfile(i) => {
+                setup.open_profile_edit(Some(i));
+                Effect::None
+            }
             Hit::ServerSwitchProfile(i) => {
                 if let Some(p) = self.server_info.profiles.get(i) {
                     Effect::ServerSwitchProfile(p.id.clone())
@@ -1969,11 +2059,10 @@ impl View for Front {
                 }
             }
             Hit::ServerDeleteProfile(i) => {
-                if let Some(p) = self.server_info.profiles.get(i) {
-                    Effect::ServerDeleteProfile(p.id.clone())
-                } else {
-                    Effect::None
+                if let Some(p) = self.server_info.profiles.get(i).cloned() {
+                    setup.ask_delete_server_profile(p.id, p.name, p.key_count);
                 }
+                Effect::None
             }
             Hit::ServerRefreshSignIn => Effect::ServerRefreshSignIn,
             Hit::LiveRooms => Effect::LiveRooms,
