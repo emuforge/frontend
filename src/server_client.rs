@@ -1226,9 +1226,37 @@ mod tests {
         let handle = std::thread::spawn(move || {
             for i in 0..3 {
                 let (mut sock, _) = listener.accept().unwrap();
+                let mut raw = Vec::new();
                 let mut buf = [0u8; 2048];
-                let n = sock.read(&mut buf).unwrap();
-                let req = String::from_utf8_lossy(&buf[..n]);
+                let mut header_end = None;
+                let mut content_len = 0usize;
+                loop {
+                    let n = sock.read(&mut buf).unwrap();
+                    if n == 0 {
+                        break;
+                    }
+                    raw.extend_from_slice(&buf[..n]);
+                    if header_end.is_none()
+                        && let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n")
+                    {
+                        let end = pos + 4;
+                        header_end = Some(end);
+                        let headers = String::from_utf8_lossy(&raw[..pos]);
+                        for line in headers.lines() {
+                            if let Some((k, v)) = line.split_once(':')
+                                && k.eq_ignore_ascii_case("content-length")
+                            {
+                                content_len = v.trim().parse().unwrap_or(0);
+                            }
+                        }
+                    }
+                    if let Some(end) = header_end
+                        && raw.len() >= end + content_len
+                    {
+                        break;
+                    }
+                }
+                let req = String::from_utf8_lossy(&raw);
                 let (status, body) = match i {
                     0 => {
                         assert!(req.starts_with("GET /api/me "), "got: {req}");
@@ -1247,10 +1275,12 @@ mod tests {
                     }
                 };
                 let resp = format!(
-                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
                     body.len()
                 );
                 sock.write_all(resp.as_bytes()).unwrap();
+                let _ = sock.flush();
+                let _ = sock.shutdown(std::net::Shutdown::Write);
             }
         });
         let client = ServerClient::new(&format!("http://{addr}"), "efk_kid_secret");
