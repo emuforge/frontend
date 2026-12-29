@@ -8,6 +8,21 @@ rendering mode, near-zero CPU when idle, and lean GPU-accelerated rendering.
 Read this before changing any view, shell, renderer, settings screen, or library
 code. These rules are permanent invariants.
 
+## 0. License boundary (`MPL-2.0`, strict)
+
+- **`frontend` is strictly `MPL-2.0`.** Never port, copy, translate, or
+  reimplement code or format parsers from `GPL-*` emulator repositories (such as
+  `gcemu`, `ps2emu`, `xbemu`, etc.) or upstream GPL codebases (such as Dolphin)
+  into `frontend`.
+- **No agent-written "clean-room" reimplementations after reading GPL code.** An
+  agent or contributor that has read GPL source code cannot write a "clean-room"
+  MPL-2.0 reimplementation in `frontend`.
+- **Keep `frontend` format-agnostic.** Disc streaming in `src/front_server.rs`
+  and `src/server_files.rs` operates strictly on generic byte-range `ReadAt`
+  streams (`forge_disc::opened::open_at`), and canonical game identification for
+  GPL emulator container formats (such as GameCube `.rvz`/`.wia`) stays inside
+  the dynamically loaded `forge-c` core (`emuforge_identify`).
+
 ## 1. Zero-poll idle and redraw discipline
 
 - **Draw only when state actually changes.** `Front::changed()`, `Home::changed()`,

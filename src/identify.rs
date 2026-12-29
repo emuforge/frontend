@@ -197,12 +197,17 @@ fn identify_catalog(entry: &crate::cores::CatalogEntry, path: &Path) -> Result<I
         let core_id =
             crate::cores::loaded(entry.emulator_id).and_then(|found| found.identify(path).ok());
 
-        // For disc-based systems (Xbox, Mega CD, PC Engine CD, PS1, PS2, Neo Geo CD) and Switch 2
-        // containers (`.nx`, `.nup`), avoid reading/hashing gigabyte images into memory. Skip
-        // `Disc::is_in_zip` entirely for pure cartridge systems so zipped cartridge ROMs are not
-        // opened an extra time.
+        // For disc-based systems (Xbox, Mega CD, PC Engine CD, PS1, PS2, Dreamcast, GameCube,
+        // Neo Geo CD) and Switch 2 containers (`.nx`, `.nup`), avoid reading/hashing gigabyte
+        // images into memory. Skip `Disc::is_in_zip` entirely for pure cartridge systems so zipped
+        // cartridge ROMs are not opened an extra time.
         let has_discs = entry.folder == "xbox"
-            || entry.extensions.iter().any(|e| matches!(*e, "cue" | "chd" | "iso" | "xiso"));
+            || entry.extensions.iter().any(|e| {
+                matches!(
+                    *e,
+                    "cue" | "chd" | "iso" | "xiso" | "rvz" | "wia" | "gcm" | "ciso" | "gcz"
+                )
+            });
         if entry.folder == "xbox" || entry.folder == NX2_FOLDER || (has_discs && is_disc(path)) {
             if let Some(id) = core_id {
                 let mut identity = Identity {

@@ -511,6 +511,10 @@ mod tests {
         assert_eq!(file_format(Path::new("Game (USA).32x")), "32X");
         assert_eq!(file_format(Path::new("Game (USA).nx")), "NX");
         assert_eq!(file_format(Path::new("Game (USA).rvz")), "RVZ");
+        assert_eq!(file_format(Path::new("Game (USA).wia")), "WIA");
+        assert_eq!(file_format(Path::new("Game (USA).gcm")), "GCM");
+        assert_eq!(file_format(Path::new("Game (USA).ciso")), "CISO");
+        assert_eq!(file_format(Path::new("Game (USA).gcz")), "GCZ");
         assert_eq!(file_format(Path::new("Game (USA).gbc")), "GBC");
     }
 }

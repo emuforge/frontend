@@ -351,6 +351,14 @@ fn find(client: &ServerClient, id: &str, name: &Path, cache: &Path) -> io::Resul
 pub fn warm(game: &Path) -> Result<(), String> {
     let says = |e: io::Error| format!("{}: {e}", game.file_name().unwrap_or_default().display());
     let end = game.extension().unwrap_or_default().to_ascii_lowercase();
+    if matches!(end.to_str(), Some("rvz" | "wia" | "gcm" | "ciso" | "gcz")) {
+        // Generic byte-range warmup only (format-specific parsing stays in the core).
+        read_start(game).map_err(says)?;
+        if end == "rvz" || end == "wia" {
+            read_tail(game).map_err(says)?;
+        }
+        return Ok(());
+    }
     if end != "cci" && end != "xiso" {
         return match forge_disc::Disc::open(game) {
             Ok(_) => Ok(()),
@@ -382,6 +390,18 @@ fn read_start(game: &Path) -> io::Result<()> {
     let file = opened::open_at(game)?;
     let mut start = vec![0; file.size().min(4 * BLOCK) as usize];
     file.read_at(0, &mut start)
+}
+
+/// Pre-warms the final bytes of a container whose trailing index table sits near EOF.
+fn read_tail(game: &Path) -> io::Result<()> {
+    let file = opened::open_at(game)?;
+    let size = file.size();
+    let len = size.min(2 * BLOCK) as usize;
+    if len == 0 {
+        return Ok(());
+    }
+    let mut tail = vec![0; len];
+    file.read_at(size - len as u64, &mut tail)
 }
 
 fn with_end(path: &Path, end: &str) -> PathBuf {
@@ -530,5 +550,36 @@ mod tests {
                 });
             }
         });
+    }
+
+    #[test]
+    fn warm_streams_gamecube_containers_without_full_download() {
+        let folder = tempfile::tempdir().expect("a folder");
+        // Generic 40 MiB backing image: warm() pre-fetches only start (+ tail for .rvz/.wia)
+        // via byte-range ReadAt without parsing container internals or downloading the full file.
+        let size = 40 << 20;
+        let server = server(size);
+        let cached = folder.path().join("game.rvz");
+        let streamed = Arc::new(open(&server, &cached));
+        let root = folder.path().join("virtual-rvz");
+        let vpath = root.join("game.rvz");
+        let target = vpath.clone();
+        let opener: SourceOpener = Arc::new(move |p| {
+            if p == target {
+                Ok(streamed.clone() as Arc<dyn ReadAt>)
+            } else {
+                Err(io::ErrorKind::NotFound.into())
+            }
+        });
+        opened::provide_sources(&root, opener.clone());
+        warm(&vpath).expect("warm RVZ");
+        opened::withdraw_sources(&root, &opener);
+
+        let sent = server.sent.load(Ordering::Relaxed);
+        assert!(sent >= 6 * BLOCK, "warm should pre-fetch start and tail blocks, got {sent}");
+        assert!(
+            sent < 16 << 20,
+            "warm fetched {sent} / {size} bytes (should not download whole file)"
+        );
     }
 }

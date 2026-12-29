@@ -143,7 +143,9 @@ pub(super) struct Server {
 /// read whole before they start.
 fn streams(file: &str) -> bool {
     let end = file.rsplit_once('.').map_or("", |(_, end)| end);
-    ["chd", "iso", "cci", "xiso", "cue", "m3u"].iter().any(|kind| end.eq_ignore_ascii_case(kind))
+    ["chd", "iso", "cci", "xiso", "cue", "m3u", "rvz", "wia", "gcm", "ciso", "gcz"]
+        .iter()
+        .any(|kind| end.eq_ignore_ascii_case(kind))
 }
 
 /// Whether the file only names those that have the game.
@@ -1458,6 +1460,34 @@ impl Front {
                 }
                 self.changed = true;
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn streams_covers_gamecube_and_optical_disc_formats() {
+        for name in [
+            "Mario Kart - Double Dash!! (USA).rvz",
+            "Metroid Prime (USA).RVZ",
+            "Super Mario Sunshine (USA).wia",
+            "F-Zero GX (USA).gcm",
+            "Melee.ciso",
+            "Wind Waker.gcz",
+            "Disc.iso",
+            "Disc.chd",
+            "Disc.cue",
+            "Multi.m3u",
+            "Xbox.cci",
+            "Xbox.xiso",
+        ] {
+            assert!(streams(name), "expected {name} to stream on demand");
+        }
+        for name in ["Homebrew.dol", "Homebrew.elf", "Mario.nes", "Sonic.zip"] {
+            assert!(!streams(name), "expected {name} not to stream");
         }
     }
 }
