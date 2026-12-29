@@ -14,6 +14,8 @@ clippy() { step cargo clippy --all-targets --locked -- -D warnings; }
 
 tests() { step cargo test --locked; }
 
+i18n() { step python3 tools/check_i18n.py --scan-ui; }
+
 docs() { step python3 tools/gen-docs-tables.py --check; }
 
 titles() {
@@ -58,16 +60,33 @@ android() {
     ANDROID_NDK_HOME="$ndk" \
     ANDROID_NDK_ROOT="$ndk" \
     CMAKE_GENERATOR="${CMAKE_GENERATOR:-Ninja}" \
-    cargo ndk -t arm64-v8a -P 30 check -p frontend --lib --locked
+    cargo ndk -t arm64-v8a -P 30 clippy -p frontend --lib --locked -- -D warnings
 }
 
-parts=(format clippy tests docs titles android)
+wasm() {
+  if ! rustup target list --installed | grep -qx 'wasm32-unknown-unknown'; then
+    if [[ ${explicit_wasm:-0} == 1 ]]; then
+      echo "check: rustup target wasm32-unknown-unknown is not installed" >&2
+      return 1
+    fi
+    echo "check: skipping wasm (wasm32-unknown-unknown target not installed)" >&2
+    return 0
+  fi
+  step cargo check --lib --target wasm32-unknown-unknown --locked
+  if [[ -f ../emuserver/web-ui/Cargo.toml ]]; then
+    step cargo check --manifest-path ../emuserver/Cargo.toml -p emuserver-web --target wasm32-unknown-unknown
+  fi
+}
+
+parts=(format clippy tests i18n docs titles android wasm)
 explicit_android=0
+explicit_wasm=0
 if (($# == 0)); then
   set -- "${parts[@]}"
 else
   for part in "$@"; do
     [[ $part == android ]] && explicit_android=1
+    [[ $part == wasm ]] && explicit_wasm=1
   done
 fi
 for part in "$@"; do

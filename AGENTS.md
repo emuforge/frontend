@@ -187,22 +187,39 @@ All user-facing UI strings must stay localized across all 16 supported languages
   key coverage, bundled font glyph coverage, and `emuforge --agent` layout lints
   across longer (`de`, `es`) and CJK (`ja`, `zh-TW`) locales.
 
-## 8. Verification before committing
+## 8. Verification and cross-target checks before committing
 
-Run in `repos/frontend`:
+**Every commit to `frontend` must pass cross-target checks, not just native
+Linux.** Native `cargo test` and `cargo clippy` do not compile
+`#[cfg(target_os = "android")]`, `#[cfg(target_family = "wasm")]`, or Apple/Windows
+paths, which has repeatedly broken CI on `main`.
 
-```sh
-cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test
-```
-
-emuserver's pages are built from this crate too, and none of these three sees a fault there. In
-`repos/emuserver`:
+Run the full local precheck script in `repos/frontend` before committing:
 
 ```sh
-cargo check -p emuserver-web --target wasm32-unknown-unknown
+tools/check.sh
 ```
+
+This runs `format`, `clippy` (Linux `--all-targets -- -D warnings`), `tests`,
+`i18n`, `docs`, `titles`, `android` (`cargo ndk -t arm64-v8a -P 30 clippy -p frontend --lib --locked -- -D warnings`,
+which also checks the local `../forge` `forge-app` Android + `scan` code), and
+`wasm` (`frontend --lib` and `emuserver-web` on `wasm32-unknown-unknown`).
+You can also run individual steps (for example `tools/check.sh android wasm`),
+and `android` must actually run (not be skipped) on any machine with the Android
+NDK installed; set `EMUFORGE_REQUIRE_ANDROID=1` or invoke `tools/check.sh android`
+explicitly if you want a missing NDK to fail fast.
+
+Additional platform rules:
+- **When bumping or editing `../forge` alongside `frontend`:** also run `forge`'s
+  cross-target clippy checks (`aarch64-linux-android`, `aarch64-apple-darwin`,
+  `aarch64-apple-ios`, and `wasm32-unknown-unknown` in `repos/forge/AGENTS.md`)
+  so `forge-app` regressions are caught before committing.
+- **When editing `#[cfg(target_os = "macos")]`, `#[cfg(target_os = "ios")]`,
+  `#[cfg(target_vendor = "apple")]`, or `#[cfg(target_os = "windows")]` code in
+  `frontend`:** Linux cannot cross-compile `frontend`'s C dependencies (`opus`,
+  `openh264`, `rusqlite`) for Apple or MSVC targets, so verify those changes on
+  the macOS build host or Windows VM (or state explicitly that the platform check
+  was not run).
 
 For UI or shell changes, also verify with `emuforge --agent` (and
 `emuforge --cpu` when checking the pure-CPU software window path, always using a
