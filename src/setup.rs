@@ -1165,15 +1165,23 @@ pub struct ServerSignInInfo {
     pub logins: Vec<ServerSignInLogin>,
 }
 
-/// Summary of one household/player profile on an `emuserver`.
+/// Summary of one household/player profile (virtual user) on an `emuserver`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ServerProfileSummary {
     /// Profile identifier (e.g. `"admin"` or generated hex).
     pub id: String,
     /// Display name (e.g. `"Admin"`, `"Kids"`).
     pub name: String,
-    /// Whether this profile can manage folders, scraper credentials, and pairing keys.
+    /// Whether this profile can manage folders, scraper credentials, and profiles.
     pub is_admin: bool,
+    /// Baseline access role for this virtual user (`admin`, `user`, `kids`, `kiosk`).
+    pub role: crate::access::AccessRole,
+    /// Whether keys signed in as this profile can create/revoke their own child keys.
+    pub can_issue_keys: bool,
+    /// Baseline access policy enforced on every key under this profile.
+    pub permissions: crate::access::KeyPermissions,
+    /// Number of active keys bound to this profile.
+    pub key_count: usize,
 }
 
 /// Summary of one `emuserver` pairing/application key shown inside Settings -> Server.
@@ -1199,6 +1207,8 @@ pub struct ServerKeyInfo {
     pub state: String,
     /// Access role assigned to this key (`admin`, `user`, `kids`, `kiosk`).
     pub role: crate::access::AccessRole,
+    /// Whether this key can create/revoke child keys for its own profile.
+    pub can_issue_keys: bool,
     /// Effective permissions scoped onto this key.
     pub permissions: crate::access::KeyPermissions,
 }
@@ -1256,6 +1266,8 @@ pub struct ServerInfo {
     pub signin: Option<ServerSignInInfo>,
     /// Active access role for the current server session (`admin`, `user`, `kids`, `kiosk`).
     pub role: crate::access::AccessRole,
+    /// Whether the current session/key can issue and revoke child keys for its own profile.
+    pub can_issue_keys: bool,
     /// Effective permissions for the current server session.
     pub permissions: crate::access::KeyPermissions,
     /// Whether a server-side Kids Mode passkey is configured.
@@ -1562,6 +1574,8 @@ impl CreateKeyPrompt {
                 passkey_configured: false,
                 allow_favorites_edit: false,
                 allow_save_delete: false,
+                allow_save_states: true,
+                allow_settings: false,
             });
         Ok(crate::access::CreateKeyRequest {
             name: name.to_owned(),
@@ -1569,6 +1583,7 @@ impl CreateKeyPrompt {
             client: None,
             expires_days: None,
             role: Some(self.role),
+            can_issue_keys: None,
             allow_web: Some(true),
             allow_app: Some(true),
             allow_stream: Some(self.allow_stream),

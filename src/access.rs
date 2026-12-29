@@ -146,7 +146,7 @@ pub struct KioskConfig {
 }
 
 /// Kids mode configuration attached when `role == AccessRole::Kids`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct KidsConfig {
     /// Whether a parental passkey is currently configured on the server.
@@ -155,6 +155,23 @@ pub struct KidsConfig {
     pub allow_favorites_edit: bool,
     /// Whether a kids session is permitted to delete saves.
     pub allow_save_delete: bool,
+    /// Whether a kids session is permitted to create/load savestates.
+    #[serde(default = "default_true")]
+    pub allow_save_states: bool,
+    /// Whether a kids session is permitted to change Settings without passkey.
+    pub allow_settings: bool,
+}
+
+impl Default for KidsConfig {
+    fn default() -> Self {
+        Self {
+            passkey_configured: false,
+            allow_favorites_edit: false,
+            allow_save_delete: false,
+            allow_save_states: true,
+            allow_settings: false,
+        }
+    }
 }
 
 fn default_true() -> bool {
@@ -167,6 +184,9 @@ fn default_true() -> bool {
 pub struct KeyPermissions {
     /// Role (`admin`, `user`, `kids`, `kiosk`).
     pub role: AccessRole,
+    /// Whether this profile/key may create, list, edit, and revoke child keys for its own profile.
+    #[serde(default)]
+    pub can_issue_keys: bool,
     /// Whether browser sign-in is permitted.
     #[serde(default = "default_true")]
     pub allow_web: bool,
@@ -194,6 +214,7 @@ impl Default for KeyPermissions {
     fn default() -> Self {
         Self {
             role: AccessRole::Admin,
+            can_issue_keys: false,
             allow_web: true,
             allow_app: true,
             allow_stream: true,
@@ -210,13 +231,13 @@ impl KeyPermissions {
     /// Unrestricted admin permissions.
     #[must_use]
     pub fn unrestricted() -> Self {
-        Self::default()
+        Self { can_issue_keys: true, ..Self::default() }
     }
 
     /// Standard non-admin user permissions.
     #[must_use]
     pub fn standard_user() -> Self {
-        Self { role: AccessRole::User, ..Self::default() }
+        Self { role: AccessRole::User, can_issue_keys: false, ..Self::default() }
     }
 
     /// Default scoped Kids permissions.
@@ -224,13 +245,10 @@ impl KeyPermissions {
     pub fn kids_default(passkey_configured: bool) -> Self {
         Self {
             role: AccessRole::Kids,
+            can_issue_keys: false,
             allow_download: false,
             allow_multiplayer: false,
-            kids: Some(KidsConfig {
-                passkey_configured,
-                allow_favorites_edit: false,
-                allow_save_delete: false,
-            }),
+            kids: Some(KidsConfig { passkey_configured, ..KidsConfig::default() }),
             ..Self::default()
         }
     }
@@ -240,6 +258,7 @@ impl KeyPermissions {
     pub fn kiosk_default(tier: KioskTier) -> Self {
         Self {
             role: AccessRole::Kiosk,
+            can_issue_keys: false,
             allow_download: false,
             allow_multiplayer: false,
             kiosk: Some(KioskConfig {
@@ -250,6 +269,87 @@ impl KeyPermissions {
                 auto_launch: tier == KioskTier::SingleGame,
             }),
             ..Self::default()
+        }
+    }
+
+    /// Strictly intersects a parent policy (such as a profile policy or issuing key) with a child
+    /// key policy so child keys can never escalate above their parent.
+    #[must_use]
+    pub fn intersect(&self, child: &Self) -> Self {
+        let role = match self.role {
+            AccessRole::Admin => child.role,
+            AccessRole::User => match child.role {
+                AccessRole::Admin => AccessRole::User,
+                other => other,
+            },
+            AccessRole::Kids => AccessRole::Kids,
+            AccessRole::Kiosk => AccessRole::Kiosk,
+        };
+        let allowed_systems = match (&self.allowed_systems, &child.allowed_systems) {
+            (None, None) => None,
+            (Some(a), None) => Some(a.clone()),
+            (None, Some(b)) => Some(b.clone()),
+            (Some(a), Some(b)) => Some(
+                a.iter().filter(|s| b.iter().any(|o| o.eq_ignore_ascii_case(s))).cloned().collect(),
+            ),
+        };
+        let kiosk = (role == AccessRole::Kiosk).then(|| {
+            let tier_rank = |t: KioskTier| match t {
+                KioskTier::SingleGame => 0,
+                KioskTier::Curated => 1,
+                KioskTier::Systems => 2,
+                KioskTier::Full => 3,
+            };
+            match (&self.kiosk, &child.kiosk) {
+                (Some(a), Some(b)) => {
+                    let tier = if tier_rank(a.tier) <= tier_rank(b.tier) { a.tier } else { b.tier };
+                    let allowed_games = if a.allowed_games.is_empty() {
+                        b.allowed_games.clone()
+                    } else if b.allowed_games.is_empty() {
+                        a.allowed_games.clone()
+                    } else {
+                        a.allowed_games
+                            .iter()
+                            .filter(|g| b.allowed_games.iter().any(|o| o.eq_ignore_ascii_case(g)))
+                            .cloned()
+                            .collect()
+                    };
+                    KioskConfig {
+                        tier,
+                        allowed_games,
+                        allow_save_states: a.allow_save_states && b.allow_save_states,
+                        allow_settings: a.allow_settings && b.allow_settings,
+                        auto_launch: a.auto_launch || b.auto_launch,
+                    }
+                }
+                (Some(a), None) => a.clone(),
+                (None, Some(b)) => b.clone(),
+                (None, None) => KioskConfig::default(),
+            }
+        });
+        let kids = (role == AccessRole::Kids).then(|| match (&self.kids, &child.kids) {
+            (Some(a), Some(b)) => KidsConfig {
+                passkey_configured: a.passkey_configured || b.passkey_configured,
+                allow_favorites_edit: a.allow_favorites_edit && b.allow_favorites_edit,
+                allow_save_delete: a.allow_save_delete && b.allow_save_delete,
+                allow_save_states: a.allow_save_states && b.allow_save_states,
+                allow_settings: a.allow_settings && b.allow_settings,
+            },
+            (Some(a), None) => a.clone(),
+            (None, Some(b)) => b.clone(),
+            (None, None) => KidsConfig::default(),
+        });
+        Self {
+            role,
+            can_issue_keys: self.can_issue_keys && child.can_issue_keys,
+            allow_web: self.allow_web && child.allow_web,
+            allow_app: self.allow_app && child.allow_app,
+            allow_stream: self.allow_stream && child.allow_stream,
+            allow_download: self.allow_download && child.allow_download,
+            allow_multiplayer: self.allow_multiplayer && child.allow_multiplayer,
+            allowed_systems,
+            kiosk,
+            kids,
         }
     }
 
@@ -270,7 +370,7 @@ impl KeyPermissions {
     pub fn allows_settings(&self) -> bool {
         match self.role {
             AccessRole::Kiosk => self.kiosk.as_ref().is_some_and(|k| k.allow_settings),
-            AccessRole::Kids => false,
+            AccessRole::Kids => self.kids.as_ref().is_some_and(|k| k.allow_settings),
             AccessRole::Admin | AccessRole::User => true,
         }
     }
@@ -280,7 +380,8 @@ impl KeyPermissions {
     pub fn allows_save_states(&self) -> bool {
         match self.role {
             AccessRole::Kiosk => self.kiosk.as_ref().is_some_and(|k| k.allow_save_states),
-            _ => true,
+            AccessRole::Kids => self.kids.as_ref().is_none_or(|k| k.allow_save_states),
+            AccessRole::Admin | AccessRole::User => true,
         }
     }
 
@@ -498,6 +599,9 @@ pub struct CreateKeyRequest {
     /// Key role (`admin`, `user`, `kids`, `kiosk`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub role: Option<AccessRole>,
+    /// Whether the created key may issue/revoke child keys for its own profile.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub can_issue_keys: Option<bool>,
     /// Whether browser sign-in is allowed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub allow_web: Option<bool>,
@@ -533,6 +637,9 @@ pub struct PatchKeyRequest {
     /// Optional new role.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub role: Option<AccessRole>,
+    /// Optional `can_issue_keys` toggle.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub can_issue_keys: Option<bool>,
     /// Optional `allow_web` toggle.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub allow_web: Option<bool>,
@@ -560,6 +667,87 @@ pub struct PatchKeyRequest {
     /// Optional new expiry in days.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expires_days: Option<i64>,
+}
+
+/// Request payload for `POST /api/server/profiles` (admin only).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateProfileRequest {
+    /// Virtual user display name.
+    pub name: String,
+    /// Baseline access role (`admin`, `user`, `kids`, `kiosk`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<AccessRole>,
+    /// Whether this virtual user has admin privileges.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_admin: Option<bool>,
+    /// Whether keys signed in as this profile can issue/revoke their own child keys.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub can_issue_keys: Option<bool>,
+    /// Whether browser sign-in is allowed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allow_web: Option<bool>,
+    /// Whether native app sign-in is allowed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allow_app: Option<bool>,
+    /// Whether streaming is allowed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allow_stream: Option<bool>,
+    /// Whether downloading is allowed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allow_download: Option<bool>,
+    /// Whether multiplayer / co-op sessions are allowed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allow_multiplayer: Option<bool>,
+    /// Optional per-system whitelist (`Some(None)` = all systems).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allowed_systems: Option<Option<Vec<String>>>,
+    /// Optional kiosk configuration.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kiosk: Option<KioskConfig>,
+    /// Optional kids configuration.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kids: Option<KidsConfig>,
+}
+
+/// Request payload for `PATCH /api/server/profiles/{id}` policy updates (admin only).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateProfileRequest {
+    /// Optional new display name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Optional new baseline role.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<AccessRole>,
+    /// Optional admin flag.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_admin: Option<bool>,
+    /// Optional `can_issue_keys` flag.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub can_issue_keys: Option<bool>,
+    /// Optional `allow_web` flag.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allow_web: Option<bool>,
+    /// Optional `allow_app` flag.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allow_app: Option<bool>,
+    /// Optional `allow_stream` flag.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allow_stream: Option<bool>,
+    /// Optional `allow_download` flag.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allow_download: Option<bool>,
+    /// Optional `allow_multiplayer` flag.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allow_multiplayer: Option<bool>,
+    /// Optional per-system whitelist (`Some(None)` = all systems).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allowed_systems: Option<Option<Vec<String>>>,
+    /// Optional kiosk configuration.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kiosk: Option<KioskConfig>,
+    /// Optional kids configuration.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kids: Option<KidsConfig>,
 }
 
 /// Computes a deterministic salted SHA-256 digest for storing a local Kids Mode passkey in
@@ -656,5 +844,55 @@ mod tests {
         assert!(verify_local_passkey(&h, "1234"));
         assert!(!verify_local_passkey(&h, "4321"));
         assert!(verify_local_passkey("", "anything"));
+    }
+
+    #[test]
+    fn policy_intersection_caps_role_capabilities_and_kids_flags() {
+        let parent = KeyPermissions {
+            role: AccessRole::Kids,
+            can_issue_keys: false,
+            allow_web: true,
+            allow_app: true,
+            allow_stream: true,
+            allow_download: false,
+            allow_multiplayer: true,
+            allowed_systems: Some(vec!["nes".into(), "snes".into()]),
+            kiosk: None,
+            kids: Some(KidsConfig {
+                passkey_configured: true,
+                allow_favorites_edit: false,
+                allow_save_delete: false,
+                allow_save_states: true,
+                allow_settings: false,
+            }),
+        };
+        let escalated_child = KeyPermissions {
+            role: AccessRole::Admin,
+            can_issue_keys: true,
+            allow_web: true,
+            allow_app: true,
+            allow_stream: true,
+            allow_download: true,
+            allow_multiplayer: true,
+            allowed_systems: Some(vec!["snes".into(), "md".into()]),
+            kiosk: None,
+            kids: Some(KidsConfig {
+                passkey_configured: false,
+                allow_favorites_edit: true,
+                allow_save_delete: true,
+                allow_save_states: false,
+                allow_settings: true,
+            }),
+        };
+        let eff = parent.intersect(&escalated_child);
+        assert_eq!(eff.role, AccessRole::Kids);
+        assert!(!eff.can_issue_keys);
+        assert!(!eff.allow_download);
+        assert!(eff.allow_multiplayer);
+        assert_eq!(eff.allowed_systems.as_deref(), Some(&["snes".to_owned()][..]));
+        assert!(!eff.allows_save_states());
+        assert!(!eff.allows_save_delete());
+        assert!(!eff.allows_settings());
+        assert!(!eff.allows_favorites_edit());
     }
 }
