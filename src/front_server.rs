@@ -60,12 +60,14 @@ enum Done {
     CameIn(Arc<Way>, Box<Result<Prepared, NotIn>>),
     /// A scoped key was minted on the server.
     CreatedKey(Result<(crate::server_client::CreatedKey, String), String>),
+    /// A Level 1 Profile Key was minted (from profile creation or regeneration).
+    ProfileKeyMinted {
+        res: Result<crate::server_client::CreatedProfileKey, String>,
+        verb: &'static str,
+        fallback_name: String,
+    },
     /// Kids catalog updated on the server.
     KidsUpdated(Result<crate::access::KidsMutateReply, String>),
-    /// Kids passkey updated on the server.
-    KidsPasskeySet(Result<crate::access::KidsPasskeySetReply, String>),
-    /// Kids passkey checked on the server.
-    KidsPasskeyVerified(Result<crate::access::KidsPasskeyVerifyReply, String>),
     /// Server library rescan completed with counts or error.
     Rescanned(Result<crate::server_client::RescanResult, String>),
 }
@@ -260,11 +262,6 @@ impl Front {
         self.server_info = crate::setup::ServerInfo::default();
         self.home.set_permissions(crate::access::KeyPermissions::unrestricted());
         self.home.set_kids_games(self.settings.kids_games.clone());
-        self.home.set_kids_mode(
-            self.settings.kids_mode,
-            false,
-            !self.settings.kids_passkey_hash.is_empty(),
-        );
         if shown {
             match Meta::open(&self.data, &self.data.join("library.sqlite"), self.settings.online) {
                 Ok(mut meta) => {
@@ -394,12 +391,43 @@ impl Front {
                         self.server_info.last_created_key_profile = Some(kprof);
                         if let Some(setup) = &mut self.setup {
                             setup.facts.server_info = self.server_info.clone();
-                            setup.said = Some(format!("Created key \"{kname}\""));
+                            setup.qr_open = true;
+                            setup.said = Some(format!("Created app key \"{kname}\""));
                         }
                         self.sync_server();
                         self.changed = true;
                     }
                     Err(e) => self.say_anywhere(format!("Could not create key: {e}")),
+                },
+                Done::ProfileKeyMinted { res, verb, fallback_name } => match res {
+                    Ok(minted) => {
+                        let pname = minted.profile_name();
+                        let pname =
+                            if pname.is_empty() { fallback_name.clone() } else { pname.to_owned() };
+                        let kname = minted
+                            .key_info
+                            .as_ref()
+                            .map(|i| i.name.clone())
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or_else(|| format!("{pname} Login Key"));
+                        if !minted.key.is_empty() {
+                            self.server_info.last_created_key = Some(minted.key);
+                            self.server_info.last_created_qr = Some(minted.pairing_string);
+                            self.server_info.last_created_browser_url = Some(minted.browser_url);
+                            self.server_info.last_created_key_name = Some(kname);
+                            self.server_info.last_created_key_profile = Some(pname.clone());
+                        }
+                        if let Some(setup) = &mut self.setup {
+                            setup.facts.server_info = self.server_info.clone();
+                            if self.server_info.last_created_key.is_some() {
+                                setup.qr_open = true;
+                            }
+                            setup.said = Some(format!("{verb} \"{pname}\""));
+                        }
+                        self.sync_server();
+                        self.changed = true;
+                    }
+                    Err(e) => self.say_anywhere(format!("Could not {verb}: {e}")),
                 },
                 Done::KidsUpdated(res) => match res {
                     Ok(reply) => {
@@ -411,30 +439,6 @@ impl Front {
                         self.changed = true;
                     }
                     Err(e) => self.say_anywhere(format!("Could not update Kids list: {e}")),
-                },
-                Done::KidsPasskeySet(res) => match res {
-                    Ok(reply) => {
-                        self.server_info.kids_passkey_configured = reply.passkey_configured;
-                        self.home.set_kids_mode(
-                            self.home.kids_mode,
-                            self.home.kids_enforced,
-                            reply.passkey_configured,
-                        );
-                        if let Some(setup) = &mut self.setup {
-                            setup.facts.server_info = self.server_info.clone();
-                            setup.said = Some(if reply.passkey_configured {
-                                "Saved Kids Mode passkey on server.".into()
-                            } else {
-                                "Cleared Kids Mode passkey on server.".into()
-                            });
-                        }
-                        self.changed = true;
-                    }
-                    Err(e) => self.say_anywhere(format!("Could not update Kids passkey: {e}")),
-                },
-                Done::KidsPasskeyVerified(res) => match res {
-                    Ok(reply) => self.apply_kids_passkey_result(reply.valid, reply.error),
-                    Err(e) => self.apply_kids_passkey_result(false, Some(e)),
                 },
                 Done::Rescanned(res) => match res {
                     Ok(summary) => {
@@ -900,9 +904,6 @@ impl Front {
         }
         self.home.set_permissions(info.permissions.clone());
         self.home.set_kids_games(info.kids_games.clone());
-        let kids_enforced = info.permissions.is_kids();
-        let kids_active = kids_enforced || self.settings.kids_mode;
-        self.home.set_kids_mode(kids_active, kids_enforced, info.kids_passkey_configured);
         self.server_info = info;
         self.server_mode = true;
         if let Some((streams, cores)) = found.streams {
@@ -1278,13 +1279,35 @@ impl Front {
             self.say_anywhere("Pair with a server first");
             return;
         };
-        let label = req.name.clone();
+        let fallback_name = req.name.clone();
         self.in_background(move || {
             let client = ServerClient::new(&server.url, &server.key);
-            Done::Said(match client.create_profile_with(&req) {
-                Ok(prof) => format!("Created profile \"{}\"", prof.name),
-                Err(e) => format!("Could not create profile \"{label}\": {e}"),
-            })
+            Done::ProfileKeyMinted {
+                res: client.create_profile_with(&req),
+                verb: "Created profile",
+                fallback_name,
+            }
+        });
+    }
+
+    pub(super) fn regenerate_server_profile_key(&mut self, id: String) {
+        let Some(server) = self.server() else {
+            self.say_anywhere("Pair with a server first");
+            return;
+        };
+        let fallback_name = self
+            .server_info
+            .profiles
+            .iter()
+            .find(|p| p.id == id)
+            .map_or_else(|| id.clone(), |p| p.name.clone());
+        self.in_background(move || {
+            let client = ServerClient::new(&server.url, &server.key);
+            Done::ProfileKeyMinted {
+                res: client.regenerate_profile_key(&id),
+                verb: "Regenerated login key for",
+                fallback_name,
+            }
         });
     }
 
@@ -1346,25 +1369,6 @@ impl Front {
                 client.remove_kids_game(Some(&toggle.key), toggle.game_id.as_deref(), None)
             };
             Done::KidsUpdated(res)
-        });
-    }
-
-    pub(super) fn set_server_kids_passkey(&mut self, passkey: Option<String>) {
-        let Some(server) = self.server() else { return };
-        self.in_background(move || {
-            let client = ServerClient::new(&server.url, &server.key);
-            Done::KidsPasskeySet(client.set_kids_passkey(passkey.as_deref(), None))
-        });
-    }
-
-    pub(super) fn verify_server_kids_passkey(&mut self, passkey: String) {
-        let Some(server) = self.server() else {
-            self.apply_kids_passkey_result(false, Some("No server connected".into()));
-            return;
-        };
-        self.in_background(move || {
-            let client = ServerClient::new(&server.url, &server.key);
-            Done::KidsPasskeyVerified(client.verify_kids_passkey(&passkey))
         });
     }
 

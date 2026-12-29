@@ -300,9 +300,6 @@ pub(crate) fn draw_overlays(home: &mut Home, canvas: &mut Canvas<'_>, overlay: R
     if home.info_overlay.is_some() {
         home.draw_info_overlay(canvas, overlay, u);
     }
-    if home.kids_passkey_modal.is_some() {
-        home.draw_kids_passkey_modal(canvas, overlay, u);
-    }
     if !home.has_modal()
         && let Some(badge) = home.mode_badge_label()
     {

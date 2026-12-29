@@ -128,7 +128,7 @@ impl ContextMenu {
         Self { at, heading: title, items, chosen: 0 }
     }
 
-    /// Applies role/kiosk/kids access restrictions and optional "Add to Kids" toggle to a game menu.
+    /// Applies role/kids access restrictions and optional "Add to Kids" toggle to a game menu.
     #[must_use]
     pub fn with_access(mut self, allow_curation: bool, kids_state: Option<bool>) -> Self {
         if !allow_curation {

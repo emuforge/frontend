@@ -807,6 +807,11 @@ pub enum ConfirmAction {
         /// Server profile ID.
         id: String,
     },
+    /// Revoke a profile's current primary Profile Key and generate a new one.
+    RegenerateServerProfileKey {
+        /// Server profile ID.
+        id: String,
+    },
     /// Clear every savestate slot for a game.
     ClearAllSaveStates {
         /// Core data dir.
@@ -934,10 +939,6 @@ pub enum Effect {
     ServerCreateKey(String),
     /// Server admin: mint a new scoped pairing/application key with full permissions.
     ServerCreateKeyWith(crate::access::CreateKeyRequest),
-    /// Toggle Kids Mode on/off from Settings -> Server.
-    KidsToggleMode,
-    /// Set or clear (`None`) the Kids Mode passkey (server or local).
-    KidsSetPasskey(Option<String>),
     /// Server admin: revoke an application key by ID.
     ServerRevokeKey(String),
     /// Server admin: scrape missing metadata & artwork on the server.
@@ -962,7 +963,7 @@ pub enum Effect {
     ServerRemoveSaved(String),
     /// Server / profile: create a household/player profile.
     ServerCreateProfile,
-    /// Server admin: create a virtual-user profile with full policy & kids/kiosk settings.
+    /// Server admin: create a virtual-user profile with full policy & kids settings.
     ServerCreateProfileWith(crate::access::CreateProfileRequest),
     /// Server admin: update an existing virtual-user profile's policy & capabilities.
     ServerUpdateProfile {
@@ -973,8 +974,8 @@ pub enum Effect {
     },
     /// Server admin or owning profile: revoke every active key under a profile.
     ServerRevokeProfileKeys(String),
-    /// Server / profile: switch active profile on the current server.
-    ServerSwitchProfile(String),
+    /// Server admin: revoke a profile's current primary login key and mint a new one.
+    ServerRegenerateProfileKey(String),
     /// Server / profile: delete a non-admin profile on the current server.
     ServerDeleteProfile(String),
     /// Server admin: copy pairing string or key to clipboard.
@@ -1013,20 +1014,12 @@ pub enum ServerAction {
     SelectSaved(usize),
     /// Remove saved server at `index`.
     RemoveSaved(usize),
-    /// Toggle Kids Mode on/off.
-    KidsToggleMode,
-    /// Open Kids Mode set/change passkey modal.
-    KidsOpenSetPasskey,
-    /// Clear Kids Mode passkey.
-    KidsClearPasskey,
     /// Create a new server household profile.
     CreateProfile,
-    /// Create a scoped key directly bound to server profile at `index`.
-    CreateProfileKey(usize),
+    /// Revoke and regenerate the primary login key for server profile at `index`.
+    RegenerateProfileKey(usize),
     /// Open Profile Settings modal to edit server profile at `index`.
     EditProfile(usize),
-    /// Switch to server profile at `index`.
-    SwitchProfile(usize),
     /// Delete server profile at `index`.
     DeleteProfile(usize),
     /// Create a new pairing/application key.
@@ -1082,13 +1075,9 @@ impl ServerAction {
             Self::UseLocal => "Use Local",
             Self::SelectSaved(_) => "Switch Server",
             Self::RemoveSaved(_) => "Remove Server",
-            Self::KidsToggleMode => "Toggle Kids Mode",
-            Self::KidsOpenSetPasskey => "Set Passkey",
-            Self::KidsClearPasskey => "Clear Passkey",
             Self::CreateProfile => "New Profile",
-            Self::CreateProfileKey(_) => "Add Key",
+            Self::RegenerateProfileKey(_) => "Regen Key",
             Self::EditProfile(_) => "Edit Profile",
-            Self::SwitchProfile(_) => "Switch Profile",
             Self::DeleteProfile(_) => "Delete Profile",
             Self::CreateKey => "Create Key",
             Self::OpenQr => "Enlarge QR",
@@ -1205,7 +1194,7 @@ pub struct ServerProfileSummary {
     pub name: String,
     /// Whether this profile can manage folders, scraper credentials, and profiles.
     pub is_admin: bool,
-    /// Baseline access role for this virtual user (`admin`, `user`, `kids`, `kiosk`).
+    /// Baseline access role for this virtual user (`admin`, `user`, `kids`).
     pub role: crate::access::AccessRole,
     /// Whether keys signed in as this profile can create/revoke their own child keys.
     pub can_issue_keys: bool,
@@ -1236,10 +1225,12 @@ pub struct ServerKeyInfo {
     pub expires_at: Option<i64>,
     /// `"active"` or `"expired"`.
     pub state: String,
-    /// Access role assigned to this key (`admin`, `user`, `kids`, `kiosk`).
+    /// Access role assigned to this key (`admin`, `user`, `kids`).
     pub role: crate::access::AccessRole,
-    /// Whether this key can create/revoke child keys for its own profile.
+    /// Whether this key can create/revoke child app keys for its own profile.
     pub can_issue_keys: bool,
+    /// True for a Level 1 primary Profile Key (`is_profile_key = 1`), false for Level 2 App Keys.
+    pub is_profile_key: bool,
     /// Effective permissions scoped onto this key.
     pub permissions: crate::access::KeyPermissions,
 }
@@ -1295,14 +1286,12 @@ pub struct ServerInfo {
     pub cache_art_bytes: u64,
     /// Sign-in configuration, diagnostics, and logins (admin only).
     pub signin: Option<ServerSignInInfo>,
-    /// Active access role for the current server session (`admin`, `user`, `kids`, `kiosk`).
+    /// Active access role for the current server session (`admin`, `user`, `kids`).
     pub role: crate::access::AccessRole,
     /// Whether the current session/key can issue and revoke child keys for its own profile.
     pub can_issue_keys: bool,
     /// Effective permissions for the current server session.
     pub permissions: crate::access::KeyPermissions,
-    /// Whether a server-side Kids Mode passkey is configured.
-    pub kids_passkey_configured: bool,
     /// Canonical game keys currently in the server's Kids catalog.
     pub kids_games: Vec<String>,
 }
@@ -1523,7 +1512,7 @@ pub struct ProfileEditPrompt {
     pub key_count: usize,
     /// Profile display name.
     pub name: String,
-    /// Profile role (`admin`, `user`, `kids`, `kiosk`).
+    /// Profile role (`admin`, `user`, `kids`).
     pub role: crate::access::AccessRole,
     /// Whether this profile may create and manage its own child keys.
     pub can_issue_keys: bool,
@@ -1539,14 +1528,6 @@ pub struct ProfileEditPrompt {
     pub allow_download: bool,
     /// Whether co-op / multiplayer rooms are permitted.
     pub allow_multiplayer: bool,
-    /// Kiosk launch tier (when `role == Kiosk`).
-    pub kiosk_tier: crate::access::KioskTier,
-    /// Kiosk Settings access toggle.
-    pub kiosk_allow_settings: bool,
-    /// Kiosk savestates toggle.
-    pub kiosk_allow_save_states: bool,
-    /// Kiosk auto-launch toggle.
-    pub kiosk_auto_launch: bool,
     /// Kids savestates toggle.
     pub kids_allow_save_states: bool,
     /// Kids save delete toggle.
@@ -1578,10 +1559,6 @@ impl ProfileEditPrompt {
             allow_stream: true,
             allow_download: true,
             allow_multiplayer: true,
-            kiosk_tier: crate::access::KioskTier::Systems,
-            kiosk_allow_settings: false,
-            kiosk_allow_save_states: false,
-            kiosk_auto_launch: false,
             kids_allow_save_states: true,
             kids_allow_save_delete: false,
             kids_allow_favorites_edit: false,
@@ -1597,7 +1574,6 @@ impl ProfileEditPrompt {
         let p = &prof.permissions;
         let role = if prof.is_admin { crate::access::AccessRole::Admin } else { prof.role };
         let systems = p.allowed_systems.as_ref().map(|list| list.join(", ")).unwrap_or_default();
-        let kiosk = p.kiosk.clone().unwrap_or_default();
         let kids = p.kids.clone().unwrap_or_default();
         Self {
             profile_id: Some(prof.id.clone()),
@@ -1612,10 +1588,6 @@ impl ProfileEditPrompt {
             allow_stream: p.allow_stream,
             allow_download: p.allow_download,
             allow_multiplayer: p.allow_multiplayer,
-            kiosk_tier: kiosk.tier,
-            kiosk_allow_settings: kiosk.allow_settings,
-            kiosk_allow_save_states: kiosk.allow_save_states,
-            kiosk_auto_launch: kiosk.auto_launch,
             kids_allow_save_states: kids.allow_save_states,
             kids_allow_save_delete: kids.allow_save_delete,
             kids_allow_favorites_edit: kids.allow_favorites_edit,
@@ -1658,13 +1630,6 @@ impl ProfileEditPrompt {
                 self.kids_allow_favorites_edit = false;
                 self.kids_allow_settings = false;
             }
-            crate::access::AccessRole::Kiosk => {
-                self.can_issue_keys = false;
-                self.allow_stream = true;
-                self.allow_download = false;
-                self.allow_multiplayer = false;
-                self.kiosk_auto_launch = self.kiosk_tier == crate::access::KioskTier::SingleGame;
-            }
         }
     }
 
@@ -1680,9 +1645,6 @@ impl ProfileEditPrompt {
             3 => self.allow_stream = !self.allow_stream,
             4 => self.allow_download = !self.allow_download,
             5 => self.allow_multiplayer = !self.allow_multiplayer,
-            6 => self.kiosk_allow_settings = !self.kiosk_allow_settings,
-            7 => self.kiosk_allow_save_states = !self.kiosk_allow_save_states,
-            8 => self.kiosk_auto_launch = !self.kiosk_auto_launch,
             9 => self.kids_allow_save_states = !self.kids_allow_save_states,
             10 => self.kids_allow_save_delete = !self.kids_allow_save_delete,
             11 => self.kids_allow_favorites_edit = !self.kids_allow_favorites_edit,
@@ -1701,26 +1663,13 @@ impl ProfileEditPrompt {
         if parsed.is_empty() { None } else { Some(parsed) }
     }
 
-    fn build_kiosk_and_kids(
-        &self,
-    ) -> (Option<crate::access::KioskConfig>, Option<crate::access::KidsConfig>) {
-        let kiosk =
-            (self.role == crate::access::AccessRole::Kiosk).then(|| crate::access::KioskConfig {
-                tier: self.kiosk_tier,
-                allowed_games: Vec::new(),
-                allow_save_states: self.kiosk_allow_save_states,
-                allow_settings: self.kiosk_allow_settings,
-                auto_launch: self.kiosk_auto_launch,
-            });
-        let kids =
-            (self.role == crate::access::AccessRole::Kids).then_some(crate::access::KidsConfig {
-                passkey_configured: false,
-                allow_favorites_edit: self.kids_allow_favorites_edit,
-                allow_save_delete: self.kids_allow_save_delete,
-                allow_save_states: self.kids_allow_save_states,
-                allow_settings: self.kids_allow_settings,
-            });
-        (kiosk, kids)
+    fn build_kids(&self) -> Option<crate::access::KidsConfig> {
+        (self.role == crate::access::AccessRole::Kids).then_some(crate::access::KidsConfig {
+            allow_favorites_edit: self.kids_allow_favorites_edit,
+            allow_save_delete: self.kids_allow_save_delete,
+            allow_save_states: self.kids_allow_save_states,
+            allow_settings: self.kids_allow_settings,
+        })
     }
 
     /// Converts the modal into a [`crate::access::CreateProfileRequest`].
@@ -1729,7 +1678,7 @@ impl ProfileEditPrompt {
         if name.is_empty() {
             return Err("Enter a profile name (for example Kids, Living Room, or Alex).".into());
         }
-        let (kiosk, kids) = self.build_kiosk_and_kids();
+        let kids = self.build_kids();
         let is_admin = self.role == crate::access::AccessRole::Admin;
         Ok(crate::access::CreateProfileRequest {
             name: name.to_owned(),
@@ -1742,7 +1691,6 @@ impl ProfileEditPrompt {
             allow_download: Some(self.allow_download),
             allow_multiplayer: Some(self.allow_multiplayer),
             allowed_systems: Some(self.parsed_systems()),
-            kiosk,
             kids,
         })
     }
@@ -1759,7 +1707,7 @@ impl ProfileEditPrompt {
                 ..crate::access::UpdateProfileRequest::default()
             });
         }
-        let (kiosk, kids) = self.build_kiosk_and_kids();
+        let kids = self.build_kids();
         let is_admin = self.role == crate::access::AccessRole::Admin;
         Ok(crate::access::UpdateProfileRequest {
             name: Some(name.to_owned()),
@@ -1772,24 +1720,17 @@ impl ProfileEditPrompt {
             allow_download: Some(self.allow_download),
             allow_multiplayer: Some(self.allow_multiplayer),
             allowed_systems: Some(self.parsed_systems()),
-            kiosk,
             kids,
         })
     }
 }
 
-/// Modal state for creating a scoped key (`admin`, `user`, `kids`, `kiosk`) natively.
+/// Modal state for creating a Level 2 scoped App Key under the currently signed-in profile.
 #[derive(Clone, Debug)]
 pub struct CreateKeyPrompt {
-    /// Target profile ID bound to the new key (`None` = active server profile).
-    pub profile_id: Option<String>,
-    /// Display name of the target profile shown in the modal.
+    /// Display name of the currently signed-in profile shown in the modal.
     pub profile_name: String,
-    /// Available `(id, name, policy)` profiles when an admin can switch targets inside the modal.
-    pub profile_options: Vec<(String, String, crate::access::KeyPermissions)>,
-    /// True when bound to a specific profile row (`+ Key`) or a non-admin child-key issuer.
-    pub profile_locked: bool,
-    /// Upper-bound policy enforced on this key (profile policy, intersected with issuer permissions).
+    /// Upper-bound policy enforced on this app key (signed-in profile/session permissions).
     pub policy_cap: Option<crate::access::KeyPermissions>,
     /// Key display name.
     pub name: String,
@@ -1797,8 +1738,6 @@ pub struct CreateKeyPrompt {
     pub role: crate::access::AccessRole,
     /// Whether this key may issue its own child keys (only when permitted by `policy_cap`).
     pub can_issue_keys: bool,
-    /// Kiosk launch tier (used when `role == AccessRole::Kiosk`).
-    pub kiosk_tier: crate::access::KioskTier,
     /// Optional comma-separated allowed systems (e.g. `"nes, snes"`). Empty = all.
     pub systems: String,
     /// Whether browser sign-in is permitted.
@@ -1811,19 +1750,13 @@ pub struct CreateKeyPrompt {
     pub allow_download: bool,
     /// Whether multiplayer rooms are permitted.
     pub allow_multiplayer: bool,
-    /// Whether Settings access is permitted in kiosk mode.
-    pub kiosk_allow_settings: bool,
-    /// Whether savestates are permitted in kiosk mode.
-    pub kiosk_allow_save_states: bool,
-    /// Whether single-game kiosk mode auto-launches.
-    pub kiosk_auto_launch: bool,
-    /// Whether savestates are permitted in kids mode.
+    /// Whether savestates are permitted for a Kids app key.
     pub kids_allow_save_states: bool,
-    /// Whether save deletion is permitted in kids mode.
+    /// Whether save deletion is permitted for a Kids app key.
     pub kids_allow_save_delete: bool,
-    /// Whether editing the Kids list is permitted in kids mode.
+    /// Whether editing the Kids list is permitted for a Kids app key.
     pub kids_allow_favorites_edit: bool,
-    /// Whether Settings access is permitted in kids mode without passkey.
+    /// Whether Settings access is permitted for a Kids app key.
     pub kids_allow_settings: bool,
     /// Focused text input field (`None` = navigating controls).
     pub field: Option<CreateKeyField>,
@@ -1838,28 +1771,21 @@ impl Default for CreateKeyPrompt {
 }
 
 impl CreateKeyPrompt {
-    /// Opens a fresh scoped key creation prompt.
+    /// Opens a fresh scoped app key creation prompt.
     #[must_use]
     pub fn new() -> Self {
         Self {
-            profile_id: None,
             profile_name: String::new(),
-            profile_options: Vec::new(),
-            profile_locked: false,
             policy_cap: None,
             name: String::new(),
             role: crate::access::AccessRole::User,
             can_issue_keys: false,
-            kiosk_tier: crate::access::KioskTier::Systems,
             systems: String::new(),
             allow_web: true,
             allow_app: true,
             allow_stream: true,
             allow_download: true,
             allow_multiplayer: true,
-            kiosk_allow_settings: false,
-            kiosk_allow_save_states: false,
-            kiosk_auto_launch: false,
             kids_allow_save_states: true,
             kids_allow_save_delete: false,
             kids_allow_favorites_edit: false,
@@ -1869,20 +1795,11 @@ impl CreateKeyPrompt {
         }
     }
 
-    /// Opens a scoped key modal bound to `profile_id` and bounded by `cap`.
+    /// Opens a Level 2 scoped App Key modal bounded strictly by the signed-in profile's policy.
     #[must_use]
-    pub fn for_profile(
-        profile_id: String,
-        profile_name: String,
-        cap: crate::access::KeyPermissions,
-        locked: bool,
-        options: Vec<(String, String, crate::access::KeyPermissions)>,
-    ) -> Self {
+    pub fn for_current_profile(profile_name: String, cap: crate::access::KeyPermissions) -> Self {
         let mut p = Self::new();
-        p.profile_id = Some(profile_id);
         p.profile_name = profile_name;
-        p.profile_options = options;
-        p.profile_locked = locked;
         p.policy_cap = Some(cap.clone());
         p.apply_policy(&cap);
         p
@@ -1899,12 +1816,6 @@ impl CreateKeyPrompt {
         self.allow_multiplayer = policy.allow_multiplayer;
         self.systems =
             policy.allowed_systems.as_ref().map(|list| list.join(", ")).unwrap_or_default();
-        if let Some(k) = &policy.kiosk {
-            self.kiosk_tier = k.tier;
-            self.kiosk_allow_settings = k.allow_settings;
-            self.kiosk_allow_save_states = k.allow_save_states;
-            self.kiosk_auto_launch = k.auto_launch;
-        }
         if let Some(kids) = &policy.kids {
             self.kids_allow_save_states = kids.allow_save_states;
             self.kids_allow_save_delete = kids.allow_save_delete;
@@ -1917,24 +1828,6 @@ impl CreateKeyPrompt {
     #[must_use]
     pub fn allows_role(&self, role: crate::access::AccessRole) -> bool {
         self.policy_cap.as_ref().is_none_or(|cap| cap.allows_role(role))
-    }
-
-    /// Cycles the target profile when opened unlocked by an admin.
-    pub fn cycle_profile(&mut self) {
-        if self.profile_locked || self.profile_options.len() <= 1 {
-            return;
-        }
-        let cur = self
-            .profile_id
-            .as_deref()
-            .and_then(|id| self.profile_options.iter().position(|(pid, _, _)| pid == id))
-            .unwrap_or(0);
-        let next = (cur + 1) % self.profile_options.len();
-        let (pid, pname, pol) = self.profile_options[next].clone();
-        self.profile_id = Some(pid);
-        self.profile_name = pname;
-        self.policy_cap = Some(pol.clone());
-        self.apply_policy(&pol);
     }
 
     /// Updates role and applies sensible default toggles bounded by `policy_cap`.
@@ -1959,13 +1852,6 @@ impl CreateKeyPrompt {
                 self.kids_allow_favorites_edit = false;
                 self.kids_allow_settings = false;
             }
-            crate::access::AccessRole::Kiosk => {
-                self.can_issue_keys = false;
-                self.allow_stream = true;
-                self.allow_download = false;
-                self.allow_multiplayer = false;
-                self.kiosk_auto_launch = self.kiosk_tier == crate::access::KioskTier::SingleGame;
-            }
         }
         self.clamp_to_cap();
     }
@@ -1982,10 +1868,6 @@ impl CreateKeyPrompt {
         self.allow_stream &= cap.allow_stream;
         self.allow_download &= cap.allow_download;
         self.allow_multiplayer &= cap.allow_multiplayer;
-        if let Some(k) = &cap.kiosk {
-            self.kiosk_allow_settings &= k.allow_settings;
-            self.kiosk_allow_save_states &= k.allow_save_states;
-        }
         if let Some(kids) = &cap.kids {
             self.kids_allow_save_states &= kids.allow_save_states;
             self.kids_allow_save_delete &= kids.allow_save_delete;
@@ -2000,9 +1882,6 @@ impl CreateKeyPrompt {
             0 => self.allow_stream = !self.allow_stream,
             1 => self.allow_download = !self.allow_download,
             2 => self.allow_multiplayer = !self.allow_multiplayer,
-            3 => self.kiosk_allow_settings = !self.kiosk_allow_settings,
-            4 => self.kiosk_allow_save_states = !self.kiosk_allow_save_states,
-            5 => self.kiosk_auto_launch = !self.kiosk_auto_launch,
             6 => self.can_issue_keys = !self.can_issue_keys,
             7 => self.allow_web = !self.allow_web,
             8 => self.allow_app = !self.allow_app,
@@ -2038,18 +1917,8 @@ impl CreateKeyPrompt {
             allow_download: self.allow_download,
             allow_multiplayer: self.allow_multiplayer,
             allowed_systems: desired_systems,
-            kiosk: (self.role == crate::access::AccessRole::Kiosk).then(|| {
-                crate::access::KioskConfig {
-                    tier: self.kiosk_tier,
-                    allowed_games: Vec::new(),
-                    allow_save_states: self.kiosk_allow_save_states,
-                    allow_settings: self.kiosk_allow_settings,
-                    auto_launch: self.kiosk_auto_launch,
-                }
-            }),
             kids: (self.role == crate::access::AccessRole::Kids).then_some(
                 crate::access::KidsConfig {
-                    passkey_configured: false,
                     allow_favorites_edit: self.kids_allow_favorites_edit,
                     allow_save_delete: self.kids_allow_save_delete,
                     allow_save_states: self.kids_allow_save_states,
@@ -2063,7 +1932,7 @@ impl CreateKeyPrompt {
         };
         Ok(crate::access::CreateKeyRequest {
             name: name.to_owned(),
-            profile_id: self.profile_id.clone(),
+            profile_id: None,
             client: None,
             expires_days: None,
             role: Some(eff.role),
@@ -2074,19 +1943,9 @@ impl CreateKeyPrompt {
             allow_download: Some(eff.allow_download),
             allow_multiplayer: Some(eff.allow_multiplayer),
             allowed_systems: Some(eff.allowed_systems),
-            kiosk: eff.kiosk,
             kids: eff.kids,
         })
     }
-}
-
-/// Modal state for setting or changing the Kids Mode passkey inside Settings -> Server.
-#[derive(Clone, Debug, Default)]
-pub struct KidsPasskeySetPrompt {
-    /// New passkey input buffer.
-    pub passkey: String,
-    /// Inline validation error.
-    pub error: Option<String>,
 }
 
 /// **The settings screen state.**
@@ -2129,8 +1988,6 @@ pub struct Setup {
     pub create_key: Option<CreateKeyPrompt>,
     /// Active Profile Settings (create / edit virtual-user policy) modal over Settings -> Server.
     pub profile_edit: Option<ProfileEditPrompt>,
-    /// Active Kids Mode passkey setup modal over Settings -> Server.
-    pub kids_passkey_set: Option<KidsPasskeySetPrompt>,
     /// Whether the enlarged Pair Device QR modal is open over Settings -> Server.
     pub qr_open: bool,
     /// `false` = key for the app (`efk_...@url`), `true` = browser link (`url/#key=...`).
@@ -2260,7 +2117,6 @@ impl Setup {
             server_pair: None,
             create_key: None,
             profile_edit: None,
-            kids_passkey_set: None,
             qr_open: false,
             qr_browser_mode: false,
             said: None,
@@ -2318,7 +2174,6 @@ impl Setup {
         self.qr_open = false;
         self.create_key = None;
         self.profile_edit = None;
-        self.kids_passkey_set = None;
         self.igdb_focus = None;
         self.server_pair = Some(ServerPairPrompt::new());
         crate::draw::caret_reset();
@@ -2330,60 +2185,30 @@ impl Setup {
         self.qr_open = false;
         self.server_pair = None;
         self.profile_edit = None;
-        self.kids_passkey_set = None;
         self.igdb_focus = None;
         self.create_key = Some(CreateKeyPrompt::new());
         crate::draw::caret_reset();
     }
 
-    /// Opens the scoped Create Key modal bound to `profile_idx` (when invoked from a profile row's
-    /// `+ Key` button) or to the active/selectable profile list (when invoked from Keys -> `+ Create Key`).
-    pub fn open_create_key_for_profile(&mut self, profile_idx: Option<usize>) {
+    /// Opens the Level 2 scoped App Key modal bound strictly to the currently signed-in profile.
+    pub fn open_create_app_key(&mut self) {
         self.confirm = None;
         self.qr_open = false;
         self.server_pair = None;
         self.profile_edit = None;
-        self.kids_passkey_set = None;
         self.igdb_focus = None;
         let info = &self.facts.server_info;
-        let prompt = if self.facts.server_mode && !info.is_admin {
-            let pid = if info.current_profile.is_empty() {
-                "user".to_owned()
-            } else {
-                info.current_profile.clone()
-            };
+        let prompt = if self.facts.server_mode {
             let pname = if info.current_profile_name.is_empty() {
-                pid.clone()
+                if info.current_profile.is_empty() {
+                    "Current Profile".to_owned()
+                } else {
+                    info.current_profile.clone()
+                }
             } else {
                 info.current_profile_name.clone()
             };
-            CreateKeyPrompt::for_profile(pid, pname, info.permissions.clone(), true, Vec::new())
-        } else if let Some(prof) = profile_idx.and_then(|i| info.profiles.get(i)) {
-            CreateKeyPrompt::for_profile(
-                prof.id.clone(),
-                prof.name.clone(),
-                prof.permissions.clone(),
-                true,
-                Vec::new(),
-            )
-        } else if !info.profiles.is_empty() {
-            let options: Vec<(String, String, crate::access::KeyPermissions)> = info
-                .profiles
-                .iter()
-                .map(|p| (p.id.clone(), p.name.clone(), p.permissions.clone()))
-                .collect();
-            let chosen = info
-                .profiles
-                .iter()
-                .find(|p| p.id == info.current_profile)
-                .unwrap_or(&info.profiles[0]);
-            CreateKeyPrompt::for_profile(
-                chosen.id.clone(),
-                chosen.name.clone(),
-                chosen.permissions.clone(),
-                false,
-                options,
-            )
+            CreateKeyPrompt::for_current_profile(pname, info.permissions.clone())
         } else {
             CreateKeyPrompt::new()
         };
@@ -2397,25 +2222,12 @@ impl Setup {
         self.qr_open = false;
         self.server_pair = None;
         self.create_key = None;
-        self.kids_passkey_set = None;
         self.igdb_focus = None;
         let prompt = match profile_idx.and_then(|i| self.facts.server_info.profiles.get(i)) {
             Some(prof) => ProfileEditPrompt::from_profile(prof),
             None => ProfileEditPrompt::new_create(),
         };
         self.profile_edit = Some(prompt);
-        crate::draw::caret_reset();
-    }
-
-    /// Opens the Kids Mode passkey configuration modal cleanly.
-    pub fn open_kids_passkey_set(&mut self) {
-        self.confirm = None;
-        self.qr_open = false;
-        self.server_pair = None;
-        self.create_key = None;
-        self.profile_edit = None;
-        self.igdb_focus = None;
-        self.kids_passkey_set = Some(KidsPasskeySetPrompt::default());
         crate::draw::caret_reset();
     }
 
@@ -2437,6 +2249,19 @@ impl Setup {
             yes_label: "Delete Profile",
             yes: false,
             action: ConfirmAction::DeleteServerProfile { id, name },
+        });
+    }
+
+    /// Prompts to confirm revoking a profile's current primary login key and minting a fresh one.
+    pub fn ask_regenerate_server_profile_key(&mut self, id: String, name: String) {
+        self.confirm = Some(Confirm {
+            question: format!("Regenerate login key for \"{name}\"?"),
+            detail: "Revokes this profile's current primary login key, signs out sessions using it, and generates a new login key."
+                .into(),
+            no_label: "Cancel",
+            yes_label: "Regen Key",
+            yes: false,
+            action: ConfirmAction::RegenerateServerProfileKey { id },
         });
     }
 
@@ -2504,18 +2329,6 @@ impl Setup {
         }
     }
 
-    /// Validates and submits the Kids Mode passkey setup modal.
-    pub fn submit_kids_passkey_set(&mut self) -> Effect {
-        let Some(prompt) = &mut self.kids_passkey_set else { return Effect::None };
-        let trimmed = prompt.passkey.trim().to_owned();
-        if trimmed.len() < 4 {
-            prompt.error = Some("Enter a passkey of at least 4 characters.".into());
-            return Effect::None;
-        }
-        self.kids_passkey_set = None;
-        Effect::KidsSetPasskey(Some(trimmed))
-    }
-
     /// Validates and begins connecting from the manual Server Key modal.
     pub fn submit_server_pair(&mut self) -> Effect {
         let Some(prompt) = &mut self.server_pair else { return Effect::None };
@@ -2547,7 +2360,7 @@ impl Setup {
         self.confirm = None;
         self.server_pair = None;
         self.create_key = None;
-        self.kids_passkey_set = None;
+        self.profile_edit = None;
         self.said = None;
         self.controller_editor.capture = None;
         self.nav_capture = None;
@@ -4660,9 +4473,6 @@ impl Setup {
         if let Some(prompt) = &self.profile_edit {
             return prompt.field.map(|f| 25 + f as u32);
         }
-        if self.kids_passkey_set.is_some() {
-            return Some(30);
-        }
         let field = self.igdb_focus.map(|field| 1 + field as u32);
         self.core_settings.prompt.as_ref().map_or(field, |_| Some(0))
     }
@@ -4680,9 +4490,6 @@ impl Setup {
         }
         if let Some(prompt) = &self.profile_edit {
             return prompt.field.is_some();
-        }
-        if self.kids_passkey_set.is_some() {
-            return true;
         }
         self.core_settings.prompt.is_some()
             || self.igdb_focus.is_some()
@@ -4761,21 +4568,6 @@ impl Setup {
                 for ch in typed.chars() {
                     if !ch.is_control() && buf.chars().count() < 120 {
                         buf.push(ch);
-                    }
-                }
-            }
-            return;
-        }
-        if let Some(prompt) = &mut self.kids_passkey_set {
-            prompt.error = None;
-            if typed == "\x15" {
-                prompt.passkey.clear();
-            } else if typed == "\x08" {
-                prompt.passkey.pop();
-            } else {
-                for ch in typed.chars() {
-                    if !ch.is_control() && prompt.passkey.chars().count() < 32 {
-                        prompt.passkey.push(ch);
                     }
                 }
             }
@@ -4996,18 +4788,6 @@ impl Setup {
                     }
                     return Effect::None;
                 }
-                _ => return Effect::None,
-            }
-        }
-
-        // Kids Mode passkey setup modal over Settings -> Server
-        if self.kids_passkey_set.is_some() {
-            match button {
-                Button::East => {
-                    self.kids_passkey_set = None;
-                    return Effect::None;
-                }
-                Button::South => return self.submit_kids_passkey_set(),
                 _ => return Effect::None,
             }
         }
@@ -6613,39 +6393,15 @@ impl Setup {
             rows.push(row);
         }
 
-        // 2b. Kids Mode & Passkey card
-        let show_kids_card = !connected || is_admin || info.role == crate::access::AccessRole::Kids;
-        if show_kids_card {
-            let passkey_set = if connected {
-                info.kids_passkey_configured
-            } else {
-                !settings.kids_passkey_hash.is_empty()
-            };
-            let mut krow = Vec::new();
-            if info.role != crate::access::AccessRole::Kids {
-                krow.push(ServerAction::KidsToggleMode);
-            }
-            if is_admin {
-                krow.push(ServerAction::KidsOpenSetPasskey);
-                if passkey_set {
-                    krow.push(ServerAction::KidsClearPasskey);
-                }
-            }
-            if !krow.is_empty() {
-                rows.push(krow);
-            }
-        }
-
-        // 3. Household / Player Profiles card (admin only)
+        // 3. Virtual-User Profiles card (admin only)
         if connected && is_admin {
             rows.push(vec![ServerAction::CreateProfile]);
             for (i, prof) in info.profiles.iter().enumerate() {
-                let active = prof.id == info.current_profile
-                    || (info.current_profile.is_empty() && prof.id == "admin");
-                let mut row = vec![ServerAction::CreateProfileKey(i), ServerAction::EditProfile(i)];
-                if !active {
-                    row.push(ServerAction::SwitchProfile(i));
+                let mut row = Vec::new();
+                if prof.id != "admin" {
+                    row.push(ServerAction::RegenerateProfileKey(i));
                 }
+                row.push(ServerAction::EditProfile(i));
                 if !prof.is_admin {
                     row.push(ServerAction::DeleteProfile(i));
                 }
@@ -6653,7 +6409,7 @@ impl Setup {
             }
         }
 
-        // 4. Application & Pairing Keys card (admin OR non-admin profile with can_issue_keys)
+        // 4. Keys card (admin sees Profile Keys & App Keys; non-admin with can_issue_keys sees own App Keys)
         let can_manage_keys =
             connected && (is_admin || info.can_issue_keys || info.permissions.can_issue_keys);
         if can_manage_keys {
@@ -6665,8 +6421,10 @@ impl Setup {
                     ServerAction::DismissKey,
                 ]);
             }
-            for i in 0..info.keys.len() {
-                rows.push(vec![ServerAction::RevokeKey(i)]);
+            for (i, k) in info.keys.iter().enumerate() {
+                if is_admin || !k.is_profile_key {
+                    rows.push(vec![ServerAction::RevokeKey(i)]);
+                }
             }
         }
 
@@ -6757,28 +6515,22 @@ impl Setup {
                 .servers
                 .get(i)
                 .map_or(Effect::None, |s| Effect::ServerRemoveSaved(s.id.clone())),
-            ServerAction::KidsToggleMode => Effect::KidsToggleMode,
-            ServerAction::KidsOpenSetPasskey => {
-                self.open_kids_passkey_set();
-                Effect::None
-            }
-            ServerAction::KidsClearPasskey => Effect::KidsSetPasskey(None),
             ServerAction::CreateProfile => {
                 self.open_profile_edit(None);
                 Effect::None
             }
-            ServerAction::CreateProfileKey(i) => {
-                self.open_create_key_for_profile(Some(i));
+            ServerAction::RegenerateProfileKey(i) => {
+                if let Some(p) = info.profiles.get(i).cloned()
+                    && p.id != "admin"
+                {
+                    self.ask_regenerate_server_profile_key(p.id, p.name);
+                }
                 Effect::None
             }
             ServerAction::EditProfile(i) => {
                 self.open_profile_edit(Some(i));
                 Effect::None
             }
-            ServerAction::SwitchProfile(i) => info
-                .profiles
-                .get(i)
-                .map_or(Effect::None, |p| Effect::ServerSwitchProfile(p.id.clone())),
             ServerAction::DeleteProfile(i) => {
                 if let Some(p) = info.profiles.get(i).cloned() {
                     self.ask_delete_server_profile(p.id, p.name, p.key_count);
@@ -6786,7 +6538,7 @@ impl Setup {
                 Effect::None
             }
             ServerAction::CreateKey => {
-                self.open_create_key_for_profile(None);
+                self.open_create_app_key();
                 Effect::None
             }
             ServerAction::OpenQr => {
@@ -7419,6 +7171,9 @@ impl Setup {
             ConfirmAction::AcceptCertificate(pairing) => Effect::ServerPairWith(pairing),
             ConfirmAction::DeleteServerProfile { id, .. } => Effect::ServerDeleteProfile(id),
             ConfirmAction::RevokeServerProfileKeys { id } => Effect::ServerRevokeProfileKeys(id),
+            ConfirmAction::RegenerateServerProfileKey { id } => {
+                Effect::ServerRegenerateProfileKey(id)
+            }
             ConfirmAction::ClearAllSaveStates { core_dir, emulator, game_id, title } => {
                 match crate::saves::clear_all_game_states(&core_dir, emulator, &game_id) {
                     Ok(n) => self.said = Some(format!("Cleared {n} savestates for \"{title}\"")),

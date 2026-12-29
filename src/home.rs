@@ -396,14 +396,6 @@ pub(crate) enum Hit {
     Hint(usize),
     /// Collapsible sidebar / Atelier Rail toggle button (universal across sidebar shells).
     ToggleSidebar,
-    /// Kids Mode passkey modal: focus input field.
-    KidsPasskeyInput,
-    /// Kids Mode passkey modal: submit passkey.
-    KidsPasskeySubmit,
-    /// Kids Mode passkey modal: cancel / dismiss modal.
-    KidsPasskeyCancel,
-    /// Kids Mode passkey modal: backdrop outside card.
-    KidsPasskeyOutside,
 }
 
 /// FORGE-01 command palette quick commands: label and tag.
@@ -431,7 +423,6 @@ enum StartAction {
     EditTitle,
     ChangeArtwork,
     ToggleKidsGame,
-    KidsMode,
     ScrapeCurrent,
     ScrapeAll,
     AddRomFolder,
@@ -509,15 +500,6 @@ enum InfoBtn {
     Close,
 }
 
-/// What action the Kids Mode passkey modal unlocks upon successful verification.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum KidsPasskeyIntent {
-    /// Leave Kids Mode and return to the full library.
-    ExitKidsMode,
-    /// Open Settings while Kids Mode is active.
-    OpenSettings,
-}
-
 /// Pending "Add to Kids" / "Remove from Kids" catalog toggle requested from the UI.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KidsGameToggle {
@@ -531,41 +513,6 @@ pub struct KidsGameToggle {
     pub title: String,
     /// `true` to add, `false` to remove.
     pub add: bool,
-}
-
-/// Passkey unlock modal displayed when exiting Kids Mode or opening Settings in Kids Mode.
-#[derive(Clone, Debug)]
-pub struct KidsPasskeyModal {
-    /// Entered passkey text.
-    pub input: String,
-    /// What action to execute once verified.
-    pub intent: KidsPasskeyIntent,
-    /// Focused bottom button (`0=Cancel`, `1=Unlock`).
-    pub button: usize,
-    /// Whether the input field itself is focused (`false` = buttons focused).
-    pub typing: bool,
-    /// Whether server passkey verification is currently in flight.
-    pub busy: bool,
-    /// Inline error text after an invalid passkey.
-    pub error: Option<String>,
-    /// Monotonic timestamp when verification started.
-    pub started_at: Option<Instant>,
-}
-
-impl KidsPasskeyModal {
-    /// Opens a fresh passkey prompt for `intent`.
-    #[must_use]
-    pub fn new(intent: KidsPasskeyIntent) -> Self {
-        Self {
-            input: String::new(),
-            intent,
-            button: 1,
-            typing: true,
-            busy: false,
-            error: None,
-            started_at: None,
-        }
-    }
 }
 
 /// A search, while it is open, and what it found after.
@@ -587,7 +534,7 @@ pub(crate) struct Logos {
 /// stay O(1) across 50,000+ game libraries instead of rescanning every frame.
 #[derive(Default)]
 struct LibraryCache {
-    tabs_gen: (u64, u64, u64, u64, bool),
+    tabs_gen: (u64, u64, u64, u64),
     tabs_hide_unidentified: bool,
     tabs_valid: bool,
     tabs: Vec<TabKind>,
@@ -600,7 +547,6 @@ struct LibraryCache {
     vis_meta_gen: u64,
     vis_permissions_gen: u64,
     vis_kids_gen: u64,
-    vis_kids_mode: bool,
     vis_tab: usize,
     vis_query: String,
     vis_limit_to_tab: bool,
@@ -883,28 +829,14 @@ pub struct Home {
     kids_gen: u64,
     /// Active access-control permissions (server key/session or unrestricted local default).
     pub permissions: crate::access::KeyPermissions,
-    /// Whether Kids Mode filtering and passkey gating are currently active.
-    pub kids_mode: bool,
-    /// Whether Kids Mode is locked on by a scoped server `kids` key/session.
-    pub kids_enforced: bool,
-    /// Whether a Kids Mode passkey is configured (server or local).
-    pub kids_passkey_configured: bool,
-    /// Canonical game keys in the Kids Mode catalog.
+    /// Canonical game keys tagged for Kids profiles.
     kids_games: Vec<String>,
     /// O(1) zero-allocation Kids catalog lookup by `system_folder -> plain_name`.
     kids_index: std::collections::HashMap<String, std::collections::HashSet<String>>,
     /// O(1) lookup for raw server game IDs or identity IDs in the Kids catalog.
     kids_ids: std::collections::HashSet<String>,
-    /// Active Kids Mode passkey unlock modal.
-    pub kids_passkey_modal: Option<KidsPasskeyModal>,
     /// Pending "Add to Kids" / "Remove from Kids" request for `Front` to sync.
     pub wants_kids_toggle: Option<KidsGameToggle>,
-    /// Pending passkey verification `(passkey, intent)` for `Front` to verify.
-    pub wants_kids_passkey: Option<(String, KidsPasskeyIntent)>,
-    /// Pending local/admin Kids Mode toggle (`Some(true)` = enter, `Some(false)` = exit).
-    pub wants_kids_mode_change: Option<bool>,
-    /// Whether `KioskTier::SingleGame` with `auto_launch` has already triggered once.
-    pub kiosk_auto_launched: bool,
     /// Cached tabs, per-system counts, and filtered/sorted visible game list.
     lib_cache: std::cell::RefCell<LibraryCache>,
     /// The games near those that are shown, by their systems and ids: their pictures are read ahead,
@@ -1134,17 +1066,10 @@ impl Home {
             permissions_gen: 1,
             kids_gen: 1,
             permissions: crate::access::KeyPermissions::unrestricted(),
-            kids_mode: false,
-            kids_enforced: false,
-            kids_passkey_configured: false,
             kids_games: Vec::new(),
             kids_index: std::collections::HashMap::new(),
             kids_ids: std::collections::HashSet::new(),
-            kids_passkey_modal: None,
             wants_kids_toggle: None,
-            wants_kids_passkey: None,
-            wants_kids_mode_change: None,
-            kiosk_auto_launched: false,
             lib_cache: std::cell::RefCell::new(LibraryCache::default()),
             near: Vec::new(),
             last_want_seen: None,
@@ -1177,7 +1102,6 @@ impl Home {
             || self.start_menu.is_some()
             || self.context.is_some()
             || self.quit_confirm.is_some()
-            || self.kids_passkey_modal.is_some()
             || self.systems_sheet
             || self.rooms.open()
     }
@@ -1424,7 +1348,6 @@ impl Home {
         }
         self.permissions = perms;
         self.permissions_gen = self.permissions_gen.wrapping_add(1);
-        self.kiosk_auto_launched = false;
         self.clamp_tab_and_selection();
         self.changed = true;
     }
@@ -1460,24 +1383,9 @@ impl Home {
         self.changed = true;
     }
 
-    /// Current Kids Mode catalog keys.
+    /// Current Kids catalog keys.
     pub fn kids_games(&self) -> &[String] {
         &self.kids_games
-    }
-
-    /// Updates active Kids Mode state (whether active, server-enforced, and passkey configured).
-    pub fn set_kids_mode(&mut self, active: bool, enforced: bool, passkey_configured: bool) {
-        let changed = self.kids_mode != active
-            || self.kids_enforced != enforced
-            || self.kids_passkey_configured != passkey_configured;
-        self.kids_mode = active || enforced;
-        self.kids_enforced = enforced;
-        self.kids_passkey_configured = passkey_configured;
-        if changed {
-            self.kids_gen = self.kids_gen.wrapping_add(1);
-            self.clamp_tab_and_selection();
-            self.changed = true;
-        }
     }
 
     fn clamp_tab_and_selection(&mut self) {
@@ -1518,48 +1426,29 @@ impl Home {
 
     /// Whether the active user can add/remove games in the Kids catalog.
     pub(crate) fn can_manage_kids(&self) -> bool {
-        if self.permissions.is_kiosk() {
-            return false;
+        if self.permissions.is_kids() {
+            self.permissions.allows_favorites_edit()
+        } else {
+            self.permissions.role == crate::access::AccessRole::Admin
         }
-        if self.kids_enforced {
-            return self.permissions.allows_favorites_edit();
-        }
-        !self.kids_mode && self.permissions.role == crate::access::AccessRole::Admin
     }
 
     /// Whether multiplayer / co-op sessions are permitted for the active profile or key.
     pub(crate) fn allows_multiplayer(&self) -> bool {
         self.permissions.allow_multiplayer
-            && !self.permissions.is_kiosk()
-            && (!self.kids_mode || self.kids_enforced)
     }
 
     /// Whether local ROM downloads from a server are permitted for the active profile or key.
     pub(crate) fn allows_download(&self) -> bool {
         self.permissions.allow_download
-            && !self.permissions.is_kiosk()
-            && (!self.kids_mode || self.kids_enforced)
     }
 
-    /// Whether `group` is visible under active `KeyPermissions`, Kiosk tier, and Kids Mode rules.
+    /// Whether `group` is visible under active `KeyPermissions` and Kids profile catalog rules.
     pub(crate) fn group_allowed(&self, group: &Group) -> bool {
         if !self.permissions.allows_system(group.system) {
             return false;
         }
-        if self.permissions.is_kiosk() {
-            let entry = self.entry(group.chosen());
-            let remote_id = crate::remote::id_of(&entry.path);
-            let identity_id = entry.identity.as_ref().map(|i| i.id.as_str());
-            if !self.permissions.allows_kiosk_game(
-                group.system,
-                &group.plain,
-                remote_id,
-                identity_id,
-            ) {
-                return false;
-            }
-        }
-        !self.kids_mode || self.is_group_kids(group)
+        !self.permissions.is_kids() || self.is_group_kids(group)
     }
 
     /// Adds or removes the currently selected game from the Kids Mode catalog.
@@ -1600,134 +1489,18 @@ impl Home {
         self.changed = true;
     }
 
-    /// Requests opening Settings, honoring Kiosk lock and Kids Mode capability / passkey rules.
+    /// Requests opening Settings, honoring Kids profile Settings capability.
     pub fn request_settings(&mut self) {
-        if self.permissions.is_kiosk() && !self.permissions.allows_settings() {
-            self.say("Kiosk mode: Settings are locked");
+        if !self.permissions.allows_settings() {
+            self.say("Kids profile: Settings are locked");
             return;
-        }
-        if self.kids_mode {
-            if self.kids_enforced && self.permissions.allows_settings() {
-                self.wants_settings = true;
-                return;
-            }
-            if self.kids_passkey_configured {
-                self.open_kids_passkey_modal(KidsPasskeyIntent::OpenSettings);
-                return;
-            }
-            if self.kids_enforced && !self.permissions.allows_settings() {
-                self.say("Kids profile: Settings are locked");
-                return;
-            }
         }
         self.wants_settings = true;
     }
 
-    /// Requests entering or exiting Kids Mode (prompting for passkey on exit when configured).
-    pub fn request_toggle_kids_mode(&mut self) {
-        if self.permissions.is_kiosk() {
-            return;
-        }
-        if !self.kids_mode {
-            if self.kids_games.is_empty() {
-                self.say("Add at least one game with \"Add to Kids\" before entering Kids Mode");
-                return;
-            }
-            self.set_kids_mode(true, self.kids_enforced, self.kids_passkey_configured);
-            self.wants_kids_mode_change = Some(true);
-            self.say("Entered Kids Mode");
-            return;
-        }
-        if self.kids_enforced {
-            if self.kids_passkey_configured {
-                self.open_kids_passkey_modal(KidsPasskeyIntent::OpenSettings);
-            } else {
-                self.say("Signed in with a Kids key: switch accounts in Settings -> Server");
-                self.wants_settings = true;
-            }
-            return;
-        }
-        if self.kids_passkey_configured {
-            self.open_kids_passkey_modal(KidsPasskeyIntent::ExitKidsMode);
-        } else {
-            self.set_kids_mode(false, false, false);
-            self.wants_kids_mode_change = Some(false);
-            self.say("Exited Kids Mode");
-        }
-    }
-
-    /// Opens the Kids Mode passkey modal for `intent`.
-    pub fn open_kids_passkey_modal(&mut self, intent: KidsPasskeyIntent) {
-        self.start_menu = None;
-        self.context = None;
-        self.info_overlay = None;
-        self.kids_passkey_modal = Some(KidsPasskeyModal::new(intent));
-        crate::draw::caret_reset();
-        self.changed = true;
-    }
-
-    /// Delivers the result of verifying the Kids Mode passkey.
-    pub fn apply_kids_passkey_result(&mut self, valid: bool, error: Option<String>) {
-        let Some(modal) = &mut self.kids_passkey_modal else { return };
-        modal.busy = false;
-        modal.started_at = None;
-        if valid {
-            let intent = modal.intent;
-            self.kids_passkey_modal = None;
-            match intent {
-                KidsPasskeyIntent::ExitKidsMode => {
-                    self.set_kids_mode(false, false, self.kids_passkey_configured);
-                    self.wants_kids_mode_change = Some(false);
-                    self.say("Exited Kids Mode");
-                }
-                KidsPasskeyIntent::OpenSettings => {
-                    self.wants_settings = true;
-                }
-            }
-        } else {
-            modal.input.clear();
-            modal.typing = true;
-            modal.error = Some(error.unwrap_or_else(|| "Incorrect passkey".into()));
-            crate::draw::caret_reset();
-        }
-        self.changed = true;
-    }
-
-    fn submit_kids_passkey(&mut self) {
-        let Some(modal) = &mut self.kids_passkey_modal else { return };
-        if modal.busy {
-            return;
-        }
-        let code = modal.input.trim().to_owned();
-        if code.is_empty() {
-            modal.error = Some("Enter the Kids Mode passkey.".into());
-            self.changed = true;
-            return;
-        }
-        let intent = modal.intent;
-        modal.busy = true;
-        modal.error = None;
-        modal.started_at = Some(Instant::now());
-        self.wants_kids_passkey = Some((code, intent));
-        self.changed = true;
-    }
-
-    /// Short display label for the scoped mode pill (`KIOSK · ...` or `KIDS MODE`), if active.
+    /// Short display label for the Kids profile pill (`KIDS`), if active.
     pub(crate) fn mode_badge_label(&self) -> Option<String> {
-        if self.permissions.is_kiosk() {
-            let tier = self
-                .permissions
-                .kiosk
-                .as_ref()
-                .map_or(crate::access::KioskTier::Systems, |k| k.tier)
-                .label()
-                .to_ascii_uppercase();
-            Some(format!("KIOSK · {tier}"))
-        } else if self.kids_mode {
-            Some("KIDS MODE".into())
-        } else {
-            None
-        }
+        self.permissions.is_kids().then(|| "KIDS".into())
     }
 
     /// Whether `group` has at least one identified, non-failed version.
@@ -1762,13 +1535,7 @@ impl Home {
 
     fn ensure_tabs_cache(&self) {
         let mut cache = self.lib_cache.borrow_mut();
-        let version = (
-            self.groups_gen,
-            self.favorites_gen,
-            self.permissions_gen,
-            self.kids_gen,
-            self.kids_mode,
-        );
+        let version = (self.groups_gen, self.favorites_gen, self.permissions_gen, self.kids_gen);
         if cache.tabs_valid
             && cache.tabs_gen == version
             && cache.tabs_hide_unidentified == self.hide_unidentified
@@ -2027,7 +1794,6 @@ impl Home {
                 && cache.vis_meta_gen == relevant_meta
                 && cache.vis_permissions_gen == self.permissions_gen
                 && cache.vis_kids_gen == self.kids_gen
-                && cache.vis_kids_mode == self.kids_mode
                 && cache.vis_tab == self.tab
                 && cache.vis_limit_to_tab == self.search_limit_to_tab
                 && cache.vis_hide_unidentified == self.hide_unidentified
@@ -2084,7 +1850,6 @@ impl Home {
         cache.vis_meta_gen = relevant_meta;
         cache.vis_permissions_gen = self.permissions_gen;
         cache.vis_kids_gen = self.kids_gen;
-        cache.vis_kids_mode = self.kids_mode;
         cache.vis_tab = self.tab;
         cache.vis_query.clear();
         cache.vis_query.push_str(&self.search.query);
@@ -4206,7 +3971,7 @@ impl Home {
             .is_some_and(|d| !d.value.trim().is_empty());
         let has_saves = crate::remote::id_of(&entry.path).is_some()
             && (self.permissions.allows_save_states() || self.permissions.allows_save_delete());
-        let allow_curation = !self.kids_mode && self.permissions.allows_library_curation();
+        let allow_curation = self.permissions.allows_library_curation();
         let kids_state = self.can_manage_kids().then(|| self.is_group_kids(&group));
         self.context = Some(
             ContextMenu::for_game(
@@ -7427,7 +7192,7 @@ impl Home {
             let name = ProviderChoice::named(consoles, arcade, system, has_arcade);
             if name == ProviderChoice::RegVault.short() { String::new() } else { name }
         };
-        let allow_curation = !self.kids_mode && self.permissions.allows_library_curation();
+        let allow_curation = self.permissions.allows_library_curation();
         let mut items = Vec::new();
         if let Some(group) = self.chosen_group() {
             let title = self.display_name(self.entry(group.chosen()));
@@ -7497,29 +7262,6 @@ impl Home {
             StartAction::SortOrder,
         ));
         items.push((ui::SEARCH, "Search Library".into(), String::new(), StartAction::Search));
-        if !self.permissions.is_kiosk() && (!self.kids_enforced || self.kids_passkey_configured) {
-            let (label, detail) = if self.kids_mode {
-                (
-                    if self.kids_enforced {
-                        "Unlock Kids Settings".into()
-                    } else {
-                        "Exit Kids Mode".into()
-                    },
-                    if self.kids_passkey_configured {
-                        "Passkey required".into()
-                    } else {
-                        String::new()
-                    },
-                )
-            } else {
-                let count = self.kids_games.len();
-                (
-                    "Enter Kids Mode".into(),
-                    if count == 0 { "Add games first".into() } else { format!("{count} games") },
-                )
-            };
-            items.push((ui::STAR, label, detail, StartAction::KidsMode));
-        }
         if self.allows_multiplayer() {
             let live = match self.rooms.live() {
                 0 => String::new(),
@@ -7528,23 +7270,11 @@ impl Home {
             };
             items.push((ui::CONTROLLER, "Live Rooms".into(), live, StartAction::LiveRooms));
         }
-        let show_settings = if self.permissions.is_kiosk() {
-            self.permissions.allows_settings()
-        } else if self.kids_enforced {
-            self.permissions.allows_settings() || self.kids_passkey_configured
-        } else {
-            true
-        };
-        if show_settings {
+        if self.permissions.allows_settings() {
             items.push((
                 ui::GEAR,
                 "Settings".into(),
-                if self.kids_mode
-                    && self.kids_passkey_configured
-                    && !(self.kids_enforced && self.permissions.allows_settings())
-                {
-                    "Passkey required".into()
-                } else if self.provider == ProviderChoice::RegVault {
+                if self.provider == ProviderChoice::RegVault {
                     "Link IGDB / Controllers".into()
                 } else {
                     "Controllers / Library".into()
@@ -7591,10 +7321,6 @@ impl Home {
             StartAction::ToggleKidsGame => {
                 self.start_menu = None;
                 self.toggle_kids_chosen();
-            }
-            StartAction::KidsMode => {
-                self.start_menu = None;
-                self.request_toggle_kids_mode();
             }
             StartAction::ScrapeCurrent => {
                 self.start_menu = None;
@@ -8061,7 +7787,7 @@ impl Home {
         let is_local = self
             .chosen_group()
             .is_some_and(|g| crate::remote::id_of(&self.entry(g.chosen()).path).is_none());
-        let allow_curation = !self.kids_mode && self.permissions.allows_library_curation();
+        let allow_curation = self.permissions.allows_library_curation();
         let has_desc = self
             .chosen_group()
             .and_then(|g| self.facts_only_of(self.entry(g.chosen())))
@@ -8124,123 +7850,6 @@ impl Home {
             InfoBtn::Close => {}
         }
         Flow::Stay
-    }
-
-    /// Renders the Kids Mode passkey unlock modal over the home screen.
-    pub(crate) fn draw_kids_passkey_modal(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
-        let Some(modal) = self.kids_passkey_modal.clone() else { return };
-        let c = self.theme.colours;
-        let vp = Rect::new(0.0, 0.0, area.x + area.w, area.y + area.h);
-        canvas.fill(vp, Rgba(c.background.0, c.background.1, c.background.2, 224));
-        self.hits.push((vp, Hit::KidsPasskeyOutside));
-
-        let mw = (area.w - 32.0 * u).min(420.0 * u).max(260.0 * u);
-        let pad = 20.0 * u;
-        let inner_w = mw - pad * 2.0;
-        let btn_h = if self.is_mobile_mode() { 44.0 * u } else { 38.0 * u };
-        let mh = (224.0 * u + btn_h).min(area.h - 24.0 * u);
-        let card = Rect::new(area.x + (area.w - mw) * 0.5, area.y + (area.h - mh) * 0.44, mw, mh);
-        canvas.rounded(card, 16.0 * u, c.panel);
-        canvas.outline(card, 16.0 * u, 1.5 * u, c.accent);
-        self.hits.push((card, Hit::InfoPanel));
-
-        let x = card.x + pad;
-        let mut y = card.y + pad;
-        let heading = match modal.intent {
-            KidsPasskeyIntent::ExitKidsMode => "Exit Kids Mode",
-            KidsPasskeyIntent::OpenSettings => "Unlock Settings",
-        };
-        self.text.draw(canvas, (x, y + 18.0 * u), heading, 18.0 * u, Face::Bold, c.text);
-        y += 30.0 * u;
-        let sub = "Enter the Kids Mode passkey to continue.";
-        let sub_fit = self.text.fit(sub, 12.5 * u, Face::Regular, inner_w).into_owned();
-        self.text.draw(canvas, (x, y + 12.0 * u), &sub_fit, 12.5 * u, Face::Regular, c.dim);
-        y += 28.0 * u;
-
-        let inp = Rect::new(x, y, inner_w, 42.0 * u);
-        let masked = "\u{2022}".repeat(modal.input.chars().count().min(32));
-        crate::draw::draw_text_input(
-            canvas,
-            &mut self.text,
-            inp,
-            u,
-            &masked,
-            "Enter passkey...",
-            !modal.busy && modal.typing,
-            15.0 * u,
-            &c,
-        );
-        self.hits.push((inp, Hit::KidsPasskeyInput));
-        y += 54.0 * u;
-
-        if modal.busy {
-            let sr = 9.0 * u;
-            let elapsed = modal.started_at.map_or(0.0, |t| t.elapsed().as_secs_f32());
-            crate::style::draw_spinner(
-                canvas,
-                (x + sr + 2.0 * u, y + 12.0 * u),
-                sr,
-                elapsed,
-                c.accent,
-            );
-            self.text.draw(
-                canvas,
-                (x + sr * 2.0 + 12.0 * u, y + 16.0 * u),
-                "Verifying passkey...",
-                12.5 * u,
-                Face::Bold,
-                c.accent,
-            );
-        } else if let Some(err) = &modal.error {
-            let efit = self.text.fit(err, 12.5 * u, Face::Bold, inner_w).into_owned();
-            self.text.draw(canvas, (x, y + 16.0 * u), &efit, 12.5 * u, Face::Bold, c.danger);
-        } else {
-            let hint = self
-                .text
-                .fit("Type passkey · Enter unlocks · Esc cancels", 12.0 * u, Face::Regular, inner_w)
-                .into_owned();
-            self.text.draw(canvas, (x, y + 16.0 * u), &hint, 12.0 * u, Face::Regular, c.dim);
-        }
-
-        let gap = 10.0 * u;
-        let bw = (inner_w - gap) * 0.5;
-        let by = card.y + card.h - pad - btn_h;
-        let cancel_r = Rect::new(x, by, bw, btn_h);
-        let unlock_r = Rect::new(x + bw + gap, by, bw, btn_h);
-        let cancel_foc = !modal.busy && !modal.typing && modal.button == 0;
-        let unlock_foc = !modal.busy && !modal.typing && modal.button == 1;
-
-        canvas.rounded(cancel_r, 9.0 * u, if cancel_foc { c.accent } else { c.raised });
-        if cancel_foc {
-            canvas.outline(cancel_r, 9.0 * u, 2.0 * u, c.text);
-        } else {
-            canvas.outline(cancel_r, 9.0 * u, 1.0 * u, c.high);
-        }
-        self.text.draw_centred(
-            canvas,
-            (cancel_r.x + cancel_r.w * 0.5, cancel_r.y + cancel_r.h * 0.5 + 4.5 * u),
-            "Cancel",
-            13.5 * u,
-            Face::Bold,
-            if cancel_foc { c.on_accent } else { c.text },
-        );
-        self.hits.push((cancel_r, Hit::KidsPasskeyCancel));
-
-        canvas.rounded(unlock_r, 9.0 * u, if modal.busy { c.raised } else { c.accent });
-        if unlock_foc {
-            canvas.outline(unlock_r, 9.0 * u, 2.0 * u, c.text);
-        }
-        self.text.draw_centred(
-            canvas,
-            (unlock_r.x + unlock_r.w * 0.5, unlock_r.y + unlock_r.h * 0.5 + 4.5 * u),
-            if modal.busy { "Checking..." } else { "Unlock" },
-            13.5 * u,
-            Face::Bold,
-            if modal.busy { c.dim } else { c.on_accent },
-        );
-        if !modal.busy {
-            self.hits.push((unlock_r, Hit::KidsPasskeySubmit));
-        }
     }
 
     pub(crate) fn draw_info_overlay(&mut self, canvas: &mut Canvas<'_>, area: Rect, u: f32) {
@@ -9149,47 +8758,6 @@ impl View for Home {
         }
         self.stop_flings();
         self.touch = false;
-
-        // 0. Kids Mode passkey unlock modal
-        if self.kids_passkey_modal.is_some() {
-            if let Some(modal) = &mut self.kids_passkey_modal {
-                if modal.busy {
-                    if button == Button::East {
-                        self.kids_passkey_modal = None;
-                    }
-                    self.changed = true;
-                    return Flow::Stay;
-                }
-                match button {
-                    Button::East => {
-                        self.kids_passkey_modal = None;
-                    }
-                    Button::Up => {
-                        modal.typing = true;
-                        crate::draw::caret_reset();
-                    }
-                    Button::Down => {
-                        modal.typing = false;
-                    }
-                    Button::Left if !modal.typing => {
-                        modal.button = 0;
-                    }
-                    Button::Right if !modal.typing => {
-                        modal.button = 1;
-                    }
-                    Button::South => {
-                        if modal.typing || modal.button == 1 {
-                            self.submit_kids_passkey();
-                        } else {
-                            self.kids_passkey_modal = None;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            self.changed = true;
-            return Flow::Stay;
-        }
 
         // 0. Exit application confirmation nag
         if let Some(yes) = self.quit_confirm {
@@ -10135,18 +9703,6 @@ impl View for Home {
             Hit::DetailActions => self.open_game_context(pos),
             Hit::FullscreenToggle => self.wants_fullscreen = true,
             Hit::Settings => self.request_settings(),
-            Hit::KidsPasskeyInput => {
-                if let Some(modal) = &mut self.kids_passkey_modal
-                    && !modal.busy
-                {
-                    modal.typing = true;
-                    crate::draw::caret_reset();
-                }
-            }
-            Hit::KidsPasskeySubmit => self.submit_kids_passkey(),
-            Hit::KidsPasskeyCancel | Hit::KidsPasskeyOutside => {
-                self.kids_passkey_modal = None;
-            }
             Hit::EmptyAddFolder => self.wants_add_rom_folder = true,
             Hit::EmptyPair => self.wants_pair = true,
             Hit::SwitchSource => self.wants_source = true,
@@ -10610,9 +10166,7 @@ impl View for Home {
         if let Some(msg) = notice {
             self.say(msg);
         }
-        if self.source.as_ref().is_some_and(|s| s.why.is_none())
-            || self.kids_passkey_modal.as_ref().is_some_and(|m| m.busy)
-        {
+        if self.source.as_ref().is_some_and(|s| s.why.is_none()) {
             self.changed = true;
         }
         if let Some(msg) = finished_note {
@@ -10634,13 +10188,7 @@ impl View for Home {
             .as_ref()
             .filter(|s| s.why.is_none())
             .map(|_| now + Duration::from_millis(if self.gpu_accelerated { 50 } else { 140 }));
-        let passkey_spin = self
-            .kids_passkey_modal
-            .as_ref()
-            .filter(|m| m.busy)
-            .map(|_| now + Duration::from_millis(if self.gpu_accelerated { 50 } else { 140 }));
-        let said =
-            said.into_iter().chain(letter).chain(rooms).chain(connecting).chain(passkey_spin).min();
+        let said = said.into_iter().chain(letter).chain(rooms).chain(connecting).min();
         if !self.gpu_accelerated {
             // Software fallback disables multi-frame spring/elastic animation wakeups.
             return said;
@@ -10671,9 +10219,6 @@ impl View for Home {
         if self.playing.is_some() && !self.picker_open() {
             return false;
         }
-        if let Some(modal) = &self.kids_passkey_modal {
-            return !modal.busy && modal.typing;
-        }
         if self.edit_modal.is_some() {
             return true;
         }
@@ -10690,25 +10235,6 @@ impl View for Home {
     }
 
     fn text(&mut self, text: &str) -> Flow {
-        if let Some(modal) = &mut self.kids_passkey_modal {
-            if modal.busy || !modal.typing {
-                return Flow::Stay;
-            }
-            modal.error = None;
-            if text == "\x15" {
-                modal.input.clear();
-            } else if text == "\x08" {
-                modal.input.pop();
-            } else {
-                for ch in text.chars() {
-                    if !ch.is_control() && modal.input.chars().count() < 32 {
-                        modal.input.push(ch);
-                    }
-                }
-            }
-            self.changed = true;
-            return Flow::Stay;
-        }
         if text == "\x15" {
             if let Some(modal) = &mut self.edit_modal {
                 modal.active_mut().clear();
