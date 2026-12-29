@@ -53,16 +53,17 @@ pub struct DocRepo {
     pub folder: Option<&'static str>,
 }
 
-/// Returns all emuforge documentation repositories (frontend + all official emulator cores).
+/// Returns all emuforge documentation repositories (frontend, emuserver, and all official emulator cores).
 #[must_use]
 pub fn doc_repos() -> Vec<DocRepo> {
-    let mut list = Vec::with_capacity(CATALOG.len() + 1);
+    let mut list = Vec::with_capacity(CATALOG.len() + 2);
     list.push(DocRepo {
         repo: "frontend",
         title: "emuforge Frontend",
         label: "Frontend",
         folder: None,
     });
+    list.push(DocRepo { repo: "emuserver", title: "emuserver", label: "Server", folder: None });
     for entry in CATALOG {
         list.push(DocRepo {
             repo: entry.emulator_id,
@@ -89,8 +90,8 @@ pub fn web_doc_url(repo: &str, rel_path: &str) -> String {
 /// Public emuforge.org docs URL fallback.
 #[must_use]
 pub fn site_docs_url(repo: &str) -> String {
-    if repo == "frontend" {
-        "https://github.com/emuforge/frontend/tree/main/docs".to_owned()
+    if matches!(repo, "frontend" | "emuserver") {
+        format!("https://github.com/emuforge/{repo}/tree/main/docs")
     } else {
         format!("https://emuforge.org/emulators/{repo}/docs/")
     }
@@ -507,9 +508,11 @@ fn parse_list_line(raw: &str) -> Option<(u8, String, &str)> {
 pub enum DocSource {
     /// Freshly fetched over HTTPS from GitHub.
     Remote,
-    /// Served from fresh local disk cache while online.
+    /// Served by the connected `emuserver` instance.
+    Server,
+    /// Served from fresh local disk cache while online (or `emuserver` cache hit).
     Cached,
-    /// Served from local disk cache while offline.
+    /// Served from local or server disk cache while offline.
     CachedOffline,
 }
 
@@ -519,8 +522,20 @@ impl DocSource {
     pub const fn label(self) -> &'static str {
         match self {
             Self::Remote => "GitHub",
+            Self::Server => "Server",
             Self::Cached => "Cached",
             Self::CachedOffline => "Cached (Offline)",
+        }
+    }
+
+    /// Maps `emuserver`'s `X-Docs-Cache` response header (`"hit"`, `"stale"`, `"miss"`) to a
+    /// [`DocSource`].
+    #[must_use]
+    pub fn from_server_cache_header(header: &str) -> Self {
+        match header.trim().to_ascii_lowercase().as_str() {
+            "hit" => Self::Cached,
+            "stale" => Self::CachedOffline,
+            _ => Self::Server,
         }
     }
 }
@@ -663,6 +678,23 @@ impl DocsState {
     pub fn set_doc(&mut self, repo: &str, path: &str, state: LoadState<Vec<MdBlock>>) {
         self.docs.insert(Self::doc_key(repo, path), state);
     }
+
+    /// Applies a completed [`DocsReply`] to the TOC or document cache.
+    pub fn apply_reply(&mut self, reply: DocsReply) {
+        match reply {
+            DocsReply::Summary { repo, state } => self.set_toc(&repo, state),
+            DocsReply::Document { repo, path, state } => self.set_doc(&repo, &path, state),
+        }
+    }
+}
+
+/// Connected `emuserver` endpoint used to fetch docs instead of reaching out to GitHub directly.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DocsServer {
+    /// Server base URL (may include `#sha256=...` accepted self-signed certificate suffix).
+    pub url: String,
+    /// Pairing or root key (`efk_...` / `efr_...`) sent as Bearer auth.
+    pub key: String,
 }
 
 /// Request sent to the background docs fetcher.
@@ -676,8 +708,11 @@ pub struct DocsRequest {
     pub is_summary: bool,
     /// Whether online network requests are currently allowed (`settings.online`).
     pub online: bool,
-    /// Skip fresh cache and re-fetch from GitHub when online.
+    /// Skip fresh cache and re-fetch from GitHub (or `emuserver` with `?refresh=1`) when online.
     pub force_refresh: bool,
+    /// Connected `emuserver` target; when `Some`, native fetches go through `emuserver` instead of
+    /// contacting GitHub directly.
+    pub server: Option<DocsServer>,
 }
 
 /// Completed fetch result returned from the background docs worker.
@@ -833,14 +868,51 @@ fn handle_request(agent: &ureq::Agent, cache_root: &Path, req: &DocsRequest) -> 
     if !req.force_refresh
         && let Some((text, true)) = &cached
     {
-        let src = if req.online { DocSource::Cached } else { DocSource::CachedOffline };
-        return parse_reply(req, &clean_path, text, src);
+        let src = if req.online || req.server.is_some() {
+            DocSource::Cached
+        } else {
+            DocSource::CachedOffline
+        };
+        return parse_reply_parts(&req.repo, &clean_path, req.is_summary, text, src);
     }
 
-    // 2. Offline mode: serve stale cache if available, otherwise clear Offline state.
+    // 2. Paired emuserver mode: ALWAYS fetch from emuserver (never reach out to GitHub directly).
+    if let Some(srv) = &req.server {
+        let client = crate::server_client::ServerClient::new(&srv.url, &srv.key);
+        return match client.get_doc(&req.repo, &clean_path, req.force_refresh) {
+            Ok((text, cache_header)) => {
+                if let Some(cp) = &cached_file {
+                    write_cache(cp, &text);
+                }
+                let src = DocSource::from_server_cache_header(&cache_header);
+                parse_reply_parts(&req.repo, &clean_path, req.is_summary, &text, src)
+            }
+            Err(err) => {
+                if let Some((text, _)) = cached {
+                    parse_reply_parts(
+                        &req.repo,
+                        &clean_path,
+                        req.is_summary,
+                        &text,
+                        DocSource::CachedOffline,
+                    )
+                } else {
+                    make_error_reply_parts(&req.repo, &clean_path, req.is_summary, err)
+                }
+            }
+        };
+    }
+
+    // 3. Offline standalone mode: serve stale cache if available, otherwise clear Offline state.
     if !req.online {
         if let Some((text, _)) = cached {
-            return parse_reply(req, &clean_path, &text, DocSource::CachedOffline);
+            return parse_reply_parts(
+                &req.repo,
+                &clean_path,
+                req.is_summary,
+                &text,
+                DocSource::CachedOffline,
+            );
         }
         return if req.is_summary {
             DocsReply::Summary { repo: req.repo.clone(), state: LoadState::Offline }
@@ -853,59 +925,96 @@ fn handle_request(agent: &ureq::Agent, cache_root: &Path, req: &DocsRequest) -> 
         };
     }
 
-    // 3. Online fetch from GitHub raw docs
+    // 4. Online standalone fetch from GitHub raw docs
     let url = raw_doc_url(&req.repo, &clean_path);
     match fetch_remote_text(agent, &url) {
         Ok(text) => {
             if let Some(cp) = &cached_file {
                 write_cache(cp, &text);
             }
-            parse_reply(req, &clean_path, &text, DocSource::Remote)
+            parse_reply_parts(&req.repo, &clean_path, req.is_summary, &text, DocSource::Remote)
         }
         Err(err) => {
             // Fall back to stale cached copy if network is unreachable.
             if let Some((text, _)) = cached {
-                parse_reply(req, &clean_path, &text, DocSource::CachedOffline)
+                parse_reply_parts(
+                    &req.repo,
+                    &clean_path,
+                    req.is_summary,
+                    &text,
+                    DocSource::CachedOffline,
+                )
             } else {
-                make_error_reply(req, err)
+                make_error_reply_parts(&req.repo, &clean_path, req.is_summary, err)
             }
         }
     }
 }
 
-#[cfg(not(target_family = "wasm"))]
-fn parse_reply(req: &DocsRequest, clean_path: &str, text: &str, src: DocSource) -> DocsReply {
-    if req.is_summary {
+/// Converts an external/server documentation fetch result (`Ok(markdown)` or `Err(error)`)
+/// into a [`DocsReply`] suitable for updating [`DocsState`].
+#[must_use]
+pub fn reply_from_result(
+    repo: &str,
+    path: &str,
+    is_summary: bool,
+    result: Result<&str, &str>,
+    cache_header: &str,
+) -> DocsReply {
+    let Some(clean_path) = sanitize_doc_path(path) else {
+        return make_error_reply_parts(repo, path, is_summary, "Invalid documentation path".into());
+    };
+    match result {
+        Ok(text) => {
+            let src = DocSource::from_server_cache_header(cache_header);
+            parse_reply_parts(repo, &clean_path, is_summary, text, src)
+        }
+        Err(err) => make_error_reply_parts(repo, &clean_path, is_summary, err.to_owned()),
+    }
+}
+
+fn parse_reply_parts(
+    repo: &str,
+    clean_path: &str,
+    is_summary: bool,
+    text: &str,
+    src: DocSource,
+) -> DocsReply {
+    if is_summary {
         let items = parse_summary(text);
         if items.iter().any(|i| matches!(i, TocItem::Page { .. })) {
-            DocsReply::Summary { repo: req.repo.clone(), state: LoadState::Ready(items, src) }
+            DocsReply::Summary { repo: repo.to_owned(), state: LoadState::Ready(items, src) }
         } else {
             DocsReply::Summary {
-                repo: req.repo.clone(),
+                repo: repo.to_owned(),
                 state: LoadState::Error("No documentation pages listed in SUMMARY.md".to_owned()),
             }
         }
     } else {
         let blocks = parse_markdown(text);
         DocsReply::Document {
-            repo: req.repo.clone(),
+            repo: repo.to_owned(),
             path: clean_path.to_owned(),
             state: LoadState::Ready(blocks, src),
         }
     }
 }
 
-#[cfg(not(target_family = "wasm"))]
-fn make_error_reply(req: &DocsRequest, msg: String) -> DocsReply {
-    if req.is_summary {
-        DocsReply::Summary { repo: req.repo.clone(), state: LoadState::Error(msg) }
+fn make_error_reply_parts(repo: &str, path: &str, is_summary: bool, msg: String) -> DocsReply {
+    if is_summary {
+        DocsReply::Summary { repo: repo.to_owned(), state: LoadState::Error(msg) }
     } else {
         DocsReply::Document {
-            repo: req.repo.clone(),
-            path: req.path.clone(),
+            repo: repo.to_owned(),
+            path: path.to_owned(),
             state: LoadState::Error(msg),
         }
     }
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn make_error_reply(req: &DocsRequest, msg: String) -> DocsReply {
+    make_error_reply_parts(&req.repo, &req.path, req.is_summary, msg)
 }
 
 /// Renders the active `Settings -> Docs` screen (`Systems`, `Topics`, or `Reader`).
@@ -980,12 +1089,12 @@ fn draw_systems(
         Face::Bold,
         c.text,
     );
-    let sub = text.fit(
-        "Fetched on demand from emuforge GitHub repositories (docs/) and cached locally",
-        12.5 * u,
-        Face::Regular,
-        (area.w - pad * 2.0).max(80.0 * u),
-    );
+    let sub_copy = if setup.facts.server_mode {
+        "Served on demand by your emuserver and cached locally"
+    } else {
+        "Fetched on demand from emuforge GitHub repositories (docs/) and cached locally"
+    };
+    let sub = text.fit(sub_copy, 12.5 * u, Face::Regular, (area.w - pad * 2.0).max(80.0 * u));
     text.draw(canvas, (area.x + pad, area.y + 46.0 * u), &sub, 12.5 * u, Face::Regular, c.dim);
     canvas.fill(Rect::new(area.x + pad, area.y + header_h, area.w - pad * 2.0, 1.0), c.high);
 
@@ -1127,6 +1236,11 @@ fn draw_topics(
         None | Some(LoadState::Loading) => {
             *max_scroll = 0.0;
             *scroll_pos = 0.0;
+            let loading_msg = if setup.facts.server_mode {
+                format!("Fetching emuforge/{} docs/SUMMARY.md from emuserver", repo.repo)
+            } else {
+                format!("Fetching docs/SUMMARY.md from github.com/emuforge/{}", repo.repo)
+            };
             draw_status_card(
                 canvas,
                 text,
@@ -1134,7 +1248,7 @@ fn draw_topics(
                 u,
                 body,
                 "Loading Documentation...",
-                &format!("Fetching docs/SUMMARY.md from github.com/emuforge/{}", repo.repo),
+                &loading_msg,
                 false,
                 hits,
             );
@@ -1346,6 +1460,11 @@ fn draw_reader(
         None | Some(LoadState::Loading) => {
             *max_scroll = 0.0;
             *scroll_pos = 0.0;
+            let loading_msg = if setup.facts.server_mode {
+                format!("Fetching emuforge/{} docs/{path} from emuserver", repo.repo)
+            } else {
+                format!("Fetching docs/{path} from github.com/emuforge/{}", repo.repo)
+            };
             draw_status_card(
                 canvas,
                 text,
@@ -1353,7 +1472,7 @@ fn draw_reader(
                 u,
                 body,
                 "Loading Document...",
-                &format!("Fetching docs/{path} from github.com/emuforge/{}", repo.repo),
+                &loading_msg,
                 false,
                 hits,
             );
@@ -1951,15 +2070,61 @@ fn main() {}
     }
 
     #[test]
-    fn doc_repos_includes_frontend_and_all_catalog_emulators() {
+    fn doc_repos_includes_frontend_emuserver_and_all_catalog_emulators() {
         let repos = doc_repos();
-        assert_eq!(repos.len(), CATALOG.len() + 1);
+        assert_eq!(repos.len(), CATALOG.len() + 2);
         assert_eq!(repos[0].repo, "frontend");
+        assert_eq!(repos[1].repo, "emuserver");
         assert!(repos.iter().any(|r| r.repo == "at00emu"));
         assert!(repos.iter().any(|r| r.repo == "nx2emu"));
         assert_eq!(
+            site_docs_url("emuserver"),
+            "https://github.com/emuforge/emuserver/tree/main/docs"
+        );
+        assert_eq!(
             raw_doc_url("at00emu", "hw/tia.md"),
             "https://raw.githubusercontent.com/emuforge/at00emu/main/docs/hw/tia.md"
+        );
+    }
+
+    #[test]
+    fn reply_from_result_maps_server_cache_headers_and_errors() {
+        let toc = reply_from_result(
+            "at00emu",
+            "SUMMARY.md",
+            true,
+            Ok("# Design\n- [How it was made](how-it-was-made.md)\n"),
+            "hit",
+        );
+        assert!(matches!(
+            toc,
+            DocsReply::Summary { repo, state: LoadState::Ready(items, DocSource::Cached) }
+            if repo == "at00emu" && items.len() == 2
+        ));
+
+        let doc = reply_from_result(
+            "at00emu",
+            "how-it-was-made.md",
+            false,
+            Ok("# Title\n\nBody text."),
+            "miss",
+        );
+        assert!(matches!(
+            doc,
+            DocsReply::Document { state: LoadState::Ready(blocks, DocSource::Server), .. }
+            if blocks.len() == 2
+        ));
+
+        let stale =
+            reply_from_result("at00emu", "hw/tia.md", false, Ok("# TIA\n\nCached."), "stale");
+        assert!(matches!(
+            stale,
+            DocsReply::Document { state: LoadState::Ready(_, DocSource::CachedOffline), .. }
+        ));
+
+        let err = reply_from_result("at00emu", "hw/tia.md", false, Err("HTTP 502"), "");
+        assert!(
+            matches!(err, DocsReply::Document { state: LoadState::Error(msg), .. } if msg == "HTTP 502")
         );
     }
 
@@ -1974,6 +2139,7 @@ fn main() {}
             is_summary: true,
             online: false,
             force_refresh: false,
+            server: None,
         };
         let reply = handle_request(&agent, tmp.path(), &req_miss);
         assert!(matches!(reply, DocsReply::Summary { state: LoadState::Offline, .. }));
@@ -1987,6 +2153,7 @@ fn main() {}
             is_summary: false,
             online: false,
             force_refresh: false,
+            server: None,
         };
         let reply = handle_request(&agent, tmp.path(), &req_hit);
         assert!(matches!(
@@ -1994,5 +2161,52 @@ fn main() {}
             DocsReply::Document { state: LoadState::Ready(blocks, DocSource::CachedOffline), .. }
             if !blocks.is_empty()
         ));
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn paired_server_fetches_docs_from_emuserver_instead_of_github() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            let (mut sock, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 2048];
+            let n = sock.read(&mut buf).unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]);
+            assert!(req.starts_with("GET /api/docs/at00emu/SUMMARY.md "), "got: {req}");
+            assert!(
+                req.to_ascii_lowercase().contains("authorization: bearer efk_srv_docs"),
+                "got: {req}"
+            );
+            let body = "# Guide\n- [Overview](README.md)\n";
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/markdown; charset=utf-8\r\nX-Docs-Cache: miss\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            sock.write_all(resp.as_bytes()).unwrap();
+            let _ = sock.flush();
+            let _ = sock.shutdown(std::net::Shutdown::Write);
+        });
+
+        let agent = ureq::Agent::new_with_defaults();
+        let req = DocsRequest {
+            repo: "at00emu".into(),
+            path: "SUMMARY.md".into(),
+            is_summary: true,
+            online: false, // Even if direct internet lookups are off, paired server still serves docs.
+            force_refresh: false,
+            server: Some(DocsServer { url: format!("http://{addr}"), key: "efk_srv_docs".into() }),
+        };
+        let reply = handle_request(&agent, tmp.path(), &req);
+        assert!(matches!(
+            reply,
+            DocsReply::Summary { repo, state: LoadState::Ready(items, DocSource::Server) }
+            if repo == "at00emu" && items.len() == 2
+        ));
+        handle.join().unwrap();
     }
 }

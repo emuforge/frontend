@@ -300,6 +300,47 @@ impl Front {
         self.changed = true;
     }
 
+    /// Delivers a documentation markdown fetch result from an external host (such as the
+    /// `emuserver` WASM browser bridge) back into `Settings -> Docs`.
+    ///
+    /// `cache` matches `emuserver`'s `X-Docs-Cache` header (`"hit"`, `"miss"`, `"stale"`, or `""`).
+    pub fn apply_doc_fetch_result(
+        &mut self,
+        repo: &str,
+        path: &str,
+        is_summary: bool,
+        result: Result<&str, &str>,
+        cache: &str,
+    ) {
+        let reply = crate::docs_viewer::reply_from_result(repo, path, is_summary, result, cache);
+        if let Some(setup) = &mut self.setup {
+            setup.docs.apply_reply(reply);
+        }
+        self.changed = true;
+    }
+
+    #[cfg(any(target_family = "wasm", test))]
+    fn queue_wasm_doc_fetch(&mut self, req: &crate::docs_viewer::DocsRequest) {
+        let Some(clean_path) = crate::docs_viewer::sanitize_doc_path(&req.path) else {
+            self.apply_doc_fetch_result(
+                &req.repo,
+                &req.path,
+                req.is_summary,
+                Err("Invalid documentation path"),
+                "",
+            );
+            return;
+        };
+        let ask = serde_json::json!({
+            "action": "docs_fetch",
+            "repo": req.repo,
+            "path": clean_path,
+            "is_summary": req.is_summary,
+            "refresh": req.force_refresh,
+        });
+        self.pending_actions.push(ask.to_string());
+    }
+
     /// Delivers the result of a SteamGridDB credential test executed remotely by `emuserver`.
     pub fn apply_sgdb_test(&mut self, res: Result<String, String>) {
         if let Some(setup) = &mut self.setup {
@@ -938,7 +979,18 @@ impl Front {
                 return;
             }
             Effect::OpenUrl(url) => {
-                let msg = match crate::report::open_browser(&url) {
+                let opened = if cfg!(target_family = "wasm") {
+                    if url.starts_with("https://") {
+                        let ask = serde_json::json!({ "action": "open", "url": url });
+                        self.pending_actions.push(ask.to_string());
+                        Ok(())
+                    } else {
+                        Err("refusing to open non-HTTPS URL".into())
+                    }
+                } else {
+                    crate::report::open_browser(&url)
+                };
+                let msg = match opened {
                     Ok(()) => format!("Opened {url}"),
                     Err(e) => format!("Visit {url} ({e})"),
                 };
@@ -952,25 +1004,20 @@ impl Front {
                 self.changed = true;
                 return;
             }
-            Effect::FetchDoc(req) => {
+            Effect::FetchDoc(mut req) => {
                 self.view.apply_docs_scroll(crate::docs_viewer::DocsScroll::Top);
                 #[cfg(not(target_family = "wasm"))]
                 {
+                    if let Some(srv) = self.server() {
+                        req.server =
+                            Some(crate::docs_viewer::DocsServer { url: srv.url, key: srv.key });
+                    }
                     self.docs_worker.fetch(req);
                 }
                 #[cfg(target_family = "wasm")]
-                if let Some(setup) = &mut self.setup {
-                    let msg = "Remote docs open on emuforge.org in browser mode - use GitHub above"
-                        .to_owned();
-                    if req.is_summary {
-                        setup.docs.set_toc(&req.repo, crate::docs_viewer::LoadState::Error(msg));
-                    } else {
-                        setup.docs.set_doc(
-                            &req.repo,
-                            &req.path,
-                            crate::docs_viewer::LoadState::Error(msg),
-                        );
-                    }
+                {
+                    let _ = &mut req;
+                    self.queue_wasm_doc_fetch(&req);
                 }
                 self.changed = true;
                 return;
@@ -2386,14 +2433,7 @@ impl View for Front {
         #[cfg(not(target_family = "wasm"))]
         for reply in self.docs_worker.drain() {
             if let Some(setup) = &mut self.setup {
-                match reply {
-                    crate::docs_viewer::DocsReply::Summary { repo, state } => {
-                        setup.docs.set_toc(&repo, state);
-                    }
-                    crate::docs_viewer::DocsReply::Document { repo, path, state } => {
-                        setup.docs.set_doc(&repo, &path, state);
-                    }
-                }
+                setup.docs.apply_reply(reply);
             }
             self.changed = true;
         }
@@ -3242,5 +3282,77 @@ mod tests {
         front.apply(Effect::SwitchCoreChannel("nesemu".into()));
         assert!(front.restart_required.is_empty());
         assert!(front.setup.as_ref().unwrap().facts.restart_required.is_empty());
+    }
+
+    #[test]
+    fn wasm_docs_bridge_queues_same_origin_action_and_applies_results() {
+        let data = tempfile::tempdir().expect("temp data dir");
+        let library = Library::from_entries(Vec::new());
+        let home = Home::new(library, Vec::new(), false, None);
+        let mut front = Front::new(home, Settings::default(), data.path().to_owned(), false);
+        front.server_mode = true;
+        front.open_settings(Some(Category::Docs));
+
+        let req = crate::docs_viewer::DocsRequest {
+            repo: "emuserver".into(),
+            path: "SUMMARY.md".into(),
+            is_summary: true,
+            online: false,
+            force_refresh: true,
+            server: None,
+        };
+        front.queue_wasm_doc_fetch(&req);
+        let actions = front.take_pending_actions();
+        assert_eq!(actions.len(), 1);
+        let parsed: serde_json::Value = serde_json::from_str(&actions[0]).unwrap();
+        assert_eq!(parsed["action"], "docs_fetch");
+        assert_eq!(parsed["repo"], "emuserver");
+        assert_eq!(parsed["path"], "SUMMARY.md");
+        assert_eq!(parsed["is_summary"], true);
+        assert_eq!(parsed["refresh"], true);
+
+        front.apply_doc_fetch_result(
+            "emuserver",
+            "SUMMARY.md",
+            true,
+            Ok("# Guide\n- [Install](install.md)\n"),
+            "hit",
+        );
+        let setup = front.setup.as_ref().unwrap();
+        assert!(matches!(
+            setup.docs.tocs.get("emuserver"),
+            Some(crate::docs_viewer::LoadState::Ready(items, crate::docs_viewer::DocSource::Cached))
+            if items.len() == 2
+        ));
+
+        front.apply_doc_fetch_result(
+            "emuserver",
+            "install.md",
+            false,
+            Ok("# Install\n\nRun docker compose up."),
+            "miss",
+        );
+        let setup = front.setup.as_ref().unwrap();
+        assert!(matches!(
+            setup.docs.docs.get("emuserver/install.md"),
+            Some(crate::docs_viewer::LoadState::Ready(blocks, crate::docs_viewer::DocSource::Server))
+            if blocks.len() == 2
+        ));
+
+        // Invalid path is rejected locally without queuing an action.
+        let bad = crate::docs_viewer::DocsRequest {
+            repo: "emuserver".into(),
+            path: "../etc/passwd.md".into(),
+            is_summary: false,
+            online: true,
+            force_refresh: false,
+            server: None,
+        };
+        front.queue_wasm_doc_fetch(&bad);
+        assert!(front.take_pending_actions().is_empty());
+        assert!(matches!(
+            front.setup.as_ref().unwrap().docs.docs.get("emuserver/../etc/passwd.md"),
+            Some(crate::docs_viewer::LoadState::Error(_))
+        ));
     }
 }

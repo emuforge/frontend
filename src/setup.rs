@@ -5661,6 +5661,7 @@ impl Setup {
                     is_summary: true,
                     online,
                     force_refresh: false,
+                    server: None,
                 })
             }
             DocsHit::OpenPage(page_idx) => {
@@ -5686,6 +5687,7 @@ impl Setup {
                     is_summary: false,
                     online,
                     force_refresh: false,
+                    server: None,
                 })
             }
             DocsHit::Refresh => match &self.docs.page {
@@ -5699,6 +5701,7 @@ impl Setup {
                         is_summary: true,
                         online,
                         force_refresh: true,
+                        server: None,
                     })
                 }
                 DocsPage::Reader { repo_idx, path, .. } => {
@@ -5712,6 +5715,7 @@ impl Setup {
                         is_summary: false,
                         online,
                         force_refresh: true,
+                        server: None,
                     })
                 }
             },

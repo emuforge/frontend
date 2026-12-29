@@ -154,7 +154,7 @@ fn is_of_several_files(file: &str) -> bool {
 
 impl Front {
     /// The server whose library is shown, or is to be shown.
-    fn server(&self) -> Option<ServerProfile> {
+    pub(super) fn server(&self) -> Option<ServerProfile> {
         let id = self.settings.active_server.as_deref()?;
         self.settings.servers.iter().find(|s| s.id == id).cloned()
     }
