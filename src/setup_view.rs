@@ -160,18 +160,34 @@ pub enum Hit {
     ServerRemoveFolder(usize),
     /// Server admin -> mint a new pairing/application key.
     ServerCreateKey,
+    /// Scoped Create Key modal -> cycle target profile (admin only when unlocked).
+    CreateKeyProfileCycle,
     /// Scoped Create Key modal -> focus Name or Systems input.
     CreateKeyField(crate::setup::CreateKeyField),
     /// Scoped Create Key modal -> choose role.
     CreateKeyRole(crate::access::AccessRole),
     /// Scoped Create Key modal -> choose kiosk tier.
     CreateKeyKioskTier(crate::access::KioskTier),
-    /// Scoped Create Key modal -> toggle capability (`0=stream, 1=download, 2=multiplayer, 3=kiosk_settings, 4=kiosk_states, 5=kiosk_auto`).
+    /// Scoped Create Key modal -> toggle capability.
     CreateKeyToggle(usize),
     /// Scoped Create Key modal -> submit key creation.
     CreateKeySubmit,
     /// Scoped Create Key modal -> cancel.
     CreateKeyCancel,
+    /// Profile Settings modal -> focus Name or Systems input.
+    ProfileEditField(crate::setup::ProfileEditField),
+    /// Profile Settings modal -> choose role.
+    ProfileEditRole(crate::access::AccessRole),
+    /// Profile Settings modal -> choose kiosk tier.
+    ProfileEditKioskTier(crate::access::KioskTier),
+    /// Profile Settings modal -> toggle capability.
+    ProfileEditToggle(usize),
+    /// Profile Settings modal -> revoke all active keys under this profile.
+    ProfileEditRevokeKeys,
+    /// Profile Settings modal -> submit create/update profile.
+    ProfileEditSubmit,
+    /// Profile Settings modal -> cancel.
+    ProfileEditCancel,
     /// Kids Mode card -> enter or exit Kids Mode.
     KidsToggleMode,
     /// Kids Mode card -> open Set/Change Passkey modal.
@@ -212,6 +228,10 @@ pub enum Hit {
     ServerRemoveSaved(usize),
     /// Server / profile -> create a new profile on the active server.
     ServerCreateProfile,
+    /// Server / profile -> create a scoped key directly for profile at index.
+    ServerCreateProfileKey(usize),
+    /// Server / profile -> open Profile Settings modal for profile at index.
+    ServerEditProfile(usize),
     /// Server / profile -> switch active profile on the server to index.
     ServerSwitchProfile(usize),
     /// Server / profile -> delete profile at index on the server.
@@ -1212,6 +1232,8 @@ impl SetupView {
             self.draw_server_pair_modal(canvas, text, theme, u, size, setup, pair);
         } else if let Some(ck) = &setup.create_key {
             self.draw_create_key_modal(canvas, text, theme, u, size, ck);
+        } else if let Some(pe) = &setup.profile_edit {
+            self.draw_profile_edit_modal(canvas, text, theme, u, size, pe);
         } else if let Some(kp) = &setup.kids_passkey_set {
             self.draw_kids_passkey_set_modal(canvas, text, theme, u, size, kp);
         } else if setup.qr_open {
@@ -1447,6 +1469,8 @@ impl SetupView {
                 self.draw_server_pair_modal(canvas, text, theme, u, size, setup, pair);
             } else if let Some(ck) = &setup.create_key {
                 self.draw_create_key_modal(canvas, text, theme, u, size, ck);
+            } else if let Some(pe) = &setup.profile_edit {
+                self.draw_profile_edit_modal(canvas, text, theme, u, size, pe);
             } else if let Some(kp) = &setup.kids_passkey_set {
                 self.draw_kids_passkey_set_modal(canvas, text, theme, u, size, kp);
             } else if setup.qr_open {
@@ -1768,6 +1792,8 @@ impl SetupView {
             self.draw_server_pair_modal(canvas, text, theme, u, size, setup, pair);
         } else if let Some(ck) = &setup.create_key {
             self.draw_create_key_modal(canvas, text, theme, u, size, ck);
+        } else if let Some(pe) = &setup.profile_edit {
+            self.draw_profile_edit_modal(canvas, text, theme, u, size, pe);
         } else if let Some(kp) = &setup.kids_passkey_set {
             self.draw_kids_passkey_set_modal(canvas, text, theme, u, size, kp);
         } else if setup.qr_open {
@@ -6649,8 +6675,10 @@ impl SetupView {
         let src_h = 54.0 * u + src_rows as f32 * (row_h + 6.0 * u) + 12.0 * u;
 
         let prof_rows = info.profiles.len().max(1);
-        let prof_h = if connected {
-            54.0 * u + prof_rows as f32 * (row_h + 6.0 * u) + 12.0 * u
+        let narrow_prof = (area.w - pad * 2.0) < 460.0 * u;
+        let prof_row_h = if narrow_prof { row_h + 38.0 * u } else { row_h };
+        let prof_h = if connected && is_admin {
+            54.0 * u + prof_rows as f32 * (prof_row_h + 6.0 * u) + 12.0 * u
         } else {
             0.0
         };
@@ -6687,10 +6715,12 @@ impl SetupView {
             0.0
         };
 
+        let can_manage_keys =
+            connected && (is_admin || info.can_issue_keys || info.permissions.can_issue_keys);
         let has_new = info.last_created_key.is_some();
         let k_rows = info.keys.len().max(1);
         let qr_banner_h = if has_new { 126.0 * u } else { 0.0 };
-        let k_h = if connected && is_admin {
+        let k_h = if can_manage_keys {
             54.0 * u + qr_banner_h + k_rows as f32 * (row_h + 6.0 * u) + 12.0 * u
         } else {
             0.0
@@ -6734,6 +6764,7 @@ impl SetupView {
                 (ov_h, src_h, kids_h, prof_h, k_h, f_h, sc_h, cache_h, rooms_h, qr_banner_h),
                 gap,
                 row_h,
+                prof_row_h,
                 u,
                 connected,
                 is_admin,
@@ -7059,39 +7090,39 @@ impl SetupView {
             y += kids_h + gap;
         }
 
-        // 3. Household / Player Profiles Card
-        if connected {
+        // 3. Household / Player Profiles Card (admin only)
+        if connected && is_admin {
             let pc = Rect::new(area.x, y, area.w, prof_h);
             canvas.rounded(pc, 12.0 * u, c.panel);
             canvas.outline(pc, 12.0 * u, 1.0 * u, c.high);
+            let prof_head = text.fit(
+                "Profiles  (saves, roles & key chains)",
+                15.0 * u,
+                Face::Bold,
+                pc.w - pad * 2.0 - 130.0 * u,
+            );
             text.draw(
                 canvas,
                 (pc.x + pad, pc.y + 30.0 * u),
-                "Profiles  (isolated saves & settings)",
+                &prof_head,
                 15.0 * u,
                 Face::Bold,
                 c.text,
             );
-            if is_admin {
-                let add_p =
-                    Rect::new(pc.x + pc.w - pad - 122.0 * u, pc.y + 12.0 * u, 122.0 * u, 30.0 * u);
-                canvas.rounded(add_p, 8.0 * u, c.accent);
-                draw_focus(
-                    canvas,
-                    add_p,
-                    8.0 * u,
-                    focused_act == Some(ServerAction::CreateProfile),
-                );
-                text.draw_centred(
-                    canvas,
-                    (add_p.x + add_p.w * 0.5, add_p.y + add_p.h * 0.5 + 4.0 * u),
-                    "+ New Profile",
-                    12.0 * u,
-                    Face::Bold,
-                    c.on_accent,
-                );
-                self.hits.push((add_p, Hit::ServerCreateProfile));
-            }
+            let add_p =
+                Rect::new(pc.x + pc.w - pad - 122.0 * u, pc.y + 12.0 * u, 122.0 * u, 30.0 * u);
+            canvas.rounded(add_p, 8.0 * u, c.accent);
+            draw_focus(canvas, add_p, 8.0 * u, focused_act == Some(ServerAction::CreateProfile));
+            text.draw_centred(
+                canvas,
+                (add_p.x + add_p.w * 0.5, add_p.y + add_p.h * 0.5 + 4.0 * u),
+                "+ New Profile",
+                12.0 * u,
+                Face::Bold,
+                c.on_accent,
+            );
+            self.hits.push((add_p, Hit::ServerCreateProfile));
+
             let mut py = pc.y + 52.0 * u;
             if info.profiles.is_empty() {
                 text.draw(
@@ -7104,36 +7135,133 @@ impl SetupView {
                 );
             } else {
                 for (i, prof) in info.profiles.iter().enumerate() {
-                    let r = Rect::new(pc.x + pad, py, pc.w - pad * 2.0, row_h);
+                    let r = Rect::new(pc.x + pad, py, pc.w - pad * 2.0, prof_row_h);
                     let active = prof.id == info.current_profile
                         || (info.current_profile.is_empty() && prof.id == "admin");
+                    let pk_focused = focused_act == Some(ServerAction::CreateProfileKey(i));
+                    let ed_focused = focused_act == Some(ServerAction::EditProfile(i));
                     let sw_focused = focused_act == Some(ServerAction::SwitchProfile(i));
                     let del_focused = focused_act == Some(ServerAction::DeleteProfile(i));
-                    let row_focused = sw_focused || del_focused;
+                    let row_focused = pk_focused || ed_focused || sw_focused || del_focused;
                     canvas.rounded(r, 8.0 * u, if row_focused { c.high } else { c.raised });
                     if active {
                         canvas.outline(r, 8.0 * u, 1.0 * u, ok_col);
                     } else if row_focused {
                         canvas.outline(r, 8.0 * u, 1.2 * u, c.accent);
                     }
-                    let role = if prof.is_admin { "admin" } else { "player" };
-                    let label = format!("{}   [{}]", prof.name, role);
+
+                    let role_lbl = if prof.is_admin { "Admin" } else { prof.role.label() };
+                    let key_tag = match prof.key_count {
+                        0 => "no keys".to_owned(),
+                        1 => "1 key".to_owned(),
+                        n => format!("{n} keys"),
+                    };
+                    let own_tag = if !prof.is_admin
+                        && (prof.can_issue_keys || prof.permissions.can_issue_keys)
+                    {
+                        " · own keys"
+                    } else {
+                        ""
+                    };
+                    let label = format!("{}  [{} · {}{}]", prof.name, role_lbl, key_tag, own_tag);
+
+                    let btn_gap = 6.0 * u;
+                    let key_w = 58.0 * u;
+                    let edit_w = 50.0 * u;
+                    let sw_w = 60.0 * u;
+                    let del_w = 60.0 * u;
+                    let has_del = !prof.is_admin;
+                    let total_btns_w = key_w
+                        + btn_gap
+                        + edit_w
+                        + btn_gap
+                        + sw_w
+                        + if has_del { btn_gap + del_w } else { 0.0 };
+
+                    let (label_max_w, label_y, mut bx, by, bh) = if narrow_prof {
+                        (
+                            r.w - 24.0 * u,
+                            r.y + 22.0 * u,
+                            r.x + 10.0 * u,
+                            r.y + 34.0 * u,
+                            r.h - 40.0 * u,
+                        )
+                    } else {
+                        (
+                            (r.w - total_btns_w - 26.0 * u).max(60.0 * u),
+                            r.y + r.h * 0.5 + 4.0 * u,
+                            r.x + r.w - 8.0 * u - total_btns_w,
+                            r.y + 5.0 * u,
+                            r.h - 10.0 * u,
+                        )
+                    };
+
+                    let fit = text.fit(&label, 12.5 * u, Face::Bold, label_max_w);
                     text.draw(
                         canvas,
-                        (r.x + 12.0 * u, r.y + r.h * 0.5 + 4.0 * u),
-                        &label,
+                        (r.x + 12.0 * u, label_y),
+                        &fit,
                         12.5 * u,
                         Face::Bold,
                         c.text,
                     );
-                    if is_admin && !prof.is_admin {
-                        let del = Rect::new(
-                            r.x + r.w - 82.0 * u,
-                            r.y + 5.0 * u,
-                            74.0 * u,
-                            r.h - 10.0 * u,
-                        );
+
+                    // 1. Direct "+ Key" button
+                    let key_r = Rect::new(bx, by, key_w, bh);
+                    canvas.rounded(key_r, 6.0 * u, c.accent);
+                    draw_focus(canvas, key_r, 6.0 * u, pk_focused);
+                    text.draw_centred(
+                        canvas,
+                        (key_r.x + key_r.w * 0.5, key_r.y + key_r.h * 0.5 + 4.0 * u),
+                        "+ Key",
+                        11.5 * u,
+                        Face::Bold,
+                        c.on_accent,
+                    );
+                    self.hits.push((key_r, Hit::ServerCreateProfileKey(i)));
+                    bx += key_w + btn_gap;
+
+                    // 2. Direct "Edit" policy button
+                    let edit_r = Rect::new(bx, by, edit_w, bh);
+                    canvas.rounded(edit_r, 6.0 * u, c.panel);
+                    canvas.outline(edit_r, 6.0 * u, 1.0 * u, c.high);
+                    draw_focus(canvas, edit_r, 6.0 * u, ed_focused);
+                    text.draw_centred(
+                        canvas,
+                        (edit_r.x + edit_r.w * 0.5, edit_r.y + edit_r.h * 0.5 + 4.0 * u),
+                        "Edit",
+                        11.5 * u,
+                        Face::Bold,
+                        c.text,
+                    );
+                    self.hits.push((edit_r, Hit::ServerEditProfile(i)));
+                    bx += edit_w + btn_gap;
+
+                    // 3. Switch / Active status pill
+                    let sw = Rect::new(bx, by, sw_w, bh);
+                    canvas.rounded(sw, 6.0 * u, if active { ok_col } else { c.panel });
+                    if !active {
+                        canvas.outline(sw, 6.0 * u, 1.0 * u, c.high);
+                    }
+                    draw_focus(canvas, sw, 6.0 * u, sw_focused);
+                    text.draw_centred(
+                        canvas,
+                        (sw.x + sw.w * 0.5, sw.y + sw.h * 0.5 + 4.0 * u),
+                        if active { "Active" } else { "Switch" },
+                        11.5 * u,
+                        Face::Bold,
+                        if active { Rgba(12, 20, 16, 255) } else { c.text },
+                    );
+                    if !active {
+                        self.hits.push((sw, Hit::ServerSwitchProfile(i)));
+                    }
+                    bx += sw_w + btn_gap;
+
+                    // 4. Delete button (non-admin profiles)
+                    if has_del {
+                        let del = Rect::new(bx, by, del_w, bh);
                         canvas.rounded(del, 6.0 * u, c.panel);
+                        canvas.outline(del, 6.0 * u, 1.0 * u, c.high);
                         draw_focus(canvas, del, 6.0 * u, del_focused);
                         text.draw_centred(
                             canvas,
@@ -7145,40 +7273,24 @@ impl SetupView {
                         );
                         self.hits.push((del, Hit::ServerDeleteProfile(i)));
                     }
-                    let sw_x = if is_admin && !prof.is_admin {
-                        r.x + r.w - 166.0 * u
-                    } else {
-                        r.x + r.w - 86.0 * u
-                    };
-                    let sw = Rect::new(sw_x, r.y + 5.0 * u, 76.0 * u, r.h - 10.0 * u);
-                    canvas.rounded(sw, 6.0 * u, if active { ok_col } else { c.panel });
-                    draw_focus(canvas, sw, 6.0 * u, sw_focused);
-                    text.draw_centred(
-                        canvas,
-                        (sw.x + sw.w * 0.5, sw.y + sw.h * 0.5 + 4.0 * u),
-                        if active { "Active" } else { "Switch" },
-                        11.5 * u,
-                        Face::Bold,
-                        if active { Rgba(12, 20, 16, 255) } else { c.text },
-                    );
-                    if !active && is_admin {
-                        self.hits.push((sw, Hit::ServerSwitchProfile(i)));
-                    }
-                    py += row_h + 6.0 * u;
+
+                    py += prof_row_h + 6.0 * u;
                 }
             }
             y += prof_h + gap;
         }
 
-        // 4. Application & Pairing Keys Card (with real scannable inline QR!)
-        if connected && is_admin {
+        // 4. Application & Pairing Keys Card (admin OR non-admin profile with can_issue_keys)
+        if can_manage_keys {
             let kc = Rect::new(area.x, y, area.w, k_h);
             canvas.rounded(kc, 12.0 * u, c.panel);
             canvas.outline(kc, 12.0 * u, 1.0 * u, c.high);
+            let keys_title =
+                if is_admin { "Application & Pairing Keys (QR)" } else { "My Device Keys (QR)" };
             text.draw(
                 canvas,
                 (kc.x + pad, kc.y + 30.0 * u),
-                "Application & Pairing Keys (QR)",
+                keys_title,
                 15.0 * u,
                 Face::Bold,
                 c.text,
@@ -8124,10 +8236,63 @@ impl SetupView {
         self.hits.push((vp, Hit::Outside));
 
         let mw = (w - 28.0 * u).min(580.0 * u).max(280.0 * u);
-        let pad = 20.0 * u;
+        let pad = 18.0 * u;
         let inner_w = mw - pad * 2.0;
         let is_kiosk = ck.role == crate::access::AccessRole::Kiosk;
-        let mh = (if is_kiosk { 454.0 * u } else { 378.0 * u }).min(h - 24.0 * u);
+        let is_kids = ck.role == crate::access::AccessRole::Kids;
+        let show_profile_bar = !ck.profile_name.is_empty();
+        let can_cycle_profile = !ck.profile_locked && ck.profile_options.len() > 1;
+
+        let mut toggles: Vec<(&str, bool, usize)> = vec![
+            ("Stream", ck.allow_stream, 0),
+            ("Download", ck.allow_download, 1),
+            ("Co-op", ck.allow_multiplayer, 2),
+            ("Web", ck.allow_web, 7),
+            ("App", ck.allow_app, 8),
+        ];
+        if !is_kiosk && !is_kids && ck.policy_cap.as_ref().is_none_or(|cap| cap.can_issue_keys) {
+            toggles.push(("Own Keys", ck.can_issue_keys, 6));
+        }
+        if is_kiosk {
+            toggles.push(("Settings", ck.kiosk_allow_settings, 3));
+            toggles.push(("States", ck.kiosk_allow_save_states, 4));
+            toggles.push(("Auto-Launch", ck.kiosk_auto_launch, 5));
+        }
+        if is_kids {
+            toggles.push(("Save States", ck.kids_allow_save_states, 9));
+            toggles.push(("Save Delete", ck.kids_allow_save_delete, 10));
+            toggles.push(("Edit Kids", ck.kids_allow_favorites_edit, 11));
+            toggles.push(("Settings", ck.kids_allow_settings, 12));
+        }
+        let toggle_widths: Vec<f32> = toggles
+            .iter()
+            .map(|(lbl, on, _)| {
+                let s = format!("{lbl}: {}", if *on { "On" } else { "Off" });
+                text.width(&s, 11.5 * u, Face::Bold) + 18.0 * u
+            })
+            .collect();
+        let (_, toggles_h) =
+            crate::style::flow(&toggle_widths, (0.0, 0.0), inner_w, 28.0 * u, 6.0 * u);
+
+        let err_h = if ck.error.is_some() { 22.0 * u } else { 0.0 };
+        let btn_h = 36.0 * u;
+        let content_h = 30.0 * u
+            + if show_profile_bar { 38.0 * u } else { 0.0 }
+            + 16.0 * u
+            + 36.0 * u
+            + 10.0 * u
+            + 16.0 * u
+            + 32.0 * u
+            + 10.0 * u
+            + if is_kiosk { 16.0 * u + 30.0 * u + 10.0 * u } else { 0.0 }
+            + 16.0 * u
+            + 34.0 * u
+            + 10.0 * u
+            + toggles_h
+            + 10.0 * u
+            + err_h
+            + btn_h;
+        let mh = (pad * 2.0 + content_h).min(h - 20.0 * u);
         let card = Rect::new((w - mw) * 0.5, (h - mh) * 0.5, mw, mh);
         canvas.rounded(card, 16.0 * u, c.panel);
         canvas.outline(card, 16.0 * u, 1.5 * u, c.accent);
@@ -8135,13 +8300,37 @@ impl SetupView {
 
         let x = card.x + pad;
         let mut y = card.y + pad;
-        text.draw(canvas, (x, y + 18.0 * u), "Create Scoped Key", 18.0 * u, Face::Bold, c.text);
-        y += 32.0 * u;
+        text.draw(canvas, (x, y + 17.0 * u), "Create Scoped Key", 17.5 * u, Face::Bold, c.text);
+        y += 30.0 * u;
+
+        if show_profile_bar {
+            let pr = Rect::new(x, y, inner_w, 30.0 * u);
+            canvas.rounded(pr, 8.0 * u, c.raised);
+            canvas.outline(pr, 8.0 * u, 1.0 * u, if can_cycle_profile { c.accent } else { c.high });
+            let ptxt = if can_cycle_profile {
+                format!("Profile: {}   (click to switch)", ck.profile_name)
+            } else {
+                format!("Profile: {}   (scoped to profile policy)", ck.profile_name)
+            };
+            let fit = text.fit(&ptxt, 12.0 * u, Face::Bold, pr.w - 20.0 * u);
+            text.draw(
+                canvas,
+                (pr.x + 10.0 * u, pr.y + pr.h * 0.5 + 4.0 * u),
+                &fit,
+                12.0 * u,
+                Face::Bold,
+                c.text,
+            );
+            if can_cycle_profile {
+                self.hits.push((pr, Hit::CreateKeyProfileCycle));
+            }
+            y += 38.0 * u;
+        }
 
         // Key label
-        text.draw(canvas, (x, y + 12.0 * u), "Key Name", 12.0 * u, Face::Bold, c.dim);
-        y += 18.0 * u;
-        let name_r = Rect::new(x, y, inner_w, 38.0 * u);
+        text.draw(canvas, (x, y + 11.0 * u), "Key Name", 11.5 * u, Face::Bold, c.dim);
+        y += 16.0 * u;
+        let name_r = Rect::new(x, y, inner_w, 36.0 * u);
         crate::draw::draw_text_input(
             canvas,
             text,
@@ -8150,20 +8339,21 @@ impl SetupView {
             &ck.name,
             "Living Room TV, Kids Tablet, Cabinet...",
             ck.field == Some(crate::setup::CreateKeyField::Name),
-            13.0 * u,
+            12.5 * u,
             c,
         );
         self.hits.push((name_r, Hit::CreateKeyField(crate::setup::CreateKeyField::Name)));
-        y += 48.0 * u;
+        y += 46.0 * u;
 
         // Role selector pills
-        text.draw(canvas, (x, y + 12.0 * u), "Role", 12.0 * u, Face::Bold, c.dim);
-        y += 18.0 * u;
+        text.draw(canvas, (x, y + 11.0 * u), "Role", 11.5 * u, Face::Bold, c.dim);
+        y += 16.0 * u;
         let role_gap = 8.0 * u;
         let role_w = (inner_w - role_gap * 3.0) / 4.0;
         for (i, role) in crate::access::AccessRole::ALL.into_iter().enumerate() {
             let r = Rect::new(x + i as f32 * (role_w + role_gap), y, role_w, 32.0 * u);
             let active = ck.role == role;
+            let allowed = ck.allows_role(role);
             canvas.rounded(r, 8.0 * u, if active { c.accent } else { c.raised });
             if !active {
                 canvas.outline(r, 8.0 * u, 1.0 * u, c.high);
@@ -8174,16 +8364,24 @@ impl SetupView {
                 role.label(),
                 12.0 * u,
                 Face::Bold,
-                if active { c.on_accent } else { c.text },
+                if active {
+                    c.on_accent
+                } else if allowed {
+                    c.text
+                } else {
+                    c.dim
+                },
             );
-            self.hits.push((r, Hit::CreateKeyRole(role)));
+            if allowed {
+                self.hits.push((r, Hit::CreateKeyRole(role)));
+            }
         }
-        y += 44.0 * u;
+        y += 42.0 * u;
 
         // Kiosk tier selector (only when Kiosk role selected)
         if is_kiosk {
-            text.draw(canvas, (x, y + 12.0 * u), "Kiosk Launch Tier", 12.0 * u, Face::Bold, c.dim);
-            y += 18.0 * u;
+            text.draw(canvas, (x, y + 11.0 * u), "Kiosk Launch Tier", 11.5 * u, Face::Bold, c.dim);
+            y += 16.0 * u;
             let tw = (inner_w - role_gap * 3.0) / 4.0;
             for (i, tier) in crate::access::KioskTier::ALL.into_iter().enumerate() {
                 let r = Rect::new(x + i as f32 * (tw + role_gap), y, tw, 30.0 * u);
@@ -8203,20 +8401,20 @@ impl SetupView {
                 );
                 self.hits.push((r, Hit::CreateKeyKioskTier(tier)));
             }
-            y += 42.0 * u;
+            y += 40.0 * u;
         }
 
         // Allowed systems input
         text.draw(
             canvas,
-            (x, y + 12.0 * u),
+            (x, y + 11.0 * u),
             "Allowed Systems (optional comma list, e.g. nes, snes; blank = all)",
-            11.5 * u,
+            11.0 * u,
             Face::Bold,
             c.dim,
         );
-        y += 18.0 * u;
-        let sys_r = Rect::new(x, y, inner_w, 36.0 * u);
+        y += 16.0 * u;
+        let sys_r = Rect::new(x, y, inner_w, 34.0 * u);
         crate::draw::draw_text_input(
             canvas,
             text,
@@ -8225,31 +8423,15 @@ impl SetupView {
             &ck.systems,
             "All systems",
             ck.field == Some(crate::setup::CreateKeyField::Systems),
-            12.5 * u,
+            12.0 * u,
             c,
         );
         self.hits.push((sys_r, Hit::CreateKeyField(crate::setup::CreateKeyField::Systems)));
-        y += 46.0 * u;
+        y += 44.0 * u;
 
         // Capability toggles
-        let mut toggles: Vec<(&str, bool, usize)> = vec![
-            ("Stream", ck.allow_stream, 0),
-            ("Download", ck.allow_download, 1),
-            ("Co-op", ck.allow_multiplayer, 2),
-        ];
-        if is_kiosk {
-            toggles.push(("Settings", ck.kiosk_allow_settings, 3));
-            toggles.push(("States", ck.kiosk_allow_save_states, 4));
-            toggles.push(("Auto-Launch", ck.kiosk_auto_launch, 5));
-        }
-        let widths: Vec<f32> = toggles
-            .iter()
-            .map(|(lbl, on, _)| {
-                let s = format!("{lbl}: {}", if *on { "On" } else { "Off" });
-                text.width(&s, 11.5 * u, Face::Bold) + 20.0 * u
-            })
-            .collect();
-        let (places, used_h) = crate::style::flow(&widths, (x, y), inner_w, 28.0 * u, 8.0 * u);
+        let (places, used_h) =
+            crate::style::flow(&toggle_widths, (x, y), inner_w, 28.0 * u, 6.0 * u);
         for (rect, (lbl, on, idx)) in places.into_iter().zip(toggles) {
             canvas.rounded(rect, 7.0 * u, if on { c.accent } else { c.raised });
             if !on {
@@ -8269,11 +8451,10 @@ impl SetupView {
         y += used_h + 10.0 * u;
 
         if let Some(err) = &ck.error {
-            let efit = text.fit(err, 12.0 * u, Face::Bold, inner_w);
-            text.draw(canvas, (x, y + 12.0 * u), &efit, 12.0 * u, Face::Bold, c.danger);
+            let efit = text.fit(err, 11.5 * u, Face::Bold, inner_w);
+            text.draw(canvas, (x, y + 11.0 * u), &efit, 11.5 * u, Face::Bold, c.danger);
         }
 
-        let btn_h = 36.0 * u;
         let gap = 10.0 * u;
         let bw = (inner_w - gap) * 0.5;
         let by = card.y + card.h - pad - btn_h;
@@ -8300,6 +8481,306 @@ impl SetupView {
             c.on_accent,
         );
         self.hits.push((save_r, Hit::CreateKeySubmit));
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_profile_edit_modal(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        text: &mut Text,
+        theme: &Theme,
+        u: f32,
+        size: (f32, f32),
+        pe: &crate::setup::ProfileEditPrompt,
+    ) {
+        self.hits.clear();
+        let c = &theme.colours;
+        let (w, h) = size;
+        let vp = Rect::new(0.0, 0.0, w, h);
+        canvas.fill(vp, Rgba(c.background.0, c.background.1, c.background.2, 224));
+        self.hits.push((vp, Hit::Outside));
+
+        let mw = (w - 28.0 * u).min(600.0 * u).max(280.0 * u);
+        let pad = 18.0 * u;
+        let inner_w = mw - pad * 2.0;
+        let is_edit = pe.profile_id.is_some();
+        let is_kiosk = pe.role == crate::access::AccessRole::Kiosk;
+        let is_kids = pe.role == crate::access::AccessRole::Kids;
+
+        let mut toggles: Vec<(&str, bool, usize)> = vec![
+            ("Own Keys", pe.can_issue_keys, 0),
+            ("Web", pe.allow_web, 1),
+            ("App", pe.allow_app, 2),
+            ("Stream", pe.allow_stream, 3),
+            ("Download", pe.allow_download, 4),
+            ("Co-op", pe.allow_multiplayer, 5),
+        ];
+        if is_kiosk {
+            toggles.push(("Settings", pe.kiosk_allow_settings, 6));
+            toggles.push(("Save States", pe.kiosk_allow_save_states, 7));
+            toggles.push(("Auto-Launch", pe.kiosk_auto_launch, 8));
+        }
+        if is_kids {
+            toggles.push(("Save States", pe.kids_allow_save_states, 9));
+            toggles.push(("Save Delete", pe.kids_allow_save_delete, 10));
+            toggles.push(("Edit Kids", pe.kids_allow_favorites_edit, 11));
+            toggles.push(("Settings", pe.kids_allow_settings, 12));
+        }
+        let toggle_widths: Vec<f32> = toggles
+            .iter()
+            .map(|(lbl, on, _)| {
+                let s = format!("{lbl}: {}", if *on { "On" } else { "Off" });
+                text.width(&s, 11.5 * u, Face::Bold) + 18.0 * u
+            })
+            .collect();
+        let (_, toggles_h) =
+            crate::style::flow(&toggle_widths, (0.0, 0.0), inner_w, 28.0 * u, 6.0 * u);
+
+        let note_h = if pe.is_builtin_admin { 22.0 * u } else { 0.0 };
+        let err_h = if pe.error.is_some() { 22.0 * u } else { 0.0 };
+        let btn_h = 36.0 * u;
+        let content_h = 30.0 * u
+            + note_h
+            + 16.0 * u
+            + 36.0 * u
+            + 10.0 * u
+            + 16.0 * u
+            + 32.0 * u
+            + 10.0 * u
+            + if is_kiosk { 16.0 * u + 30.0 * u + 10.0 * u } else { 0.0 }
+            + 16.0 * u
+            + 34.0 * u
+            + 10.0 * u
+            + toggles_h
+            + 10.0 * u
+            + err_h
+            + btn_h;
+        let mh = (pad * 2.0 + content_h).min(h - 20.0 * u);
+        let card = Rect::new((w - mw) * 0.5, (h - mh) * 0.5, mw, mh);
+        canvas.rounded(card, 16.0 * u, c.panel);
+        canvas.outline(card, 16.0 * u, 1.5 * u, c.accent);
+        self.hits.push((card, Hit::Panel));
+
+        let x = card.x + pad;
+        let mut y = card.y + pad;
+        let title = if is_edit { "Profile Settings" } else { "New Virtual-User Profile" };
+        text.draw(canvas, (x, y + 17.0 * u), title, 17.5 * u, Face::Bold, c.text);
+        y += 30.0 * u;
+
+        if pe.is_builtin_admin {
+            let note = text.fit(
+                "Built-in Admin keeps full access; you can still rename it.",
+                11.5 * u,
+                Face::Regular,
+                inner_w,
+            );
+            text.draw(canvas, (x, y + 11.0 * u), &note, 11.5 * u, Face::Regular, c.dim);
+            y += 22.0 * u;
+        }
+
+        // Profile Name
+        text.draw(canvas, (x, y + 11.0 * u), "Profile Name", 11.5 * u, Face::Bold, c.dim);
+        y += 16.0 * u;
+        let name_r = Rect::new(x, y, inner_w, 36.0 * u);
+        crate::draw::draw_text_input(
+            canvas,
+            text,
+            name_r,
+            u,
+            &pe.name,
+            "Kids, Living Room, Alex...",
+            pe.field == Some(crate::setup::ProfileEditField::Name),
+            12.5 * u,
+            c,
+        );
+        self.hits.push((name_r, Hit::ProfileEditField(crate::setup::ProfileEditField::Name)));
+        y += 46.0 * u;
+
+        // Role selector pills
+        text.draw(canvas, (x, y + 11.0 * u), "Role", 11.5 * u, Face::Bold, c.dim);
+        y += 16.0 * u;
+        let role_gap = 8.0 * u;
+        let role_w = (inner_w - role_gap * 3.0) / 4.0;
+        for (i, role) in crate::access::AccessRole::ALL.into_iter().enumerate() {
+            let r = Rect::new(x + i as f32 * (role_w + role_gap), y, role_w, 32.0 * u);
+            let active = pe.role == role;
+            let allowed = !pe.is_builtin_admin || role == crate::access::AccessRole::Admin;
+            canvas.rounded(r, 8.0 * u, if active { c.accent } else { c.raised });
+            if !active {
+                canvas.outline(r, 8.0 * u, 1.0 * u, c.high);
+            }
+            text.draw_centred(
+                canvas,
+                (r.x + r.w * 0.5, r.y + r.h * 0.5 + 4.0 * u),
+                role.label(),
+                12.0 * u,
+                Face::Bold,
+                if active {
+                    c.on_accent
+                } else if allowed {
+                    c.text
+                } else {
+                    c.dim
+                },
+            );
+            if allowed {
+                self.hits.push((r, Hit::ProfileEditRole(role)));
+            }
+        }
+        y += 42.0 * u;
+
+        if is_kiosk {
+            text.draw(canvas, (x, y + 11.0 * u), "Kiosk Launch Tier", 11.5 * u, Face::Bold, c.dim);
+            y += 16.0 * u;
+            let tw = (inner_w - role_gap * 3.0) / 4.0;
+            for (i, tier) in crate::access::KioskTier::ALL.into_iter().enumerate() {
+                let r = Rect::new(x + i as f32 * (tw + role_gap), y, tw, 30.0 * u);
+                let active = pe.kiosk_tier == tier;
+                canvas.rounded(r, 7.0 * u, if active { c.accent } else { c.raised });
+                if !active {
+                    canvas.outline(r, 7.0 * u, 1.0 * u, c.high);
+                }
+                let fit = text.fit(tier.label(), 11.0 * u, Face::Bold, r.w - 8.0 * u);
+                text.draw_centred(
+                    canvas,
+                    (r.x + r.w * 0.5, r.y + r.h * 0.5 + 4.0 * u),
+                    &fit,
+                    11.0 * u,
+                    Face::Bold,
+                    if active { c.on_accent } else { c.text },
+                );
+                self.hits.push((r, Hit::ProfileEditKioskTier(tier)));
+            }
+            y += 40.0 * u;
+        }
+
+        // Allowed systems input
+        text.draw(
+            canvas,
+            (x, y + 11.0 * u),
+            "Allowed Systems (optional comma list, e.g. nes, snes; blank = all)",
+            11.0 * u,
+            Face::Bold,
+            c.dim,
+        );
+        y += 16.0 * u;
+        let sys_r = Rect::new(x, y, inner_w, 34.0 * u);
+        crate::draw::draw_text_input(
+            canvas,
+            text,
+            sys_r,
+            u,
+            &pe.systems,
+            "All systems",
+            pe.field == Some(crate::setup::ProfileEditField::Systems),
+            12.0 * u,
+            c,
+        );
+        if !pe.is_builtin_admin {
+            self.hits.push((sys_r, Hit::ProfileEditField(crate::setup::ProfileEditField::Systems)));
+        }
+        y += 44.0 * u;
+
+        // Capability toggles
+        let (places, used_h) =
+            crate::style::flow(&toggle_widths, (x, y), inner_w, 28.0 * u, 6.0 * u);
+        for (rect, (lbl, on, idx)) in places.into_iter().zip(toggles) {
+            canvas.rounded(rect, 7.0 * u, if on { c.accent } else { c.raised });
+            if !on {
+                canvas.outline(rect, 7.0 * u, 1.0 * u, c.high);
+            }
+            let s = format!("{lbl}: {}", if on { "On" } else { "Off" });
+            text.draw_centred(
+                canvas,
+                (rect.x + rect.w * 0.5, rect.y + rect.h * 0.5 + 4.0 * u),
+                &s,
+                11.5 * u,
+                Face::Bold,
+                if on { c.on_accent } else { c.text },
+            );
+            if !pe.is_builtin_admin {
+                self.hits.push((rect, Hit::ProfileEditToggle(idx)));
+            }
+        }
+        y += used_h + 10.0 * u;
+
+        if let Some(err) = &pe.error {
+            let efit = text.fit(err, 11.5 * u, Face::Bold, inner_w);
+            text.draw(canvas, (x, y + 11.0 * u), &efit, 11.5 * u, Face::Bold, c.danger);
+        }
+
+        let gap = 8.0 * u;
+        let by = card.y + card.h - pad - btn_h;
+        let show_revoke = is_edit && pe.key_count > 0;
+        if show_revoke {
+            let bw = (inner_w - gap * 2.0) / 3.0;
+            let cancel_r = Rect::new(x, by, bw, btn_h);
+            let revoke_r = Rect::new(x + bw + gap, by, bw, btn_h);
+            let save_r = Rect::new(x + (bw + gap) * 2.0, by, bw, btn_h);
+
+            canvas.rounded(cancel_r, 8.0 * u, c.raised);
+            canvas.outline(cancel_r, 8.0 * u, 1.0 * u, c.high);
+            text.draw_centred(
+                canvas,
+                (cancel_r.x + cancel_r.w * 0.5, cancel_r.y + cancel_r.h * 0.5 + 4.5 * u),
+                "Cancel",
+                12.5 * u,
+                Face::Bold,
+                c.text,
+            );
+            self.hits.push((cancel_r, Hit::ProfileEditCancel));
+
+            canvas.rounded(revoke_r, 8.0 * u, c.raised);
+            canvas.outline(revoke_r, 8.0 * u, 1.2 * u, c.danger);
+            let rlbl = format!("Revoke Keys ({})", pe.key_count);
+            let rfit = text.fit(&rlbl, 12.0 * u, Face::Bold, revoke_r.w - 10.0 * u);
+            text.draw_centred(
+                canvas,
+                (revoke_r.x + revoke_r.w * 0.5, revoke_r.y + revoke_r.h * 0.5 + 4.5 * u),
+                &rfit,
+                12.0 * u,
+                Face::Bold,
+                c.danger,
+            );
+            self.hits.push((revoke_r, Hit::ProfileEditRevokeKeys));
+
+            canvas.rounded(save_r, 8.0 * u, c.accent);
+            text.draw_centred(
+                canvas,
+                (save_r.x + save_r.w * 0.5, save_r.y + save_r.h * 0.5 + 4.5 * u),
+                "Save Profile",
+                12.5 * u,
+                Face::Bold,
+                c.on_accent,
+            );
+            self.hits.push((save_r, Hit::ProfileEditSubmit));
+        } else {
+            let bw = (inner_w - gap) * 0.5;
+            let cancel_r = Rect::new(x, by, bw, btn_h);
+            let save_r = Rect::new(x + bw + gap, by, bw, btn_h);
+            canvas.rounded(cancel_r, 8.0 * u, c.raised);
+            canvas.outline(cancel_r, 8.0 * u, 1.0 * u, c.high);
+            text.draw_centred(
+                canvas,
+                (cancel_r.x + cancel_r.w * 0.5, cancel_r.y + cancel_r.h * 0.5 + 4.5 * u),
+                "Cancel",
+                13.0 * u,
+                Face::Bold,
+                c.text,
+            );
+            self.hits.push((cancel_r, Hit::ProfileEditCancel));
+
+            canvas.rounded(save_r, 8.0 * u, c.accent);
+            text.draw_centred(
+                canvas,
+                (save_r.x + save_r.w * 0.5, save_r.y + save_r.h * 0.5 + 4.5 * u),
+                if is_edit { "Save Profile" } else { "Create Profile" },
+                13.0 * u,
+                Face::Bold,
+                c.on_accent,
+            );
+            self.hits.push((save_r, Hit::ProfileEditSubmit));
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -9620,6 +10101,8 @@ impl SetupView {
             self.draw_server_pair_modal(canvas, text, theme, u, size, setup, pair);
         } else if let Some(ck) = &setup.create_key {
             self.draw_create_key_modal(canvas, text, theme, u, size, ck);
+        } else if let Some(pe) = &setup.profile_edit {
+            self.draw_profile_edit_modal(canvas, text, theme, u, size, pe);
         } else if let Some(kp) = &setup.kids_passkey_set {
             self.draw_kids_passkey_set_modal(canvas, text, theme, u, size, kp);
         } else if setup.qr_open {
@@ -10406,6 +10889,7 @@ fn server_action_y_band(
     heights: (f32, f32, f32, f32, f32, f32, f32, f32, f32, f32),
     gap: f32,
     row_h: f32,
+    prof_row_h: f32,
     u: f32,
     connected: bool,
     is_admin: bool,
@@ -10455,9 +10939,12 @@ fn server_action_y_band(
     if prof_h > 0.0 {
         match act {
             ServerAction::CreateProfile => return Some((y + 12.0 * u, y + 42.0 * u)),
-            ServerAction::SwitchProfile(i) | ServerAction::DeleteProfile(i) => {
-                let py = y + 52.0 * u + i as f32 * (row_h + 6.0 * u);
-                return Some((py, py + row_h));
+            ServerAction::CreateProfileKey(i)
+            | ServerAction::EditProfile(i)
+            | ServerAction::SwitchProfile(i)
+            | ServerAction::DeleteProfile(i) => {
+                let py = y + 52.0 * u + i as f32 * (prof_row_h + 6.0 * u);
+                return Some((py, py + prof_row_h));
             }
             _ => {}
         }

@@ -675,6 +675,9 @@ impl Front {
 
     /// Makes a game's savestates the same here and on the server.
     fn states_of(&mut self, saves: Option<GameSaves>) {
+        if !self.home.permissions.allows_save_states() {
+            return;
+        }
         let Some(saves) = saves else { return };
         self.in_background(move || {
             if let Err(e) = saves.states() {
@@ -1265,6 +1268,63 @@ impl Front {
         self.in_background(move || {
             let client = ServerClient::new(&server.url, &server.key);
             Done::CreatedKey(client.create_key_with(&req).map(|c| (c, fallback_name)))
+        });
+    }
+
+    pub(super) fn create_server_profile(&mut self, req: crate::access::CreateProfileRequest) {
+        let Some(server) = self.server() else {
+            self.say_anywhere("Pair with a server first");
+            return;
+        };
+        let label = req.name.clone();
+        self.in_background(move || {
+            let client = ServerClient::new(&server.url, &server.key);
+            Done::Said(match client.create_profile_with(&req) {
+                Ok(prof) => format!("Created profile \"{}\"", prof.name),
+                Err(e) => format!("Could not create profile \"{label}\": {e}"),
+            })
+        });
+    }
+
+    pub(super) fn update_server_profile(
+        &mut self,
+        id: String,
+        req: crate::access::UpdateProfileRequest,
+    ) {
+        let Some(server) = self.server() else {
+            self.say_anywhere("Pair with a server first");
+            return;
+        };
+        self.in_background(move || {
+            let client = ServerClient::new(&server.url, &server.key);
+            Done::Said(match client.update_profile_policy(&id, &req) {
+                Ok(val) => {
+                    let pname = val
+                        .pointer("/profile/name")
+                        .or_else(|| val.get("name"))
+                        .and_then(serde_json::Value::as_str)
+                        .or(req.name.as_deref())
+                        .unwrap_or("profile");
+                    format!("Saved profile \"{pname}\"")
+                }
+                Err(e) => format!("Could not update profile: {e}"),
+            })
+        });
+    }
+
+    pub(super) fn revoke_server_profile_keys(&mut self, id: String) {
+        let Some(server) = self.server() else {
+            self.say_anywhere("Pair with a server first");
+            return;
+        };
+        self.in_background(move || {
+            let client = ServerClient::new(&server.url, &server.key);
+            Done::Said(match client.revoke_profile_keys(&id) {
+                Ok(0) => "No active keys to revoke.".into(),
+                Ok(1) => "Revoked 1 key under profile.".into(),
+                Ok(n) => format!("Revoked {n} keys under profile."),
+                Err(e) => format!("Could not revoke profile keys: {e}"),
+            })
         });
     }
 

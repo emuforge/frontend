@@ -13,8 +13,9 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::access::{
-    AccessRole, CreateKeyRequest, KeyPermissions, KidsConfigReply, KidsGamesReply, KidsMutateReply,
-    KidsPasskeySetReply, KidsPasskeyVerifyReply, PatchKeyRequest,
+    AccessRole, CreateKeyRequest, CreateProfileRequest, KeyPermissions, KidsConfigReply,
+    KidsGamesReply, KidsMutateReply, KidsPasskeySetReply, KidsPasskeyVerifyReply, PatchKeyRequest,
+    UpdateProfileRequest,
 };
 use crate::remote::{RemoteGame, Save, SavedGame};
 use crate::setup::{ServerInfo, ServerKeyInfo, ServerProfileSummary};
@@ -32,6 +33,8 @@ pub struct MeReply {
     pub is_admin: bool,
     #[serde(default)]
     pub role: Option<AccessRole>,
+    #[serde(default)]
+    pub can_issue_keys: bool,
     #[serde(default)]
     pub permissions: Option<KeyPermissions>,
     #[serde(default)]
@@ -114,6 +117,14 @@ pub struct RemoteProfile {
     pub name: String,
     #[serde(default)]
     pub is_admin: bool,
+    #[serde(default)]
+    pub role: Option<AccessRole>,
+    #[serde(default)]
+    pub can_issue_keys: bool,
+    #[serde(default)]
+    pub permissions: Option<KeyPermissions>,
+    #[serde(default)]
+    pub key_count: usize,
 }
 
 #[derive(Deserialize)]
@@ -135,6 +146,8 @@ struct ApiKeyRow {
     #[serde(default)]
     role: Option<AccessRole>,
     #[serde(default)]
+    can_issue_keys: bool,
+    #[serde(default)]
     permissions: Option<KeyPermissions>,
 }
 
@@ -152,6 +165,8 @@ struct ApiServerInfo {
     is_admin: bool,
     #[serde(default)]
     role: Option<AccessRole>,
+    #[serde(default)]
+    can_issue_keys: bool,
     #[serde(default)]
     permissions: Option<KeyPermissions>,
     #[serde(default)]
@@ -575,13 +590,15 @@ impl ServerClient {
     /// Fetches live server overview converted straight into [`ServerInfo`] for Settings -> Server.
     pub fn server_info(&self) -> Result<ServerInfo, String> {
         let raw: ApiServerInfo = self.get_json("/api/server/info")?;
-        let permissions = raw.permissions.unwrap_or_else(|| {
+        let mut permissions = raw.permissions.unwrap_or_else(|| {
             if raw.is_admin {
                 KeyPermissions::unrestricted()
             } else {
                 KeyPermissions::standard_user()
             }
         });
+        let can_issue_keys = raw.can_issue_keys || permissions.can_issue_keys || raw.is_admin;
+        permissions.can_issue_keys = can_issue_keys;
         let role = raw.role.unwrap_or(permissions.role);
         Ok(ServerInfo {
             version: raw.version,
@@ -595,16 +612,43 @@ impl ServerClient {
             profiles: raw
                 .profiles
                 .into_iter()
-                .map(|p| ServerProfileSummary { id: p.id, name: p.name, is_admin: p.is_admin })
+                .map(|p| {
+                    let mut p_perms = p.permissions.unwrap_or_else(|| {
+                        if p.is_admin {
+                            KeyPermissions::unrestricted()
+                        } else {
+                            KeyPermissions {
+                                role: p.role.unwrap_or(AccessRole::User),
+                                can_issue_keys: p.can_issue_keys,
+                                ..KeyPermissions::standard_user()
+                            }
+                        }
+                    });
+                    let p_can_issue = p.can_issue_keys || p_perms.can_issue_keys || p.is_admin;
+                    p_perms.can_issue_keys = p_can_issue;
+                    let p_role = p.role.unwrap_or(p_perms.role);
+                    ServerProfileSummary {
+                        id: p.id,
+                        name: p.name,
+                        is_admin: p.is_admin,
+                        role: p_role,
+                        can_issue_keys: p_can_issue,
+                        permissions: p_perms,
+                        key_count: p.key_count,
+                    }
+                })
                 .collect(),
             keys: raw
                 .keys
                 .into_iter()
                 .map(|k| {
-                    let k_perms = k.permissions.unwrap_or_else(|| KeyPermissions {
+                    let mut k_perms = k.permissions.unwrap_or_else(|| KeyPermissions {
                         role: k.role.unwrap_or(AccessRole::User),
+                        can_issue_keys: k.can_issue_keys,
                         ..KeyPermissions::standard_user()
                     });
+                    let k_can_issue = k.can_issue_keys || k_perms.can_issue_keys;
+                    k_perms.can_issue_keys = k_can_issue;
                     let k_role = k.role.unwrap_or(k_perms.role);
                     ServerKeyInfo {
                         id: k.id,
@@ -617,6 +661,7 @@ impl ServerClient {
                         expires_at: k.expires_at,
                         state: if k.state.is_empty() { "active".into() } else { k.state },
                         role: k_role,
+                        can_issue_keys: k_can_issue,
                         permissions: k_perms,
                     }
                 })
@@ -636,6 +681,7 @@ impl ServerClient {
             cache_art_bytes: 0,
             signin: None,
             role,
+            can_issue_keys,
             permissions,
             kids_passkey_configured: raw.kids_passkey_configured,
             kids_games: raw.kids_games,
@@ -1219,7 +1265,51 @@ impl ServerClient {
 
     /// Creates a household/player profile (admin only).
     pub fn create_profile(&self, name: &str) -> Result<RemoteProfile, String> {
-        self.post_json("/api/server/profiles", &serde_json::json!({ "name": name }))
+        self.create_profile_with(&CreateProfileRequest {
+            name: name.to_owned(),
+            ..CreateProfileRequest::default()
+        })
+    }
+
+    /// Creates a virtual-user profile with baseline role, permissions, kiosk, and kids policies (admin only).
+    pub fn create_profile_with(&self, req: &CreateProfileRequest) -> Result<RemoteProfile, String> {
+        self.post_json("/api/server/profiles", req)
+    }
+
+    /// Updates a virtual-user profile's baseline policy (`PATCH /api/server/profiles/{id}`, admin only).
+    pub fn update_profile_policy(
+        &self,
+        id: &str,
+        req: &UpdateProfileRequest,
+    ) -> Result<serde_json::Value, String> {
+        self.patch_json(&format!("/api/server/profiles/{id}"), req)
+    }
+
+    /// Revokes all active keys bound to profile `id` (`DELETE /api/server/profiles/{id}/keys`).
+    pub fn revoke_profile_keys(&self, id: &str) -> Result<usize, String> {
+        #[derive(Deserialize)]
+        struct Reply {
+            #[serde(default)]
+            revoked: usize,
+        }
+        let path = format!("/api/server/profiles/{id}/keys");
+        let mut resp = self
+            .agent
+            .delete(&self.url(&path))
+            .header("Authorization", &self.auth_header())
+            .call()
+            .map_err(|e| format!("DELETE {path}: {e}"))?;
+        let status = resp.status().as_u16();
+        if status >= 400 {
+            return Err(format!("DELETE {path} returned HTTP {status}"));
+        }
+        let bytes = resp
+            .body_mut()
+            .with_config()
+            .limit(1024 * 1024)
+            .read_to_vec()
+            .map_err(|e| format!("read {path}: {e}"))?;
+        Ok(serde_json::from_slice::<Reply>(&bytes).map_or(0, |r| r.revoked))
     }
 
     /// Deletes a non-admin profile (admin only).
@@ -1474,6 +1564,102 @@ mod tests {
         let err = client.get_doc("at00emu", "SUMMARY.md", true).unwrap_err();
         assert!(err.contains("upstream timeout"), "got: {err}");
         assert!(client.get_doc("at00emu", "../secret.md", false).is_err());
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn client_creates_updates_and_revokes_profile_key_chain() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            for i in 0..3 {
+                let (mut sock, _) = listener.accept().unwrap();
+                let mut raw = Vec::new();
+                let mut buf = [0u8; 2048];
+                let mut header_end = None;
+                let mut content_len = 0usize;
+                loop {
+                    let n = sock.read(&mut buf).unwrap();
+                    if n == 0 {
+                        break;
+                    }
+                    raw.extend_from_slice(&buf[..n]);
+                    if header_end.is_none()
+                        && let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n")
+                    {
+                        let end = pos + 4;
+                        header_end = Some(end);
+                        let headers = String::from_utf8_lossy(&raw[..pos]);
+                        for line in headers.lines() {
+                            if let Some((k, v)) = line.split_once(':')
+                                && k.eq_ignore_ascii_case("content-length")
+                            {
+                                content_len = v.trim().parse().unwrap_or(0);
+                            }
+                        }
+                    }
+                    if let Some(end) = header_end
+                        && raw.len() >= end + content_len
+                    {
+                        break;
+                    }
+                }
+                let req = String::from_utf8_lossy(&raw);
+                let (status, body) = match i {
+                    0 => {
+                        assert!(req.starts_with("POST /api/server/profiles "), "got: {req}");
+                        (
+                            "201 Created",
+                            r#"{"id":"p_kids","name":"Kids","is_admin":false,"role":"kids","can_issue_keys":false,"key_count":0}"#,
+                        )
+                    }
+                    1 => {
+                        assert!(
+                            req.starts_with("PATCH /api/server/profiles/p_kids "),
+                            "got: {req}"
+                        );
+                        ("200 OK", r#"{"ok":true}"#)
+                    }
+                    _ => {
+                        assert!(
+                            req.starts_with("DELETE /api/server/profiles/p_kids/keys "),
+                            "got: {req}"
+                        );
+                        ("200 OK", r#"{"ok":true,"revoked":3}"#)
+                    }
+                };
+                let resp = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                );
+                sock.write_all(resp.as_bytes()).unwrap();
+                let _ = sock.flush();
+                let _ = sock.shutdown(std::net::Shutdown::Write);
+            }
+        });
+        let client = ServerClient::new(&format!("http://{addr}"), "efr_admin_secret");
+        let prof = client
+            .create_profile_with(&CreateProfileRequest {
+                name: "Kids".into(),
+                role: Some(AccessRole::Kids),
+                allow_multiplayer: Some(true),
+                ..CreateProfileRequest::default()
+            })
+            .unwrap();
+        assert_eq!(prof.id, "p_kids");
+        assert_eq!(prof.role, Some(AccessRole::Kids));
+
+        client
+            .update_profile_policy(
+                "p_kids",
+                &UpdateProfileRequest {
+                    can_issue_keys: Some(true),
+                    ..UpdateProfileRequest::default()
+                },
+            )
+            .unwrap();
+        let revoked = client.revoke_profile_keys("p_kids").unwrap();
+        assert_eq!(revoked, 3);
         handle.join().unwrap();
     }
 }

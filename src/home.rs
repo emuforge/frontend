@@ -1518,10 +1518,27 @@ impl Home {
 
     /// Whether the active user can add/remove games in the Kids catalog.
     pub(crate) fn can_manage_kids(&self) -> bool {
-        !self.kids_mode
-            && !self.kids_enforced
+        if self.permissions.is_kiosk() {
+            return false;
+        }
+        if self.kids_enforced {
+            return self.permissions.allows_favorites_edit();
+        }
+        !self.kids_mode && self.permissions.role == crate::access::AccessRole::Admin
+    }
+
+    /// Whether multiplayer / co-op sessions are permitted for the active profile or key.
+    pub(crate) fn allows_multiplayer(&self) -> bool {
+        self.permissions.allow_multiplayer
             && !self.permissions.is_kiosk()
-            && self.permissions.role == crate::access::AccessRole::Admin
+            && (!self.kids_mode || self.kids_enforced)
+    }
+
+    /// Whether local ROM downloads from a server are permitted for the active profile or key.
+    pub(crate) fn allows_download(&self) -> bool {
+        self.permissions.allow_download
+            && !self.permissions.is_kiosk()
+            && (!self.kids_mode || self.kids_enforced)
     }
 
     /// Whether `group` is visible under active `KeyPermissions`, Kiosk tier, and Kids Mode rules.
@@ -1583,15 +1600,25 @@ impl Home {
         self.changed = true;
     }
 
-    /// Requests opening Settings, honoring Kiosk lock and Kids Mode passkey protection.
+    /// Requests opening Settings, honoring Kiosk lock and Kids Mode capability / passkey rules.
     pub fn request_settings(&mut self) {
         if self.permissions.is_kiosk() && !self.permissions.allows_settings() {
             self.say("Kiosk mode: Settings are locked");
             return;
         }
-        if self.kids_mode && self.kids_passkey_configured {
-            self.open_kids_passkey_modal(KidsPasskeyIntent::OpenSettings);
-            return;
+        if self.kids_mode {
+            if self.kids_enforced && self.permissions.allows_settings() {
+                self.wants_settings = true;
+                return;
+            }
+            if self.kids_passkey_configured {
+                self.open_kids_passkey_modal(KidsPasskeyIntent::OpenSettings);
+                return;
+            }
+            if self.kids_enforced && !self.permissions.allows_settings() {
+                self.say("Kids profile: Settings are locked");
+                return;
+            }
         }
         self.wants_settings = true;
     }
@@ -2207,8 +2234,7 @@ impl Home {
 
     /// Number of secondary launch buttons (`FocusZone::Launch(1..=n)`) beside the primary button.
     pub(crate) fn extra_launch_count(&self) -> usize {
-        let mp =
-            self.permissions.allow_multiplayer && !self.permissions.is_kiosk() && !self.kids_mode;
+        let mp = self.allows_multiplayer();
         match (self.chosen_launch_caps(), mp) {
             ((true, true), true) => 2,  // Play | Stream | Co-op
             ((true, true), false) => 1, // Play | Stream
@@ -2262,8 +2288,7 @@ impl Home {
         if self.picker_open() {
             return Vec::new();
         }
-        let mp =
-            self.permissions.allow_multiplayer && !self.permissions.is_kiosk() && !self.kids_mode;
+        let mp = self.allows_multiplayer();
         match (self.chosen_launch_caps(), mp) {
             ((true, true), true) => {
                 vec![("Stream", Hit::DetailStream, 1), ("Co-op", Hit::DetailMultiStream, 2)]
@@ -2287,8 +2312,7 @@ impl Home {
     fn launch_hit_focused(&self, hit: Hit) -> Option<bool> {
         let f = self.focus;
         let (can_local, can_stream) = self.chosen_launch_caps();
-        let mp =
-            self.permissions.allow_multiplayer && !self.permissions.is_kiosk() && !self.kids_mode;
+        let mp = self.allows_multiplayer();
         let extra = self.extra_launch_count();
         Some(match hit {
             Hit::DetailPlay => can_local && f == FocusZone::Details(0),
@@ -4524,9 +4548,7 @@ impl Home {
     fn download_choice(&self, entry: &Entry) -> Option<bool> {
         let can = !cfg!(target_family = "wasm")
             && crate::remote::id_of(&entry.path).is_some()
-            && self.permissions.allow_download
-            && !self.permissions.is_kiosk()
-            && !self.kids_mode;
+            && self.allows_download();
         can.then_some(self.downloading)
     }
 
@@ -7498,7 +7520,7 @@ impl Home {
             };
             items.push((ui::STAR, label, detail, StartAction::KidsMode));
         }
-        if self.permissions.allow_multiplayer && !self.permissions.is_kiosk() && !self.kids_mode {
+        if self.allows_multiplayer() {
             let live = match self.rooms.live() {
                 0 => String::new(),
                 1 => "1 live".into(),
@@ -7506,11 +7528,21 @@ impl Home {
             };
             items.push((ui::CONTROLLER, "Live Rooms".into(), live, StartAction::LiveRooms));
         }
-        if !self.permissions.is_kiosk() || self.permissions.allows_settings() {
+        let show_settings = if self.permissions.is_kiosk() {
+            self.permissions.allows_settings()
+        } else if self.kids_enforced {
+            self.permissions.allows_settings() || self.kids_passkey_configured
+        } else {
+            true
+        };
+        if show_settings {
             items.push((
                 ui::GEAR,
                 "Settings".into(),
-                if self.kids_mode && self.kids_passkey_configured {
+                if self.kids_mode
+                    && self.kids_passkey_configured
+                    && !(self.kids_enforced && self.permissions.allows_settings())
+                {
                     "Passkey required".into()
                 } else if self.provider == ProviderChoice::RegVault {
                     "Link IGDB / Controllers".into()

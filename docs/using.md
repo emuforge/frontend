@@ -64,7 +64,7 @@ Desktop builds link zero emulator crates at compile time:
 | Toggle fullscreen | | `F11`, `Alt+Enter` | Window button |
 | Open in-game pause menu | Home / Guide | `F1`, `Escape` | Top bar / Back |
 
-## Server keys, kiosk mode, and kids mode
+## Server keys, virtual-user profiles, kiosk mode, and kids mode
 
 You can connect emuforge to an [emuserver](https://github.com/emuforge/emuserver) from **Connect
 to Server** on the welcome screen or **+ Pair Server** in **Settings -> Server**:
@@ -74,17 +74,32 @@ to Server** on the welcome screen or **+ Pair Server** in **Settings -> Server**
   string (`efk_...@host`, `emuforge://pair?...`, or browser link) to populate both fields
   automatically. A loading spinner and live status line show authentication progress until your
   library loads.
+- **Virtual-user profiles & direct key management:** every profile in **Settings -> Server ->
+  Profiles** has its own isolated saves, role (`admin`, `user`, `kids`, or `kiosk`), allowed
+  systems, capability flags, and key chain. Admins can create or configure any profile via **+ New
+  Profile** or **Edit** (including toggling **Own Keys** / `can_issue_keys`, **Web**, **App**,
+  **Stream**, **Download**, **Co-op**, Kiosk launch tiers, and Kids capabilities), click **+ Key**
+  directly on any profile row to mint a key bound to that profile without switching profiles,
+  revoke all keys under a profile chain from **Profile Settings -> Revoke Keys**, or delete a
+  profile (with confirmation warning that its key chain will be revoked).
+- **Hierarchical child keys (`Own Keys`):** when an admin enables **Own Keys** on a non-admin
+  profile, that user sees **My Device Keys (QR)** in **Settings -> Server** and can create and
+  revoke keys strictly for their own profile (bounded by their profile and issuing-key policy with
+  zero privilege escalation), while admin-only profile and server management stays hidden.
 - **Scoped key permissions:** server keys and device keys carry role (`admin`, `user`, `kids`, or
   `kiosk`) and capability scopes (allowed systems, streaming, downloads, and multiplayer rooms).
-  Admins can create scoped keys directly in **Settings -> Server -> + Create Key**.
-- **Kiosk mode:** keys with the `kiosk` role lock down curation and settings (unless enabled) and
-  enforce the configured launch tier: **Single Game**, **Curated List**, **Selected Systems**, or
-  **Full Library**.
-- **Kids mode:** admins (and standalone local libraries) can mark titles with **Add to Kids** /
-  **Remove from Kids** from the game context menu, Game Info, or Start menu, set a Kids Mode
-  passkey in **Settings -> Server**, and enter Kids Mode to show only approved games. Exiting Kids
-  Mode or opening Settings while Kids Mode is active requires the configured passkey (verified
-  against the server when connected, or locally in standalone mode).
+  Admins can create scoped keys directly from a profile row (**+ Key**) or from **Settings ->
+  Server -> + Create Key** with a profile selector.
+- **Kiosk mode:** keys and profiles with the `kiosk` role lock down curation and settings (unless
+  enabled) and enforce the configured launch tier: **Single Game**, **Curated List**, **Selected
+  Systems**, or **Full Library**.
+- **Kids mode & configurable capabilities:** admins (and standalone local libraries) can mark
+  titles with **Add to Kids** / **Remove from Kids** from the game context menu, Game Info, or
+  Start menu, set a Kids Mode passkey in **Settings -> Server**, and configure per-profile or
+  per-key Kids capabilities (**Co-op / Multiplayer**, **Stream**, **Download**, **Save States**,
+  **Save Delete**, **Edit Kids**, and **Settings**). Exiting Kids Mode or opening locked Settings
+  requires the configured passkey (verified against the server when connected, or locally in
+  standalone mode).
 
 ### Multi-version titles and copying game info
 
