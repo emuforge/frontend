@@ -1210,9 +1210,16 @@ fn describe_setup_hit(
             m.label = "Revoke Keys".into();
             m.pad_focusable = true;
         }
+        SetupHit::ProfileEditResetDefault => {
+            m.role = UiRole::Button;
+            m.label = "Use Env Default".into();
+            m.pad_focusable = true;
+        }
         SetupHit::ProfileEditSubmit => {
             m.role = UiRole::Button;
-            m.label = if setup.profile_edit.as_ref().is_some_and(|pe| pe.profile_id.is_some()) {
+            m.label = if setup.profile_edit.as_ref().is_some_and(|pe| pe.is_new_user_default()) {
+                "Save Policy".into()
+            } else if setup.profile_edit.as_ref().is_some_and(|pe| pe.profile_id().is_some()) {
                 "Save Profile".into()
             } else {
                 "Create Profile".into()
@@ -1387,6 +1394,12 @@ fn describe_setup_hit(
                     Some(crate::setup::ServerAction::ToggleSignIn(i))
                 }
                 SetupHit::ServerEditSignIn(i) => Some(crate::setup::ServerAction::EditSignIn(i)),
+                SetupHit::ServerEditNewUserPolicy => {
+                    Some(crate::setup::ServerAction::EditNewUserPolicy)
+                }
+                SetupHit::ServerEditLoginProfile(i) => {
+                    Some(crate::setup::ServerAction::EditLoginProfile(i))
+                }
                 SetupHit::ServerPatchProfile { index, action } => {
                     Some(crate::setup::ServerAction::PatchProfile { index, action })
                 }
@@ -5087,6 +5100,263 @@ mod tests {
         front.setup.as_mut().unwrap().ask_delete_server_profile("kids-1".into(), "Kids".into(), 2);
         let confirm = front.setup.as_ref().unwrap().confirm.as_ref().expect("delete confirm");
         assert!(confirm.detail.contains("2 keys"));
+    }
+
+    #[test]
+    fn external_signin_login_edit_and_new_user_default_policy_modals_are_clean() {
+        let (_tmp, mut front) = make_front();
+        let mut kid_perms = crate::access::KeyPermissions::standard_user();
+        kid_perms.role = crate::access::AccessRole::Kids;
+        kid_perms.allow_download = false;
+        kid_perms.allow_multiplayer = false;
+        kid_perms.allowed_systems = Some(vec!["nes".into()]);
+        kid_perms.kids = Some(crate::access::KidsConfig::default());
+
+        let signin_info = crate::setup::ServerSignInInfo {
+            root_sign_in: true,
+            admins_from_provider: true,
+            public_url: "https://games.example.com".into(),
+            oidc_redirect: "https://games.example.com/api/auth/oidc/callback".into(),
+            proxy_check_url: "https://games.example.com/api/auth/proxy".into(),
+            proxy_state: "off".into(),
+            new_user_policy: crate::access::KeyPermissions::standard_user(),
+            new_user_policy_from: "page".into(),
+            settings: vec![crate::setup::ServerSignInSetting {
+                key: "create_users".into(),
+                label: "Create New Users".into(),
+                value: "on".into(),
+                is_bool: true,
+                bool_val: true,
+                from: "environment".into(),
+                writable: true,
+                secret: false,
+            }],
+            logins: vec![crate::setup::ServerSignInLogin {
+                profile_id: "p_maya".into(),
+                login: "maya".into(),
+                via: "oidc".into(),
+                bound: true,
+                held: true,
+                disabled: false,
+                provider_admin: false,
+                is_admin: false,
+                role: crate::access::AccessRole::Kids,
+            }],
+            ..crate::setup::ServerSignInInfo::default()
+        };
+
+        front.server_mode = true;
+        front.server_info = crate::setup::ServerInfo {
+            version: "0.2.0".into(),
+            public_url: "https://games.example.com".into(),
+            games: 40,
+            cores: 4,
+            is_admin: true,
+            current_profile: "admin".into(),
+            current_profile_name: "Admin".into(),
+            profiles: vec![
+                crate::setup::ServerProfileSummary {
+                    id: "admin".into(),
+                    name: "Admin".into(),
+                    is_admin: true,
+                    role: crate::access::AccessRole::Admin,
+                    can_issue_keys: true,
+                    permissions: crate::access::KeyPermissions::unrestricted(),
+                    key_count: 1,
+                },
+                crate::setup::ServerProfileSummary {
+                    id: "p_maya".into(),
+                    name: "maya".into(),
+                    is_admin: false,
+                    role: crate::access::AccessRole::Kids,
+                    can_issue_keys: false,
+                    permissions: kid_perms,
+                    key_count: 0,
+                },
+            ],
+            signin: Some(signin_info),
+            ..crate::setup::ServerInfo::default()
+        };
+        front.open_settings(Some(crate::setup::Category::Server));
+        {
+            let setup = front.setup.as_mut().unwrap();
+            setup.facts.server_mode = true;
+            setup.facts.server_info = front.server_info.clone();
+            setup.sidebar_focus = false;
+        }
+
+        // 1. Sign-in card shows New User Default Policy row + Edit button on external login row
+        {
+            let mut host = AgentHost::new(&mut front);
+            for (preset, dark_mode) in
+                [("desktop-720p", true), ("desktop-720p", false), ("mobile-portrait", true)]
+            {
+                let (w, h, touch) =
+                    if preset == "mobile-portrait" { (390, 844, true) } else { (1280, 720, false) };
+                host.handle(&json!({
+                    "cmd": "resize",
+                    "width": w,
+                    "height": h,
+                    "touch": touch,
+                    "dark_mode": dark_mode,
+                }));
+                let snap = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+                let bad_lints: Vec<&serde_json::Value> = snap["ok"]["lints"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|l| {
+                        matches!(
+                            l["code"].as_str().or_else(|| l["kind"].as_str()),
+                            Some(
+                                "low_contrast"
+                                    | "modal_cutoff"
+                                    | "insets_collision"
+                                    | "hit_overlap"
+                            )
+                        )
+                    })
+                    .collect();
+                assert!(
+                    bad_lints.is_empty(),
+                    "{preset} dark={dark_mode}: unexpected lints on Server/Sign-in view: {bad_lints:?}"
+                );
+            }
+        }
+
+        // 2. Opening profile edit by external login ID edits maya's profile and emits server_patch_profile
+        front.setup.as_mut().unwrap().open_profile_edit_by_id("p_maya");
+        {
+            let pe = front.setup.as_mut().unwrap().profile_edit.as_mut().unwrap();
+            assert_eq!(pe.profile_id(), Some("p_maya"));
+            assert_eq!(pe.role, crate::access::AccessRole::Kids);
+            pe.set_role(crate::access::AccessRole::User);
+            pe.toggle(4); // allow_download -> Off
+            let mut host = AgentHost::new(&mut front);
+            host.handle(&json!({ "cmd": "resize", "preset": "desktop-720p" }));
+            let snap = host.handle(&json!({ "cmd": "snapshot" }));
+            let save_ref = snap["ok"]["elements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["label"] == "Save Profile")
+                .and_then(|e| e["id"].as_str())
+                .expect("Save Profile button")
+                .to_owned();
+            host.handle(&json!({ "cmd": "click_ref", "ref": save_ref }));
+            drop(host);
+            let act: serde_json::Value = serde_json::from_str(
+                front.pending_actions.last().expect("server_patch_profile action"),
+            )
+            .unwrap();
+            assert_eq!(act["action"], "server_patch_profile");
+            assert_eq!(act["id"], "p_maya");
+            assert_eq!(act["role"], "user");
+            assert_eq!(act["allow_download"], false);
+        }
+
+        // 3. Opening New User Default Policy modal renders cleanly, blocks Admin role, and emits server_save_signin
+        front.setup.as_mut().unwrap().open_new_user_policy_edit();
+        {
+            let pe = front.setup.as_mut().unwrap().profile_edit.as_mut().unwrap();
+            assert!(pe.is_new_user_default());
+            pe.set_role(crate::access::AccessRole::Admin);
+            assert_eq!(
+                pe.role,
+                crate::access::AccessRole::User,
+                "Admin is disallowed for new user default"
+            );
+            pe.set_role(crate::access::AccessRole::Kids);
+            pe.systems = "nes, snes".into();
+        }
+        {
+            let mut host = AgentHost::new(&mut front);
+            for (preset, dark_mode) in
+                [("desktop-720p", true), ("desktop-720p", false), ("mobile-portrait", true)]
+            {
+                let (w, h, touch) =
+                    if preset == "mobile-portrait" { (390, 844, true) } else { (1280, 720, false) };
+                host.handle(&json!({
+                    "cmd": "resize",
+                    "width": w,
+                    "height": h,
+                    "touch": touch,
+                    "dark_mode": dark_mode,
+                }));
+                let snap = host.handle(&json!({ "cmd": "snapshot", "include_text": true }));
+                let texts = snap["ok"]["texts"].to_string();
+                assert!(texts.contains("New User Default Policy"));
+                assert!(texts.contains("Use Env Default"));
+                assert!(texts.contains("Save Policy"));
+                let bad_lints: Vec<&serde_json::Value> = snap["ok"]["lints"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|l| {
+                        matches!(
+                            l["code"].as_str().or_else(|| l["kind"].as_str()),
+                            Some(
+                                "low_contrast"
+                                    | "modal_cutoff"
+                                    | "insets_collision"
+                                    | "hit_overlap"
+                            )
+                        )
+                    })
+                    .collect();
+                assert!(
+                    bad_lints.is_empty(),
+                    "{preset} dark={dark_mode}: unexpected lints in new_user_policy modal: {bad_lints:?}"
+                );
+            }
+            // Click Save Policy and verify pending server_save_signin action
+            host.handle(&json!({ "cmd": "resize", "preset": "desktop-720p" }));
+            let snap = host.handle(&json!({ "cmd": "snapshot" }));
+            let save_ref = snap["ok"]["elements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["label"] == "Save Policy")
+                .and_then(|e| e["id"].as_str())
+                .expect("Save Policy button")
+                .to_owned();
+            host.handle(&json!({ "cmd": "click_ref", "ref": save_ref }));
+            drop(host);
+            let act: serde_json::Value = serde_json::from_str(
+                front.pending_actions.last().expect("server_save_signin action"),
+            )
+            .unwrap();
+            assert_eq!(act["action"], "server_save_signin");
+            assert_eq!(act["key"], "new_user_policy");
+            assert_eq!(act["value"]["role"], "kids");
+            assert_eq!(act["value"]["allow_download"], false);
+            assert_eq!(act["value"]["allowed_systems"], json!(["nes", "snes"]));
+        }
+
+        // 4. Resetting New User Default Policy sends null to revert to env default
+        front.setup.as_mut().unwrap().open_new_user_policy_edit();
+        {
+            let mut host = AgentHost::new(&mut front);
+            host.handle(&json!({ "cmd": "resize", "preset": "desktop-720p" }));
+            let snap = host.handle(&json!({ "cmd": "snapshot" }));
+            let reset_ref = snap["ok"]["elements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["label"] == "Use Env Default")
+                .and_then(|e| e["id"].as_str())
+                .expect("Use Env Default button")
+                .to_owned();
+            host.handle(&json!({ "cmd": "click_ref", "ref": reset_ref }));
+            drop(host);
+            let act: serde_json::Value = serde_json::from_str(
+                front.pending_actions.last().expect("server_save_signin reset action"),
+            )
+            .unwrap();
+            assert_eq!(act["action"], "server_save_signin");
+            assert_eq!(act["key"], "new_user_policy");
+            assert!(act["value"].is_null());
+        }
     }
 
     #[test]

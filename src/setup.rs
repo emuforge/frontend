@@ -990,6 +990,13 @@ pub enum Effect {
     ServerEditSignIn(String),
     /// Server admin: toggle one boolean sign-in setting by key.
     ServerToggleSignIn(String),
+    /// Server admin: write a sign-in setting directly (`PUT /api/server/signin`).
+    ServerSaveSignIn {
+        /// Setting key (e.g. `"new_user_policy"`).
+        key: String,
+        /// JSON value (`null` resets back to the environment default).
+        value: serde_json::Value,
+    },
     /// Server admin: run `POST /api/server/signin/test` (`"oidc"` or `"proxy"`).
     ServerTestSignIn(String),
     /// Server admin: update a profile/login (`PATCH /api/server/profiles/{id}`).
@@ -1056,6 +1063,10 @@ pub enum ServerAction {
     ToggleSignIn(usize),
     /// Edit text sign-in setting at `index`.
     EditSignIn(usize),
+    /// Open policy modal to edit the default profile policy for auto-created external users.
+    EditNewUserPolicy,
+    /// Open Profile Settings modal to edit the profile backing external login at `index`.
+    EditLoginProfile(usize),
     /// Patch a login profile (`"approve"`, `"unbind"`, `"admin"`, `"disable"`).
     PatchProfile {
         /// Login row index.
@@ -1096,6 +1107,8 @@ impl ServerAction {
             Self::RefreshSignIn => "Refresh",
             Self::ToggleSignIn(_) => "Toggle",
             Self::EditSignIn(_) => "Edit",
+            Self::EditNewUserPolicy => "Edit Default Policy",
+            Self::EditLoginProfile(_) => "Edit Profile",
             Self::PatchProfile { action, .. } => match action.as_bytes() {
                 b"approve" => "Approve",
                 b"unbind" => "Unbind",
@@ -1146,10 +1159,12 @@ pub struct ServerSignInLogin {
     pub provider_admin: bool,
     /// Whether the underlying profile is an admin.
     pub is_admin: bool,
+    /// Effective profile role (`admin`, `user`, `kids`).
+    pub role: crate::access::AccessRole,
 }
 
 /// Sign-in configuration, arrival diagnostics, proxy check, and logins on `emuserver`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ServerSignInInfo {
     /// Whether server key sign-in is enabled.
     pub root_sign_in: bool,
@@ -1179,10 +1194,39 @@ pub struct ServerSignInInfo {
     pub proxy_unchecked: bool,
     /// Optional status line from the last test or save.
     pub status: Option<String>,
+    /// Baseline access policy applied to newly auto-created external-auth users.
+    pub new_user_policy: crate::access::KeyPermissions,
+    /// Where `new_user_policy` comes from (`"page"` or `"environment"`).
+    pub new_user_policy_from: String,
     /// Ordered settings rows.
     pub settings: Vec<ServerSignInSetting>,
     /// Logins table.
     pub logins: Vec<ServerSignInLogin>,
+}
+
+impl Default for ServerSignInInfo {
+    fn default() -> Self {
+        Self {
+            root_sign_in: true,
+            admins_from_provider: false,
+            trusted_proxies: String::new(),
+            peer: String::new(),
+            trusted: false,
+            client: String::new(),
+            https: false,
+            public_url: String::new(),
+            oidc_redirect: String::new(),
+            proxy_check_url: String::new(),
+            proxy_state: String::new(),
+            proxy_detail: String::new(),
+            proxy_unchecked: false,
+            status: None,
+            new_user_policy: crate::access::KeyPermissions::standard_user(),
+            new_user_policy_from: "environment".into(),
+            settings: Vec::new(),
+            logins: Vec::new(),
+        }
+    }
 }
 
 /// Summary of one household/player profile (virtual user) on an `emuserver`.
@@ -1501,11 +1545,24 @@ pub enum ProfileEditField {
     Systems,
 }
 
+/// Target being created or edited inside [`ProfileEditPrompt`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ProfileEditTarget {
+    /// Creating a new virtual-user profile.
+    Create,
+    /// Editing an existing virtual-user profile by ID.
+    Profile(String),
+    /// Editing the default access policy for newly auto-created external-auth users.
+    NewUserDefault,
+}
+
 /// Modal state for creating or editing a virtual-user profile and its policy.
 #[derive(Clone, Debug)]
 pub struct ProfileEditPrompt {
-    /// `None` when creating a new profile, `Some(id)` when editing an existing profile.
-    pub profile_id: Option<String>,
+    /// Target being created or edited.
+    pub target: ProfileEditTarget,
+    /// True when editing `NewUserDefault` and a page override is currently saved (can reset to env).
+    pub can_reset_default: bool,
     /// True for the built-in `"admin"` profile (cannot be demoted or restricted).
     pub is_builtin_admin: bool,
     /// Active key count under this profile (for `"Revoke Keys (N)"`).
@@ -1549,7 +1606,8 @@ impl ProfileEditPrompt {
     #[must_use]
     pub fn new_create() -> Self {
         Self {
-            profile_id: None,
+            target: ProfileEditTarget::Create,
+            can_reset_default: false,
             is_builtin_admin: false,
             key_count: 0,
             name: String::new(),
@@ -1579,7 +1637,8 @@ impl ProfileEditPrompt {
         let systems = p.allowed_systems.as_ref().map(|list| list.join(", ")).unwrap_or_default();
         let kids = p.kids.clone().unwrap_or_default();
         Self {
-            profile_id: Some(prof.id.clone()),
+            target: ProfileEditTarget::Profile(prof.id.clone()),
+            can_reset_default: false,
             is_builtin_admin: prof.id == "admin",
             key_count: prof.key_count,
             name: prof.name.clone(),
@@ -1601,10 +1660,63 @@ impl ProfileEditPrompt {
         }
     }
 
+    /// Opens the modal pre-populated with the default policy for newly auto-created external users.
+    #[must_use]
+    pub fn from_new_user_default(policy: &crate::access::KeyPermissions, from_page: bool) -> Self {
+        let role = if policy.role == crate::access::AccessRole::Admin {
+            crate::access::AccessRole::User
+        } else {
+            policy.role
+        };
+        let systems =
+            policy.allowed_systems.as_ref().map(|list| list.join(", ")).unwrap_or_default();
+        let kids = policy.kids.clone().unwrap_or_default();
+        Self {
+            target: ProfileEditTarget::NewUserDefault,
+            can_reset_default: from_page,
+            is_builtin_admin: false,
+            key_count: 0,
+            name: String::new(),
+            role,
+            can_issue_keys: policy.can_issue_keys,
+            systems,
+            allow_web: policy.allow_web,
+            allow_app: policy.allow_app,
+            allow_stream: policy.allow_stream,
+            allow_download: policy.allow_download,
+            allow_multiplayer: policy.allow_multiplayer,
+            allow_save_sync: policy.allow_save_sync,
+            kids_allow_save_states: kids.allow_save_states,
+            kids_allow_save_delete: kids.allow_save_delete,
+            kids_allow_favorites_edit: kids.allow_favorites_edit,
+            kids_allow_settings: kids.allow_settings,
+            field: None,
+            error: None,
+        }
+    }
+
+    /// Returns the existing profile ID if editing an existing profile.
+    #[must_use]
+    pub fn profile_id(&self) -> Option<&str> {
+        match &self.target {
+            ProfileEditTarget::Profile(id) => Some(id.as_str()),
+            ProfileEditTarget::Create | ProfileEditTarget::NewUserDefault => None,
+        }
+    }
+
+    /// Whether this modal edits the default policy for newly auto-created external users.
+    #[must_use]
+    pub const fn is_new_user_default(&self) -> bool {
+        matches!(self.target, ProfileEditTarget::NewUserDefault)
+    }
+
     /// Updates role and applies sensible capability defaults (preserving built-in admin).
     pub fn set_role(&mut self, role: crate::access::AccessRole) {
         if self.is_builtin_admin {
             self.role = crate::access::AccessRole::Admin;
+            return;
+        }
+        if self.is_new_user_default() && role == crate::access::AccessRole::Admin {
             return;
         }
         self.role = role;
@@ -1730,6 +1842,33 @@ impl ProfileEditPrompt {
             allowed_systems: Some(self.parsed_systems()),
             kids,
         })
+    }
+
+    /// Converts the modal into a [`crate::access::KeyPermissions`] for `new_user_policy`.
+    #[must_use]
+    pub fn build_new_user_policy(&self) -> crate::access::KeyPermissions {
+        let role = if self.role == crate::access::AccessRole::Admin {
+            crate::access::AccessRole::User
+        } else {
+            self.role
+        };
+        crate::access::KeyPermissions {
+            role,
+            can_issue_keys: self.can_issue_keys,
+            allow_web: self.allow_web,
+            allow_app: self.allow_app,
+            allow_stream: self.allow_stream,
+            allow_download: self.allow_download,
+            allow_multiplayer: self.allow_multiplayer,
+            allow_save_sync: self.allow_save_sync,
+            allowed_systems: self.parsed_systems(),
+            kids: (role == crate::access::AccessRole::Kids).then_some(crate::access::KidsConfig {
+                allow_favorites_edit: self.kids_allow_favorites_edit,
+                allow_save_delete: self.kids_allow_save_delete,
+                allow_save_states: self.kids_allow_save_states,
+                allow_settings: self.kids_allow_settings,
+            }),
+        }
     }
 }
 
@@ -2247,6 +2386,39 @@ impl Setup {
         crate::draw::caret_reset();
     }
 
+    /// Opens the admin Profile Settings modal for the profile matching `profile_id` (used by
+    /// external-auth Login rows in `Settings -> Server -> Sign-in`).
+    pub fn open_profile_edit_by_id(&mut self, profile_id: &str) {
+        if let Some(idx) = self.facts.server_info.profiles.iter().position(|p| p.id == profile_id) {
+            self.open_profile_edit(Some(idx));
+        }
+    }
+
+    /// Opens the policy modal to edit the default profile policy applied to newly auto-created
+    /// external-auth users (`EMUSERVER_NEW_USER_POLICY`).
+    pub fn open_new_user_policy_edit(&mut self) {
+        self.confirm = None;
+        self.qr_open = false;
+        self.server_pair = None;
+        self.create_key = None;
+        self.igdb_focus = None;
+        let (policy, from_page) = self.facts.server_info.signin.as_ref().map_or_else(
+            || (crate::access::KeyPermissions::standard_user(), false),
+            |si| (si.new_user_policy.clone(), si.new_user_policy_from == "page"),
+        );
+        self.profile_edit = Some(ProfileEditPrompt::from_new_user_default(&policy, from_page));
+        crate::draw::caret_reset();
+    }
+
+    /// Resets the default policy for auto-created external users back to the environment setting.
+    pub fn reset_new_user_policy(&mut self) -> Effect {
+        self.profile_edit = None;
+        Effect::ServerSaveSignIn {
+            key: "new_user_policy".to_owned(),
+            value: serde_json::Value::Null,
+        }
+    }
+
     /// Prompts to confirm deleting a server profile and revoking its key chain.
     pub fn ask_delete_server_profile(&mut self, id: String, name: String, key_count: usize) {
         let detail = if key_count == 1 {
@@ -2305,8 +2477,8 @@ impl Setup {
     /// Validates and submits the Profile Settings modal.
     pub fn submit_profile_edit(&mut self) -> Effect {
         let Some(prompt) = &mut self.profile_edit else { return Effect::None };
-        if let Some(id) = prompt.profile_id.clone() {
-            match prompt.build_update_request() {
+        match prompt.target.clone() {
+            ProfileEditTarget::Profile(id) => match prompt.build_update_request() {
                 Ok(req) => {
                     self.profile_edit = None;
                     Effect::ServerUpdateProfile { id, req }
@@ -2315,9 +2487,8 @@ impl Setup {
                     prompt.error = Some(err);
                     Effect::None
                 }
-            }
-        } else {
-            match prompt.build_create_request() {
+            },
+            ProfileEditTarget::Create => match prompt.build_create_request() {
                 Ok(req) => {
                     self.profile_edit = None;
                     Effect::ServerCreateProfileWith(req)
@@ -2326,6 +2497,12 @@ impl Setup {
                     prompt.error = Some(err);
                     Effect::None
                 }
+            },
+            ProfileEditTarget::NewUserDefault => {
+                let policy = prompt.build_new_user_policy();
+                let value = serde_json::to_value(&policy).unwrap_or(serde_json::Value::Null);
+                self.profile_edit = None;
+                Effect::ServerSaveSignIn { key: "new_user_policy".to_owned(), value }
             }
         }
     }
@@ -4789,16 +4966,27 @@ impl Setup {
                     if let Some(prompt) = &mut self.profile_edit
                         && !prompt.is_builtin_admin
                     {
-                        let next = prompt.role.next();
+                        let mut next = prompt.role.next();
+                        if prompt.is_new_user_default() && next == crate::access::AccessRole::Admin
+                        {
+                            next = next.next();
+                        }
                         prompt.set_role(next);
                     }
                     return Effect::None;
                 }
                 Button::Down | Button::Select => {
                     if let Some(prompt) = &mut self.profile_edit {
-                        prompt.field = match prompt.field {
-                            Some(ProfileEditField::Name) => Some(ProfileEditField::Systems),
-                            _ => Some(ProfileEditField::Name),
+                        prompt.field = if prompt.is_new_user_default() {
+                            match prompt.field {
+                                Some(ProfileEditField::Systems) => None,
+                                _ => Some(ProfileEditField::Systems),
+                            }
+                        } else {
+                            match prompt.field {
+                                Some(ProfileEditField::Name) => Some(ProfileEditField::Systems),
+                                _ => Some(ProfileEditField::Name),
+                            }
                         };
                         crate::draw::caret_reset();
                     }
@@ -6495,6 +6683,7 @@ impl Setup {
                         }]);
                     }
                 }
+                rows.push(vec![ServerAction::EditNewUserPolicy]);
                 for (idx, login) in si.logins.iter().enumerate() {
                     let mut row = Vec::new();
                     if login.held {
@@ -6503,6 +6692,7 @@ impl Setup {
                     if login.bound {
                         row.push(ServerAction::PatchProfile { index: idx, action: "unbind" });
                     }
+                    row.push(ServerAction::EditLoginProfile(idx));
                     row.push(ServerAction::PatchProfile { index: idx, action: "admin" });
                     row.push(ServerAction::PatchProfile { index: idx, action: "disable" });
                     rows.push(row);
@@ -6601,6 +6791,21 @@ impl Setup {
                 .as_ref()
                 .and_then(|si| si.settings.get(i))
                 .map_or(Effect::None, |s| Effect::ServerEditSignIn(s.key.clone())),
+            ServerAction::EditNewUserPolicy => {
+                self.open_new_user_policy_edit();
+                Effect::None
+            }
+            ServerAction::EditLoginProfile(i) => {
+                if let Some(pid) = info
+                    .signin
+                    .as_ref()
+                    .and_then(|si| si.logins.get(i))
+                    .map(|l| l.profile_id.clone())
+                {
+                    self.open_profile_edit_by_id(&pid);
+                }
+                Effect::None
+            }
             ServerAction::PatchProfile { index, action } => info
                 .signin
                 .as_ref()

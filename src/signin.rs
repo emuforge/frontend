@@ -38,6 +38,7 @@ pub fn label(key: &str) -> &'static str {
         "admin_group" => "Admin Group",
         "create_users" => "Create New Users",
         "hold_new_users" => "Hold New Users",
+        "new_user_policy" => "New User Default Policy",
         "sign_in_hours" => "Sign-in Hours",
         "auto_sign_in" => "Auto Sign-in",
         "proxy_auth_user_header" => "Proxy User Header",
@@ -208,6 +209,39 @@ pub struct SignInView {
     pub urls: SignInUrls,
 }
 
+/// Short human-readable summary of a baseline new-user policy shown on the Sign-in card.
+#[must_use]
+pub fn policy_summary(policy: &crate::access::KeyPermissions) -> String {
+    let mut parts = vec![policy.role.label().to_owned()];
+    if let Some(sys) = &policy.allowed_systems {
+        if sys.is_empty() {
+            parts.push("no systems".into());
+        } else if sys.len() <= 3 {
+            parts.push(sys.join(", "));
+        } else {
+            parts.push(format!("{} systems", sys.len()));
+        }
+    } else {
+        parts.push("all systems".into());
+    }
+    if policy.can_issue_keys {
+        parts.push("own keys".into());
+    }
+    if !policy.allow_stream {
+        parts.push("no stream".into());
+    }
+    if !policy.allow_download {
+        parts.push("no download".into());
+    }
+    if !policy.allow_multiplayer {
+        parts.push("no co-op".into());
+    }
+    if !policy.allow_save_sync {
+        parts.push("local saves".into());
+    }
+    parts.join(" · ")
+}
+
 impl SignInView {
     /// The view as the settings screen shows it.
     pub fn shown(self, profiles: &[ServerProfileSummary]) -> ServerSignInInfo {
@@ -238,12 +272,29 @@ impl SignInView {
                 secret: entry.secret,
             });
         }
+        let (new_user_policy, new_user_policy_from) =
+            if let Some(entry) = self.settings.get("new_user_policy") {
+                let mut parsed =
+                    serde_json::from_value::<crate::access::KeyPermissions>(entry.value.clone())
+                        .unwrap_or_else(|_| crate::access::KeyPermissions::standard_user());
+                if parsed.role == crate::access::AccessRole::Admin {
+                    parsed.role = crate::access::AccessRole::User;
+                }
+                (parsed, entry.from.clone())
+            } else {
+                (crate::access::KeyPermissions::standard_user(), "environment".into())
+            };
         let logins = self
             .logins
             .into_iter()
             .map(|l| {
-                let is_admin =
-                    profiles.iter().find(|p| p.id == l.profile_id).is_some_and(|p| p.is_admin);
+                let prof = profiles.iter().find(|p| p.id == l.profile_id);
+                let is_admin = prof.is_some_and(|p| p.is_admin);
+                let role = if is_admin || l.provider_admin {
+                    crate::access::AccessRole::Admin
+                } else {
+                    prof.map_or(crate::access::AccessRole::User, |p| p.role)
+                };
                 ServerSignInLogin {
                     profile_id: l.profile_id,
                     login: l.login,
@@ -253,6 +304,7 @@ impl SignInView {
                     disabled: l.disabled,
                     provider_admin: l.provider_admin,
                     is_admin,
+                    role,
                 }
             })
             .collect();
@@ -278,6 +330,8 @@ impl SignInView {
             proxy_detail,
             proxy_unchecked: self.proxy.unchecked,
             status: None,
+            new_user_policy,
+            new_user_policy_from,
             settings,
             logins,
         }

@@ -178,6 +178,8 @@ pub enum Hit {
     ProfileEditToggle(usize),
     /// Profile Settings modal -> revoke all active keys under this profile.
     ProfileEditRevokeKeys,
+    /// Profile Settings modal -> reset auto-created external user default policy to environment.
+    ProfileEditResetDefault,
     /// Profile Settings modal -> submit create/update profile.
     ProfileEditSubmit,
     /// Profile Settings modal -> cancel.
@@ -242,6 +244,10 @@ pub enum Hit {
     ServerEditSignIn(usize),
     /// Server admin -> toggle a boolean sign-in setting at index.
     ServerToggleSignIn(usize),
+    /// Server admin -> open default policy modal for newly auto-created external-auth users.
+    ServerEditNewUserPolicy,
+    /// Server admin -> open Profile Settings modal for the profile of external login at index.
+    ServerEditLoginProfile(usize),
     /// Server admin -> patch login at index (`"approve"`, `"admin"`, `"disable"`, `"unbind"`).
     ServerPatchProfile {
         /// Login index inside `ServerSignInInfo::logins`.
@@ -6682,17 +6688,19 @@ impl SetupView {
             || !cfg!(target_family = "wasm");
         let cache_h = if show_cache { 84.0 * u } else { 0.0 };
         let rooms_h = if connected && info.permissions.allow_multiplayer { 84.0 * u } else { 0.0 };
+        let narrow_login = (area.w - pad * 2.0) < 540.0 * u;
+        let login_row_h = if narrow_login { row_h + 36.0 * u } else { row_h };
         let signin_h = if connected && is_admin {
             if let Some(si) = &info.signin {
                 let diag_lines = 6.0;
-                let s_rows = si.settings.len() as f32;
+                let s_rows = (si.settings.len() + 1) as f32;
                 let l_rows = si.logins.len().max(1) as f32;
                 54.0 * u
                     + diag_lines * 20.0 * u
                     + 26.0 * u
                     + s_rows * (row_h + 4.0 * u)
                     + 26.0 * u
-                    + l_rows * (row_h + 4.0 * u)
+                    + l_rows * (login_row_h + 4.0 * u)
                     + 18.0 * u
             } else {
                 84.0 * u
@@ -6747,6 +6755,7 @@ impl SetupView {
                 gap,
                 row_h,
                 prof_row_h,
+                login_row_h,
                 u,
                 connected,
                 is_admin,
@@ -7737,6 +7746,47 @@ impl SetupView {
                     sy += row_h + 4.0 * u;
                 }
 
+                // Default policy row for newly auto-created external-auth users
+                {
+                    let row = Rect::new(sc.x + pad, sy, sc.w - pad * 2.0, row_h);
+                    let row_focused = focused_act == Some(ServerAction::EditNewUserPolicy);
+                    canvas.rounded(row, 8.0 * u, if row_focused { c.high } else { c.raised });
+                    if row_focused {
+                        canvas.outline(row, 8.0 * u, 1.2 * u, c.accent);
+                    }
+                    let src_tag = if si.new_user_policy_from == "page" { "page" } else { "env" };
+                    let summary = crate::signin::policy_summary(&si.new_user_policy);
+                    let line = format!("New User Default Policy: {summary}  [{src_tag}]");
+                    let fit = text.fit(&line, 11.5 * u, Face::Regular, row.w - 92.0 * u);
+                    text.draw(
+                        canvas,
+                        (row.x + 10.0 * u, row.y + row.h * 0.5 + 4.0 * u),
+                        &fit,
+                        11.5 * u,
+                        Face::Regular,
+                        c.text,
+                    );
+                    let act_btn = Rect::new(
+                        row.x + row.w - 76.0 * u,
+                        row.y + 4.0 * u,
+                        70.0 * u,
+                        row.h - 8.0 * u,
+                    );
+                    canvas.rounded(act_btn, 6.0 * u, c.panel);
+                    canvas.outline(act_btn, 6.0 * u, 1.0 * u, c.high);
+                    draw_focus(canvas, act_btn, 6.0 * u, row_focused);
+                    text.draw_centred(
+                        canvas,
+                        (act_btn.x + act_btn.w * 0.5, act_btn.y + act_btn.h * 0.5 + 3.5 * u),
+                        "Edit",
+                        10.5 * u,
+                        Face::Bold,
+                        c.text,
+                    );
+                    self.hits.push((act_btn, Hit::ServerEditNewUserPolicy));
+                    sy += row_h + 4.0 * u;
+                }
+
                 sy += 6.0 * u;
                 text.draw(
                     canvas,
@@ -7758,16 +7808,17 @@ impl SetupView {
                     );
                 } else {
                     for (idx, login) in si.logins.iter().enumerate() {
-                        let row = Rect::new(sc.x + pad, sy, sc.w - pad * 2.0, row_h);
+                        let row = Rect::new(sc.x + pad, sy, sc.w - pad * 2.0, login_row_h);
                         let dis_foc = focused_act
                             == Some(ServerAction::PatchProfile { index: idx, action: "disable" });
                         let adm_foc = focused_act
                             == Some(ServerAction::PatchProfile { index: idx, action: "admin" });
+                        let ed_foc = focused_act == Some(ServerAction::EditLoginProfile(idx));
                         let unb_foc = focused_act
                             == Some(ServerAction::PatchProfile { index: idx, action: "unbind" });
                         let app_foc = focused_act
                             == Some(ServerAction::PatchProfile { index: idx, action: "approve" });
-                        let row_focused = dis_foc || adm_foc || unb_foc || app_foc;
+                        let row_focused = dis_foc || adm_foc || ed_foc || unb_foc || app_foc;
                         canvas.rounded(row, 8.0 * u, if row_focused { c.high } else { c.raised });
                         if row_focused {
                             canvas.outline(row, 8.0 * u, 1.2 * u, c.accent);
@@ -7787,16 +7838,23 @@ impl SetupView {
                         }
                         if login.is_admin || login.provider_admin {
                             tags.push("admin");
+                        } else if login.role == crate::access::AccessRole::Kids {
+                            tags.push("kids");
                         }
                         let desc = if tags.is_empty() {
                             login.login.clone()
                         } else {
                             format!("{}  ({})", login.login, tags.join(", "))
                         };
-                        let fit = text.fit(&desc, 11.5 * u, Face::Regular, row.w - 280.0 * u);
+                        let (desc_w, desc_y, btn_y) = if narrow_login {
+                            (row.w - 20.0 * u, row.y + 20.0 * u, row.y + row.h - 32.0 * u)
+                        } else {
+                            (row.w - 332.0 * u, row.y + row.h * 0.5 + 4.0 * u, row.y + 4.0 * u)
+                        };
+                        let fit = text.fit(&desc, 11.5 * u, Face::Regular, desc_w.max(60.0 * u));
                         text.draw(
                             canvas,
-                            (row.x + 10.0 * u, row.y + row.h * 0.5 + 4.0 * u),
+                            (row.x + 10.0 * u, desc_y),
                             &fit,
                             11.5 * u,
                             Face::Regular,
@@ -7804,45 +7862,30 @@ impl SetupView {
                         );
                         let mut lx = row.x + row.w - 6.0 * u;
                         let dis_lbl = if login.disabled { "Enable" } else { "Disable" };
-                        let db =
-                            btn(canvas, text, &mut lx, row.y + 4.0 * u, 60.0 * u, dis_lbl, dis_foc);
+                        let db = btn(canvas, text, &mut lx, btn_y, 60.0 * u, dis_lbl, dis_foc);
                         self.hits
                             .push((db, Hit::ServerPatchProfile { index: idx, action: "disable" }));
-                        let ab =
-                            btn(canvas, text, &mut lx, row.y + 4.0 * u, 56.0 * u, "Admin", adm_foc);
+                        let ab = btn(canvas, text, &mut lx, btn_y, 56.0 * u, "Admin", adm_foc);
                         self.hits
                             .push((ab, Hit::ServerPatchProfile { index: idx, action: "admin" }));
+                        let eb = btn(canvas, text, &mut lx, btn_y, 48.0 * u, "Edit", ed_foc);
+                        self.hits.push((eb, Hit::ServerEditLoginProfile(idx)));
                         if login.bound {
-                            let ub = btn(
-                                canvas,
-                                text,
-                                &mut lx,
-                                row.y + 4.0 * u,
-                                58.0 * u,
-                                "Unbind",
-                                unb_foc,
-                            );
+                            let ub = btn(canvas, text, &mut lx, btn_y, 58.0 * u, "Unbind", unb_foc);
                             self.hits.push((
                                 ub,
                                 Hit::ServerPatchProfile { index: idx, action: "unbind" },
                             ));
                         }
                         if login.held {
-                            let ap = btn(
-                                canvas,
-                                text,
-                                &mut lx,
-                                row.y + 4.0 * u,
-                                64.0 * u,
-                                "Approve",
-                                app_foc,
-                            );
+                            let ap =
+                                btn(canvas, text, &mut lx, btn_y, 64.0 * u, "Approve", app_foc);
                             self.hits.push((
                                 ap,
                                 Hit::ServerPatchProfile { index: idx, action: "approve" },
                             ));
                         }
-                        sy += row_h + 4.0 * u;
+                        sy += login_row_h + 4.0 * u;
                     }
                 }
             } else {
@@ -8349,7 +8392,8 @@ impl SetupView {
         let mw = (w - 28.0 * u).min(600.0 * u).max(280.0 * u);
         let pad = 18.0 * u;
         let inner_w = mw - pad * 2.0;
-        let is_edit = pe.profile_id.is_some();
+        let is_edit = pe.profile_id().is_some();
+        let is_default_policy = pe.is_new_user_default();
         let is_kids = pe.role == crate::access::AccessRole::Kids;
 
         let mut toggles: Vec<(&str, bool, usize)> = vec![
@@ -8377,14 +8421,13 @@ impl SetupView {
         let (_, toggles_h) =
             crate::style::flow(&toggle_widths, (0.0, 0.0), inner_w, 28.0 * u, 6.0 * u);
 
-        let note_h = if pe.is_builtin_admin { 22.0 * u } else { 0.0 };
+        let note_h = if pe.is_builtin_admin || is_default_policy { 22.0 * u } else { 0.0 };
+        let name_h = if is_default_policy { 0.0 } else { 16.0 * u + 36.0 * u + 10.0 * u };
         let err_h = if pe.error.is_some() { 22.0 * u } else { 0.0 };
         let btn_h = 36.0 * u;
         let content_h = 30.0 * u
             + note_h
-            + 16.0 * u
-            + 36.0 * u
-            + 10.0 * u
+            + name_h
             + 16.0 * u
             + 32.0 * u
             + 10.0 * u
@@ -8403,7 +8446,13 @@ impl SetupView {
 
         let x = card.x + pad;
         let mut y = card.y + pad;
-        let title = if is_edit { "Profile Settings" } else { "New Virtual-User Profile" };
+        let title = if is_default_policy {
+            "New User Default Policy"
+        } else if is_edit {
+            "Profile Settings"
+        } else {
+            "New Virtual-User Profile"
+        };
         text.draw(canvas, (x, y + 17.0 * u), title, 17.5 * u, Face::Bold, c.text);
         y += 30.0 * u;
 
@@ -8416,25 +8465,36 @@ impl SetupView {
             );
             text.draw(canvas, (x, y + 11.0 * u), &note, 11.5 * u, Face::Regular, c.dim);
             y += 22.0 * u;
+        } else if is_default_policy {
+            let note = text.fit(
+                "Applied to newly auto-created OIDC / proxy profiles (use Admin Group for admins).",
+                11.5 * u,
+                Face::Regular,
+                inner_w,
+            );
+            text.draw(canvas, (x, y + 11.0 * u), &note, 11.5 * u, Face::Regular, c.dim);
+            y += 22.0 * u;
         }
 
-        // Profile Name
-        text.draw(canvas, (x, y + 11.0 * u), "Profile Name", 11.5 * u, Face::Bold, c.dim);
-        y += 16.0 * u;
-        let name_r = Rect::new(x, y, inner_w, 36.0 * u);
-        crate::draw::draw_text_input(
-            canvas,
-            text,
-            name_r,
-            u,
-            &pe.name,
-            "Kids, Living Room, Alex...",
-            pe.field == Some(crate::setup::ProfileEditField::Name),
-            12.5 * u,
-            c,
-        );
-        self.hits.push((name_r, Hit::ProfileEditField(crate::setup::ProfileEditField::Name)));
-        y += 46.0 * u;
+        // Profile Name (hidden when editing New User Default Policy)
+        if !is_default_policy {
+            text.draw(canvas, (x, y + 11.0 * u), "Profile Name", 11.5 * u, Face::Bold, c.dim);
+            y += 16.0 * u;
+            let name_r = Rect::new(x, y, inner_w, 36.0 * u);
+            crate::draw::draw_text_input(
+                canvas,
+                text,
+                name_r,
+                u,
+                &pe.name,
+                "Kids, Living Room, Alex...",
+                pe.field == Some(crate::setup::ProfileEditField::Name),
+                12.5 * u,
+                c,
+            );
+            self.hits.push((name_r, Hit::ProfileEditField(crate::setup::ProfileEditField::Name)));
+            y += 46.0 * u;
+        }
 
         // Role selector pills
         text.draw(canvas, (x, y + 11.0 * u), "Role", 11.5 * u, Face::Bold, c.dim);
@@ -8445,7 +8505,13 @@ impl SetupView {
         for (i, role) in crate::access::AccessRole::ALL.into_iter().enumerate() {
             let r = Rect::new(x + i as f32 * (role_w + role_gap), y, role_w, 32.0 * u);
             let active = pe.role == role;
-            let allowed = !pe.is_builtin_admin || role == crate::access::AccessRole::Admin;
+            let allowed = if pe.is_builtin_admin {
+                role == crate::access::AccessRole::Admin
+            } else if is_default_policy {
+                role != crate::access::AccessRole::Admin
+            } else {
+                true
+            };
             canvas.rounded(r, 8.0 * u, if active { c.accent } else { c.raised });
             if !active {
                 canvas.outline(r, 8.0 * u, 1.0 * u, c.high);
@@ -8528,10 +8594,18 @@ impl SetupView {
         let gap = 8.0 * u;
         let by = card.y + card.h - pad - btn_h;
         let show_revoke = is_edit && pe.key_count > 0;
-        if show_revoke {
+        let show_reset = is_default_policy && pe.can_reset_default;
+        let submit_lbl = if is_default_policy {
+            "Save Policy"
+        } else if is_edit {
+            "Save Profile"
+        } else {
+            "Create Profile"
+        };
+        if show_revoke || show_reset {
             let bw = (inner_w - gap * 2.0) / 3.0;
             let cancel_r = Rect::new(x, by, bw, btn_h);
-            let revoke_r = Rect::new(x + bw + gap, by, bw, btn_h);
+            let mid_r = Rect::new(x + bw + gap, by, bw, btn_h);
             let save_r = Rect::new(x + (bw + gap) * 2.0, by, bw, btn_h);
 
             canvas.rounded(cancel_r, 8.0 * u, c.raised);
@@ -8546,25 +8620,39 @@ impl SetupView {
             );
             self.hits.push((cancel_r, Hit::ProfileEditCancel));
 
-            canvas.rounded(revoke_r, 8.0 * u, c.raised);
-            canvas.outline(revoke_r, 8.0 * u, 1.2 * u, c.danger);
-            let rlbl = format!("Revoke Keys ({})", pe.key_count);
-            let rfit = text.fit(&rlbl, 12.0 * u, Face::Bold, revoke_r.w - 10.0 * u);
-            text.draw_centred(
-                canvas,
-                (revoke_r.x + revoke_r.w * 0.5, revoke_r.y + revoke_r.h * 0.5 + 4.5 * u),
-                &rfit,
-                12.0 * u,
-                Face::Bold,
-                c.danger,
-            );
-            self.hits.push((revoke_r, Hit::ProfileEditRevokeKeys));
+            canvas.rounded(mid_r, 8.0 * u, c.raised);
+            if show_revoke {
+                canvas.outline(mid_r, 8.0 * u, 1.2 * u, c.danger);
+                let rlbl = format!("Revoke Keys ({})", pe.key_count);
+                let rfit = text.fit(&rlbl, 12.0 * u, Face::Bold, mid_r.w - 10.0 * u);
+                text.draw_centred(
+                    canvas,
+                    (mid_r.x + mid_r.w * 0.5, mid_r.y + mid_r.h * 0.5 + 4.5 * u),
+                    &rfit,
+                    12.0 * u,
+                    Face::Bold,
+                    c.danger,
+                );
+                self.hits.push((mid_r, Hit::ProfileEditRevokeKeys));
+            } else {
+                canvas.outline(mid_r, 8.0 * u, 1.0 * u, c.high);
+                let rfit = text.fit("Use Env Default", 11.5 * u, Face::Bold, mid_r.w - 10.0 * u);
+                text.draw_centred(
+                    canvas,
+                    (mid_r.x + mid_r.w * 0.5, mid_r.y + mid_r.h * 0.5 + 4.5 * u),
+                    &rfit,
+                    11.5 * u,
+                    Face::Bold,
+                    c.text,
+                );
+                self.hits.push((mid_r, Hit::ProfileEditResetDefault));
+            }
 
             canvas.rounded(save_r, 8.0 * u, c.accent);
             text.draw_centred(
                 canvas,
                 (save_r.x + save_r.w * 0.5, save_r.y + save_r.h * 0.5 + 4.5 * u),
-                "Save Profile",
+                submit_lbl,
                 12.5 * u,
                 Face::Bold,
                 c.on_accent,
@@ -8590,7 +8678,7 @@ impl SetupView {
             text.draw_centred(
                 canvas,
                 (save_r.x + save_r.w * 0.5, save_r.y + save_r.h * 0.5 + 4.5 * u),
-                if is_edit { "Save Profile" } else { "Create Profile" },
+                submit_lbl,
                 13.0 * u,
                 Face::Bold,
                 c.on_accent,
@@ -10618,6 +10706,7 @@ fn server_action_y_band(
     gap: f32,
     row_h: f32,
     prof_row_h: f32,
+    login_row_h: f32,
     u: f32,
     connected: bool,
     is_admin: bool,
@@ -10739,16 +10828,22 @@ fn server_action_y_band(
                     y + 58.0 * u + 6.0 * 20.0 * u + 26.0 * u + s_idx as f32 * (row_h + 4.0 * u);
                 return Some((sy, sy + row_h));
             }
-            ServerAction::PatchProfile { index, .. } => {
+            ServerAction::EditNewUserPolicy => {
                 let s_len = info.signin.as_ref().map_or(0, |si| si.settings.len());
+                let sy =
+                    y + 58.0 * u + 6.0 * 20.0 * u + 26.0 * u + s_len as f32 * (row_h + 4.0 * u);
+                return Some((sy, sy + row_h));
+            }
+            ServerAction::EditLoginProfile(index) | ServerAction::PatchProfile { index, .. } => {
+                let s_len = info.signin.as_ref().map_or(0, |si| si.settings.len() + 1);
                 let sy = y
                     + 58.0 * u
                     + 6.0 * 20.0 * u
                     + 26.0 * u
                     + s_len as f32 * (row_h + 4.0 * u)
                     + 26.0 * u
-                    + index as f32 * (row_h + 4.0 * u);
-                return Some((sy, sy + row_h));
+                    + index as f32 * (login_row_h + 4.0 * u);
+                return Some((sy, sy + login_row_h));
             }
             _ => {}
         }

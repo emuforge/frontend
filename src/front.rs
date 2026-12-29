@@ -244,6 +244,18 @@ impl Front {
         if info.signin.is_none() && info.is_admin && info.public_url == before.public_url {
             info.signin = before.signin.take();
         }
+        if let Some(si) = &mut info.signin {
+            for login in &mut si.logins {
+                if let Some(prof) = info.profiles.iter().find(|p| p.id == login.profile_id) {
+                    login.is_admin = prof.is_admin;
+                    login.role = if prof.is_admin || login.provider_admin {
+                        crate::access::AccessRole::Admin
+                    } else {
+                        prof.role
+                    };
+                }
+            }
+        }
         self.home.set_permissions(info.permissions.clone());
         self.home.set_kids_games(info.kids_games.clone());
         self.server_info = info.clone();
@@ -1413,6 +1425,15 @@ impl Front {
                 );
                 return;
             }
+            Effect::ServerSaveSignIn { key, value } => {
+                #[cfg(not(target_family = "wasm"))]
+                self.save_signin(key.clone(), value.clone());
+                self.pending_actions.push(
+                    serde_json::json!({ "action": "server_save_signin", "key": key, "value": value })
+                        .to_string(),
+                );
+                return;
+            }
             Effect::ServerTestSignIn(mode) => {
                 #[cfg(not(target_family = "wasm"))]
                 self.test_signin(mode.clone());
@@ -2053,12 +2074,13 @@ impl View for Front {
             }
             Hit::ProfileEditRevokeKeys => {
                 if let Some((id, name, count)) = setup.profile_edit.as_ref().and_then(|pe| {
-                    pe.profile_id.clone().map(|id| (id, pe.name.clone(), pe.key_count))
+                    pe.profile_id().map(|id| (id.to_owned(), pe.name.clone(), pe.key_count))
                 }) {
                     setup.ask_revoke_server_profile_keys(id, name, count);
                 }
                 Effect::None
             }
+            Hit::ProfileEditResetDefault => setup.reset_new_user_policy(),
             Hit::ProfileEditSubmit => setup.submit_profile_edit(),
             Hit::ProfileEditCancel => {
                 setup.profile_edit = None;
@@ -2163,6 +2185,22 @@ impl View for Front {
                 } else {
                     Effect::None
                 }
+            }
+            Hit::ServerEditNewUserPolicy => {
+                setup.open_new_user_policy_edit();
+                Effect::None
+            }
+            Hit::ServerEditLoginProfile(i) => {
+                if let Some(pid) = self
+                    .server_info
+                    .signin
+                    .as_ref()
+                    .and_then(|si| si.logins.get(i))
+                    .map(|l| l.profile_id.clone())
+                {
+                    setup.open_profile_edit_by_id(&pid);
+                }
+                Effect::None
             }
             Hit::ServerPatchProfile { index, action } => {
                 if let Some(login) =
