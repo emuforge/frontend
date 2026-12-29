@@ -324,6 +324,67 @@ impl ServerClient {
         !self.bearer.is_empty()
     }
 
+    /// Fetches a markdown documentation file served and cached by `emuserver` via
+    /// `GET /api/docs/{repo}/{path}` (with optional `?refresh=1` to bypass server cache).
+    ///
+    /// Returns `(markdown, cache_header)` where `cache_header` is the lowercase `X-Docs-Cache`
+    /// header (`"hit"`, `"miss"`, `"stale"`, or `""`).
+    ///
+    /// # Errors
+    /// Returns a human-readable error if the path is invalid, the server is unreachable,
+    /// returns a non-200 status, or sends invalid UTF-8.
+    pub fn get_doc(
+        &self,
+        repo: &str,
+        rel_path: &str,
+        refresh: bool,
+    ) -> Result<(String, String), String> {
+        if repo.is_empty()
+            || !repo.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        {
+            return Err("Invalid documentation repository".to_owned());
+        }
+        let clean = crate::docs_viewer::sanitize_doc_path(rel_path)
+            .ok_or_else(|| "Invalid documentation path".to_owned())?;
+        let qs = if refresh { "?refresh=1" } else { "" };
+        let path = format!("/api/docs/{repo}/{clean}{qs}");
+        let mut resp = self
+            .agent
+            .get(&self.url(&path))
+            .header("Authorization", &self.auth_header())
+            .call()
+            .map_err(|e| format!("Could not reach emuserver ({e})"))?;
+        let status = resp.status().as_u16();
+        let cache_header = resp
+            .headers()
+            .get("x-docs-cache")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        let bytes = resp
+            .body_mut()
+            .with_config()
+            .limit(1 << 20)
+            .read_to_vec()
+            .map_err(|e| format!("Failed reading document from server: {e}"))?;
+        if status == 404 {
+            return Err("Document not found on server (HTTP 404)".to_owned());
+        }
+        if status != 200 {
+            if let Ok(val) = serde_json::from_slice::<serde_json::Value>(&bytes)
+                && let Some(err) = val.get("error").and_then(serde_json::Value::as_str)
+                && !err.trim().is_empty()
+            {
+                return Err(format!("{err} (HTTP {status})"));
+            }
+            return Err(format!("Server returned HTTP {status}"));
+        }
+        let text = String::from_utf8(bytes)
+            .map_err(|_| "Document from server was not valid UTF-8 text".to_owned())?;
+        Ok((text, cache_header))
+    }
+
     /// The `Authorization` header that the server knows this device by.
     pub fn auth_header(&self) -> String {
         format!("Bearer {}", self.bearer)
@@ -1299,6 +1360,54 @@ mod tests {
 
         let ok = client.verify_kids_passkey("1234").unwrap();
         assert!(ok.valid);
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn client_fetches_docs_from_server_with_refresh_and_cache_header() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            for i in 0..2 {
+                let (mut sock, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 2048];
+                let n = sock.read(&mut buf).unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]);
+                assert!(
+                    req.to_ascii_lowercase().contains("authorization: bearer efk_docs_secret"),
+                    "missing bearer header: {req}"
+                );
+                let resp = if i == 0 {
+                    assert!(req.starts_with("GET /api/docs/at00emu/hw/tia.md "), "got: {req}");
+                    let body = "# TIA\n\nVideo and audio chip.";
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/markdown; charset=utf-8\r\nX-Docs-Cache: hit\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                        body.len()
+                    )
+                } else {
+                    assert!(
+                        req.starts_with("GET /api/docs/at00emu/SUMMARY.md?refresh=1 "),
+                        "got: {req}"
+                    );
+                    let body = r#"{"error":"upstream timeout"}"#;
+                    format!(
+                        "HTTP/1.1 502 Bad Gateway\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                        body.len()
+                    )
+                };
+                sock.write_all(resp.as_bytes()).unwrap();
+                let _ = sock.flush();
+                let _ = sock.shutdown(std::net::Shutdown::Write);
+            }
+        });
+        let client = ServerClient::new(&format!("http://{addr}"), "efk_docs_secret");
+        let (md, cache) = client.get_doc("at00emu", "hw/tia.md", false).unwrap();
+        assert!(md.contains("Video and audio chip."));
+        assert_eq!(cache, "hit");
+
+        let err = client.get_doc("at00emu", "SUMMARY.md", true).unwrap_err();
+        assert!(err.contains("upstream timeout"), "got: {err}");
+        assert!(client.get_doc("at00emu", "../secret.md", false).is_err());
         handle.join().unwrap();
     }
 }

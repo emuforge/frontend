@@ -132,12 +132,14 @@ wordmark, cached game artwork, and quick access to:
 
 ## System documentation viewer
 
-Open **Settings -> Docs** to read documentation for `emuforge` and every official emulator
-(including *How it was made*, *Architecture*, *Status*, and hardware guides under `docs/hw/`).
-Pages are fetched on demand from GitHub (`docs/SUMMARY.md` and linked markdown files) rather than
-baked into the binary, cached locally under `<data_dir>/docs_cache/` for offline reading, and
-support mouse wheel, touch swipe, keyboard, and gamepad (`Up`/`Down`, `L1`/`R1` or `L2`/`R2`)
-scrolling.
+Open **Settings -> Docs** to read documentation for `emuforge`, `emuserver`, and every official
+emulator (including *How it was made*, *Architecture*, *Status*, and hardware guides under
+`docs/hw/`). When running standalone, pages are fetched on demand from GitHub (`docs/SUMMARY.md`
+and linked markdown files) rather than baked into the binary and cached locally under
+`<data_dir>/docs_cache/` for offline reading. When connected to an `emuserver` (browser UI or
+paired native app), docs are fetched and cached on the server via `GET /api/docs/{repo}/{path}`
+so clients do not make direct requests out to the internet. The viewer supports mouse wheel, touch
+swipe, keyboard, and gamepad (`Up`/`Down`, `L1`/`R1` or `L2`/`R2`) scrolling.
 - **Streaming** (a game streamed from an emuserver, first in the list): the stream's own settings,
   each applied live. **Stream scaling** (Auto by default) draws the game at the size it takes on
   your screen, with sharp pixels, and its line says what the stream runs at; **Video bitrate**
