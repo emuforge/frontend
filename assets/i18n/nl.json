@@ -997,7 +997,9 @@
     "looking_for_devices": "Zoeken naar apparaten...",
     "end_room_desc": "Beëindig het spel voor iedereen",
     "leave_room_desc": "Verlaten; het spel gaat door voor anderen",
-    "leave_room": "Kamer verlaten"
+    "leave_room": "Kamer verlaten",
+    "ws_fallback": "WebSockets",
+    "ws_fallback_short": "WS"
   },
   "signin": {
     "oidc_issuer": "OIDC-uitgever",
@@ -1315,7 +1317,8 @@
       "memory_use": "Grafisch geheugen",
       "dip_a": "DIP-schakelaars Bank A",
       "dip_b": "DIP-schakelaars Bank B",
-      "service_mode": "Service- / Testmodus"
+      "service_mode": "Service- / Testmodus",
+      "stream_transport": "Transport"
     },
     "desc": {
       "fullscreen": "Wissel tussen randloos volledig scherm en venstermodus.",
@@ -1380,7 +1383,8 @@
       "stream_audio_bitrate": "Opus stereo-audiobitrate voor de livestream.",
       "stream_volume": "Afspeelvolume van de live audiostream.",
       "stream_antialiasing": "Verzacht pixels bilineair. Zet uit voor scherpe retropixels.",
-      "stream_scale": "Auto tekent het spel scherp op schermgrootte. Uit stuurt het originele consolebeeld."
+      "stream_scale": "Auto tekent het spel scherp op schermgrootte. Uit stuurt het originele consolebeeld.",
+      "stream_transport": "Streamtransport: WebSockets (TCP) of WebTransport (lage-latentie UDP met FEC), beschikbaar wanneer UDP de test doorstaat."
     },
     "value": {
       "on": "Aan",

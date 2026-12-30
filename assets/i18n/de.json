@@ -997,7 +997,9 @@
     "looking_for_devices": "Suche nach Geräten...",
     "end_room_desc": "Spiel für alle im Raum beenden",
     "leave_room_desc": "Verlassen; das Spiel läuft für andere weiter",
-    "leave_room": "Raum verlassen"
+    "leave_room": "Raum verlassen",
+    "ws_fallback": "WebSockets",
+    "ws_fallback_short": "WS"
   },
   "signin": {
     "oidc_issuer": "OIDC-Aussteller",
@@ -1315,7 +1317,8 @@
       "memory_use": "Grafikspeicher",
       "dip_a": "DIP-Schalter Bank A",
       "dip_b": "DIP-Schalter Bank B",
-      "service_mode": "Service- / Testmodus"
+      "service_mode": "Service- / Testmodus",
+      "stream_transport": "Transport"
     },
     "desc": {
       "fullscreen": "Zwischen randlosem Vollbild und Fenstermodus wechseln.",
@@ -1380,7 +1383,8 @@
       "stream_audio_bitrate": "Opus-Stereo-Audiobitrate für den Live-Stream.",
       "stream_volume": "Wiedergabelautstärke des Live-Audiostreams.",
       "stream_antialiasing": "Glättet skalierte Pixel bilinear. Aus für scharfe Retro-Pixel.",
-      "stream_scale": "Auto skaliert das Spiel scharf auf Bildschirmgröße. Aus sendet das Rohbild der Konsole."
+      "stream_scale": "Auto skaliert das Spiel scharf auf Bildschirmgröße. Aus sendet das Rohbild der Konsole.",
+      "stream_transport": "Stream-Transport: WebSockets (TCP) oder WebTransport (UDP mit geringer Latenz und FEC), verfügbar wenn UDP den Test besteht."
     },
     "value": {
       "on": "Ein",

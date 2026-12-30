@@ -210,6 +210,7 @@ mod tests {
             stuck: None,
             camera,
             mic,
+            transport: None,
         }
     }
 

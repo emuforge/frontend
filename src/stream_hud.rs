@@ -81,6 +81,8 @@ pub struct Readings {
     pub hardware: bool,
     /// Whether frames reach the encoder without a copy.
     pub zero_copy: bool,
+    /// Active media transport (`"webtransport"` or `"websockets"`).
+    pub transport: &'static str,
 }
 
 impl Readings {
@@ -248,7 +250,12 @@ impl Hud<'_, '_, '_> {
         self.value_unit(middle, base, &figure(r.fps.map(f64::round), 0), "FPS");
         self.value_unit(right, base, &figure(frametime, 1), "ms");
         base += row;
-        self.say((left, base), "NET", 20.0, AMBER);
+        let net_label = match r.transport {
+            "webtransport" => "WT",
+            "websockets" => "WS",
+            _ => "NET",
+        };
+        self.say((left, base), net_label, 20.0, AMBER);
         self.value_unit(middle, base, &figure(r.mbps, 2), "Mbps");
         self.value_unit(right, base, &figure(r.rtt_ms, 1), "ms");
 
@@ -363,6 +370,7 @@ mod picture {
             encoder: "vah264enc".into(),
             hardware: true,
             zero_copy: true,
+            transport: "webtransport",
         };
         let ft: VecDeque<f32> = (0..120).map(|i| 16.7 + ((i * 7) % 5) as f32 - 2.0).collect();
         draw(&mut canvas, &mut text, Mode::Compact, &r, &ft, (10.0, 10.0), 1.0);

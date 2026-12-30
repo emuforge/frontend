@@ -25,7 +25,7 @@ use forge_app::standalone::{
     Console, Core, Input, LoadPaths, Opens, PLAYERS, Pace, SoundFeed, Start, Waker,
 };
 use forge_stream::game::{FromGame, ToGame};
-use forge_stream::native::{Auto, Hooks, READ_TIMEOUT, Socket, Stream};
+use forge_stream::native::{Auto, Hooks, MediaLink, READ_TIMEOUT, Socket, Stream};
 use forge_stream::room::{FromRoom, Role, ToRoom};
 use serde_json::Value;
 use tungstenite::Message;
@@ -154,6 +154,127 @@ pub fn socket(address: &Address, path: &str) -> Result<Socket, NotIn> {
     })?;
     let _ = handle.set_read_timeout(Some(READ_TIMEOUT));
     Ok(socket)
+}
+
+/// Extracts `(host, default_port, origin)` from an `Address` base URL, returning `None` if it is
+/// neither HTTPS nor loopback (browsers and native clients only pin WebTransport certificate hashes
+/// retrieved over an authenticated TLS or localhost connection).
+fn wt_target(address: &Address) -> Option<(String, u16, String)> {
+    let raw = address.base.trim_end_matches('/');
+    let (scheme, rest) = raw.split_once("://")?;
+    let authority = rest.split('/').next()?;
+    let (host, port) = if authority.starts_with('[') {
+        let end = authority.find(']')?;
+        let h = &authority[1..end];
+        let p = authority[end + 1..].strip_prefix(':').and_then(|s| s.parse::<u16>().ok());
+        (h.to_owned(), p)
+    } else if let Some((h, p)) = authority.rsplit_once(':') {
+        (h.to_owned(), p.parse::<u16>().ok())
+    } else {
+        (authority.to_owned(), None)
+    };
+    let secure = scheme.eq_ignore_ascii_case("https");
+    let local = host.eq_ignore_ascii_case("localhost")
+        || host.ends_with(".localhost")
+        || host == "127.0.0.1"
+        || host == "::1";
+    if !secure && !local {
+        return None;
+    }
+    let default_port = port.unwrap_or(if secure { 443 } else { 80 });
+    Some((host, default_port, format!("{scheme}://{authority}")))
+}
+
+fn wt_post_offer(
+    address: &Address,
+    path: &str,
+) -> Result<Option<forge_stream::native::wt::Offer>, String> {
+    let config = ureq::Agent::config_builder()
+        .user_agent(format!("emuforge-frontend/{}", env!("CARGO_PKG_VERSION")))
+        .http_status_as_error(false)
+        .timeout_connect(Some(Duration::from_secs(3)))
+        .timeout_global(Some(Duration::from_secs(4)))
+        .build();
+    let (agent, _) = crate::server_tls::agent(config, address.accepted.as_deref())?;
+    let url = format!("{}{path}", address.base.trim_end_matches('/'));
+    let mut req = agent.post(&url);
+    if let Some(auth) = &address.auth {
+        req = req.header("Authorization", auth);
+    }
+    let mut resp = req.send_empty().map_err(|e| format!("WebTransport offer failed: {e}"))?;
+    let status = resp.status().as_u16();
+    if status == 204 || status == 404 {
+        return Ok(None);
+    }
+    if !(200..300).contains(&status) {
+        return Err(format!("WebTransport offer refused (HTTP {status})"));
+    }
+    let raw = resp
+        .body_mut()
+        .read_to_string()
+        .map_err(|e| format!("reading WebTransport offer failed: {e}"))?;
+    let offer = serde_json::from_str::<forge_stream::native::wt::Offer>(&raw)
+        .map_err(|e| format!("invalid WebTransport offer: {e}"))?;
+    Ok(Some(offer))
+}
+
+/// Runs (and caches per server origin) the UDP smoke test against `/api/webtransport/probe`.
+fn probe_webtransport(address: &Address, room: &str, ticket: &str) -> bool {
+    static CACHE: std::sync::OnceLock<Mutex<std::collections::HashMap<String, bool>>> =
+        std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
+    if let Some(&known) = lock(cache).get(&address.base) {
+        crate::core_settings::set_stream_webtransport_available(known);
+        return known;
+    }
+    let ok = (|| -> bool {
+        let Some((host, default_port, origin)) = wt_target(address) else {
+            return false;
+        };
+        let path = format!("/api/webtransport/probe?room={room}&ticket={ticket}");
+        let Ok(Some(offer)) = wt_post_offer(address, &path) else {
+            return false;
+        };
+        match forge_stream::native::wt::probe(&host, default_port, &origin, &offer) {
+            Ok(()) => {
+                log::info!(target: "stream", "WebTransport UDP smoke test passed for {}", address.base);
+                true
+            }
+            Err(e) => {
+                log::info!(target: "stream", "WebTransport UDP smoke test failed for {}: {e}", address.base);
+                false
+            }
+        }
+    })();
+    lock(cache).insert(address.base.clone(), ok);
+    crate::core_settings::set_stream_webtransport_available(ok);
+    ok
+}
+
+fn open_media(
+    address: &Address,
+    room: &str,
+    ticket: &str,
+    want_wt: bool,
+) -> Result<MediaLink, String> {
+    if want_wt
+        && crate::core_settings::stream_webtransport_available()
+        && let Some((host, default_port, origin)) = wt_target(address)
+    {
+        let offer_path = format!("/api/rooms/{room}/webtransport?ticket={ticket}");
+        match wt_post_offer(address, &offer_path).and_then(|opt| {
+            let offer = opt.ok_or_else(|| "server does not offer WebTransport".to_owned())?;
+            forge_stream::native::wt::Client::connect(&host, default_port, &origin, &offer)
+        }) {
+            Ok(wt) => return Ok(MediaLink::WebTransport(wt)),
+            Err(e) => {
+                log::warn!(target: "stream", "WebTransport failed, falling back to WebSockets: {e}");
+            }
+        }
+    }
+    let ws = socket(address, &format!("/api/rooms/{room}/media?ticket={ticket}"))
+        .map_err(String::from)?;
+    Ok(MediaLink::from(ws))
 }
 
 /// Why someone is not in a room.
@@ -405,8 +526,8 @@ impl RoomLink {
     ///
     /// # Errors
     /// A socket could not be opened, or the game said nothing.
-    pub fn open_game(&self) -> Result<Opened, String> {
-        self.opener().open_game()
+    pub fn open_game(&self, want_wt: bool) -> Result<Opened, String> {
+        self.opener().open_game(want_wt)
     }
 }
 
@@ -432,14 +553,14 @@ impl Look {
 }
 
 impl Opener {
-    fn open_game(&self) -> Result<Opened, String> {
+    fn open_game(&self, want_wt: bool) -> Result<Opened, String> {
         let (room, ticket) = (&self.id, &self.ticket);
         let mut game = socket(&self.address, &format!("/api/rooms/{room}/game?ticket={ticket}"))?;
         let hello = first_text(&mut game)?;
         let Some(FromGame::Hello { hello, info, shape, hardware }) = FromGame::parse(&hello) else {
             return Err("the game did not say what it is".into());
         };
-        let media = socket(&self.address, &format!("/api/rooms/{room}/media?ticket={ticket}"))?;
+        let media = open_media(&self.address, room, ticket, want_wt)?;
         let encoding =
             Encoding { encoder: shape.encoder.clone(), hardware, zero_copy: shape.zero_copy };
         Ok(Opened { media, game, hello, info, look: Look::of(&shape), encoding })
@@ -454,7 +575,7 @@ impl Drop for RoomLink {
 
 /// A room's game, opened.
 pub struct Opened {
-    media: Socket,
+    media: MediaLink,
     game: Socket,
     /// The core's `hello`.
     pub hello: Value,
@@ -513,10 +634,24 @@ pub struct Ask {
 /// # Errors
 /// What went wrong, in words for the player.
 pub fn open(client: &ServerClient, ask: &Ask, wake: Waker) -> Result<Prepared, String> {
+    let want_wt = ask
+        .stream_settings
+        .get("stream_transport")
+        .and_then(Value::as_str)
+        .is_some_and(|v| v.eq_ignore_ascii_case("webtransport"));
     let opened = client.open_room(&ask.game_id, ask.listed, &ask.stream_settings)?;
     let room = opened["room"].as_str().ok_or("the server opened no room")?.to_owned();
     let way = Way::default();
-    let mut prepared = join(&Address::of(client), &room, None, None, &ask.title, wake, &way)?;
+    let mut prepared = join_with_transport(
+        &Address::of(client),
+        &room,
+        None,
+        None,
+        &ask.title,
+        wake,
+        &way,
+        want_wt,
+    )?;
     prepared.file.clone_from(&ask.file);
     Ok(prepared)
 }
@@ -533,6 +668,20 @@ pub fn join(
     title: &str,
     wake: Waker,
     way: &Way,
+) -> Result<Prepared, NotIn> {
+    join_with_transport(address, room, invite, wants, title, wake, way, false)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn join_with_transport(
+    address: &Address,
+    room: &str,
+    invite: Option<&str>,
+    wants: Option<Role>,
+    title: &str,
+    wake: Waker,
+    way: &Way,
+    want_wt: bool,
 ) -> Result<Prepared, NotIn> {
     let invite = invite.map_or_else(String::new, |token| format!("&invite={token}"));
     let wants = match wants {
@@ -584,9 +733,14 @@ pub fn join(
     };
     let title =
         if state.game.title.is_empty() { title.to_owned() } else { state.game.title.clone() };
+    if state.webtransport {
+        probe_webtransport(address, room, ticket);
+    } else {
+        crate::core_settings::set_stream_webtransport_available(false);
+    }
     let link =
         RoomLink::start(room.to_owned(), ticket.clone(), address.clone(), back, socket, wake);
-    let opened = link.open_game()?;
+    let opened = link.open_game(want_wt)?;
     let file = title.clone();
     Ok(Prepared { link, welcome, opened, title, file })
 }
@@ -647,6 +801,10 @@ pub struct Playing {
     encoding: Mutex<Encoding>,
     /// What the room was told that this device decodes, and the stream's format where it does not.
     decodes: Mutex<Option<(forge_stream::caps::Decodes, Refused)>>,
+    /// The transport last reported to the room (`"webtransport"` or `"websockets"`).
+    transport_told: Mutex<Option<&'static str>>,
+    /// Whether this device currently prefers WebTransport when reopening a game.
+    prefer_wt: AtomicBool,
     /// The sticks the game reads, from its `info`: its controls have their directions.
     axes: Mutex<&'static [forge_app::standalone::Axis]>,
     /// Its buttons that say how far they are pressed.
@@ -669,6 +827,7 @@ impl Playing {
     ) -> Arc<Self> {
         let media = Arc::clone(&link.media);
         let outbox = Arc::clone(&link.outbox);
+        let initial_wt = matches!(prepared.media, MediaLink::WebTransport(_));
         let playing = Arc::new_cyclic(|me| Self {
             stream: Mutex::new(None),
             sound: Arc::default(),
@@ -700,6 +859,8 @@ impl Playing {
             stats: Mutex::new((crate::stream_hud::Mode::Off, None, None)),
             encoding: Mutex::new(Encoding::default()),
             decodes: Mutex::new(None),
+            transport_told: Mutex::new(None),
+            prefer_wt: AtomicBool::new(initial_wt),
             axes: Mutex::new(&[]),
             analog: Mutex::new(&[]),
             first_analog: std::sync::OnceLock::new(),
@@ -793,10 +954,23 @@ impl Playing {
         crate::room_menu::RoomPort::ask(self, ToRoom::Decodes { plays, stuck });
     }
 
+    /// Tells the room which media transport this device is currently using so the host sees when
+    /// a participant fell back to WebSockets.
+    fn tell_transport(&self) {
+        let active =
+            lock(&self.stream).as_ref().map(|s| s.measured().transport).filter(|t| !t.is_empty());
+        let Some(active) = active else { return };
+        if lock(&self.transport_told).replace(active) == Some(active) {
+            return;
+        }
+        crate::room_menu::RoomPort::ask(self, ToRoom::Transport { transport: active.to_owned() });
+    }
+
     /// What the room said since the last look: the people, a new game to open in place of this one,
     /// or its end. All of it goes on to the menu ([`crate::room_menu::RoomPort`]).
     fn watch_room(&self) {
         self.tell_decodes();
+        self.tell_transport();
         let heard = match lock(&self.link).as_ref() {
             Some(link) => link.heard(),
             None => return,
@@ -811,8 +985,9 @@ impl Playing {
                     {
                         let Some(playing) = self.me.upgrade() else { continue };
                         let title = room.game.title.clone();
+                        let want_wt = self.prefer_wt.load(Ordering::Acquire);
                         let _ = std::thread::Builder::new().name("room-game".into()).spawn(move || {
-                            match opener.open_game() {
+                            match opener.open_game(want_wt) {
                                 Ok(opened) => {
                                     log::info!(target: "server", "the room plays {title} (game {now})");
                                     playing.swap(opened);
@@ -827,6 +1002,7 @@ impl Playing {
                     self.people.store(room.members.len(), Ordering::Relaxed);
                     // It knows nothing of this device any more.
                     *lock(&self.decodes) = None;
+                    *lock(&self.transport_told) = None;
                     self.generation.store(room.game.generation, Ordering::Release);
                     self.reload();
                 }
@@ -847,8 +1023,9 @@ impl Playing {
     pub fn reload(&self) {
         let Some(opener) = lock(&self.link).as_ref().map(RoomLink::opener) else { return };
         let Some(playing) = self.me.upgrade() else { return };
+        let want_wt = self.prefer_wt.load(Ordering::Acquire);
         let _ = std::thread::Builder::new().name("room-game".into()).spawn(move || {
-            match opener.open_game() {
+            match opener.open_game(want_wt) {
                 Ok(opened) => playing.swap(opened),
                 Err(e) => log::warn!(target: "server", "the stream did not open again: {e}"),
             }
@@ -980,6 +1157,31 @@ impl crate::room_menu::RoomPort for Playing {
                 let mode = crate::stream_hud::Mode::parse(value);
                 lock(&self.stats).0 = mode;
                 ToGame::Stats { on: mode != crate::stream_hud::Mode::Off }
+            }
+            "stream_transport" => {
+                let want_wt = value.eq_ignore_ascii_case("webtransport");
+                self.prefer_wt.store(want_wt, Ordering::Release);
+                let Some(opener) = lock(&self.link).as_ref().map(RoomLink::opener) else { return };
+                let Some(playing) = self.me.upgrade() else { return };
+                let _ = std::thread::Builder::new().name("stream-swap-transport".into()).spawn(
+                    move || match open_media(&opener.address, &opener.id, &opener.ticket, want_wt) {
+                        Ok(next) => {
+                            let active = next.name();
+                            if let Some(stream) = lock(&playing.stream).as_ref() {
+                                stream.swap_media(next);
+                                *lock(&playing.transport_told) = Some(active);
+                                crate::room_menu::RoomPort::ask(
+                                    &*playing,
+                                    ToRoom::Transport { transport: active.to_owned() },
+                                );
+                            }
+                        }
+                        Err(e) => {
+                            log::warn!(target: "stream", "transport switch failed: {e}");
+                        }
+                    },
+                );
+                return;
             }
             "stream_antialiasing" => return,
             _ => ToGame::Stream { id: id.to_owned(), value: value.to_owned() },
@@ -1468,6 +1670,7 @@ impl NativeBar {
             encoder: figures.encoding.encoder,
             hardware: figures.encoding.hardware,
             zero_copy: figures.encoding.zero_copy,
+            transport: figures.measured.transport,
         };
         // Some of them are others with each picture, and the overlay is drawn over all of the
         // window: it follows them only as often as they can be read.

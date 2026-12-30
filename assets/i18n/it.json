@@ -997,7 +997,9 @@
     "looking_for_devices": "Ricerca dispositivi...",
     "end_room_desc": "Termina il gioco per tutti nella stanza",
     "leave_room_desc": "Esci; il gioco continua per gli altri",
-    "leave_room": "Lascia stanza"
+    "leave_room": "Lascia stanza",
+    "ws_fallback": "WebSockets",
+    "ws_fallback_short": "WS"
   },
   "signin": {
     "oidc_issuer": "Emittente OIDC",
@@ -1315,7 +1317,8 @@
       "memory_use": "Memoria grafica",
       "dip_a": "DIP Switch Banco A",
       "dip_b": "DIP Switch Banco B",
-      "service_mode": "Modalità Servizio / Test"
+      "service_mode": "Modalità Servizio / Test",
+      "stream_transport": "Trasporto"
     },
     "desc": {
       "fullscreen": "Passa da schermo intero senza bordi a finestra.",
@@ -1380,7 +1383,8 @@
       "stream_audio_bitrate": "Bitrate audio stereo Opus per lo streaming.",
       "stream_volume": "Volume di riproduzione dello stream audio.",
       "stream_antialiasing": "Ammorbidisce i pixel con filtro bilineare. Disattiva per pixel nitidi.",
-      "stream_scale": "Auto adatta il gioco allo schermo con pixel nitidi. Disattivato invia il fotogramma nativo."
+      "stream_scale": "Auto adatta il gioco allo schermo con pixel nitidi. Disattivato invia il fotogramma nativo.",
+      "stream_transport": "Trasporto dello stream: WebSockets (TCP) o WebTransport (UDP a bassa latenza con FEC), disponibile quando UDP supera il test."
     },
     "value": {
       "on": "Attivo",

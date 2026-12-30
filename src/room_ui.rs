@@ -2401,6 +2401,9 @@ impl RoomUi {
         if let Some(encoder) = room.state.cannot_play(id) {
             let from = r.x + 5.0 * s + seats.len() as f32 * (m.badge + 4.0 * s);
             self.cannot_play_tag(canvas, text, p, r, from, encoder);
+        } else if room.state.fell_back_to_ws(id) {
+            let from = r.x + 5.0 * s + seats.len() as f32 * (m.badge + 4.0 * s);
+            self.ws_fallback_tag(canvas, text, r, from);
         }
 
         let frame = r.inset(0.5 * s);
@@ -2457,6 +2460,26 @@ impl RoomUi {
         let tag = Rect::new(right - w, tile.y + 6.0 * s, w, 24.0 * s);
         canvas.shadow(tag, 6.0 * s, 2.0 * s, 1.0 * s, Rgba(0, 0, 0, 110));
         canvas.rounded(tag, 12.0 * s, p.danger);
+        let base = (tag.x + tag.w / 2.0, tag.y + tag.h / 2.0 + size * BASE);
+        text.draw_centred(canvas, base, &words, size, self.face_b, WHITE);
+    }
+
+    /// **The tag on someone's tile who fell back to WebSockets while the server offers
+    /// WebTransport**: their stream still plays, and the host can see they are on TCP.
+    fn ws_fallback_tag(&self, canvas: &mut Canvas<'_>, text: &mut Text, tile: Rect, from: f32) {
+        let s = self.scale;
+        let e = s * EM;
+        let size = 12.0 * e;
+        let right = tile.x + tile.w - 5.0 * s;
+        let room_for = right - from - 18.0 * s;
+        let long = crate::i18n::t("room.ws_fallback");
+        let short = crate::i18n::t("room.ws_fallback_short");
+        let chosen = if text.width(long, size, self.face_b) <= room_for { long } else { short };
+        let words = text.fit(chosen, size, self.face_b, room_for).into_owned();
+        let w = text.width(&words, size, self.face_b) + 18.0 * s;
+        let tag = Rect::new(right - w, tile.y + 6.0 * s, w, 24.0 * s);
+        canvas.shadow(tag, 6.0 * s, 2.0 * s, 1.0 * s, Rgba(0, 0, 0, 110));
+        canvas.rounded(tag, 12.0 * s, Rgba(0xb4, 0x53, 0x09, 255));
         let base = (tag.x + tag.w / 2.0, tag.y + tag.h / 2.0 + size * BASE);
         text.draw_centred(canvas, base, &words, size, self.face_b, WHITE);
     }
@@ -3079,6 +3102,17 @@ impl RoomUi {
                     self.face_b,
                     p.danger,
                 );
+            } else if room.state.fell_back_to_ws(member.id) {
+                let words = format!("  ·  {}", crate::i18n::t("room.ws_fallback"));
+                let fitted = text.fit(&words, 13.0 * e, self.face_b, name_w - rw).into_owned();
+                text.draw(
+                    canvas,
+                    (tx + rw, row.y + 44.0 * s),
+                    &fitted,
+                    13.0 * e,
+                    self.face_b,
+                    Rgba(0xd9, 0x77, 0x06, 255),
+                );
             }
             let mut cx = row.x + row.w - 8.0 * s - chips_w;
             for seat in seats {
@@ -3667,6 +3701,7 @@ mod tests {
             stuck: None,
             camera: false,
             mic: false,
+            transport: None,
         };
         RoomView {
             state: RoomState {
@@ -3688,6 +3723,7 @@ mod tests {
                 theme: None,
                 encoder: None,
                 speaker: None,
+                webtransport: false,
             },
             you,
             links: (you == 1).then(|| Links { play: "P".into(), watch: "W".into() }),
@@ -4556,6 +4592,7 @@ mod pictures {
                         stuck: (id == 2).then(|| "H.265 full color".into()),
                         camera: id == 2 || id == 3,
                         mic: true,
+                        transport: None,
                     })
                     .collect(),
                 changing: None,
@@ -4563,6 +4600,7 @@ mod pictures {
                 theme: None,
                 encoder: Some("H.265".into()),
                 speaker: (n > 2).then_some(3),
+                webtransport: false,
             },
             you,
             links: (you == 1).then(|| Links { play: "P".into(), watch: "W".into() }),

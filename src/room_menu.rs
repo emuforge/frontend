@@ -155,6 +155,7 @@ mod tests {
             stuck: None,
             camera: false,
             mic: false,
+            transport: None,
         };
         RoomView {
             state: RoomState {
@@ -171,6 +172,7 @@ mod tests {
                 theme: None,
                 encoder: None,
                 speaker: None,
+                webtransport: false,
             },
             you,
             links: None,

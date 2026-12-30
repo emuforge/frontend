@@ -997,7 +997,9 @@
     "looking_for_devices": "Procurando dispositivos...",
     "end_room_desc": "Encerrar o jogo para todos na sala",
     "leave_room_desc": "Sair; o jogo continua para os outros",
-    "leave_room": "Sair da sala"
+    "leave_room": "Sair da sala",
+    "ws_fallback": "WebSockets",
+    "ws_fallback_short": "WS"
   },
   "signin": {
     "oidc_issuer": "Emissor OIDC",
@@ -1315,7 +1317,8 @@
       "memory_use": "Memória gráfica",
       "dip_a": "Chaves DIP A",
       "dip_b": "Chaves DIP B",
-      "service_mode": "Modo serviço / teste"
+      "service_mode": "Modo serviço / teste",
+      "stream_transport": "Transporte"
     },
     "desc": {
       "fullscreen": "Alterna entre tela cheia sem bordas e modo janela.",
@@ -1380,7 +1383,8 @@
       "stream_audio_bitrate": "Bitrate de áudio estéreo Opus para o stream.",
       "stream_volume": "Volume de reprodução do áudio transmitido.",
       "stream_antialiasing": "Suaviza os pixels com filtragem bilinear. Desligue para pixels nítidos.",
-      "stream_scale": "Auto desenha o jogo no tamanho da tela com pixels nítidos. Desligado envia o quadro original do console."
+      "stream_scale": "Auto desenha o jogo no tamanho da tela com pixels nítidos. Desligado envia o quadro original do console.",
+      "stream_transport": "Transporte da transmissão: WebSockets (TCP) ou WebTransport (UDP de baixa latência com FEC), disponível quando UDP passa no teste."
     },
     "value": {
       "on": "Ligado",

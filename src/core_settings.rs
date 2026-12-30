@@ -46,7 +46,8 @@ const APP_SETTINGS: [(&str, &str, Values, i32); 6] = [
 
 /// Streaming settings persisted per-core and per-game inside [`CoreProfileStore`], driving
 /// `emuserver-session` on launch and `selkies-web-core` live via its `window.postMessage` bus.
-pub const STREAM_SETTINGS: [(&str, &str, Values, i32); 14] = [
+pub const STREAM_SETTINGS: [(&str, &str, Values, i32); 15] = [
+    ("stream_transport", "Transport", Values::Choice(&["WebSockets", "WebTransport"]), 0),
     ("stream_stats_overlay", "Stats overlay", Values::Choice(&["Off", "Compact", "Detailed"]), 0),
     ("stream_antialiasing", "Anti-aliasing", Values::Toggle, 0),
     ("stream_scale", "Stream scaling", Values::Choice(forge_app::stream::SCALE_CHOICES), 0),
@@ -111,7 +112,26 @@ pub fn resolve_stream_settings(emulator: &str, profile: &ProfileData) -> BTreeMa
         }
         out.insert("stream_encoder".to_owned(), encoder.to_owned());
     }
+    if !stream_webtransport_available() {
+        out.insert("stream_transport".to_owned(), "WebSockets".to_owned());
+    }
     out
+}
+
+/// Whether both the connected server and this client passed the WebTransport (UDP) smoke test.
+static STREAM_WEBTRANSPORT: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// **Records whether WebTransport (UDP) passed the smoke test** for this server and client.
+/// Only when `true` is the `Transport` option offered in the Streaming menu.
+pub fn set_stream_webtransport_available(available: bool) {
+    STREAM_WEBTRANSPORT.store(available, std::sync::atomic::Ordering::Release);
+}
+
+/// Whether WebTransport (UDP) is currently available for this client and server.
+#[must_use]
+pub fn stream_webtransport_available() -> bool {
+    STREAM_WEBTRANSPORT.load(std::sync::atomic::Ordering::Acquire)
 }
 
 /// What this player's video decoder takes ([`forge_stream::caps`]): the app's decoder, or what a
@@ -147,7 +167,10 @@ pub fn stream_decodes() -> forge_stream::caps::Decodes {
 /// in the room, and are its host's.
 #[must_use]
 pub fn stream_setting_is_own(id: &str) -> bool {
-    matches!(id, "stream_stats_overlay" | "stream_antialiasing" | "stream_volume")
+    matches!(
+        id,
+        "stream_transport" | "stream_stats_overlay" | "stream_antialiasing" | "stream_volume"
+    )
 }
 
 /// Whether a streaming setting is active given the currently resolved streaming values.
@@ -166,6 +189,7 @@ pub fn stream_setting_active(id: &str, resolved: &BTreeMap<String, String>) -> b
     let rate = resolved.get("stream_rate_control").map(String::as_str).unwrap_or("CBR");
     let encoder = resolved.get("stream_encoder").map(String::as_str).unwrap_or("H.264");
     match id {
+        "stream_transport" => stream_webtransport_available(),
         "stream_bitrate" => rate.eq_ignore_ascii_case("CBR"),
         "stream_crf" | "stream_paint_over" => rate.eq_ignore_ascii_case("CRF"),
         "stream_cpu_threads" => is_on("stream_use_cpu"),
@@ -1293,7 +1317,8 @@ pub fn classify(
         "fullscreen" | "aspect" | "integer_scale" | "vsync" | "show_fps" => SettingCategory::Video,
         "volume" => SettingCategory::Audio,
         "rumble" => SettingCategory::Input,
-        "stream_stats_overlay"
+        "stream_transport"
+        | "stream_stats_overlay"
         | "stream_antialiasing"
         | "stream_scale"
         | "stream_encoder"
@@ -1598,6 +1623,7 @@ fn description_for(_emulator: &str, id: &str) -> &'static str {
         "texture_compression" => "core_setting.desc.texture_compression",
         "memory_use" => "core_setting.desc.memory_use",
         "async_shaders" => "core_setting.desc.async_shaders",
+        "stream_transport" => "core_setting.desc.stream_transport",
         "stream_stats_overlay" => "core_setting.desc.stream_stats_overlay",
         "stream_encoder" => "core_setting.desc.stream_encoder",
         "stream_fullcolor" => "core_setting.desc.stream_fullcolor",

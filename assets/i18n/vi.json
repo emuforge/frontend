@@ -997,7 +997,9 @@
     "looking_for_devices": "Đang tìm thiết bị...",
     "end_room_desc": "Kết thúc trò chơi cho mọi người",
     "leave_room_desc": "Rời đi; trò chơi vẫn tiếp tục cho người khác",
-    "leave_room": "Rời phòng"
+    "leave_room": "Rời phòng",
+    "ws_fallback": "WebSockets",
+    "ws_fallback_short": "WS"
   },
   "signin": {
     "oidc_issuer": "Nhà cung cấp OIDC",
@@ -1315,7 +1317,8 @@
       "memory_use": "Bộ nhớ đồ họa",
       "dip_a": "Công tắc DIP Nhóm A",
       "dip_b": "Công tắc DIP Nhóm B",
-      "service_mode": "Chế độ Dịch vụ / Kiểm tra"
+      "service_mode": "Chế độ Dịch vụ / Kiểm tra",
+      "stream_transport": "Truyền tải"
     },
     "desc": {
       "fullscreen": "Chuyển đổi giữa toàn màn hình không viền và cửa sổ.",
@@ -1380,7 +1383,8 @@
       "stream_audio_bitrate": "Tốc độ bit âm thanh stereo Opus cho luồng phát.",
       "stream_volume": "Âm lượng phát lại của luồng âm thanh trực tiếp.",
       "stream_antialiasing": "Làm mịn điểm ảnh. Tắt để giữ điểm ảnh cổ điển sắc nét.",
-      "stream_scale": "Tự động vẽ trò chơi theo kích thước màn hình sắc nét. Tắt sẽ gửi khung hình gốc của máy."
+      "stream_scale": "Tự động vẽ trò chơi theo kích thước màn hình sắc nét. Tắt sẽ gửi khung hình gốc của máy.",
+      "stream_transport": "Giao thức phát luồng: WebSockets (TCP) hoặc WebTransport (UDP độ trễ thấp có FEC), khả dụng khi kiểm tra UDP thành công."
     },
     "value": {
       "on": "Bật",

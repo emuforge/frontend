@@ -997,7 +997,9 @@
     "looking_for_devices": "Wyszukiwanie urządzeń...",
     "end_room_desc": "Zakończ grę dla wszystkich w pokoju",
     "leave_room_desc": "Wyjdź; gra trwa dalej dla innych",
-    "leave_room": "Opuść pokój"
+    "leave_room": "Opuść pokój",
+    "ws_fallback": "WebSockets",
+    "ws_fallback_short": "WS"
   },
   "signin": {
     "oidc_issuer": "Wystawca OIDC",
@@ -1315,7 +1317,8 @@
       "memory_use": "Pamięć graficzna",
       "dip_a": "Przełączniki DIP A",
       "dip_b": "Przełączniki DIP B",
-      "service_mode": "Tryb serwisowy / test"
+      "service_mode": "Tryb serwisowy / test",
+      "stream_transport": "Transport"
     },
     "desc": {
       "fullscreen": "Przełącza między pełnym ekranem bez ramek a oknem.",
@@ -1380,7 +1383,8 @@
       "stream_audio_bitrate": "Bitrate dźwięku stereo Opus dla transmisji.",
       "stream_volume": "Głośność odtwarzania strumienia audio.",
       "stream_antialiasing": "Wygładza piksele filtrem dwuliniowym. Wyłącz dla ostrych pikseli.",
-      "stream_scale": "Auto skaluje grę ostro do ekranu. Wył. wysyła oryginalną klatkę konsoli."
+      "stream_scale": "Auto skaluje grę ostro do ekranu. Wył. wysyła oryginalną klatkę konsoli.",
+      "stream_transport": "Transport strumienia: WebSockets (TCP) lub WebTransport (UDP o niskim opóźnieniu z FEC), dostępny gdy UDP przejdzie test."
     },
     "value": {
       "on": "Wł.",

@@ -997,7 +997,9 @@
     "looking_for_devices": "Søger efter enheder...",
     "end_room_desc": "Afslut spillet for alle i rummet",
     "leave_room_desc": "Forlad; spillet fortsætter for de andre",
-    "leave_room": "Forlad rum"
+    "leave_room": "Forlad rum",
+    "ws_fallback": "WebSockets",
+    "ws_fallback_short": "WS"
   },
   "signin": {
     "oidc_issuer": "OIDC-udsteder",
@@ -1315,7 +1317,8 @@
       "memory_use": "Grafikhukommelse",
       "dip_a": "DIP-switch Bank A",
       "dip_b": "DIP-switch Bank B",
-      "service_mode": "Service- / Testtilstand"
+      "service_mode": "Service- / Testtilstand",
+      "stream_transport": "Transport"
     },
     "desc": {
       "fullscreen": "Skift mellem fuld skærm uden ramme og vindue.",
@@ -1380,7 +1383,8 @@
       "stream_audio_bitrate": "Opus stereo-lydbitrate til live-stream.",
       "stream_volume": "Afspilningslydstyrke for live-lydstream.",
       "stream_antialiasing": "Udglatter pixels bilineært. Slå fra for skarpe retropixels.",
-      "stream_scale": "Auto tegner spillet skarpt i skærmstørrelse. Fra sender konsollens eget billede."
+      "stream_scale": "Auto tegner spillet skarpt i skærmstørrelse. Fra sender konsollens eget billede.",
+      "stream_transport": "Streamtransport: WebSockets (TCP) eller WebTransport (lav-latens UDP med FEC), tilgængelig når UDP består testen."
     },
     "value": {
       "on": "Til",

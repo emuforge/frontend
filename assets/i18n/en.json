@@ -997,7 +997,9 @@
     "looking_for_devices": "Looking for devices...",
     "end_room_desc": "End the game for everyone in the room",
     "leave_room_desc": "Leave; the game goes on for the others",
-    "leave_room": "Leave Room"
+    "leave_room": "Leave Room",
+    "ws_fallback": "WebSockets",
+    "ws_fallback_short": "WS"
   },
   "signin": {
     "oidc_issuer": "OIDC Issuer",
@@ -1315,7 +1317,8 @@
       "memory_use": "Graphics memory",
       "dip_a": "DIP Switch Bank A",
       "dip_b": "DIP Switch Bank B",
-      "service_mode": "Service / Test mode"
+      "service_mode": "Service / Test mode",
+      "stream_transport": "Transport"
     },
     "desc": {
       "fullscreen": "Switch between borderless fullscreen and windowed display.",
@@ -1380,7 +1383,8 @@
       "stream_audio_bitrate": "Opus stereo audio bitrate for the live stream.",
       "stream_volume": "Playback volume of the live audio stream.",
       "stream_antialiasing": "Smooth scaled pixels with bilinear filtering. Turn off for crisp retro pixels.",
-      "stream_scale": "Auto draws the game at the size it takes on your screen, with sharp pixels, like a local window. Off sends the console's own frame for the browser to stretch."
+      "stream_scale": "Auto draws the game at the size it takes on your screen, with sharp pixels, like a local window. Off sends the console's own frame for the browser to stretch.",
+      "stream_transport": "Stream transport: WebSockets (TCP) or WebTransport (low-latency UDP with FEC), available when UDP passes the smoke test."
     },
     "value": {
       "on": "On",

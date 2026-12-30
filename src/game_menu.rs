@@ -9021,6 +9021,7 @@ mod tests {
                 stuck: None,
                 camera: false,
                 mic: false,
+                transport: None,
             });
             RoomView { state, you: 1, ..RoomView::default() }
         };

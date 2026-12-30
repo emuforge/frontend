@@ -997,7 +997,9 @@
     "looking_for_devices": "正在查找设备...",
     "end_room_desc": "为房间内所有人结束游戏",
     "leave_room_desc": "离开；其他人可继续游玩",
-    "leave_room": "离开房间"
+    "leave_room": "离开房间",
+    "ws_fallback": "WebSockets",
+    "ws_fallback_short": "WS"
   },
   "signin": {
     "oidc_issuer": "OIDC 签发者",
@@ -1315,7 +1317,8 @@
       "memory_use": "显存占用",
       "dip_a": "DIP 开关组 A",
       "dip_b": "DIP 开关组 B",
-      "service_mode": "服务 / 测试模式"
+      "service_mode": "服务 / 测试模式",
+      "stream_transport": "传输方式"
     },
     "desc": {
       "fullscreen": "在无边框全屏与窗口模式之间切换。",
@@ -1380,7 +1383,8 @@
       "stream_audio_bitrate": "实时串流的 Opus 立体声音频码率。",
       "stream_volume": "实时音频串流的播放音量。",
       "stream_antialiasing": "使用双线性过滤平滑像素。关闭以保持锐利复古像素。",
-      "stream_scale": "自动按屏幕大小以锐利像素渲染，类似本地窗口。关闭则直接发送主机原始帧。"
+      "stream_scale": "自动按屏幕大小以锐利像素渲染，类似本地窗口。关闭则直接发送主机原始帧。",
+      "stream_transport": "串流传输方式：WebSockets (TCP) 或 WebTransport (带 FEC 的低延迟 UDP)，仅在通过 UDP 检测时可用。"
     },
     "value": {
       "on": "开",

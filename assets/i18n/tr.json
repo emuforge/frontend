@@ -997,7 +997,9 @@
     "looking_for_devices": "Cihazlar aranıyor...",
     "end_room_desc": "Odadaki herkes için oyunu sonlandır",
     "leave_room_desc": "Ayrıl; oyun diğerleri için devam eder",
-    "leave_room": "Odadan Ayrıl"
+    "leave_room": "Odadan Ayrıl",
+    "ws_fallback": "WebSockets",
+    "ws_fallback_short": "WS"
   },
   "signin": {
     "oidc_issuer": "OIDC Sağlayıcı",
@@ -1315,7 +1317,8 @@
       "memory_use": "Grafik belleği",
       "dip_a": "DIP Anahtar Bankası A",
       "dip_b": "DIP Anahtar Bankası B",
-      "service_mode": "Servis / Test modu"
+      "service_mode": "Servis / Test modu",
+      "stream_transport": "Aktarım"
     },
     "desc": {
       "fullscreen": "Çerçevesiz tam ekran ile pencere modu arasında geçiş yapar.",
@@ -1380,7 +1383,8 @@
       "stream_audio_bitrate": "Canlı yayın için Opus stereo ses bit hızı.",
       "stream_volume": "Canlı ses yayınının çalma seviyesi.",
       "stream_antialiasing": "Pikselleri yumuşatır. Keskin retro pikseller için kapatın.",
-      "stream_scale": "Otomatik, oyunu ekran boyutunda keskin piksellerle çizer. Kapalı, ham konsol karesini gönderir."
+      "stream_scale": "Otomatik, oyunu ekran boyutunda keskin piksellerle çizer. Kapalı, ham konsol karesini gönderir.",
+      "stream_transport": "Akış aktarımı: WebSockets (TCP) veya WebTransport (FEC ile düşük gecikmeli UDP), UDP testi geçtiğinde kullanılabilir."
     },
     "value": {
       "on": "Açık",

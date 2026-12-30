@@ -997,7 +997,9 @@
     "looking_for_devices": "デバイスを検索中...",
     "end_room_desc": "ルーム全員のゲームを終了",
     "leave_room_desc": "退出 (他の参加者は続行)",
-    "leave_room": "ルームを退出"
+    "leave_room": "ルームを退出",
+    "ws_fallback": "WebSockets",
+    "ws_fallback_short": "WS"
   },
   "signin": {
     "oidc_issuer": "OIDC発行者",
@@ -1315,7 +1317,8 @@
       "memory_use": "グラフィックメモリ",
       "dip_a": "DIPスイッチ A",
       "dip_b": "DIPスイッチ B",
-      "service_mode": "サービス / テストモード"
+      "service_mode": "サービス / テストモード",
+      "stream_transport": "トランスポート"
     },
     "desc": {
       "fullscreen": "ボーダーレス全画面とウィンドウ表示を切り替えます。",
@@ -1380,7 +1383,8 @@
       "stream_audio_bitrate": "ライブ配信用のOpusステレオ音声ビットレート。",
       "stream_volume": "ライブ音声ストリームの再生音量。",
       "stream_antialiasing": "バイリニア補間で滑らかにします。くっきりドットはオフにしてください。",
-      "stream_scale": "自動は画面サイズに合わせてくっきり描画します。オフは実機解像度のまま送信します。"
+      "stream_scale": "自動は画面サイズに合わせてくっきり描画します。オフは実機解像度のまま送信します。",
+      "stream_transport": "ストリーム転送方式: WebSockets (TCP) または WebTransport (FEC付き低遅延UDP)。UDPテスト通過時に利用可能です。"
     },
     "value": {
       "on": "オン",
