@@ -548,7 +548,19 @@
       "switching": "Trocando...",
       "downloading": "Baixando...",
       "libretro_set": "Pasta de núcleos libretro: {path}",
-      "libretro_unset": "Pasta de núcleos libretro: não definida (use --libretro DIR ou libretro = DIR em settings.txt)"
+      "libretro_unset": "Pasta de núcleos libretro: não definida (use --libretro DIR ou libretro = DIR em settings.txt)",
+      "refresh": "Atualizar",
+      "refreshing": "Atualizando núcleos do disco...",
+      "refreshed_no_changes": "Atualizado: {count} núcleos no disco (sem alterações)",
+      "refreshed_changes": "Atualizado: {count} núcleos no disco ({changes})",
+      "checking_updates": "Verificando atualizações de núcleos...",
+      "updates_disabled": "Os downloads de núcleos estão desativados neste servidor",
+      "update_check_failed": "Falha ao verificar atualizações de núcleos: {error}",
+      "updated_cores": "{count} núcleo(s) atualizado(s): {list}",
+      "server_cores_status": "{count} núcleos prontos neste servidor",
+      "change_added": "{count} adicionado(s)",
+      "change_updated": "{count} atualizado(s)",
+      "change_removed": "{count} removido(s)"
     },
     "core_settings": {
       "video": "Vídeo",

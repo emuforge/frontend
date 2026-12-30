@@ -548,7 +548,19 @@
       "switching": "Switching...",
       "downloading": "Downloading...",
       "libretro_set": "Libretro cores folder: {path}",
-      "libretro_unset": "Libretro cores folder: not set (pass --libretro DIR or add libretro = DIR in settings.txt)"
+      "libretro_unset": "Libretro cores folder: not set (pass --libretro DIR or add libretro = DIR in settings.txt)",
+      "refresh": "Refresh",
+      "refreshing": "Refreshing cores from disk...",
+      "refreshed_no_changes": "Refreshed: {count} cores on disk (no changes)",
+      "refreshed_changes": "Refreshed: {count} cores on disk ({changes})",
+      "checking_updates": "Checking for core updates...",
+      "updates_disabled": "Core downloads are disabled on this server",
+      "update_check_failed": "Core update check failed: {error}",
+      "updated_cores": "Updated {count} core(s): {list}",
+      "server_cores_status": "{count} cores ready on this server",
+      "change_added": "{count} added",
+      "change_updated": "{count} updated",
+      "change_removed": "{count} removed"
     },
     "core_settings": {
       "video": "Video",

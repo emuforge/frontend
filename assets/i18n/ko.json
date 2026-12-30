@@ -548,7 +548,19 @@
       "switching": "전환 중...",
       "downloading": "다운로드 중...",
       "libretro_set": "Libretro 코어 폴더: {path}",
-      "libretro_unset": "Libretro 코어 폴더: 미설정 (--libretro DIR 또는 settings.txt에 libretro = DIR 추가)"
+      "libretro_unset": "Libretro 코어 폴더: 미설정 (--libretro DIR 또는 settings.txt에 libretro = DIR 추가)",
+      "refresh": "새로고침",
+      "refreshing": "디스크에서 코어를 새로고침하는 중...",
+      "refreshed_no_changes": "새로고침 완료: 디스크에 코어 {count}개 (변경 없음)",
+      "refreshed_changes": "새로고침 완료: 디스크에 코어 {count}개 ({changes})",
+      "checking_updates": "코어 업데이트 확인 중...",
+      "updates_disabled": "이 서버에서는 코어 다운로드가 비활성화되어 있습니다",
+      "update_check_failed": "코어 업데이트 확인 실패: {error}",
+      "updated_cores": "코어 {count}개 업데이트됨: {list}",
+      "server_cores_status": "이 서버에서 코어 {count}개 사용 가능",
+      "change_added": "{count}개 추가",
+      "change_updated": "{count}개 업데이트",
+      "change_removed": "{count}개 제거"
     },
     "core_settings": {
       "video": "비디오",

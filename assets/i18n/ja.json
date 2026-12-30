@@ -548,7 +548,19 @@
       "switching": "切替中...",
       "downloading": "ダウンロード中...",
       "libretro_set": "Libretroコアフォルダー: {path}",
-      "libretro_unset": "Libretroフォルダー: 未設定（--libretro DIR または settings.txt に libretro = DIR を指定）"
+      "libretro_unset": "Libretroフォルダー: 未設定（--libretro DIR または settings.txt に libretro = DIR を指定）",
+      "refresh": "再読み込み",
+      "refreshing": "ディスクからコアを再読み込み中...",
+      "refreshed_no_changes": "再読み込み完了: ディスク上に {count} 個のコア (変更なし)",
+      "refreshed_changes": "再読み込み完了: ディスク上に {count} 個のコア ({changes})",
+      "checking_updates": "コアの更新を確認中...",
+      "updates_disabled": "このサーバーではコアのダウンロードが無効です",
+      "update_check_failed": "コアの更新確認に失敗しました: {error}",
+      "updated_cores": "{count} 個のコアを更新しました: {list}",
+      "server_cores_status": "このサーバーで {count} 個のコアが利用可能",
+      "change_added": "{count} 件追加",
+      "change_updated": "{count} 件更新",
+      "change_removed": "{count} 件削除"
     },
     "core_settings": {
       "video": "映像",

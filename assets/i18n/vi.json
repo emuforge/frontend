@@ -548,7 +548,19 @@
       "switching": "Đang chuyển...",
       "downloading": "Đang tải...",
       "libretro_set": "Thư mục lõi libretro: {path}",
-      "libretro_unset": "Thư mục libretro: chưa đặt (dùng --libretro DIR hoặc libretro = DIR trong settings.txt)"
+      "libretro_unset": "Thư mục libretro: chưa đặt (dùng --libretro DIR hoặc libretro = DIR trong settings.txt)",
+      "refresh": "Làm mới",
+      "refreshing": "Đang làm mới lõi từ đĩa...",
+      "refreshed_no_changes": "Đã làm mới: {count} lõi trên đĩa (không có thay đổi)",
+      "refreshed_changes": "Đã làm mới: {count} lõi trên đĩa ({changes})",
+      "checking_updates": "Đang kiểm tra bản cập nhật lõi...",
+      "updates_disabled": "Tải xuống lõi bị tắt trên máy chủ này",
+      "update_check_failed": "Kiểm tra cập nhật lõi thất bại: {error}",
+      "updated_cores": "Đã cập nhật {count} lõi: {list}",
+      "server_cores_status": "{count} lõi sẵn sàng trên máy chủ này",
+      "change_added": "thêm {count}",
+      "change_updated": "cập nhật {count}",
+      "change_removed": "xóa {count}"
     },
     "core_settings": {
       "video": "Hình ảnh",

@@ -548,7 +548,19 @@
       "switching": "Wechselt...",
       "downloading": "Herunterladen...",
       "libretro_set": "Libretro-Core-Ordner: {path}",
-      "libretro_unset": "Libretro-Ordner: nicht gesetzt (--libretro DIR oder libretro = DIR in settings.txt)"
+      "libretro_unset": "Libretro-Ordner: nicht gesetzt (--libretro DIR oder libretro = DIR in settings.txt)",
+      "refresh": "Aktualisieren",
+      "refreshing": "Kerne werden vom Datenträger neu geladen...",
+      "refreshed_no_changes": "Aktualisiert: {count} Kerne auf dem Datenträger (keine Änderungen)",
+      "refreshed_changes": "Aktualisiert: {count} Kerne auf dem Datenträger ({changes})",
+      "checking_updates": "Suche nach Kern-Updates...",
+      "updates_disabled": "Kern-Downloads sind auf diesem Server deaktiviert",
+      "update_check_failed": "Prüfung auf Kern-Updates fehlgeschlagen: {error}",
+      "updated_cores": "{count} Kern(e) aktualisiert: {list}",
+      "server_cores_status": "{count} Kerne auf diesem Server bereit",
+      "change_added": "{count} hinzugefügt",
+      "change_updated": "{count} aktualisiert",
+      "change_removed": "{count} entfernt"
     },
     "core_settings": {
       "video": "Video",

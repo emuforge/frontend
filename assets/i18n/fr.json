@@ -548,7 +548,19 @@
       "switching": "Changement...",
       "downloading": "Téléchargement...",
       "libretro_set": "Dossier des cœurs libretro : {path}",
-      "libretro_unset": "Dossier libretro : non défini (utilisez --libretro DIR ou libretro = DIR dans settings.txt)"
+      "libretro_unset": "Dossier libretro : non défini (utilisez --libretro DIR ou libretro = DIR dans settings.txt)",
+      "refresh": "Actualiser",
+      "refreshing": "Actualisation des coeurs depuis le disque...",
+      "refreshed_no_changes": "Actualisé : {count} coeurs sur le disque (aucun changement)",
+      "refreshed_changes": "Actualisé : {count} coeurs sur le disque ({changes})",
+      "checking_updates": "Recherche de mises à jour des coeurs...",
+      "updates_disabled": "Le téléchargement des coeurs est désactivé sur ce serveur",
+      "update_check_failed": "Échec de la vérification des mises à jour : {error}",
+      "updated_cores": "{count} coeur(s) mis à jour : {list}",
+      "server_cores_status": "{count} coeurs prêts sur ce serveur",
+      "change_added": "{count} ajouté(s)",
+      "change_updated": "{count} mis à jour",
+      "change_removed": "{count} supprimé(s)"
     },
     "core_settings": {
       "video": "Vidéo",

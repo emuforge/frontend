@@ -548,7 +548,19 @@
       "switching": "正在切換...",
       "downloading": "正在下載...",
       "libretro_set": "Libretro 核心資料夾：{path}",
-      "libretro_unset": "Libretro 核心資料夾：未設定（可傳入 --libretro DIR 或在 settings.txt 中新增 libretro = DIR）"
+      "libretro_unset": "Libretro 核心資料夾：未設定（可傳入 --libretro DIR 或在 settings.txt 中新增 libretro = DIR）",
+      "refresh": "重新整理",
+      "refreshing": "正在從磁碟重新整理核心...",
+      "refreshed_no_changes": "已重新整理: 磁碟上有 {count} 個核心 (無變更)",
+      "refreshed_changes": "已重新整理: 磁碟上有 {count} 個核心 ({changes})",
+      "checking_updates": "正在檢查核心更新...",
+      "updates_disabled": "此伺服器已停用核心下載",
+      "update_check_failed": "檢查核心更新失敗: {error}",
+      "updated_cores": "已更新 {count} 個核心: {list}",
+      "server_cores_status": "此伺服器已有 {count} 個核心就緒",
+      "change_added": "新增 {count} 個",
+      "change_updated": "更新 {count} 個",
+      "change_removed": "移除 {count} 個"
     },
     "core_settings": {
       "video": "視訊",

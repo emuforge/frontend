@@ -548,7 +548,19 @@
       "switching": "Skifter...",
       "downloading": "Henter...",
       "libretro_set": "Libretro-kernemappe: {path}",
-      "libretro_unset": "Libretro-mappe: ikke angivet (--libretro DIR eller libretro = DIR i settings.txt)"
+      "libretro_unset": "Libretro-mappe: ikke angivet (--libretro DIR eller libretro = DIR i settings.txt)",
+      "refresh": "Opdater",
+      "refreshing": "Opdaterer kerner fra disk...",
+      "refreshed_no_changes": "Opdateret: {count} kerner på disk (ingen ændringer)",
+      "refreshed_changes": "Opdateret: {count} kerner på disk ({changes})",
+      "checking_updates": "Søger efter kerneopdateringer...",
+      "updates_disabled": "Kernedownloads er deaktiveret på denne server",
+      "update_check_failed": "Kerneopdateringstjek mislykkedes: {error}",
+      "updated_cores": "Opdaterede {count} kerne(r): {list}",
+      "server_cores_status": "{count} kerner klar på denne server",
+      "change_added": "{count} tilføjet",
+      "change_updated": "{count} opdateret",
+      "change_removed": "{count} fjernet"
     },
     "core_settings": {
       "video": "Video",

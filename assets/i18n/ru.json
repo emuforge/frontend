@@ -548,7 +548,19 @@
       "switching": "Переключение...",
       "downloading": "Загрузка...",
       "libretro_set": "Папка ядер libretro: {path}",
-      "libretro_unset": "Папка libretro: не задана (--libretro DIR или libretro = DIR в settings.txt)"
+      "libretro_unset": "Папка libretro: не задана (--libretro DIR или libretro = DIR в settings.txt)",
+      "refresh": "Обновить",
+      "refreshing": "Обновление ядер с диска...",
+      "refreshed_no_changes": "Обновлено: {count} ядер на диске (без изменений)",
+      "refreshed_changes": "Обновлено: {count} ядер на диске ({changes})",
+      "checking_updates": "Проверка обновлений ядер...",
+      "updates_disabled": "Загрузка ядер отключена на этом сервере",
+      "update_check_failed": "Не удалось проверить обновления ядер: {error}",
+      "updated_cores": "Обновлено ядер ({count}): {list}",
+      "server_cores_status": "На сервере готово ядер: {count}",
+      "change_added": "добавлено: {count}",
+      "change_updated": "обновлено: {count}",
+      "change_removed": "удалено: {count}"
     },
     "core_settings": {
       "video": "Видео",

@@ -548,7 +548,19 @@
       "switching": "Przełączanie...",
       "downloading": "Pobieranie...",
       "libretro_set": "Folder rdzeni libretro: {path}",
-      "libretro_unset": "Folder libretro: nie ustawiono (użyj --libretro DIR lub libretro = DIR w settings.txt)"
+      "libretro_unset": "Folder libretro: nie ustawiono (użyj --libretro DIR lub libretro = DIR w settings.txt)",
+      "refresh": "Odśwież",
+      "refreshing": "Odświeżanie rdzeni z dysku...",
+      "refreshed_no_changes": "Odświeżono: {count} rdzeni na dysku (bez zmian)",
+      "refreshed_changes": "Odświeżono: {count} rdzeni na dysku ({changes})",
+      "checking_updates": "Sprawdzanie aktualizacji rdzeni...",
+      "updates_disabled": "Pobieranie rdzeni jest wyłączone na tym serwerze",
+      "update_check_failed": "Sprawdzanie aktualizacji rdzeni nie powiodło się: {error}",
+      "updated_cores": "Zaktualizowano {count} rdzeń/rdzenie: {list}",
+      "server_cores_status": "{count} rdzeni gotowych na tym serwerze",
+      "change_added": "{count} dodano",
+      "change_updated": "{count} zaktualizowano",
+      "change_removed": "{count} usunięto"
     },
     "core_settings": {
       "video": "Wideo",

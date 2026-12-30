@@ -548,7 +548,19 @@
       "switching": "Değiştiriliyor...",
       "downloading": "İndiriliyor...",
       "libretro_set": "Libretro çekirdek klasörü: {path}",
-      "libretro_unset": "Libretro klasörü: ayarlanmadı (--libretro DIR veya settings.txt içinde libretro = DIR)"
+      "libretro_unset": "Libretro klasörü: ayarlanmadı (--libretro DIR veya settings.txt içinde libretro = DIR)",
+      "refresh": "Yenile",
+      "refreshing": "Çekirdekler diskten yenileniyor...",
+      "refreshed_no_changes": "Yenilendi: diskte {count} çekirdek (değişiklik yok)",
+      "refreshed_changes": "Yenilendi: diskte {count} çekirdek ({changes})",
+      "checking_updates": "Çekirdek güncellemeleri kontrol ediliyor...",
+      "updates_disabled": "Bu sunucuda çekirdek indirmeleri devre dışı",
+      "update_check_failed": "Çekirdek güncelleme kontrolü başarısız: {error}",
+      "updated_cores": "{count} çekirdek güncellendi: {list}",
+      "server_cores_status": "Bu sunucuda {count} çekirdek hazır",
+      "change_added": "{count} eklendi",
+      "change_updated": "{count} güncellendi",
+      "change_removed": "{count} kaldırıldı"
     },
     "core_settings": {
       "video": "Görüntü",

@@ -445,10 +445,87 @@ pub struct UpdateSnapshot {
     pub cores: HashMap<String, CoreState>,
 }
 
+/// Summary of a synchronous on-disk core scan (`<data_dir>/cores/` + `EMUFORGE_CORES_DIR`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DiskCoreScan {
+    /// Total cores currently available on disk after reconciliation.
+    pub total: usize,
+    /// Number of cores sourced from `EMUFORGE_CORES_DIR` (developer own builds).
+    pub own_count: usize,
+    /// Emulator IDs newly discovered on disk.
+    pub added: Vec<String>,
+    /// Emulator IDs whose on-disk library changed (path, size, mtime, or version).
+    pub updated: Vec<String>,
+    /// Emulator IDs removed because their files are no longer on disk.
+    pub removed: Vec<String>,
+}
+
+impl DiskCoreScan {
+    /// Returns `true` when any core was added, replaced/updated, or removed on disk.
+    #[must_use]
+    pub fn changed(&self) -> bool {
+        !self.added.is_empty() || !self.updated.is_empty() || !self.removed.is_empty()
+    }
+
+    /// Formats a localized user-facing summary of the disk scan result.
+    #[must_use]
+    pub fn format_feedback(&self) -> String {
+        format_disk_refresh_feedback(
+            self.total,
+            self.added.len(),
+            self.updated.len(),
+            self.removed.len(),
+        )
+    }
+}
+
+/// Formats localized user-facing feedback for a disk core refresh (native or server).
+#[must_use]
+pub fn format_disk_refresh_feedback(
+    total: usize,
+    added: usize,
+    updated: usize,
+    removed: usize,
+) -> String {
+    let mut parts = Vec::new();
+    if added > 0 {
+        parts
+            .push(crate::i18n::tf("settings.cores.change_added", &[("count", &added.to_string())]));
+    }
+    if updated > 0 {
+        parts.push(crate::i18n::tf(
+            "settings.cores.change_updated",
+            &[("count", &updated.to_string())],
+        ));
+    }
+    if removed > 0 {
+        parts.push(crate::i18n::tf(
+            "settings.cores.change_removed",
+            &[("count", &removed.to_string())],
+        ));
+    }
+    if parts.is_empty() {
+        crate::i18n::tf("settings.cores.refreshed_no_changes", &[("count", &total.to_string())])
+    } else {
+        crate::i18n::tf(
+            "settings.cores.refreshed_changes",
+            &[("count", &total.to_string()), ("changes", &parts.join(", "))],
+        )
+    }
+}
+
 // --- Process-wide dynamic `forge-c` core registry ---
 
 #[cfg(not(target_family = "wasm"))]
 static REGISTRY: OnceLock<RwLock<HashMap<String, &'static Found>>> = OnceLock::new();
+#[cfg(not(target_family = "wasm"))]
+type ProbeCache = HashMap<PathBuf, (u64, u128, &'static Found)>;
+#[cfg(not(target_family = "wasm"))]
+static PROBE_CACHE: OnceLock<RwLock<ProbeCache>> = OnceLock::new();
+#[cfg(not(target_family = "wasm"))]
+type StampMap = HashMap<String, (PathBuf, u64, u128)>;
+#[cfg(not(target_family = "wasm"))]
+static LOADED_STAMPS: OnceLock<RwLock<StampMap>> = OnceLock::new();
 #[cfg(target_family = "wasm")]
 static WASM_CORES: RwLock<Vec<&'static Found>> = RwLock::new(Vec::new());
 static REGISTRY_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -604,6 +681,12 @@ impl CoreUpdater {
         UpdateSnapshot { phase: UpdatePhase::Idle, cores }
     }
 
+    /// No-op on WebAssembly (server handles disk refresh via `server_refresh_cores`).
+    #[must_use]
+    pub fn refresh_from_disk(&self) -> DiskCoreScan {
+        DiskCoreScan { total: loaded_count(), ..DiskCoreScan::default() }
+    }
+
     /// No-op on WebAssembly.
     pub fn sync_async(&self, _targets: Vec<String>, _channels: HashMap<String, Channel>) {}
 
@@ -721,10 +804,88 @@ pub fn all_loaded() -> Vec<&'static Found> {
 #[cfg(not(target_family = "wasm"))]
 pub fn register(found: Found) -> &'static Found {
     let name = found.name.clone();
+    let path = found.library.clone();
+    let stamp = file_stamp(&path);
     let leaked: &'static Found = Box::leak(Box::new(found));
+    if let Some((len, mtime)) = stamp {
+        PROBE_CACHE
+            .get_or_init(|| RwLock::new(HashMap::new()))
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(path.clone(), (len, mtime, leaked));
+        LOADED_STAMPS
+            .get_or_init(|| RwLock::new(HashMap::new()))
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(name.clone(), (path, len, mtime));
+    }
     registry().write().unwrap_or_else(PoisonError::into_inner).insert(name, leaked);
     REGISTRY_GEN.fetch_add(1, std::sync::atomic::Ordering::Release);
     leaked
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn file_stamp(path: &Path) -> Option<(u64, u128)> {
+    let meta = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_millis());
+    Some((meta.len(), mtime))
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn collect_library_candidates(dir: &Path) -> Vec<PathBuf> {
+    let ext = std::env::consts::DLL_EXTENSION;
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut candidates = Vec::new();
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext)) {
+            candidates.push(p);
+        } else if p.is_dir() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("framework")) {
+            if let Some(stem) = p.file_stem() {
+                let bin = p.join(stem);
+                if bin.is_file() {
+                    candidates.push(bin);
+                }
+            }
+        } else if p.is_dir()
+            && let Ok(sub) = std::fs::read_dir(&p)
+        {
+            for sub_entry in sub.flatten() {
+                let sp = sub_entry.path();
+                if sp.is_file() && sp.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext)) {
+                    candidates.push(sp);
+                }
+            }
+        }
+    }
+    candidates.sort();
+    candidates
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn probe_cached(path: &Path) -> Option<(&'static Found, u64, u128)> {
+    let (len, mtime) = file_stamp(path)?;
+    let cache = PROBE_CACHE.get_or_init(|| RwLock::new(HashMap::new()));
+    if let Some(&(c_len, c_mtime, found)) =
+        cache.read().unwrap_or_else(PoisonError::into_inner).get(path)
+        && c_len == len
+        && c_mtime == mtime
+    {
+        return Some((found, len, mtime));
+    }
+    let found = Found::probe(path).ok()?;
+    let leaked: &'static Found = Box::leak(Box::new(found));
+    cache
+        .write()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(path.to_path_buf(), (len, mtime, leaked));
+    Some((leaked, len, mtime))
 }
 
 /// The emulators whose cores are a developer's own (`EMUFORGE_CORES_DIR`). No update replaces them.
@@ -741,33 +902,58 @@ pub fn cores_dir(data_dir: &Path) -> PathBuf {
 /// directories such as a local dev build dir or Android's `nativeLibraryDir`).
 #[cfg(not(target_family = "wasm"))]
 pub fn load_installed(data_dir: &Path) -> usize {
-    let mut count = 0;
+    reload_from_disk(data_dir).total
+}
+
+/// Reconciles the process-wide core registry with what is currently on disk in
+/// `<data_dir>/cores/`, `EMUFORGE_CORES_DIR`, and any bundled platform directories.
+///
+/// Unchanged libraries are reused from the stat cache without re-probing; deleted files are
+/// evicted immediately and newly added or replaced libraries are probed and registered.
+#[cfg(not(target_family = "wasm"))]
+pub fn reload_from_disk(data_dir: &Path) -> DiskCoreScan {
+    let prev_reg: HashMap<String, &'static Found> =
+        registry().read().unwrap_or_else(PoisonError::into_inner).clone();
+    let prev_stamps: StampMap = LOADED_STAMPS
+        .get_or_init(|| RwLock::new(HashMap::new()))
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+
+    let mut next_reg: HashMap<String, &'static Found> = HashMap::new();
+    let mut next_stamps: StampMap = HashMap::new();
+    let mut next_own: Vec<String> = Vec::new();
+
+    // Standard downloaded cores in `<data_dir>/cores/`.
     let dir = cores_dir(data_dir);
-    for found in Found::find(&dir) {
-        log::info!(
-            target: "core",
-            "loaded forge-c core {} {} ({})",
-            found.name,
-            found.version,
-            found.library.display()
-        );
-        register(found);
-        count += 1;
+    for path in collect_library_candidates(&dir) {
+        if let Some((found, len, mtime)) = probe_cached(&path) {
+            next_stamps.insert(found.name.clone(), (path, len, mtime));
+            next_reg.insert(found.name.clone(), found);
+        }
     }
+    // Prefer the exact library referenced by `installed.json` when multiple versions sit in a dir.
+    for entry in CATALOG {
+        if let Some(meta) = read_installed_meta(data_dir, entry.emulator_id) {
+            let preferred = dir.join(entry.emulator_id).join(&meta.library);
+            if let Some((found, len, mtime)) = probe_cached(&preferred) {
+                next_stamps.insert(found.name.clone(), (preferred, len, mtime));
+                next_reg.insert(found.name.clone(), found);
+            }
+        }
+    }
+
     // Optional developer override directory (`EMUFORGE_CORES_DIR`) for local core testing.
     if let Ok(extra) = std::env::var("EMUFORGE_CORES_DIR") {
         for part in std::env::split_paths(&extra) {
-            for found in Found::find(&part) {
-                log::info!(
-                    target: "core",
-                    "loaded forge-c core {} {} from EMUFORGE_CORES_DIR ({})",
-                    found.name,
-                    found.version,
-                    found.library.display()
-                );
-                OWN_CORES.write().unwrap_or_else(PoisonError::into_inner).push(found.name.clone());
-                register(found);
-                count += 1;
+            for path in collect_library_candidates(&part) {
+                if let Some((found, len, mtime)) = probe_cached(&path) {
+                    if !next_own.contains(&found.name) {
+                        next_own.push(found.name.clone());
+                    }
+                    next_stamps.insert(found.name.clone(), (path, len, mtime));
+                    next_reg.insert(found.name.clone(), found);
+                }
             }
         }
     }
@@ -775,6 +961,13 @@ pub fn load_installed(data_dir: &Path) -> usize {
     {
         // On Android, pre-built arm64-v8a cores are bundled directly in the APK's nativeLibraryDir.
         for entry in CATALOG {
+            if next_reg.contains_key(entry.emulator_id) {
+                continue;
+            }
+            if let Some(&existing) = prev_reg.get(entry.emulator_id) {
+                next_reg.insert(existing.name.clone(), existing);
+                continue;
+            }
             for candidate in [
                 format!("lib{}_libretro_android.so", entry.emulator_id),
                 format!("lib{}_core.so", entry.emulator_id),
@@ -782,8 +975,9 @@ pub fn load_installed(data_dir: &Path) -> usize {
                 match Found::probe(Path::new(&candidate)) {
                     Ok(found) => {
                         log::info!(target: "core", "loaded bundled Android core {}", found.name);
-                        register(found);
-                        count += 1;
+                        let name = found.name.clone();
+                        let leaked: &'static Found = Box::leak(Box::new(found));
+                        next_reg.insert(name, leaked);
                         break;
                     }
                     Err(err) if candidate.ends_with("_core.so") => {
@@ -804,28 +998,72 @@ pub fn load_installed(data_dir: &Path) -> usize {
         if let Ok(exe) = std::env::current_exe()
             && let Some(frameworks) = exe.parent().map(|dir| dir.join("Frameworks"))
         {
-            for found in Found::find(&frameworks) {
-                log::info!(
-                    target: "core",
-                    "loaded bundled iOS core {} {} ({})",
-                    found.name,
-                    found.version,
-                    found.library.display()
-                );
-                register(found);
-                count += 1;
+            for path in collect_library_candidates(&frameworks) {
+                if let Some((found, len, mtime)) = probe_cached(&path) {
+                    next_stamps.insert(found.name.clone(), (path, len, mtime));
+                    next_reg.insert(found.name.clone(), found);
+                }
             }
         }
     }
-    count
+
+    let mut added = Vec::new();
+    let mut updated = Vec::new();
+    let mut removed = Vec::new();
+    for (id, found) in &next_reg {
+        match prev_reg.get(id) {
+            None => added.push(id.clone()),
+            Some(old) => {
+                let stamp_changed = prev_stamps.get(id) != next_stamps.get(id);
+                if stamp_changed || old.version != found.version || old.library != found.library {
+                    updated.push(id.clone());
+                }
+            }
+        }
+    }
+    for id in prev_reg.keys() {
+        if !next_reg.contains_key(id) {
+            removed.push(id.clone());
+        }
+    }
+    added.sort();
+    updated.sort();
+    removed.sort();
+    next_own.sort();
+
+    let total = next_reg.len();
+    let own_count = next_own.len();
+    {
+        let mut status = core_status_map().write().unwrap_or_else(PoisonError::into_inner);
+        for id in next_reg.keys() {
+            status.remove(id);
+        }
+    }
+    *registry().write().unwrap_or_else(PoisonError::into_inner) = next_reg;
+    *LOADED_STAMPS
+        .get_or_init(|| RwLock::new(HashMap::new()))
+        .write()
+        .unwrap_or_else(PoisonError::into_inner) = next_stamps;
+    *OWN_CORES.write().unwrap_or_else(PoisonError::into_inner) = next_own;
+
+    let scan = DiskCoreScan { total, own_count, added, updated, removed };
+    if scan.changed() {
+        REGISTRY_GEN.fetch_add(1, std::sync::atomic::Ordering::Release);
+    }
+    scan
 }
 
-/// Reads `installed.json` for `emulator_id` if present on disk.
+/// Reads `installed.json` for `emulator_id` if present on disk and its library file still exists.
 #[must_use]
 pub fn read_installed_meta(data_dir: &Path, emulator_id: &str) -> Option<InstalledMeta> {
-    let path = cores_dir(data_dir).join(emulator_id).join("installed.json");
+    let dir = cores_dir(data_dir).join(emulator_id);
+    let path = dir.join("installed.json");
     let text = std::fs::read_to_string(path).ok()?;
-    serde_json::from_str(&text).ok()
+    let meta: InstalledMeta = serde_json::from_str(&text).ok()?;
+    if meta.library.is_empty() || !dir.join(&meta.library).is_file() {
+        return None;
+    }
+    Some(meta)
 }
 
 // --- Hub manifest schema ---
@@ -1069,6 +1307,40 @@ impl CoreUpdater {
         self.state.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
+    /// Re-reads what cores are currently present on disk (`<data_dir>/cores/` + `EMUFORGE_CORES_DIR`)
+    /// and reconciles the registry and snapshot immediately without hitting the network.
+    #[must_use]
+    pub fn refresh_from_disk(&self) -> DiskCoreScan {
+        let scan = reload_from_disk(&self.data_dir);
+        {
+            let mut snap = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            for entry in CATALOG {
+                let id = entry.emulator_id;
+                let installed = read_installed_meta(&self.data_dir, id);
+                let has_loaded = loaded(id).is_some();
+                let cs = snap.cores.entry(id.to_owned()).or_default();
+                cs.installed = installed;
+                if !has_loaded {
+                    cs.up_to_date = false;
+                } else if !cs.updating {
+                    cs.error = None;
+                }
+            }
+            if !matches!(snap.phase, UpdatePhase::Checking | UpdatePhase::Updating { .. }) {
+                snap.phase = if scan.total > 0 {
+                    UpdatePhase::UpToDate { count: scan.total }
+                } else {
+                    UpdatePhase::Idle
+                };
+            }
+        }
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        wake(&self.version, &self.waker);
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        self.version.fetch_add(1, std::sync::atomic::Ordering::Release);
+        scan
+    }
+
     /// Triggers an automatic background sync for `needed_emulators` (detected ROM collections +
     /// already installed cores), honoring saved per-core channel preferences (`Stable` default).
     pub fn sync_async(
@@ -1135,6 +1407,9 @@ fn run_sync(
     mut targets: Vec<String>,
     channel_overrides: HashMap<String, Channel>,
 ) {
+    // Reconcile disk state first so deleted libraries are noticed and re-downloaded.
+    let _ = reload_from_disk(data_dir);
+
     // Always keep already-installed cores up to date on boot (Chromium style).
     for entry in CATALOG {
         let id = entry.emulator_id;
@@ -1149,6 +1424,12 @@ fn run_sync(
     targets.sort();
     targets.dedup();
     if targets.is_empty() {
+        let count = loaded_count();
+        {
+            let mut snap = state.lock().unwrap_or_else(PoisonError::into_inner);
+            snap.phase = UpdatePhase::UpToDate { count };
+        }
+        wake(version, waker);
         return;
     }
 

@@ -86,6 +86,9 @@ pub struct Front {
     /// Set when the user modifies a hotkey inside Settings -> Controllers -> Hotkeys.
     pub hotkeys_dirty: bool,
     was_on_server: bool,
+    was_on_cores: bool,
+    /// Set when the user explicitly clicks "Check for Updates" so completion updates `setup.said`.
+    checking_cores_feedback: bool,
     /// The connection to a server, and what is done with it.
     #[cfg(not(target_family = "wasm"))]
     server: server::Server,
@@ -196,6 +199,8 @@ impl Front {
             hotkeys_text: forge_app::hotkeys::Hotkeys::default().text(),
             hotkeys_dirty: false,
             was_on_server: false,
+            was_on_cores: false,
+            checking_cores_feedback: false,
             #[cfg(not(target_family = "wasm"))]
             server: server::Server::default(),
             #[cfg(not(target_family = "wasm"))]
@@ -554,6 +559,53 @@ impl Front {
         }
     }
 
+    /// Applies feedback from `POST /api/cores/refresh` or `POST /api/cores/check` delivered by
+    /// the browser host (`emuserver`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn apply_server_cores_status(
+        &mut self,
+        kind: &str,
+        ok: bool,
+        manual: bool,
+        online: bool,
+        count: usize,
+        added: usize,
+        updated: usize,
+        removed: usize,
+        updated_names: &[String],
+        error: Option<&str>,
+    ) {
+        let Some(setup) = &mut self.setup else { return };
+        let msg = if kind == "refresh" {
+            if !ok {
+                let err = error.unwrap_or("request failed");
+                Some(crate::i18n::tf("settings.cores.update_check_failed", &[("error", err)]))
+            } else if manual || added + updated + removed > 0 {
+                Some(crate::cores::format_disk_refresh_feedback(count, added, updated, removed))
+            } else {
+                None
+            }
+        } else if !ok {
+            let err = error.unwrap_or("request failed");
+            Some(crate::i18n::tf("settings.cores.update_check_failed", &[("error", err)]))
+        } else if !online {
+            Some(crate::i18n::t("settings.cores.updates_disabled").into())
+        } else if !updated_names.is_empty() {
+            Some(crate::i18n::tf(
+                "settings.cores.updated_cores",
+                &[("count", &updated_names.len().to_string()), ("list", &updated_names.join(", "))],
+            ))
+        } else if let Some(err) = error.filter(|e| !e.trim().is_empty()) {
+            Some(crate::i18n::tf("settings.cores.update_check_failed", &[("error", err)]))
+        } else {
+            Some(crate::i18n::tf("settings.cores.all_up_to_date", &[("count", &count.to_string())]))
+        };
+        if let Some(msg) = msg {
+            setup.said = Some(msg);
+            self.changed = true;
+        }
+    }
+
     /// Starts a user-triggered local ROM folder rescan on a background thread so Settings shows
     /// immediate scanning feedback and reports exact added/removed/total counts on completion.
     fn start_local_rescan(&mut self) {
@@ -751,6 +803,10 @@ impl Front {
         self.view.reset_navigation();
         self.view.display = self.display;
         self.view.anim.trigger(self.home.gpu_accelerated);
+        self.was_on_cores = category == Some(Category::Cores);
+        if self.was_on_cores && !self.android {
+            self.apply(Effect::RefreshCores { manual: false });
+        }
         self.changed = true;
     }
 
@@ -945,13 +1001,45 @@ impl Front {
                 self.wants_quit_for_restart = true;
                 return;
             }
+            Effect::RefreshCores { manual } => {
+                if cfg!(target_family = "wasm") {
+                    if manual && let Some(setup) = &mut self.setup {
+                        setup.said = Some(crate::i18n::t("settings.cores.refreshing").into());
+                    }
+                    let ask =
+                        serde_json::json!({ "action": "server_refresh_cores", "manual": manual });
+                    self.pending_actions.push(ask.to_string());
+                    return;
+                }
+                let scan = self.updater.refresh_from_disk();
+                let snap = self.updater.snapshot();
+                self.home.core_phase = snap.phase.clone();
+                if scan.changed() {
+                    self.home.refresh_system_icons();
+                    crate::controllers::invalidate_dynamic_specs();
+                    self.view.clear_art();
+                }
+                self.view.clear_core_summaries();
+                if let Some(setup) = &mut self.setup {
+                    setup.facts.core_snapshot = snap;
+                    if manual || scan.changed() {
+                        setup.said = Some(scan.format_feedback());
+                    }
+                }
+                return;
+            }
             Effect::CheckCoreUpdates => {
                 if cfg!(target_family = "wasm") {
                     self.pending_actions.push(r#"{"action":"server_check_cores"}"#.into());
+                    if let Some(setup) = &mut self.setup {
+                        setup.said = Some(crate::i18n::t("settings.cores.checking_updates").into());
+                    }
+                    return;
                 }
+                self.checking_cores_feedback = true;
                 self.trigger_core_sync();
                 if let Some(setup) = &mut self.setup {
-                    setup.said = Some("Checking emuforge.org for core updates...".into());
+                    setup.said = Some(crate::i18n::t("settings.cores.checking_updates").into());
                 }
                 return;
             }
@@ -1694,6 +1782,7 @@ impl View for Front {
         let effect = match hit {
             Hit::Category(cat) => {
                 let entering_server = cat == Category::Server && setup.category != Category::Server;
+                let entering_cores = cat == Category::Cores && setup.category != Category::Cores;
                 if setup.category != cat {
                     self.view.anim.trigger(self.home.gpu_accelerated);
                 }
@@ -1702,11 +1791,13 @@ impl View for Front {
                     setup.sidebar_focus = false;
                     setup.controller_editor.mode = ControlUiMode::Gui;
                 }
+                self.was_on_server = cat == Category::Server;
+                self.was_on_cores = cat == Category::Cores;
                 if entering_server {
-                    self.was_on_server = true;
                     Effect::ServerRefreshCache
+                } else if entering_cores && !self.android {
+                    Effect::RefreshCores { manual: false }
                 } else {
-                    self.was_on_server = cat == Category::Server;
                     Effect::None
                 }
             }
@@ -1962,6 +2053,7 @@ impl View for Front {
                 .get(sys_idx)
                 .and_then(|s| s.emulator_id())
                 .map_or(Effect::None, |id| Effect::SwitchCoreChannel(id.to_owned())),
+            Hit::RefreshCores => Effect::RefreshCores { manual: true },
             Hit::CheckCoreUpdates => Effect::CheckCoreUpdates,
             Hit::CoreSettings(cs) => {
                 self.view.clear_core_summaries();
@@ -2432,6 +2524,11 @@ impl View for Front {
             self.apply(Effect::ServerRefreshCache);
         }
         self.was_on_server = on_server;
+        let on_cores = self.setup.as_ref().is_some_and(|s| s.category == Category::Cores);
+        if on_cores && !self.was_on_cores && !self.android {
+            self.apply(Effect::RefreshCores { manual: false });
+        }
+        self.was_on_cores = on_cores;
         self.home.rooms.still = self.setup.is_some();
         if let Some(setup) = &mut self.setup
             && setup.live_rooms != self.home.rooms.live()
@@ -2536,11 +2633,45 @@ impl View for Front {
                 setup.facts.id_counts = id_counts;
                 self.changed = true;
             }
-            if let Some(snap) = snap
-                && setup.facts.core_snapshot != snap
-            {
-                setup.facts.core_snapshot = snap;
-                self.changed = true;
+            if let Some(snap) = snap {
+                if self.checking_cores_feedback {
+                    match &snap.phase {
+                        crate::cores::UpdatePhase::UpToDate { count } => {
+                            self.checking_cores_feedback = false;
+                            setup.said = Some(crate::i18n::tf(
+                                "settings.cores.all_up_to_date",
+                                &[("count", &count.to_string())],
+                            ));
+                            self.changed = true;
+                        }
+                        crate::cores::UpdatePhase::NeedsAttention { installed, issues } => {
+                            self.checking_cores_feedback = false;
+                            setup.said = Some(if *issues == 1 {
+                                format!("{installed} installed, 1 core unavailable or failed")
+                            } else {
+                                format!(
+                                    "{installed} installed, {issues} cores unavailable or failed"
+                                )
+                            });
+                            self.changed = true;
+                        }
+                        crate::cores::UpdatePhase::Offline(why) => {
+                            self.checking_cores_feedback = false;
+                            setup.said = Some(crate::i18n::tf(
+                                "settings.cores.update_check_failed",
+                                &[("error", why)],
+                            ));
+                            self.changed = true;
+                        }
+                        crate::cores::UpdatePhase::Idle
+                        | crate::cores::UpdatePhase::Checking
+                        | crate::cores::UpdatePhase::Updating { .. } => {}
+                    }
+                }
+                if setup.facts.core_snapshot != snap {
+                    setup.facts.core_snapshot = snap;
+                    self.changed = true;
+                }
             }
         }
         flow
@@ -3390,5 +3521,65 @@ mod tests {
             front.setup.as_ref().unwrap().docs.docs.get("emuserver/../etc/passwd.md"),
             Some(crate::docs_viewer::LoadState::Error(_))
         ));
+    }
+
+    #[test]
+    fn cores_page_has_refresh_and_check_buttons_with_gamepad_nav_and_feedback() {
+        let data = tempfile::tempdir().expect("temp data dir");
+        let library = Library::from_entries(Vec::new());
+        let home = Home::new(library, Vec::new(), false, None);
+        let mut front = Front::new(home, Settings::default(), data.path().to_owned(), false);
+        front.open_settings(Some(Category::Cores));
+        front.setup.as_mut().unwrap().sidebar_focus = false;
+
+        let size = (1280, 720);
+        let mut pixels = vec![0u8; (size.0 * size.1 * 4) as usize];
+        front.draw(&mut pixels, size);
+        assert!(
+            front.view.hits.iter().any(|(_, h)| *h == Hit::RefreshCores),
+            "Cores page must expose Refresh button"
+        );
+        assert!(
+            front.view.hits.iter().any(|(_, h)| *h == Hit::CheckCoreUpdates),
+            "Cores page must expose Check for Updates button"
+        );
+
+        // Col 0 = Refresh; pressing South gives disk refresh feedback.
+        assert_eq!(front.setup.as_ref().unwrap().cores_selected, 0);
+        assert_eq!(front.setup.as_ref().unwrap().cores_banner_col, 0);
+        front.press(Button::South);
+        let refresh_said = front.setup.as_ref().unwrap().said.clone().unwrap_or_default();
+        assert!(
+            refresh_said.contains("Refreshed"),
+            "Refresh button must report feedback, got: {refresh_said:?}"
+        );
+
+        // Right moves to col 1 = Check for Updates; pressing South gives check feedback.
+        front.press(Button::Right);
+        assert_eq!(front.setup.as_ref().unwrap().cores_banner_col, 1);
+        front.press(Button::South);
+        let check_said = front.setup.as_ref().unwrap().said.clone().unwrap_or_default();
+        assert!(
+            check_said.contains("Checking"),
+            "Check for Updates must report feedback, got: {check_said:?}"
+        );
+
+        // Left returns to col 0, and Left again returns to sidebar.
+        front.press(Button::Left);
+        assert_eq!(front.setup.as_ref().unwrap().cores_banner_col, 0);
+        assert!(!front.setup.as_ref().unwrap().sidebar_focus);
+        front.press(Button::Left);
+        assert!(front.setup.as_ref().unwrap().sidebar_focus);
+
+        // Server feedback helper surfaces both refresh and check outcomes cleanly.
+        front.apply_server_cores_status("refresh", true, true, true, 5, 1, 0, 1, &[], None);
+        let srv_ref = front.setup.as_ref().unwrap().said.clone().unwrap_or_default();
+        assert!(
+            srv_ref.contains("5") && srv_ref.contains("1 added") && srv_ref.contains("1 removed")
+        );
+        front.apply_server_cores_status("check", true, true, false, 5, 0, 0, 0, &[], None);
+        assert!(
+            front.setup.as_ref().unwrap().said.as_deref().unwrap_or_default().contains("disabled")
+        );
     }
 }

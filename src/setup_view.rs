@@ -124,6 +124,8 @@ pub enum Hit {
     CustomThemeClose,
     /// Cores -> switch an already-installed system's core between Stable and Nightly.
     SwitchCoreChannel(usize),
+    /// Cores -> re-read cores from disk (or server) without checking the hub.
+    RefreshCores,
     /// Cores -> check for updates now.
     CheckCoreUpdates,
     /// Core Settings -> profiles, per-game overrides, and profile editor actions.
@@ -5551,7 +5553,8 @@ impl SetupView {
         let ok_col = crate::style::ok_ink(c.background);
         let row_h = 62.0 * u;
         let gap = 8.0 * u;
-        let banner_h = 52.0 * u;
+        let can_switch = setup.chooses_cores();
+        let banner_h = if can_switch { 98.0 * u } else { 52.0 * u };
         let whole = banner_h + 12.0 * u + SYSTEMS.len() as f32 * (row_h + gap);
         self.max_scroll = (whole - area.h).max(0.0);
         self.scrolled = self.scrolled.clamp(0.0, self.max_scroll);
@@ -5569,22 +5572,117 @@ impl SetupView {
                 } else {
                     "No bundled cores in this dev APK".to_owned()
                 }
+            } else if cfg!(target_family = "wasm") {
+                crate::i18n::tf(
+                    "settings.cores.server_cores_status",
+                    &[("count", &loaded_count.to_string())],
+                )
             } else {
-                format!("{loaded_count} cores installed")
+                crate::i18n::tf(
+                    "settings.cores.all_up_to_date",
+                    &[("count", &loaded_count.to_string())],
+                )
             };
             let sfit = text.fit(&status, 14.0 * u, Face::Bold, banner.w - 28.0 * u);
+            let status_y =
+                if can_switch { banner.y + 28.0 * u } else { banner.y + banner.h * 0.5 + 5.0 * u };
             text.draw(
                 canvas,
-                (banner.x + 14.0 * u, banner.y + banner.h * 0.5 + 5.0 * u),
+                (banner.x + 14.0 * u, status_y),
                 &sfit,
                 14.0 * u,
                 Face::Bold,
                 if loaded_count > 0 { ok_col } else { c.dim },
             );
+            if can_switch {
+                let btn_gap = 8.0 * u;
+                let btn_h = 40.0 * u;
+                let btn_y = banner.y + banner.h - btn_h - 10.0 * u;
+                let btn_w = ((banner.w - 28.0 * u - btn_gap) * 0.5).max(80.0 * u);
+                let ref_r = Rect::new(banner.x + 14.0 * u, btn_y, btn_w, btn_h);
+                let chk_r = Rect::new(ref_r.x + btn_w + btn_gap, btn_y, btn_w, btn_h);
+
+                canvas.rounded(ref_r, 9.0 * u, c.raised);
+                canvas.outline(
+                    ref_r,
+                    9.0 * u,
+                    if !setup.sidebar_focus
+                        && setup.cores_selected == 0
+                        && setup.cores_banner_col == 0
+                    {
+                        2.0 * u
+                    } else {
+                        1.0 * u
+                    },
+                    if !setup.sidebar_focus
+                        && setup.cores_selected == 0
+                        && setup.cores_banner_col == 0
+                    {
+                        c.accent
+                    } else {
+                        c.high
+                    },
+                );
+                let ref_fit = text.fit(
+                    crate::i18n::t("settings.cores.refresh"),
+                    12.5 * u,
+                    Face::Bold,
+                    (ref_r.w - 16.0 * u).max(40.0 * u),
+                );
+                text.draw_centred(
+                    canvas,
+                    (ref_r.x + ref_r.w * 0.5, ref_r.y + ref_r.h * 0.5 + 4.5 * u),
+                    &ref_fit,
+                    12.5 * u,
+                    Face::Bold,
+                    c.text,
+                );
+                let ry0 = ref_r.y.max(area.y);
+                let ry1 = (ref_r.y + ref_r.h).min(area.y + area.h);
+                if ry1 - ry0 >= 36.0 * u {
+                    self.hits
+                        .push((Rect::new(ref_r.x, ry0, ref_r.w, ry1 - ry0), Hit::RefreshCores));
+                }
+
+                canvas.rounded(chk_r, 9.0 * u, c.accent);
+                if !setup.sidebar_focus && setup.cores_selected == 0 && setup.cores_banner_col == 1
+                {
+                    canvas.outline(
+                        Rect::new(
+                            chk_r.x - 2.0 * u,
+                            chk_r.y - 2.0 * u,
+                            chk_r.w + 4.0 * u,
+                            chk_r.h + 4.0 * u,
+                        ),
+                        11.0 * u,
+                        2.0 * u,
+                        c.text,
+                    );
+                }
+                let chk_fit = text.fit(
+                    crate::i18n::t("settings.cores.check_updates"),
+                    12.5 * u,
+                    Face::Bold,
+                    (chk_r.w - 16.0 * u).max(40.0 * u),
+                );
+                text.draw_centred(
+                    canvas,
+                    (chk_r.x + chk_r.w * 0.5, chk_r.y + chk_r.h * 0.5 + 4.5 * u),
+                    &chk_fit,
+                    12.5 * u,
+                    Face::Bold,
+                    c.on_accent,
+                );
+                let cy0 = chk_r.y.max(area.y);
+                let cy1 = (chk_r.y + chk_r.h).min(area.y + area.h);
+                if cy1 - cy0 >= 36.0 * u {
+                    self.hits
+                        .push((Rect::new(chk_r.x, cy0, chk_r.w, cy1 - cy0), Hit::CheckCoreUpdates));
+                }
+            }
         }
         y += banner_h + 12.0 * u;
 
-        let can_switch = setup.chooses_cores();
         for (i, sys) in SYSTEMS.iter().enumerate() {
             let r = Rect::new(area.x, y, area.w, row_h);
             let vis_top = r.y.max(area.y);
@@ -6592,22 +6690,20 @@ impl SetupView {
         let pad = 18.0 * u;
         let mut y = area.y + 16.0 * u;
 
-        // Top Chromium-style auto-update status bar
-        let banner = Rect::new(area.x + pad, y, area.w - pad * 2.0, 44.0 * u);
-        canvas.rounded(banner, 9.0 * u, c.raised);
-        let warn_col = Rgba::hex(0xd99b26);
+        // Top Chromium-style auto-update status bar with Refresh + Check for Updates buttons
+        let warn_col = crate::style::warn_ink(c.raised);
         let (icon, status_text, status_col) = match &setup.facts.core_snapshot.phase {
             // In a browser the cores are the server's.
             _ if cfg!(target_family = "wasm") => (
                 ui::CHECK_CIRCLE,
-                format!(
-                    "{} cores play here. The server keeps them up to date.",
-                    crate::cores::loaded_count()
+                crate::i18n::tf(
+                    "settings.cores.server_cores_status",
+                    &[("count", &crate::cores::loaded_count().to_string())],
                 ),
                 ok_col,
             ),
             crate::cores::UpdatePhase::Checking => {
-                (ui::REFRESH, "Checking emuforge.org for core updates...".into(), c.accent)
+                (ui::REFRESH, crate::i18n::t("settings.cores.checking_updates").into(), c.accent)
             }
             crate::cores::UpdatePhase::Updating { current, done, total } => (
                 ui::CLOUD_DOWN,
@@ -6633,27 +6729,72 @@ impl SetupView {
             }
             _ => (ui::CPU, crate::i18n::t("settings.cores.auto_download").into(), c.text),
         };
-        let bby = banner.y + banner.h * 0.64;
+        let ref_lbl = crate::i18n::t("settings.cores.refresh");
+        let chk_lbl = crate::i18n::t("settings.cores.check_updates");
+        let btn_gap = 8.0 * u;
+        let ref_w = (text.width(ref_lbl, 12.5 * u, Face::Bold) + 26.0 * u).max(96.0 * u);
+        let chk_w = (text.width(chk_lbl, 12.5 * u, Face::Bold) + 26.0 * u).max(128.0 * u);
+        let banner_w = area.w - pad * 2.0;
+        let stacked =
+            setup.chooses_cores() && (banner_w - ref_w - chk_w - btn_gap - 56.0 * u) < 220.0 * u;
+        let banner_h = if stacked { 84.0 * u } else { 44.0 * u };
+        let banner = Rect::new(area.x + pad, y, banner_w, banner_h);
+        canvas.rounded(banner, 9.0 * u, c.raised);
+
+        let bby = if stacked { banner.y + 27.0 * u } else { banner.y + banner.h * 0.64 };
         text.draw(canvas, (banner.x + 12.0 * u, bby), icon, 17.0 * u, Face::Icons, status_col);
-        let chk_lbl = crate::i18n::t("settings.cores.check_now");
-        let btn_w = (text.width(chk_lbl, 12.5 * u, Face::Bold) + 24.0 * u).max(108.0 * u);
-        let fit = text.fit(
-            &status_text,
-            13.5 * u,
-            Face::Bold,
-            (banner.w - btn_w - 48.0 * u).max(80.0 * u),
-        );
+        let text_avail = if !setup.chooses_cores() || stacked {
+            (banner.w - 48.0 * u).max(80.0 * u)
+        } else {
+            (banner.w - ref_w - chk_w - btn_gap - 56.0 * u).max(80.0 * u)
+        };
+        let fit = text.fit(&status_text, 13.5 * u, Face::Bold, text_avail);
         text.draw(canvas, (banner.x + 36.0 * u, bby), &fit, 13.5 * u, Face::Bold, status_col);
 
         if setup.chooses_cores() {
-            let chk_r = Rect::new(
-                banner.x + banner.w - btn_w - 6.0 * u,
-                banner.y + 6.0 * u,
-                btn_w,
-                banner.h - 12.0 * u,
+            let (ref_r, chk_r) = if stacked {
+                let bh = 32.0 * u;
+                let by = banner.y + banner.h - bh - 8.0 * u;
+                let max_each = ((banner.w - 24.0 * u - btn_gap) * 0.5).max(80.0 * u);
+                let rw = ref_w.min(max_each);
+                let cw = chk_w.min(max_each);
+                (
+                    Rect::new(banner.x + 12.0 * u, by, rw, bh),
+                    Rect::new(banner.x + 12.0 * u + rw + btn_gap, by, cw, bh),
+                )
+            } else {
+                let bh = banner.h - 12.0 * u;
+                let by = banner.y + 6.0 * u;
+                let chk_x = banner.x + banner.w - chk_w - 6.0 * u;
+                let ref_x = chk_x - btn_gap - ref_w;
+                (Rect::new(ref_x, by, ref_w, bh), Rect::new(chk_x, by, chk_w, bh))
+            };
+
+            let ref_focused =
+                !setup.sidebar_focus && setup.cores_selected == 0 && setup.cores_banner_col == 0;
+            canvas.rounded(ref_r, 7.0 * u, c.panel);
+            canvas.outline(
+                ref_r,
+                7.0 * u,
+                if ref_focused { 2.0 * u } else { 1.0 * u },
+                if ref_focused { c.accent } else { c.high },
             );
+            let ref_fit =
+                text.fit(ref_lbl, 12.5 * u, Face::Bold, (ref_r.w - 14.0 * u).max(40.0 * u));
+            text.draw_centred(
+                canvas,
+                (ref_r.x + ref_r.w / 2.0, ref_r.y + ref_r.h * 0.66),
+                &ref_fit,
+                12.5 * u,
+                Face::Bold,
+                c.text,
+            );
+            self.hits.push((ref_r, Hit::RefreshCores));
+
+            let chk_focused =
+                !setup.sidebar_focus && setup.cores_selected == 0 && setup.cores_banner_col == 1;
             canvas.rounded(chk_r, 7.0 * u, c.accent);
-            if !setup.sidebar_focus && setup.cores_selected == 0 {
+            if chk_focused {
                 canvas.outline(
                     Rect::new(
                         chk_r.x - 2.0 * u,
@@ -6666,10 +6807,12 @@ impl SetupView {
                     c.text,
                 );
             }
+            let chk_fit =
+                text.fit(chk_lbl, 12.5 * u, Face::Bold, (chk_r.w - 14.0 * u).max(40.0 * u));
             text.draw_centred(
                 canvas,
                 (chk_r.x + chk_r.w / 2.0, chk_r.y + chk_r.h * 0.66),
-                chk_lbl,
+                &chk_fit,
                 12.5 * u,
                 Face::Bold,
                 c.on_accent,
@@ -11321,7 +11464,12 @@ fn bottom_hints(setup: &Setup, settings: &Settings) -> Vec<(&'static str, &'stat
             let mut out = vec![(prompt::DPAD, t("settings.chrome.navigate"))];
             if setup.cores_selected == 0 {
                 if setup.chooses_cores() {
-                    out.push((prompt::A, t("settings.cores.check_updates")));
+                    let lbl = if setup.cores_banner_col == 0 {
+                        t("settings.cores.refresh")
+                    } else {
+                        t("settings.cores.check_updates")
+                    };
+                    out.push((prompt::A, lbl));
                 }
             } else {
                 let order = setup.ordered_core_indices();

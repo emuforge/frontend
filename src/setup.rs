@@ -920,6 +920,11 @@ pub enum Effect {
     PickFolder(usize),
     /// Toggle an already-installed core between Stable and Nightly channels.
     SwitchCoreChannel(String),
+    /// Re-read what cores are present on disk (or on the server) without checking the hub.
+    RefreshCores {
+        /// `true` when explicitly triggered by the Refresh button; `false` on automatic page entry.
+        manual: bool,
+    },
     /// Manually trigger a Chromium-style core update check.
     CheckCoreUpdates,
     /// File saved compatibility/bug report `idx` on GitHub and clear it from pending.
@@ -2133,8 +2138,10 @@ pub struct Setup {
     pub sidebar_restore_focus: bool,
     /// Focused row inside Global `Controllers` physical port tab (`0..=6`).
     pub port_row: usize,
-    /// Focused item inside `Cores` (`0` = Check Now, `1..=SYSTEMS.len()` = core rows).
+    /// Focused item inside `Cores` (`0` = banner actions, `1..=SYSTEMS.len()` = core rows).
     pub cores_selected: usize,
+    /// Focused button inside the `Cores` banner (`0` = Refresh, `1` = Check for Updates).
+    pub cores_banner_col: usize,
     /// Focused section inside `Appearance` (`0` Layout, `1` Theme Mode, `2` Dynamic, `3` Emu Theme, `4` Fullscreen).
     pub appearance_section: usize,
     /// Focused emulator theme index inside `Appearance` (`0` = Default, `1..=EMULATOR_THEMES.len()`).
@@ -2278,6 +2285,7 @@ impl Setup {
             sidebar_restore_focus: false,
             port_row: 0,
             cores_selected: 0,
+            cores_banner_col: 0,
             appearance_section: 0,
             appearance_emu_idx: 0,
             appearance_lang_idx: 0,
@@ -2580,6 +2588,7 @@ impl Setup {
         self.core_settings.prompt = None;
         self.port_row = 0;
         self.cores_selected = 0;
+        self.cores_banner_col = 0;
         self.appearance_section = 0;
         self.custom_theme_row = 0;
         self.meta_card = None;
@@ -5823,6 +5832,11 @@ impl Setup {
         let order = self.ordered_core_indices();
         let total = 1 + order.len();
         self.cores_selected = self.cores_selected.min(total - 1);
+        if !self.chooses_cores() {
+            self.cores_banner_col = 0;
+        } else {
+            self.cores_banner_col = self.cores_banner_col.min(1);
+        }
         match button {
             Button::Up => {
                 self.cores_selected = (self.cores_selected + total - 1) % total;
@@ -5833,12 +5847,39 @@ impl Setup {
                 Effect::None
             }
             Button::Left => {
-                self.sidebar_focus = true;
+                if self.cores_selected == 0 && self.cores_banner_col > 0 {
+                    self.cores_banner_col -= 1;
+                } else {
+                    self.sidebar_focus = true;
+                }
                 Effect::None
             }
-            Button::South | Button::Right => {
+            Button::Right => {
                 if self.cores_selected == 0 {
-                    return Effect::CheckCoreUpdates;
+                    if self.chooses_cores() && self.cores_banner_col == 0 {
+                        self.cores_banner_col = 1;
+                    }
+                    return Effect::None;
+                }
+                let sys_idx = order[self.cores_selected - 1];
+                if self.chooses_cores()
+                    && let Some(id) = SYSTEMS[sys_idx].emulator_id()
+                    && crate::cores::loaded(id).is_some()
+                {
+                    return Effect::SwitchCoreChannel(id.to_owned());
+                }
+                Effect::None
+            }
+            Button::South => {
+                if self.cores_selected == 0 {
+                    if !self.chooses_cores() {
+                        return Effect::None;
+                    }
+                    return if self.cores_banner_col == 0 {
+                        Effect::RefreshCores { manual: true }
+                    } else {
+                        Effect::CheckCoreUpdates
+                    };
                 }
                 let sys_idx = order[self.cores_selected - 1];
                 if self.chooses_cores()

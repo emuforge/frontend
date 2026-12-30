@@ -548,7 +548,19 @@
       "switching": "Wisselen...",
       "downloading": "Downloaden...",
       "libretro_set": "Libretro-coresmap: {path}",
-      "libretro_unset": "Libretro-map: niet ingesteld (gebruik --libretro DIR of libretro = DIR in settings.txt)"
+      "libretro_unset": "Libretro-map: niet ingesteld (gebruik --libretro DIR of libretro = DIR in settings.txt)",
+      "refresh": "Vernieuwen",
+      "refreshing": "Cores opnieuw laden van schijf...",
+      "refreshed_no_changes": "Vernieuwd: {count} cores op schijf (geen wijzigingen)",
+      "refreshed_changes": "Vernieuwd: {count} cores op schijf ({changes})",
+      "checking_updates": "Controleren op core-updates...",
+      "updates_disabled": "Core-downloads zijn uitgeschakeld op deze server",
+      "update_check_failed": "Controleren op core-updates mislukt: {error}",
+      "updated_cores": "{count} core(s) bijgewerkt: {list}",
+      "server_cores_status": "{count} cores klaar op deze server",
+      "change_added": "{count} toegevoegd",
+      "change_updated": "{count} bijgewerkt",
+      "change_removed": "{count} verwijderd"
     },
     "core_settings": {
       "video": "Video",

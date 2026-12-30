@@ -1371,6 +1371,37 @@ fn describe_setup_hit(
                 }
             }
         }
+        SetupHit::RefreshCores => {
+            m.role = UiRole::Button;
+            m.label = crate::i18n::t("settings.cores.refresh").into();
+            m.focused = !setup.sidebar_focus
+                && setup.category == Category::Cores
+                && setup.cores_selected == 0
+                && setup.cores_banner_col == 0;
+            m.pad_focusable = true;
+        }
+        SetupHit::CheckCoreUpdates => {
+            m.role = UiRole::Button;
+            m.label = crate::i18n::t("settings.cores.check_updates").into();
+            m.focused = !setup.sidebar_focus
+                && setup.category == Category::Cores
+                && setup.cores_selected == 0
+                && setup.cores_banner_col == 1;
+            m.pad_focusable = true;
+        }
+        SetupHit::SwitchCoreChannel(sys_idx) => {
+            m.role = UiRole::Button;
+            let name = crate::SYSTEMS.get(sys_idx).map_or("Core", |s| s.name);
+            m.label = format!("Switch Channel: {name}");
+            m.focused = !setup.sidebar_focus
+                && setup.category == Category::Cores
+                && setup.cores_selected > 0
+                && setup
+                    .ordered_core_indices()
+                    .get(setup.cores_selected - 1)
+                    .is_some_and(|&idx| idx == sys_idx);
+            m.pad_focusable = true;
+        }
         other => {
             m.role = UiRole::Button;
             m.label = format!("{other:?}");

@@ -548,7 +548,19 @@
       "switching": "Cambio...",
       "downloading": "Download...",
       "libretro_set": "Cartella core libretro: {path}",
-      "libretro_unset": "Cartella libretro: non impostata (usa --libretro DIR o libretro = DIR in settings.txt)"
+      "libretro_unset": "Cartella libretro: non impostata (usa --libretro DIR o libretro = DIR in settings.txt)",
+      "refresh": "Aggiorna",
+      "refreshing": "Aggiornamento core dal disco...",
+      "refreshed_no_changes": "Aggiornato: {count} core su disco (nessuna modifica)",
+      "refreshed_changes": "Aggiornato: {count} core su disco ({changes})",
+      "checking_updates": "Ricerca aggiornamenti core...",
+      "updates_disabled": "I download dei core sono disabilitati su questo server",
+      "update_check_failed": "Controllo aggiornamenti core non riuscito: {error}",
+      "updated_cores": "{count} core aggiornati: {list}",
+      "server_cores_status": "{count} core pronti su questo server",
+      "change_added": "{count} aggiunti",
+      "change_updated": "{count} aggiornati",
+      "change_removed": "{count} rimossi"
     },
     "core_settings": {
       "video": "Video",
