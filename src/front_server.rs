@@ -914,6 +914,12 @@ impl Front {
             self.home.server_streaming = streams && self.home.permissions.allow_stream;
             self.home.server_stream_cores = cores.into_iter().collect();
         }
+        if found.webtransport && self.home.server_streaming {
+            let client = ServerClient::new(&server.url, &server.key);
+            stream_play::probe_server_async(Address::of(&client));
+        } else {
+            crate::core_settings::set_stream_webtransport_available(false);
+        }
         if let Some(setup) = &mut self.setup {
             setup.facts.server_mode = true;
             setup.facts.server_info = self.server_info.clone();
@@ -938,9 +944,10 @@ impl Front {
             return;
         };
         let waker = self.waker.clone();
+        let data = self.data.clone();
         self.in_background(move || {
             let client = ServerClient::new(&server.url, &server.key);
-            let opened = stream_play::open(&client, &ask, waker);
+            let opened = stream_play::open_with_data(&client, &ask, Some(&data), waker);
             if let Err(e) = &opened {
                 log::warn!(target: "server", "{}: did not open on the server: {e}", ask.title);
             }
@@ -1217,11 +1224,21 @@ impl Front {
         let (way, waker) = (Arc::new(Way::default()), self.waker.clone());
         self.server.coming_in =
             Some(ComingIn { door: door.clone(), way: way.clone(), trusts: None });
+        let data = self.data.clone();
         self.in_background(move || {
             let client = ServerClient::new(&door.server.url, &door.server.key);
             let (address, invite) = (Address::of(&client), door.invite.as_deref());
             let (room, title) = (&door.room, &door.title);
-            let came = stream_play::join(&address, room, invite, door.wants, title, waker, &way);
+            let came = stream_play::join_with_data(
+                &address,
+                room,
+                invite,
+                door.wants,
+                title,
+                Some(&data),
+                waker,
+                &way,
+            );
             if let Err(e) = &came {
                 log::info!(target: "server", "did not come into the room {room}: {e:?}");
             }

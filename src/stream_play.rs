@@ -218,8 +218,8 @@ fn wt_post_offer(
     Ok(Some(offer))
 }
 
-/// Runs (and caches per server origin) the UDP smoke test against `/api/webtransport/probe`.
-fn probe_webtransport(address: &Address, room: &str, ticket: &str) -> bool {
+/// Runs (and caches per server origin) the UDP smoke test against `probe_path`.
+fn probe_webtransport_path(address: &Address, probe_path: &str) -> bool {
     static CACHE: std::sync::OnceLock<Mutex<std::collections::HashMap<String, bool>>> =
         std::sync::OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
@@ -231,8 +231,7 @@ fn probe_webtransport(address: &Address, room: &str, ticket: &str) -> bool {
         let Some((host, default_port, origin)) = wt_target(address) else {
             return false;
         };
-        let path = format!("/api/webtransport/probe?room={room}&ticket={ticket}");
-        let Ok(Some(offer)) = wt_post_offer(address, &path) else {
+        let Ok(Some(offer)) = wt_post_offer(address, probe_path) else {
             return false;
         };
         match forge_stream::native::wt::probe(&host, default_port, &origin, &offer) {
@@ -249,6 +248,32 @@ fn probe_webtransport(address: &Address, room: &str, ticket: &str) -> bool {
     lock(cache).insert(address.base.clone(), ok);
     crate::core_settings::set_stream_webtransport_available(ok);
     ok
+}
+
+/// Runs the UDP smoke test for a room (authenticated via its room ticket).
+fn probe_webtransport(address: &Address, room: &str, ticket: &str) -> bool {
+    let path = format!("/api/webtransport/probe?room={room}&ticket={ticket}");
+    probe_webtransport_path(address, &path)
+}
+
+/// Runs the UDP smoke test in the background once the app connects to a WebTransport-capable
+/// server so the Streaming menu and first game launch already know UDP is available.
+pub fn probe_server_async(address: Address) {
+    let _ = std::thread::Builder::new().name("stream-wt-probe".into()).spawn(move || {
+        probe_webtransport_path(&address, "/api/webtransport/probe");
+    });
+}
+
+/// Checks whether the player's persisted profile for `(system, title)` prefers WebTransport.
+/// Called after the UDP smoke test has succeeded so cold-start launches and Co-op room joins
+/// immediately open on WebTransport without an initial WebSockets hop.
+fn saved_wants_webtransport(data_dir: &Path, system: &str, title: &str) -> bool {
+    let Some(at) = crate::system(system) else { return false };
+    let Some(emu) = crate::SYSTEMS[at].emulator_id() else { return false };
+    let store = crate::core_settings::CoreProfileStore::load(data_dir, emu);
+    let key = crate::report::slugify_title(title);
+    let profile = store.resolve_for_game(&key);
+    profile.settings.get("stream_transport").is_some_and(|v| v.eq_ignore_ascii_case("webtransport"))
 }
 
 fn open_media(
@@ -634,6 +659,20 @@ pub struct Ask {
 /// # Errors
 /// What went wrong, in words for the player.
 pub fn open(client: &ServerClient, ask: &Ask, wake: Waker) -> Result<Prepared, String> {
+    open_with_data(client, ask, None, wake)
+}
+
+/// Like [`open`], also checking persisted per-core/per-game `stream_transport` preferences under
+/// `data_dir` once the server's UDP smoke test succeeds.
+///
+/// # Errors
+/// What went wrong, in words for the player.
+pub fn open_with_data(
+    client: &ServerClient,
+    ask: &Ask,
+    data_dir: Option<&Path>,
+    wake: Waker,
+) -> Result<Prepared, String> {
     let want_wt = ask
         .stream_settings
         .get("stream_transport")
@@ -648,6 +687,7 @@ pub fn open(client: &ServerClient, ask: &Ask, wake: Waker) -> Result<Prepared, S
         None,
         None,
         &ask.title,
+        data_dir,
         wake,
         &way,
         want_wt,
@@ -669,7 +709,26 @@ pub fn join(
     wake: Waker,
     way: &Way,
 ) -> Result<Prepared, NotIn> {
-    join_with_transport(address, room, invite, wants, title, wake, way, false)
+    join_with_data(address, room, invite, wants, title, None, wake, way)
+}
+
+/// Like [`join`], honoring the player's saved `stream_transport` preference under `data_dir` once
+/// the UDP smoke test passes.
+///
+/// # Errors
+/// They are not in, and why.
+#[allow(clippy::too_many_arguments)]
+pub fn join_with_data(
+    address: &Address,
+    room: &str,
+    invite: Option<&str>,
+    wants: Option<Role>,
+    title: &str,
+    data_dir: Option<&Path>,
+    wake: Waker,
+    way: &Way,
+) -> Result<Prepared, NotIn> {
+    join_with_transport(address, room, invite, wants, title, data_dir, wake, way, false)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -679,6 +738,7 @@ fn join_with_transport(
     invite: Option<&str>,
     wants: Option<Role>,
     title: &str,
+    data_dir: Option<&Path>,
     wake: Waker,
     way: &Way,
     want_wt: bool,
@@ -738,9 +798,13 @@ fn join_with_transport(
     } else {
         crate::core_settings::set_stream_webtransport_available(false);
     }
+    let effective_wt = want_wt
+        || (crate::core_settings::stream_webtransport_available()
+            && data_dir
+                .is_some_and(|dir| saved_wants_webtransport(dir, &state.game.system, &title)));
     let link =
         RoomLink::start(room.to_owned(), ticket.clone(), address.clone(), back, socket, wake);
-    let opened = link.open_game(want_wt)?;
+    let opened = link.open_game(effective_wt)?;
     let file = title.clone();
     Ok(Prepared { link, welcome, opened, title, file })
 }
@@ -2020,5 +2084,22 @@ mod tests {
         // A server that only says how the picture is to be shown.
         let older = look(r#""shape":0.75"#);
         assert_eq!(older, Look { square: 0.75, preferred: Some(0.75), controller: None });
+    }
+
+    #[test]
+    fn saved_transport_preference_resolves_per_game_and_core_default() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        assert!(!saved_wants_webtransport(dir.path(), "nes", "Super Mario Bros"));
+
+        let mut store = crate::core_settings::CoreProfileStore::load(dir.path(), "nesemu");
+        store.set_game_setting_override(
+            &crate::report::slugify_title("Super Mario Bros"),
+            "Super Mario Bros",
+            "stream_transport",
+            "WebTransport",
+        );
+        store.save(dir.path(), "nesemu").expect("save store");
+        assert!(saved_wants_webtransport(dir.path(), "nes", "Super Mario Bros"));
+        assert!(!saved_wants_webtransport(dir.path(), "nes", "Other Game"));
     }
 }

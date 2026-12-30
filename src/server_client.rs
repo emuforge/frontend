@@ -330,15 +330,18 @@ impl ServerClient {
 }
 
 impl ServerClient {
-    /// Whether the server streams games, and the emulators that it streams.
+    /// Whether the server streams games, the emulators that it streams, and whether it offers
+    /// WebTransport (UDP).
     ///
     /// # Errors
     /// The server did not say.
-    pub fn stream_capabilities(&self) -> Result<(bool, Vec<String>), String> {
+    pub fn stream_capabilities(&self) -> Result<(bool, Vec<String>, bool), String> {
         let caps: serde_json::Value = self.get_json("/api/streams/capabilities")?;
         let cores = caps["native_cores"].as_array().into_iter().flatten();
         let cores = cores.filter_map(serde_json::Value::as_str).map(str::to_owned).collect();
-        Ok((caps["streaming_available"].as_bool().unwrap_or(false), cores))
+        let streaming = caps["streaming_available"].as_bool().unwrap_or(false);
+        let webtransport = caps["webtransport"].as_bool().unwrap_or(false);
+        Ok((streaming, cores, webtransport))
     }
 
     /// The state of a room's game as it is now, for its host.
