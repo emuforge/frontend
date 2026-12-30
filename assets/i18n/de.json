@@ -689,7 +689,10 @@
       "edit_profile_title": "Profil bearbeiten: {name}",
       "new_profile_title": "Neues Profil",
       "save_profile": "Profil speichern",
-      "save_policy": "Richtlinie speichern"
+      "save_policy": "Richtlinie speichern",
+      "client_app_title": "Desktop- & Mobil-App",
+      "client_app_desc": "Nativer emuforge-Client für Windows, macOS, Linux und Android (GitHub)",
+      "client_app_btn": "App laden"
     },
     "docs": {
       "title": "Dokumentation",
@@ -929,8 +932,12 @@
       "loaded_slot": "Aus Slot {slot} geladen",
       "slot_empty": "Slot {slot} ist leer",
       "deleted_slot": "Slot {slot} gelöscht",
-      "restarted_settings": "Spiel neu gestartet, um Einstellungen anzuwenden"
-    }
+      "restarted_settings": "Spiel neu gestartet, um Einstellungen anzuwenden",
+      "saving_slot": "Slot {slot} wird gespeichert...",
+      "loading_slot": "Slot {slot} wird geladen..."
+    },
+    "disc_buffering": "Disc wird gestreamt...",
+    "disc_buffering_detail": "Disc-Daten werden vom Server gepuffert"
   },
   "room": {
     "title": "Koop-Raum",

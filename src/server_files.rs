@@ -9,12 +9,153 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use forge_disc::opened::{self, ReadAt, SourceOpener};
 
 use crate::server_client::ServerClient;
+
+/// Delay before a blocking disc read surfaces the buffering indicator (avoids flashing on LAN).
+const BUFFER_SHOW_DELAY_MS: u64 = 250;
+/// Minimum visibility hold after a qualifying stall ends (prevents single-frame flicker).
+const BUFFER_HOLD_MS: u64 = 650;
+
+/// Lock-free tracker for blocking streamed-disc reads with debounce + anti-flicker hold.
+struct WaitTracker {
+    depth: AtomicU32,
+    since_ms: AtomicU64,
+    hold_until_ms: AtomicU64,
+    warming: AtomicU32,
+}
+
+impl WaitTracker {
+    const fn new() -> Self {
+        Self {
+            depth: AtomicU32::new(0),
+            since_ms: AtomicU64::new(0),
+            hold_until_ms: AtomicU64::new(0),
+            warming: AtomicU32::new(0),
+        }
+    }
+
+    fn enter_wait(&'static self) -> WaitGuard {
+        self.enter_wait_ref()
+    }
+
+    fn enter_wait_ref<'a>(&'a self) -> WaitGuardRef<'a> {
+        if self.warming.load(Ordering::Relaxed) > 0 {
+            return WaitGuardRef { tracker: self, started_ms: 0, active: false };
+        }
+        let now = wait_now_ms();
+        if self.depth.fetch_add(1, Ordering::AcqRel) == 0 {
+            self.since_ms.store(now, Ordering::Release);
+        }
+        WaitGuardRef { tracker: self, started_ms: now, active: true }
+    }
+
+    fn reset(&self) {
+        self.hold_until_ms.store(0, Ordering::Release);
+    }
+
+    fn is_buffering(&self) -> bool {
+        let now = wait_now_ms();
+        if self.depth.load(Ordering::Acquire) > 0 {
+            let since = self.since_ms.load(Ordering::Acquire);
+            if since > 0 && now.saturating_sub(since) >= BUFFER_SHOW_DELAY_MS {
+                return true;
+            }
+        }
+        now < self.hold_until_ms.load(Ordering::Acquire)
+    }
+
+    fn next_check(&self) -> Option<forge_app::clock::Instant> {
+        let now = wait_now_ms();
+        if self.is_buffering() {
+            return Some(forge_app::clock::Instant::now() + Duration::from_millis(33));
+        }
+        if self.depth.load(Ordering::Acquire) > 0 {
+            let since = self.since_ms.load(Ordering::Acquire);
+            if since > 0 {
+                let elapsed = now.saturating_sub(since);
+                let wait_ms = BUFFER_SHOW_DELAY_MS.saturating_sub(elapsed).clamp(16, 120);
+                return Some(forge_app::clock::Instant::now() + Duration::from_millis(wait_ms));
+            }
+        }
+        None
+    }
+}
+
+static WAIT_EPOCH: OnceLock<Instant> = OnceLock::new();
+static TRACKER: WaitTracker = WaitTracker::new();
+
+fn wait_now_ms() -> u64 {
+    let origin = *WAIT_EPOCH.get_or_init(Instant::now);
+    (Instant::now().saturating_duration_since(origin).as_millis() as u64).max(1)
+}
+
+type WaitGuard = WaitGuardRef<'static>;
+
+struct WaitGuardRef<'a> {
+    tracker: &'a WaitTracker,
+    started_ms: u64,
+    active: bool,
+}
+
+impl Drop for WaitGuardRef<'_> {
+    fn drop(&mut self) {
+        if !self.active {
+            return;
+        }
+        let now = wait_now_ms();
+        let elapsed = now.saturating_sub(self.started_ms);
+        if elapsed >= BUFFER_SHOW_DELAY_MS {
+            let until = now.saturating_add(BUFFER_HOLD_MS);
+            self.tracker.hold_until_ms.fetch_max(until, Ordering::AcqRel);
+        }
+        if self.tracker.depth.fetch_sub(1, Ordering::AcqRel) == 1 {
+            self.tracker.since_ms.store(0, Ordering::Release);
+        }
+    }
+}
+
+struct WarmGuard;
+impl WarmGuard {
+    fn enter() -> Self {
+        TRACKER.warming.fetch_add(1, Ordering::AcqRel);
+        Self
+    }
+}
+impl Drop for WarmGuard {
+    fn drop(&mut self) {
+        TRACKER.warming.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Clears any lingering disc-buffering indicator hold when a game starts or ends.
+pub fn reset_buffering() {
+    TRACKER.reset();
+}
+
+/// Returns `true` when a streamed disc read is currently stalled past the debounce threshold
+/// or a qualifying stall just occurred within the brief anti-flicker hold window.
+#[must_use]
+pub fn is_buffering() -> bool {
+    TRACKER.is_buffering()
+}
+
+/// Normalized spinner rotation phase (`0.0..1.0`) for the disc-buffering indicator.
+#[must_use]
+pub fn buffering_phase() -> f32 {
+    ((wait_now_ms() % 720) as f32) / 720.0
+}
+
+/// Next wake-up instant needed to animate or check the disc-buffering indicator (`None` when idle).
+#[must_use]
+pub fn next_buffer_check() -> Option<forge_app::clock::Instant> {
+    TRACKER.next_check()
+}
 
 /// How much is asked for at least.
 const BLOCK: u64 = 256 << 10;
@@ -260,17 +401,20 @@ impl ReadAt for Streamed {
             if asked {
                 shared.changed.notify_all();
             }
-            let started = Instant::now();
-            while (first..=last).any(|block| !state.has(block)) {
-                let heard = state.heard.map_or(started, |at| at.max(started));
-                if state.closed || heard.elapsed() > PATIENCE {
-                    return Err(io::ErrorKind::TimedOut.into());
+            if (first..=last).any(|block| !state.has(block)) {
+                let _wait = TRACKER.enter_wait();
+                let started = Instant::now();
+                while (first..=last).any(|block| !state.has(block)) {
+                    let heard = state.heard.map_or(started, |at| at.max(started));
+                    if state.closed || heard.elapsed() > PATIENCE {
+                        return Err(io::ErrorKind::TimedOut.into());
+                    }
+                    state = shared
+                        .changed
+                        .wait_timeout(state, Duration::from_secs(1))
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .0;
                 }
-                state = shared
-                    .changed
-                    .wait_timeout(state, Duration::from_secs(1))
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .0;
             }
         }
         drop(state);
@@ -349,6 +493,7 @@ fn find(client: &ServerClient, id: &str, name: &Path, cache: &Path) -> io::Resul
 /// # Errors
 /// It cannot be read, in words for the player.
 pub fn warm(game: &Path) -> Result<(), String> {
+    let _warming = WarmGuard::enter();
     let says = |e: io::Error| format!("{}: {e}", game.file_name().unwrap_or_default().display());
     let end = game.extension().unwrap_or_default().to_ascii_lowercase();
     if matches!(end.to_str(), Some("rvz" | "wia" | "gcm" | "ciso" | "gcz")) {
@@ -581,5 +726,28 @@ mod tests {
             sent < 16 << 20,
             "warm fetched {sent} / {size} bytes (should not download whole file)"
         );
+    }
+
+    #[test]
+    fn buffering_indicator_debounces_short_waits_and_surfaces_stalls() {
+        let tracker = WaitTracker::new();
+        assert!(!tracker.is_buffering());
+        assert!(tracker.next_check().is_none());
+        {
+            let _short = tracker.enter_wait_ref();
+            assert!(!tracker.is_buffering(), "sub-threshold read must not flash buffering");
+            assert!(tracker.next_check().is_some(), "active wait should schedule threshold check");
+        }
+        assert!(!tracker.is_buffering(), "fast read must not trigger hold window");
+        assert!(tracker.next_check().is_none(), "idle tracker must schedule zero wakeups");
+
+        {
+            let _stall = tracker.enter_wait_ref();
+            std::thread::sleep(Duration::from_millis(BUFFER_SHOW_DELAY_MS + 30));
+            assert!(tracker.is_buffering(), "stall past threshold must activate buffering");
+        }
+        assert!(tracker.is_buffering(), "qualifying stall should hold briefly to prevent flicker");
+        tracker.reset();
+        assert!(!tracker.is_buffering());
     }
 }

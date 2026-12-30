@@ -693,6 +693,12 @@ pub struct Home {
     /// The co-op bar over the game that plays from the server.
     #[cfg(not(target_family = "wasm"))]
     stream_bar: Option<crate::stream_play::NativeBar>,
+    /// Whether the active local game is streaming a disc image from an `emuserver` instance.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) streamed_disc: bool,
+    /// Last observed disc-buffering visibility state (drives zero-poll `GameBar::changed`).
+    #[cfg(not(target_family = "wasm"))]
+    disc_buf_shown: bool,
     /// The microphone and the camera that were chosen for a room, as the settings have them.
     #[cfg(not(target_family = "wasm"))]
     pub(crate) room_devices: (String, String),
@@ -993,6 +999,10 @@ impl Home {
             streaming: None,
             #[cfg(not(target_family = "wasm"))]
             stream_bar: None,
+            #[cfg(not(target_family = "wasm"))]
+            streamed_disc: false,
+            #[cfg(not(target_family = "wasm"))]
+            disc_buf_shown: false,
             #[cfg(not(target_family = "wasm"))]
             room_devices: Default::default(),
             #[cfg(not(target_family = "wasm"))]
@@ -10548,8 +10558,11 @@ impl View for Home {
 
     #[cfg(not(target_family = "wasm"))]
     fn game_bar(&mut self) -> Option<&mut dyn forge_app::shell::GameBar> {
-        // The room's bar, with this landing in its games menu ([`RoomBar`]).
-        self.stream_bar.as_ref()?;
+        // The room's bar, with this landing in its games menu ([`RoomBar`]), or the
+        // debounced disc-streaming buffering indicator for remote disc images.
+        if self.stream_bar.is_none() && !self.streamed_disc {
+            return None;
+        }
         if let Some(ids) =
             self.stream_bar.as_ref().and_then(crate::stream_play::NativeBar::art_wanted)
         {
@@ -10567,6 +10580,66 @@ impl View for Home {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
+impl Home {
+    fn disc_buffering_active(&self) -> bool {
+        self.streamed_disc && crate::server_files::is_buffering()
+    }
+
+    fn paint_disc_buffer_pill(&mut self, canvas: &mut Canvas<'_>) {
+        let size = canvas.size();
+        let u = (size.1 / 720.0).clamp(0.75, 1.8);
+        let stage = crate::i18n::t("game_menu.disc_buffering");
+        let detail = crate::i18n::t("game_menu.disc_buffering_detail");
+        let stage_w = self.text.width(stage, 13.0 * u, Face::Bold);
+        let detail_w = self.text.width(detail, 11.0 * u, Face::Regular);
+        let copy_w = stage_w.max(detail_w);
+        let spin_d = 18.0 * u;
+        let pad_x = 16.0 * u;
+        let gap = 10.0 * u;
+        let pill_w = (pad_x * 2.0 + spin_d + gap + copy_w).min(size.0 - 24.0 * u);
+        let pill_h = 44.0 * u;
+        let pill = Rect::new((size.0 - pill_w) * 0.5, 16.0 * u, pill_w, pill_h);
+        canvas.rounded(pill, pill_h * 0.5, Rgba(13, 16, 23, 232));
+        canvas.outline(pill, pill_h * 0.5, (1.25 * u).max(1.0), Rgba(110, 163, 255, 96));
+
+        // 8-dot rotating spinner ring (renders identically on GPU and CPU canvases).
+        let cx = pill.x + pad_x + spin_d * 0.5;
+        let cy = pill.y + pill.h * 0.5;
+        let ring_r = 6.5 * u;
+        let dot_r = (1.8 * u).max(1.2);
+        let phase = crate::server_files::buffering_phase();
+        for i in 0..8usize {
+            let angle = (i as f32 / 8.0 + phase) * std::f32::consts::TAU;
+            let alpha = ((i as f32 + 1.0) / 8.0 * 235.0).round() as u8;
+            let dx = cx + angle.cos() * ring_r;
+            let dy = cy + angle.sin() * ring_r;
+            canvas.circle((dx, dy), dot_r, Rgba(110, 163, 255, alpha));
+        }
+
+        let tx = pill.x + pad_x + spin_d + gap;
+        let max_tw = (pill.x + pill.w - pad_x - tx).max(40.0 * u);
+        let sfit = self.text.fit(stage, 13.0 * u, Face::Bold, max_tw);
+        self.text.draw(
+            canvas,
+            (tx, pill.y + 18.5 * u),
+            &sfit,
+            13.0 * u,
+            Face::Bold,
+            Rgba(243, 246, 251, 255),
+        );
+        let dfit = self.text.fit(detail, 11.0 * u, Face::Regular, max_tw);
+        self.text.draw(
+            canvas,
+            (tx, pill.y + 34.0 * u),
+            &dfit,
+            11.0 * u,
+            Face::Regular,
+            Rgba(150, 162, 184, 255),
+        );
+    }
+}
+
 /// **The room's bar in the app, with this landing in its games menu**: the room's own UI
 /// ([`crate::stream_play::NativeBar`]), and where its games menu leaves room, the library as the
 /// home screen draws it, which takes the pointer, the wheel and the keys there. What is launched
@@ -10575,11 +10648,17 @@ impl View for Home {
 impl forge_app::shell::GameBar for Home {
     fn shows(&self) -> bool {
         self.stream_bar.as_ref().is_some_and(forge_app::shell::GameBar::shows)
+            || self.disc_buffering_active()
     }
 
     fn changed(&mut self) -> bool {
-        let Some(bar) = self.stream_bar.as_mut() else { return false };
-        let mut changed = bar.changed();
+        let buf = self.disc_buffering_active();
+        let buf_changed = buf || buf != self.disc_buf_shown;
+        self.disc_buf_shown = buf;
+        let Some(bar) = self.stream_bar.as_mut() else {
+            return buf_changed;
+        };
+        let mut changed = bar.changed() || buf_changed;
         let open = bar.games_open();
         let ids = if open { bar.room_games() } else { Vec::new() };
         if open && !self.picker_open() {
@@ -10623,7 +10702,16 @@ impl forge_app::shell::GameBar for Home {
     }
 
     fn draw_gpu(&mut self, frame: &mut forge_app::ui_gpu::UiFrame) -> bool {
-        self.stream_bar.as_mut().is_some_and(|bar| forge_app::shell::GameBar::draw_gpu(bar, frame))
+        let mut drew = self
+            .stream_bar
+            .as_mut()
+            .is_some_and(|bar| forge_app::shell::GameBar::draw_gpu(bar, frame));
+        if self.disc_buffering_active() {
+            let mut canvas = Canvas::recording(frame);
+            self.paint_disc_buffer_pill(&mut canvas);
+            drew = true;
+        }
+        drew
     }
 
     fn pictures(&mut self, frame: &mut forge_app::ui_gpu::UiFrame) -> bool {
@@ -10651,33 +10739,39 @@ impl forge_app::shell::GameBar for Home {
     fn next(&self) -> Option<Instant> {
         let bar = self.stream_bar.as_ref().and_then(forge_app::shell::GameBar::next);
         let home = if self.picker_open() { View::next(self) } else { None };
-        [bar, home].into_iter().flatten().min()
+        let disc = if self.streamed_disc { crate::server_files::next_buffer_check() } else { None };
+        [bar, home, disc].into_iter().flatten().min()
     }
 
     fn draw(&mut self, rgba: &mut [u8], size: (u32, u32)) {
-        let Some(bar) = self.stream_bar.as_mut() else { return };
-        bar.draw(rgba, size);
-        if self.picker_gpu {
-            return;
-        }
-        let Some(area) = bar.picker() else { return };
-        let (w, h) = (area.w.max(1.0) as u32, area.h.max(1.0) as u32);
-        let mut pixels = std::mem::take(&mut self.picker_pixels.0);
-        pixels.clear();
-        pixels.resize(w as usize * h as usize * 4, 0);
-        self.draw_picker(&mut pixels, (w, h));
-        let (x0, y0) = (area.x.max(0.0) as usize, area.y.max(0.0) as usize);
-        let stride = size.0 as usize * 4;
-        for row in 0..h as usize {
-            let y = y0 + row;
-            if y >= size.1 as usize {
-                break;
+        if let Some(bar) = self.stream_bar.as_mut() {
+            bar.draw(rgba, size);
+            if !self.picker_gpu
+                && let Some(area) = bar.picker()
+            {
+                let (w, h) = (area.w.max(1.0) as u32, area.h.max(1.0) as u32);
+                let mut pixels = std::mem::take(&mut self.picker_pixels.0);
+                pixels.clear();
+                pixels.resize(w as usize * h as usize * 4, 0);
+                self.draw_picker(&mut pixels, (w, h));
+                let (x0, y0) = (area.x.max(0.0) as usize, area.y.max(0.0) as usize);
+                let stride = size.0 as usize * 4;
+                for row in 0..h as usize {
+                    let y = y0 + row;
+                    if y >= size.1 as usize {
+                        break;
+                    }
+                    let from = &pixels[row * w as usize * 4..(row + 1) * w as usize * 4];
+                    let n = from.len().min(stride.saturating_sub(x0 * 4));
+                    rgba[y * stride + x0 * 4..y * stride + x0 * 4 + n].copy_from_slice(&from[..n]);
+                }
+                self.picker_pixels = (pixels, (w, h));
             }
-            let from = &pixels[row * w as usize * 4..(row + 1) * w as usize * 4];
-            let n = from.len().min(stride.saturating_sub(x0 * 4));
-            rgba[y * stride + x0 * 4..y * stride + x0 * 4 + n].copy_from_slice(&from[..n]);
         }
-        self.picker_pixels = (pixels, (w, h));
+        if self.disc_buffering_active() {
+            let mut canvas = Canvas::new(rgba, size);
+            self.paint_disc_buffer_pill(&mut canvas);
+        }
     }
 
     fn pointer(&mut self, at: (f64, f64), what: forge_app::shell::Pointer) -> bool {

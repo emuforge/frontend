@@ -689,7 +689,10 @@
       "edit_profile_title": "編輯設定檔: {name}",
       "new_profile_title": "新增設定檔",
       "save_profile": "儲存設定檔",
-      "save_policy": "儲存原則"
+      "save_policy": "儲存原則",
+      "client_app_title": "桌面與行動用戶端",
+      "client_app_desc": "適用於 Windows、macOS、Linux 與 Android 的原生 emuforge 用戶端 (GitHub)",
+      "client_app_btn": "下載應用程式"
     },
     "docs": {
       "title": "文件",
@@ -929,8 +932,12 @@
       "loaded_slot": "已從插槽 {slot} 載入",
       "slot_empty": "插槽 {slot} 為空",
       "deleted_slot": "已刪除插槽 {slot}",
-      "restarted_settings": "已重新啟動遊戲以套用設定"
-    }
+      "restarted_settings": "已重新啟動遊戲以套用設定",
+      "saving_slot": "正在儲存槽位 {slot}...",
+      "loading_slot": "正在載入槽位 {slot}..."
+    },
+    "disc_buffering": "正在串流光碟...",
+    "disc_buffering_detail": "正在從伺服器緩衝光碟資料"
   },
   "room": {
     "title": "合作房間",

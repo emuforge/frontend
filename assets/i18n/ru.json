@@ -689,7 +689,10 @@
       "edit_profile_title": "Профиль: {name}",
       "new_profile_title": "Новый профиль",
       "save_profile": "Сохранить профиль",
-      "save_policy": "Сохранить политику"
+      "save_policy": "Сохранить политику",
+      "client_app_title": "Приложение для ПК и смартфонов",
+      "client_app_desc": "Нативный клиент emuforge для Windows, macOS, Linux и Android (GitHub)",
+      "client_app_btn": "Скачать"
     },
     "docs": {
       "title": "Документация",
@@ -929,8 +932,12 @@
       "loaded_slot": "Загружено из слота {slot}",
       "slot_empty": "Слот {slot} пуст",
       "deleted_slot": "Слот {slot} удалён",
-      "restarted_settings": "Игра перезапущена для применения настроек"
-    }
+      "restarted_settings": "Игра перезапущена для применения настроек",
+      "saving_slot": "Сохранение слота {slot}...",
+      "loading_slot": "Загрузка слота {slot}..."
+    },
+    "disc_buffering": "Стриминг диска...",
+    "disc_buffering_detail": "Буферизация данных диска с сервера"
   },
   "room": {
     "title": "Кооп-комната",

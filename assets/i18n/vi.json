@@ -689,7 +689,10 @@
       "edit_profile_title": "Sửa hồ sơ: {name}",
       "new_profile_title": "Hồ sơ mới",
       "save_profile": "Lưu hồ sơ",
-      "save_policy": "Lưu chính sách"
+      "save_policy": "Lưu chính sách",
+      "client_app_title": "Ứng dụng máy tính & di động",
+      "client_app_desc": "Ứng dụng emuforge gốc cho Windows, macOS, Linux và Android (GitHub)",
+      "client_app_btn": "Tải ứng dụng"
     },
     "docs": {
       "title": "Tài liệu",
@@ -929,8 +932,12 @@
       "loaded_slot": "Đã nạp từ ô {slot}",
       "slot_empty": "Ô {slot} đang trống",
       "deleted_slot": "Đã xóa ô {slot}",
-      "restarted_settings": "Đã khởi động lại trò chơi để áp dụng cài đặt"
-    }
+      "restarted_settings": "Đã khởi động lại trò chơi để áp dụng cài đặt",
+      "saving_slot": "Đang lưu ô {slot}...",
+      "loading_slot": "Đang tải ô {slot}..."
+    },
+    "disc_buffering": "Đang truyền phát đĩa...",
+    "disc_buffering_detail": "Đang đệm dữ liệu đĩa từ máy chủ"
   },
   "room": {
     "title": "Phòng chơi chung",

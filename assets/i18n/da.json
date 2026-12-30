@@ -689,7 +689,10 @@
       "edit_profile_title": "Rediger profil: {name}",
       "new_profile_title": "Ny profil",
       "save_profile": "Gem profil",
-      "save_policy": "Gem politik"
+      "save_policy": "Gem politik",
+      "client_app_title": "Desktop- og mobilapp",
+      "client_app_desc": "Indbygget emuforge-klient til Windows, macOS, Linux og Android (GitHub)",
+      "client_app_btn": "Hent app"
     },
     "docs": {
       "title": "Dokumentation",
@@ -929,8 +932,12 @@
       "loaded_slot": "Indlæst fra plads {slot}",
       "slot_empty": "Plads {slot} er tom",
       "deleted_slot": "Slettede plads {slot}",
-      "restarted_settings": "Spillet blev genstartet for at anvende indstillinger"
-    }
+      "restarted_settings": "Spillet blev genstartet for at anvende indstillinger",
+      "saving_slot": "Gemmer plads {slot}...",
+      "loading_slot": "Indlæser plads {slot}..."
+    },
+    "disc_buffering": "Streamer disk...",
+    "disc_buffering_detail": "Bufrer diskdata fra serveren"
   },
   "room": {
     "title": "Co-op rum",

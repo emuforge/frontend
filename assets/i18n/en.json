@@ -689,7 +689,10 @@
       "edit_profile_title": "Edit Profile: {name}",
       "new_profile_title": "New Profile",
       "save_profile": "Save Profile",
-      "save_policy": "Save Policy"
+      "save_policy": "Save Policy",
+      "client_app_title": "Desktop & Mobile App",
+      "client_app_desc": "Native emuforge client for Windows, macOS, Linux, and Android (GitHub)",
+      "client_app_btn": "Download App"
     },
     "docs": {
       "title": "Documentation",
@@ -929,8 +932,12 @@
       "loaded_slot": "Loaded state from slot {slot}",
       "slot_empty": "Slot {slot} is empty",
       "deleted_slot": "Deleted Slot {slot}",
-      "restarted_settings": "Restarted game to apply settings"
-    }
+      "restarted_settings": "Restarted game to apply settings",
+      "saving_slot": "Saving slot {slot}...",
+      "loading_slot": "Loading slot {slot}..."
+    },
+    "disc_buffering": "Streaming disc...",
+    "disc_buffering_detail": "Buffering disc data from server"
   },
   "room": {
     "title": "Co-op Room",

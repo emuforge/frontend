@@ -689,7 +689,10 @@
       "edit_profile_title": "Modifica profilo: {name}",
       "new_profile_title": "Nuovo profilo",
       "save_profile": "Salva profilo",
-      "save_policy": "Salva criterio"
+      "save_policy": "Salva criterio",
+      "client_app_title": "App desktop e mobile",
+      "client_app_desc": "Client nativo emuforge per Windows, macOS, Linux e Android (GitHub)",
+      "client_app_btn": "Scarica app"
     },
     "docs": {
       "title": "Documentazione",
@@ -929,8 +932,12 @@
       "loaded_slot": "Caricato dallo slot {slot}",
       "slot_empty": "Lo slot {slot} è vuoto",
       "deleted_slot": "Slot {slot} eliminato",
-      "restarted_settings": "Gioco riavviato per applicare le impostazioni"
-    }
+      "restarted_settings": "Gioco riavviato per applicare le impostazioni",
+      "saving_slot": "Salvataggio slot {slot}...",
+      "loading_slot": "Caricamento slot {slot}..."
+    },
+    "disc_buffering": "Streaming disco...",
+    "disc_buffering_detail": "Buffering dati del disco dal server"
   },
   "room": {
     "title": "Stanza Co-op",

@@ -689,7 +689,10 @@
       "edit_profile_title": "Profili Düzenle: {name}",
       "new_profile_title": "Yeni Profil",
       "save_profile": "Profili Kaydet",
-      "save_policy": "İlkeyi Kaydet"
+      "save_policy": "İlkeyi Kaydet",
+      "client_app_title": "Masaüstü ve Mobil Uygulama",
+      "client_app_desc": "Windows, macOS, Linux ve Android için yerel emuforge istemcisi (GitHub)",
+      "client_app_btn": "Uygulamayı İndir"
     },
     "docs": {
       "title": "Belgeler",
@@ -929,8 +932,12 @@
       "loaded_slot": "Yuva {slot} yüklendi",
       "slot_empty": "Yuva {slot} boş",
       "deleted_slot": "Yuva {slot} silindi",
-      "restarted_settings": "Ayarları uygulamak için oyun yeniden başlatıldı"
-    }
+      "restarted_settings": "Ayarları uygulamak için oyun yeniden başlatıldı",
+      "saving_slot": "Yuva {slot} kaydediliyor...",
+      "loading_slot": "Yuva {slot} yükleniyor..."
+    },
+    "disc_buffering": "Disk akışı yapılıyor...",
+    "disc_buffering_detail": "Sunucudan disk verileri arabelleğe alınıyor"
   },
   "room": {
     "title": "Eşli Oda",

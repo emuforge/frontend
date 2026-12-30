@@ -689,7 +689,10 @@
       "edit_profile_title": "Editar perfil: {name}",
       "new_profile_title": "Novo perfil",
       "save_profile": "Salvar perfil",
-      "save_policy": "Salvar política"
+      "save_policy": "Salvar política",
+      "client_app_title": "App para desktop e celular",
+      "client_app_desc": "Cliente nativo do emuforge para Windows, macOS, Linux e Android (GitHub)",
+      "client_app_btn": "Baixar app"
     },
     "docs": {
       "title": "Documentação",
@@ -929,8 +932,12 @@
       "loaded_slot": "Carregado do slot {slot}",
       "slot_empty": "O slot {slot} está vazio",
       "deleted_slot": "Slot {slot} excluído",
-      "restarted_settings": "Jogo reiniciado para aplicar ajustes"
-    }
+      "restarted_settings": "Jogo reiniciado para aplicar ajustes",
+      "saving_slot": "Salvando slot {slot}...",
+      "loading_slot": "Carregando slot {slot}..."
+    },
+    "disc_buffering": "Transmitindo disco...",
+    "disc_buffering_detail": "Carregando dados do disco do servidor"
   },
   "room": {
     "title": "Sala Co-op",

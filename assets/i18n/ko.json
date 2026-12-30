@@ -689,7 +689,10 @@
       "edit_profile_title": "프로필 편집: {name}",
       "new_profile_title": "새 프로필",
       "save_profile": "프로필 저장",
-      "save_policy": "정책 저장"
+      "save_policy": "정책 저장",
+      "client_app_title": "데스크톱 및 모바일 앱",
+      "client_app_desc": "Windows, macOS, Linux, Android용 네이티브 emuforge 클라이언트 (GitHub)",
+      "client_app_btn": "앱 다운로드"
     },
     "docs": {
       "title": "문서",
@@ -929,8 +932,12 @@
       "loaded_slot": "슬롯 {slot}에서 불러옴",
       "slot_empty": "슬롯 {slot}이(가) 비어 있습니다",
       "deleted_slot": "슬롯 {slot} 삭제됨",
-      "restarted_settings": "설정을 적용하기 위해 게임을 재시작했습니다"
-    }
+      "restarted_settings": "설정을 적용하기 위해 게임을 재시작했습니다",
+      "saving_slot": "슬롯 {slot} 저장 중...",
+      "loading_slot": "슬롯 {slot} 불러오는 중..."
+    },
+    "disc_buffering": "디스크 스트리밍 중...",
+    "disc_buffering_detail": "서버에서 디스크 데이터를 버퍼링하는 중"
   },
   "room": {
     "title": "협동 방",

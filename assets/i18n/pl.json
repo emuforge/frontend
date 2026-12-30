@@ -689,7 +689,10 @@
       "edit_profile_title": "Edytuj profil: {name}",
       "new_profile_title": "Nowy profil",
       "save_profile": "Zapisz profil",
-      "save_policy": "Zapisz zasady"
+      "save_policy": "Zapisz zasady",
+      "client_app_title": "Aplikacja desktopowa i mobilna",
+      "client_app_desc": "Natywny klient emuforge dla Windows, macOS, Linux i Android (GitHub)",
+      "client_app_btn": "Pobierz aplikację"
     },
     "docs": {
       "title": "Dokumentacja",
@@ -929,8 +932,12 @@
       "loaded_slot": "Wczytano ze slotu {slot}",
       "slot_empty": "Slot {slot} jest pusty",
       "deleted_slot": "Usunięto slot {slot}",
-      "restarted_settings": "Uruchomiono grę ponownie, aby zastosować ustawienia"
-    }
+      "restarted_settings": "Uruchomiono grę ponownie, aby zastosować ustawienia",
+      "saving_slot": "Zapisywanie slotu {slot}...",
+      "loading_slot": "Wczytywanie slotu {slot}..."
+    },
+    "disc_buffering": "Strumieniowanie płyty...",
+    "disc_buffering_detail": "Buforowanie danych płyty z serwera"
   },
   "room": {
     "title": "Pokój kooperacji",

@@ -457,6 +457,8 @@ impl Front {
                     self.server.coming = None;
                     // What was played before has ended.
                     self.server.files = files.into_iter().collect();
+                    self.home.streamed_disc = !self.server.files.is_empty();
+                    crate::server_files::reset_buffering();
                     self.server.states = saves.iter().cloned().collect();
                     if here.is_ok() {
                         self.states_of(saves.clone());
@@ -656,6 +658,8 @@ impl Front {
     /// The game that was played ended.
     pub(super) fn server_game_ended(&mut self) {
         // Its files are closed on another thread: it notes there what came.
+        self.home.streamed_disc = false;
+        crate::server_files::reset_buffering();
         let files = std::mem::take(&mut self.server.files);
         if !files.is_empty() {
             std::thread::spawn(move || drop(files));

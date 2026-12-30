@@ -689,7 +689,10 @@
       "edit_profile_title": "Profiel bewerken: {name}",
       "new_profile_title": "Nieuw profiel",
       "save_profile": "Profiel opslaan",
-      "save_policy": "Beleid opslaan"
+      "save_policy": "Beleid opslaan",
+      "client_app_title": "Desktop- en mobiele app",
+      "client_app_desc": "Native emuforge-client voor Windows, macOS, Linux en Android (GitHub)",
+      "client_app_btn": "App downloaden"
     },
     "docs": {
       "title": "Documentatie",
@@ -929,8 +932,12 @@
       "loaded_slot": "Geladen uit slot {slot}",
       "slot_empty": "Slot {slot} is leeg",
       "deleted_slot": "Slot {slot} verwijderd",
-      "restarted_settings": "Spel herstart om instellingen toe te passen"
-    }
+      "restarted_settings": "Spel herstart om instellingen toe te passen",
+      "saving_slot": "Slot {slot} opslaan...",
+      "loading_slot": "Slot {slot} laden..."
+    },
+    "disc_buffering": "Disc streamen...",
+    "disc_buffering_detail": "Discgegevens bufferen vanaf server"
   },
   "room": {
     "title": "Co-op kamer",

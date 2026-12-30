@@ -6936,7 +6936,11 @@ impl SetupView {
             0.0
         };
 
+        let client_h = if cfg!(target_family = "wasm") { 84.0 * u } else { 0.0 };
         let mut total_h = ov_h + gap + src_h + 8.0 * u;
+        if client_h > 0.0 {
+            total_h += gap + client_h;
+        }
         if prof_h > 0.0 {
             total_h += gap + prof_h;
         }
@@ -6965,7 +6969,7 @@ impl SetupView {
             && let Some(act) = focused_act
             && let Some((fy_top, fy_bot)) = server_action_y_band(
                 act,
-                (ov_h, src_h, prof_h, k_h, f_h, sc_h, cache_h, rooms_h, qr_banner_h),
+                (ov_h, client_h, src_h, prof_h, k_h, f_h, sc_h, cache_h, rooms_h, qr_banner_h),
                 gap,
                 row_h,
                 prof_row_h,
@@ -7084,6 +7088,61 @@ impl SetupView {
             self.hits.push((sign_out, Hit::ServerSignOut));
         }
         y += ov_h + gap;
+
+        // 1b. Native Desktop & Mobile App Card (web host only)
+        if client_h > 0.0 {
+            let cli_c = Rect::new(area.x, y, area.w, client_h);
+            canvas.rounded(cli_c, 12.0 * u, c.panel);
+            canvas.outline(cli_c, 12.0 * u, 1.0 * u, c.high);
+            let btn_lbl = crate::i18n::t("settings.server.client_app_btn");
+            let btn_w = (text.width(btn_lbl, 12.0 * u, Face::Bold) + 26.0 * u)
+                .clamp(124.0 * u, (cli_c.w * 0.42).max(124.0 * u));
+            let btn_h = 34.0 * u;
+            let text_w = (cli_c.w - pad * 2.0 - btn_w - 14.0 * u).max(80.0 * u);
+            let title = text.fit(
+                crate::i18n::t("settings.server.client_app_title"),
+                15.0 * u,
+                Face::Bold,
+                text_w,
+            );
+            text.draw(
+                canvas,
+                (cli_c.x + pad, cli_c.y + 32.0 * u),
+                &title,
+                15.0 * u,
+                Face::Bold,
+                c.text,
+            );
+            let desc = text.fit(
+                crate::i18n::t("settings.server.client_app_desc"),
+                12.0 * u,
+                Face::Regular,
+                text_w,
+            );
+            text.draw(
+                canvas,
+                (cli_c.x + pad, cli_c.y + 58.0 * u),
+                &desc,
+                12.0 * u,
+                Face::Regular,
+                c.dim,
+            );
+            let dl_btn =
+                Rect::new(cli_c.x + cli_c.w - pad - btn_w, cli_c.y + 25.0 * u, btn_w, btn_h);
+            canvas.rounded(dl_btn, 8.0 * u, c.accent);
+            draw_focus(canvas, dl_btn, 8.0 * u, focused_act == Some(ServerAction::DownloadClient));
+            let btn_fit = text.fit(btn_lbl, 12.0 * u, Face::Bold, btn_w - 12.0 * u);
+            text.draw_centred(
+                canvas,
+                (dl_btn.x + dl_btn.w * 0.5, dl_btn.y + dl_btn.h * 0.5 + 4.5 * u),
+                &btn_fit,
+                12.0 * u,
+                Face::Bold,
+                c.on_accent,
+            );
+            self.hits.push((dl_btn, Hit::OpenUrl(crate::setup::FRONTEND_RELEASES_URL)));
+            y += client_h + gap;
+        }
 
         // 2. Active Source & Saved Servers Card
         let src_c = Rect::new(area.x, y, area.w, src_h);
@@ -11053,7 +11112,7 @@ impl SetupView {
 #[allow(clippy::too_many_arguments)]
 fn server_action_y_band(
     act: ServerAction,
-    heights: (f32, f32, f32, f32, f32, f32, f32, f32, f32),
+    heights: (f32, f32, f32, f32, f32, f32, f32, f32, f32, f32),
     gap: f32,
     row_h: f32,
     prof_row_h: f32,
@@ -11065,7 +11124,7 @@ fn server_action_y_band(
     _settings: &Settings,
     info: &crate::setup::ServerInfo,
 ) -> Option<(f32, f32)> {
-    let (ov_h, src_h, prof_h, k_h, f_h, sc_h, cache_h, rooms_h, qr_banner_h) = heights;
+    let (ov_h, client_h, src_h, prof_h, k_h, f_h, sc_h, cache_h, rooms_h, qr_banner_h) = heights;
     let mut y = 0.0;
 
     // 1. Overview card
@@ -11073,6 +11132,14 @@ fn server_action_y_band(
         return Some((y + 25.0 * u, y + 59.0 * u));
     }
     y += ov_h + gap;
+
+    // 1b. Native Desktop & Mobile App card (web host only)
+    if client_h > 0.0 {
+        if matches!(act, ServerAction::DownloadClient) {
+            return Some((y + 25.0 * u, y + 59.0 * u));
+        }
+        y += client_h + gap;
+    }
 
     // 2. Saved sources card
     match act {

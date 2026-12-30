@@ -1017,11 +1017,16 @@ pub enum Effect {
     },
 }
 
+/// Official GitHub latest stable release page for the native desktop & mobile frontend client.
+pub const FRONTEND_RELEASES_URL: &str = "https://github.com/emuforge/frontend/releases/latest";
+
 /// One focusable action button inside `Settings -> Server`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ServerAction {
     /// Sign out of the active server.
     SignOut,
+    /// Open the GitHub latest stable release page for the native desktop & mobile client (web mode).
+    DownloadClient,
     /// Pair a new `emuserver` instance.
     PairServer,
     /// Switch back to Local Library mode.
@@ -1092,6 +1097,7 @@ impl ServerAction {
         use crate::i18n::t;
         match self {
             Self::SignOut => t("settings.server.sign_out"),
+            Self::DownloadClient => t("settings.server.client_app_btn"),
             Self::PairServer => t("settings.server.pair_server"),
             Self::UseLocal => t("settings.server.use_local"),
             Self::SelectSaved(_) => t("settings.server.switch_server"),
@@ -6677,6 +6683,11 @@ impl Setup {
             rows.push(vec![ServerAction::SignOut]);
         }
 
+        // 1b. Native desktop & mobile client download card (shown in emuserver web host)
+        if cfg!(target_family = "wasm") {
+            rows.push(vec![ServerAction::DownloadClient]);
+        }
+
         // 2. Library Source & Servers card
         rows.push(vec![ServerAction::PairServer]);
         if show_local {
@@ -6809,6 +6820,7 @@ impl Setup {
         let info = &self.facts.server_info;
         match action {
             ServerAction::SignOut => Effect::ServerSignOut,
+            ServerAction::DownloadClient => Effect::OpenUrl(FRONTEND_RELEASES_URL.into()),
             ServerAction::PairServer => Effect::ServerPairServer,
             ServerAction::UseLocal => Effect::ServerSelectSource(None),
             ServerAction::SelectSaved(i) => settings

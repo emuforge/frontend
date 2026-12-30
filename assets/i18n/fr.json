@@ -689,7 +689,10 @@
       "edit_profile_title": "Modifier le profil : {name}",
       "new_profile_title": "Nouveau profil",
       "save_profile": "Enregistrer profil",
-      "save_policy": "Enregistrer la politique"
+      "save_policy": "Enregistrer la politique",
+      "client_app_title": "Application bureau et mobile",
+      "client_app_desc": "Client natif emuforge pour Windows, macOS, Linux et Android (GitHub)",
+      "client_app_btn": "Télécharger"
     },
     "docs": {
       "title": "Documentation",
@@ -929,8 +932,12 @@
       "loaded_slot": "Chargé depuis l'emplacement {slot}",
       "slot_empty": "L'emplacement {slot} est vide",
       "deleted_slot": "Emplacement {slot} supprimé",
-      "restarted_settings": "Jeu redémarré pour appliquer les paramètres"
-    }
+      "restarted_settings": "Jeu redémarré pour appliquer les paramètres",
+      "saving_slot": "Sauvegarde de l'emplacement {slot}...",
+      "loading_slot": "Chargement de l'emplacement {slot}..."
+    },
+    "disc_buffering": "Diffusion du disque...",
+    "disc_buffering_detail": "Mise en mémoire tampon depuis le serveur"
   },
   "room": {
     "title": "Salon coop",

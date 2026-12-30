@@ -689,7 +689,10 @@
       "edit_profile_title": "プロフィール編集: {name}",
       "new_profile_title": "新規プロフィール",
       "save_profile": "プロフィールを保存",
-      "save_policy": "ポリシーを保存"
+      "save_policy": "ポリシーを保存",
+      "client_app_title": "デスクトップ・モバイルアプリ",
+      "client_app_desc": "Windows、macOS、Linux、Android向けネイティブemuforgeクライアント (GitHub)",
+      "client_app_btn": "アプリをダウンロード"
     },
     "docs": {
       "title": "ドキュメント",
@@ -929,8 +932,12 @@
       "loaded_slot": "スロット {slot} から読み込みました",
       "slot_empty": "スロット {slot} は空です",
       "deleted_slot": "スロット {slot} を削除しました",
-      "restarted_settings": "設定適用のためゲームを再起動しました"
-    }
+      "restarted_settings": "設定適用のためゲームを再起動しました",
+      "saving_slot": "スロット {slot} に保存中...",
+      "loading_slot": "スロット {slot} を読み込み中..."
+    },
+    "disc_buffering": "ディスクをストリーミング中...",
+    "disc_buffering_detail": "サーバーからディスクデータをバッファリングしています"
   },
   "room": {
     "title": "協力ルーム",

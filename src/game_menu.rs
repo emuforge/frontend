@@ -2063,12 +2063,18 @@ impl InGame {
         self.chosen = slot;
         self.said = match game.save_state(&Target::Slot(slot)) {
             Ok(()) => {
-                game.say(&format!("Saved state to slot {slot}"));
-                format!("Saved to Slot {slot}")
+                if cfg!(target_family = "wasm") {
+                    crate::i18n::tf("game_menu.toast.saving_slot", &[("slot", &slot.to_string())])
+                } else {
+                    game.say(&format!("Saved state to slot {slot}"));
+                    format!("Saved to Slot {slot}")
+                }
             }
             Err(why) => format!("Slot {slot} not saved: {why}"),
         };
-        self.read_pictures(game);
+        if !cfg!(target_family = "wasm") {
+            self.read_pictures(game);
+        }
         MenuFlow::Stay
     }
 
@@ -2080,8 +2086,16 @@ impl InGame {
         }
         match game.load_state(&Target::Slot(slot)) {
             Ok(_) => {
-                game.say(&format!("Loaded state from slot {slot}"));
-                MenuFlow::Resume
+                if cfg!(target_family = "wasm") {
+                    self.said = crate::i18n::tf(
+                        "game_menu.toast.loading_slot",
+                        &[("slot", &slot.to_string())],
+                    );
+                    MenuFlow::Stay
+                } else {
+                    game.say(&format!("Loaded state from slot {slot}"));
+                    MenuFlow::Resume
+                }
             }
             Err(why) => {
                 self.said = format!("Slot {slot}: {why}");
