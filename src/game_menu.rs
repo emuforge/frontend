@@ -388,7 +388,6 @@ enum MenuHit {
     SlotLoad(usize),
     SlotDelete(usize),
     Ctrl(CtrlHit),
-    ApplyRestart,
     Back,
     Resume,
     OpenPage(Page),
@@ -1392,8 +1391,12 @@ impl InGame {
                 };
                 if self.is_forge01() {
                     // FORGE-01: Resume, the pages, Screenshot and Quit are on the rail, so this
-                    // page keeps only the profile and the reset lines.
-                    return vec![
+                    // page keeps only the pending restart (when active), profile and reset lines.
+                    let mut rows = Vec::new();
+                    if let Some(restart) = self.restart_row() {
+                        rows.push(restart);
+                    }
+                    rows.extend([
                         Row::new(t("game_menu.game_profile"), Does::CycleProfile(1))
                             .value(prof_label)
                             .detail(prof_detail),
@@ -1406,17 +1409,23 @@ impl InGame {
                             .detail(t("game_menu.soft_reset_desc")),
                         Row::new(t("game_menu.power_cycle"), Does::Ask(Ask::HardReset))
                             .detail(t("game_menu.power_cycle_desc")),
-                    ];
+                    ]);
+                    return rows;
                 }
                 if self.is_mobile_landscape() {
                     // Landscape Quick Menu: settings categories & Report are in the left sidebar,
                     // so keep the right pane strictly focused on quick actions in exact visual order:
                     // Resume and Quit pinned over the list, then the list.
-                    return vec![
+                    let mut rows = vec![
                         Row::new(t("game_menu.resume"), Does::Resume)
                             .detail(t("game_menu.resume_desc")),
                         Row::new(t("game_menu.quit_game"), Does::Ask(Ask::Quit))
                             .detail(t("game_menu.quit_desc")),
+                    ];
+                    if let Some(restart) = self.restart_row() {
+                        rows.push(restart);
+                    }
+                    rows.extend([
                         Row::new(t("game_menu.game_profile"), Does::CycleProfile(1))
                             .value(prof_label)
                             .detail(prof_detail),
@@ -1436,12 +1445,14 @@ impl InGame {
                             .detail(t("game_menu.soft_reset_desc")),
                         Row::new(t("game_menu.power_cycle"), Does::Ask(Ask::HardReset))
                             .detail(t("game_menu.power_cycle_desc")),
-                    ];
+                    ]);
+                    return rows;
                 }
                 if self.is_mobile() {
                     // Portrait Main page: exact top-to-bottom visual order matching Header (Resume
                     // and Quit) -> 2x2 Quick Action grid (Save States, Controls, Game Saves,
-                    // Screenshot) -> scrollable settings & system actions list below.
+                    // Screenshot) -> pending restart (when active) -> scrollable settings & system
+                    // actions list below.
                     let mut rows = vec![
                         Row::new(t("game_menu.resume"), Does::Resume)
                             .detail(t("game_menu.resume_desc")),
@@ -1456,10 +1467,15 @@ impl InGame {
                             .detail(t("game_menu.game_saves_desc")),
                         Row::new(t("game_menu.take_screenshot"), Does::Screenshot)
                             .detail(t("game_menu.screenshot_desc")),
+                    ];
+                    if let Some(restart) = self.restart_row() {
+                        rows.push(restart);
+                    }
+                    rows.push(
                         Row::new(t("game_menu.game_profile"), Does::CycleProfile(1))
                             .value(prof_label)
                             .detail(prof_detail),
-                    ];
+                    );
                     if self.has_discs(game) {
                         rows.push(self.disc_row());
                     }
@@ -1511,6 +1527,11 @@ impl InGame {
                         .detail(t("game_menu.resume_desc")),
                     Row::new(t("game_menu.quit_to_library"), Does::Ask(Ask::Quit))
                         .detail(t("game_menu.quit_desc")),
+                ];
+                if let Some(restart) = self.restart_row() {
+                    rows.push(restart);
+                }
+                rows.extend([
                     Row::new(t("game_menu.game_profile"), Does::CycleProfile(1))
                         .value(prof_label)
                         .detail(prof_detail),
@@ -1521,7 +1542,7 @@ impl InGame {
                         .detail(t("game_menu.game_saves_desc")),
                     Row::new(t("game_menu.controls"), Does::Open(Page::Controls))
                         .detail(t("game_menu.controls_desc")),
-                ];
+                ]);
                 if self.has_discs(game) {
                     rows.insert(rows.len() - 1, self.disc_row());
                 }
@@ -1573,40 +1594,50 @@ impl InGame {
                 let profile = store.resolve_for_game(&key);
                 let resolved = core_settings::resolve_stream_settings(emu_name, &profile);
                 let defs = core_settings::stream_settings_for_emulator(emu_name);
-                defs.into_iter()
-                    .filter(|item| self.offers_stream(&item.name, &resolved))
-                    .map(|item| {
-                        let cur = resolved
-                            .get(&item.name)
-                            .and_then(|raw| item.values.parse(raw))
-                            .unwrap_or(item.default);
-                        let overridden = store.is_game_setting_overridden(&key, &item.name);
-                        let label = core_settings::localized_label(&item.name, &item.label);
-                        let mut row = Row::new(label, Does::StreamSetting(item.index));
-                        let disp = item.values.format_display(cur);
-                        row.value = if overridden { format!("* {disp}") } else { disp };
-                        if let core_settings::SettingValues::Range { min, max, step, .. } =
-                            &item.values
-                        {
-                            let by = if item.name == "stream_volume" { 1 } else { (*step).max(1) };
-                            row.slide = Some(Slide { value: cur, ends: (*min, *max), by });
-                            row.value = item.values.format_display(cur);
-                        }
-                        let detail = if item.name == "stream_scale" && !self.stream_note.is_empty()
-                        {
-                            self.stream_note.clone()
-                        } else {
-                            item.description.to_owned()
-                        };
-                        let per_game = crate::i18n::t("game_menu.per_game_override");
-                        row.detail = match (detail.is_empty(), overridden) {
-                            (false, true) => format!("{detail} ({per_game})"),
-                            (false, false) => detail,
-                            (true, true) => per_game.into(),
-                            (true, false) => String::new(),
-                        };
-                        row
-                    })
+                self.restart_row()
+                    .into_iter()
+                    .chain(
+                        defs.into_iter()
+                            .filter(|item| self.offers_stream(&item.name, &resolved))
+                            .map(|item| {
+                                let cur = resolved
+                                    .get(&item.name)
+                                    .and_then(|raw| item.values.parse(raw))
+                                    .unwrap_or(item.default);
+                                let overridden = store.is_game_setting_overridden(&key, &item.name);
+                                let label = core_settings::localized_label(&item.name, &item.label);
+                                let mut row = Row::new(label, Does::StreamSetting(item.index));
+                                let disp = item.values.format_display(cur);
+                                row.value = if overridden { format!("* {disp}") } else { disp };
+                                if let core_settings::SettingValues::Range {
+                                    min, max, step, ..
+                                } = &item.values
+                                {
+                                    let by = if item.name == "stream_volume" {
+                                        1
+                                    } else {
+                                        (*step).max(1)
+                                    };
+                                    row.slide = Some(Slide { value: cur, ends: (*min, *max), by });
+                                    row.value = item.values.format_display(cur);
+                                }
+                                let detail = if item.name == "stream_scale"
+                                    && !self.stream_note.is_empty()
+                                {
+                                    self.stream_note.clone()
+                                } else {
+                                    item.description.to_owned()
+                                };
+                                let per_game = crate::i18n::t("game_menu.per_game_override");
+                                row.detail = match (detail.is_empty(), overridden) {
+                                    (false, true) => format!("{detail} ({per_game})"),
+                                    (false, false) => detail,
+                                    (true, true) => per_game.into(),
+                                    (true, false) => String::new(),
+                                };
+                                row
+                            }),
+                    )
                     .chain(std::iter::once(
                         Row::new(crate::i18n::t("game_menu.powered_by_selkies"), Does::OpenSelkies)
                             .detail(crate::i18n::t("game_menu.selkies_desc")),
@@ -1617,18 +1648,8 @@ impl InGame {
                 let store = self.load_store(game);
                 let key = self.game_id_key(game);
                 let mut rows: Vec<Row> = Vec::new();
-                if !self.pending_reset.is_empty() {
-                    rows.push(
-                        Row::new(
-                            crate::i18n::t("game_menu.restart_to_apply_title"),
-                            Does::ApplyRestart,
-                        )
-                        .value(crate::i18n::t("game_menu.restart_now"))
-                        .detail(crate::i18n::tf(
-                            "game_menu.pending_restart",
-                            &[("list", &self.pending_reset.join(", "))],
-                        )),
-                    );
+                if let Some(restart) = self.restart_row() {
+                    rows.push(restart);
                 }
                 let visible_settings = self.visible_session_settings(game);
                 rows.extend(
@@ -1656,7 +1677,11 @@ impl InGame {
                 } else {
                     "Write a standalone .srm save file to the exports folder"
                 };
-                let mut rows = vec![
+                let mut rows = Vec::new();
+                if let Some(restart) = self.restart_row() {
+                    rows.push(restart);
+                }
+                rows.extend([
                     Row::new(keep, Does::CreateSaveBackup)
                         .value(
                             live_size
@@ -1666,7 +1691,7 @@ impl InGame {
                         .detail(how),
                     Row::new(crate::i18n::t("game_menu.export_save"), Does::ExportSave)
                         .detail(export),
-                ];
+                ]);
                 for (idx, b) in self.backups.iter().enumerate() {
                     rows.push(
                         Row::new(
@@ -1693,13 +1718,17 @@ impl InGame {
                 let current = self
                     .current_compat
                     .map_or(crate::i18n::t("game_menu.checking_compat"), CompatStage::label);
-                let mut rows = vec![
+                let mut rows = Vec::new();
+                if let Some(restart) = self.restart_row() {
+                    rows.push(restart);
+                }
+                rows.push(
                     Row::new(
                         crate::i18n::tf("game_menu.current_status", &[("status", current)]),
                         Does::Nothing,
                     )
                     .detail(crate::i18n::t("game_menu.pick_compat_hint")),
-                ];
+                );
                 for stage in CompatStage::SELECTABLE {
                     rows.push(
                         Row::new(
@@ -1961,6 +1990,21 @@ impl InGame {
         store.settle(&target, settings.iter().map(|s| (s.id, s.name, default(s))))
     }
 
+    /// Focusable row that restarts the core to apply pending at-reset setting changes.
+    fn restart_row(&self) -> Option<Row> {
+        if self.pending_reset.is_empty() {
+            return None;
+        }
+        Some(
+            Row::new(crate::i18n::t("game_menu.restart_to_apply_title"), Does::ApplyRestart)
+                .value(crate::i18n::t("game_menu.restart_now"))
+                .detail(crate::i18n::tf(
+                    "game_menu.pending_restart",
+                    &[("list", &self.pending_reset.join(", "))],
+                )),
+        )
+    }
+
     /// Gives a setting a value, and keeps it for this game. A slider that is still held is heard,
     /// and kept when it is let go.
     fn put(&mut self, game: &mut dyn Control, index: usize, value: i32, keep: bool) {
@@ -1988,7 +2032,13 @@ impl InGame {
             Self::settle(&mut store, &key, game);
             let _ = self.save_store(emu, &store);
             if at_reset && !self.pending_reset.contains(&name) {
+                let was_empty = self.pending_reset.is_empty();
                 self.pending_reset.push(name);
+                if was_empty && matches!(self.page, Page::Settings(_)) {
+                    // Row 0 is now `Does::ApplyRestart`; keep focus on the edited setting so a
+                    // single D-pad Up moves straight onto Restart Now.
+                    self.chosen = self.chosen.saturating_add(1);
+                }
             }
         }
     }
@@ -2941,24 +2991,9 @@ impl InGame {
             );
         }
 
-        let mut cur_y = hdr.y + hdr.h + 10.0 * u;
+        let cur_y = hdr.y + hdr.h + 10.0 * u;
         let inner_x = panel.x + pad;
         let inner_w = panel.w - pad * 2.0;
-
-        // Pending restart banner when an at-reset core setting changed.
-        if !shown.pending_reset.is_empty()
-            && !shown.page.has_slots()
-            && shown.page != Page::Controls
-        {
-            cur_y = self.draw_mobile_restart_banner(
-                canvas,
-                u,
-                inner_x,
-                cur_y,
-                inner_w,
-                &shown.pending_reset,
-            );
-        }
 
         let body =
             Rect::new(inner_x, cur_y, inner_w, (panel.y + panel.h - pad - cur_y).max(80.0 * u));
@@ -3220,13 +3255,6 @@ impl InGame {
             cy += 26.0 * u;
         }
 
-        if !shown.pending_reset.is_empty()
-            && !shown.page.has_slots()
-            && shown.page != Page::Controls
-        {
-            cy = self.draw_mobile_restart_banner(canvas, u, cx, cy, cw, &shown.pending_reset);
-        }
-
         let body = Rect::new(cx, cy, cw, (pane.y + pane.h - pad - cy).max(80.0 * u));
         let pins = pinned(shown.page, &shown.rows);
         match shown.page {
@@ -3304,53 +3332,6 @@ impl InGame {
             self.text.draw(canvas, (x + icon_w + 8.0 * u, y), &label, 14.5 * u, Face::Bold, ink);
             self.hits.push((r, MenuHit::Item(at)));
         }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn draw_mobile_restart_banner(
-        &mut self,
-        canvas: &mut Canvas<'_>,
-        u: f32,
-        x: f32,
-        y: f32,
-        w: f32,
-        pending: &[String],
-    ) -> f32 {
-        let warn = Rgba::hex(0xd99b26);
-        let bh = 42.0 * u;
-        let banner = Rect::new(x, y, w, bh);
-        canvas.rounded(banner, 10.0 * u, warn.alpha(36));
-        canvas.outline(banner, 10.0 * u, 1.5 * u, warn);
-        let rst_lbl = crate::i18n::t("game_menu.restart_now");
-        let btn_w = (self.text.width(rst_lbl, 12.0 * u, Face::Bold) + 22.0 * u).max(114.0 * u);
-        let msg = crate::i18n::tf("game_menu.pending_restart", &[("list", &pending.join(", "))]);
-        let fit =
-            self.text.fit(&msg, 12.0 * u, Face::Bold, (banner.w - btn_w - 20.0 * u).max(60.0 * u));
-        self.text.draw(
-            canvas,
-            (banner.x + 10.0 * u, banner.y + banner.h * 0.5 + 4.5 * u),
-            &fit,
-            12.0 * u,
-            Face::Bold,
-            warn,
-        );
-        let btn = Rect::new(
-            banner.x + banner.w - btn_w - 5.0 * u,
-            banner.y + 5.0 * u,
-            btn_w,
-            bh - 10.0 * u,
-        );
-        canvas.rounded(btn, 8.0 * u, warn);
-        self.text.draw_centred(
-            canvas,
-            (btn.x + btn.w * 0.5, btn.y + btn.h * 0.5 + 4.5 * u),
-            rst_lbl,
-            12.0 * u,
-            Face::Bold,
-            Rgba::hex(0x0b1017),
-        );
-        self.hits.push((btn, MenuHit::ApplyRestart));
-        y + bh + 8.0 * u
     }
 
     fn draw_mobile_main_portrait(
@@ -3510,8 +3491,13 @@ impl InGame {
             if vis_h >= 1.0 {
                 let focused = show_focus && idx == shown.chosen;
                 let danger = matches!(row.does, Does::Ask(Ask::Quit));
+                let restart = row.does == Does::ApplyRestart;
+                let warn_fill = Rgba::hex(0xd99b26);
+                let warn_ink = crate::style::warn_ink(c.background);
                 let bg = if danger {
                     if focused { c.danger.alpha(62) } else { c.danger.alpha(30) }
+                } else if restart {
+                    if focused { warn_fill.alpha(62) } else { warn_fill.alpha(34) }
                 } else if focused {
                     c.raised
                 } else {
@@ -3519,21 +3505,35 @@ impl InGame {
                 };
                 canvas.rounded(r, 12.0 * u, bg);
                 if focused {
-                    if !danger && theme.style == crate::theme::UiStyle::Deck {
+                    if !danger && !restart && theme.style == crate::theme::UiStyle::Deck {
                         crate::style::draw_focus_ring(canvas, r, 12.0 * u, c.accent, theme, u);
                     } else {
                         canvas.outline(
                             r,
                             12.0 * u,
                             2.0 * u,
-                            if danger { c.danger } else { c.accent },
+                            if danger {
+                                c.danger
+                            } else if restart {
+                                warn_fill
+                            } else {
+                                c.accent
+                            },
                         );
                     }
                 } else if danger {
                     canvas.outline(r, 12.0 * u, 1.0 * u, c.danger.alpha(120));
+                } else if restart {
+                    canvas.outline(r, 12.0 * u, 1.5 * u, warn_fill);
                 }
 
-                let icon_col = if danger { c.danger } else { row.colour.unwrap_or(c.accent) };
+                let icon_col = if danger {
+                    c.danger
+                } else if restart {
+                    warn_ink
+                } else {
+                    row.colour.unwrap_or(c.accent)
+                };
                 let icon =
                     if row.slide.is_some() { ui::SPEAKER } else { Self::does_icon(row.does) };
                 self.text.draw(
@@ -3559,7 +3559,13 @@ impl InGame {
                     between + track_w + val_w + if has_chevron { 24.0 * u } else { 12.0 * u };
                 let max_tw = (r.x + r.w - right_reserve - tx - 8.0 * u).max(60.0 * u);
 
-                let lbl_col = if danger { c.danger } else { c.text };
+                let lbl_col = if danger {
+                    c.danger
+                } else if restart {
+                    warn_ink
+                } else {
+                    c.text
+                };
                 let lfit = self.text.fit(&row.label, 14.5 * u, Face::Bold, max_tw);
                 if row.detail.is_empty() {
                     self.text.draw(
@@ -3616,7 +3622,7 @@ impl InGame {
                 }
                 if !row.value.is_empty() {
                     let pill = Rect::new(rx - val_w, r.y + 11.0 * u, val_w, r.h - 22.0 * u);
-                    canvas.rounded(pill, 8.0 * u, c.background);
+                    canvas.rounded(pill, 8.0 * u, if restart { warn_fill } else { c.background });
                     let vfit = self.text.fit(&row.value, 12.0 * u, Face::Bold, pill.w - 10.0 * u);
                     self.text.draw_centred(
                         canvas,
@@ -3624,7 +3630,7 @@ impl InGame {
                         &vfit,
                         12.0 * u,
                         Face::Bold,
-                        c.accent,
+                        if restart { Rgba::hex(0x0b1017) } else { c.accent },
                     );
                 }
 
@@ -5767,9 +5773,10 @@ impl InGame {
                 continue;
             }
             let warn = Rgba::hex(0xd99b26);
+            let warn_text = crate::style::warn_ink(p.surface);
             let (lbl_col, led) = match row.does {
                 Does::Ask(Ask::HardReset | Ask::Quit) => (p.danger, None),
-                Does::ApplyRestart => (warn, None),
+                Does::ApplyRestart => (warn_text, None),
                 Does::ReportStage(stage) => (p.ink, Some(stage_colour(theme, stage))),
                 Does::Nothing => (p.ink, self.current_compat.map(|s| stage_colour(theme, s))),
                 _ => (p.ink, None),
@@ -5868,7 +5875,7 @@ impl InGame {
                         let b = Rect::new(rx - bw, r.y + (r.h - bh) * 0.5, bw, bh);
                         let primary = matches!(does, Does::ApplyRestart);
                         let (bg, edge, fg) = if primary {
-                            (warn, warn, p.on_accent)
+                            (warn, warn, Rgba::hex(0x0b1017))
                         } else if danger {
                             (p.danger_soft, p.danger, p.danger)
                         } else if focused {
@@ -6761,7 +6768,6 @@ impl GameMenu for InGame {
                 self.asking = Some((ask, false));
                 MenuFlow::Stay
             }
-            MenuHit::ApplyRestart => self.apply_restart(game),
             MenuHit::SlotSave(slot) => self.save_slot(slot, game),
             MenuHit::SlotLoad(slot) => self.load_slot(slot, game),
             MenuHit::SlotDelete(slot) => {
@@ -7905,47 +7911,6 @@ fn draw_full(
         y += gap * 0.85;
     }
 
-    // Prominent "Restart to Apply Settings" banner when any at-reset setting has been changed.
-    if !shown.pending_reset.is_empty() && !shown.page.has_slots() && shown.page != Page::Controls {
-        let warn = Rgba::hex(0xd99b26);
-        let bh = 42.0 * u;
-        let banner = Rect::new(inner.x, y, inner.w, bh);
-        canvas.rounded(banner, 9.0 * u, warn.alpha(38));
-        canvas.outline(banner, 9.0 * u, 1.5 * u, warn);
-        let rst_lbl = crate::i18n::t("game_menu.restart_now");
-        let btn_w = (text.width(rst_lbl, 12.5 * u, Face::Bold) + 28.0 * u).max(148.0 * u);
-        let msg = crate::i18n::tf(
-            "game_menu.pending_restart",
-            &[("list", &shown.pending_reset.join(", "))],
-        );
-        let fit = text.fit(&msg, 13.0 * u, Face::Bold, (banner.w - btn_w - 28.0 * u).max(80.0 * u));
-        text.draw(
-            canvas,
-            (banner.x + 12.0 * u, banner.y + banner.h * 0.64),
-            &fit,
-            13.0 * u,
-            Face::Bold,
-            warn,
-        );
-        let btn = Rect::new(
-            banner.x + banner.w - btn_w - 6.0 * u,
-            banner.y + 6.0 * u,
-            btn_w,
-            banner.h - 12.0 * u,
-        );
-        canvas.rounded(btn, 7.0 * u, warn);
-        text.draw_centred(
-            canvas,
-            (btn.x + btn.w / 2.0, btn.y + btn.h * 0.66),
-            rst_lbl,
-            12.5 * u,
-            Face::Bold,
-            Rgba::hex(0x0b1017),
-        );
-        hits.push((btn, MenuHit::ApplyRestart));
-        y += bh + gap * 0.6;
-    }
-
     // Slot usage summary + controller action hints on Save States page
     if shown.page.has_slots() {
         let used = shown.slots.iter().filter(|s| s.used).count();
@@ -8071,6 +8036,9 @@ fn draw_rows(
         let chosen = line == shown.chosen;
         let is_resume = styled_rows && row.does == Does::Resume;
         let is_danger = styled_rows && matches!(row.does, Does::Ask(Ask::Quit));
+        let is_restart = row.does == Does::ApplyRestart;
+        let warn_fill = Rgba::hex(0xd99b26);
+        let warn_ink = crate::style::warn_ink(c.background);
         let rr = if is_kart {
             6.0 * u
         } else if is_folio {
@@ -8091,6 +8059,22 @@ fn draw_rows(
                 if chosen { 2.0 * u } else { 1.0 * u },
                 if chosen { c.danger } else { c.danger.alpha(110) },
             );
+        } else if is_restart {
+            let cr = if styled_rows { rr } else { s.radius * u };
+            canvas.rounded(r, cr, if chosen { warn_fill.alpha(64) } else { warn_fill.alpha(34) });
+            canvas.outline(r, cr, if chosen { 2.0 * u } else { 1.5 * u }, warn_fill);
+            if chosen {
+                if styled_rows {
+                    crate::style::draw_focus_ring(canvas, r, cr, warn_fill, theme, u);
+                }
+                let bar = Rect::new(
+                    r.x,
+                    r.y + 10.0 * u,
+                    if is_folio { 3.0 * u } else { 4.0 * u },
+                    r.h - 20.0 * u,
+                );
+                canvas.rounded(bar, 2.0 * u, warn_fill);
+            }
         } else if chosen {
             let cr = if is_folio { 8.0 * u } else { s.radius * u };
             canvas.rounded(r, cr, c.raised);
@@ -8134,6 +8118,8 @@ fn draw_rows(
             side * logo.shape() + 12.0 * u
         } else if row.value.is_empty() {
             0.0
+        } else if is_restart {
+            (text.width(&row.value, 12.5 * u, Face::Bold) + 28.0 * u).max(120.0 * u).min(r.w * 0.42)
         } else {
             text.width(&row.value, t.row.size * u, t.button.face).min(r.w * 0.42)
         };
@@ -8153,6 +8139,8 @@ fn draw_rows(
             c.on_accent
         } else if is_danger {
             c.danger
+        } else if is_restart {
+            warn_ink
         } else {
             c.text
         };
@@ -8171,20 +8159,41 @@ fn draw_rows(
             );
         }
         if !row.value.is_empty() {
-            let value = text.fit(&row.value, t.row.size * u, t.button.face, r.w * 0.42);
-            let w = text.width(&value, t.row.size * u, t.button.face);
-            let colour = if matches!(
-                row.does,
-                Does::Setting(_) | Does::StreamSetting(_) | Does::CycleProfile(_)
-            ) {
-                c.accent
+            if is_restart {
+                let btn_h = (r.h - 14.0 * u).max(26.0 * u);
+                let btn = Rect::new(
+                    r.x + r.w - value_w - 10.0 * u,
+                    r.y + (r.h - btn_h) * 0.5,
+                    value_w,
+                    btn_h,
+                );
+                canvas.rounded(btn, 7.0 * u, warn_fill);
+                let vfit =
+                    text.fit(&row.value, 12.5 * u, Face::Bold, (btn.w - 12.0 * u).max(40.0 * u));
+                text.draw_centred(
+                    canvas,
+                    (btn.x + btn.w * 0.5, btn.y + btn.h * 0.5 + 4.5 * u),
+                    &vfit,
+                    12.5 * u,
+                    Face::Bold,
+                    Rgba::hex(0x0b1017),
+                );
             } else {
-                c.dim
-            };
-            let mid = r.y + r.h / 2.0 + t.row.size * u / 3.0;
-            let y = if track.is_some() { mid } else { label_y };
-            let at = (r.x + r.w - 18.0 * u - w, y);
-            text.draw(canvas, at, &value, t.row.size * u, t.button.face, colour);
+                let value = text.fit(&row.value, t.row.size * u, t.button.face, r.w * 0.42);
+                let w = text.width(&value, t.row.size * u, t.button.face);
+                let colour = if matches!(
+                    row.does,
+                    Does::Setting(_) | Does::StreamSetting(_) | Does::CycleProfile(_)
+                ) {
+                    c.accent
+                } else {
+                    c.dim
+                };
+                let mid = r.y + r.h / 2.0 + t.row.size * u / 3.0;
+                let y = if track.is_some() { mid } else { label_y };
+                let at = (r.x + r.w - 18.0 * u - w, y);
+                text.draw(canvas, at, &value, t.row.size * u, t.button.face, colour);
+            }
         }
         hits.push((r, MenuHit::Item(line)));
         if let Some((slide, track)) = track {
@@ -9526,5 +9535,91 @@ mod tests {
         let last = rows.last().expect("rows");
         assert_eq!((last.label.as_str(), last.does), ("Powered by Selkies", Does::OpenSelkies));
         assert!(crate::style::selkies_logo().is_some(), "the logo rasterizes");
+    }
+
+    #[test]
+    fn pending_restart_is_gamepad_accessible_on_settings_and_main_across_shells() {
+        let settings_json = serde_json::json!([{
+            "id": "renderer",
+            "name": "Renderer",
+            "owner": "core",
+            "kind": "choice",
+            "choices": ["Vulkan", "Software"],
+            "default": "Vulkan",
+            "at_reset": true
+        }]);
+        for style in [
+            crate::theme::UiStyle::Deck,
+            crate::theme::UiStyle::Kart,
+            crate::theme::UiStyle::Folio,
+            crate::theme::UiStyle::Forge01,
+        ] {
+            for (phone, size) in [(false, (1280u32, 720u32)), (true, (390u32, 844u32))] {
+                let home = tempfile::tempdir().expect("tempdir");
+                let mut game = far_with(settings_json.clone());
+                let mut menu = InGame::new();
+                let spec = crate::theme::ThemeSpec { style, ..Default::default() };
+                menu.set_theme(spec.resolve(Some(true), None));
+                menu.set_context(MenuContext {
+                    frontend_data: home.path().into(),
+                    game_name: Some("Rez".into()),
+                    mobile_mode: phone,
+                    ..MenuContext::default()
+                });
+                menu.open(&mut game);
+                let cat = menu
+                    .active_categories(&game)
+                    .into_iter()
+                    .find(|&c| {
+                        menu.rows(Page::Settings(c), &game).iter().any(|r| r.label == "Renderer")
+                    })
+                    .expect("category containing Renderer");
+                menu.open_page(Page::Settings(cat), &game);
+                menu.sidebar_focus = false;
+                let mut pixels = vec![0u8; (size.0 * size.1 * 4) as usize];
+                menu.draw(&mut pixels, size, &game);
+
+                let before = menu.rows(menu.page, &game);
+                let idx = before.iter().position(|r| r.label == "Renderer").expect("renderer row");
+                menu.chosen = idx;
+                assert_eq!(menu.press(Button::Right, &mut game), MenuFlow::Stay);
+                assert_eq!(menu.pending_reset, vec!["Renderer"]);
+
+                // Focus stayed on the setting row (shifted +1) and D-pad Up reaches Restart Now.
+                let after = menu.rows(menu.page, &game);
+                assert_eq!(after[0].does, Does::ApplyRestart, "{style:?} phone={phone}");
+                assert_eq!(menu.chosen, idx + 1, "{style:?} phone={phone}");
+                assert_eq!(menu.press(Button::Up, &mut game), MenuFlow::Stay);
+                if menu.chosen != 0 {
+                    // Navigate up until row 0 if other settings precede Renderer.
+                    for _ in 0..after.len() {
+                        if menu.chosen == 0 {
+                            break;
+                        }
+                        menu.press(Button::Up, &mut game);
+                    }
+                }
+                assert_eq!(menu.chosen, 0);
+                assert_eq!(after[menu.chosen].does, Does::ApplyRestart);
+
+                // Backing out to Main still exposes Restart Now as a gamepad-focusable row.
+                menu.open_page(Page::Main, &game);
+                let main_rows = menu.rows(Page::Main, &game);
+                let restart_idx = main_rows
+                    .iter()
+                    .position(|r| r.does == Does::ApplyRestart)
+                    .expect("Restart Now row on Main");
+                menu.chosen = restart_idx;
+                menu.draw(&mut pixels, size, &game);
+                assert!(
+                    menu.hits
+                        .iter()
+                        .any(|(_, h)| matches!(h, MenuHit::Item(i) if *i == restart_idx)),
+                    "Restart Now row must have a live hit rect ({style:?} phone={phone})"
+                );
+                assert_eq!(menu.press(Button::South, &mut game), MenuFlow::Resume);
+                assert!(menu.pending_reset.is_empty());
+            }
+        }
     }
 }

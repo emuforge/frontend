@@ -21,6 +21,12 @@ pub fn ok_ink(bg: Rgba) -> Rgba {
     if is_light(bg) { Rgba::hex(0x15803d) } else { Rgba::hex(0x34c759) }
 }
 
+/// Accessible warning-amber ink with >= 4.5:1 contrast on both dark and light surfaces.
+#[must_use]
+pub fn warn_ink(bg: Rgba) -> Rgba {
+    if is_light(bg) { Rgba::hex(0x9a5b00) } else { Rgba::hex(0xf0b429) }
+}
+
 /// Super Famicom / Arcade 4-button signature racing stripe colours used by KART.
 pub const KART_STRIPE: [Rgba; 4] =
     [Rgba::hex(0xe63946), Rgba::hex(0xf4b938), Rgba::hex(0x22b573), Rgba::hex(0x2d7ff9)];
