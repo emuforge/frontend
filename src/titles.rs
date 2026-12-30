@@ -33,12 +33,13 @@ pub struct TitleRecord {
 
 /// Each system's list, by the system's folder (synced from each emulator's `games.tsv` via
 /// `./harness sync-titles`).
-const LISTS: [(&str, &str); 21] = [
+const LISTS: [(&str, &str); 22] = [
     ("nes", include_str!("../assets/titles/nes.tsv")),
     ("snes", include_str!("../assets/titles/snes.tsv")),
     ("md", include_str!("../assets/titles/md.tsv")),
     ("n64", include_str!("../assets/titles/n64.tsv")),
     ("psx", include_str!("../assets/titles/psx.tsv")),
+    ("dc", include_str!("../assets/titles/dc.tsv")),
     ("gb", include_str!("../assets/titles/gb.tsv")),
     ("gba", include_str!("../assets/titles/gba.tsv")),
     ("nds", include_str!("../assets/titles/nds.tsv")),
