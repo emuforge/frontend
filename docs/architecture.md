@@ -29,7 +29,12 @@ games), and near-zero idle CPU in both GPU-accelerated and pure-software renderi
   co-op game, laid out as SealSkin's collaboration room in the selected theme: a bar under the game with the games
   menu, the people, the stream's volume, the controllers the host drags onto people, everyone's tiles and the invite
   card, the chat docked at its right. Someone whose decoder does not take the stream's encoder, or its full color, is
-  tagged on their tile and in the People list, and reads why over the game; the host chooses another. `stream_play` tells
+  tagged on their tile and in the People list, and reads why over the game; the host chooses another. When a server
+  advertises WebTransport, `front_server` runs `stream_play::probe_server_async` in the background on server sync to
+  verify real QUIC/UDP reachability (`forge_stream::native::wt::probe`), exposes the **Transport** setting only on
+  devices that pass, honors the persisted `stream_transport` preference on direct launches and co-op joins, swaps the
+  media link live via `Stream::swap_media`, and tags WebSocket fallback participants (`WS` / `WebSockets`) on their
+  co-op tiles and in the People list. `stream_play` tells
   the room what the app decodes (`native::decodes`, asked once on a thread of its own), and again when the stream's
   format gives no picture (`Measured::refused`); a stream that this app hosts goes on in a format that it decodes. A tile shows a camera's
   picture (`set_face`), stays open for one that the page plays under the bar (`set_live`), or has the name's initial.

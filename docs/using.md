@@ -160,15 +160,22 @@ paired native app), docs are fetched and cached on the server via `GET /api/docs
 so clients do not make direct requests out to the internet. The viewer supports mouse wheel, touch
 swipe, keyboard, and gamepad (`Up`/`Down`, `L1`/`R1` or `L2`/`R2`) scrolling.
 - **Streaming** (a game streamed from an emuserver, first in the list): the stream's own settings,
-  each applied live. **Stream scaling** (Auto by default) draws the game at the size it takes on
-  your screen, with sharp pixels, and its line says what the stream runs at; **Video bitrate**
-  (Auto by default) follows the stream's size and frame rate. The encoder (only those this player
-  decodes: H.264, and those of H.265, AV1 and VP9 that this device's decoder has; an encoder chosen
-  elsewhere that it cannot decode falls back to H.264, AV1, H.265 or VP9 in turn), rate control,
-  full color (in a browser whose decoder takes 4:4:4; the app has no decoder for it), the stats overlay (`F3`, or Select and Down on a gamepad; its
-  Decode line says what decodes, such as `VAAPI`, `NVDEC` or `openh264`), and the stream's volume are
-  here too, and **Powered by Selkies** opens [selkies.io](https://selkies.io/), the open-source
-  streaming the server carries the game with
+  each applied live. **Transport** (shown only when the server has WebTransport enabled and this
+  device passes the automatic UDP smoke test run on server sync) switches this device live between
+  **WebSockets** (TCP) and **WebTransport** (low-latency QUIC/UDP with Reed-Solomon FEC) without
+  restarting the game; your choice is remembered across cold launches and co-op joins and falls
+  back to WebSockets cleanly if UDP is unavailable. In a co-op room on a WebTransport-enabled
+  server, anyone running on WebSockets shows a `WebSockets` (`WS`) badge on their tile and in the
+  People list while sharing the same single encoded stream. **Stream scaling** (Auto by default)
+  draws the game at the size it takes on your screen, with sharp pixels, and its line says what the
+  stream runs at; **Video bitrate** (Auto by default) follows the stream's size and frame rate. The
+  encoder (only those this player decodes: H.264, and those of H.265, AV1 and VP9 that this device's
+  decoder has; an encoder chosen elsewhere that it cannot decode falls back to H.264, AV1, H.265 or
+  VP9 in turn), rate control, full color (in a browser whose decoder takes 4:4:4; the app has no
+  decoder for it), the stats overlay (`F3`, or Select and Down on a gamepad; its lines show the
+  active transport and what decodes, such as `VAAPI`, `NVDEC` or `openh264`), and the stream's
+  volume are here too, and **Powered by Selkies** opens [selkies.io](https://selkies.io/), the
+  open-source streaming the server carries the game with
 
 **How the app decodes a stream.** On the GPU where it can:
 
