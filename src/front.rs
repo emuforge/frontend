@@ -146,7 +146,16 @@ impl Front {
                 );
             }
         }
-        let updater = crate::cores::CoreUpdater::new(data.clone());
+        #[cfg(not(target_family = "wasm"))]
+        if !settings.core_channels.is_empty() {
+            let _ =
+                crate::cores::reload_from_disk_with_channels(&data, &[], &settings.core_channels);
+        }
+        let updater = crate::cores::CoreUpdater::with_own_dirs(
+            data.clone(),
+            Vec::new(),
+            settings.core_channels.clone(),
+        );
         #[cfg(not(target_family = "wasm"))]
         let docs_worker = crate::docs_viewer::DocsWorker::new(data.clone());
         let last_updater_version = updater.version();
@@ -955,15 +964,34 @@ impl Front {
                     }
                     return;
                 }
-                let next = next.unwrap_or_default();
-                self.settings.core_channels.insert(emu_id.clone(), next);
-                self.switching_channel = Some((emu_id.clone(), next));
-                self.updater.switch_channel_async(emu_id.clone(), next);
-                let facts = self.facts();
-                if let Some(setup) = &mut self.setup {
-                    setup.facts = facts;
-                    setup.said =
-                        Some(format!("Switching {emu_id} to {} channel live...", next.label()));
+                match next {
+                    None => {
+                        self.settings.core_channels.remove(&emu_id);
+                        self.switching_channel = None;
+                        self.updater.switch_channel_or_own_async(emu_id.clone(), None);
+                        self.home.refresh_system_icons();
+                        crate::controllers::invalidate_dynamic_specs();
+                        self.view.clear_art();
+                        self.view.clear_core_summaries();
+                        let facts = self.facts();
+                        if let Some(setup) = &mut self.setup {
+                            setup.facts = facts;
+                            setup.said = Some(format!("Switched {emu_id} to Own Build live"));
+                        }
+                    }
+                    Some(channel) => {
+                        self.settings.core_channels.insert(emu_id.clone(), channel);
+                        self.switching_channel = Some((emu_id.clone(), channel));
+                        self.updater.switch_channel_or_own_async(emu_id.clone(), Some(channel));
+                        let facts = self.facts();
+                        if let Some(setup) = &mut self.setup {
+                            setup.facts = facts;
+                            setup.said = Some(format!(
+                                "Switching {emu_id} to {} channel live...",
+                                channel.label()
+                            ));
+                        }
+                    }
                 }
             }
             Effect::RestoreGeneralDefaults => {

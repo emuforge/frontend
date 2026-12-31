@@ -395,6 +395,10 @@ pub struct CoreState {
     pub latest_stable: Option<String>,
     /// Latest available nightly tag from the hub manifest, if any.
     pub latest_nightly: Option<String>,
+    /// Whether an admin/developer own library for this core exists on disk.
+    pub has_own: bool,
+    /// Whether the currently active loaded library came from an own build on disk.
+    pub active_own: bool,
     /// Whether the installed build matches the latest tag on its active channel.
     pub up_to_date: bool,
     /// Whether this core is currently downloading / updating.
@@ -523,9 +527,15 @@ type ProbeCache = HashMap<PathBuf, (u64, u128, &'static Found)>;
 #[cfg(not(target_family = "wasm"))]
 static PROBE_CACHE: OnceLock<RwLock<ProbeCache>> = OnceLock::new();
 #[cfg(not(target_family = "wasm"))]
+static EVER_PROBED_PATHS: OnceLock<Mutex<std::collections::HashSet<PathBuf>>> = OnceLock::new();
+#[cfg(not(target_family = "wasm"))]
 type StampMap = HashMap<String, (PathBuf, u64, u128)>;
 #[cfg(not(target_family = "wasm"))]
 static LOADED_STAMPS: OnceLock<RwLock<StampMap>> = OnceLock::new();
+#[cfg(not(target_family = "wasm"))]
+type TagMap = HashMap<String, (Option<String>, Option<String>)>;
+#[cfg(not(target_family = "wasm"))]
+static MANIFEST_TAGS: OnceLock<RwLock<TagMap>> = OnceLock::new();
 #[cfg(target_family = "wasm")]
 static WASM_CORES: RwLock<Vec<&'static Found>> = RwLock::new(Vec::new());
 static REGISTRY_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -558,6 +568,12 @@ pub struct Found {
     pub nightly: Option<String>,
     /// Whether this entry only describes a server-side native streaming core (no browser `.wasm`).
     pub native_only: bool,
+    /// Whether the server is still fetching this core for the first time.
+    pub coming: bool,
+    /// Whether the server is currently downloading or switching this core.
+    pub updating: bool,
+    /// Last error reported by the server while updating or loading this core.
+    pub error: Option<String>,
     emulator: Option<&'static forge_app::standalone::Emulator>,
     /// What was told of it.
     told: serde_json::Value,
@@ -565,11 +581,18 @@ pub struct Found {
 
 #[cfg(target_family = "wasm")]
 impl Found {
+    /// Whether this core is loaded and ready (either as a browser `.wasm` core or as a server
+    /// native streaming core; false for `"coming"` or failed placeholders).
+    #[must_use]
+    pub fn is_ready(&self) -> bool {
+        self.emulator.is_some() && !self.coming
+    }
+
     /// Whether a real browser `.wasm` core is loaded and ready to run (false for `"coming"`
     /// placeholders and server-only streaming cores that have no browser `.wasm` build).
     #[must_use]
     pub fn is_playable(&self) -> bool {
-        self.emulator.is_some() && !self.native_only
+        self.is_ready() && !self.native_only
     }
 
     /// What can be chosen: a build of the admin's own (nothing), and the channels that have one.
@@ -593,10 +616,13 @@ impl Found {
     }
 }
 
-/// Takes what the server says of its cores (`GET /api/cores`). One that is still coming is only an id.
+/// Takes what the server says of its cores (`GET /api/cores` merged with native streaming cores).
+/// Entries that are still coming or failed carry status metadata without an `emulator`.
 #[cfg(target_family = "wasm")]
 pub fn set_server_cores(cores: &[serde_json::Value]) {
-    let text = |core: &serde_json::Value, name: &str| core[name].as_str().map(str::to_owned);
+    let text = |core: &serde_json::Value, name: &str| {
+        core[name].as_str().filter(|s| !s.is_empty()).map(str::to_owned)
+    };
     let mut known = WASM_CORES.write().unwrap_or_else(PoisonError::into_inner);
     let all = cores.iter().filter_map(|core| {
         // The list comes often, and what is made of it is kept for good: only another one is new.
@@ -614,6 +640,9 @@ pub fn set_server_cores(cores: &[serde_json::Value]) {
             stable: text(core, "stable"),
             nightly: text(core, "nightly"),
             native_only: core["native_only"] == true,
+            coming: core["coming"] == true,
+            updating: core["updating"] == true,
+            error: text(core, "error"),
             emulator: forge_app::mirror::emulator(hello).ok(),
             told: core.clone(),
             name,
@@ -625,12 +654,12 @@ pub fn set_server_cores(cores: &[serde_json::Value]) {
     REGISTRY_GEN.fetch_add(1, std::sync::atomic::Ordering::Release);
 }
 
-/// The server's core for browsers of this emulator, if there is one.
+/// The server's ready core for this emulator (browser `.wasm` or native streaming), if available.
 #[cfg(target_family = "wasm")]
 #[must_use]
 pub fn loaded(emulator_id: &str) -> Option<&'static Found> {
     let known = WASM_CORES.read().unwrap_or_else(PoisonError::into_inner);
-    known.iter().find(|core| core.name == emulator_id).copied()
+    known.iter().find(|core| core.name == emulator_id && core.is_ready()).copied()
 }
 
 /// Stub `CoreUpdater` on WebAssembly (core availability comes from `emuserver`).
@@ -645,6 +674,16 @@ impl CoreUpdater {
         Self
     }
 
+    /// Creates a no-op updater with explicit own directories and channel overrides (WASM stub).
+    #[must_use]
+    pub fn with_own_dirs(
+        _data_dir: PathBuf,
+        _own_dirs: Vec<PathBuf>,
+        _channels: HashMap<String, Channel>,
+    ) -> Self {
+        Self
+    }
+
     /// Monotonic update version counter (always zero on WebAssembly).
     #[must_use]
     pub fn version(&self) -> u64 {
@@ -654,26 +693,38 @@ impl CoreUpdater {
     /// Registers a wake callback (no-op on WebAssembly).
     pub fn set_waker(&self, _waker: Waker) {}
 
-    /// Returns a snapshot reflecting the `.wasm` cores served by `emuserver`.
+    /// Returns a snapshot reflecting both browser `.wasm` and native streaming cores on `emuserver`.
     #[must_use]
     pub fn snapshot(&self) -> UpdateSnapshot {
         let known = WASM_CORES.read().unwrap_or_else(PoisonError::into_inner);
         let cores = known.iter().map(|core| {
+            let ready = core.is_ready();
+            let active_own = ready && core.own && core.channel.is_none();
+            let installed = ready.then(|| InstalledMeta {
+                emulator: core.name.clone(),
+                channel: core.channel.unwrap_or_default(),
+                tag: if core.tag.is_empty() { core.version.clone() } else { core.tag.clone() },
+                date: String::new(),
+                sha256: None,
+                library: if core.native_only {
+                    format!("{}.so", core.name)
+                } else {
+                    format!("{}.wasm", core.name)
+                },
+            });
+            let switching = ready
+                && core.channel != core.wanted
+                && core.choices().contains(&core.wanted)
+                && core.error.is_none();
             let state = CoreState {
-                installed: Some(InstalledMeta {
-                    emulator: core.name.clone(),
-                    channel: core.channel.unwrap_or_default(),
-                    tag: if core.tag.is_empty() { core.version.clone() } else { core.tag.clone() },
-                    date: String::new(),
-                    sha256: None,
-                    library: format!("{}.wasm", core.name),
-                }),
+                installed,
                 latest_stable: core.stable.clone(),
                 latest_nightly: core.nightly.clone(),
-                up_to_date: true,
-                // The other channel's comes.
-                updating: core.channel != core.wanted && core.choices().contains(&core.wanted),
-                ..CoreState::default()
+                has_own: core.own,
+                active_own,
+                up_to_date: ready && !core.updating && core.error.is_none(),
+                updating: core.coming || core.updating || switching,
+                error: core.error.clone(),
             };
             (core.name.clone(), state)
         });
@@ -688,10 +739,19 @@ impl CoreUpdater {
     }
 
     /// No-op on WebAssembly.
+    #[must_use]
+    pub fn set_channels(&self, _channels: HashMap<String, Channel>) -> DiskCoreScan {
+        self.refresh_from_disk()
+    }
+
+    /// No-op on WebAssembly.
     pub fn sync_async(&self, _targets: Vec<String>, _channels: HashMap<String, Channel>) {}
 
     /// No-op on WebAssembly.
     pub fn switch_channel_async(&self, _emulator_id: String, _channel: Channel) {}
+
+    /// No-op on WebAssembly.
+    pub fn switch_channel_or_own_async(&self, _emulator_id: String, _choice: Option<Channel>) {}
 }
 
 fn core_status_map() -> &'static RwLock<HashMap<String, String>> {
@@ -726,25 +786,56 @@ pub fn loaded(emulator_id: &str) -> Option<&'static Found> {
 }
 
 /// **The channels that an emulator's core can be taken from**, and the place of the one that is:
-/// the player's choice, or the server's in a page, where a build of the admin's own is one too
-/// (nothing). Where there is no other, there is nothing to choose.
+/// an own build on disk (`None`), plus the release channels that exist. Where there is no other,
+/// there is nothing to choose.
 #[must_use]
 pub fn choices(
     settings: &crate::settings::Settings,
     emulator_id: &str,
 ) -> Option<(Vec<Option<Channel>>, usize)> {
-    let core = loaded(emulator_id)?;
     #[cfg(not(target_family = "wasm"))]
     let (all, is) = {
-        let _ = core;
-        (
-            vec![Some(Channel::Stable), Some(Channel::Nightly)],
-            Some(settings.channel_for(emulator_id)),
-        )
+        let has_own = is_own_on_disk(emulator_id);
+        let has_loaded = loaded(emulator_id).is_some();
+        if !has_loaded && !has_own {
+            return None;
+        }
+        let manifest_tags = MANIFEST_TAGS
+            .get_or_init(|| RwLock::new(HashMap::new()))
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(emulator_id)
+            .cloned();
+        let mut all = Vec::new();
+        if has_own {
+            all.push(None);
+        }
+        match manifest_tags {
+            Some((ref stable, ref nightly)) if stable.is_some() || nightly.is_some() => {
+                if stable.is_some() {
+                    all.push(Some(Channel::Stable));
+                }
+                if nightly.is_some() {
+                    all.push(Some(Channel::Nightly));
+                }
+            }
+            _ => {
+                all.push(Some(Channel::Stable));
+                all.push(Some(Channel::Nightly));
+            }
+        }
+        let is = if has_own && !settings.core_channels.contains_key(emulator_id) {
+            None
+        } else {
+            Some(settings.channel_for(emulator_id))
+        };
+        (all, is)
     };
     #[cfg(target_family = "wasm")]
     let (all, is) = {
         let _ = settings;
+        let known = WASM_CORES.read().unwrap_or_else(PoisonError::into_inner);
+        let core = known.iter().find(|c| c.name == emulator_id).copied()?;
         (core.choices(), core.wanted)
     };
     let at = all.iter().position(|one| *one == is).unwrap_or(0);
@@ -770,6 +861,48 @@ pub const fn choice_label(choice: Option<Channel>) -> &'static str {
     }
 }
 
+/// Whether an own local library for `emulator_id` currently exists on disk.
+#[must_use]
+pub fn is_own_on_disk(emulator_id: &str) -> bool {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        OWN_CORES
+            .get_or_init(|| RwLock::new(HashMap::new()))
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains_key(emulator_id)
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        WASM_CORES
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .any(|c| c.name == emulator_id && c.own)
+    }
+}
+
+/// Whether the currently active core for `emulator_id` is served from an own build on disk.
+#[must_use]
+pub fn is_using_own(emulator_id: &str) -> bool {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        ACTIVE_OWN
+            .get_or_init(|| RwLock::new(std::collections::HashSet::new()))
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(emulator_id)
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        WASM_CORES
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .any(|c| c.name == emulator_id && c.is_ready() && c.own && c.channel.is_none())
+    }
+}
+
 /// Count of currently loaded `forge-c` cores (O(1), zero allocation).
 #[must_use]
 pub fn loaded_count() -> usize {
@@ -779,7 +912,12 @@ pub fn loaded_count() -> usize {
     }
     #[cfg(target_family = "wasm")]
     {
-        WASM_CORES.read().unwrap_or_else(PoisonError::into_inner).len()
+        WASM_CORES
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter(|c| c.is_ready())
+            .count()
     }
 }
 
@@ -836,6 +974,13 @@ fn file_stamp(path: &Path) -> Option<(u64, u128)> {
 }
 
 #[cfg(not(target_family = "wasm"))]
+fn is_ignored_library_name(path: &Path) -> bool {
+    path.file_name().and_then(|n| n.to_str()).is_some_and(|name| {
+        name.starts_with('.') || name.ends_with(".tmp") || name.contains(".staging-")
+    })
+}
+
+#[cfg(not(target_family = "wasm"))]
 fn collect_library_candidates(dir: &Path) -> Vec<PathBuf> {
     let ext = std::env::consts::DLL_EXTENSION;
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -844,6 +989,9 @@ fn collect_library_candidates(dir: &Path) -> Vec<PathBuf> {
     let mut candidates = Vec::new();
     for entry in entries.flatten() {
         let p = entry.path();
+        if is_ignored_library_name(&p) {
+            continue;
+        }
         if p.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext)) {
             candidates.push(p);
         } else if p.is_dir() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("framework")) {
@@ -858,7 +1006,10 @@ fn collect_library_candidates(dir: &Path) -> Vec<PathBuf> {
         {
             for sub_entry in sub.flatten() {
                 let sp = sub_entry.path();
-                if sp.is_file() && sp.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext)) {
+                if !is_ignored_library_name(&sp)
+                    && sp.is_file()
+                    && sp.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext))
+                {
                     candidates.push(sp);
                 }
             }
@@ -868,29 +1019,88 @@ fn collect_library_candidates(dir: &Path) -> Vec<PathBuf> {
     candidates
 }
 
+/// Probes a dynamic `forge-c` library at `path`, reusing the process-wide stat cache when
+/// `(len, mtime)` is unchanged.
+///
+/// On Unix, if `path` was already `dlopen`ed earlier in this process and the file on disk has
+/// changed (for example replacing a file in `own-cores/` or updating in place), this copies the
+/// library to a unique temporary path before calling `Found::probe` so `dlopen`'s pathname cache
+/// never returns a stale or corrupted in-memory mapping.
+///
+/// # Errors
+/// Returns an error if the file cannot be read or is not a valid `forge-c` library.
 #[cfg(not(target_family = "wasm"))]
-fn probe_cached(path: &Path) -> Option<(&'static Found, u64, u128)> {
-    let (len, mtime) = file_stamp(path)?;
+pub fn probe_path(path: &Path) -> Result<&'static Found, String> {
+    let (len, mtime) =
+        file_stamp(path).ok_or_else(|| format!("core library not found: {}", path.display()))?;
     let cache = PROBE_CACHE.get_or_init(|| RwLock::new(HashMap::new()));
     if let Some(&(c_len, c_mtime, found)) =
         cache.read().unwrap_or_else(PoisonError::into_inner).get(path)
         && c_len == len
         && c_mtime == mtime
     {
-        return Some((found, len, mtime));
+        return Ok(found);
     }
-    let found = Found::probe(path).ok()?;
+
+    let ever_probed =
+        EVER_PROBED_PATHS.get_or_init(|| Mutex::new(std::collections::HashSet::new()));
+    let previously_probed =
+        ever_probed.lock().unwrap_or_else(PoisonError::into_inner).contains(path);
+
+    let found = if previously_probed {
+        probe_bypassing_dlopen_cache(path)?
+    } else {
+        ever_probed.lock().unwrap_or_else(PoisonError::into_inner).insert(path.to_path_buf());
+        Found::probe(path)?
+    };
     let leaked: &'static Found = Box::leak(Box::new(found));
     cache
         .write()
         .unwrap_or_else(PoisonError::into_inner)
         .insert(path.to_path_buf(), (len, mtime, leaked));
-    Some((leaked, len, mtime))
+    Ok(leaked)
 }
 
-/// The emulators whose cores are a developer's own (`EMUFORGE_CORES_DIR`). No update replaces them.
+#[cfg(all(not(target_family = "wasm"), unix))]
+fn probe_bypassing_dlopen_cache(path: &Path) -> Result<Found, String> {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .filter(|e| !e.is_empty())
+        .unwrap_or(std::env::consts::DLL_EXTENSION);
+    let tmp =
+        std::env::temp_dir().join(format!("emuforge-probe-{}-{seq}.{ext}", std::process::id()));
+    std::fs::copy(path, &tmp)
+        .map_err(|e| format!("cannot stage {} for probe: {e}", path.display()))?;
+    let probed = Found::probe(&tmp);
+    let _ = std::fs::remove_file(&tmp);
+    let mut found = probed?;
+    found.library = path.to_path_buf();
+    Ok(found)
+}
+
+#[cfg(all(not(target_family = "wasm"), not(unix)))]
+fn probe_bypassing_dlopen_cache(path: &Path) -> Result<Found, String> {
+    Found::probe(path)
+}
+
 #[cfg(not(target_family = "wasm"))]
-static OWN_CORES: RwLock<Vec<String>> = RwLock::new(Vec::new());
+fn probe_cached(path: &Path) -> Option<(&'static Found, u64, u128)> {
+    let (len, mtime) = file_stamp(path)?;
+    let found = probe_path(path).ok()?;
+    Some((found, len, mtime))
+}
+
+/// Emulators that currently have a valid own native library on disk (`<data_dir>/own-cores/`,
+/// configured own dirs, `EMUFORGE_CORES_DIR`, or `EMUSERVER_NATIVE_CORES_DIR`).
+#[cfg(not(target_family = "wasm"))]
+static OWN_CORES: OnceLock<RwLock<HashMap<String, PathBuf>>> = OnceLock::new();
+
+/// Emulators whose active loaded library came from an own build on disk rather than a hub release.
+#[cfg(not(target_family = "wasm"))]
+static ACTIVE_OWN: OnceLock<RwLock<std::collections::HashSet<String>>> = OnceLock::new();
 
 /// Folder where dynamic cores live inside `data_dir`.
 #[must_use]
@@ -898,20 +1108,149 @@ pub fn cores_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("cores")
 }
 
-/// Loads all already-installed `forge-c` cores from `<data_dir>/cores/` (and optional extra
-/// directories such as a local dev build dir or Android's `nativeLibraryDir`).
+/// Folder where user/admin own core builds live inside `data_dir`.
+#[must_use]
+pub fn own_cores_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join("own-cores")
+}
+
+/// All directories checked for user/admin own native core libraries, in ascending priority order
+/// (later entries override earlier ones).
+#[cfg(not(target_family = "wasm"))]
+fn own_search_dirs(data_dir: &Path, extra_own_dirs: &[PathBuf]) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    let mut push_unique = |p: PathBuf| {
+        if !p.as_os_str().is_empty() && !dirs.iter().any(|existing| existing == &p) {
+            dirs.push(p);
+        }
+    };
+    push_unique(own_cores_dir(data_dir));
+    for dir in extra_own_dirs {
+        push_unique(dir.clone());
+    }
+    for var in ["EMUFORGE_CORES_DIR", "EMUSERVER_NATIVE_CORES_DIR"] {
+        if let Ok(extra) = std::env::var(var) {
+            for part in std::env::split_paths(&extra) {
+                push_unique(part);
+            }
+        }
+    }
+    dirs
+}
+
+/// Scans all own-core directories (`<data_dir>/own-cores/`, `extra_own_dirs`, `EMUFORGE_CORES_DIR`,
+/// and `EMUSERVER_NATIVE_CORES_DIR`) and returns every valid own native library keyed by emulator
+/// id.
+#[cfg(not(target_family = "wasm"))]
+#[must_use]
+pub fn own_native_cores(data_dir: &Path, extra_own_dirs: &[PathBuf]) -> HashMap<String, PathBuf> {
+    let mut out = HashMap::new();
+    for dir in own_search_dirs(data_dir, extra_own_dirs) {
+        for path in collect_library_candidates(&dir) {
+            if let Some((found, _, _)) = probe_cached(&path) {
+                out.insert(found.name.clone(), path);
+            }
+        }
+    }
+    out
+}
+
+/// Returns the managed hub native library path for `emulator_id` inside `<data_dir>/cores/<id>/`,
+/// preferring the exact filename recorded in `installed.json` (`"library"`).
+#[cfg(not(target_family = "wasm"))]
+#[must_use]
+pub fn managed_native_library(data_dir: &Path, emulator_id: &str) -> Option<PathBuf> {
+    let dir = cores_dir(data_dir).join(emulator_id);
+    if let Some(meta) = read_installed_meta(data_dir, emulator_id) {
+        let preferred = dir.join(&meta.library);
+        if preferred.is_file() {
+            return Some(preferred);
+        }
+    }
+    collect_library_candidates(&dir).into_iter().next()
+}
+
+/// Canonical resolver for the active native library on disk for `emulator_id`:
+/// - When `channel_override` is `None`: prefers an own build on disk, falling back to managed hub.
+/// - When `channel_override` is `Some(_)`: prefers the managed hub build, falling back to own so
+///   switching channels never leaves the emulator unusable while downloading or offline.
+#[cfg(not(target_family = "wasm"))]
+#[must_use]
+pub fn active_native_library(
+    data_dir: &Path,
+    extra_own_dirs: &[PathBuf],
+    emulator_id: &str,
+    channel_override: Option<Channel>,
+) -> Option<PathBuf> {
+    let managed = managed_native_library(data_dir, emulator_id);
+    let own = own_native_cores(data_dir, extra_own_dirs)
+        .remove(emulator_id)
+        .or_else(|| own_library_by_name(data_dir, extra_own_dirs, emulator_id));
+    match channel_override {
+        None => own.or(managed),
+        Some(_) => managed.or(own),
+    }
+}
+
+/// Fallback filename lookup inside own-core directories for canonical library names
+/// (`lib<id>_core.<ext>`, `lib<id>_libretro.<ext>`, `<id>_core.<ext>`, `<id>_libretro.<ext>`,
+/// `<id>.<ext>`, or `<dir>/<id>/*.<ext>`).
+#[cfg(not(target_family = "wasm"))]
+fn own_library_by_name(
+    data_dir: &Path,
+    extra_own_dirs: &[PathBuf],
+    emulator_id: &str,
+) -> Option<PathBuf> {
+    let ext = std::env::consts::DLL_EXTENSION;
+    let exact_names = [
+        format!("lib{emulator_id}_core.{ext}"),
+        format!("lib{emulator_id}_libretro.{ext}"),
+        format!("{emulator_id}_core.{ext}"),
+        format!("{emulator_id}_libretro.{ext}"),
+        format!("{emulator_id}.{ext}"),
+    ];
+    for dir in own_search_dirs(data_dir, extra_own_dirs).into_iter().rev() {
+        for name in &exact_names {
+            let p = dir.join(name);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+        let sub = dir.join(emulator_id);
+        if let Some(found) = collect_library_candidates(&sub).into_iter().next() {
+            return Some(found);
+        }
+    }
+    None
+}
+
+/// Loads all already-installed `forge-c` cores from `<data_dir>/cores/`, `<data_dir>/own-cores/`,
+/// and optional extra directories.
 #[cfg(not(target_family = "wasm"))]
 pub fn load_installed(data_dir: &Path) -> usize {
     reload_from_disk(data_dir).total
 }
 
-/// Reconciles the process-wide core registry with what is currently on disk in
-/// `<data_dir>/cores/`, `EMUFORGE_CORES_DIR`, and any bundled platform directories.
-///
-/// Unchanged libraries are reused from the stat cache without re-probing; deleted files are
-/// evicted immediately and newly added or replaced libraries are probed and registered.
+/// Reconciles the process-wide core registry with what is currently on disk using default
+/// channel preferences (own builds take precedence when present).
 #[cfg(not(target_family = "wasm"))]
 pub fn reload_from_disk(data_dir: &Path) -> DiskCoreScan {
+    reload_from_disk_with_channels(data_dir, &[], &HashMap::new())
+}
+
+/// Reconciles the process-wide core registry with what is currently on disk in
+/// `<data_dir>/cores/`, `<data_dir>/own-cores/`, `extra_own_dirs`, `EMUFORGE_CORES_DIR`,
+/// `EMUSERVER_NATIVE_CORES_DIR`, and any bundled platform directories, honoring per-core
+/// `channels` overrides.
+///
+/// Unchanged libraries are reused from the stat cache without re-probing; deleted files are
+/// evicted immediately and newly added or replaced libraries are probed and registered safely.
+#[cfg(not(target_family = "wasm"))]
+pub fn reload_from_disk_with_channels(
+    data_dir: &Path,
+    extra_own_dirs: &[PathBuf],
+    channels: &HashMap<String, Channel>,
+) -> DiskCoreScan {
     let prev_reg: HashMap<String, &'static Found> =
         registry().read().unwrap_or_else(PoisonError::into_inner).clone();
     let prev_stamps: StampMap = LOADED_STAMPS
@@ -920,16 +1259,15 @@ pub fn reload_from_disk(data_dir: &Path) -> DiskCoreScan {
         .unwrap_or_else(PoisonError::into_inner)
         .clone();
 
-    let mut next_reg: HashMap<String, &'static Found> = HashMap::new();
-    let mut next_stamps: StampMap = HashMap::new();
-    let mut next_own: Vec<String> = Vec::new();
+    let mut managed_reg: HashMap<String, (&'static Found, PathBuf, u64, u128)> = HashMap::new();
+    let mut own_reg: HashMap<String, (&'static Found, PathBuf, u64, u128)> = HashMap::new();
+    let mut next_own: HashMap<String, PathBuf> = HashMap::new();
 
-    // Standard downloaded cores in `<data_dir>/cores/`.
+    // 1. Standard managed hub cores in `<data_dir>/cores/`.
     let dir = cores_dir(data_dir);
     for path in collect_library_candidates(&dir) {
         if let Some((found, len, mtime)) = probe_cached(&path) {
-            next_stamps.insert(found.name.clone(), (path, len, mtime));
-            next_reg.insert(found.name.clone(), found);
+            managed_reg.insert(found.name.clone(), (found, path, len, mtime));
         }
     }
     // Prefer the exact library referenced by `installed.json` when multiple versions sit in a dir.
@@ -937,23 +1275,39 @@ pub fn reload_from_disk(data_dir: &Path) -> DiskCoreScan {
         if let Some(meta) = read_installed_meta(data_dir, entry.emulator_id) {
             let preferred = dir.join(entry.emulator_id).join(&meta.library);
             if let Some((found, len, mtime)) = probe_cached(&preferred) {
-                next_stamps.insert(found.name.clone(), (preferred, len, mtime));
-                next_reg.insert(found.name.clone(), found);
+                managed_reg.insert(found.name.clone(), (found, preferred, len, mtime));
             }
         }
     }
 
-    // Optional developer override directory (`EMUFORGE_CORES_DIR`) for local core testing.
-    if let Ok(extra) = std::env::var("EMUFORGE_CORES_DIR") {
-        for part in std::env::split_paths(&extra) {
-            for path in collect_library_candidates(&part) {
-                if let Some((found, len, mtime)) = probe_cached(&path) {
-                    if !next_own.contains(&found.name) {
-                        next_own.push(found.name.clone());
-                    }
-                    next_stamps.insert(found.name.clone(), (path, len, mtime));
-                    next_reg.insert(found.name.clone(), found);
-                }
+    // 2. Own native cores (`<data_dir>/own-cores/`, extra own dirs, env overrides).
+    for own_dir in own_search_dirs(data_dir, extra_own_dirs) {
+        for path in collect_library_candidates(&own_dir) {
+            if let Some((found, len, mtime)) = probe_cached(&path) {
+                next_own.insert(found.name.clone(), path.clone());
+                own_reg.insert(found.name.clone(), (found, path, len, mtime));
+            }
+        }
+    }
+
+    // 3. Select active library per emulator according to channel overrides.
+    let mut next_reg: HashMap<String, &'static Found> = HashMap::new();
+    let mut next_stamps: StampMap = HashMap::new();
+    let mut next_active_own: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let all_ids: std::collections::BTreeSet<String> =
+        managed_reg.keys().chain(own_reg.keys()).cloned().collect();
+    for id in all_ids {
+        let explicit_hub = channels.contains_key(&id);
+        let chosen = if !explicit_hub {
+            own_reg.get(&id).map(|v| (v, true)).or_else(|| managed_reg.get(&id).map(|v| (v, false)))
+        } else {
+            managed_reg.get(&id).map(|v| (v, false)).or_else(|| own_reg.get(&id).map(|v| (v, true)))
+        };
+        if let Some(((found, path, len, mtime), is_own)) = chosen {
+            next_stamps.insert(id.clone(), (path.clone(), *len, *mtime));
+            next_reg.insert(id.clone(), *found);
+            if is_own {
+                next_active_own.insert(id);
             }
         }
     }
@@ -1029,7 +1383,6 @@ pub fn reload_from_disk(data_dir: &Path) -> DiskCoreScan {
     added.sort();
     updated.sort();
     removed.sort();
-    next_own.sort();
 
     let total = next_reg.len();
     let own_count = next_own.len();
@@ -1044,7 +1397,14 @@ pub fn reload_from_disk(data_dir: &Path) -> DiskCoreScan {
         .get_or_init(|| RwLock::new(HashMap::new()))
         .write()
         .unwrap_or_else(PoisonError::into_inner) = next_stamps;
-    *OWN_CORES.write().unwrap_or_else(PoisonError::into_inner) = next_own;
+    *OWN_CORES
+        .get_or_init(|| RwLock::new(HashMap::new()))
+        .write()
+        .unwrap_or_else(PoisonError::into_inner) = next_own;
+    *ACTIVE_OWN
+        .get_or_init(|| RwLock::new(std::collections::HashSet::new()))
+        .write()
+        .unwrap_or_else(PoisonError::into_inner) = next_active_own;
 
     let scan = DiskCoreScan { total, own_count, added, updated, removed };
     if scan.changed() {
@@ -1247,6 +1607,8 @@ pub fn resolve_channel<'a>(
 pub struct CoreUpdater {
     #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
     data_dir: PathBuf,
+    own_dirs: Vec<PathBuf>,
+    channels: Arc<RwLock<HashMap<String, Channel>>>,
     state: Arc<Mutex<UpdateSnapshot>>,
     version: Arc<std::sync::atomic::AtomicU64>,
     waker: Arc<Mutex<Option<Waker>>>,
@@ -1259,17 +1621,35 @@ impl CoreUpdater {
     /// Creates an updater for `data_dir` and seeds initial state from installed `installed.json` files.
     #[must_use]
     pub fn new(data_dir: PathBuf) -> Self {
+        Self::with_own_dirs(data_dir, Vec::new(), HashMap::new())
+    }
+
+    /// Creates an updater for `data_dir` with explicit additional own-core directories and
+    /// initial per-emulator channel overrides.
+    #[must_use]
+    pub fn with_own_dirs(
+        data_dir: PathBuf,
+        own_dirs: Vec<PathBuf>,
+        channels: HashMap<String, Channel>,
+    ) -> Self {
         let mut cores = HashMap::new();
         let mut installed_count = 0;
         for entry in CATALOG {
-            let installed = read_installed_meta(&data_dir, entry.emulator_id);
-            let has_loaded = loaded(entry.emulator_id).is_some();
+            let id = entry.emulator_id;
+            let installed = read_installed_meta(&data_dir, id);
+            let has_loaded = loaded(id).is_some();
             if installed.is_some() || has_loaded {
                 installed_count += 1;
             }
             cores.insert(
-                entry.emulator_id.to_owned(),
-                CoreState { installed, up_to_date: has_loaded, ..CoreState::default() },
+                id.to_owned(),
+                CoreState {
+                    installed,
+                    has_own: is_own_on_disk(id),
+                    active_own: is_using_own(id),
+                    up_to_date: has_loaded,
+                    ..CoreState::default()
+                },
             );
         }
         let phase = if installed_count > 0 {
@@ -1283,6 +1663,8 @@ impl CoreUpdater {
             .unwrap_or_else(|| DEFAULT_MANIFEST_URL.to_owned());
         Self {
             data_dir,
+            own_dirs,
+            channels: Arc::new(RwLock::new(channels)),
             state: Arc::new(Mutex::new(UpdateSnapshot { phase, cores })),
             version: Arc::new(std::sync::atomic::AtomicU64::new(1)),
             waker: Arc::new(Mutex::new(None)),
@@ -1307,11 +1689,20 @@ impl CoreUpdater {
         self.state.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
-    /// Re-reads what cores are currently present on disk (`<data_dir>/cores/` + `EMUFORGE_CORES_DIR`)
-    /// and reconciles the registry and snapshot immediately without hitting the network.
+    /// Replaces the stored per-emulator channel overrides and reconciles on-disk cores immediately.
+    #[must_use]
+    pub fn set_channels(&self, channels: HashMap<String, Channel>) -> DiskCoreScan {
+        *self.channels.write().unwrap_or_else(PoisonError::into_inner) = channels;
+        self.refresh_from_disk()
+    }
+
+    /// Re-reads what cores are currently present on disk (`<data_dir>/cores/`, `own-cores/`,
+    /// configured own dirs, and `EMUFORGE_CORES_DIR`) and reconciles the registry and snapshot
+    /// immediately without hitting the network.
     #[must_use]
     pub fn refresh_from_disk(&self) -> DiskCoreScan {
-        let scan = reload_from_disk(&self.data_dir);
+        let channels = self.channels.read().unwrap_or_else(PoisonError::into_inner).clone();
+        let scan = reload_from_disk_with_channels(&self.data_dir, &self.own_dirs, &channels);
         {
             let mut snap = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             for entry in CATALOG {
@@ -1320,6 +1711,8 @@ impl CoreUpdater {
                 let has_loaded = loaded(id).is_some();
                 let cs = snap.cores.entry(id.to_owned()).or_default();
                 cs.installed = installed;
+                cs.has_own = is_own_on_disk(id);
+                cs.active_own = is_using_own(id);
                 if !has_loaded {
                     cs.up_to_date = false;
                 } else if !cs.updating {
@@ -1342,12 +1735,14 @@ impl CoreUpdater {
     }
 
     /// Triggers an automatic background sync for `needed_emulators` (detected ROM collections +
-    /// already installed cores), honoring saved per-core channel preferences (`Stable` default).
+    /// already installed cores), honoring saved per-core channel preferences (`Own` when an own
+    /// build exists and no channel override is set, otherwise `Stable` default).
     pub fn sync_async(
         &self,
         needed_emulators: Vec<String>,
         channel_overrides: HashMap<String, Channel>,
     ) {
+        *self.channels.write().unwrap_or_else(PoisonError::into_inner) = channel_overrides.clone();
         #[cfg(any(target_os = "android", target_os = "ios"))]
         {
             let _ = (needed_emulators, channel_overrides);
@@ -1355,6 +1750,7 @@ impl CoreUpdater {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         {
             let data_dir = self.data_dir.clone();
+            let own_dirs = self.own_dirs.clone();
             let state = Arc::clone(&self.state);
             let version = Arc::clone(&self.version);
             let waker = Arc::clone(&self.waker);
@@ -1369,6 +1765,7 @@ impl CoreUpdater {
                 let _one = SYNCS.lock().unwrap_or_else(PoisonError::into_inner);
                 run_sync(
                     &data_dir,
+                    &own_dirs,
                     &url,
                     &state,
                     &version,
@@ -1380,12 +1777,32 @@ impl CoreUpdater {
         }
     }
 
+    /// Switches an emulator to `choice` (`None` = Own Build on disk, `Some(Stable|Nightly)` = hub
+    /// channel). Switching to Own takes effect immediately from disk; switching to a hub channel
+    /// immediately reconciles disk and fetches/hot-swaps that build in the background.
+    pub fn switch_channel_or_own_async(&self, emulator_id: String, choice: Option<Channel>) {
+        let updated_channels = {
+            let mut ch = self.channels.write().unwrap_or_else(PoisonError::into_inner);
+            match choice {
+                Some(channel) => {
+                    ch.insert(emulator_id.clone(), channel);
+                }
+                None => {
+                    ch.remove(&emulator_id);
+                }
+            }
+            ch.clone()
+        };
+        let _ = self.refresh_from_disk();
+        if choice.is_some() {
+            self.sync_async(vec![emulator_id], updated_channels);
+        }
+    }
+
     /// Switches an already-installed emulator to `channel` (`Stable` or `Nightly`) and immediately
     /// fetches & hot-swaps that build in the background.
     pub fn switch_channel_async(&self, emulator_id: String, channel: Channel) {
-        let mut overrides = HashMap::new();
-        overrides.insert(emulator_id.clone(), channel);
-        self.sync_async(vec![emulator_id], overrides);
+        self.switch_channel_or_own_async(emulator_id, Some(channel));
     }
 }
 
@@ -1398,8 +1815,10 @@ fn wake(version: &std::sync::atomic::AtomicU64, waker: &Arc<Mutex<Option<Waker>>
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
+#[allow(clippy::too_many_arguments)]
 fn run_sync(
     data_dir: &Path,
+    own_dirs: &[PathBuf],
     manifest_url: &str,
     state: &Arc<Mutex<UpdateSnapshot>>,
     version: &std::sync::atomic::AtomicU64,
@@ -1407,8 +1826,8 @@ fn run_sync(
     mut targets: Vec<String>,
     channel_overrides: HashMap<String, Channel>,
 ) {
-    // Reconcile disk state first so deleted libraries are noticed and re-downloaded.
-    let _ = reload_from_disk(data_dir);
+    // Reconcile disk state first so deleted or newly added own/managed libraries are noticed.
+    let _ = reload_from_disk_with_channels(data_dir, own_dirs, &channel_overrides);
 
     // Always keep already-installed cores up to date on boot (Chromium style).
     for entry in CATALOG {
@@ -1419,8 +1838,11 @@ fn run_sync(
             targets.push(id.to_owned());
         }
     }
-    let own = OWN_CORES.read().unwrap_or_else(PoisonError::into_inner).clone();
-    targets.retain(|id| !own.contains(id));
+    let own = OWN_CORES
+        .get_or_init(|| RwLock::new(HashMap::new()))
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
     targets.sort();
     targets.dedup();
     if targets.is_empty() {
@@ -1455,12 +1877,42 @@ fn run_sync(
     let mut work: Vec<(String, Channel, ManifestRelease, ManifestAsset)> = Vec::new();
     {
         let mut snap = state.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut tag_cache = MANIFEST_TAGS
+            .get_or_init(|| RwLock::new(HashMap::new()))
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
         for emu in &manifest.emulators {
+            let stable_tag = emu
+                .channels
+                .stable
+                .as_ref()
+                .filter(|r| pick_core_asset(r, platforms).is_some())
+                .map(|r| r.tag.clone());
+            let nightly_tag = emu
+                .channels
+                .nightly
+                .as_ref()
+                .filter(|r| pick_core_asset(r, platforms).is_some())
+                .map(|r| r.tag.clone());
+            tag_cache.insert(emu.id.clone(), (stable_tag.clone(), nightly_tag.clone()));
+
+            let has_own = own.contains_key(&emu.id);
+            let active_own = has_own && !channel_overrides.contains_key(&emu.id);
             let entry = snap.cores.entry(emu.id.clone()).or_default();
-            entry.latest_stable = emu.channels.stable.as_ref().map(|r| r.tag.clone());
-            entry.latest_nightly = emu.channels.nightly.as_ref().map(|r| r.tag.clone());
+            entry.latest_stable = stable_tag;
+            entry.latest_nightly = nightly_tag;
+            entry.has_own = has_own;
+            entry.active_own = active_own;
             entry.error = None;
             if !targets.iter().any(|t| t == &emu.id) {
+                continue;
+            }
+            // Active Own build on disk: record latest hub tags above so channel switcher knows
+            // what hub releases exist, and do not overwrite the own build.
+            if active_own {
+                entry.up_to_date = true;
+                entry.updating = false;
+                core_status_map().write().unwrap_or_else(PoisonError::into_inner).remove(&emu.id);
                 continue;
             }
             let installed = read_installed_meta(data_dir, &emu.id);
@@ -1483,6 +1935,7 @@ fn run_sync(
                 continue;
             };
             let is_current = loaded(&emu.id).is_some()
+                && !is_using_own(&emu.id)
                 && installed.as_ref().is_some_and(|m| {
                     m.channel == resolved_ch
                         && m.tag == rel.tag
@@ -1535,8 +1988,14 @@ fn run_sync(
             match result {
                 Ok(meta) => {
                     entry.installed = Some(meta);
+                    entry.active_own = false;
                     entry.up_to_date = true;
                     entry.error = None;
+                    ACTIVE_OWN
+                        .get_or_init(|| RwLock::new(std::collections::HashSet::new()))
+                        .write()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .remove(&id);
                     core_status_map().write().unwrap_or_else(PoisonError::into_inner).remove(&id);
                 }
                 Err(why) => {
@@ -1653,26 +2112,18 @@ fn download_and_install(
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let base_name =
         format!("{emulator_id}_{}_{}.{ext}", channel.as_str(), sanitize_tag(&release.tag));
-    let (lib_name, final_path) =
-        put_library_or_unique(&dir, &base_name, ext, &lib_bytes).map_err(|e| e.to_string())?;
-
-    // Probe the freshly extracted library to guarantee it is valid `forge-c` before activating it.
-    // Remove the file if probing fails so broken or legacy libraries are not left on disk.
-    let found = match Found::probe(&final_path) {
-        Ok(found) => found,
-        Err(why) => {
-            let _ = std::fs::remove_file(&final_path);
-            return Err(why);
-        }
-    };
+    let (lib_name, final_path, found) = stage_probe_and_install(&dir, &base_name, ext, &lib_bytes)?;
     register(found);
 
-    // Clean up older versioned library files for this core when possible (Windows may keep active
-    // DLLs locked until restart, which is safely ignored).
+    // Clean up older versioned library files and any leftover staging files for this core when
+    // possible (Windows may keep active DLLs locked until restart, which is safely ignored).
     if let Ok(entries) = std::fs::read_dir(&dir) {
         for old in entries.flatten() {
             let p = old.path();
-            if p != final_path && p.extension().is_some_and(|x| x.eq_ignore_ascii_case(ext)) {
+            if p != final_path
+                && (p.extension().is_some_and(|x| x.eq_ignore_ascii_case(ext))
+                    || is_ignored_library_name(&p))
+            {
                 let _ = std::fs::remove_file(p);
             }
         }
@@ -1687,7 +2138,7 @@ fn download_and_install(
         library: lib_name,
     };
     let meta_json = serde_json::to_string_pretty(&meta).map_err(|e| e.to_string())?;
-    std::fs::write(dir.join("installed.json"), meta_json).map_err(|e| e.to_string())?;
+    put_library(&dir.join("installed.json"), meta_json.as_bytes()).map_err(|e| e.to_string())?;
     log::info!(
         target: "core",
         "installed {} ({} {})",
@@ -1696,6 +2147,67 @@ fn download_and_install(
         release.tag
     );
     Ok(meta)
+}
+
+/// Writes `lib_bytes` to a unique staging file, verifies it via `Found::probe`, and only then
+/// moves it into place at `dir/base_name` (or a unique sibling name if locked on Windows).
+///
+/// If probing fails, the staging file is removed and any previously installed working library
+/// and `installed.json` remain completely untouched.
+#[cfg(not(any(target_os = "android", target_os = "ios", target_family = "wasm")))]
+fn stage_probe_and_install(
+    dir: &Path,
+    base_name: &str,
+    ext: &str,
+    lib_bytes: &[u8],
+) -> Result<(String, PathBuf, Found), String> {
+    static STAGE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = STAGE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let staging_path = dir.join(format!(".staging-{}-{seq}.{ext}", std::process::id()));
+    std::fs::write(&staging_path, lib_bytes)
+        .map_err(|e| format!("failed to write staging core {}: {e}", staging_path.display()))?;
+
+    // Probe the unique staging path BEFORE touching any existing library. Because the staging
+    // filename is fresh, Unix `dlopen` never collides with an earlier cached pathname.
+    let probed = match Found::probe(&staging_path) {
+        Ok(found) => found,
+        Err(why) => {
+            let _ = std::fs::remove_file(&staging_path);
+            return Err(why);
+        }
+    };
+
+    #[cfg(unix)]
+    {
+        let mut found = probed;
+        let preferred = dir.join(base_name);
+        let (lib_name, final_path) = match std::fs::rename(&staging_path, &preferred) {
+            Ok(()) => (base_name.to_owned(), preferred),
+            Err(_) => {
+                let _ = std::fs::remove_file(&staging_path);
+                put_library_or_unique(dir, base_name, ext, lib_bytes).map_err(|e| e.to_string())?
+            }
+        };
+        EVER_PROBED_PATHS
+            .get_or_init(|| Mutex::new(std::collections::HashSet::new()))
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(final_path.clone());
+        found.library = final_path.clone();
+        Ok((lib_name, final_path, found))
+    }
+
+    #[cfg(not(unix))]
+    {
+        // On Windows a loaded DLL cannot be renamed or deleted while its handle is open, so drop
+        // the staging probe before committing the verified bytes to the final path.
+        drop(probed);
+        let _ = std::fs::remove_file(&staging_path);
+        let (lib_name, final_path) =
+            put_library_or_unique(dir, base_name, ext, lib_bytes).map_err(|e| e.to_string())?;
+        let found = Found::probe(&final_path)?;
+        Ok((lib_name, final_path, found))
+    }
 }
 
 /// Writes a core library atomically to `dir/base_name`, or to a unique sibling filename if the
@@ -1945,5 +2457,67 @@ mod tests {
             put_library_or_unique(tmp.path(), "nesemu_stable_0.0.1.so", "so", b"v2").unwrap();
         assert_eq!(name2, "nesemu_stable_0.0.1.so");
         assert_eq!(std::fs::read(&path2).unwrap(), b"v2");
+    }
+
+    #[test]
+    fn failed_staging_probe_preserves_existing_library_and_metadata() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = cores_dir(tmp.path()).join("gcemu");
+        std::fs::create_dir_all(&dir).unwrap();
+        let ext = std::env::consts::DLL_EXTENSION;
+        let existing_name = format!("gcemu_nightly_abc1234.{ext}");
+        let existing_path = dir.join(&existing_name);
+        std::fs::write(&existing_path, b"working-binary-bytes").unwrap();
+        let meta = InstalledMeta {
+            emulator: "gcemu".into(),
+            channel: Channel::Nightly,
+            tag: "abc1234".into(),
+            date: "2026-12-30".into(),
+            sha256: Some("deadbeef".into()),
+            library: existing_name.clone(),
+        };
+        std::fs::write(dir.join("installed.json"), serde_json::to_string_pretty(&meta).unwrap())
+            .unwrap();
+
+        // Attempting to stage invalid library bytes must fail without deleting or corrupting the
+        // existing library or leaving behind staging files.
+        let err = stage_probe_and_install(&dir, &existing_name, ext, b"not-an-elf-library");
+        assert!(err.is_err());
+        assert_eq!(std::fs::read(&existing_path).unwrap(), b"working-binary-bytes");
+        assert_eq!(read_installed_meta(tmp.path(), "gcemu"), Some(meta));
+        let remaining: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(remaining.len(), 2, "no staging debris should remain: {remaining:?}");
+    }
+
+    #[test]
+    fn managed_native_library_honors_installed_json_and_ignores_staging_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = cores_dir(tmp.path()).join("ps2emu");
+        std::fs::create_dir_all(&dir).unwrap();
+        let ext = std::env::consts::DLL_EXTENSION;
+        let older = dir.join(format!("ps2emu_nightly_1111111.{ext}"));
+        let active = dir.join(format!("ps2emu_stable_0.2.0.{ext}"));
+        let staging = dir.join(format!(".staging-1-0.{ext}"));
+        std::fs::write(&older, b"old").unwrap();
+        std::fs::write(&active, b"active").unwrap();
+        std::fs::write(&staging, b"staging").unwrap();
+        let meta = InstalledMeta {
+            emulator: "ps2emu".into(),
+            channel: Channel::Stable,
+            tag: "0.2.0".into(),
+            date: "2026-12-30".into(),
+            sha256: None,
+            library: format!("ps2emu_stable_0.2.0.{ext}"),
+        };
+        std::fs::write(dir.join("installed.json"), serde_json::to_string_pretty(&meta).unwrap())
+            .unwrap();
+
+        assert_eq!(managed_native_library(tmp.path(), "ps2emu"), Some(active));
+        let candidates = collect_library_candidates(&dir);
+        assert!(!candidates.contains(&staging));
     }
 }
