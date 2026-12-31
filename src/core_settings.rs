@@ -1173,7 +1173,7 @@ pub fn core_data_dir(frontend_data: &Path, android: bool, emulator_id: &str) -> 
     }
 }
 
-/// Lists all loaded emuforge cores sorted in catalog/system display order, returning
+/// Lists all loaded emuforge cores sorted alphabetically by system display name, returning
 /// `(emulator_id, display_name, system_idx, &'static Emulator)`.
 #[must_use]
 pub fn available_cores() -> Vec<(String, String, usize, &'static Emulator)> {
@@ -1191,6 +1191,9 @@ pub fn available_cores() -> Vec<(String, String, usize, &'static Emulator)> {
             out.push((entry.emulator_id.to_owned(), entry.name.to_owned(), sys_idx, core.emulator));
         }
     }
+    out.sort_by(|a, b| {
+        a.1.to_ascii_lowercase().cmp(&b.1.to_ascii_lowercase()).then_with(|| a.0.cmp(&b.0))
+    });
     out
 }
 

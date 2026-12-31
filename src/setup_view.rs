@@ -5683,15 +5683,25 @@ impl SetupView {
         }
         y += banner_h + 12.0 * u;
 
-        for (i, sys) in SYSTEMS.iter().enumerate() {
+        let warn_col = crate::style::warn_ink(c.panel);
+        for i in setup.ordered_core_indices() {
+            let sys = &SYSTEMS[i];
             let r = Rect::new(area.x, y, area.w, row_h);
             let vis_top = r.y.max(area.y);
             let vis_bot = (r.y + r.h).min(area.y + area.h);
             if vis_bot > vis_top {
                 canvas.rounded(r, 12.0 * u, c.panel);
                 let emu_id = sys.emulator_id().unwrap_or("");
-                let is_installed = crate::cores::loaded(emu_id).is_some();
-                let dot_col = if is_installed { ok_col } else { c.high };
+                let loaded = (!emu_id.is_empty()).then(|| crate::cores::loaded(emu_id)).flatten();
+                let core_state = setup.facts.core_snapshot.cores.get(emu_id);
+                let is_installed = loaded.is_some();
+                let dot_col = if is_installed {
+                    ok_col
+                } else if core_state.is_some_and(|s| s.error.is_some()) {
+                    warn_col
+                } else {
+                    c.high
+                };
                 canvas.circle((r.x + 18.0 * u, r.y + r.h * 0.5), 5.0 * u, dot_col);
                 let title = text.fit(sys.name, 14.5 * u, Face::Bold, r.w - 130.0 * u);
                 text.draw(
@@ -5702,27 +5712,43 @@ impl SetupView {
                     Face::Bold,
                     c.text,
                 );
-                let core_state = setup.facts.core_snapshot.cores.get(emu_id);
-                let sub = if core_state.is_some_and(|s| s.updating) {
-                    if is_installed {
-                        format!("{emu_id}  switching channel...")
+                let (sub, sub_col) = if core_state.is_some_and(|s| s.updating) {
+                    let status = if is_installed {
+                        crate::i18n::t("settings.cores.switching")
                     } else {
-                        format!("{emu_id}  downloading...")
-                    }
+                        crate::i18n::t("settings.cores.downloading")
+                    };
+                    (format!("{emu_id}  {status}"), c.accent)
+                } else if let Some(found) = loaded {
+                    let is_own = core_state.is_some_and(|s| s.active_own)
+                        || crate::cores::is_using_own(&found.name);
+                    let tag = core_state
+                        .and_then(|s| (!is_own).then_some(s.installed.as_ref()).flatten())
+                        .map(|m| m.tag.as_str())
+                        .filter(|t| !t.is_empty())
+                        .unwrap_or(found.version.as_str());
+                    let label = if is_own {
+                        if tag.is_empty() {
+                            format!("{} ({})", found.name, crate::cores::choice_label(None))
+                        } else {
+                            format!("{}  {tag} ({})", found.name, crate::cores::choice_label(None))
+                        }
+                    } else if tag.is_empty() {
+                        found.name.clone()
+                    } else {
+                        format!("{}  {tag}", found.name)
+                    };
+                    (label, c.dim)
+                } else if let Some(err) = core_state.and_then(|s| s.error.as_deref()) {
+                    (err.to_owned(), warn_col)
                 } else {
-                    match crate::cores::loaded(emu_id) {
-                        Some(found) => {
-                            let tag = core_state
-                                .and_then(|s| s.installed.as_ref())
-                                .map(|m| m.tag.as_str())
-                                .unwrap_or(found.version.as_str());
-                            format!("{}  {tag}", found.name)
-                        }
-                        None if cfg!(target_family = "wasm") => {
-                            format!("{emu_id} (plays in the app)")
-                        }
-                        None => format!("{emu_id} (not bundled)"),
-                    }
+                    let owned = setup.facts.owned_systems.contains(&i);
+                    let txt = if owned {
+                        crate::i18n::tf("settings.cores.waiting_download", &[("id", emu_id)])
+                    } else {
+                        crate::i18n::tf("settings.cores.downloads_when_found", &[("id", emu_id)])
+                    };
+                    (txt, c.dim)
                 };
                 let sfit = text.fit(&sub, 12.0 * u, Face::Regular, r.w - 130.0 * u);
                 text.draw(
@@ -5731,7 +5757,7 @@ impl SetupView {
                     &sfit,
                     12.0 * u,
                     Face::Regular,
-                    c.dim,
+                    sub_col,
                 );
                 if can_switch && let Some((all, at)) = crate::cores::choices(settings, emu_id) {
                     let bw = 84.0 * u;
@@ -6909,14 +6935,25 @@ impl SetupView {
             let replaced = core_state.is_some_and(|s| s.updating);
             let (badge_icon, badge_txt, badge_col) =
                 if let Some(found) = loaded.filter(|_| !replaced) {
-                    let (tag, name) = (
-                        core_state
-                            .and_then(|s| s.installed.as_ref())
-                            .map(|m| m.tag.clone())
-                            .unwrap_or_else(|| found.version.clone()),
-                        found.name.clone(),
-                    );
-                    (Some(ui::CHECK_CIRCLE), format!("{name} {tag}"), ok_col)
+                    let is_own = core_state.is_some_and(|s| s.active_own)
+                        || crate::cores::is_using_own(&found.name);
+                    let tag = core_state
+                        .and_then(|s| (!is_own).then_some(s.installed.as_ref()).flatten())
+                        .map(|m| m.tag.as_str())
+                        .filter(|t| !t.is_empty())
+                        .unwrap_or(found.version.as_str());
+                    let label = if is_own {
+                        if tag.is_empty() {
+                            format!("{} ({})", found.name, crate::cores::choice_label(None))
+                        } else {
+                            format!("{} {tag} ({})", found.name, crate::cores::choice_label(None))
+                        }
+                    } else if tag.is_empty() {
+                        found.name.clone()
+                    } else {
+                        format!("{} {tag}", found.name)
+                    };
+                    (Some(ui::CHECK_CIRCLE), label, ok_col)
                 } else if core_state.is_some_and(|s| s.updating) {
                     (
                         Some(ui::CLOUD_DOWN),
@@ -6930,10 +6967,6 @@ impl SetupView {
                     )
                 } else if let Some(err) = core_state.and_then(|s| s.error.as_deref()) {
                     (Some(ui::WARNING), err.to_owned(), warn_col)
-                } else if let Some(id) = emu_id.filter(|id| {
-                    cfg!(target_family = "wasm") && !crate::cores::plays_in_browsers(id)
-                }) {
-                    (None, format!("{id} plays in the app, and not in a browser"), c.dim)
                 } else if let Some(id) = emu_id {
                     let owned = setup.facts.owned_systems.contains(&i);
                     let txt = if owned {

@@ -2755,15 +2755,17 @@ impl Setup {
         self.said = Some("Reset touch layout to profile/console default".into());
     }
 
-    /// Returns `SYSTEMS` indices sorted the exact way `draw_cores` renders them (installed first,
-    /// then owned, then catalog order).
+    /// Returns `SYSTEMS` indices sorted alphabetically by console display name, matching how both
+    /// desktop and mobile Cores menus render them.
     #[must_use]
     pub fn ordered_core_indices(&self) -> Vec<usize> {
         let mut order: Vec<usize> = (0..SYSTEMS.len()).collect();
-        order.sort_by_key(|&i| {
-            let installed = SYSTEMS[i].cores.first().is_some_and(|p| p.is_installed());
-            let owned = self.facts.owned_systems.contains(&i);
-            (!installed, !owned, i)
+        order.sort_by(|&a, &b| {
+            SYSTEMS[a]
+                .name
+                .to_ascii_lowercase()
+                .cmp(&SYSTEMS[b].name.to_ascii_lowercase())
+                .then_with(|| a.cmp(&b))
         });
         order
     }
@@ -5864,7 +5866,7 @@ impl Setup {
                 let sys_idx = order[self.cores_selected - 1];
                 if self.chooses_cores()
                     && let Some(id) = SYSTEMS[sys_idx].emulator_id()
-                    && crate::cores::loaded(id).is_some()
+                    && (crate::cores::loaded(id).is_some() || crate::cores::is_own_on_disk(id))
                 {
                     return Effect::SwitchCoreChannel(id.to_owned());
                 }
@@ -5884,7 +5886,7 @@ impl Setup {
                 let sys_idx = order[self.cores_selected - 1];
                 if self.chooses_cores()
                     && let Some(id) = SYSTEMS[sys_idx].emulator_id()
-                    && crate::cores::loaded(id).is_some()
+                    && (crate::cores::loaded(id).is_some() || crate::cores::is_own_on_disk(id))
                 {
                     return Effect::SwitchCoreChannel(id.to_owned());
                 }
@@ -8328,5 +8330,17 @@ mod tests {
         assert!(all_actions.contains(&ServerAction::ScrapeMissing));
         assert!(all_actions.contains(&ServerAction::LiveRooms));
         assert!(all_actions.contains(&ServerAction::RefreshSignIn));
+    }
+
+    #[test]
+    fn ordered_core_indices_are_alphabetical_by_display_name() {
+        let setup = Setup::new(facts());
+        let order = setup.ordered_core_indices();
+        assert_eq!(order.len(), SYSTEMS.len());
+        let names: Vec<String> =
+            order.iter().map(|&i| SYSTEMS[i].name.to_ascii_lowercase()).collect();
+        let mut sorted = names.clone();
+        sorted.sort();
+        assert_eq!(names, sorted);
     }
 }
