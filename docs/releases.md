@@ -61,20 +61,23 @@ fixes.
 
 ### Better & Fixed
 
-- **Multi-game memory, thread, and GPU resource leak fixes (`forge` `068ffbc`, Android/iOS bundled
+- **Multi-game memory, thread, and GPU resource leak fixes (`forge` `2438b20`, Android/iOS bundled
   cores):**
   - Reuses a single long-lived `gilrs` gamepad subsystem across game launches and pause menus
     (eliminating the 2-thread + `/dev/input/event*` FD leak per game on Linux).
   - Releases all imported GPU interop buffers/semaphores, DMA-BUF frames, Android
     `AHardwareBuffer` caches, and macOS Metal/IOSurface handles before core teardown, and trims
     glibc malloc arenas on Linux after closing a game.
+  - Adds `Console::loading()` and initial-frame repaint on resume from the pause menu.
   - Mobile builds (`emuforge-arm64-android.apk` and `emuforge-arm64-ios.ipa`) bundle the updated
     hub cores including **`xbemu 0.1.9`** (clean per-boot `VkDevice`/RAM/thread shutdown) and
     **`ps2emu 0.2.2`** (Vulkan upload buffer and `VkDevice` leak fix).
 - **Dreamcast `.gdi` / `.cdi` remote disc streaming:** added `.gdi` (multi-file) and `.cdi` to
   on-demand `emuserver` disc streaming so multi-track `.gdi` sets stream companion tracks via
   `GameFiles` instead of downloading only the descriptor file.
-- **Co-op camera and platform polish:** ported Selkies Media Foundation, V4L2, and BT.709 color
+- **Co-op camera and platform polish:** fixed YUYV 4:2:2 webcam chroma plane cropping so Linux
+  V4L2 and Windows Media Foundation webcams keep U/V aligned vertically with luma in both local
+  previews and encoded H.264 streams, ported Selkies Media Foundation, V4L2, and BT.709 color
   fixes for room webcams, added `cabemu` full-size save import, and linked native client releases
   plus async save status in web builds.
 
