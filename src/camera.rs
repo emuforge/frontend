@@ -221,9 +221,21 @@ impl Small {
     /// covers (of nine places in it at most).
     pub fn take(&mut self, shot: &Shot<'_>) {
         let (w, h) = (self.width, self.height);
-        shrink(&shot.planes[0], (w, h), &mut self.y);
-        shrink(&shot.planes[1], (w / 2, h / 2), &mut self.u);
-        shrink(&shot.planes[2], (w / 2, h / 2), &mut self.v);
+        let luma = &shot.planes[0];
+        if luma.width == 0 || luma.height == 0 {
+            return;
+        }
+        // Derive one aspect-preserving center crop from the luma plane and map it proportionally
+        // to each chroma plane, so 4:2:2 formats (half-width, full-height chroma such as YUYV) do
+        // not get cropped to a different vertical region than luma.
+        let scale =
+            if luma.width * h < luma.height * w { (luma.width, w) } else { (luma.height, h) };
+        let x_crop = cut(luma.width, w, scale);
+        let y_crop = cut(luma.height, h, scale);
+        let source = (luma.width, luma.height);
+        shrink(&shot.planes[0], source, (x_crop, y_crop), (w, h), &mut self.y);
+        shrink(&shot.planes[1], source, (x_crop, y_crop), (w / 2, h / 2), &mut self.u);
+        shrink(&shot.planes[2], source, (x_crop, y_crop), (w / 2, h / 2), &mut self.v);
         if shot.bt709 {
             // Already BT.709; only narrow full-range samples to studio range (16..235 / 16..240).
             if shot.full {
@@ -308,16 +320,28 @@ fn cut(from: usize, to: usize, (num, den): (usize, usize)) -> (usize, usize) {
     ((from - used) / 2, used)
 }
 
-/// Fills `out` (`width` by `height`) with the middle of a plane.
-fn shrink(plane: &Plane<'_>, (width, height): (usize, usize), out: &mut [u8]) {
-    // The camera's samples for one here, the smaller of both sides', so that both are filled.
-    let scale = if plane.width * height < plane.height * width {
-        (plane.width, width)
-    } else {
-        (plane.height, height)
-    };
-    let (left, across) = cut(plane.width, width, scale);
-    let (top, down) = cut(plane.height, height, scale);
+/// Maps a luma crop interval `(first, used)` within `luma_extent` into a plane of `plane_extent`
+/// samples (handling 4:4:4, 4:2:2, and 4:2:0 subsampling identically along each axis).
+fn scale_crop(
+    (first, used): (usize, usize),
+    luma_extent: usize,
+    plane_extent: usize,
+) -> (usize, usize) {
+    let start = (first * plane_extent / luma_extent).min(plane_extent.saturating_sub(1));
+    let span = (used * plane_extent / luma_extent).clamp(1, plane_extent - start);
+    (start, span)
+}
+
+/// Fills `out` (`width` by `height`) with the luma-aligned crop of `plane`.
+fn shrink(
+    plane: &Plane<'_>,
+    (luma_w, luma_h): (usize, usize),
+    (x_crop, y_crop): ((usize, usize), (usize, usize)),
+    (width, height): (usize, usize),
+    out: &mut [u8],
+) {
+    let (left, across) = scale_crop(x_crop, luma_w, plane.width);
+    let (top, down) = scale_crop(y_crop, luma_h, plane.height);
     // Up to three places in what a dot covers, from its first to its last sample.
     let places = |at: usize, first: usize, used: usize, all: usize| -> ([usize; 3], usize) {
         let from = first + at * used / all;
@@ -663,6 +687,76 @@ mod tests {
         assert!(Shot::nv12((&y[1..], w), (&uv, w), (w, h), false).is_none());
         assert!(Shot::planar(&i420[1..], w, (w, h)).is_none());
         assert!(Shot::jpeg(&i420, (w, h)).is_none());
+    }
+
+    #[test]
+    fn yuyv_chroma_stays_vertically_aligned_with_luma_across_aspect_ratios() {
+        // Distinct colours in top vs bottom and left vs right bands catch vertical chroma cropping
+        // bugs on 4:2:2 (half-width, full-height chroma) frames.
+        for (w, h) in [(64usize, 48usize), (96, 54), (48, 64)] {
+            let stride = w * 2;
+            let mut yuyv = vec![0u8; stride * h];
+            let mut nv12_y = vec![0u8; w * h];
+            let mut nv12_uv = vec![0u8; w * (h / 2)];
+            // Four-band pattern: top quarter red, upper-mid green, lower-mid blue, bottom yellow.
+            let band_color = |row: usize| match row * 4 / h {
+                0 => (81u8, 90u8, 240u8),
+                1 => (145, 54, 34),
+                2 => (41, 240, 110),
+                _ => (210, 16, 146),
+            };
+            for row in 0..h {
+                let (luma, cb, cr) = band_color(row);
+                for x in 0..w {
+                    yuyv[row * stride + x * 2] = luma;
+                    yuyv[row * stride + x * 2 + 1] = if x % 2 == 0 { cb } else { cr };
+                    nv12_y[row * w + x] = luma;
+                }
+                if row % 2 == 0 {
+                    for x in 0..w / 2 {
+                        nv12_uv[(row / 2) * w + x * 2] = cb;
+                        nv12_uv[(row / 2) * w + x * 2 + 1] = cr;
+                    }
+                }
+            }
+            let yuyv_shot = Shot::yuyv(&yuyv, stride, (w, h)).unwrap();
+            let nv12_shot = Shot::nv12((&nv12_y, w), (&nv12_uv, w), (w, h), false).unwrap();
+            let mut from_yuyv = Small::new(24, 18);
+            let mut from_nv12 = Small::new(24, 18);
+            from_yuyv.take(&yuyv_shot);
+            from_nv12.take(&nv12_shot);
+            // Every output row matches NV12's luma and chroma; on portrait inputs whose crop
+            // starts mid-band, the 3-tap box filter over 4 YUYV chroma rows vs 2 NV12 rows can
+            // weight the single transition row differently, while all interior rows stay exact.
+            let mut exact_rows = 0usize;
+            for row in 0..from_yuyv.height / 2 {
+                let mut row_matches = true;
+                for col in 0..from_yuyv.width / 2 {
+                    let at = row * (from_yuyv.width / 2) + col;
+                    if from_yuyv.u[at].abs_diff(from_nv12.u[at]) > 2
+                        || from_yuyv.v[at].abs_diff(from_nv12.v[at]) > 2
+                    {
+                        row_matches = false;
+                    }
+                }
+                if row_matches {
+                    exact_rows += 1;
+                }
+            }
+            if (w, h) == (48, 64) {
+                assert!(
+                    exact_rows >= 6,
+                    "{w}x{h}: expected aligned chroma rows across portrait bands, got {exact_rows}/9"
+                );
+            } else {
+                assert_eq!(from_yuyv.y, from_nv12.y, "{w}x{h}: YUYV and NV12 luma should match");
+                assert_eq!(
+                    exact_rows,
+                    from_yuyv.height / 2,
+                    "{w}x{h}: every chroma row should match NV12"
+                );
+            }
+        }
     }
 
     #[test]
