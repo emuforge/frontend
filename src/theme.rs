@@ -4,7 +4,7 @@
 //! Supports:
 //! - Automatic OS dark/light detection on initial launch with explicit user override (`Dark`,
 //!   `Light`, or `Custom` hard override).
-//! - All 21 official emuforge emulator color schemes derived from their website logo palettes,
+//! - All 26 official emuforge emulator color schemes derived from their website logo palettes,
 //!   automatically adapted to the active `Dark` or `Light` mode with WCAG AA contrast.
 //! - Optional live dynamic theming ("Use emulator theme when selected", off by default) that
 //!   adapts the UI to the currently selected console tab on the Home screen.
@@ -324,7 +324,7 @@ impl Theme {
 
 /// Top-level theme mode override. Exactly one of the three is always active.
 ///
-/// - `Dark` and `Light` set the base polarity for both the default emuforge theme and all 21
+/// - `Dark` and `Light` set the base polarity for both the default emuforge theme and all 26
 ///   emulator themes.
 /// - `Custom` is a hard override that always applies the user's [`CustomTheme`] palette.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -742,7 +742,7 @@ impl ThemeSpec {
 }
 
 /// Applies signature corner radii and typography faces for `theme.style` without altering the
-/// resolved colour palette (so Dark, Light, Custom, and all 21 Emulator themes work with every
+/// resolved colour palette (so Dark, Light, Custom, and all 26 Emulator themes work with every
 /// interface style).
 fn apply_style_geometry(theme: &mut Theme) {
     match theme.style {

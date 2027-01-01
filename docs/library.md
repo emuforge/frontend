@@ -79,12 +79,13 @@ overwrite your customizations:
 ## Server cache storage
 
 When connected to an `emuserver` instance, downloaded cores, ROMs, and artwork are cached locally
-under `server_cache/`. Optical disc images (including `.chd`, `.iso`, `.cue`, `.m3u`, `.cci`,
-`.xiso`, and GameCube `.rvz`, `.wia`, `.gcm`, `.ciso`, and `.gcz`) stream on demand in 256 KiB
-blocks through `forge-disc`'s generic `ReadAt` interface so multi-GB images start immediately
-without a full up-front download; format-specific container parsing and canonical GameCube
-identification stay inside `gcemu`. You can inspect the total size (broken down by ROMs, cores, and
-artwork) and clear it at any time in **Settings -> Server** (even when disconnected) or via **Clear
-Server Cache** in **Settings -> Library** whenever cached server files exist. Removing a saved
-server automatically deletes its cached directory, and orphaned server cache directories are pruned
-on startup.
+under `server_cache/` (with a 64 GiB allocated-bytes LRU cap for cached games). Optical disc images
+(including `.chd`, `.iso`, `.cue`, `.gdi`, `.cdi`, `.m3u`, `.cci`, `.xiso`, and GameCube `.rvz`,
+`.wia`, `.gcm`, `.ciso`, and `.gcz`) stream on demand in 256 KiB blocks (coalesced up to 2 MiB
+across 4 worker threads into a sparse `.part` file plus `.part.map` bitmap) through `forge-disc`'s
+generic `ReadAt` interface so multi-GB images start immediately without a full up-front download;
+format-specific container parsing and canonical GameCube identification stay inside `gcemu`. You
+can inspect the total size (broken down by ROMs, cores, and artwork) and clear it at any time in
+**Settings -> Server** (even when disconnected) or via **Clear Server Cache** in **Settings ->
+Library** whenever cached server files exist. Removing a saved server automatically deletes its
+cached directory, and orphaned server cache directories are pruned on startup.

@@ -766,6 +766,7 @@ checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
 name = "forge-app"
 version = "0.1.0"
 dependencies = [
+ "ab_glyph",
  "android-activity",
  "block2 0.6.2",
  "cpal",
@@ -907,7 +908,7 @@ dependencies = [
 
 [[package]]
 name = "frontend"
-version = "0.2.5"
+version = "0.3.0"
 dependencies = [
  "ab_glyph",
  "block2 0.6.2",

@@ -1,15 +1,17 @@
 //! **Dynamic `forge-c` core catalog, registry, and Chromium-style auto-updater.**
 //!
 //! Desktop `emuforge` links zero emulator crates at compile time. Instead:
-//! - [`CATALOG`] lists all 21 emuforge systems and their file extensions so ROM folder discovery
-//!   works immediately before any core is downloaded.
-//! - [`CoreRegistry`] loads installed `forge-c` shared libraries from `<data_dir>/cores/` (or
-//!   from the APK's `nativeLibraryDir` on Android) and hot-swaps newly downloaded builds at
-//!   runtime without restarting the app.
+//! - [`CATALOG`] lists all 26 official emuforge systems and their file extensions so ROM folder
+//!   discovery works immediately before any core is downloaded.
+//! - The module-level core registry loads installed `forge-c` shared libraries from
+//!   `<data_dir>/cores/` (or `<data_dir>/own-cores/` / `EMUFORGE_CORES_DIR`, or the APK's
+//!   `nativeLibraryDir` on Android) and hot-swaps newly downloaded builds at runtime without
+//!   restarting the app.
 //! - [`CoreUpdater`] runs automatically on boot and whenever ROM collections are detected, reading
 //!   `https://emuforge.org/hub/api/v1/manifest.json`, downloading Stable builds (falling back to
-//!   Nightly when no Stable exists yet), verifying SHA-256 checksums, and keeping installed cores
-//!   up to date. Post-download, players can switch any installed system between Stable and Nightly.
+//!   Nightly when no Stable exists yet), verifying SHA-256 checksums, staging and probing before
+//!   commit, and keeping installed cores up to date. Post-download, players can switch any
+//!   installed system between Own Build (when present), Stable, and Nightly.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;

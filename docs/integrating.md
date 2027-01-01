@@ -18,12 +18,14 @@ https://emuforge.org/hub/api/v1/manifest.json
 
 Each emulator entry exposes its `stable` and `nightly` releases along with per-platform `forge-c`
 shared library downloads (`x86_64`/`aarch64` Linux glibc & musl, macOS universal/arm64, Windows
-`x86_64`, Android `arm64`, iOS `arm64`, and `wasm32`) and their SHA-256 checksums. See
-[`src/cores.rs`](../src/cores.rs) for a complete implementation of:
+`x86_64`/`arm64`, Android `arm64`/`x86_64`, iOS `arm64`, and `wasm32`) and their SHA-256 checksums.
+See [`src/cores.rs`](../src/cores.rs) for a complete implementation of:
 
 - Resolving the active platform + libc (`glibc` vs `musl` on Linux)
-- Preferring `stable` with automatic fallback to `nightly`
-- Verifying SHA-256 before unpacking into `<data_dir>/cores/<id>/`
+- Preferring `stable` with automatic fallback to `nightly` (and optional local `own-cores/`
+  overrides)
+- Verifying SHA-256, staging and probing before commit, and bypassing Unix `dlopen` pathname caches
+  when updating libraries in place
 - Hot-swapping updated core libraries without restarting the frontend process
 
 ## 2. Host cores via the `forge-c` v0.2 C ABI

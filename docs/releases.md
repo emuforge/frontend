@@ -2,6 +2,90 @@
 
 Versioned release notes for the emuforge frontend.
 
+## 0.3.0
+
+Major feature and stability milestone expanding the catalog to 26 systems, adding 16-language
+localization, low-latency WebTransport streaming, two-level `emuserver` Profile and App Keys, a
+built-in documentation viewer, safer live core management, and critical multi-game memory leak
+fixes.
+
+### New
+
+- **Three new official systems (26 systems total):**
+  - **Sega Dreamcast (`dcemu`):** full catalog, theme palette, controller diagram, folder discovery
+    (`dc`, `dreamcast`, `segadreamcast`), offline title list, `.gdi`/`.cdi`/`.chd` disc support,
+    and browser WASM support alongside `n64emu`.
+  - **Nintendo GameCube (`gcemu`):** full catalog, theme palette, folder discovery (`gc`,
+    `gamecube`, `ngc`), core settings, and on-demand HTTP Range disc streaming for `.rvz`, `.wia`,
+    `.gcm`, `.ciso`, and `.gcz` containers via `forge-disc`'s generic `ReadAt` interface.
+  - **Nintendo Switch 2 (`nx2emu`):** full catalog, theme palette, folder discovery (`nx2`,
+    `switch2`, `ns2`), container identification (`.nx`, `.nup`), and IGDB title-match metadata.
+- **16-language localization & CJK typography:** full UI, Settings, pause menu, modals, co-op
+  rooms, and core settings translated across 16 locales (`en`, `es`, `pt`, `fr`, `de`, `it`, `nl`,
+  `pl`, `ru`, `tr`, `vi`, `da`, `ja`, `zh-CN`, `zh-TW`, `ko`) with automatic OS locale detection
+  and a compact 182 KiB bundled Noto Sans CJK subset font.
+- **WebTransport (QUIC/UDP + FEC) streaming:** automatic UDP reachability probing on `emuserver`
+  sync, live switching between **WebSockets** and **WebTransport** without restarting the game,
+  persisted transport preference across launches and co-op joins, and `WS` fallback badges on co-op
+  room tiles and the People list.
+- **Two-level `emuserver` access control, virtual-user profiles, and Kids profiles:**
+  - Replaced legacy kiosk/passkey modes with a clean 3-role model (`admin`, `user`, `kids`),
+    primary **Profile Keys** (`efk_...`) minted on profile creation with one-step QR/browser links,
+    scoped child **App Keys** with strict policy intersection (zero privilege escalation), manual
+    server key sign-in modal with loading spinner, and **Regen Key** / **Revoke Keys** management.
+  - Added the **Save Sync** trust boundary (`allow_save_sync`, falling back to local-only saves
+    when off), **Lib Download** (`allow_download`) gating, platform core playability scoping, and
+    curated Kids catalog management (**Add to Kids** / **Remove from Kids**).
+- **System documentation viewer (`Settings -> Docs`):** browse documentation for `emuforge`,
+  `emuserver`, and every official emulator (including `docs/hw/`) with local offline caching
+  (`docs_cache/`) standalone or proxied through `emuserver` (`/api/docs/{repo}/{path}`) when
+  paired.
+- **Safer core management & `Own` / `Stable` / `Nightly` channels:** live switching between local
+  **Own Build** (`own-cores/` / `EMUFORGE_CORES_DIR`), **Stable**, and **Nightly** without
+  restarting; stage-and-probe installs that never overwrite a working core on failure; Unix `dlopen`
+  pathname cache bypass for in-place rebuilds; automatic on-disk core refresh when opening
+  **Settings -> Cores**; and alphabetical sorting of **Cores** and **Core Settings**.
+- **Library, navigation, and input upgrades:**
+  - **Hardware subsystem classification & format badges:** distinguishes subsystems inside
+    multi-system cores (e.g. Atari 2600/5200/7800, Mega Drive/Sega CD/32X, GB/GBC/SGB, PCE/PCE CD),
+    displays file format badges (`CHD`, `BIN/CUE`, `RVZ`, `NX`, etc.), and adds **Sort by System**.
+  - **Multi-version badges & launch picker:** `N VER` corner badges, dynamic `X` action label,
+    optional **Choose Version Before Launch**, and **Always launch this version** pinning.
+  - **Frontend Navigation & Input settings tab:** customize confirm/back swap, L2/R2 letter jump,
+    tab wrap, and rebind/unbind frontend navigation buttons, plus full gamepad navigation across
+    **Settings -> Server** and gamepad-accessible in-game **Restart Now**.
+  - **Copy Game Info:** plain-text clipboard copy for Title, Description, and full Game Info.
+  - **Disc streaming buffering pill & live rescan feedback:** debounced top **Buffering** indicator
+    during remote disc stalls (>250 ms), live rescan diff banners (local and server SSE), and
+    background progress strips visible inside Settings.
+
+### Better & Fixed
+
+- **Multi-game memory, thread, and GPU resource leak fixes (`forge` `068ffbc`, Android/iOS bundled
+  cores):**
+  - Reuses a single long-lived `gilrs` gamepad subsystem across game launches and pause menus
+    (eliminating the 2-thread + `/dev/input/event*` FD leak per game on Linux).
+  - Releases all imported GPU interop buffers/semaphores, DMA-BUF frames, Android
+    `AHardwareBuffer` caches, and macOS Metal/IOSurface handles before core teardown, and trims
+    glibc malloc arenas on Linux after closing a game.
+  - Mobile builds (`emuforge-arm64-android.apk` and `emuforge-arm64-ios.ipa`) bundle the updated
+    hub cores including **`xbemu 0.1.9`** (clean per-boot `VkDevice`/RAM/thread shutdown) and
+    **`ps2emu 0.2.2`** (Vulkan upload buffer and `VkDevice` leak fix).
+- **Dreamcast `.gdi` / `.cdi` remote disc streaming:** added `.gdi` (multi-file) and `.cdi` to
+  on-demand `emuserver` disc streaming so multi-track `.gdi` sets stream companion tracks via
+  `GameFiles` instead of downloading only the descriptor file.
+- **Co-op camera and platform polish:** ported Selkies Media Foundation, V4L2, and BT.709 color
+  fixes for room webcams, added `cabemu` full-size save import, and linked native client releases
+  plus async save status in web builds.
+
+### Documentation
+
+- [Getting started and using](using.md) | [Library, metadata and artwork](library.md) |
+  [Themes and layouts](themes.md) | [Controls and touch overlay](controls.md) |
+  [Saves and savestates](saves.md) | [Supported systems and cores](systems.md) |
+  [Integrating emuforge cores](integrating.md) | [Architecture and performance](architecture.md) |
+  [Releasing](releasing.md)
+
 ## 0.2.5
 
 ### New

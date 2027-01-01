@@ -14,8 +14,16 @@ games), and near-zero idle CPU in both GPU-accelerated and pure-software renderi
 - **`src/draw.rs` and `src/anim.rs`:** unified `Canvas` painter supporting both GPU display-list
   recording (`forge-app::ui_gpu` over OpenGL/GLES and Metal) and pure-CPU software rasterization,
   plus debounced GPU-only UI animations (`HomeAnim`).
-- **`src/cores.rs` and `src/libretro.rs`:** 21-system `CATALOG`, dynamic `forge-c` core registry,
-  hub manifest updater, and optional desktop libretro host.
+- **`src/cores.rs` and `src/libretro.rs`:** 26-system `CATALOG`, dynamic `forge-c` core registry,
+  stage-and-probe hub manifest updater (`Own` / `Stable` / `Nightly`), Unix `dlopen` pathname cache
+  bypass, and optional desktop libretro host.
+- **`src/server_client.rs`, `src/server_tls.rs`, `src/server_link.rs`, `src/server_files.rs`,
+  `src/server_sync.rs`, and `src/access.rs`:** `emuserver` REST/SSE client, leaf certificate
+  SHA-256 pinning, two-level Profile/App Key policy enforcement, 64 GiB LRU server cache, and
+  block-cached HTTP Range disc streaming (`GameFiles` / `Streamed`).
+- **`src/i18n.rs` and `src/docs_viewer.rs`:** 16-language localization catalog (with bundled Noto
+  Sans CJK fallback subset) and on-demand Markdown documentation viewer backed by GitHub or
+  `emuserver` (`/api/docs/{repo}/{path}`).
 - **`src/library.rs`, `src/groups.rs`, `src/identify.rs`, `src/meta/`:** SQLite library storage,
   background ROM hashing, region/version grouping, and rate-limited metadata/artwork workers.
 - **`src/game_menu.rs` and `src/controllers*.rs`:** theme-matched in-game pause overlays, savestate

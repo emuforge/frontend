@@ -55,20 +55,30 @@ libretro cores (`emuforge --libretro /path/to/cores` or **Settings -> Cores**). 
 
 ## Highlights
 
-- **Four switchable themes & Mobile Mode:** switch live between **DECK** (10-foot handheld and couch
-  shell), **KART** (cartridge rack and PVM monitor bay), **FOLIO** (editorial museum archive), and
-  **FORGE-01** (industrial command deck) across Dark, Light, Custom, and all official emulator
-  palettes, plus ambient Hero backdrops and portrait/landscape touch bezels. People and their agents
-  are welcome to add new themes and features.
+- **Four switchable themes, 16 languages & Mobile Mode:** switch live between **DECK** (10-foot
+  handheld and couch shell), **KART** (cartridge rack and PVM monitor bay), **FOLIO** (editorial
+  museum archive), and **FORGE-01** (industrial command deck) across Dark, Light, Custom, and all
+  26 official emulator palettes, localized across 16 languages (with bundled Noto Sans CJK subset)
+  plus ambient Hero backdrops and portrait/landscape touch bezels. People and their agents are
+  welcome to add new themes and features.
 - **As lean as our emulators:** hardware-accelerated 2D GPU rendering with smooth settle-to-zero
   animations and automatic CPU/software fallback (`--cpu` or `EMUFORGE_SOFTWARE_UI=1`). Nothing
   redraws while nothing changes, keeping idle CPU near zero even with large SQLite-backed libraries.
-- **Works with any input:** gamepad-first navigation (including an on-screen keyboard), keyboard,
-  mouse, and touch, with per-platform and per-game controller remapping on real console SVG diagrams
-  and an in-game pause menu with savestate thumbnails.
-- **Your own server, and friends in it:** paired with an [emuserver](https://github.com/emuforge/emuserver), the app plays
-  its library, streams the games that run there, and joins co-op rooms for four players with webcams, voices and a chat
-  ([how](docs/using.md#live-co-op-rooms)).
+- **Works with any input:** gamepad-first navigation (including an on-screen keyboard and
+  customizable **Frontend Navigation** bindings), keyboard, mouse, and touch, with per-platform and
+  per-game controller remapping on real console SVG diagrams and an in-game pause menu with
+  savestate thumbnails.
+- **Your own server, disc streaming, and friends in it:** paired with an
+  [emuserver](https://github.com/emuforge/emuserver) via two-level Profile Keys and scoped App Keys
+  (with HTTPS self-signed SHA-256 certificate pinning and Kids profiles), the app either plays your
+  server library **locally** (streaming optical discs on demand in 256 KiB HTTP Range blocks with a
+  sparse local cache) or **streams** games running on the server over WebSockets or low-latency
+  WebTransport (QUIC/UDP + FEC), including 4-player co-op rooms with webcams, voices, and chat
+  ([how](docs/using.md#connecting-to-emuserver)).
+- **Built-in docs viewer & flexible core channels:** browse documentation for every emuforge
+  emulator inside **Settings -> Docs**, and switch desktop cores live between **Own Build**
+  (`own-cores/`), **Stable**, and **Nightly** with stage-and-probe safety and automatic on-disk
+  refresh.
 - **Offline-first metadata & artwork:** optional lookups from emuforge's hub, REG-Vault, Hasheous,
   and SteamGridDB (personal API key), cached locally in `library.sqlite` and completely silent when
   offline (`online = off`).

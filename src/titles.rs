@@ -218,7 +218,7 @@ fn release_score(release: &str, tags_lower: &str) -> i32 {
     score
 }
 
-/// Fast offline filename match against emuforge's built-in title lists (`nes`, `snes`, `md`, `n64`).
+/// Fast offline filename match against emuforge's 22 built-in offline title lists.
 ///
 /// Returns `Some(TitleRecord)` only for clean, high-confidence retail matches. Ambiguous titles,
 /// hacks, prototypes, and unrecognized names return `None` so they proceed to deep content hashing.
