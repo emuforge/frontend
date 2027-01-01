@@ -145,7 +145,7 @@ pub(super) struct Server {
 /// read whole before they start.
 fn streams(file: &str) -> bool {
     let end = file.rsplit_once('.').map_or("", |(_, end)| end);
-    ["chd", "iso", "cci", "xiso", "cue", "m3u", "rvz", "wia", "gcm", "ciso", "gcz"]
+    ["chd", "iso", "cci", "xiso", "cue", "gdi", "cdi", "m3u", "rvz", "wia", "gcm", "ciso", "gcz"]
         .iter()
         .any(|kind| end.eq_ignore_ascii_case(kind))
 }
@@ -153,7 +153,7 @@ fn streams(file: &str) -> bool {
 /// Whether the file only names those that have the game.
 fn is_of_several_files(file: &str) -> bool {
     let end = file.rsplit_once('.').map_or("", |(_, end)| end);
-    ["cue", "m3u"].iter().any(|kind| end.eq_ignore_ascii_case(kind))
+    ["cue", "gdi", "m3u"].iter().any(|kind| end.eq_ignore_ascii_case(kind))
 }
 
 impl Front {
@@ -1514,11 +1514,19 @@ mod tests {
             "Disc.iso",
             "Disc.chd",
             "Disc.cue",
+            "Dreamcast.gdi",
+            "Dreamcast.cdi",
             "Multi.m3u",
             "Xbox.cci",
             "Xbox.xiso",
         ] {
             assert!(streams(name), "expected {name} to stream on demand");
+        }
+        for name in ["Disc.cue", "Dreamcast.gdi", "Multi.m3u"] {
+            assert!(is_of_several_files(name), "expected {name} to be marked multi-file");
+        }
+        for name in ["Dreamcast.cdi", "Disc.chd", "Disc.iso"] {
+            assert!(!is_of_several_files(name), "expected {name} to be single-file");
         }
         for name in ["Homebrew.dol", "Homebrew.elf", "Mario.nes", "Sonic.zip"] {
             assert!(!streams(name), "expected {name} not to stream");
